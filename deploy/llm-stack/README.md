@@ -9,3 +9,13 @@
    (e) `nvidia-smi` ledger ≤43.5GB. NEVER add `--swa-full`.
 5. Contracts: embed = `POST /v1/embeddings {input}` (1024-d) · rerank = `POST /v1/rerank {query,documents,top_n}`
    · genius/multimodal = OpenAI chat at `/v1/chat/completions` (tools via --jinja).
+
+## Bring-up record — 2026-06-10
+- Digest: `ghcr.io/ggml-org/llama.cpp@sha256:1c4ff61ab157cdaee20dcae39860394384e5e9703c8848a33d2e40d68b6df0fa`
+- All 4 GGUF sizes byte-exact vs the §2.3 manifest. 4/4 healthy. Idle vRAM 27.7/48GB (worst-case ledger 43.5).
+- JA spot-check PASS (clean APPI answer, finish=stop, CoT in reasoning_content, budget cap working).
+- embed: 1024-d ✓ · rerank: raw-logit scores, correct ordering (NOTE: /v1/rerank returns LOGITS not
+  sigmoid probabilities — BE clients rank by score, never threshold on 0..1).
+- Models archived: rsync /mnt/d/models → /mnt/e/ai/models-archive/2026-06/.
+- WS checkout doctrine amendment: git clones live on ext4 (/home/dev/projects/ — physically on D: via the
+  vhdx); /mnt/d (drvfs) rejects git chmod. Deploy = git pull in /home/dev/projects/shinrai-ws.
