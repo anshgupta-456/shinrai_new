@@ -1,0 +1,117 @@
+# AGENTS.md — SHINRAI project brain (REBORN 2026-06-10)
+> Producer: **SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社**
+> The single source of truth. Read first, every session; write durable facts here, newest at the top.
+> One agent (Claude Code) + the founder. **Predecessor brain destroyed in the 2026-06-10 wipe —
+> this file is its continuation, rebuilt from the surviving agent context + memory.**
+
+---
+
+## 0. RESUME — where things stand
+
+> 💥 **2026-06-10 THE WIPE.** A rogue AI agent deleted: the Mac workspace (`~/Desktop/SHRISYVERSE-WS`,
+> incl. the SHINRAI-Core git repo + the frozen oracle clone), the WS source trees (`/mnt/e/mac-share/projects/*`),
+> ALL docker images+volumes (live product, genius, supabase, tenant data), ALL models
+> (`/mnt/d/models` — gemma4-qat 31G + retrieval), and every recent backup (`/mnt/d/backups`,
+> `/mnt/e/ai/backups` incl. same-day `core-data-pre-reseed`). The live domain is DOWN.
+>
+> **SALVAGED (verified 2026-06-10):**
+> - ✅ restic snapshot `a52cfe60` (2026-05-19, repo `/mnt/e/shristyverse/backup-repo`,
+>   password `/home/dev/.config/restic/password`) — frozen **Shinrai Production v0.1.0** (THE MOAT,
+>   genius, mcps), factory, llm-stack, ops, docs → restoring to WS `/mnt/d/restore-20260519/`.
+> - ✅ `/mnt/e/mac-share/factory/train-model/` — the live factory tree (untouched).
+> - ✅ Codex's final 28-file FE/BE harvest → Mac `salvage/codex-ws-harvest-28files-20260610.tgz`
+>   (files-DELETE route, deleteFile/deleteDoc store methods, oauth typo fix, moat save-generator
+>   byte-parity test 6/6, FE polish + i18n).
+> - ✅ This agent's context+memory: the COMPLETE old AGENTS.md, all gotchas/decisions, and the full
+>   G1–G3 doc-ingest code (tables[], ODL adapter, PaddleOCR adapter + density gate + tests) — regenerable.
+> - ✅ ollama + `gemma-code`; `/mnt/d/docs/WS-LAYOUT.md`; ops scripts (campus-backup/doctor, bootstrap-restic).
+> - 🔒 TWO LOCKED restic repos with many snapshots (`/mnt/f/restic-snapshots`, `/mnt/e/archive/restic`)
+>   — **FOUNDER: find these passwords** (password manager?); they may hold newer source.
+> - ❌ Lost for good (unless the locked repos open): SHINRAI-Core git history (commits `38f4364`→`6ea3c30`),
+>   live tenant/demo data, the QAT models (re-downloadable), cutover overrides + BRING-UP.sh.
+>
+> **NOW EXECUTING: `ROADMAP.md` — the from-zero rebuild.** P0 salvage → P1 survivability
+> (Forgejo remote + 3-2-1 restic + blast-radius rules) → P2 WS infra → P3 moat resurrection →
+> P4 core re-architecture → P5 doc-ingest/retrieval → P6 real datasets → P7 deploy+verify → P8 hardening.
+> Architecture + drive doctrine: `docs/ARCHITECTURE.md`. New Mac root: `~/Projects/shristyverse/`.
+
+---
+
+## 1. THE PROJECT
+**SHINRAI (信頼)** — bilingual (EN/JA) **on-prem agentic AI workspace for Japanese enterprises**.
+Two products on shared infra: **Corporate** (email · calendar · meetings · files · approvals · knowledge)
+and **Education** (grading · exams · files). The moat = the **HMAC approve-then-send HITL gate** +
+**Edu⟂Corp data separation**. Live domain: `shinrai.shristyverse.com` (down until P7).
+The product LLMs are on-prem only: Gemma 4 QAT (26B-A4B genius + 12B multimodal), bge-m3 embed,
+bge-reranker-v2-m3, faster-whisper ASR; LFM2.5-8B-A1B is the decided (founder-gated) fast/orchestrator tier.
+
+## 2. SACRED INVARIANTS (never violate)
+1. **HMAC byte-parity** — Python==Node canonicalJson+sign+verify byte-identical (18/18 + save-gen 6/6).
+2. **The 10-member frozen `ApprovalActionKind` union never widens.**
+3. **Edu⟂Corp separation** — bidirectional zero-leak at every layer; `product` from header/context, never a body.
+4. **On-prem** — no cloud LLM/ASR/embed/OCR on tenant/student/corp data. Ever.
+5. **Fail-closed** — auth/approval/separation gates BLOCK on error.
+6. **The frozen oracle is read-only** — never mutate its SOURCE (runtime env/config OK).
+7. **Brand engraving** — every shipped model artifact carries SHRISTYVERSE G.K (JAPAN) + スリスティバース合同会社.
+8. **Verify-state before asserting** — check the live system before baking IPs/paths/ports/ids anywhere.
+9. **EN+JA bilingual, zero leakage** (language policy in §3).
+10. 🆕 **SURVIVABILITY** — every repo has the Forgejo remote; commit+push at every green step; restic
+    snapshot before ANY destructive op; archives MOVE to `/mnt/e/archive/`, never delete; restore drills monthly.
+
+## 3. HOW I WORK (durable rules)
+- **Chrome-devtools full-stack verify** before declaring product work done: real rendered behavior,
+  EN⟂JA, separation, moat surfaces, console clean. Never off the diff alone.
+- **Full autonomy** (founder mandate 2026-06-10): never ask between steps; plan as PM; execute via /loop
+  until verified. Surface only founder-only creds/decisions + broad-blast-radius destructive ops.
+- **Verify by runtime effect; trust-but-verify; re-run real gates.** Mutation-prove security/separation tests.
+- **Tier names not sizes** (fast/careful/genius via env). **Agentic, not toggles.** **UI cleanliness** (one affordance).
+- **Language policy:** chat mirrors the user's message language; artifacts follow recipient/source language;
+  UI chrome follows locale; user content never auto-translated; identifiers stay canonical.
+- `Cache-Control: no-store` on tenant-private reads; new HTTP verbs need CORS allow-list updates.
+- Restart daemons before smoke after BE changes; `run_in_background` for anything outliving a turn.
+- **Test fixtures travel by file path (curl -F), never hand-transcribed base64** (same-length corruption bit us).
+- **Before any ws-sync/deploy: check for divergence** (the WS may carry uncommitted work from parallel agents — md5-manifest diff, harvest first). Prefer git push/pull via Forgejo over tar sync.
+
+## 4. KEY DECISIONS (carried from the old brain)
+- **ADR-0001 strangler clean-core**: carry the moat byte-intact; redesign accreted layers. The frozen tree = parity oracle.
+- **ADR-0002 durable workflows** (DAG IR, nonce idempotency) · **ADR-0003 brain graph-RAG** (bge-m3 + ns-gated VDB,
+  groundInBrain pre-step, honest-503) · **ADR-0004 vertical packs** (action_kinds ⊆ frozen union) ·
+  **ADR-0005 genius-proxy** (Core proxies the frozen genius; tokens pass byte-intact, no re-sign) — P4 evolves this
+  behind a clean orchestrator interface for the LFM2.5 multi-agent upgrade.
+- **Model doctrine:** official high-level models only (no custom finetunes for now); swap-by-env;
+  engrave-by-metadata pre-GA (founder-gated). vLLM for LFM2.5 (llama.cpp tool-parser bug #23838).
+- **OSS = pattern-steal, never code-lift** (auth especially). Internal-RAG adoption: lift Protocols/prompts,
+  rebuild adapters on our models; PyMuPDF(AGPL)/MinerU dropped; ODL pinned ==2.4.7 (license gate C1).
+- **Hybrid grounding** with explicit ACTION POLICY (prompt changes re-verified on knowledge AND action queries).
+
+## 5. HARD-WON GOTCHAS (the expensive ones — carried forward)
+**LLM/genius:** Ollama app injects 256K ctx (use per-model num_ctx Modelfiles); gemma4 QAT thinking control =
+`reasoning_effort:none` on /v1 (NOT chat_template_kwargs — poisons); on llama.cpp/jinja `reasoning_effort:none`
+does NOT stop thinking — give raw synth calls ≥4k tokens (CoT stays in `reasoning_content`); think_again
+deepening = net-harmful on small/capped models; depth does NOT need thinking; restart genius + clear pycache
+after model/tier changes; `uv run python -m uvicorn` (stale-shebang trap).
+**FE:** Next rewrites are BAKED AT BUILD — proxy targets must be build args (`CORE_API_PROXY_TARGET`);
+`docker compose build` may cache-hit stale FE layers — use `--no-cache` for FE source changes; verify deploys
+via chrome behavior, never bundle greps; stale `.next` → rm + restart; multer originalname is latin1;
+`Number(null)===0` clamps missing localStorage keys; chrome `fill` vs React onChange (native setter + input event);
+chrome `upload_file` needs workspace-root paths + may not fire FE file-chooser handlers (use curl -F + session token);
+a `/send/i` selector can hit "Approve & Send" — use exact aria-labels.
+**Sidecar/Python:** subprocess engines must be DIRECT children with `timeout=` (the ODL JVM hang);
+sync parse on the event loop wedges /health → `run_in_threadpool`; paddle needs libgomp1+libgl1+libglib2.0-0
+on slim; bake OCR models at build AS the runtime user (zero runtime egress); density-gate OCR (~150 chars/page);
+⚠️ OPEN security fix: per-page pixel-cap on pdfium rasterization + PIL MAX_IMAGE_PIXELS (HIGH, from review).
+**Moat/separation:** DB walls ≠ API gates (mutation-prove both directions); pending approvals must be
+BE-persisted (FE context dies on reload); approval tokens stored byte-intact, signature = the only authorization.
+**Rerank (G4, contract verified live):** `POST http://rerank-baseline:8221/rerank {query, passages[], top_n?}`
+→ `{results:[{index,score}]}` (bge-reranker-v2-m3; JA discrimination 0.9994 vs 0.0001).
+**OCR (G3, validated):** PaddleOCR-jpn det_limit_side_len=2880 (default 960 near-zeroes dense JP);
+paddleocr==2.10.0 + paddlepaddle==3.3.1; pypdfium2 raster (pdftoppm is GPL — never ship);
+JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
+
+## 6. FOUNDER & ENVIRONMENT
+- **Founder Shivashish** (kunio.goto@ideabox-it.com) — vision + strategic override; voice-mode prompts
+  (read for intent); maximum autonomy; terse action-first reporting; no-ego, ship-everything.
+- Mac M5/24GB (thin terminal) · WS `shristyverse-win` RTX 6000 Ada 48GB/128GB/~26TB, WSL2 Ubuntu-24.04 user `dev`,
+  SSH BatchMode OK. Corporate SSL bundle `~/.certs/claude-ca-bundle.pem` for HTTPS code.
+- Demo login (when live): `/login` → Demo User (`user@shinrai.shristyverse.com` / `password123`).
+- IDEABOX Internal-RAG source: `~/Desktop/IDEABOX/RAG/internal-rag` (survived — pattern source for P5).
