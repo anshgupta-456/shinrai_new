@@ -3,12 +3,15 @@
 
 ## Machines
 - **Mac (M5/24GB)** — thin dev terminal: edit, typecheck, unit tests, git. NO models, NO stack.
-  Workspace: `~/Projects/shristyverse/` (NOT Desktop — TCC resets break Desktop access).
+  Workspace: `~/Desktop/SHINRAI-WS/` (founder-chosen). ⚠ macOS TCC: after a reboot grant Terminal Full Disk Access if Desktop reads EPERM.
 - **Workstation `shristyverse-win`** (RTX 6000 Ada 48GB / 128GB / ~26TB) — runs EVERYTHING:
   Docker in WSL2 (`Ubuntu-24.04`, user `dev`), all models, the live product, Forgejo, backups.
   SSH: `ssh shristyverse-win` (BatchMode works). Tailscale 100.92.25.101 — VERIFY before use (verify-state rule).
 
-## WS drive doctrine (which drive, what for, why)
+## WS drive doctrine (which drive, what for, why) — MULTI-PROJECT by design
+The drives serve the whole company, not one product: every future project gets
+`/mnt/d/projects/<name>` (hot checkout) + `/mnt/e/ai/datasets/<name>` (bulk data) +
+a Forgejo repo + automatic membership in the campus backup set. Nothing is Shinrai-hardcoded.
 | Drive | Size | Role | Contents | Rules |
 |---|---|---|---|---|
 | **C:** | 3.7T | Windows | OS only | never touch |

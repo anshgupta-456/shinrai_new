@@ -33,9 +33,18 @@
 > **NOW EXECUTING: `ROADMAP.md` — the from-zero rebuild.** P0 salvage → P1 survivability
 > (Forgejo remote + 3-2-1 restic + blast-radius rules) → P2 WS infra → P3 moat resurrection →
 > P4 core re-architecture → P5 doc-ingest/retrieval → P6 real datasets → P7 deploy+verify → P8 hardening.
-> Architecture + drive doctrine: `docs/ARCHITECTURE.md`. New Mac root: `~/Projects/shristyverse/`.
+> Architecture + drive doctrine: `docs/ARCHITECTURE.md`. Mac root: `~/Desktop/SHINRAI-WS/` (founder-chosen, 2026-06-10).
 
 ---
+
+## 0.5 THE COMPANY (read this as identity)
+**Shristyverse G.K / スリスティバース合同会社** — an AI startup in Japan. Every product is
+**bilingual JA+EN by construction** (never an afterthought). Every product **deploys on-prem at
+client sites** — infra, AI models, RAG, the Brain: ALL local, zero cloud on client data; develop
+with the client-on-prem deployment in mind at every step. And everything we build must be
+**latest + SOTA** in technique and technology — we do not ship yesterday's stack.
+The Mac workspace (`~/Desktop/SHINRAI-WS`) and the WS drives serve MULTIPLE company projects:
+today `projects/shinrai` (corporate + education); future products land as siblings.
 
 ## 1. THE PROJECT
 **SHINRAI (信頼)** — bilingual (EN/JA) **on-prem agentic AI workspace for Japanese enterprises**.

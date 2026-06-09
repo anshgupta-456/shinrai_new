@@ -11,7 +11,9 @@
 ROADMAP.md            the rebuild plan (P0 salvage → P8 hardening)
 docs/ARCHITECTURE.md  machines, drives, Forgejo remote, backups, agent blast-radius rules
 salvage/              recovered artifacts (Codex 28-file harvest tar, fixtures)
-products/             shinrai-core (rebuild target) + shinrai-frozen-oracle (restored, read-only)
+projects/             company projects — shinrai/ (corporate + education products) + future siblings
+products/             legacy slot: shinrai-frozen-oracle lands here read-only (P3)
+research/             OSS pattern references (hermes-agent, odysseus — re-cloned, never shipped)
 ops/                  campus scripts (backup/doctor/bootstrap — restored from the WS)
 ```
 
