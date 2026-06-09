@@ -14,6 +14,14 @@
 > (`/mnt/d/models` — gemma4-qat 31G + retrieval), and every recent backup (`/mnt/d/backups`,
 > `/mnt/e/ai/backups` incl. same-day `core-data-pre-reseed`). The live domain is DOWN.
 >
+> ✅ **REBIRTH MILESTONES (2026-06-10, same day):** WS beast REBUILT FROM ZERO as code
+> (`ops/ws-bootstrap.sh`, campus-doctor 8/8: docker+GPU-in-container, Forgejo :3000 loopback,
+> dual restic E:+F: with real snapshots, networks, drives). Workspace home = `~/Desktop/SHINRAI-WS`
+> (founder-chosen), **pushed to Forgejo `shristyverse-ops/shinrai-ws`** (tunnel: `ops/forge-tunnel.sh`;
+> creds: Mac ~/.git-credentials + WS /mnt/d/secrets/). Design of record: `docs/PRODUCT-DESIGN.md`.
+> NEXT: re-clone hermes-agent+odysseus refs → P2 models (gemma4 QAT, bge-m3, reranker, ASR) → P3 moat
+> rebuild-from-spec → P4 persona-mesh build.
+>
 > **SALVAGED (verified 2026-06-10):**
 > - ✅ restic snapshot `a52cfe60` (2026-05-19, repo `/mnt/e/shristyverse/backup-repo`,
 >   password `/home/dev/.config/restic/password`) — frozen **Shinrai Production v0.1.0** (THE MOAT,
