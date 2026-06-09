@@ -20,6 +20,9 @@ if ! grep -q "systemd=true" /etc/wsl.conf 2>/dev/null; then
 fi
 
 # ── 1. user dev ──────────────────────────────────────────────────────────────
+# NOPASSWD sudo + docker group = ACCEPTED TRADEOFF (security review 2026-06-10):
+# single-operator headless box driven over scripted ssh (no interactive password
+# entry possible); the trust boundary is the Windows OpenSSH key + Tailscale.
 if ! id dev &>/dev/null; then
   useradd -m -s /bin/bash dev
   usermod -aG sudo dev
@@ -64,9 +67,11 @@ sudo -u dev bash -c '
   mkdir -p ~/.npm-global && npm config set prefix ~/.npm-global 2>/dev/null || true
 '
 if ! command -v node &>/dev/null; then
-  curl -fsSL https://deb.nodesource.com/setup_lts.x | bash - >/dev/null 2>&1
-  apt-get install -y -qq nodejs >/dev/null
-  log "node LTS installed"
+  # signed-by apt repo (same integrity pattern as docker/gh) — no curl|bash as root
+  curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg
+  echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" > /etc/apt/sources.list.d/nodesource.list
+  apt-get update -qq && apt-get install -y -qq nodejs >/dev/null
+  log "node LTS installed (signed apt repo)"
 fi
 if ! command -v gh &>/dev/null; then
   curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg -o /usr/share/keyrings/githubcli-archive-keyring.gpg
@@ -85,8 +90,11 @@ log "drive skeleton ensured"
 # POSIX perms; survivability comes from the DUAL restic backups (E:+F:) + Mac clones.
 FORGEJO_VER="11.0.3"
 if [ ! -x /usr/local/bin/forgejo ]; then
-  curl -fsSL "https://codeberg.org/forgejo/forgejo/releases/download/v${FORGEJO_VER}/forgejo-${FORGEJO_VER}-linux-amd64" -o /usr/local/bin/forgejo
-  chmod +x /usr/local/bin/forgejo
+  # supply-chain gate: verify the published sha256 BEFORE making it executable
+  curl -fsSL "https://codeberg.org/forgejo/forgejo/releases/download/v${FORGEJO_VER}/forgejo-${FORGEJO_VER}-linux-amd64" -o /tmp/forgejo.bin
+  curl -fsSL "https://codeberg.org/forgejo/forgejo/releases/download/v${FORGEJO_VER}/forgejo-${FORGEJO_VER}-linux-amd64.sha256" -o /tmp/forgejo.sha256
+  (cd /tmp && sed 's| .*forgejo.*| forgejo.bin|' forgejo.sha256 | sha256sum -c -) || { echo "FATAL: forgejo checksum mismatch"; exit 1; }
+  install -m 0755 /tmp/forgejo.bin /usr/local/bin/forgejo && rm -f /tmp/forgejo.bin /tmp/forgejo.sha256
 fi
 id git &>/dev/null || useradd --system --create-home --home-dir /home/git --shell /bin/bash git
 mkdir -p /var/lib/forgejo /etc/forgejo && chown -R git:git /var/lib/forgejo
@@ -96,10 +104,12 @@ APP_NAME = Shristyverse Forge
 RUN_USER = git
 WORK_PATH = /var/lib/forgejo
 [server]
-HTTP_ADDR = 0.0.0.0
+; 127.0.0.1 ONLY (hardening doctrine): the Mac pushes over an ssh -L tunnel
+; (ops/forge-tunnel.sh); nothing plaintext leaves loopback.
+HTTP_ADDR = 127.0.0.1
 HTTP_PORT = 3000
-DOMAIN = shristyverse-win
-ROOT_URL = http://shristyverse-win:3000/
+DOMAIN = localhost
+ROOT_URL = http://localhost:3000/
 DISABLE_SSH = true
 LFS_START_SERVER = true
 [database]
