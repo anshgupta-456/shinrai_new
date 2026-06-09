@@ -85,7 +85,7 @@ Layered, ns-gated per product+tenant:
 - **ASR**: local faster-whisper (kotoba-whisper JA + large-v3-turbo EN) — meetings transcripts.
 - **Embed/Rerank**: bge-m3 (:8220) + bge-reranker-v2-m3 (:8221).
 - **OCR**: PaddleOCR-jpn (doc-ingest sidecar, density-gated; recall 0.907 proven).
-- (Slot reserved: LFM2.5-8B-A1B fast/orchestrator tier — founder-gated, A/B later.)
+- **Model lineup is final: the two Gemmas only** (LFM2.5 dropped, founder 2026-06-10; decisions log: DECISIONS-2026-06-10.md).
 
 ## 5. What this changes in ROADMAP.md
 - P4 builds the **persona mesh on the hermes soul** (not a genius-proxy port): agent runtime first,

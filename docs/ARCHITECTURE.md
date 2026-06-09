@@ -43,7 +43,7 @@ a Forgejo repo + automatic membership in the campus backup set. Nothing is Shinr
 ## Runtime topology (target, post-rebuild)
 - llm-stack (`llm-stack-net`): `llm-genius` :8003 (Gemma 4 26B-A4B QAT, llama.cpp) ·
   `llm-multimodal` :8092 (12B QAT + mmproj) · `embed` :8220 (bge-m3) · `rerank` :8221 (bge-reranker-v2-m3) ·
-  [slot] `llm-fast` :8001 (LFM2.5-8B-A1B orchestrator, vLLM — founder-gated).
+  `mcp-asr` :8207 (faster-whisper GPU). **EXACTLY TWO product LLMs — LFM2.5 DROPPED (founder 2026-06-10).**
 - Product: `core-backend` :3001 · `core-frontend` :3002 · `doc-ingest` :8209 (in-cluster only) ·
   mcp-genius :8203 + mcp-vault/rag/asr (from the frozen oracle) · supabase · searxng · cloudflared.
 - Ingress: existing cloudflared tunnel → `shinrai.shristyverse.com` (FE) + `shinrai-api.shristyverse.com` (BE).
