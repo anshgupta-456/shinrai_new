@@ -1,4 +1,17 @@
 # SHINRAI PRODUCT DESIGN — two products, one soul
+> ⚡ **v2 (2026-06-10): `DESIGN-V2-SYNTHESIS.md` is the binding supplement** — produced by the
+> 13-agent verified analysis fleet. It adds/overrides: §6 THE TRUST PILLAR (bbox-anchored citations
+> end-to-end, canonical top-left PDF-points space, deterministic-extractors-own-bboxes law,
+> citation verifier default-ON), the HYBRID parsing engine (LiteParse text+bbox+screenshots ·
+> ODL tables · PaddleOCR-jpn OCR · internal-rag persistence/citation lift; NO PyMuPDF/Ghostscript —
+> AGPL), the GBrain build (in-house on ns-gated stores: GBNF extraction on the 26B, bi-temporal
+> edges, Sudachi FTS5 + RRF + Personalized-PageRank + rerank, LazyGraphRAG dirty-community
+> summaries, go/no-go golden eval), the hermes module map (vendored fork @68a997f, mint-only write
+> tools — hermes hooks are FAIL-OPEN so the moat is architectural, personas = AIAgent instances,
+> one runtime per tenant×product), the odysseus lift-list (patterns only, zero code-lift),
+> the P2 serving plan (ONE engine: llama.cpp server-cuda for genius/multimodal/embed/rerank +
+> faster-whisper; 43.5/48GB ledger; --reasoning-budget retires the nothink-proxy), and the
+> P4 build skeleton (repo layout + first 10 steps).
 > Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · 2026-06-10 (founder vision session)
 > **Soul = hermes-agent (latest). Skin = Odysseus. Brain = SOTA graph-RAG. Models = 100% local
 > (Gemma 4 26B-A4B QAT genius + 12B multimodal + bge-m3 + bge-reranker + local ASR).**
