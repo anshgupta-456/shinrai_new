@@ -15,6 +15,7 @@
 - [ ] Verify restored moat: `approvals.py` + `agentApprovals.ts` present; run byte-parity locally → 18/18.
 - [ ] Pull the frozen tree (or at minimum `moat/`-relevant sources + genius + mcps) to the Mac.
 - [ ] Copy memory → new project memory dir; leave a redirect in the old one.
+- [ ] Re-clone hermes-agent (latest) + odysseus into research/ (OSS pattern references; old clones wiped).
 - [ ] FOUNDER: restic passwords for the two LOCKED repos (`/mnt/f/restic-snapshots`, `/mnt/e/archive/restic`)
       — many snapshots there may include newer source. Check 1Password/notes for the keys.
 
@@ -49,6 +50,8 @@
 - [ ] Frozen tree re-frozen as the parity oracle at `products/shinrai-frozen-oracle/` (read-only, own repo, pushed to Forgejo).
 
 ## P4 — CORE RE-ARCHITECTURE (the opportunity: outline → designed system)
+> **DESIGN OF RECORD: `docs/PRODUCT-DESIGN.md`** (founder vision 2026-06-10): hermes-agent soul ×
+> Odysseus skin × persona-mesh agents with visible handover × SOTA on-prem graph-RAG brain.
 Founder mandate: treat everything previously built as an OUTLINE. Keep what was proven; redesign the rest.
 - [ ] **Design doc first** (1 day, not weeks): two products (Corporate ⊥ Education) on one shell;
       typed event bus (AG-UI-aligned, ~42 members — regenerate from knowledge);
