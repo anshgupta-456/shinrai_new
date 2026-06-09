@@ -1,0 +1,7 @@
+{
+  "name": "@shristyverse/shinrai",
+  "private": true,
+  "type": "module",
+  "workspaces": ["BE", "frontend"],
+  "devDependencies": { "typescript": "^5.7.0", "@types/node": "^22.0.0" }
+}

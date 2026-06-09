@@ -1,0 +1,8 @@
+{
+  "compilerOptions": {
+    "strict": true, "noEmit": true, "skipLibCheck": true,
+    "module": "esnext", "target": "es2022", "moduleResolution": "bundler",
+    "esModuleInterop": true, "allowImportingTsExtensions": true,
+    "forceConsistentCasingInFileNames": true, "types": ["node"]
+  }
+}

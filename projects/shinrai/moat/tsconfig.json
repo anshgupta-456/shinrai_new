@@ -1,0 +1,6 @@
+{
+  "comment": "The moat is a parity-gated artifact: its sliced functions are eval'd as raw JS by byte_parity_test.mjs (20/20) + save_generator_byte_parity_test.mjs (6/6), which is its REAL correctness gate — NOT tsc. The sliced bodies cannot carry TS annotations (they'd break the eval), so strict inference (never[], etc.) is off here. The PUBLIC type surface is the strict-clean agentApprovals.types.ts, checked by the app tsconfig.",
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": { "strict": false, "noImplicitAny": false, "skipLibCheck": true },
+  "include": ["hmac/**/*.ts"]
+}

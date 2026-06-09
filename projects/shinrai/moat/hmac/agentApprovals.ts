@@ -30,22 +30,14 @@
  * No imports beyond node:crypto. Buffer is the Node global.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
+import type { ApprovalActionKind } from "./agentApprovals.types.ts";
 
 /**
- * The FROZEN 10-member approval action union. NEVER widens (sacred
- * invariant #2). Model-tier ops are admin-gated on the route, never minted.
+ * The FROZEN 10-member approval action union lives in agentApprovals.types.ts
+ * (the strict-clean public type surface) and is re-exported here so existing
+ * importers of this file are unchanged. NEVER widens (sacred invariant #2).
  */
-export type ApprovalActionKind =
-    | "email_send_reply_draft"
-    | "email_send_new_draft"
-    | "calendar_create_event"
-    | "calendar_update_event"
-    | "task_create"
-    | "task_update"
-    | "meeting_minutes_writeback"
-    | "vault_put"
-    | "grading_commit"
-    | "exam_publish";
+export type { ApprovalActionKind };
 
 /** Runtime mirror of the frozen union, for membership checks. */
 export const APPROVAL_ACTION_KINDS: readonly ApprovalActionKind[] = [
