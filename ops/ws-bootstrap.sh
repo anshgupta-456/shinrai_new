@@ -64,6 +64,7 @@ sudo -u dev bash -c '
   set -e
   command -v uv >/dev/null || curl -LsSf https://astral.sh/uv/install.sh | sh -s -- -q
   command -v bun >/dev/null || curl -fsSL https://bun.sh/install | bash >/dev/null 2>&1
+  grep -q ".bun/bin" ~/.bashrc || echo "export PATH=\"$HOME/.bun/bin:$PATH\"" >> ~/.bashrc
   mkdir -p ~/.npm-global && npm config set prefix ~/.npm-global 2>/dev/null || true
 '
 if ! command -v node &>/dev/null; then

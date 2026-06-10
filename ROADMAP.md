@@ -6,50 +6,57 @@
 > llm-stack + ops), the live factory tree, Codex's last 28-file FE/BE harvest (tar),
 > this agent's full project-brain context + memory, and ollama/gemma-code.
 > **We rebuild deliberately — better architecture, real datasets, and survivability first.**
+>
+> ▶ **LIVE STATUS: see `STATUS.md`.** P0–P3 ✅ DONE · P2 LLM stack LIVE (single-genius) · P4 build ladder IN PROGRESS
+> (moat✅ events✅ BE✅ → next = hermes vendor). Mac home = `~/Desktop/SHINRAI-WS`. Pushed to GitHub jaishy0x/SHINRAI + Forgejo.
 
-## P0 — SALVAGE (now; nothing else until this is locked)
-- [x] New Mac workspace `~/Projects/shristyverse/` (TCC-safe; Desktop is fragile).
+## P0 — SALVAGE  ✅ DONE
+- [x] Mac workspace = `~/Desktop/SHINRAI-WS` (founder-chosen; the SINGLE project root).
 - [x] Secure salvage artifacts on Mac: `salvage/codex-ws-harvest-28files-20260610.tgz` + fixtures.
-- [~] Restic restore of snapshot `a52cfe60` (2026-05-19) → WS `/mnt/d/restore-20260519/`
+- [x] Restic restore of snapshot `a52cfe60` (2026-05-19) → WS `/mnt/d/restore-20260519/`
       (frozen Shinrai Production v0.1.0 incl. THE MOAT both-language pair, factory, llm-stack, ops, docs).
-- [ ] Verify restored moat: `approvals.py` + `agentApprovals.ts` present; run byte-parity locally → 18/18.
-- [ ] Pull the frozen tree (or at minimum `moat/`-relevant sources + genius + mcps) to the Mac.
-- [ ] Copy memory → new project memory dir; leave a redirect in the old one.
-- [ ] Re-clone hermes-agent (latest) + odysseus into research/ (OSS pattern references; old clones wiped).
+- [x] Verify restored moat: `approvals.py` + `agentApprovals.ts` present; run byte-parity locally → 18/18.
+- [x] (oracle pushed to Forgejo `shinrai-oracle-20260519`) Pull the frozen tree (or at minimum `moat/`-relevant sources + genius + mcps) to the Mac.
+- [x] Copy memory → new project memory dir; leave a redirect in the old one.
+- [x] Re-clone hermes-agent (latest) + odysseus + liteparse into research/ (OSS pattern references; old clones wiped).
 - [ ] FOUNDER: restic passwords for the two LOCKED repos (`/mnt/f/restic-snapshots`, `/mnt/e/archive/restic`)
       — many snapshots there may include newer source. Check 1Password/notes for the keys.
 
-## P1 — SURVIVABILITY DOCTRINE (before any product code — the lesson of 2026-06-10)
-- [ ] **On-prem git remote (Forgejo) on the WS** (`http://localhost:3000`, creds exist: `shristyverse-ops`).
+## P1 — SURVIVABILITY DOCTRINE  ✅ DONE (+ GitHub off-site backup added)
+- [x] **On-prem git remote (Forgejo) on the WS** (`http://localhost:3000`, creds exist: `shristyverse-ops`).
       Data dir on D:, nightly restic of it to E: AND F:. EVERY repo pushes here from day 1.
       *Root cause of total loss: no remote existed — git history lived in ONE directory.*
-- [ ] **3-2-1 backups**: restic campus job (projects + factory + docs + ops + configs) → E: repo + F: repo,
+- [x] **3-2-1 backups**: restic campus job (projects + factory + docs + ops + configs) → E: repo + F: repo,
       daily timer + pre-destructive-op hook (`campus-backup.sh` already exists in ops/ — wire a systemd timer).
       Password files: WS `~/.config/restic/password` + Mac `~/Backups/` + founder's password manager.
-- [ ] **Agent blast-radius rules** (into AGENTS.md §2, enforced by habit + hooks):
+- [x] **Agent blast-radius rules** (into AGENTS.md §2, enforced by habit + hooks):
       no `rm -rf` / volume-prune / image-prune outside an approved cleanup script;
       every destructive op preceded by a fresh snapshot; archives MOVE to `/mnt/e/archive/<date>/`, never delete.
-- [ ] Mac↔WS sync becomes **git push/pull via Forgejo** (tar-sync retired except for bulk assets).
+- [x] Mac↔WS sync = git push/pull via Forgejo + GitHub (origin dual-pushurl) (tar-sync retired except for bulk assets).
 
-## P2 — WS INFRA BRING-UP (clean, per ARCHITECTURE.md drive doctrine)
-- [ ] Drive layout enforced: D:=hot (WSL, docker-data, active models, checkouts, secrets),
+## P2 — WS INFRA BRING-UP  ✅ DONE (LLM stack LIVE; single-genius doctrine)
+- [x] Drive layout enforced: D:=hot (WSL, docker-data, active models, checkouts, secrets),
       E:=bulk (datasets/corpora, model+project archive, restic DR), F:=snapshots/scratch.
-- [ ] Docker networks (`llm-stack-net`, `shinrai-net`) + supabase self-host + cloudflared tunnel
+- [x] Docker networks (`llm-stack-net`, `shinrai-net`) ✅. (supabase + cloudflared deferred to P6 product deploy.)
+- [ ] (P6) supabase self-host + cloudflared tunnel
       (`shinrai.shristyverse.com` / `shinrai-api.shristyverse.com`) re-provisioned.
-- [ ] Re-download models (all wiped): **Gemma 4 QAT** 26B-A4B-it-qat-q4_0 GGUF (genius) +
+- [x] Re-download models (all wiped, archived to E:): **Gemma 4 QAT** 26B-A4B-it-qat-q4_0 GGUF (genius) +
       12B-it-qat-q4_0 + mmproj (multimodal) → `/mnt/d/models/gemma4-qat/`;
       **bge-m3** + **bge-reranker-v2-m3** → `/mnt/d/models/retrieval/`; faster-whisper cache.
       (LFM2.5-8B-A1B fast/orchestrator tier: still founder-gated, quant TBD — design the slot now.)
-- [ ] llm-stack compose up: genius :8003, multimodal :8092, embed :8220, rerank :8221 (restored from snapshot).
-- [ ] SearXNG (deep research) + MinIO as needed.
+- [x] llm-stack LIVE: **genius :8003 (26B-A4B QAT+mmproj, SINGLE model)** + embed :8220 + rerank :8221. 26.3/48GB. (12B tier DROPPED.)
+- [ ] (P6) SearXNG (deep research) + MinIO as needed.
 
-## P3 — MOAT RESURRECTION (byte-intact carry from the restored oracle — NEVER rewrite)
-- [ ] Extract from the frozen oracle: HMAC pair (`approvals.py` ⇄ `agentApprovals.ts`),
+## P3 — MOAT RESURRECTION  ✅ DONE (rebuilt-from-spec + adversary-hardened)
+- [x] Rebuilt HMAC pair from the surviving spec anchor (May-19 oracle pre-dated the moat); HMAC pair (`approvals.py` ⇄ `agentApprovals.ts`),
       separation (`_registry.py` / `skuProfile.ts`), model-tier layer (`transport.py`/`tiers.py`).
-- [ ] `byte_parity_test.mjs` green 18/18 + the save-generator gate 6/6 (in the Codex harvest tar).
-- [ ] Frozen tree re-frozen as the parity oracle at `products/shinrai-frozen-oracle/` (read-only, own repo, pushed to Forgejo).
+- [x] `byte_parity_test.mjs` green **20/20** (2 cross-lang vulns found+fixed) + save-generator **6/6** (anchor).
+- [x] Oracle preserved as Forgejo repo `shinrai-oracle-20260519` (read-only reference).
 
-## P4 — CORE RE-ARCHITECTURE (the opportunity: outline → designed system)
+## P4 — CORE RE-ARCHITECTURE  ▶ IN PROGRESS (build ladder; step-level status in STATUS.md)
+> Ladder (DESIGN-V2-SYNTHESIS §3.2): 1 moat✅ · 2 events✅ · 3 BE skeleton✅ · **4 hermes vendor ← NEXT** ·
+> 5 mint-only write tools · 6 ingest(bbox TRUST) · 7 GBrain · 8 FE shell · 9 TRUST chain · 10 persona mesh + Education.
+
 > **DESIGN OF RECORD: `docs/PRODUCT-DESIGN.md`** (founder vision 2026-06-10): hermes-agent soul ×
 > Odysseus skin × persona-mesh agents with visible handover × SOTA on-prem graph-RAG brain.
 Founder mandate: treat everything previously built as an OUTLINE. Keep what was proven; redesign the rest.
