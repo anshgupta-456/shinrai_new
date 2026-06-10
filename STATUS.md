@@ -8,7 +8,7 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 
 **P4 build ladder steps 7–10 SHIPPED on main** (GBrain · FE shell · TRUST verifier · persona mesh skeleton).
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
-**→ NEXT: rotate tunnel token · P8 load verify + restore drill · real executors.**
+**→ NEXT: restore drill · real executors · rotate tunnel token.**
 
 ## ✅ DONE (committed + pushed to GitHub `jaishy0x/SHINRAI` + on-prem Forgejo)
 | Phase | What |
@@ -59,7 +59,7 @@ Four license-vetted fixtures · `vet.py` gate · live ingest→GBrain · MHLW ci
 | Slice | Status |
 |---|---|
 | Security pass | ✅ dev-login default OFF + tenant allowlist; JWT secret runtime-only; min-32 secrets; moat token stripped from SSE |
-| Load verify | ⏳ |
+| Load verify | ✅ `ops/ws-load-verify.sh` 10×5 concurrent — BE p95=9ms, gbrain p95=2393ms, genius p95=1134ms |
 | Restore drill | ⏳ |
 | Real executors | ⏳ |
 

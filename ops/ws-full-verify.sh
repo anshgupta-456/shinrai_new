@@ -6,6 +6,7 @@
 #   bash ops/ws-full-verify.sh              # full run (genius → north → genius)
 #   bash ops/ws-full-verify.sh --skip-north   # genius + product only
 #   bash ops/ws-full-verify.sh --skip-product # LLM stack only
+# See also: ops/ws-load-verify.sh — 10-concurrent load test (health/gbrain/genius).
 set -euo pipefail
 
 WS_DEV_HOME="/home/dev"
