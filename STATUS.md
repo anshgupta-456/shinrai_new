@@ -21,20 +21,21 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 | **P4·5 the moat in the loop** | Built exactly to `docs/MOAT-IN-LOOP-PLAN.md`: ① `moat_signer.py` path-bound shim ② MOAT_SECRET plumbing (mk-home 6th arg + BE `moat.ts` boot self-test + doctor containment) ③ 10 mint-only tools (1:1 frozen union; `_mint` core: tenant from session contextvar, mint-then-self-verify, 3 fail-closed gates) ④ shinrai_* toolsets + product-gated home allow-lists + advisory mutating union ⑤ api_server additive `tool.result` frame + key-gated `user_id` tenant binding ⑥ agentRuntime validates fail-closed → ns-persists token BYTE-INTACT → emits `approval_draft` ⑦ approvals table w/ one-shot CAS ⑧ `/agent/approve` (CAS→verify, NEVER re-sign→ns cross-check→sole executor dispatch) + reject/list ⑨ **moat-loop.smoke 13/13 (mutants A–G incl. concurrency race; CAS + signer mutation drills RED-verified)** ⑩ **LIVE vs the real 26B**: JA email mint→approve→landed EXACTLY once→replay 409; EN calendar mint; foreign tenant/product walled; reject = no side effect; persona hardened (never claim a draft without minting — caught live, fixed, re-verified one-shot). |
 
 ## ▶ NEXT (P4 build ladder — DESIGN-V2-SYNTHESIS.md §3.2)
-**→ P4·5b: the KAIZEN loop (founder pulled forward, 2026-06-10).** The SIA-inspired piece we adopted:
-an **offline, propose-only improvement agent** — a scheduled job reads run logs + eval results, asks the
-26B what to repair, and proposes persona/prompt/config diffs as **reviewable commits on a branch — NEVER
-self-applies** (the moat pattern applied to self-improvement; the human approves the agent's improvement
-the same way they approve its emails). Guardrails: diff targets allow-listed to `agents/shinrai/personas/*.yaml`
-+ `soul/SOUL.md` + `runtime/home-template/config.yaml` ONLY (never moat/BE/runtime code); fail-closed; runs
-on the WS as a cron. First live test case exists already: today's e2e caught the model CLAIMING a calendar
-draft without calling the tool — kaizen should detect exactly that class from logs and propose the persona fix.
-⚠️ Model gotcha (founder): the 26B flags prompts on doubt — keep kaizen's analysis prompts neutral/factual
-(log excerpts + "what repair?"), never leading/safety-triggering.
-**Status: building now (task #9). Rejected SIA levers: self-updating weights + self-rewriting scaffolding
-(= the wipe's failure mode; conflicts w/ official-models-only + the frozen verified scaffold).**
+**P4·5b KAIZEN ✅ SHIPPED + LIVE-VERIFIED (2026-06-10, founder pulled forward).** `agents/kaizen/kaizen.py`
+(+ `run-kaizen.sh`): the offline PROPOSE-ONLY improvement loop — reads run logs, asks the 26B what to
+repair, pushes a `kaizen/<ts>` branch (built in a detached worktree; main NEVER touched) + a report under
+`agents/kaizen/proposals/`. Guardrails verified 6/6: targets allow-listed to personas/SOUL/home-template
+ONLY (moat/BE/hermes/traversal/absolute paths refused); fail-closed on unparseable output. **Live first
+run: detected today's real incident from logs (the model claimed a calendar draft without calling the
+tool + invented details) and proposed the persona fix → branch `kaizen/20260610-051359` pushed to both
+remotes — ⏳ FOUNDER: review/merge that branch (the human-approval half of the loop).**
+🔑 MODEL GOTCHA (hard-won): on open-ended review asks the 26B deliberates FOREVER (200k+ chars of
+reasoning, never answers). FIX = `response_format: {"type":"json_object"}` on /v1/chat/completions —
+thinks ~30k chars then emits clean JSON, finish=stop. Use the JSON grammar constraint for EVERY
+structured synth call against the genius. Also: distill SSE transcripts before feeding (raw SSE = 90% noise).
+Schedule: manual until P6; then WS cron (crontab line in run-kaizen.sh header).
 
-Then: P4·6 ingest sidecar (LiteParse+ODL+PaddleOCR, bbox TRUST chain) → P4·7 GBrain (degraded-mode RAG
+**→ NEXT: P4·6 ingest sidecar** (LiteParse+ODL+PaddleOCR, bbox TRUST chain) → P4·7 GBrain (degraded-mode RAG
 first) → P4·8 FE shell (Next.js, brand, chrome-verify) → P4·9 TRUST chain (bbox overlays) → P4·10 persona
 mesh + Education grading.
 Then P5 datasets · P6 deploy+verify on the live domain · P7/P8 hardening + GA.

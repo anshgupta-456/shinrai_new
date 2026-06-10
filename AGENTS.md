@@ -76,13 +76,15 @@
 > the model CLAIMED a draft without calling the tool → persona now carries the approve-then-send tool doctrine
 > (never claim a draft without a draft_id) + write toolsets; re-verified one-shot EN mint. Recipe in STATUS.md.
 >
-> **NEXT = P4·5b KAIZEN (founder pulled forward): offline propose-only improvement agent** — scheduled job
-> reads run logs + evals, asks the 26B what to repair, proposes persona/prompt/config diffs as reviewable
-> commits on a branch, NEVER self-applies (moat pattern for self-improvement). Targets allow-listed to
-> personas/SOUL/home-template ONLY. Rejected SIA levers: self-updating weights, self-rewriting scaffolding
-> (the wipe's failure mode). ⚠️ the 26B flags doubtful prompts — keep kaizen prompts neutral/factual.
-> Then P4·6 ingest. ⚠️ FOUNDER GATE unchanged for PRODUCTION: provision the real `MOAT_SECRET` at P6 deploy
-> (runtime `.env` + Core `SHINRAI_MOAT_SECRET`; never in git). Dev uses an ephemeral /tmp secret.
+> **P4·5b KAIZEN ✅ SHIPPED + LIVE-VERIFIED (same day, founder pulled forward):** `agents/kaizen/kaizen.py`
+> — offline PROPOSE-ONLY improvement loop (reads logs → 26B proposes → `kaizen/<ts>` branch via detached
+> worktree, main untouched, human merges = the approval). Allow-list 6/6 verified (moat/BE/hermes/traversal
+> refused). First live run detected the real claim-without-mint incident from logs and proposed the persona
+> fix → **branch `kaizen/20260610-051359` pushed, ⏳ FOUNDER review/merge**. Rejected SIA levers: weights +
+> scaffolding self-rewrite (the wipe's failure mode). 🔑 GOTCHA: open-ended review asks → the 26B deliberates
+> forever; `response_format:{"type":"json_object"}` makes it answer (use for EVERY structured synth call);
+> distill SSE before feeding. **NEXT = P4·6 ingest sidecar.** ⚠️ FOUNDER GATE unchanged for PRODUCTION:
+> provision the real `MOAT_SECRET` at P6 deploy (runtime `.env` + Core `SHINRAI_MOAT_SECRET`; never in git).
 
 ---
 
