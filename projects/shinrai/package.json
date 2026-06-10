@@ -2,6 +2,16 @@
   "name": "@shristyverse/shinrai",
   "private": true,
   "type": "module",
-  "workspaces": ["BE", "frontend"],
-  "devDependencies": { "typescript": "^5.7.0", "@types/node": "^22.0.0" }
+  "workspaces": [
+    "BE",
+    "frontend"
+  ],
+  "devDependencies": {
+    "typescript": "^5.7.0",
+    "@types/node": "^22.0.0"
+  },
+  "scripts": {
+    "test:ingest": "cd ingest && uv run pytest -q",
+    "test": "npm run test --workspace=BE && npm run test:ingest"
+  }
 }
