@@ -7,7 +7,8 @@ Rebuilding SHINRAI from zero after the 2026-06-10 wipe — **better than before*
 survivability-first, one max-squeezed model, adversarially-verified at every layer.
 
 **P4 build ladder steps 7–10 SHIPPED on main** (GBrain · FE shell · TRUST verifier · persona mesh skeleton).
-**→ NEXT: P5 real datasets · P6 deploy+verify on the live domain · P7/P8 hardening + GA.**
+**P5 real datasets IN PROGRESS on branch `p5-real-datasets` (PR #1).**
+**→ NEXT: merge P5 PR · P6 deploy+verify on the live domain · P7/P8 hardening + GA.**
 
 ## ✅ DONE (committed + pushed to GitHub `jaishy0x/SHINRAI` + on-prem Forgejo)
 | Phase | What |
@@ -29,8 +30,19 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 | **P4·9 TRUST chain** | `citationLadder.ts` — [n] resolution + default-ON deterministic verifier → `citation_verification` frames; FE bbox overlay + clickable refs + verdict badges. citation-ladder.smoke green. |
 | **P4·10 persona mesh + Education** | Personas: orchestrator, inbox, calendar, grading, exams (+ assistant); FE handover/plan frames; Education grading + exams skeleton pages; product-gated nav (Corp ⟂ Edu). |
 
-## ▶ NEXT (P5 → P8)
-- **P5** — License-vetted real EN+JA datasets; seed through REAL ingest paths (not direct DB).
+## ▶ P5 progress (branch `p5-real-datasets`, PR #1)
+| Slice | Status |
+|---|---|
+| A | ✅ MANIFEST + `vet.py` + 3 fixtures (PPC, Kanpō, NIST) |
+| B | ✅ Live ingest→GBrain index/search JA+EN |
+| C | ✅ `p5-live-grounding.mjs` + Kanpō honest eval record |
+| D | ✅ MHLW 医薬品等適正広告基準 born-digital + top-1 search proof |
+| E | ✅ WS `/mnt/e/ai/datasets/shinrai/` staged (4 fixtures + MANIFEST) |
+
+**Blockers:** Greptile GitHub App not installed on `jaishy0x/SHINRAI` (greploop cannot reach 5/5). Claude Code CLI reviewer hangs non-interactively (PM verified Slice D+E directly).
+
+## ▶ NEXT (P5 merge → P8)
+- **P5 merge** — Founder review PR #1; install Greptile app if automated review wanted.
 - **P6** — Compose deploy on WS; cloudflared; provision production `MOAT_SECRET`; chrome-devtools full-stack on live domain.
 - **P7/P8** — Security pass · brand engraving · load verify · restore drill · GA.
 
