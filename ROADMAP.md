@@ -54,8 +54,8 @@
 - [x] Oracle preserved as Forgejo repo `shinrai-oracle-20260519` (read-only reference).
 
 ## P4 — CORE RE-ARCHITECTURE  ▶ IN PROGRESS (build ladder; step-level status in STATUS.md)
-> Ladder (DESIGN-V2-SYNTHESIS §3.2): 1 moat✅ · 2 events✅ · 3 BE skeleton✅ · **4 hermes vendor ← NEXT** ·
-> 5 mint-only write tools · 6 ingest(bbox TRUST) · 7 GBrain · 8 FE shell · 9 TRUST chain · 10 persona mesh + Education.
+> Ladder (DESIGN-V2-SYNTHESIS §3.2): 1 moat✅ · 2 events✅ · 3 BE skeleton✅ · 4 hermes vendor✅ · **5 mint-only write tools ← NEXT** ·
+> 6 ingest(bbox TRUST) · 7 GBrain · 8 FE shell · 9 TRUST chain · 10 persona mesh + Education.
 
 > **DESIGN OF RECORD: `docs/PRODUCT-DESIGN.md`** (founder vision 2026-06-10): hermes-agent soul ×
 > Odysseus skin × persona-mesh agents with visible handover × SOTA on-prem graph-RAG brain.
