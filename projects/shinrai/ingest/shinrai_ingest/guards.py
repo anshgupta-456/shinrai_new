@@ -56,7 +56,13 @@ def require_ns(tenant_id: object, product: object) -> tuple[str, str]:
     they are NOT str and are rejected (smuggling guard)."""
     if not isinstance(tenant_id, str) or not tenant_id.strip():
         raise GuardRejection(422, "tenant_id is required", "tenant_id は必須です")
-    if len(tenant_id) > MAX_TENANT_LEN or any(c in tenant_id for c in "\r\n\x00"):
+    # reject ALL C0/C1 control chars + DEL (not just CR/LF/NUL) — these reach
+    # the sidecar's stdout logs, so anything below 0x20 / 0x7f-0x9f is a log
+    # injection vector (adversarial-verify finding)
+    if (
+        len(tenant_id) > MAX_TENANT_LEN
+        or any(ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F for c in tenant_id)
+    ):
         raise GuardRejection(422, "tenant_id is invalid", "tenant_id が不正です")
     if not isinstance(product, str) or product not in VALID_PRODUCTS:
         raise GuardRejection(
@@ -89,9 +95,14 @@ def check_forbidden_extension(filename: str) -> None:
 
 def check_zip_bomb(data: bytes) -> None:
     """Pre-expand inspection of zip containers (docx/xlsx ARE zips): declared
-    decompressed size + member count, BEFORE any extraction."""
-    if not data.startswith(b"PK"):
-        return
+    decompressed size + member count, BEFORE any extraction.
+
+    NOTE (adversarial-verify finding): ZIP is a TAIL-anchored format (readers
+    locate the End-Of-Central-Directory by scanning from the end), so a
+    leading-byte ``startswith(b"PK")`` sniff fails OPEN — prepend any junk
+    byte and the archive still extracts in LibreOffice while skipping this
+    guard. So we ALWAYS attempt the inspection; a genuine non-zip raises
+    BadZipFile and passes through (the parser lane rejects it with context)."""
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             infos = zf.infolist()

@@ -23,6 +23,8 @@ from pathlib import Path
 from liteparse import LiteParse
 
 from shinrai_ingest import coords
+import pypdfium2 as pdfium
+
 from shinrai_ingest.guards import (
     GuardRejection,
     MAX_PAGES,
@@ -145,6 +147,14 @@ class LiteParseTextParser:
         if ext in _TEXT_EXTENSIONS:
             return self._parse_plain_text(data)
 
+        # THE pixel-budget guard, now on the LIVE path (was dead in
+        # screenshot_pages only): LiteParse rasterizes low-density/scanned PDF
+        # pages at self.dpi to OCR them — a huge-MediaBox PDF is a memory bomb
+        # that the file-size cap cannot see. Reject oversized pages BEFORE the
+        # native render. (Non-PDF inputs are bounded by the upload + page caps.)
+        if ext == "pdf" or (not ext and data[:5] == b"%PDF-"):
+            self._guard_pdf_pixels(data)
+
         with tempfile.TemporaryDirectory(prefix="shinrai-ingest-") as td:
             path = Path(td) / f"upload{_safe_suffix(filename)}"
             path.write_bytes(data)
@@ -212,6 +222,22 @@ class LiteParseTextParser:
                 ],
             },
         )
+
+    def _guard_pdf_pixels(self, data: bytes) -> None:
+        """Per-page pixel-budget check at the OCR render dpi, before LiteParse
+        rasterizes. Fail-CLOSED on an oversized page; a corrupt PDF is left to
+        the parser lane to report (don't 500 here)."""
+        try:
+            doc = pdfium.PdfDocument(data)
+        except Exception:
+            return
+        try:
+            check_page_count(len(doc))
+            for i in range(len(doc)):
+                w, h = doc[i].get_size()
+                check_pixel_budget(w, h, self.dpi)
+        finally:
+            doc.close()
 
     def _parse_plain_text(self, data: bytes) -> ParsedDocument:
         text = scrub_nul(data.decode("utf-8", errors="replace")).strip()

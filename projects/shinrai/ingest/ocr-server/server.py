@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import logging
 import os
+import threading
 from contextlib import asynccontextmanager
 
 import numpy as np
@@ -33,22 +34,44 @@ MAX_IMAGE_BYTES = 20 * 1024 * 1024
 # hostile/huge image must not OOM the decoder either
 PIL.Image.MAX_IMAGE_PIXELS = 50_000_000
 
+# Zero-egress allowlist (defends C5): only languages whose models are BAKED
+# into the image at build time may be requested. Any other code would make
+# PaddleOCR download a model at runtime — an egress violation — so it is
+# rejected 400 instead. Keep in lockstep with the Dockerfile bake step.
+ALLOWED_PADDLE_LANGS = frozenset(
+    os.environ.get("SHINRAI_OCR_LANGS", "japan,en").split(",")
+)
+
 _engines: dict[str, object] = {}
+# PaddleOCR predictors are NOT thread-safe — concurrent .ocr() on one engine
+# corrupts/leaks results across requests (cross-tenant). Serialize per engine.
+_engine_locks: dict[str, threading.Lock] = {}
+_engines_guard = threading.Lock()
 
 
 def _get_engine(paddle_lang: str):
-    if paddle_lang not in _engines:
-        from paddleocr import PaddleOCR  # heavy import deferred to first use
+    with _engines_guard:
+        if paddle_lang not in _engines:
+            from paddleocr import PaddleOCR  # heavy import deferred to first use
 
-        logger.info("loading PaddleOCR lang=%s det_limit_side_len=%d", paddle_lang, DET_LIMIT_SIDE_LEN)
-        _engines[paddle_lang] = PaddleOCR(
-            lang=paddle_lang,
-            use_angle_cls=True,
-            det_limit_side_len=DET_LIMIT_SIDE_LEN,
-            det_limit_type="max",
-            show_log=False,
-        )
-    return _engines[paddle_lang]
+            logger.info(
+                "loading PaddleOCR lang=%s det_limit_side_len=%d", paddle_lang, DET_LIMIT_SIDE_LEN
+            )
+            _engines[paddle_lang] = PaddleOCR(
+                lang=paddle_lang,
+                use_angle_cls=True,
+                det_limit_side_len=DET_LIMIT_SIDE_LEN,
+                det_limit_type="max",
+                show_log=False,
+            )
+            _engine_locks[paddle_lang] = threading.Lock()
+        return _engines[paddle_lang], _engine_locks[paddle_lang]
+
+
+def _ocr_locked(paddle_lang: str, array):
+    engine, lock = _get_engine(paddle_lang)
+    with lock:  # serialize: the predictor holds mutable per-call state
+        return engine.ocr(array)
 
 
 @asynccontextmanager
@@ -67,6 +90,12 @@ app = FastAPI(lifespan=lifespan)
 @app.post("/ocr")
 async def ocr_endpoint(file: UploadFile = File(...), language: str = Form(default="en")):
     paddle_lang = normalize_language(language)
+    if paddle_lang not in ALLOWED_PADDLE_LANGS:
+        # reject rather than let PaddleOCR download a model at runtime (egress)
+        raise HTTPException(
+            status_code=400,
+            detail=f"language not available on-prem (allowed: {sorted(ALLOWED_PADDLE_LANGS)})",
+        )
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="empty file")
@@ -81,11 +110,7 @@ async def ocr_endpoint(file: UploadFile = File(...), language: str = Form(defaul
         raise HTTPException(status_code=400, detail=f"invalid image: {e}")
 
     try:
-        engine = await run_in_threadpool(_get_engine, paddle_lang)
-        raw = await run_in_threadpool(engine.ocr, array)
-    except ValueError as ve:
-        # unknown language → the spec's 400
-        raise HTTPException(status_code=400, detail=str(ve))
+        raw = await run_in_threadpool(_ocr_locked, paddle_lang, array)
     except Exception:
         logger.exception("OCR failed")
         raise HTTPException(status_code=500, detail="OCR processing failed")

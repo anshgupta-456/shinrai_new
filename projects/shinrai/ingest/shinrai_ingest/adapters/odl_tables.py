@@ -19,8 +19,10 @@ from __future__ import annotations
 import importlib.resources
 import json
 import logging
+import os
 import subprocess
 import tempfile
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +35,13 @@ from shinrai_ingest.types import StructuredTable
 logger = logging.getLogger(__name__)
 
 JVM_TIMEOUT_SECONDS = 120.0
+# bound each ODL JVM's heap so concurrent uploads cannot exhaust host memory
+# (adversarial-verify finding) ...
+JVM_MAX_HEAP = os.environ.get("SHINRAI_ODL_XMX", "1024m")
+# ... and cap how many JVMs run at once across the process (a fresh JVM per
+# call: an unbounded fan-out is the real OOM vector, not one JVM's heap).
+_MAX_CONCURRENT = int(os.environ.get("SHINRAI_ODL_CONCURRENCY", "2"))
+_spawn_sem = threading.Semaphore(_MAX_CONCURRENT)
 _JAR_NAME = "opendataloader-pdf-cli.jar"
 
 
@@ -41,6 +50,7 @@ def _jar_command(input_pdf: Path, out_dir: Path) -> list[str]:
     with importlib.resources.as_file(jar_ref) as jar_path:
         return [
             "java",
+            f"-Xmx{JVM_MAX_HEAP}",
             "-Djava.awt.headless=true",
             "-Dapple.awt.UIElement=true",
             "-jar",
@@ -63,12 +73,13 @@ def _run_odl_json(pdf_bytes: bytes, timeout: float) -> dict:
         in_pdf.write_bytes(pdf_bytes)
         out_dir = tmp / "out"
         out_dir.mkdir()
-        subprocess.run(
-            _jar_command(in_pdf, out_dir),
-            capture_output=True,
-            check=True,
-            timeout=timeout,
-        )
+        with _spawn_sem:  # cap concurrent JVMs across the process
+            subprocess.run(
+                _jar_command(in_pdf, out_dir),
+                capture_output=True,
+                check=True,
+                timeout=timeout,
+            )
         json_files = sorted(out_dir.glob("*.json"))
         if not json_files:
             raise RuntimeError(f"ODL emitted no JSON; outputs: {[p.name for p in out_dir.iterdir()]}")
@@ -197,7 +208,9 @@ def tables_from_odl_json(raw: dict, page_heights: dict[int, float]) -> list[Stru
                 bbox = coords.odl_to_canonical(el["bbox_odl"], height)
             except (ValueError, TypeError):
                 bbox = None
-        rows = el.get("structured_rows", [])
+        # NUL scrub reaches the structured cells too (Postgres TEXT rejects
+        # 0x00) — the markdown/raw_text scrub below does NOT cover rows[][]
+        rows = [[scrub_nul(c) for c in row] for row in el.get("structured_rows", [])]
         tables.append(
             StructuredTable(
                 table_index=len(tables),

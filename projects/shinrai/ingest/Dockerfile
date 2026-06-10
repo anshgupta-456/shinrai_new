@@ -9,8 +9,22 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libreoffice-writer libreoffice-calc libreoffice-impress \
         imagemagick \
         fonts-noto-cjk \
-    && apt-get remove -y ghostscript || true \
     && rm -rf /var/lib/apt/lists/*
+
+# AGPL gate (DECISIONS #2): assert ghostscript is genuinely ABSENT from the
+# built image — fail the build if any apt dep dragged it in. (The old
+# `apt-get remove ... || true` was a no-op that silenced its own failure.)
+RUN if dpkg -l | grep -qiE '^ii\s+(ghostscript|libgs)' || command -v gs >/dev/null 2>&1; then \
+        echo "FATAL: ghostscript present in image (AGPL — forbidden)"; exit 1; \
+    fi
+
+# ImageMagick hardening (ImageTragick class): disable the dangerous coders
+# the LiteParse image funnel never needs (URL/HTTPS/MSL/EPHEMERAL/PS/PDF via
+# delegate). Defense-in-depth on the conversion seam.
+RUN POLICY=$(find /etc -name policy.xml -path '*ImageMagick*' | head -1); \
+    if [ -n "$POLICY" ]; then \
+        sed -i '/<\/policymap>/i \  <policy domain="coder" rights="none" pattern="{HTTPS,HTTP,URL,FTP,MSL,EPHEMERAL,PS,PS2,PS3,EPS,PDF,XPS}" />' "$POLICY"; \
+    fi
 
 RUN useradd --create-home --uid 10001 shinrai
 WORKDIR /app

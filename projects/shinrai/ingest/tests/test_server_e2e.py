@@ -123,6 +123,16 @@ def test_tables_lane_joins_chunks_when_injected():
     assert any("売上高" in c["content"] for c in body["chunks"])
 
 
+def test_huge_mediabox_rejected_on_live_ingest_path(app):
+    """The HIGH pixel-budget fix is now WIRED into /ingest (was dead in
+    screenshot_pages). A huge-MediaBox PDF dies 413 at the route, before
+    LiteParse rasterizes it for OCR."""
+    from tests.fixtures.build_fixtures import build_huge_mediabox_pdf
+
+    r = _post_ingest(app, files={"file": ("huge.pdf", build_huge_mediabox_pdf())}, data=NS)
+    assert r.status_code == 413
+
+
 def test_scan_without_ocr_is_503(app, monkeypatch):
     monkeypatch.delenv("SHINRAI_OCR_URL", raising=False)
     from tests.fixtures.build_fixtures import build_rect_pdf
