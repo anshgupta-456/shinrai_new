@@ -303,7 +303,8 @@ export interface MemoriesUsedEvent extends ShinraiEventBase {
     items?: Array<{ kind: string; preview: string }>;
 }
 
-/** EMIT: runtime/transport when a tier falls back (e.g. genius→careful). FE:
+/** EMIT: runtime/transport when the model endpoint degrades/falls back (e.g.
+ *  primary → fallback endpoint; NO TIERS — DECISIONS-2026-06-10 #6). FE:
  *  shows a subtle "answered with <to>" note. */
 export interface ModelFallbackEvent extends ShinraiEventBase {
     type: "model_fallback";

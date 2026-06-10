@@ -43,13 +43,13 @@
 - [x] Re-download models (all wiped, archived to E:): **Gemma 4 QAT** 26B-A4B-it-qat-q4_0 GGUF (genius) +
       12B-it-qat-q4_0 + mmproj (multimodal) → `/mnt/d/models/gemma4-qat/`;
       **bge-m3** + **bge-reranker-v2-m3** → `/mnt/d/models/retrieval/`; faster-whisper cache.
-      (LFM2.5-8B-A1B fast/orchestrator tier: still founder-gated, quant TBD — design the slot now.)
+      (NO TIERS — one model, permanently; DECISIONS-2026-06-10 #6.)
 - [x] llm-stack LIVE: **genius :8003 (26B-A4B QAT+mmproj, SINGLE model)** + embed :8220 + rerank :8221. 26.3/48GB. (12B tier DROPPED.)
 - [ ] (P6) SearXNG (deep research) + MinIO as needed.
 
 ## P3 — MOAT RESURRECTION  ✅ DONE (rebuilt-from-spec + adversary-hardened)
 - [x] Rebuilt HMAC pair from the surviving spec anchor (May-19 oracle pre-dated the moat); HMAC pair (`approvals.py` ⇄ `agentApprovals.ts`),
-      separation (`_registry.py` / `skuProfile.ts`), model-tier layer (`transport.py`/`tiers.py`).
+      separation (`_registry.py` / `skuProfile.ts`). (The old model-tier layer was NOT carried — NO TIERS, DECISIONS #6.)
 - [x] `byte_parity_test.mjs` green **20/20** (2 cross-lang vulns found+fixed) + save-generator **6/6** (anchor).
 - [x] Oracle preserved as Forgejo repo `shinrai-oracle-20260519` (read-only reference).
 
@@ -63,10 +63,10 @@ Founder mandate: treat everything previously built as an OUTLINE. Keep what was 
 - [ ] **Design doc first** (1 day, not weeks): two products (Corporate ⊥ Education) on one shell;
       typed event bus (AG-UI-aligned, ~42 members — regenerate from knowledge);
       6-pt ns-gated data-plane store pattern (inbox·calendar·files·projects·brain·meetings·grading·exams·approvals·chats);
-      **multi-agent handoff designed-in from day 1** (orchestrator tier + visible PLAN frames + peer handoff —
+      **multi-agent handoff designed-in from day 1** (orchestrator ROLE on the one model + visible PLAN frames + peer handoff —
       not bolted onto a frozen genius); HMAC approve-then-send on every write path; Edu⟂Corp at every layer.
-- [ ] BE: Express+TS, genius-proxy seam kept BUT behind a clean orchestrator interface so the
-      LFM2.5-orchestrator can replace it without surgery (ADR-0005 evolved).
+- [ ] BE: Express+TS, genius-proxy seam kept BUT behind a clean orchestrator interface
+      (a seam only — NO second model behind it; ADR-0005 evolved, DECISIONS #6).
 - [ ] FE: Next.js + Tailwind, the editorial brand (hanko seal + Fraunces/Inter + Zen Old Mincho/Zen Kaku Gothic),
       the proven frontier-UX set rebuilt from knowledge: Activity rail, sources panel, canvas/export,
       composer attachments, chat search/rename/groups, cross-session memory, Projects.

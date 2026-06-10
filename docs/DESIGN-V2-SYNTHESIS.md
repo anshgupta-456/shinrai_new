@@ -202,7 +202,7 @@ Stack mismatch is total (vanilla ES modules + FastAPI; 147 JS files, no bundler)
 
 # DELIVERABLE 2 — P2 SERVING PLAN (workstation `shristyverse-win`, RTX 6000 Ada 48GB, 20 WSL2 cores, 96GB)
 
-**Doctrine: ONE engine — llama.cpp `llama-server`, one pinned post-2026-06-05 `ghcr.io/ggml-org/llama.cpp:server-cuda` digest for genius/multimodal/embed/rerank — plus one faster-whisper container.** TEI/infinity rejected on verified grounds: llama.cpp natively serves `/v1/embeddings` (`--embedding --pooling`) and Jina-style `/v1/rerank` (`--rerank`, contract = the verified G4 `{query,documents,top_n}`); one image, one ops surface, 1.16GB FP16 GGUFs. (The analyst's “TEI fails ≥8K inputs” citation did not check out — the decision does NOT rest on it.) vLLM/SGLang for Gemma tiers stays rejected (GGUF-blocked, no FP8 on Ada — prior adjudication); the vLLM slot is reserved exclusively for founder-gated LFM2.5.
+**Doctrine: ONE engine — llama.cpp `llama-server`, one pinned post-2026-06-05 `ghcr.io/ggml-org/llama.cpp:server-cuda` digest for genius/multimodal/embed/rerank — plus one faster-whisper container.** TEI/infinity rejected on verified grounds: llama.cpp natively serves `/v1/embeddings` (`--embedding --pooling`) and Jina-style `/v1/rerank` (`--rerank`, contract = the verified G4 `{query,documents,top_n}`); one image, one ops surface, 1.16GB FP16 GGUFs. (The analyst's “TEI fails ≥8K inputs” citation did not check out — the decision does NOT rest on it.) vLLM/SGLang for Gemma stays rejected (GGUF-blocked, no FP8 on Ada — prior adjudication). [SUPERSEDED 2026-06-10: NO TIERS — the LFM2.5 slot is deleted, DECISIONS #6.]
 
 ## 2.1 VRAM ledger (worst-case commitments)
 
@@ -281,7 +281,7 @@ projects/shinrai/
 ├── moat/                         # BYTE-CARRIED from the restored oracle — never refactored
 │   ├── hmac/        approvals.py · agentApprovals.ts · byte_parity_test.mjs (18/18 gate)
 │   ├── separation/  _registry.py · skuProfile.ts          (default-DENY)
-│   └── models/      transport.py · tiers.py               (env-swap tier contract)
+│   └── models/      (REMOVED 2026-06-10 — NO TIERS, DECISIONS #6; one endpoint via env)
 ├── events/protocol.ts            # THE typed bus (~42 members, AG-UI-aligned) + NEW additive:
 │                                 #   agent_handover · agent_plan · agent_sources{AnswerCitation[]}
 │                                 #   tool_progress · memories_used · model_fallback · compacted · budget_exceeded
@@ -331,7 +331,7 @@ projects/shinrai/
 
 ## FOUNDER-LEVEL DECISIONS (the only ones — everything else is resolved above)
 
-1. **LFM2.5-8B-A1B**: quant + exact HF repo + vLLM tool-parser, AND pre-approval of the VRAM contingency it forces (ASR→CPU + multimodal ctx trim + genius `-np 3`).
+1. ~~LFM2.5-8B-A1B~~ **RESOLVED 2026-06-10: NO TIERS (DECISIONS #6)** — no second model, ever; load pressure is answered by `-np` first (22GB headroom).
 2. **AGPL exclusions confirmed for shipped SKUs**: no PyMuPDF (pypdfium2 swap) and no Ghostscript (svg/eps/ps/ai uploads unsupported) — accept the format gap or budget an Artifex license.
 3. **Graph-layer go/no-go** after the JA+EN golden extraction eval on 26B-A4B (ship degraded hybrid-RAG mode if it fails the gate).
 4. **Per-tenant runtime cost**: one hermes process + HERMES_HOME per tenant×product is the separation-by-construction design — approve the RAM/process budget per appliance SKU.

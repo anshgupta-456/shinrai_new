@@ -72,8 +72,8 @@ today `projects/shinrai` (corporate + education); future products land as siblin
 Two products on shared infra: **Corporate** (email · calendar · meetings · files · approvals · knowledge)
 and **Education** (grading · exams · files). The moat = the **HMAC approve-then-send HITL gate** +
 **Edu⟂Corp data separation**. Live domain: `shinrai.shristyverse.com` (down until P7).
-The product LLMs are on-prem only: Gemma 4 QAT (26B-A4B genius + 12B multimodal), bge-m3 embed,
-bge-reranker-v2-m3, faster-whisper ASR; LFM2.5-8B-A1B is the decided (founder-gated) fast/orchestrator tier.
+The product LLM is ONE on-prem model: **Gemma 4 26B-A4B QAT + mmproj** (text+vision+voice-understanding);
+bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS** (DECISIONS-2026-06-10 #6).
 
 ## 2. SACRED INVARIANTS (never violate)
 1. **HMAC byte-parity** — Python==Node canonicalJson+sign+verify byte-identical (18/18 + save-gen 6/6).
@@ -94,7 +94,7 @@ bge-reranker-v2-m3, faster-whisper ASR; LFM2.5-8B-A1B is the decided (founder-ga
 - **Full autonomy** (founder mandate 2026-06-10): never ask between steps; plan as PM; execute via /loop
   until verified. Surface only founder-only creds/decisions + broad-blast-radius destructive ops.
 - **Verify by runtime effect; trust-but-verify; re-run real gates.** Mutation-prove security/separation tests.
-- **Tier names not sizes** (fast/careful/genius via env). **Agentic, not toggles.** **UI cleanliness** (one affordance).
+- **NO TIERS** — one model, one endpoint; orchestrator = a role, not a model (DECISIONS #6). **Agentic, not toggles.** **UI cleanliness** (one affordance).
 - **Language policy:** chat mirrors the user's message language; artifacts follow recipient/source language;
   UI chrome follows locale; user content never auto-translated; identifiers stay canonical.
 - `Cache-Control: no-store` on tenant-private reads; new HTTP verbs need CORS allow-list updates.
@@ -106,10 +106,10 @@ bge-reranker-v2-m3, faster-whisper ASR; LFM2.5-8B-A1B is the decided (founder-ga
 - **ADR-0001 strangler clean-core**: carry the moat byte-intact; redesign accreted layers. The frozen tree = parity oracle.
 - **ADR-0002 durable workflows** (DAG IR, nonce idempotency) · **ADR-0003 brain graph-RAG** (bge-m3 + ns-gated VDB,
   groundInBrain pre-step, honest-503) · **ADR-0004 vertical packs** (action_kinds ⊆ frozen union) ·
-  **ADR-0005 genius-proxy** (Core proxies the frozen genius; tokens pass byte-intact, no re-sign) — P4 evolves this
-  behind a clean orchestrator interface for the LFM2.5 multi-agent upgrade.
+  **ADR-0005 genius-proxy** (Core proxies the genius; tokens pass byte-intact, no re-sign) — P4 evolves this
+  behind a clean orchestrator interface (a seam only — NO second model behind it, DECISIONS #6).
 - **Model doctrine:** official high-level models only (no custom finetunes for now); swap-by-env;
-  engrave-by-metadata pre-GA (founder-gated). vLLM for LFM2.5 (llama.cpp tool-parser bug #23838).
+  engrave-by-metadata pre-GA (founder-gated). ONE model, NO TIERS (DECISIONS #6).
 - **OSS = pattern-steal, never code-lift** (auth especially). Internal-RAG adoption: lift Protocols/prompts,
   rebuild adapters on our models; PyMuPDF(AGPL)/MinerU dropped; ODL pinned ==2.4.7 (license gate C1).
 - **Hybrid grounding** with explicit ACTION POLICY (prompt changes re-verified on knowledge AND action queries).
@@ -119,7 +119,7 @@ bge-reranker-v2-m3, faster-whisper ASR; LFM2.5-8B-A1B is the decided (founder-ga
 `reasoning_effort:none` on /v1 (NOT chat_template_kwargs — poisons); on llama.cpp/jinja `reasoning_effort:none`
 does NOT stop thinking — give raw synth calls ≥4k tokens (CoT stays in `reasoning_content`); think_again
 deepening = net-harmful on small/capped models; depth does NOT need thinking; restart genius + clear pycache
-after model/tier changes; `uv run python -m uvicorn` (stale-shebang trap).
+after model changes; `uv run python -m uvicorn` (stale-shebang trap).
 **FE:** Next rewrites are BAKED AT BUILD — proxy targets must be build args (`CORE_API_PROXY_TARGET`);
 `docker compose build` may cache-hit stale FE layers — use `--no-cache` for FE source changes; verify deploys
 via chrome behavior, never bundle greps; stale `.next` → rm + restart; multer originalname is latin1;

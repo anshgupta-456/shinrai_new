@@ -39,5 +39,5 @@ moat/separation/security-critical work.
 - Forgejo :3000 (loopback; Mac tunnel `ops/forge-tunnel.sh`). Domain `shinrai.shristyverse.com` = DOWN until P6 product deploy.
 
 ## Founder decisions locked (no re-asking — PM authority)
-LFM2.5 dropped (two→one Gemma) · AGPL gap accepted (no PyMuPDF/Ghostscript) · graph eval-gated (degraded RAG ships first) ·
+NO TIERS — one model, permanently (LFM2.5 + 12B + the tier abstraction all removed; DECISIONS #6) · AGPL gap accepted (no PyMuPDF/Ghostscript) · graph eval-gated (degraded RAG ships first) ·
 one hermes runtime per tenant×product · metadata-only brand engraving. (docs/DECISIONS-2026-06-10.md)
