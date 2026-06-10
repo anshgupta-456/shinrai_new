@@ -1,0 +1,56 @@
+# shinrai-ingest — the doc-ingest sidecar (:8209), the bbox TRUST spine.
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Built exactly to docs/INGEST-PLAN.md. Pin doctrine mirrors agents/hermes:
+# EVERY direct dep is exact-pinned ==X.Y.Z (supply-chain rule — no ranges;
+# a new version reaches us only via an intentional bump here + `uv lock`).
+#
+# Layout note (one deviation from DESIGN-V2-SYNTHESIS §3.1's flat sketch):
+# modules live in the `shinrai_ingest/` package, not flat at the project
+# root — a flat `types.py` on the import root would shadow stdlib `types`
+# and silently break every dependency. Module NAMES are unchanged.
+#
+# PaddleOCR pins (paddleocr==2.10.0, paddlepaddle==3.3.1) deliberately do
+# NOT live here — the OCR server is a separate image lane:
+# shinrai_ingest/adapters/ocr-server/requirements.txt (INGEST-PLAN step 7).
+[build-system]
+requires = ["setuptools>=77.0,<83"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shinrai-ingest"
+version = "0.1.0"
+description = "SHINRAI doc-ingest sidecar — LiteParse text+bbox spine, ODL tables, PaddleOCR-jpn OCR seam"
+# <3.14: Rust-backed transitives (pydantic-core, pypdfium2 et al.) lack cp314
+# wheels; uv must refuse 3.14 rather than attempt a maturin source build.
+requires-python = ">=3.11,<3.14"
+license = "LicenseRef-Proprietary"
+authors = [{ name = "SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社" }]
+dependencies = [
+  "fastapi==0.136.3",
+  "uvicorn==0.49.0",
+  "python-multipart==0.0.32",
+  # The text+bbox+screenshot spine (Apache-2.0 — the LICENSE file governs;
+  # the pyproject "MIT" string upstream is cosmetic. INGEST-PLAN A12).
+  "liteparse==2.0.7",
+  # Tables lane. ==2.4.7 is a LICENSE GATE (C1): the >=0.5.0 range straddles
+  # the pre-2.0 MPL→2.0 Apache top-level switch; the 2.4.7 fat JAR was
+  # audited clean. Re-run `unzip -l` + license scan on EVERY bump (C4).
+  "opendataloader-pdf==2.4.7",
+  # The ONLY rasterizer/cropper in this tree (PyMuPDF=AGPL, poppler=GPL,
+  # ghostscript=AGPL are BANNED — enforced by tests/test_banned_deps.py).
+  "pypdfium2==5.9.0",
+  "pillow==12.2.0",
+]
+
+[dependency-groups]
+dev = [
+  "pytest==9.0.3",
+  "httpx==0.28.1",
+]
+
+[tool.setuptools]
+packages = ["shinrai_ingest", "shinrai_ingest.adapters"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

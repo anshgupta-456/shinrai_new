@@ -1,0 +1,13 @@
+pyproject.toml
+shinrai_ingest/__init__.py
+shinrai_ingest/chunker.py
+shinrai_ingest/interfaces.py
+shinrai_ingest/types.py
+shinrai_ingest.egg-info/PKG-INFO
+shinrai_ingest.egg-info/SOURCES.txt
+shinrai_ingest.egg-info/dependency_links.txt
+shinrai_ingest.egg-info/requires.txt
+shinrai_ingest.egg-info/top_level.txt
+shinrai_ingest/adapters/__init__.py
+tests/test_banned_deps.py
+tests/test_chunker.py
