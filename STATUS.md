@@ -1,5 +1,5 @@
 # STATUS — SHINRAI rebuild · one-glance current state
-> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-06-10
+> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-06-11
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
@@ -7,8 +7,8 @@ Rebuilding SHINRAI from zero after the 2026-06-10 wipe — **better than before*
 survivability-first, one max-squeezed model, adversarially-verified at every layer.
 
 **P4 build ladder steps 7–10 SHIPPED on main** (GBrain · FE shell · TRUST verifier · persona mesh skeleton).
-**P5 MERGED to `main` (2026-06-10). P6 product deploy LIVE on WS loopback — verified 14/14.**
-**→ NEXT: cloudflared / live domain · chrome-devtools full-stack · P7/P8 hardening + GA.**
+**P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
+**→ NEXT: rotate tunnel token (last ops step) · P8 hardening.**
 
 ## ✅ DONE (committed + pushed to GitHub `jaishy0x/SHINRAI` + on-prem Forgejo)
 | Phase | What |
@@ -33,19 +33,33 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 ## ✅ P5 SHIPPED (merged `main` @ `75c08ae`)
 Four license-vetted fixtures · `vet.py` gate · live ingest→GBrain · MHLW citation doc · WS E: archive.
 
-## ▶ P6 progress (WS loopback LIVE 2026-06-10)
+## ✅ P6 SHIPPED (live domains 2026-06-11)
 | Item | Status |
 |---|---|
-| `ws-product-deploy.sh` | ✅ FE :3137 · BE :3001 · GBrain :8210 · Ingest :8209 · runtimes :8801/:8802 |
-| `SHINRAI_MOAT_SECRET` | ✅ Auto-generated in `~/.shinrai/product.env` on WS (same value → runtime homes `MOAT_SECRET` + BE container) |
-| `ws-full-verify.sh` | ✅ 14/14 ALL GREEN (genius 256K KV, product smoke) |
-| Live domain | ⏳ `shinrai.shristyverse.com` still needs cloudflared cutover |
+| Public FE | ✅ https://shinrai.shristyverse.com/login → 200 |
+| Public BE | ✅ https://shinrai-api.shristyverse.com/health → JSON OK |
+| CORS | ✅ `access-control-allow-origin: https://shinrai.shristyverse.com` |
+| `ws-product-smoke.sh` | ✅ ALL GREEN after ingress |
+| `SHINRAI_MOAT_SECRET` | ✅ 64-char in `~/.shinrai/product.env` (not in git) |
+| **Tech debt** | ✅ `ingress-shim` removed (CF dashboard fixed 2026-06-11). ⏳ Rotate tunnel token (was in chat). |
 
-## ▶ NEXT (P6 finish → P8)
-- **P6** — cloudflared tunnel to loopback :3137; chrome-devtools full-stack on live domain.
-- **P7/P8** — Security pass · brand engraving · load verify · restore drill · GA.
+## ✅ P7 VERIFIED (live domain 2026-06-11)
+| Check | Result |
+|---|---|
+| Login (corp + edu) | ✅ tenant-only, no password |
+| Assistant EN turn | ✅ SSE stream + sources panel |
+| Assistant JA turn | ✅ UI chrome JA + turn completes |
+| Edu nav gating | ✅ Grading/Exams (no Email/Calendar/Brain) |
+| Edu⟂Corp API | ✅ cross-ns chat → 404 |
+| `ws-full-verify.sh` | ✅ 19/19 |
+| `ws-product-smoke.sh` | ✅ ALL GREEN |
+| Ingress shim | ✅ removed (CF dashboard fixed) |
 
-**Live-domain reality check:** `shinrai.shristyverse.com` stays DOWN until P6 deploy. Mac dev: BE :3001 + FE :3137 (proxy `/agent/*` → BE). Chrome-verify mandatory at P7.
+## ▶ NEXT (P8 → GA)
+- **Founder/ops** — Rotate Cloudflare tunnel token (last item before GA prep).
+- **P8** — Security pass · brand engraving · load verify · restore drill · real executors (email/calendar behind moat).
+
+**Live now:** https://shinrai.shristyverse.com · https://shinrai-api.shristyverse.com · loopback unchanged. Login: tenant `tenant-corp-0001` + Corporate (no password).
 
 ## How to continue
 Implement → re-run gates (moat byte-parity, BE smokes, ingest/brain pytest, FE tsc) + chrome-devtools on the dev stack → commit → `git push origin main` (→ both remotes) → next step.

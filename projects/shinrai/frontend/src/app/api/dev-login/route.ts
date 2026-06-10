@@ -1,9 +1,9 @@
 import jwt from "jsonwebtoken";
 import { NextResponse } from "next/server";
 
-/** Dev-only login — mints an HS256 JWT matching BE requireAuth. Never enable in production. */
+/** On-prem demo login — mints an HS256 JWT matching BE requireAuth. Gated by SHINRAI_ALLOW_DEV_LOGIN. */
 export async function POST(req: Request) {
-    if (process.env.NODE_ENV === "production") {
+    if (process.env.SHINRAI_ALLOW_DEV_LOGIN !== "1") {
         return new NextResponse("forbidden", { status: 403 });
     }
     const secret = process.env.SUPABASE_JWT_SECRET;

@@ -15,6 +15,7 @@ const zenOld = Zen_Old_Mincho({ weight: ["400", "700"], subsets: ["latin"], vari
 export const metadata: Metadata = {
     title: "SHINRAI",
     description: "Trust, on-prem — Shristyverse G.K",
+    icons: { icon: "/icon" },
 };
 
 const themeBoot = `(function(){try{var s=localStorage.getItem('shinrai.session');if(!s)return;var j=JSON.parse(s);var m=j.theme||'system';var r=m==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):m;document.documentElement.dataset.theme=r;}catch(e){}})();`;

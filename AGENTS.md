@@ -8,6 +8,12 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-06-11 P6/P7 LIVE on public domains.** `shinrai.shristyverse.com` + `shinrai-api.shristyverse.com`
+> serve 200 via containerized cloudflared on `shinrai-net`. CF dashboard Public Hostnames fixed
+> (`core-fe:3137` / `core-be:3001`); **ingress-shim removed.** ⏳ Rotate tunnel token (transited chat).
+> Secrets: `/home/dev/.shinrai/product.env` + `cloudflared-credentials.json` (never in git).
+> BE `CORS_ORIGIN=https://shinrai.shristyverse.com`. WS canonical checkout: `/home/dev/projects/shinrai-ws`.
+
 > 💥 **2026-06-10 THE WIPE.** A rogue AI agent deleted: the Mac workspace (`~/Desktop/SHRISYVERSE-WS`,
 > incl. the SHINRAI-Core git repo + the frozen oracle clone), the WS source trees (`/mnt/e/mac-share/projects/*`),
 > ALL docker images+volumes (live product, genius, supabase, tenant data), ALL models
@@ -220,12 +226,20 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
 - Give Claude Code one bounded slice at a time with explicit PM go; do not dump bulk onboarding or multi-step playbooks in one message.
 - When `STATUS.md` and `ROADMAP.md` disagree on phase numbering, follow `STATUS.md`.
 - On WS, run only one GPU LLM at a time — switch models by name via `ops/ws-llm-switch.sh`, not by running both concurrently.
-- Do not commit or push unless the founder explicitly asks.
+- Do not commit or push unless the founder explicitly asks; when authorized to proceed, PM has full autonomy for merge, deploy, and MOAT_SECRET auto-provision (founder need not know the secret).
+- Compulsory workflows (greploop, claude-code-supervisor) run one-by-one in sequence, not batched.
 
 ## Learned Workspace Facts
 
 - WS canonical repo checkout: `/home/dev/projects/shinrai-ws` — use for ops scripts and `.env`; avoid relying on `/mnt/d` paths alone in deploy/smoke scripts.
 - Two switchable LLMs on WS (mutually exclusive): Gemma 4 26B-A4B QAT + mmproj (`genius`, :8003) and CohereLabs/North-Mini-Code (`north`); switch with `bash ops/ws-llm-switch.sh {genius|north|status}`.
 - Production genius KV uses `llama-cpp-turboquant:cuda` via `GENIUS_LLAMACPP_IMAGE` with `-ctk turbo4 -ctv turbo4`; embed/rerank stay on pinned upstream `LLAMACPP_IMAGE`.
-- `ops/ws-full-verify.sh` is the end-to-end WS harness (embed, rerank, genius, north switch, product stack).
-- P4 build ladder is complete on `main`; next step per `STATUS.md` is P5 (license-vetted real datasets through real ingest paths).
+- `ops/ws-full-verify.sh` is the end-to-end WS harness; 14/14 green includes genius, embed, rerank, and product stack on loopback.
+- P5 merged to `main` @ `75c08ae`; P6 product stack live on WS loopback; next per `STATUS.md`: cloudflared + live domain.
+- Mac FE access requires SSH tunnel: `ssh -N -L 3137:127.0.0.1:3137 shristyverse-win`.
+- Login is tenant ID + product only (no password): `tenant-corp-0001`/Corporate, `tenant-edu-0001`/Education.
+- `SHINRAI_ALLOW_DEV_LOGIN=1` gates `/api/dev-login` (not `NODE_ENV`) in the production FE container.
+- WS `git pull` via Forgejo localhost hangs; deploy via Mac→WS tar sync + `SHINRAI_SKIP_GIT_PULL=1`.
+- `SHINRAI_MOAT_SECRET` auto-generated in `~/.shinrai/product.env` on WS on first deploy.
+- Greptile GitHub App not installed on `jaishy0x/SHINRAI` (greploop blocked until installed).
+- `claude-agent.sh` hangs non-interactively from Cursor; use PM path or interactive Claude Code.

@@ -7,6 +7,7 @@ const nextConfig: NextConfig = {
     reactStrictMode: true,
     async rewrites() {
         return [
+            { source: "/favicon.ico", destination: "/icon" },
             {
                 source: "/agent/:path*",
                 destination: `${beTarget}/agent/:path*`,

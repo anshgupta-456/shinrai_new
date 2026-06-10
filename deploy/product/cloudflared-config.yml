@@ -1,0 +1,11 @@
+# cloudflared local ingress (P6) — Path A: locally-managed run mode.
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+# Credentials mount comes from ~/.shinrai (never in git).
+tunnel: 63218949-4717-4551-a825-4b1932bca56a
+credentials-file: /etc/cloudflared/credentials.json
+ingress:
+  - hostname: shinrai.shristyverse.com
+    service: http://core-fe:3137
+  - hostname: shinrai-api.shristyverse.com
+    service: http://core-be:3001
+  - service: http_status:404

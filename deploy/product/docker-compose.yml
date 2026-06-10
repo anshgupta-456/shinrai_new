@@ -57,7 +57,7 @@ services:
       PORT: "3001"
       SHINRAI_DB_PATH: /data/shinrai.db
       SHINRAI_BRAIN_URL: http://gbrain:8210
-      CORS_ORIGIN: http://127.0.0.1:3137
+      CORS_ORIGIN: https://shinrai.shristyverse.com
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET in deploy/product/.env}
       SHINRAI_MOAT_SECRET: ${SHINRAI_MOAT_SECRET:?set SHINRAI_MOAT_SECRET in deploy/product/.env}
       SHINRAI_AGENT_RUNTIME_URL_CORPORATE: http://host.docker.internal:${RUNTIME_PORT_CORPORATE:-8801}
@@ -83,7 +83,18 @@ services:
     environment:
       CORE_API_PROXY_TARGET: http://core-be:3001
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET}
+      SHINRAI_ALLOW_DEV_LOGIN: ${SHINRAI_ALLOW_DEV_LOGIN:-1}
       NODE_ENV: production
       PORT: "3137"
       HOSTNAME: "0.0.0.0"
     depends_on: [core-be]
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: shinrai-cloudflared
+    restart: unless-stopped
+    networks: [shinrai-net]
+    volumes:
+      - ./cloudflared-config.yml:/etc/cloudflared/config.yml:ro
+      - ${CLOUDFLARED_CREDENTIALS_FILE:?set CLOUDFLARED_CREDENTIALS_FILE in ~/.shinrai/product.env}:/etc/cloudflared/credentials.json:ro
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
