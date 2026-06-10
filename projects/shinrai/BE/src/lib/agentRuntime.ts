@@ -22,14 +22,21 @@
  *   GET  /v1/runs/{id}/events → DATA-ONLY SSE (`data: <json>`, event name INSIDE
  *   the JSON `event` field; `: keepalive` comments; `: stream closed` terminal):
  *     message.delta{delta} · reasoning.available{text} · tool.started{tool,preview}
- *     · tool.completed{tool,duration,error} · approval.request{...} ·
- *     run.completed{output,usage} · run.failed{error} · run.cancelled
+ *     · tool.completed{tool,duration,error} · tool.result{tool,approval_draft}
+ *     · approval.request{...} · run.completed{output,usage} · run.failed{error}
+ *     · run.cancelled
+ *   POST /v1/runs {input, instructions?, session_id?, user_id?} → 202 {run_id}
+ *   (user_id = the TENANT, bound into the runtime's session contextvars so the
+ *   mint tools read it from the key-gated run context, never from model input)
  *   POST /v1/runs/{id}/approval {choice} · POST /v1/runs/{id}/stop
  *
  * Moat doctrine: hermes-native approval semantics (once/session/always) are NOT
  * a SHINRAI execution path — any approval.request that surfaces here is DENIED
  * (fail-closed) and logged. SHINRAI approvals are per-draft HMAC tokens minted
- * by mint-only tools and landed solely via Core's POST /agent/approve (P4·5).
+ * by the mint-only tools; the `tool.result` frame carries the draft, Core
+ * persists the token BYTE-INTACT (never re-signed — invariant #1) into the
+ * ns-gated approvals store and emits `approval_draft`; landing happens solely
+ * via Core's verified POST /agent/approve (the one-shot CAS).
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -38,6 +45,9 @@ import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import type { Product } from "./product.ts";
 import type { SseEmitter } from "../events/emitter.ts";
+import type { ApprovalActionKind } from "../../../moat/hmac/agentApprovals.types.ts";
+import { APPROVAL_ACTION_KINDS } from "./moat.ts";
+import { getDb } from "../db/shinraiDb.ts";
 
 /** Wall-clock cap for one turn (the genius thinks unlimited; the HTTP turn must not). */
 const TURN_TIMEOUT_MS = Number(process.env.SHINRAI_TURN_TIMEOUT_MS) || 10 * 60 * 1000;
@@ -148,6 +158,53 @@ interface HermesEvent {
     duration?: number;
     error?: boolean | string;
     output?: string;
+    /** Only on `tool.result` frames (the mint-only approval draft). */
+    approval_draft?: unknown;
+}
+
+/** Bounds for an inbound approval-draft frame (fail-closed validation — the
+ *  runtime is an untrusted protocol peer). The token bound sits far above any
+ *  real moat token (~600B) but stops a hostile runtime bloating the DB. */
+const DRAFT_TOKEN_MAX_BYTES = 8192;
+const DRAFT_TEXT_MAX = 4000;
+
+interface ValidatedDraft {
+    draft_id: string;
+    action_kind: ApprovalActionKind;
+    title: string;
+    summary: string;
+    token: string;
+    expires_at: string;
+}
+
+/** Validate a tool.result approval_draft payload. Null = drop (fail-closed). */
+function validateApprovalDraft(raw: unknown): ValidatedDraft | null {
+    if (typeof raw !== "object" || raw === null) return null;
+    const d = raw as Record<string, unknown>;
+    if (d["__shinrai_approval_draft__"] !== true) return null;
+    const { draft_id, action_kind, title, summary, token, expires_at } = d;
+    if (typeof draft_id !== "string" || !/^draft_[0-9a-f]{32}$/.test(draft_id)) return null;
+    if (
+        typeof action_kind !== "string" ||
+        !(APPROVAL_ACTION_KINDS as readonly string[]).includes(action_kind)
+    ) {
+        return null;
+    }
+    // token: exactly one '.', non-empty halves, bounded (verify happens at
+    // landing — Core never re-signs and never trusts these display fields).
+    if (typeof token !== "string" || token.length > DRAFT_TOKEN_MAX_BYTES) return null;
+    const dot = token.indexOf(".");
+    if (dot <= 0 || dot === token.length - 1 || token.indexOf(".", dot + 1) !== -1) return null;
+    if (typeof title !== "string" || typeof summary !== "string") return null;
+    if (typeof expires_at !== "string" || expires_at.length > 64) return null;
+    return {
+        draft_id,
+        action_kind: action_kind as ApprovalActionKind,
+        title: title.slice(0, DRAFT_TEXT_MAX),
+        summary: summary.slice(0, DRAFT_TEXT_MAX),
+        token,
+        expires_at,
+    };
 }
 
 // ── the turn ─────────────────────────────────────────────────────────────────
@@ -236,6 +293,9 @@ export function runChatTurn(opts: {
                 input: message,
                 instructions: persona.system_message,
                 session_id: sessionId,
+                // The TENANT identity for the run (key-gated body — the model
+                // never controls it). Mint tools fail closed without it.
+                user_id: tenant,
             }),
         });
         if (res.status !== 202) {
@@ -343,6 +403,44 @@ export function runChatTurn(opts: {
                             name,
                             ok: !ev.error,
                             elapsed_ms: elapsed,
+                        });
+                        break;
+                    }
+                    case "tool.result": {
+                        // The mint-only approval draft. Validate fail-closed,
+                        // persist the token BYTE-INTACT (never re-signed —
+                        // invariant #1) into THIS turn's ns, then surface the
+                        // approval card. A malformed frame is dropped silently.
+                        const draft = validateApprovalDraft(ev.approval_draft);
+                        if (draft === null) break;
+                        try {
+                            getDb().open(tenant, product).insertDraft({
+                                draft_id: draft.draft_id,
+                                action_kind: draft.action_kind,
+                                token: draft.token,
+                                title: draft.title,
+                                summary: draft.summary,
+                                expires_at: draft.expires_at,
+                            });
+                        } catch (dbErr) {
+                            // Duplicate draft_id replayed by the runtime, or a
+                            // store failure: do NOT surface a card that can't
+                            // land (fail-closed).
+                            // eslint-disable-next-line no-console
+                            console.warn(
+                                `[agent-runtime] approval draft persist failed (run ${run_id}):`,
+                                dbErr,
+                            );
+                            break;
+                        }
+                        emitter.emit({
+                            type: "approval_draft",
+                            draft_id: draft.draft_id,
+                            action_kind: draft.action_kind,
+                            title: draft.title,
+                            summary: draft.summary,
+                            token: draft.token,
+                            expires_at: draft.expires_at,
                         });
                         break;
                     }
