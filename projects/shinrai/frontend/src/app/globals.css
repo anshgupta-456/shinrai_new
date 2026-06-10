@@ -1,0 +1,114 @@
+@import "tailwindcss";
+
+@theme {
+  --color-cream: #faf6f0;
+  --color-ink: #1c1917;
+  --color-panel: #ffffff;
+  --color-border: #e7e0d5;
+  --color-terracotta: #c45c3e;
+  --color-gold: #b8860b;
+  --color-muted: #78716c;
+  --color-success: #2d6a4f;
+  --color-danger: #9b2226;
+  --font-display: "Fraunces", "Zen Old Mincho", Georgia, serif;
+  --font-body: "Inter", "Zen Kaku Gothic New", system-ui, sans-serif;
+}
+
+:root {
+  color-scheme: light;
+  --bg: var(--color-cream);
+  --fg: var(--color-ink);
+  --surface: var(--color-panel);
+  --line: var(--color-border);
+  --accent: var(--color-terracotta);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #141210;
+  --fg: #f5f0e8;
+  --surface: #1f1c19;
+  --line: #3d3832;
+  --accent: #e07a5f;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.shinrai-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.75rem;
+}
+
+.shinrai-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.875rem;
+  font-size: 0.875rem;
+  font-weight: 500;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.shinrai-btn-primary {
+  background: var(--accent);
+  color: white;
+}
+
+.shinrai-btn-primary:hover {
+  filter: brightness(1.05);
+}
+
+.shinrai-btn-ghost {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--fg);
+}
+
+.shinrai-btn-ghost:hover {
+  background: color-mix(in srgb, var(--line) 40%, transparent);
+}
+
+.prose-assistant {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+
+.citation-ref {
+  color: var(--accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.citation-ref:hover {
+  text-decoration: underline;
+}
+
+@keyframes handover-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.handover-banner {
+  animation: handover-pulse 1.2s ease-in-out 2;
+}

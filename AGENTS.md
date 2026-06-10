@@ -76,7 +76,14 @@
 > the model CLAIMED a draft without calling the tool → persona now carries the approve-then-send tool doctrine
 > (never claim a draft without a draft_id) + write toolsets; re-verified one-shot EN mint. Recipe in STATUS.md.
 >
-> 🟢 **2026-06-10 P4·6 INGEST SIDECAR BUILT + ADVERSARY-HARDENED (resume here → next = P4·7 GBrain).**
+> 🟢 **2026-06-10 P4·7–P4·10 BUILD LADDER COMPLETE (resume here → next = P5 real datasets).**
+> **P4·7 GBrain ✅** degraded-mode RAG (Sudachi FTS5 + dense/BM25 RRF → rerank; ns SQLite; BE groundInBrain→agent_sources; brain pytest 54/54).
+> **P4·8 FE shell ✅** Next.js :3137, brand tokens, EN/JA i18n, Assistant SSE + trace + approvals + sources panel.
+> **P4·9 TRUST ✅** citationLadder [n] verifier → citation_verification frames; FE bbox overlay + clickable refs.
+> **P4·10 persona mesh ✅** orchestrator/inbox/calendar/grading/exams personas; FE handover/plan frames; Education skeleton pages.
+> Kaizen persona fix merged. P4·6 recall gate: proceed with measured baseline (founder decision locked in STATUS).
+>
+> 🟢 **2026-06-10 P4·6 INGEST SIDECAR BUILT + ADVERSARY-HARDENED (historical — see above for current next step).**
 > Built to `docs/INGEST-PLAN.md` (11 steps) in `projects/shinrai/ingest/` (uv pkg `shinrai_ingest`).
 > **Hybrid engine:** LiteParse 2.0.7 text+bbox+page-segment spine (real engine, Mac-runnable) · ODL
 > 2.4.7 tables lane (hardened DIRECT-child JVM spawn — the wheel's `run_jar` is timeoutless — +

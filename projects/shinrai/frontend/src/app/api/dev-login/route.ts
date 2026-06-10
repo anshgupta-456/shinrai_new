@@ -1,0 +1,23 @@
+import jwt from "jsonwebtoken";
+import { NextResponse } from "next/server";
+
+/** Dev-only login — mints an HS256 JWT matching BE requireAuth. Never enable in production. */
+export async function POST(req: Request) {
+    if (process.env.NODE_ENV === "production") {
+        return new NextResponse("forbidden", { status: 403 });
+    }
+    const secret = process.env.SUPABASE_JWT_SECRET;
+    if (!secret) {
+        return new NextResponse("SUPABASE_JWT_SECRET not configured", { status: 503 });
+    }
+    const body = (await req.json()) as { tenantId?: string; product?: string };
+    const tenantId = body.tenantId?.trim();
+    if (!tenantId) {
+        return new NextResponse("tenantId required", { status: 400 });
+    }
+    const token = jwt.sign({ sub: tenantId, role: "authenticated" }, secret, {
+        algorithm: "HS256",
+        expiresIn: "12h",
+    });
+    return NextResponse.json({ token, product: body.product ?? "corporate" });
+}

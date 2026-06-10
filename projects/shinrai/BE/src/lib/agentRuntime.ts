@@ -49,6 +49,7 @@ import type { SseEmitter } from "../events/emitter.ts";
 import type { ApprovalActionKind } from "../../../moat/hmac/agentApprovals.types.ts";
 import { APPROVAL_ACTION_KINDS } from "./moat.ts";
 import { getDb } from "../db/shinraiDb.ts";
+import { verifyCitations } from "./citationLadder.ts";
 
 /** Wall-clock cap for one turn (the genius thinks unlimited; the HTTP turn must not). */
 const TURN_TIMEOUT_MS = Number(process.env.SHINRAI_TURN_TIMEOUT_MS) || 10 * 60 * 1000;
@@ -467,6 +468,11 @@ export function runChatTurn(opts: {
                         break;
                     case "run.completed": {
                         const content = typeof ev.output === "string" ? ev.output : "";
+                        if (grounding && grounding.citations.length > 0) {
+                            for (const v of verifyCitations(content, grounding.citations)) {
+                                emitter.emit(v);
+                            }
+                        }
                         emitter.emit({
                             type: "message",
                             role: "assistant",

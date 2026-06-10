@@ -53,15 +53,16 @@
 - [x] `byte_parity_test.mjs` green **20/20** (2 cross-lang vulns found+fixed) + save-generator **6/6** (anchor).
 - [x] Oracle preserved as Forgejo repo `shinrai-oracle-20260519` (read-only reference).
 
-## P4 — CORE RE-ARCHITECTURE  ▶ IN PROGRESS (build ladder; step-level status in STATUS.md)
+## P4 — CORE RE-ARCHITECTURE  ✅ DONE (build ladder complete; P5 next)
 > Ladder (DESIGN-V2-SYNTHESIS §3.2): 1 moat✅ · 2 events✅ · 3 BE skeleton✅ · 4 hermes vendor✅ ·
 > 5 moat-in-loop✅ (mint-only write tools, mutation-proven A–G + LIVE vs the 26B) ·
 > 5b kaizen loop✅ (offline propose-only improvement agent; allow-listed targets; first live run caught the
-> claim-without-mint incident → branch `kaizen/20260610-051359` awaits founder merge) ·
+> claim-without-mint incident → merged `kaizen/20260610-051359`) ·
 > 6 ingest(bbox TRUST)✅ BUILT+adversary-hardened (LiteParse spine·ODL tables·PaddleOCR-jpn; Mac 99/99;
 >   20 adversarial findings fixed; AGPL-clean image (PDF+text+office/image funnel; gs excluded by
 >   --no-install-recommends); **recall gate founder-gated**, see STATUS.md) ·
-> **7 GBrain ← NEXT** (degraded-mode RAG first) · 8 FE shell · 9 TRUST chain · 10 persona mesh + Education.
+> **7 GBrain ✅** (degraded-mode RAG first) · **8 FE shell ✅** · **9 TRUST chain ✅** · **10 persona mesh + Education skeleton ✅**
+> **← NEXT: P5 real datasets**
 
 > **DESIGN OF RECORD: `docs/PRODUCT-DESIGN.md`** (founder vision 2026-06-10): hermes-agent soul ×
 > Odysseus skin × persona-mesh agents with visible handover × SOTA on-prem graph-RAG brain.

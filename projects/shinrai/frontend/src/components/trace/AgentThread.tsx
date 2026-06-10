@@ -1,0 +1,156 @@
+"use client";
+
+import type { AnswerCitation, ApprovalActionKind, CitationVerification, PlanStep } from "@core-events";
+import { ApprovalCard, type ApprovalDraftView } from "@/components/approvals/ApprovalCard";
+import { HandoverBanner, PlanWindow } from "@/components/trace/PlanWindow";
+import { useApp } from "@/lib/app-context";
+import { personaLabel } from "@/lib/i18n";
+import { useMemo } from "react";
+
+export interface TraceTurn {
+    id: string;
+    role: "user" | "assistant";
+    content: string;
+    persona?: string;
+    thinking?: string;
+    drafts: ApprovalDraftView[];
+    citations: AnswerCitation[];
+    verifications: Record<number, CitationVerification>;
+    handover?: { from: string; to: string; reason?: string };
+    planSteps: PlanStep[];
+    streaming?: boolean;
+    error?: string;
+}
+
+interface AgentThreadProps {
+    turns: TraceTurn[];
+    activeCitationRef: number | null;
+    onCitationClick: (ref: number) => void;
+    onDraftResolved: (turnId: string, draftId: string) => void;
+}
+
+export function AgentThread({
+    turns,
+    activeCitationRef,
+    onCitationClick,
+    onDraftResolved,
+}: AgentThreadProps) {
+    const { locale } = useApp();
+
+    return (
+        <div className="flex flex-col gap-6">
+            {turns.map((turn) => (
+                <article key={turn.id} className="space-y-3">
+                    {turn.handover && (
+                        <HandoverBanner
+                            from={turn.handover.from}
+                            to={turn.handover.to}
+                            reason={turn.handover.reason}
+                        />
+                    )}
+                    {turn.planSteps.length > 0 && <PlanWindow steps={turn.planSteps} />}
+                    <div
+                        className={`rounded-xl px-4 py-3 ${
+                            turn.role === "user"
+                                ? "ml-8 bg-[color-mix(in_srgb,var(--accent)_12%,transparent)]"
+                                : "mr-8 shinrai-card"
+                        }`}
+                    >
+                        {turn.role === "assistant" && turn.persona && (
+                            <p className="mb-2 text-xs font-medium text-[var(--color-muted)]">
+                                {personaLabel(locale, turn.persona)}
+                            </p>
+                        )}
+                        <div className="prose-assistant">
+                            {renderContent(turn.content, turn.citations, activeCitationRef, onCitationClick)}
+                        </div>
+                        {turn.thinking && (
+                            <details className="mt-3 text-xs text-[var(--color-muted)]">
+                                <summary>CoT</summary>
+                                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap">
+                                    {turn.thinking}
+                                </pre>
+                            </details>
+                        )}
+                        {turn.streaming && (
+                            <span className="mt-2 inline-block h-4 w-1 animate-pulse bg-[var(--accent)]" />
+                        )}
+                        {turn.error && (
+                            <p className="mt-2 text-sm text-[var(--color-danger)]">{turn.error}</p>
+                        )}
+                    </div>
+                    {turn.drafts.map((d) => (
+                        <ApprovalCard
+                            key={d.draft_id}
+                            draft={d}
+                            onResolved={(draftId) => onDraftResolved(turn.id, draftId)}
+                        />
+                    ))}
+                </article>
+            ))}
+        </div>
+    );
+}
+
+function renderContent(
+    content: string,
+    citations: AnswerCitation[],
+    activeRef: number | null,
+    onCitationClick: (ref: number) => void,
+) {
+    const parts = content.split(/(\[\d+\])/g);
+    return parts.map((part, i) => {
+        const m = /^\[(\d+)\]$/.exec(part);
+        if (!m) return <span key={i}>{part}</span>;
+        const ref = Number(m[1]);
+        const known = citations.some((c) => c.ref === ref);
+        return (
+            <button
+                key={i}
+                type="button"
+                className={`citation-ref ${activeRef === ref ? "underline" : ""}`}
+                onClick={() => known && onCitationClick(ref)}
+                disabled={!known}
+            >
+                [{ref}]
+            </button>
+        );
+    });
+}
+
+export function useEmptyTurn(id: string, role: TraceTurn["role"], content: string): TraceTurn {
+    return useMemo(
+        () => ({
+            id,
+            role,
+            content,
+            drafts: [],
+            citations: [],
+            verifications: {},
+            planSteps: [],
+        }),
+        [id, role, content],
+    );
+}
+
+export function parseApprovalDraft(raw: Record<string, unknown>): ApprovalDraftView | null {
+    const draft_id = raw.draft_id;
+    const action_kind = raw.action_kind;
+    const title = raw.title;
+    const summary = raw.summary;
+    if (
+        typeof draft_id !== "string" ||
+        typeof action_kind !== "string" ||
+        typeof title !== "string" ||
+        typeof summary !== "string"
+    ) {
+        return null;
+    }
+    return {
+        draft_id,
+        action_kind: action_kind as ApprovalActionKind,
+        title,
+        summary,
+        expires_at: typeof raw.expires_at === "string" ? raw.expires_at : undefined,
+    };
+}

@@ -12,6 +12,8 @@
   },
   "scripts": {
     "test:ingest": "cd ingest && uv run pytest -q",
-    "test": "npm run test --workspace=BE && npm run test:ingest"
+    "test:brain": "cd brain && uv run pytest -q",
+    "test:fe": "npm run typecheck --workspace=frontend",
+    "test": "npm run test --workspace=BE && npm run test:ingest && npm run test:brain"
   }
 }

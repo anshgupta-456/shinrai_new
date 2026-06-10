@@ -1,0 +1,127 @@
+export type Locale = "en" | "ja";
+
+export type Product = "corporate" | "education";
+
+const en = {
+    brand: "SHINRAI",
+    tagline: "Trust, on-prem",
+    login: "Sign in",
+    tenant: "Tenant ID",
+    product: "Product",
+    corporate: "Corporate",
+    education: "Education",
+    continue: "Continue",
+    signOut: "Sign out",
+    assistant: "Assistant",
+    email: "Email",
+    calendar: "Calendar",
+    meetings: "Meetings",
+    files: "Files",
+    brain: "Brain",
+    approvals: "Approvals",
+    settings: "Settings",
+    grading: "Grading",
+    exams: "Exams",
+    newChat: "New chat",
+    send: "Send",
+    thinking: "Thinking…",
+    sources: "Sources",
+    approve: "Approve & Send",
+    reject: "Reject",
+    pendingApprovals: "Pending approvals",
+    noApprovals: "No pending approvals",
+    noSources: "No sources for this turn",
+    page: "Page",
+    handover: "Handover",
+    plan: "Plan",
+    locale: "Language",
+    theme: "Theme",
+    themeLight: "Light",
+    themeDark: "Dark",
+    themeSystem: "System",
+    composerPlaceholder: "Ask anything…",
+    runtimeUnavailable: "Agent runtime unavailable",
+    educationGradingTitle: "AI Grading",
+    educationGradingDesc: "Upload answer sheets, review AI grades with evidence overlays.",
+    educationExamsTitle: "Exam Authoring",
+    educationExamsDesc: "Draft exams from ingested sources — teacher approves before publish.",
+    stubPage: "Coming in the next vertical slice",
+    verificationSupported: "Supported",
+    verificationPartial: "Partial",
+    verificationUnsupported: "Unsupported",
+    bboxOverlay: "Evidence region",
+};
+
+export type MessageKey = keyof typeof en;
+export type Messages = { [K in MessageKey]: string };
+
+const ja: Messages = {
+    brand: "SHINRAI",
+    tagline: "信頼、オンプレ",
+    login: "サインイン",
+    tenant: "テナント ID",
+    product: "プロダクト",
+    corporate: "コーポレート",
+    education: "エデュケーション",
+    continue: "続行",
+    signOut: "サインアウト",
+    assistant: "アシスタント",
+    email: "メール",
+    calendar: "カレンダー",
+    meetings: "会議",
+    files: "ファイル",
+    brain: "ナレッジ",
+    approvals: "承認",
+    settings: "設定",
+    grading: "採点",
+    exams: "試験作成",
+    newChat: "新しいチャット",
+    send: "送信",
+    thinking: "思考中…",
+    sources: "出典",
+    approve: "承認して送信",
+    reject: "却下",
+    pendingApprovals: "承認待ち",
+    noApprovals: "承認待ちはありません",
+    noSources: "このターンに出典はありません",
+    page: "ページ",
+    handover: "引き継ぎ",
+    plan: "プラン",
+    locale: "言語",
+    theme: "テーマ",
+    themeLight: "ライト",
+    themeDark: "ダーク",
+    themeSystem: "システム",
+    composerPlaceholder: "何でも聞いてください…",
+    runtimeUnavailable: "エージェントランタイムが利用できません",
+    educationGradingTitle: "AI 採点",
+    educationGradingDesc: "答案をアップロードし、根拠付きの AI 採点結果を確認します。",
+    educationExamsTitle: "試験作成",
+    educationExamsDesc: "取り込んだ資料から試験を作成 — 公開前に教員が承認します。",
+    stubPage: "次の垂直スライスで提供予定",
+    verificationSupported: "裏付けあり",
+    verificationPartial: "一部",
+    verificationUnsupported: "未裏付け",
+    bboxOverlay: "根拠領域",
+};
+
+export const catalogs: Record<Locale, Messages> = { en: en as Messages, ja };
+
+export function t(locale: Locale, key: MessageKey): string {
+    return catalogs[locale][key];
+}
+
+export function personaLabel(locale: Locale, key: string): string {
+    const map: Record<string, { en: string; ja: string }> = {
+        assistant: { en: "Assistant", ja: "アシスタント" },
+        orchestrator: { en: "Orchestrator", ja: "オーケストレータ" },
+        inbox: { en: "Inbox", ja: "受信箱" },
+        calendar: { en: "Calendar", ja: "カレンダー" },
+        meetings: { en: "Meetings", ja: "会議" },
+        files: { en: "Files", ja: "ファイル" },
+        brain: { en: "Knowledge", ja: "ナレッジ" },
+        grading: { en: "Grading", ja: "採点" },
+        exams: { en: "Exams", ja: "試験" },
+    };
+    return map[key]?.[locale] ?? key;
+}

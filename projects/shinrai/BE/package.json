@@ -12,10 +12,11 @@
     "seed": "node src/seed/seed-dev.mjs",
     "test:store": "node tests/store.smoke.mjs",
     "test:separation": "node tests/separation.smoke.mjs",
-    "test": "npm run test:store && npm run test:separation && npm run test:turn && npm run test:moat-loop && npm run test:brain-grounding",
+    "test": "npm run test:store && npm run test:separation && npm run test:turn && npm run test:moat-loop && npm run test:brain-grounding && npm run test:citation-ladder",
     "test:turn": "node --experimental-strip-types tests/turn.smoke.mjs",
     "test:moat-loop": "node --experimental-strip-types tests/moat-loop.smoke.mjs",
-    "test:brain-grounding": "node --experimental-strip-types tests/brain-grounding.smoke.mjs"
+    "test:brain-grounding": "node --experimental-strip-types tests/brain-grounding.smoke.mjs",
+    "test:citation-ladder": "node --experimental-strip-types tests/citation-ladder.smoke.mjs"
   },
   "dependencies": {
     "better-sqlite3": "^11.10.0",
