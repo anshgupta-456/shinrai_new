@@ -206,6 +206,9 @@ chk "restic E: repo"          "restic -r /mnt/e/shristyverse/backup-repo --passw
 chk "restic F: repo"          "restic -r /mnt/f/restic-snapshots-v2 --password-file /home/dev/.config/restic/password snapshots"
 chk "llm-stack-net"           "docker network inspect llm-stack-net"
 chk "drives D/E/F"            "test -d /mnt/d/projects && test -d /mnt/e/ai && test -d /mnt/f"
+# MOAT_SECRET containment: a concrete secret value may live ONLY in .env files
+# (runtime homes / Core BE, mode 600) — never in tracked source under /mnt/d/projects.
+chk "moat secret containment" "! grep -rIE --exclude='.env' --exclude-dir=node_modules --exclude-dir=.git 'MOAT_SECRET=[A-Za-z0-9+/]{16,}' /mnt/d/projects 2>/dev/null | grep -q ."
 echo "doctor: $ok ok, $fail fail"; exit $fail
 DOC
 chmod +x /usr/local/bin/campus-doctor.sh

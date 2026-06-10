@@ -6,8 +6,13 @@
 # in hermes — sharing a home across products would violate Edu⟂Corp by construction).
 #
 # Usage:
-#   bash mk-home.sh <home-dir> <product> <genius-base-url> <api-port> [api-key]
+#   bash mk-home.sh <home-dir> <product> <genius-base-url> <api-port> [api-key] [moat-secret]
 #   bash mk-home.sh /tmp/shinrai-homes/dev-corporate corporate http://127.0.0.1:8003/v1 8801
+#
+# MOAT_SECRET (6th arg, or $MOAT_SECRET in the caller env): per-deployment HMAC
+# secret for approve-then-send minting. The SAME value must reach the Core BE as
+# SHINRAI_MOAT_SECRET (Core verifies byte-intact, never re-signs). NEVER in git.
+# If absent the runtime still boots but mint tools fail closed.
 #
 # Writes: config.yaml (from home-template, endpoint substituted), SOUL.md (the
 # bilingual 信頼 identity), .env (API_SERVER_* — loopback bind + required key).
@@ -19,6 +24,7 @@ PRODUCT="${2:?product (corporate|education)}"
 GENIUS_URL="${3:?genius base url, e.g. http://llm-genius:8080/v1}"
 API_PORT="${4:?api server port}"
 API_KEY="${5:-$(openssl rand -hex 32)}"
+MOAT_SECRET="${6:-${MOAT_SECRET:-}}"
 
 case "$PRODUCT" in corporate|education) ;; *) echo "invalid product: $PRODUCT" >&2; exit 1;; esac
 
@@ -38,6 +44,11 @@ API_SERVER_PORT=${API_PORT}
 API_SERVER_KEY=${API_KEY}
 SHINRAI_PRODUCT=${PRODUCT}
 EOF
+if [[ -n "$MOAT_SECRET" ]]; then
+  echo "MOAT_SECRET=${MOAT_SECRET}" >> "$HOME_DIR/.env"
+else
+  echo "WARN: no MOAT_SECRET — mint tools will fail closed in this home" >&2
+fi
 chmod 600 "$HOME_DIR/.env"
 
 echo "$API_KEY"

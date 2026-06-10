@@ -8,8 +8,18 @@
  * defaulted.
  */
 import { buildApp, BOOT_MARKER } from "./app.ts";
+import { moatBootSelfTest } from "./lib/moat.ts";
 
 const PORT = Number(process.env.PORT) || 3051;
+
+// Moat verifier self-test BEFORE listen — a broken verifier must crash the
+// boot, not come up healthy. Unset secret = warn; approve paths fail closed.
+if (!moatBootSelfTest()) {
+    // eslint-disable-next-line no-console
+    console.warn(
+        "[shinrai-be] WARNING: SHINRAI_MOAT_SECRET unset — every approve will 403 (fail-closed)",
+    );
+}
 
 const app = buildApp();
 app.listen(PORT, () => {
