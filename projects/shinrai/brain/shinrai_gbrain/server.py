@@ -1,0 +1,287 @@
+"""GBrain v1 service (FastAPI :8210) — GBRAIN-PLAN §2.
+
+Degraded-mode retrieval, first-class: Sudachi-FTS5 BM25 + bge-m3 dense →
+RRF(k=60, 0.7/0.3) → bge-reranker top_k. Zero LLM calls. The graph layer is
+DDL-only behind SHINRAI_GBRAIN_GRAPH=1 (founder decision #3 — off until the
+golden extraction eval passes).
+
+The brain trusts NOTHING it is handed: ns guards fail closed (defense-in-
+depth — Node owns the namespace), content/limits are clamped, and backend
+failures degrade HONESTLY (flags in the response, never silently).
+"""
+from __future__ import annotations
+
+import logging
+
+import numpy as np
+from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
+
+from shinrai_gbrain import __version__
+from shinrai_gbrain.backends import EmbedClient, EmbedUnavailable, RerankClient
+from shinrai_gbrain.fusion import rrf_fuse
+from shinrai_gbrain.guards import (
+    MAX_CHUNK_CHARS,
+    MAX_CHUNKS_PER_DOC,
+    MAX_TABLES_PER_DOC,
+    GuardRejection,
+    clamp_title,
+    clamp_top_k,
+    require_doc_id,
+    require_ns,
+    require_query,
+)
+from shinrai_gbrain.nsstore import ChunkRow, NsIntegrityError, NsStore, graph_enabled
+from shinrai_gbrain.tokenize_ja import fts_match_query, wakati_text
+
+logger = logging.getLogger("shinrai-gbrain")
+
+CANDIDATE_POOL = 40   # per lane (dense / bm25)
+RERANK_POOL = 50      # fused candidates handed to the reranker
+
+
+def _chunk_rows_from_payload(
+    document_id: str, chunks: object, tables: object
+) -> list[ChunkRow]:
+    """Map the /ingest contract → ChunkRow list. Malformed entries → 422
+    (the producer is OUR ingest sidecar; garbage means something is wrong —
+    fail closed, never index a guess)."""
+    rows: list[ChunkRow] = []
+    if not isinstance(chunks, list) or len(chunks) > MAX_CHUNKS_PER_DOC:
+        raise GuardRejection(422, "chunks must be a list (bounded)", "chunks はリスト（上限あり）です")
+    for c in chunks:
+        if not isinstance(c, dict):
+            raise GuardRejection(422, "chunk entries must be objects", "chunks の要素が不正です")
+        idx = c.get("index")
+        content = c.get("content")
+        if not isinstance(idx, int) or isinstance(idx, bool) or idx < 0:
+            raise GuardRejection(422, "chunk.index must be a non-negative int", "chunk.index が不正です")
+        if not isinstance(content, str) or not content.strip():
+            raise GuardRejection(422, "chunk.content must be non-empty", "chunk.content が不正です")
+
+        def _i(key: str, default: int) -> int:
+            v = c.get(key, default)
+            return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else default
+
+        rows.append(
+            ChunkRow(
+                chunk_id=f"{document_id}:chunk:{idx}",
+                document_id=document_id,
+                title="",
+                chunk_index=idx,
+                evidence_type="chunk",
+                table_index=None,
+                content=content[:MAX_CHUNK_CHARS],
+                char_start=_i("char_start", 0),
+                char_end=_i("char_end", 0),
+                page_start=_i("page_start", 1),
+                page_end=_i("page_end", 1),
+                bbox=None,
+            )
+        )
+    if tables is None:
+        tables = []
+    if not isinstance(tables, list) or len(tables) > MAX_TABLES_PER_DOC:
+        raise GuardRejection(422, "tables must be a list (bounded)", "tables はリスト（上限あり）です")
+    for t in tables:
+        if not isinstance(t, dict):
+            continue  # tables lane is fail-soft end-to-end (ingest doctrine)
+        ti = t.get("table_index")
+        if not isinstance(ti, int) or isinstance(ti, bool) or ti < 0:
+            continue
+        content = t.get("markdown") or t.get("raw_text") or ""
+        if not isinstance(content, str) or not content.strip():
+            continue
+        page = t.get("page_number")
+        page = page if isinstance(page, int) and not isinstance(page, bool) and page >= 1 else 1
+        bbox = t.get("bbox")
+        bbox_ok = (
+            isinstance(bbox, list)
+            and len(bbox) == 4
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in bbox)
+        )
+        rows.append(
+            ChunkRow(
+                chunk_id=f"{document_id}:table:{ti}",
+                document_id=document_id,
+                title="",
+                chunk_index=len(rows),
+                evidence_type="table",
+                table_index=ti,
+                content=content[:MAX_CHUNK_CHARS],
+                char_start=0,
+                char_end=0,
+                page_start=page,
+                page_end=page,
+                bbox=[float(v) for v in bbox] if bbox_ok else None,
+            )
+        )
+    if not rows:
+        raise GuardRejection(422, "nothing to index", "インデックス対象がありません")
+    return rows
+
+
+def build_app(
+    embed: EmbedClient | None = None,
+    rerank: RerankClient | None = None,
+    data_dir: str | None = None,
+) -> FastAPI:
+    """Backends injected (tests); production wiring from env."""
+    embed = embed if embed is not None else EmbedClient()
+    rerank = rerank if rerank is not None else RerankClient()
+
+    app = FastAPI(title="shinrai-gbrain", version=__version__)
+
+    @app.exception_handler(GuardRejection)
+    async def guard_handler(request: Request, exc: GuardRejection):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": {"en": exc.detail_en, "ja": exc.detail_ja}},
+        )
+
+    @app.exception_handler(NsIntegrityError)
+    async def integrity_handler(request: Request, exc: NsIntegrityError):
+        # fail-closed: never serve from a file whose engraving disagrees
+        return JSONResponse(status_code=500, content={"error": {"en": str(exc), "ja": "名前空間の整合性エラー"}})
+
+    async def _json_body(request: Request) -> dict:
+        try:
+            body = await request.json()
+        except Exception:
+            raise GuardRejection(422, "body must be JSON", "JSON ボディが必要です") from None
+        if not isinstance(body, dict):
+            raise GuardRejection(422, "body must be a JSON object", "JSON オブジェクトが必要です")
+        return body
+
+    @app.get("/health")
+    async def health():
+        return {
+            "ok": True,
+            "service": "shinrai-gbrain",
+            "version": __version__,
+            "graph_enabled": graph_enabled(),
+            "embed_configured": embed.configured,
+            "rerank_configured": rerank.configured,
+        }
+
+    @app.post("/index")
+    async def index(request: Request):
+        body = await _json_body(request)
+        tenant_id, product = require_ns(body.get("tenant_id"), body.get("product"))
+        document_id = require_doc_id(body.get("document_id"))
+        title = clamp_title(body.get("title"))
+        source_kind = body.get("source_kind")
+        source_kind = source_kind if isinstance(source_kind, str) and len(source_kind) <= 64 else "text"
+        rows = _chunk_rows_from_payload(document_id, body.get("chunks"), body.get("tables"))
+
+        def work() -> dict:
+            # Embed FIRST (slow, networked) — only a fully-embedded set ever
+            # touches the store (no half-indexed documents, GBRAIN-PLAN §0).
+            try:
+                embs = embed.embed([r.content for r in rows])
+            except EmbedUnavailable as exc:
+                logger.warning("index honest-fail (embed down): %s", exc)
+                raise GuardRejection(
+                    503,
+                    "embedding backend unavailable — document not indexed",
+                    "埋め込みバックエンドが利用できないため、インデックスしていません",
+                ) from exc
+            wakatis = [wakati_text(r.content) for r in rows]
+            store = NsStore(tenant_id, product, base_dir=data_dir)
+            try:
+                n = store.replace_document(document_id, title, source_kind, rows, embs, wakatis)
+            finally:
+                store.close()
+            return {"ok": True, "document_id": document_id, "chunks_indexed": n}
+
+        result = await run_in_threadpool(work)
+        logger.info(
+            "index ok tenant=%s product=%s doc=%s chunks=%d",
+            tenant_id, product, document_id, result["chunks_indexed"],
+        )
+        return result
+
+    @app.post("/search")
+    async def search(request: Request):
+        body = await _json_body(request)
+        tenant_id, product = require_ns(body.get("tenant_id"), body.get("product"))
+        query = require_query(body.get("query"))
+        top_k = clamp_top_k(body.get("top_k"))
+        doc_filter = body.get("document_id")
+        doc_filter = require_doc_id(doc_filter) if doc_filter is not None else None
+
+        def work() -> dict:
+            store = NsStore(tenant_id, product, base_dir=data_dir)
+            try:
+                dense_used = True
+                dense_ids: list[int] = []
+                try:
+                    qmat = embed.embed([query])
+                    qvec = qmat[0]
+                    dense_ids = [rid for rid, _ in store.dense_top(qvec, CANDIDATE_POOL, doc_filter)]
+                except EmbedUnavailable as exc:
+                    dense_used = False
+                    logger.warning("search degrade: dense lane skipped (embed down): %s", exc)
+                bm25_ids = [
+                    rid for rid, _ in store.bm25_top(fts_match_query(query), CANDIDATE_POOL, doc_filter)
+                ]
+                fused = rrf_fuse(dense_ids, bm25_ids, RERANK_POOL)
+                rowids = [rid for rid, _ in fused]
+                chunks = store.fetch_chunks(rowids)
+            finally:
+                store.close()
+
+            ordered = [(rid, score) for rid, score in fused if rid in chunks]
+            rerank_used = False
+            final: list[tuple[int, float]] = ordered[:top_k]
+            if ordered:
+                rr = rerank.rerank(query, [chunks[rid].content for rid, _ in ordered], top_k)
+                if rr is not None:
+                    final = [(ordered[i][0], score) for i, score in rr]
+                    rerank_used = True
+
+            results = []
+            for rid, score in final:
+                c = chunks[rid]
+                results.append(
+                    {
+                        "chunk_id": c.chunk_id,
+                        "document_id": c.document_id,
+                        "title": c.title,
+                        "chunk_index": c.chunk_index,
+                        "content": c.content,
+                        "char_start": c.char_start,
+                        "char_end": c.char_end,
+                        "page_start": c.page_start,
+                        "page_end": c.page_end,
+                        "evidence_type": c.evidence_type,
+                        "table_index": c.table_index,
+                        "bbox": c.bbox,
+                        "score": score,
+                    }
+                )
+            return {"results": results, "dense_used": dense_used, "rerank_used": rerank_used}
+
+        return await run_in_threadpool(work)
+
+    @app.post("/documents/delete")
+    async def documents_delete(request: Request):
+        body = await _json_body(request)
+        tenant_id, product = require_ns(body.get("tenant_id"), body.get("product"))
+        document_id = require_doc_id(body.get("document_id"))
+
+        def work() -> dict:
+            store = NsStore(tenant_id, product, base_dir=data_dir)
+            try:
+                removed = store.delete_document(document_id)
+            finally:
+                store.close()
+            return {"ok": True, "removed": removed}
+
+        return await run_in_threadpool(work)
+
+    return app
+
+
+app = build_app()

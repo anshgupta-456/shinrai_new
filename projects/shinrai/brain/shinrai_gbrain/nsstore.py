@@ -1,0 +1,348 @@
+"""The ns-gated chunk store — separation by CONSTRUCTION (sacred invariant #3).
+
+ONE SQLite file per (tenant × product). The path is derived from a
+length-prefixed SHA-256 of the pair — injective, so no two distinct
+namespaces can ever map to one file (the sessionKey trick: a naive
+``f"{tenant}|{product}"`` join would let tenant ``"a|corporate"`` collide
+with tenant ``"a"``). On every open the requested ns is re-verified against
+the tenant/product ENGRAVED into the file's ``meta`` table at creation —
+a swapped/restored/corrupted file for the wrong ns fails closed.
+
+A ``NsStore`` therefore has no cross-ns statement to get wrong: there is no
+other tenant's data in the file at all.
+
+FTS5: external-content table over ``chunks.wakati`` (the Sudachi shadow
+column). Sync is manual and lives ONLY in this module: chunk delete always
+issues the matching ``'delete'`` insert before the row goes away.
+
+Vectors: float32 L2-normalized BLOBs in the row; dense search is a numpy
+dot over the ns matrix. SME-scale ceiling (~10^5 chunks/ns) documented in
+GBRAIN-PLAN §1 — honest, not silent.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sqlite3
+import threading
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+import numpy as np
+
+GRAPH_ENV = "SHINRAI_GBRAIN_GRAPH"
+DATA_ENV = "SHINRAI_GBRAIN_DATA"
+DEFAULT_DATA_DIR = "./.dev-data/gbrain"
+
+# One lock per ns file (process-wide): SQLite serializes writers anyway, but
+# the doc-replace transaction + FTS sync must never interleave with another
+# writer in THIS process holding the same connection pattern.
+_ns_locks: dict[str, threading.Lock] = {}
+_ns_locks_guard = threading.Lock()
+
+
+class NsIntegrityError(Exception):
+    """The on-disk file's engraved ns does not match the requested ns."""
+
+
+def ns_key(tenant_id: str, product: str) -> str:
+    """Injective (length-prefixed) digest naming the ns file."""
+    material = f"{len(tenant_id)}:{tenant_id}|{len(product)}:{product}"
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()[:32]
+
+
+def data_dir() -> str:
+    return os.environ.get(DATA_ENV) or DEFAULT_DATA_DIR
+
+
+def graph_enabled() -> bool:
+    return os.environ.get(GRAPH_ENV, "") == "1"
+
+
+@dataclass
+class ChunkRow:
+    chunk_id: str
+    document_id: str
+    title: str
+    chunk_index: int
+    evidence_type: str
+    table_index: int | None
+    content: str
+    char_start: int
+    char_end: int
+    page_start: int
+    page_end: int
+    bbox: list[float] | None
+
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS documents (
+    document_id TEXT PRIMARY KEY,
+    title       TEXT NOT NULL DEFAULT '',
+    source_kind TEXT NOT NULL DEFAULT 'text',
+    chunk_count INTEGER NOT NULL DEFAULT 0,
+    indexed_at  TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS chunks (
+    id            INTEGER PRIMARY KEY,
+    chunk_id      TEXT NOT NULL UNIQUE,
+    document_id   TEXT NOT NULL REFERENCES documents(document_id) ON DELETE CASCADE,
+    chunk_index   INTEGER NOT NULL,
+    evidence_type TEXT NOT NULL CHECK (evidence_type IN ('chunk','table')),
+    table_index   INTEGER,
+    content       TEXT NOT NULL,
+    wakati        TEXT NOT NULL,
+    char_start    INTEGER NOT NULL DEFAULT 0,
+    char_end      INTEGER NOT NULL DEFAULT 0,
+    page_start    INTEGER NOT NULL DEFAULT 1,
+    page_end      INTEGER NOT NULL DEFAULT 1,
+    bbox          TEXT,
+    emb           BLOB
+);
+CREATE INDEX IF NOT EXISTS chunks_by_doc ON chunks (document_id, chunk_index);
+CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
+    wakati,
+    content='chunks',
+    content_rowid='id'
+);
+"""
+
+# Bi-temporal graph DDL (Graphiti pattern §1.3) — DDL ONLY in v1; the
+# extraction queue is a later step, gated on the golden eval (founder #3).
+_GRAPH_SCHEMA = """
+CREATE TABLE IF NOT EXISTS brain_nodes (
+    node_id    TEXT PRIMARY KEY,
+    node_type  TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    norm_key   TEXT NOT NULL,
+    attrs      TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS brain_nodes_norm ON brain_nodes (node_type, norm_key);
+CREATE TABLE IF NOT EXISTS brain_edges (
+    edge_id    TEXT PRIMARY KEY,
+    src_id     TEXT NOT NULL REFERENCES brain_nodes(node_id),
+    dst_id     TEXT NOT NULL REFERENCES brain_nodes(node_id),
+    edge_type  TEXT NOT NULL,
+    fact       TEXT NOT NULL DEFAULT '',
+    episode_id TEXT,
+    source     TEXT NOT NULL DEFAULT 'document',
+    valid_at   TEXT,
+    invalid_at TEXT,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS brain_edges_src ON brain_edges (src_id, edge_type);
+CREATE INDEX IF NOT EXISTS brain_edges_dst ON brain_edges (dst_id, edge_type);
+"""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class NsStore:
+    """All operations are confined to ONE namespace file by construction."""
+
+    def __init__(self, tenant_id: str, product: str, base_dir: str | None = None):
+        self.tenant_id = tenant_id
+        self.product = product
+        base = base_dir or data_dir()
+        os.makedirs(base, mode=0o700, exist_ok=True)
+        self.path = os.path.join(base, f"ns-{ns_key(tenant_id, product)}.db")
+        with _ns_locks_guard:
+            self._lock = _ns_locks.setdefault(self.path, threading.Lock())
+        self._conn = sqlite3.connect(self.path, check_same_thread=False)
+        self._conn.execute("PRAGMA journal_mode = WAL")
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        with self._lock, self._conn:
+            self._conn.executescript(_SCHEMA)
+            if graph_enabled():
+                self._conn.executescript(_GRAPH_SCHEMA)
+            self._verify_engraving()
+
+    # ── ns engraving (file-swap defense) ─────────────────────────────────────
+    def _verify_engraving(self) -> None:
+        rows = dict(
+            self._conn.execute(
+                "SELECT key, value FROM meta WHERE key IN ('tenant_id','product')"
+            ).fetchall()
+        )
+        if not rows:
+            self._conn.executemany(
+                "INSERT INTO meta (key, value) VALUES (?, ?)",
+                [("tenant_id", self.tenant_id), ("product", self.product)],
+            )
+            return
+        if rows.get("tenant_id") != self.tenant_id or rows.get("product") != self.product:
+            raise NsIntegrityError(
+                "ns file engraving mismatch — refusing to open (fail-closed)"
+            )
+
+    def close(self) -> None:
+        self._conn.close()
+
+    # ── indexing ─────────────────────────────────────────────────────────────
+    def replace_document(
+        self,
+        document_id: str,
+        title: str,
+        source_kind: str,
+        rows: list[ChunkRow],
+        embeddings: np.ndarray | None,
+        wakati_texts: list[str],
+    ) -> int:
+        """Transactional idempotent re-index: the old document's rows (and
+        their FTS entries) vanish and the new set lands, or nothing changes.
+        ``embeddings`` row-aligns with ``rows`` (None = index without vectors
+        is NOT allowed — the caller 503s honestly before reaching here)."""
+        if embeddings is None or embeddings.shape[0] != len(rows):
+            raise ValueError("embeddings must row-align with chunks (honest-fail upstream)")
+        if len(wakati_texts) != len(rows):
+            raise ValueError("wakati_texts must row-align with chunks")
+        with self._lock, self._conn:
+            self._delete_doc_rows(document_id)
+            self._conn.execute(
+                "INSERT OR REPLACE INTO documents (document_id, title, source_kind, chunk_count, indexed_at)"
+                " VALUES (?, ?, ?, ?, ?)",
+                (document_id, title, source_kind, len(rows), _now()),
+            )
+            for i, r in enumerate(rows):
+                emb_blob = np.ascontiguousarray(embeddings[i], dtype=np.float32).tobytes()
+                cur = self._conn.execute(
+                    "INSERT INTO chunks (chunk_id, document_id, chunk_index, evidence_type,"
+                    " table_index, content, wakati, char_start, char_end, page_start, page_end,"
+                    " bbox, emb) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        r.chunk_id,
+                        document_id,
+                        r.chunk_index,
+                        r.evidence_type,
+                        r.table_index,
+                        r.content,
+                        wakati_texts[i],
+                        r.char_start,
+                        r.char_end,
+                        r.page_start,
+                        r.page_end,
+                        json.dumps(r.bbox) if r.bbox is not None else None,
+                        emb_blob,
+                    ),
+                )
+                self._conn.execute(
+                    "INSERT INTO chunks_fts (rowid, wakati) VALUES (?, ?)",
+                    (cur.lastrowid, wakati_texts[i]),
+                )
+        return len(rows)
+
+    def _delete_doc_rows(self, document_id: str) -> int:
+        """FTS 'delete' sync MUST precede the row delete (external content)."""
+        old = self._conn.execute(
+            "SELECT id, wakati FROM chunks WHERE document_id = ?", (document_id,)
+        ).fetchall()
+        for rowid, wak in old:
+            self._conn.execute(
+                "INSERT INTO chunks_fts (chunks_fts, rowid, wakati) VALUES ('delete', ?, ?)",
+                (rowid, wak),
+            )
+        self._conn.execute("DELETE FROM chunks WHERE document_id = ?", (document_id,))
+        cur = self._conn.execute("DELETE FROM documents WHERE document_id = ?", (document_id,))
+        return cur.rowcount
+
+    def delete_document(self, document_id: str) -> int:
+        with self._lock, self._conn:
+            return self._delete_doc_rows(document_id)
+
+    # ── retrieval primitives ─────────────────────────────────────────────────
+    def bm25_top(
+        self, match_expr: str, limit: int, document_id: str | None = None
+    ) -> list[tuple[int, float]]:
+        """(rowid, bm25_rank) best-first. bm25() is lower-is-better; we return
+        it as-is — RRF consumes RANKS, never raw scores."""
+        if not match_expr:
+            return []
+        if document_id is None:
+            sql = (
+                "SELECT f.rowid, bm25(chunks_fts) AS r FROM chunks_fts f"
+                " WHERE chunks_fts MATCH ? ORDER BY r LIMIT ?"
+            )
+            params: tuple = (match_expr, limit)
+        else:
+            sql = (
+                "SELECT f.rowid, bm25(chunks_fts) AS r FROM chunks_fts f"
+                " JOIN chunks c ON c.id = f.rowid"
+                " WHERE chunks_fts MATCH ? AND c.document_id = ? ORDER BY r LIMIT ?"
+            )
+            params = (match_expr, document_id, limit)
+        with self._lock:
+            return [(int(a), float(b)) for a, b in self._conn.execute(sql, params).fetchall()]
+
+    def dense_top(
+        self, query_vec: np.ndarray, limit: int, document_id: str | None = None
+    ) -> list[tuple[int, float]]:
+        """(rowid, cosine) best-first via brute-force dot (vectors stored
+        L2-normalized; the query vec is normalized by the caller)."""
+        if document_id is None:
+            sql = "SELECT id, emb FROM chunks WHERE emb IS NOT NULL"
+            params: tuple = ()
+        else:
+            sql = "SELECT id, emb FROM chunks WHERE emb IS NOT NULL AND document_id = ?"
+            params = (document_id,)
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        if not rows:
+            return []
+        ids = np.array([r[0] for r in rows], dtype=np.int64)
+        mat = np.vstack([np.frombuffer(r[1], dtype=np.float32) for r in rows])
+        sims = mat @ query_vec.astype(np.float32)
+        order = np.argsort(-sims)[:limit]
+        return [(int(ids[i]), float(sims[i])) for i in order]
+
+    def fetch_chunks(self, rowids: list[int]) -> dict[int, ChunkRow]:
+        if not rowids:
+            return {}
+        qmarks = ",".join("?" for _ in rowids)
+        with self._lock:
+            rows = self._conn.execute(
+                f"""SELECT c.id, c.chunk_id, c.document_id, d.title, c.chunk_index,
+                           c.evidence_type, c.table_index, c.content, c.char_start,
+                           c.char_end, c.page_start, c.page_end, c.bbox
+                    FROM chunks c JOIN documents d ON d.document_id = c.document_id
+                    WHERE c.id IN ({qmarks})""",
+                rowids,
+            ).fetchall()
+        out: dict[int, ChunkRow] = {}
+        for r in rows:
+            out[int(r[0])] = ChunkRow(
+                chunk_id=r[1],
+                document_id=r[2],
+                title=r[3],
+                chunk_index=int(r[4]),
+                evidence_type=r[5],
+                table_index=int(r[6]) if r[6] is not None else None,
+                content=r[7],
+                char_start=int(r[8]),
+                char_end=int(r[9]),
+                page_start=int(r[10]),
+                page_end=int(r[11]),
+                bbox=json.loads(r[12]) if r[12] is not None else None,
+            )
+        return out
+
+    def stats(self) -> dict:
+        with self._lock:
+            docs = self._conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
+            chunks = self._conn.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+        return {"documents": int(docs), "chunks": int(chunks)}
+
+    def has_table(self, name: str) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type IN ('table','view') AND name = ?",
+                (name,),
+            ).fetchone()
+        return row is not None

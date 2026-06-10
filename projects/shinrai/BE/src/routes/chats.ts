@@ -22,6 +22,7 @@ import {
     runChatTurn,
     runtimeFor,
 } from "../lib/agentRuntime.ts";
+import { groundInBrain } from "../lib/brainClient.ts";
 
 export function chatsRouter(): Router {
     const router = Router();
@@ -108,7 +109,7 @@ export function chatsRouter(): Router {
     // → message → run_finished | run_error). The chat must exist in THIS ns
     // (404-as-separation) BEFORE any runtime traffic. Runtime resolution is
     // fail-closed: an unconfigured product → 503, never a shared default.
-    router.post("/:chat_id/turns", requireAuth, (req, res) => {
+    router.post("/:chat_id/turns", requireAuth, async (req, res) => {
         const h = handleFor(req, res);
         if (!h) return;
         const chatId = req.params.chat_id;
@@ -139,6 +140,11 @@ export function chatsRouter(): Router {
             return;
         }
 
+        // P4·7 groundInBrain — BEFORE the SSE stream opens (the brain answer
+        // shapes the instructions). Honest-skip: any brain failure → null and
+        // the turn proceeds ungrounded; this await can never 500 the route.
+        const grounding = await groundInBrain(tenantOf(res), product, message);
+
         const emitter = sse(res);
         let turn;
         try {
@@ -149,6 +155,7 @@ export function chatsRouter(): Router {
                 message,
                 personaKey: "assistant",
                 emitter,
+                grounding,
                 onAssistantFinal: (content) => {
                     h.upsertChat({
                         chat_id: chatId,

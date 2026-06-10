@@ -1,0 +1,38 @@
+# shinrai-gbrain — GBrain v1 (:8210), degraded-mode RAG (DESIGN-V2 §1.3 / GBRAIN-PLAN).
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Pin doctrine mirrors ingest/agents-hermes: EVERY direct dep exact-pinned ==X.Y.Z
+# (supply-chain rule — no ranges; a new version reaches us only via an intentional
+# bump here + `uv lock`).
+[build-system]
+requires = ["setuptools>=77.0,<83"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shinrai-gbrain"
+version = "0.1.0"
+description = "SHINRAI GBrain — ns-gated chunk store + Sudachi FTS5 + dense/BM25 RRF + rerank /search (degraded mode; graph env-gated)"
+requires-python = ">=3.11,<3.14"
+license = "LicenseRef-Proprietary"
+authors = [{ name = "SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社" }]
+dependencies = [
+  "fastapi==0.136.3",
+  "uvicorn==0.49.0",
+  "httpx==0.28.1",
+  "numpy==2.4.6",
+  # JA tokenization for the FTS5 BM25 shadow (mode C, normalized_form).
+  # Both Apache-2.0; the dict is a WHEEL — baked at build, zero runtime egress.
+  "sudachipy==0.6.11",
+  "sudachidict-core==20260428",
+]
+
+[dependency-groups]
+dev = [
+  "pytest==9.0.3",
+]
+
+[tool.setuptools]
+packages = ["shinrai_gbrain"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

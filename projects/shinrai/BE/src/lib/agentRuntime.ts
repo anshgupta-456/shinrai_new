@@ -44,6 +44,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import type { Product } from "./product.ts";
+import type { BrainGrounding } from "./brainClient.ts";
 import type { SseEmitter } from "../events/emitter.ts";
 import type { ApprovalActionKind } from "../../../moat/hmac/agentApprovals.types.ts";
 import { APPROVAL_ACTION_KINDS } from "./moat.ts";
@@ -231,8 +232,14 @@ export function runChatTurn(opts: {
     emitter: SseEmitter;
     /** Called with the final assistant text (for store-side preview persistence). */
     onAssistantFinal?: (content: string) => void;
+    /** P4·7 groundInBrain result (already resolved, honest-skip upstream).
+     *  contextBlock rides into the persona instructions (it carries its own
+     *  UNTRUSTED fence); citations are emitted as `agent_sources` right after
+     *  run_started so the FE Sources panel renders before the answer. */
+    grounding?: BrainGrounding | null;
 }): TurnHandle {
-    const { product, tenant, chatId, message, personaKey, emitter, onAssistantFinal } = opts;
+    const { product, tenant, chatId, message, personaKey, emitter, onAssistantFinal, grounding } =
+        opts;
     const target = runtimeFor(product); // throws AgentRuntimeUnavailable pre-stream
     const persona = loadPersona(personaKey);
 
@@ -291,7 +298,9 @@ export function runChatTurn(opts: {
             signal: controller.signal,
             body: JSON.stringify({
                 input: message,
-                instructions: persona.system_message,
+                instructions: grounding
+                    ? `${persona.system_message}\n${grounding.contextBlock}`
+                    : persona.system_message,
                 session_id: sessionId,
                 // The TENANT identity for the run (key-gated body — the model
                 // never controls it). Mint tools fail closed without it.
@@ -312,6 +321,9 @@ export function runChatTurn(opts: {
         const run_id = submitted.run_id;
         runId = run_id;
         emitter.emit({ type: "run_started", run_id, persona: persona.key });
+        if (grounding && grounding.citations.length > 0) {
+            emitter.emit({ type: "agent_sources", citations: grounding.citations });
+        }
 
         // 2. Stream the events (data-only SSE; event name inside the JSON).
         const stream = await fetch(`${target.baseUrl}/v1/runs/${run_id}/events`, {

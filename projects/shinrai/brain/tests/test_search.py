@@ -1,0 +1,119 @@
+"""Retrieval behavior: BM25 (Sudachi JA), dense, RRF, rerank, doc-scope."""
+from tests.conftest import index_doc
+
+
+def search(client, query, **kw):
+    body = {"tenant_id": "tenant-a", "product": "corporate", "query": query}
+    body.update(kw)
+    return client.post("/search", json=body)
+
+
+def test_ja_bm25_finds_normalized_terms(client, fakes):
+    emb, _ = fakes
+    index_doc(client)
+    emb.fail = True  # force the BM25-only lane → proves FTS5+Sudachi alone works
+    r = search(client, "議事録はどこ?")
+    body = r.json()
+    assert r.status_code == 200
+    assert body["dense_used"] is False
+    assert body["results"], "BM25 lane must find the 議事録 chunk"
+    assert "議事録" in body["results"][0]["content"]
+
+
+def test_dense_lane_ranks_tagged_chunk_first(client, fakes):
+    _, rr = fakes
+    rr.fail = True  # isolate RRF order (no rerank reordering)
+    index_doc(client)
+    # query embeds to the SAME deterministic vector as the "alpha:" chunk
+    r = search(client, "alpha: 何が決まった?")
+    body = r.json()
+    assert body["dense_used"] is True and body["rerank_used"] is False
+    assert body["results"][0]["content"].startswith("alpha:")
+
+
+def test_rerank_reorders_and_flags(client, fakes):
+    _, rr = fakes
+    rr.reverse = True
+    index_doc(client)
+    r = search(client, "alpha: 何が決まった?")
+    body = r.json()
+    assert body["rerank_used"] is True
+    # reranker reversed the RRF order → alpha is no longer first
+    assert not body["results"][0]["content"].startswith("alpha:")
+    # rerank got the fused candidates and asked for top_k
+    assert rr.last is not None and rr.last[2] == 8
+
+
+def test_doc_scoped_search(client):
+    index_doc(client, doc_id="d1")
+    index_doc(
+        client,
+        doc_id="d2",
+        chunks=[{"index": 0, "content": "alpha: 別文書の議事録です。"}],
+    )
+    r = search(client, "議事録", document_id="d2")
+    body = r.json()
+    assert body["results"]
+    assert all(c["document_id"] == "d2" for c in body["results"])
+
+
+def test_tables_index_as_table_evidence(client):
+    index_doc(
+        client,
+        doc_id="dt",
+        tables=[
+            {
+                "table_index": 0,
+                "page_number": 3,
+                "bbox": [10.0, 20.0, 200.0, 120.0],
+                "markdown": "| 項目 | 金額 |\n| 売上高 | 1,591,600 |",
+                "raw_text": "売上高 1591600",
+            }
+        ],
+    )
+    r = search(client, "売上高の金額")
+    hits = [c for c in r.json()["results"] if c["evidence_type"] == "table"]
+    assert hits
+    t = hits[0]
+    assert t["table_index"] == 0
+    assert t["page_start"] == 3 and t["page_end"] == 3
+    assert t["bbox"] == [10.0, 20.0, 200.0, 120.0]
+    assert t["chunk_id"].endswith(":table:0")
+
+
+def test_citation_fields_complete(client):
+    index_doc(client, title="月次報告")
+    r = search(client, "議事録")
+    c = r.json()["results"][0]
+    for key in (
+        "chunk_id", "document_id", "title", "chunk_index", "content",
+        "char_start", "char_end", "page_start", "page_end",
+        "evidence_type", "table_index", "bbox", "score",
+    ):
+        assert key in c
+    assert c["title"] == "月次報告"
+    assert c["document_id"] == "doc1"
+
+
+def test_top_k_respected(client):
+    chunks = [{"index": i, "content": f"alpha: 共通の話題 その{i}"} for i in range(12)]
+    index_doc(client, doc_id="many", chunks=chunks)
+    r = search(client, "共通の話題", top_k=3)
+    assert len(r.json()["results"]) == 3
+
+
+def test_empty_ns_and_no_token_query(client):
+    assert search(client, "なにもない").json()["results"] == []
+    index_doc(client)
+    # whitespace-only → 422 (require_query), symbols-only → no tokens → empty BM25
+    assert client.post(
+        "/search", json={"tenant_id": "tenant-a", "product": "corporate", "query": "   "}
+    ).status_code == 422
+
+
+def test_fts_injection_is_inert(client):
+    index_doc(client)
+    # FTS5 syntax in the query must parse as literals, never operators/columns
+    for q in ('wakati: NEAR(a b)', '"unclosed', "x OR rowid:1", "col:val*"):
+        r = search(client, q)
+        assert r.status_code == 200, q
