@@ -1,0 +1,24 @@
+# shinrai-ingest eval/deploy stack (INGEST-PLAN steps 8/10).
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+# Loopback-only publishing; the two services talk on an internal network.
+services:
+  ocr-server:
+    build: ./ocr-server
+    ports:
+      - "127.0.0.1:8829:8829"
+    networks: [ingest-net]
+    restart: unless-stopped
+
+  ingest:
+    build: .
+    environment:
+      SHINRAI_OCR_URL: http://ocr-server:8829/ocr
+      SHINRAI_LAYOUT_MODE: odl
+    ports:
+      - "127.0.0.1:8209:8209"
+    networks: [ingest-net]
+    depends_on: [ocr-server]
+    restart: unless-stopped
+
+networks:
+  ingest-net: {}
