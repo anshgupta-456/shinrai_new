@@ -14,6 +14,19 @@
 > (`/mnt/d/models` — gemma4-qat 31G + retrieval), and every recent backup (`/mnt/d/backups`,
 > `/mnt/e/ai/backups` incl. same-day `core-data-pre-reseed`). The live domain is DOWN.
 >
+> 🔐 **OFF-SITE BACKUP (founder 2026-06-10): pushed to GitHub `jaishy0x/SHINRAI` (private) + on-prem Forgejo.**
+> `git push origin main` now pushes to BOTH (origin has dual pushurls). gh account = **jaishy0x** (NOT 0xjaishy —
+> different account; token in the Mac keychain, `gh auth switch --user jaishy0x`). Salvage tars were PURGED from
+> git history (they held the restic+forgejo passwords) — `salvage/` is gitignored, lives on disk + WS restic only.
+>
+> 🧠 **SINGLE-GENIUS DOCTRINE (founder 2026-06-10): ONE model does everything, squeezed to MAX.** Dropped the 12B
+> tier. The **Gemma 4 26B-A4B QAT (MoE ~4B active) + its mmproj** is the SOLE brain: text + tools + vision/doc-
+> understanding + voice-understanding. Config (deploy/llm-stack): `-c 524288 -np 2 --kv-unified --reasoning-budget -1`
+> → FULL 256K context per conversation (n_ctx_train=262144), 2 concurrent, UNLIMITED thinking. **Measured full
+> stack 26.3/48GB (22GB headroom); TEXT+VISION verified live.** ASR→CPU. TRUST LAW: the VLM NEVER draws bboxes
+> (deterministic extractors own coordinates; the 26B reads/verifies — G0-proven). Design supplement updated:
+> docs/DESIGN-V2-SYNTHESIS.md + docs/EMAIL-CALENDAR-PLAN.md (odysseus IMAP/CalDAV lift, all writes moat-gated).
+>
 > ✅ **REBIRTH MILESTONES (2026-06-10, same day):** WS beast REBUILT FROM ZERO as code
 > (`ops/ws-bootstrap.sh`, campus-doctor 8/8: docker+GPU-in-container, Forgejo :3000 loopback,
 > dual restic E:+F: with real snapshots, networks, drives). Workspace home = `~/Desktop/SHINRAI-WS`

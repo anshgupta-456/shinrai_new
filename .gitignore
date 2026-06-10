@@ -2,3 +2,5 @@
 # Recovery artifacts — on disk + WS restic + on-prem Forgejo, NEVER in version control
 # (they contain secrets: restic/forgejo passwords, supabase configs).
 salvage/
+.DS_Store
+**/.DS_Store

@@ -19,3 +19,13 @@
 - Models archived: rsync /mnt/d/models → /mnt/e/ai/models-archive/2026-06/.
 - WS checkout doctrine amendment: git clones live on ext4 (/home/dev/projects/ — physically on D: via the
   vhdx); /mnt/d (drvfs) rejects git chmod. Deploy = git pull in /home/dev/projects/shinrai-ws.
+
+## SINGLE-GENIUS re-measure — 2026-06-10 (founder: one model, max everything)
+- Doctrine: dropped the 12B tier; the 26B-A4B QAT + its mmproj is the SOLE multimodal brain.
+- Config: `-c 524288 -np 2 --kv-unified --reasoning-budget -1` → each conversation gets the FULL 256K
+  model-max context (n_ctx_train=262144 verified), 2 concurrent heavy sessions, UNLIMITED thinking.
+- **Measured full stack (genius 256K×2 + embed + rerank, ASR on CPU): 26.3 GB / 48 GB — 22 GB headroom.**
+  (--kv-unified shares the iSWA KV across slots → far cheaper than the standalone 41.8 GB worst-case.)
+- VERIFIED live: TEXT = clean rich JA (APPI 第28条, finish=stop, 3250-char reasoning then content — no empty-loop);
+  VISION = 26B mmproj read red/green/blue bands correctly. embed 1024-d, rerank ordering correct.
+- TRUST LAW holds: the VLM never draws bboxes — deterministic extractors own coordinates; the 26B reads/verifies.
