@@ -61,7 +61,7 @@ Four license-vetted fixtures · `vet.py` gate · live ingest→GBrain · MHLW ci
 | Security pass | ✅ dev-login default OFF + tenant allowlist; JWT secret runtime-only; min-32 secrets; moat token stripped from SSE |
 | Load verify | ✅ `ops/ws-load-verify.sh` 10×5 concurrent — BE p95=9ms, gbrain p95=2393ms, genius p95=1134ms |
 | Restore drill | ✅ `ops/ws-restore-drill.sh` — F: + E: repos byte-identical probe restore |
-| **P8·4 executors + UI** | ✅ Google OAuth + 4 moat executors + Settings/Email/Calendar UI — **deployed live**; OAuth routes verified (`/agent/oauth/google/status`, `/start`). **Founder:** complete Google consent in Settings + rotate client secret before GA. |
+| **P8·4 executors + UI** | ✅ Google OAuth + 4 moat executors + inline Connect on Settings/Email/Calendar + GCP copy-paste hints (`/setup-hint`). Redirect URI now **API-direct**. **Founder:** add both redirect URIs in GCP (see `docs/P8-GOOGLE-OAUTH-GCP.md`) then Connect Google. |
 
 ## ▶ NEXT (P8 → GA)
 - **Founder** — Settings → Connect Google → live mint→approve→Gmail/Calendar smoke; rotate Google client secret + Cloudflare tunnel token.

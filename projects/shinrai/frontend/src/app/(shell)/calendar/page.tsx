@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
 import { useApp } from "@/lib/app-context";
 import {
     EventDrawer,
@@ -18,16 +19,19 @@ import {
 export default function CalendarPage() {
     const { messages, session } = useApp();
     const [connected, setConnected] = useState(false);
+    const [statusChecked, setStatusChecked] = useState(false);
     const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()));
     const [events, setEvents] = useState<CalendarEventSummary[]>([]);
     const [selected, setSelected] = useState<CalendarEventSummary | null>(null);
-    const [loading, setLoading] = useState(true);
+    const [loading, setLoading] = useState(false);
+    const [fetchError, setFetchError] = useState<string | null>(null);
 
     const apiOpts = session ? { token: session.token, product: session.product } : null;
 
     const load = useCallback(async () => {
         if (!apiOpts) return;
         setLoading(true);
+        setFetchError(null);
         try {
             const status = await getGoogleStatus(apiOpts);
             setConnected(status.connected);
@@ -41,10 +45,12 @@ export default function CalendarPage() {
         } catch {
             setConnected(false);
             setEvents([]);
+            setFetchError(messages.googleOAuthError);
         } finally {
             setLoading(false);
+            setStatusChecked(true);
         }
-    }, [apiOpts, weekStart]);
+    }, [apiOpts, weekStart, messages.googleOAuthError]);
 
     useEffect(() => {
         void load();
@@ -52,15 +58,21 @@ export default function CalendarPage() {
 
     const monthLabel = weekStart.toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
-    if (!connected && !loading) {
+    if (!apiOpts || !statusChecked) {
         return (
-            <div className="p-8 text-center">
-                <h1 className="font-display mb-2 text-2xl font-semibold">{messages.calendar}</h1>
-                <p className="text-sm text-[var(--color-muted)]">{messages.connectGoogleCalendarCta}</p>
-                <Link href="/settings" className="shinrai-btn shinrai-btn-primary mt-4 inline-flex">
-                    {messages.settings}
-                </Link>
+            <div className="flex min-h-[50vh] items-center justify-center text-sm text-[var(--color-muted)]">
+                …
             </div>
+        );
+    }
+
+    if (!connected) {
+        return (
+            <GoogleConnectPanel
+                title={messages.calendar}
+                description={messages.connectGoogleCalendarCta}
+                variant="page"
+            />
         );
     }
 
@@ -99,6 +111,13 @@ export default function CalendarPage() {
                 {loading ? (
                     <div className="flex flex-1 items-center justify-center text-sm text-[var(--color-muted)]">
                         …
+                    </div>
+                ) : fetchError ? (
+                    <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-sm text-[var(--color-danger)]">
+                        <p>{fetchError}</p>
+                        <button type="button" className="shinrai-btn shinrai-btn-ghost" onClick={() => void load()}>
+                            {messages.refresh}
+                        </button>
                     </div>
                 ) : (
                     <WeekGrid weekStart={weekStart} events={events} onSelect={setSelected} />

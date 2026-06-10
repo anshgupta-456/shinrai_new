@@ -6,7 +6,12 @@ import { Router, type Request, type Response } from "express";
 import { getDb } from "../db/shinraiDb.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import type { Product } from "../lib/product.ts";
-import { GOOGLE_SCOPES, feOrigin, googleOAuthConfig } from "../lib/google/config.ts";
+import {
+    GOOGLE_SCOPES,
+    feOrigin,
+    googleOAuthConfig,
+    googleOAuthSetupHint,
+} from "../lib/google/config.ts";
 import {
     buildGoogleAuthUrl,
     exchangeCode,
@@ -26,6 +31,14 @@ function handleFor(req: Request, res: Response) {
 
 export function oauthRouter(): Router {
     const router = Router();
+
+    // GET /agent/oauth/google/setup-hint — GCP copy-paste values (no secrets).
+    router.get("/oauth/google/setup-hint", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        res.json(googleOAuthSetupHint());
+    });
 
     // GET /agent/oauth/google/status — connected account metadata.
     router.get("/oauth/google/status", requireAuth, (req, res) => {

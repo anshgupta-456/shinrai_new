@@ -100,6 +100,26 @@ export async function getGoogleStatus(opts: ApiOptions): Promise<GoogleStatus> {
     return (await res.json()) as GoogleStatus;
 }
 
+export interface GoogleOAuthSetupHint {
+    redirect_uri: string | null;
+    redirect_uri_alternate: string;
+    redirect_uris_recommended: string[];
+    javascript_origin: string;
+    client_id_prefix: string | null;
+    configured: boolean;
+}
+
+export async function getGoogleOAuthSetupHint(
+    opts: ApiOptions,
+): Promise<GoogleOAuthSetupHint> {
+    const res = await fetch("/agent/oauth/google/setup-hint", {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`googleSetupHint ${res.status}`);
+    return (await res.json()) as GoogleOAuthSetupHint;
+}
+
 export async function getGoogleOAuthStartUrl(opts: ApiOptions): Promise<string> {
     const res = await fetch("/agent/oauth/google/start", {
         headers: headers(opts),

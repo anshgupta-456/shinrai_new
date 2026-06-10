@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
 import { useApp } from "@/lib/app-context";
 import type { InboxThreadDetail, InboxThreadSummary } from "@/lib/coreClient";
 
@@ -124,12 +125,10 @@ export function EmailShell({
 
     if (!connected) {
         return (
-            <div className="p-8 text-center">
-                <p className="text-sm text-[var(--color-muted)]">{messages.connectGoogleCta}</p>
-                <Link href="/settings" className="shinrai-btn shinrai-btn-primary mt-4 inline-flex">
-                    {messages.settings}
-                </Link>
-            </div>
+            <GoogleConnectPanel
+                description={messages.connectGoogleCta}
+                variant="page"
+            />
         );
     }
 
