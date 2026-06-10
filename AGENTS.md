@@ -233,13 +233,13 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
 
 - WS canonical repo checkout: `/home/dev/projects/shinrai-ws` — use for ops scripts and `.env`; avoid relying on `/mnt/d` paths alone in deploy/smoke scripts.
 - Two switchable LLMs on WS (mutually exclusive): Gemma 4 26B-A4B QAT + mmproj (`genius`, :8003) and CohereLabs/North-Mini-Code (`north`); switch with `bash ops/ws-llm-switch.sh {genius|north|status}`.
-- Production genius KV uses `llama-cpp-turboquant:cuda` via `GENIUS_LLAMACPP_IMAGE` with `-ctk turbo4 -ctv turbo4`; embed/rerank stay on pinned upstream `LLAMACPP_IMAGE`.
 - `ops/ws-full-verify.sh` is the end-to-end WS harness; 14/14 green includes genius, embed, rerank, and product stack on loopback.
-- P5 merged to `main` @ `75c08ae`; P6 product stack live on WS loopback; next per `STATUS.md`: cloudflared + live domain.
-- Mac FE access requires SSH tunnel: `ssh -N -L 3137:127.0.0.1:3137 shristyverse-win`.
-- Login is tenant ID + product only (no password): `tenant-corp-0001`/Corporate, `tenant-edu-0001`/Education.
-- `SHINRAI_ALLOW_DEV_LOGIN=1` gates `/api/dev-login` (not `NODE_ENV`) in the production FE container.
+- P6/P7 live on public domains (`shinrai.shristyverse.com`, `shinrai-api.shristyverse.com`) via containerized cloudflared on `shinrai-net`; BE `CORS_ORIGIN=https://shinrai.shristyverse.com`.
+- CF tunnel Public Hostnames must target `http://core-fe:3137` (FE) and `http://core-be:3001` (BE) on `shinrai-net` — not `host.docker.internal`.
+- Login is tenant ID + product only (no password); dev-login allowlist: `tenant-corp-0001`/Corporate, `tenant-edu-0001`/Education.
+- `SHINRAI_ALLOW_DEV_LOGIN` defaults OFF in compose; `ws-product-deploy.sh` sets `=1` for demo until GA auth.
+- Production FE `Dockerfile.fe` bakes `CORE_API_PROXY_TARGET=http://core-be:3001` at build (Next rewrites; loopback breaks in compose).
+- Moat approval tokens omitted from `approval_draft` SSE; FE approves by `draft_id` only (token persisted in DB).
 - WS `git pull` via Forgejo localhost hangs; deploy via Mac→WS tar sync + `SHINRAI_SKIP_GIT_PULL=1`.
-- `SHINRAI_MOAT_SECRET` auto-generated in `~/.shinrai/product.env` on WS on first deploy.
-- Greptile GitHub App not installed on `jaishy0x/SHINRAI` (greploop blocked until installed).
-- `claude-agent.sh` hangs non-interactively from Cursor; use PM path or interactive Claude Code.
+- `SHINRAI_MOAT_SECRET` auto-generated in `~/.shinrai/product.env` on WS first deploy; JWT/moat secrets must be ≥32 chars at boot (runtime env, not FE image layers).
+- Greptile GitHub App not installed on `jaishy0x/SHINRAI`; `claude-agent.sh` hangs non-interactively from Cursor — use PM path or interactive Claude Code.
