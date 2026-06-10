@@ -1,0 +1,140 @@
+"""The doc-ingest sidecar, assembled (INGEST-PLAN step 8). FastAPI :8209.
+
+POST /ingest (multipart ``file`` + ``tenant_id`` + ``product``, fail-closed)
+→ {source_kind, chunks[].{index,content,char_start,char_end,page_start,
+page_end}, tables[], regions[], assets[]} — byte-compatible + ADDITIVE only.
+
+The sidecar NEVER embeds, NEVER writes the brain, NEVER egresses (D1) —
+Node owns bge-m3 + ns-gated brain writes. tenant/product here is
+defense-in-depth ONLY (Node owns the namespace) but still default-DENY.
+All sync engine work runs in a threadpool so /health never wedges (C3).
+"""
+from __future__ import annotations
+
+import logging
+import os
+
+from fastapi import FastAPI, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
+
+from shinrai_ingest.adapters.liteparse_text import LiteParseTextParser
+from shinrai_ingest.adapters.odl_tables import OdlTableParser, append_table_sections
+from shinrai_ingest.chunker import chunk_parsed
+from shinrai_ingest.guards import (
+    GuardRejection,
+    check_forbidden_extension,
+    check_upload_size,
+    check_zip_bomb,
+    require_ns,
+)
+from shinrai_ingest.interfaces import LayoutParser, NoLayout, TextParser
+from shinrai_ingest.types import ParsedDocument
+
+logger = logging.getLogger("shinrai-ingest")
+
+MAX_CHARS = 1000
+OVERLAP = 200
+
+
+def _layout_parser_from_env() -> LayoutParser:
+    mode = os.environ.get("SHINRAI_LAYOUT_MODE", "off").strip().lower()
+    if mode == "odl":
+        return OdlTableParser()
+    if mode not in {"off", ""}:
+        # unknown mode: fail CLOSED to the safe default, loudly
+        logger.warning("unknown SHINRAI_LAYOUT_MODE=%r — tables lane OFF", mode)
+    return NoLayout()
+
+
+def build_app(
+    text_parser: TextParser | None = None,
+    layout_parser: LayoutParser | None = None,
+) -> FastAPI:
+    """Engines are injected (D7); production wiring comes from env."""
+    text_parser = text_parser or LiteParseTextParser()
+    layout_parser = layout_parser or _layout_parser_from_env()
+
+    app = FastAPI(title="shinrai-ingest", version="0.1.0")
+
+    @app.exception_handler(GuardRejection)
+    async def guard_handler(request: Request, exc: GuardRejection):
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"error": {"en": exc.detail_en, "ja": exc.detail_ja}},
+        )
+
+    @app.post("/ingest")
+    async def ingest(request: Request):
+        form = await request.form()
+
+        # duplicate-field smuggling → the raw LIST reaches require_ns → 422
+        def field(name: str):
+            vals = form.getlist(name)
+            return vals[0] if len(vals) == 1 else (vals or None)
+
+        tenant_id, product = require_ns(field("tenant_id"), field("product"))
+
+        upload = field("file")
+        if upload is None or isinstance(upload, (str, list)):
+            raise GuardRejection(422, "file is required", "file は必須です")
+        filename = upload.filename or "upload.bin"
+        data = await upload.read()
+
+        check_upload_size(data)
+        check_forbidden_extension(filename)
+        check_zip_bomb(data)
+
+        parsed: ParsedDocument = await run_in_threadpool(text_parser.parse, data, filename)
+
+        tables = parsed.tables
+        if filename.lower().endswith(".pdf"):
+            lane_tables = await run_in_threadpool(layout_parser.extract_tables, data)
+            if lane_tables:
+                tables = lane_tables
+
+        text = append_table_sections(parsed.text, tables)
+        chunks = chunk_parsed(
+            ParsedDocument(text=text, segments=parsed.segments),
+            max_chars=MAX_CHARS,
+            overlap=OVERLAP,
+        )
+
+        logger.info(
+            "ingest ok tenant=%s product=%s kind=%s pages=%s chunks=%d tables=%d regions=%d",
+            tenant_id, product, parsed.source_kind, parsed.page_count,
+            len(chunks), len(tables), len(parsed.layout_regions),
+        )
+        # FROZEN: source_kind + chunks[].{index,content}. Everything else is
+        # additive — new data means NEW keys, never reshaped ones (Mutant F).
+        return {
+            "source_kind": parsed.source_kind,
+            "page_count": parsed.page_count,
+            "ocr_used": parsed.ocr_used,
+            "chunks": [
+                {
+                    "index": c.index,
+                    "content": c.content,
+                    "primary_content": c.primary_content,
+                    "char_start": c.char_start,
+                    "char_end": c.char_end,
+                    "page_start": c.page_start,
+                    "page_end": c.page_end,
+                }
+                for c in chunks
+            ],
+            "tables": [t.to_dict() for t in tables],
+            "regions": [r.to_dict() for r in parsed.layout_regions],
+            "assets": [a.to_dict() for a in parsed.assets],
+            "parser_meta": parsed.parser_meta,
+        }
+
+    @app.get("/health")
+    def health():
+        # trivial by design — never awaits parsing (C3); the wedge test holds this
+        return {"status": "healthy", "service": "shinrai-ingest"}
+
+    return app
+
+
+app = build_app() if os.environ.get("SHINRAI_INGEST_AUTOBUILD", "1") == "1" else None

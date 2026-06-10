@@ -1,0 +1,6 @@
+{
+  "frozen_top_level_keys": ["source_kind", "chunks"],
+  "frozen_chunk_keys": ["index", "content"],
+  "source_kinds": ["born_digital", "ocr", "office", "image", "text"],
+  "note": "superset-only: the response may ADD keys forever; these may never rename/vanish (Mutant F trips here)"
+}
