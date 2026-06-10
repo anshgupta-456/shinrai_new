@@ -62,6 +62,39 @@ def assert_overlay_lands(
     )
 
 
+def assert_region_has_ink(
+    img: Image.Image,
+    canonical_box: list[float],
+    dpi: float = 150.0,
+    min_dark_fraction: float = 0.02,
+    dark_threshold: int = 128,
+) -> None:
+    """For TEXT boxes (glyphs, not solid fill): the box region must contain a
+    meaningful fraction of dark ink, and a same-size region offset OUTSIDE the
+    box must contain (almost) none — proving the box sits ON the phrase."""
+    x0, y0, x1, y1 = (int(v) for v in points_to_pixels(canonical_box, dpi))
+    w, h = x1 - x0, y1 - y0
+    assert w > 0 and h > 0
+
+    def dark_fraction(box: tuple[int, int, int, int]) -> float:
+        region = img.crop(box).convert("L")
+        pixels = region.tobytes()
+        return sum(1 for p in pixels if p < dark_threshold) / max(len(pixels), 1)
+
+    inside = dark_fraction((x0, y0, x1, y1))
+    assert inside >= min_dark_fraction, (
+        f"box {canonical_box} has dark fraction {inside:.4f} < {min_dark_fraction} — "
+        "the bbox does NOT sit on the phrase (coordinate convention bug)"
+    )
+    # a region one box-height ABOVE (clamped) should be (near-)empty margin
+    oy0 = max(0, y0 - 2 * h)
+    outside = dark_fraction((x0, oy0, x1, oy0 + h))
+    assert outside < inside / 2, (
+        f"outside region dark fraction {outside:.4f} not « inside {inside:.4f} — "
+        "the assertion may be vacuous on this fixture"
+    )
+
+
 def check_golden(name: str, img: Image.Image, max_mean_diff: float = 2.0) -> None:
     """Compare against a checked-in golden PNG (mean abs channel diff ≤ tol).
     First run writes the golden (commit it)."""

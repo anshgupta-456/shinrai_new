@@ -1,0 +1,250 @@
+"""LiteParse adapter — the PRIMARY text+bbox+screenshot lane (INGEST-PLAN step 5).
+
+LiteParse TextItems are ALREADY canonical (top-left PDF points, Y-down,
+verified live: a page-top title sits at y≈40 on an A4 page) — they pass
+through UNCONVERTED; coords.py only validates. Screenshot pixels relate to
+points by dpi/72.
+
+OCR doctrine (A11): the built-in Tesseract path is NEVER engaged (first-use
+traineddata download = egress). ``ocr_server_url`` is ALWAYS set from
+SHINRAI_OCR_URL when present; when it is absent and a PDF looks scanned
+(near-zero text density), the parse FAILS CLOSED (OcrUnavailable) — we never
+silently ingest an empty scan.
+
+This module is sync — server.py runs it in a threadpool (C3).
+"""
+from __future__ import annotations
+
+import os
+import re
+import tempfile
+from pathlib import Path
+
+from liteparse import LiteParse
+
+from shinrai_ingest import coords
+from shinrai_ingest.guards import (
+    GuardRejection,
+    MAX_PAGES,
+    check_page_count,
+    check_pixel_budget,
+    scrub_nul,
+)
+from shinrai_ingest.types import LayoutRegion, ParsedDocument, TextSegment
+
+PAGE_JOIN = "\n\n"
+DEFAULT_DPI = 150.0
+# below this average chars/page a text-extracted PDF is treated as a scan
+SCAN_DENSITY_CHARS_PER_PAGE = 50
+# analytics threshold from G0 (recorded in parser_meta, not a gate)
+DENSITY_ANALYTICS_THRESHOLD = 150
+MAX_REGIONS = 20_000
+
+_TEXT_EXTENSIONS = frozenset({"txt", "md"})
+_SAFE_EXT = re.compile(r"^[a-z0-9]{1,8}$")
+
+
+class OcrUnavailable(GuardRejection):
+    """A scan needs OCR but no OCR server is configured — fail closed."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            503,
+            "document appears scanned and the OCR service is not configured",
+            "スキャン文書のようですが、OCR サービスが構成されていません",
+        )
+
+
+def find_phrase_boxes(regions: list[LayoutRegion], phrase: str) -> list[list[float]]:
+    """Phrase → canonical bbox(es) over parsed regions — the §6.1 TRUST
+    primitive at region granularity.
+
+    NOTE: LiteParse's own ``search_items()`` is unusable through the 2.0.7
+    Python binding (the native fn rejects the wrapper's TextItem dataclass —
+    upstream bug, verified). Single-region containment first; then a merge
+    over consecutive same-page regions for phrases spanning items.
+    """
+    phrase = phrase.strip()
+    if not phrase:
+        return []
+    hits = [r.bbox for r in regions if r.bbox and phrase in (r.content or "")]
+    if hits:
+        return hits
+    # adjacent-merge: phrase spans consecutive regions on one page
+    out: list[list[float]] = []
+    for i in range(len(regions)):
+        texts: list[str] = []
+        boxes: list[list[float]] = []
+        for j in range(i, min(i + 8, len(regions))):
+            r = regions[j]
+            if r.page_number != regions[i].page_number or not r.bbox:
+                break
+            texts.append(r.content or "")
+            boxes.append(r.bbox)
+            if phrase in "".join(texts):
+                # tightest window only: the FIRST region must be load-bearing
+                # (otherwise a later start index finds the same match tighter)
+                if phrase not in "".join(texts[1:]):
+                    out.append(
+                        [
+                            min(b[0] for b in boxes),
+                            min(b[1] for b in boxes),
+                            max(b[2] for b in boxes),
+                            max(b[3] for b in boxes),
+                        ]
+                    )
+                break
+    return out
+
+
+def _safe_suffix(filename: str) -> str:
+    """Extension only — the filename itself NEVER touches the filesystem
+    (traversal guard); LiteParse routes conversion by extension."""
+    ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+    return f".{ext}" if _SAFE_EXT.fullmatch(ext) else ".bin"
+
+
+class LiteParseTextParser:
+    """Implements interfaces.TextParser via LiteParse 2.0.7."""
+
+    def __init__(
+        self,
+        ocr_server_url: str | None = None,
+        *,
+        dpi: float = DEFAULT_DPI,
+        max_pages: int = MAX_PAGES,
+    ) -> None:
+        self.ocr_server_url = ocr_server_url or os.environ.get("SHINRAI_OCR_URL") or None
+        self.dpi = dpi
+        self.max_pages = max_pages
+
+    def _engine(self) -> LiteParse:
+        kwargs: dict = {
+            "quiet": True,
+            "max_pages": self.max_pages,
+            "dpi": self.dpi,
+            # furigana/ruby drops cleanly (B6) — re-evaluated at the WS eval
+            "preserve_very_small_text": False,
+        }
+        if self.ocr_server_url:
+            kwargs["ocr_enabled"] = True
+            kwargs["ocr_server_url"] = self.ocr_server_url
+            kwargs["ocr_language"] = "ja"
+        else:
+            # A11: never let the bundled-Tesseract path engage
+            kwargs["ocr_enabled"] = False
+        return LiteParse(**kwargs)
+
+    # ── TextParser ───────────────────────────────────────────────────────────
+    def parse(self, data: bytes, filename: str) -> ParsedDocument:
+        ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        if ext in _TEXT_EXTENSIONS:
+            return self._parse_plain_text(data)
+
+        with tempfile.TemporaryDirectory(prefix="shinrai-ingest-") as td:
+            path = Path(td) / f"upload{_safe_suffix(filename)}"
+            path.write_bytes(data)
+            result = self._engine().parse(path)
+
+        check_page_count(len(result.pages))
+
+        # build the combined text OURSELVES so page-segment offsets are exact
+        parts: list[str] = []
+        segments: list[TextSegment] = []
+        regions: list[LayoutRegion] = []
+        chars_per_page: list[int] = []
+        pos = 0
+        ocr_seen = False
+        for i, page in enumerate(result.pages):
+            page_text = scrub_nul(page.text or "")
+            chars_per_page.append(len(page_text.strip()))
+            if i > 0:
+                pos += len(PAGE_JOIN)
+            segments.append(
+                TextSegment(kind="page", index=i, char_start=pos, char_end=pos + len(page_text))
+            )
+            parts.append(page_text)
+            pos += len(page_text)
+
+            for item in page.text_items:
+                if item.confidence is not None and item.confidence < 1.0:
+                    ocr_seen = True
+                if len(regions) >= MAX_REGIONS:
+                    continue
+                try:
+                    bbox = coords.validate_bbox(
+                        [item.x, item.y, item.x + item.width, item.y + item.height]
+                    )
+                except ValueError:
+                    continue  # fail-soft: a degenerate box never kills ingest
+                regions.append(
+                    LayoutRegion(
+                        region_index=len(regions),
+                        element_type="text",
+                        page_number=i + 1,
+                        bbox=bbox,
+                        content=scrub_nul(item.text or ""),
+                    )
+                )
+
+        text = PAGE_JOIN.join(parts)
+        n_pages = max(len(result.pages), 1)
+        avg_density = sum(chars_per_page) / n_pages
+        if avg_density < SCAN_DENSITY_CHARS_PER_PAGE and not self.ocr_server_url:
+            raise OcrUnavailable()
+
+        return ParsedDocument(
+            text=text,
+            segments=segments,
+            source_kind="ocr" if ocr_seen else "born_digital",
+            page_count=len(result.pages),
+            ocr_used=ocr_seen,
+            layout_regions=regions,
+            parser_meta={
+                "chars_per_page": chars_per_page,
+                "density_analytics_threshold": DENSITY_ANALYTICS_THRESHOLD,
+                "low_density_pages": [
+                    i + 1 for i, c in enumerate(chars_per_page) if c < DENSITY_ANALYTICS_THRESHOLD
+                ],
+            },
+        )
+
+    def _parse_plain_text(self, data: bytes) -> ParsedDocument:
+        text = scrub_nul(data.decode("utf-8", errors="replace")).strip()
+        return ParsedDocument(
+            text=text,
+            segments=[TextSegment(kind="text", index=0, char_start=0, char_end=len(text))],
+            source_kind="text",
+            page_count=None,
+        )
+
+    # ── screenshots (pixel-guarded) ──────────────────────────────────────────
+    def screenshot_pages(
+        self, data: bytes, filename: str, page_numbers: list[int] | None = None
+    ) -> list[dict]:
+        """Per-page PNG via LiteParse, behind the pixel budget. Plain-text
+        formats are refused cleanly (they have no pages)."""
+        ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+        if ext in _TEXT_EXTENSIONS:
+            raise GuardRejection(
+                415,
+                "plain-text formats have no pages to screenshot",
+                "テキスト形式にはスクリーンショット対象のページがありません",
+            )
+        with tempfile.TemporaryDirectory(prefix="shinrai-ingest-") as td:
+            path = Path(td) / f"upload{_safe_suffix(filename)}"
+            path.write_bytes(data)
+            parsed = self._engine().parse(path)
+            check_page_count(len(parsed.pages))
+            for page in parsed.pages:
+                check_pixel_budget(page.width, page.height, self.dpi)
+            shots = self._engine().screenshot(path, page_numbers=page_numbers)
+        return [
+            {
+                "page_num": s.page_num,
+                "width": s.width,
+                "height": s.height,
+                "image_bytes": s.image_bytes,
+            }
+            for s in shots
+        ]
