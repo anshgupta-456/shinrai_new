@@ -270,6 +270,19 @@ class Handle implements ShinraiHandle {
         return info.changes === 1;
     }
 
+    /** The inverse CAS approving→pending — ONLY for the executor-unavailable
+     *  landing path, where provably nothing fired (the draft becomes
+     *  approvable again once the executor is wired). */
+    releaseClaim(draftId: string): boolean {
+        const info = this.db
+            .prepare(
+                `UPDATE approvals SET status = 'pending'
+                 WHERE tenant_id = ? AND product = ? AND draft_id = ? AND status = 'approving'`,
+            )
+            .run(...this.ns, draftId);
+        return info.changes === 1;
+    }
+
     getDraft(draftId: string): ApprovalDraftRow | null {
         const row = this.db
             .prepare(

@@ -129,6 +129,9 @@ export interface ShinraiHandle {
     /** The atomic one-shot CAS pending→approving. True exactly once per draft;
      *  a replay, foreign-ns id, or non-pending draft returns false. */
     claimDraft(draftId: string): boolean;
+    /** The inverse CAS approving→pending (ONLY for the executor-unavailable
+     *  landing path, where provably nothing fired). */
+    releaseClaim(draftId: string): boolean;
     /** The draft by id IN THIS NS, or null (404-as-separation). */
     getDraft(draftId: string): ApprovalDraftRow | null;
     /** Drafts in this ns, newest first; optionally filtered by status. */
