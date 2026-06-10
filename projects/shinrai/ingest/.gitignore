@@ -1,0 +1,4 @@
+shinrai_ingest.egg-info/
+__pycache__/
+.pytest_cache/
+eval/last_eval_report.json
