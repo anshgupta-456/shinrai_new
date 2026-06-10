@@ -62,9 +62,66 @@ def build_huge_mediabox_pdf() -> bytes:
     return _pdf_single_page(HUGE_PAGE_W, HUGE_PAGE_H, b"1 0 0 rg 10 10 50 50 re f")
 
 
+# Table fixture: a stroked grid whose CANONICAL box is [40, 30, 160, 80] on a
+# 200x100pt page. The matching mock ODL JSON (bottom-left [l,b,r,t]) is
+# therefore [40, 20, 160, 70] — vertically asymmetric so a dropped flip moves
+# the box off the grid.
+TABLE_PAGE_W, TABLE_PAGE_H = 200, 100
+TABLE_CANONICAL = [40.0, 30.0, 160.0, 80.0]
+TABLE_ODL_BBOX = [40.0, 20.0, 160.0, 70.0]
+
+
+def build_table_grid_pdf() -> bytes:
+    # bottom-left rect: x=40, y=100-80=20, w=120, h=50; border + inner lines
+    content = (
+        b"2 w 0 0 0 RG "
+        b"40 20 120 50 re S "  # outer border
+        b"40 45 m 160 45 l S "  # inner horizontal
+        b"100 20 m 100 70 l S"  # inner vertical
+    )
+    return _pdf_single_page(TABLE_PAGE_W, TABLE_PAGE_H, content)
+
+
+def mock_odl_json() -> dict:
+    """The recorded-shape ODL JSON for the table fixture (rows/cells form)."""
+    return {
+        "type": "document",
+        "kids": [
+            {
+                "type": "table",
+                "page number": 1,
+                "bounding box": TABLE_ODL_BBOX,
+                "rows": [
+                    {
+                        "type": "table row",
+                        "cells": [
+                            {"type": "cell", "column number": 1, "content": "項目"},
+                            {"type": "cell", "column number": 2, "content": "金額"},
+                        ],
+                    },
+                    {
+                        "type": "table row",
+                        "cells": [
+                            {"type": "cell", "column number": 1, "content": "売上高"},
+                            {"type": "cell", "column number": 2, "content": "1,591,600"},
+                        ],
+                    },
+                ],
+            },
+            {
+                "type": "paragraph",
+                "page number": 1,
+                "bounding box": [10, 80, 100, 95],
+                "content": "段落テキスト",
+            },
+        ],
+    }
+
+
 def main() -> None:
     (HERE / "rect_200x100.pdf").write_bytes(build_rect_pdf())
     (HERE / "huge_mediabox_2000x2000.pdf").write_bytes(build_huge_mediabox_pdf())
+    (HERE / "table_grid_200x100.pdf").write_bytes(build_table_grid_pdf())
     print("fixtures written:", HERE)
 
 
