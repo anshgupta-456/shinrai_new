@@ -1,0 +1,264 @@
+/**
+ * shinraiDb.ts — the ns-gated data plane (sacred invariant #3: Edu⟂Corp +
+ * tenant isolation enforced in SQL, default-DENY, fail-closed).
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ *
+ * THE NON-NEGOTIABLE: a `ShinraiHandle` is opened for exactly ONE
+ * (tenant_id, product). Every statement the handle runs has the predicate
+ *
+ *     WHERE tenant_id = ? AND product = ?
+ *
+ * with the handle's OWN (tenantId, product) bound first — the caller supplies
+ * only the in-ns key (chat_id / file_id). It is therefore IMPOSSIBLE for a
+ * caller to read or write another namespace: the ns is structural, baked into
+ * the bound parameters at open() time, not a value the caller threads through.
+ *
+ * Writes carry tenant_id + product in the row; reads/updates/deletes filter on
+ * them. A getX for an id outside the handle's ns returns null — a cross-ns id is
+ * indistinguishable from a missing id (404-as-separation; we NEVER confirm
+ * existence across the wall).
+ */
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import Database from "better-sqlite3";
+import type { Product } from "../lib/product.ts";
+import type {
+    ChatRow,
+    ChatUpsert,
+    FileInsert,
+    FileRow,
+    ShinraiDB,
+    ShinraiHandle,
+} from "../types/shinraiDb.d.ts";
+
+const DEFAULT_DB_PATH = "./.dev-data/shinrai.db";
+
+/** Resolve the DB file path from env (verify-state: read the live env, no bake). */
+function dbPath(): string {
+    return process.env.SHINRAI_DB_PATH || DEFAULT_DB_PATH;
+}
+
+/** Create the schema if absent. ns columns (tenant_id, product) are part of the
+ *  PRIMARY KEY so the same logical id can exist independently per namespace, and
+ *  every ns-scoped lookup hits the index. */
+function ensureSchema(db: Database.Database): void {
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS chats (
+            chat_id           TEXT NOT NULL,
+            tenant_id         TEXT NOT NULL,
+            product           TEXT NOT NULL,
+            title             TEXT NOT NULL DEFAULT '',
+            updated_at        TEXT NOT NULL,
+            last_turn_preview TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (tenant_id, product, chat_id)
+        );
+        CREATE INDEX IF NOT EXISTS chats_ns_recency
+            ON chats (tenant_id, product, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS files (
+            file_id     TEXT NOT NULL,
+            tenant_id   TEXT NOT NULL,
+            product     TEXT NOT NULL,
+            name        TEXT NOT NULL,
+            kind        TEXT NOT NULL DEFAULT 'doc',
+            folder      TEXT NOT NULL DEFAULT '/',
+            size_bytes  INTEGER NOT NULL DEFAULT 0,
+            created_at  TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, file_id)
+        );
+        CREATE INDEX IF NOT EXISTS files_ns_recency
+            ON files (tenant_id, product, created_at DESC);
+    `);
+}
+
+/**
+ * A namespace-locked handle. The constructor captures (tenantId, product); every
+ * method binds them as the FIRST parameters of every prepared statement, so the
+ * ns predicate is structural and unforgeable.
+ */
+class Handle implements ShinraiHandle {
+    readonly tenantId: string;
+    readonly product: Product;
+    private readonly db: Database.Database;
+
+    constructor(db: Database.Database, tenantId: string, product: Product) {
+        this.db = db;
+        this.tenantId = tenantId;
+        this.product = product;
+    }
+
+    /** The two bound ns values, in PK column order, prepended to every call. */
+    private get ns(): [string, Product] {
+        return [this.tenantId, this.product];
+    }
+
+    // ── chats ────────────────────────────────────────────────────────────────
+    upsertChat(input: ChatUpsert): ChatRow {
+        const now = new Date().toISOString();
+        // INSERT carries the handle's ns into the row; ON CONFLICT updates within
+        // the same (tenant_id, product, chat_id) PK only — a foreign ns can never
+        // be the conflict target, so an upsert can never touch another namespace.
+        this.db
+            .prepare(
+                `INSERT INTO chats (chat_id, tenant_id, product, title, updated_at, last_turn_preview)
+                 VALUES (@chat_id, @tenant_id, @product, @title, @updated_at, @last_turn_preview)
+                 ON CONFLICT (tenant_id, product, chat_id) DO UPDATE SET
+                     title             = excluded.title,
+                     updated_at        = excluded.updated_at,
+                     last_turn_preview = excluded.last_turn_preview`,
+            )
+            .run({
+                chat_id: input.chat_id,
+                tenant_id: this.tenantId,
+                product: this.product,
+                title: input.title,
+                updated_at: input.updated_at ?? now,
+                last_turn_preview: input.last_turn_preview ?? "",
+            });
+        const row = this.getChat(input.chat_id);
+        if (row === null) throw new Error("upsertChat: row vanished after write");
+        return row;
+    }
+
+    listChats(): ChatRow[] {
+        return this.db
+            .prepare(
+                `SELECT chat_id, tenant_id, product, title, updated_at, last_turn_preview
+                 FROM chats
+                 WHERE tenant_id = ? AND product = ?
+                 ORDER BY updated_at DESC`,
+            )
+            .all(...this.ns) as ChatRow[];
+    }
+
+    getChat(chatId: string): ChatRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT chat_id, tenant_id, product, title, updated_at, last_turn_preview
+                 FROM chats
+                 WHERE tenant_id = ? AND product = ? AND chat_id = ?`,
+            )
+            .get(...this.ns, chatId) as ChatRow | undefined;
+        return row ?? null;
+    }
+
+    renameChat(chatId: string, title: string): ChatRow | null {
+        const info = this.db
+            .prepare(
+                `UPDATE chats SET title = ?, updated_at = ?
+                 WHERE tenant_id = ? AND product = ? AND chat_id = ?`,
+            )
+            .run(title, new Date().toISOString(), ...this.ns, chatId);
+        if (info.changes === 0) return null; // not in this ns → null (no cross-ns confirm)
+        return this.getChat(chatId);
+    }
+
+    deleteChat(chatId: string): number {
+        const info = this.db
+            .prepare(`DELETE FROM chats WHERE tenant_id = ? AND product = ? AND chat_id = ?`)
+            .run(...this.ns, chatId);
+        return info.changes;
+    }
+
+    // ── files ────────────────────────────────────────────────────────────────
+    insertFile(input: FileInsert): FileRow {
+        const now = new Date().toISOString();
+        this.db
+            .prepare(
+                `INSERT INTO files (file_id, tenant_id, product, name, kind, folder, size_bytes, created_at)
+                 VALUES (@file_id, @tenant_id, @product, @name, @kind, @folder, @size_bytes, @created_at)`,
+            )
+            .run({
+                file_id: input.file_id,
+                tenant_id: this.tenantId,
+                product: this.product,
+                name: input.name,
+                kind: input.kind,
+                folder: input.folder ?? "/",
+                size_bytes: input.size_bytes,
+                created_at: input.created_at ?? now,
+            });
+        const row = this.getFile(input.file_id);
+        if (row === null) throw new Error("insertFile: row vanished after write");
+        return row;
+    }
+
+    listFiles(): FileRow[] {
+        return this.db
+            .prepare(
+                `SELECT file_id, tenant_id, product, name, kind, folder, size_bytes, created_at
+                 FROM files
+                 WHERE tenant_id = ? AND product = ?
+                 ORDER BY created_at DESC`,
+            )
+            .all(...this.ns) as FileRow[];
+    }
+
+    getFile(fileId: string): FileRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT file_id, tenant_id, product, name, kind, folder, size_bytes, created_at
+                 FROM files
+                 WHERE tenant_id = ? AND product = ? AND file_id = ?`,
+            )
+            .get(...this.ns, fileId) as FileRow | undefined;
+        return row ?? null;
+    }
+
+    deleteFile(fileId: string): number {
+        const info = this.db
+            .prepare(`DELETE FROM files WHERE tenant_id = ? AND product = ? AND file_id = ?`)
+            .run(...this.ns, fileId);
+        return info.changes;
+    }
+}
+
+/** The concrete DB façade. */
+class ShinraiDatabase implements ShinraiDB {
+    private readonly db: Database.Database;
+
+    constructor(path: string) {
+        if (path !== ":memory:") {
+            mkdirSync(dirname(path), { recursive: true });
+        }
+        this.db = new Database(path);
+        this.db.pragma("journal_mode = WAL");
+        this.db.pragma("foreign_keys = ON");
+        ensureSchema(this.db);
+    }
+
+    open(tenantId: string, product: Product): ShinraiHandle {
+        // Defensive default-DENY: even though currentProduct() already validated
+        // upstream, the store refuses to mint a handle for a non-product or empty
+        // tenant — separation must be airtight even if a caller forgets the gate.
+        if (typeof tenantId !== "string" || tenantId.length === 0) {
+            throw new Error("ShinraiDB.open: tenantId must be a non-empty string (fail-closed)");
+        }
+        if (product !== "corporate" && product !== "education") {
+            throw new Error(`ShinraiDB.open: invalid product ${JSON.stringify(product)} (fail-closed)`);
+        }
+        return new Handle(this.db, tenantId, product);
+    }
+
+    close(): void {
+        this.db.close();
+    }
+}
+
+/** Process-wide singleton (one DB file). Lazily constructed so the env var is
+ *  read at first use (after dotenv/test setup), not at import. */
+let singleton: ShinraiDatabase | null = null;
+
+/** The DB façade — call `getDb().open(tenantId, product)` to get a handle. */
+export function getDb(): ShinraiDB {
+    if (singleton === null) {
+        singleton = new ShinraiDatabase(dbPath());
+    }
+    return singleton;
+}
+
+/** Open a fresh DB at an explicit path (tests/seeds — hermetic, not the
+ *  singleton). The caller owns close(). */
+export function openDbAt(path: string): ShinraiDB {
+    return new ShinraiDatabase(path);
+}

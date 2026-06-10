@@ -1,0 +1,101 @@
+/**
+ * shinraiDb.d.ts — the ambient type surface of the ns-gated data plane.
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ *
+ * Row types + the `ShinraiHandle` contract. A handle is opened for exactly one
+ * (tenant_id, product) pair; EVERY method on it is hard-scoped to that namespace
+ * — the caller cannot address another (tenant, product). The handle never
+ * accepts a tenant or product argument: those are baked in at `open()` time.
+ */
+import type { Product } from "../lib/product.ts";
+
+/** A persisted chat row, always carrying its ns columns. */
+export interface ChatRow {
+    chat_id: string;
+    tenant_id: string;
+    product: Product;
+    title: string;
+    /** ISO-8601; last activity, drives recency ordering. */
+    updated_at: string;
+    /** Short preview of the last turn for the sidebar; may be empty. */
+    last_turn_preview: string;
+}
+
+/** A persisted file row, always carrying its ns columns. */
+export interface FileRow {
+    file_id: string;
+    tenant_id: string;
+    product: Product;
+    name: string;
+    /** Coarse kind: "doc" | "image" | "audio" | "pdf" | … (opaque to the store). */
+    kind: string;
+    /** Folder path; "/" for root. */
+    folder: string;
+    size_bytes: number;
+    /** ISO-8601 creation time. */
+    created_at: string;
+}
+
+/** Fields a caller may set when upserting a chat (ns columns are NOT accepted —
+ *  they are fixed by the handle). */
+export interface ChatUpsert {
+    chat_id: string;
+    title: string;
+    updated_at?: string;
+    last_turn_preview?: string;
+}
+
+/** Fields a caller may set when inserting a file (ns columns are NOT accepted). */
+export interface FileInsert {
+    file_id: string;
+    name: string;
+    kind: string;
+    folder?: string;
+    size_bytes: number;
+    created_at?: string;
+}
+
+/**
+ * ShinraiHandle — every method is implicitly scoped by the (tenant_id, product)
+ * baked in at `open()`. There is no method that crosses the namespace; a getX
+ * for an id outside this ns returns null (404-as-separation — never confirms
+ * existence across the wall). Delete/rename for a foreign id affect 0 rows.
+ */
+export interface ShinraiHandle {
+    /** The namespace this handle is locked to (read-only, for assertions/logs). */
+    readonly tenantId: string;
+    readonly product: Product;
+
+    // ── chats ────────────────────────────────────────────────────────────────
+    /** Insert-or-update a chat IN THIS NS. Returns the resulting row. */
+    upsertChat(input: ChatUpsert): ChatRow;
+    /** All chats in this ns, newest-updated first. */
+    listChats(): ChatRow[];
+    /** The chat by id IN THIS NS, or null (a foreign id is indistinguishable
+     *  from a missing id). */
+    getChat(chatId: string): ChatRow | null;
+    /** Rename a chat in this ns; returns the updated row or null if not in ns. */
+    renameChat(chatId: string, title: string): ChatRow | null;
+    /** Delete a chat in this ns; returns the number of rows removed (0 if the id
+     *  is not in this ns). */
+    deleteChat(chatId: string): number;
+
+    // ── files ────────────────────────────────────────────────────────────────
+    /** Insert a file IN THIS NS. Returns the inserted row. */
+    insertFile(input: FileInsert): FileRow;
+    /** All files in this ns, newest-created first. */
+    listFiles(): FileRow[];
+    /** The file by id IN THIS NS, or null. */
+    getFile(fileId: string): FileRow | null;
+    /** Delete a file in this ns; returns rows removed (0 if not in ns). */
+    deleteFile(fileId: string): number;
+}
+
+/** The DB façade: the only way to obtain a handle is `open(tenantId, product)`. */
+export interface ShinraiDB {
+    /** Open a namespace-locked handle. Both args are required; there is no
+     *  default product (default-DENY happens upstream in currentProduct). */
+    open(tenantId: string, product: Product): ShinraiHandle;
+    /** Close the underlying database (tests/shutdown). */
+    close(): void;
+}

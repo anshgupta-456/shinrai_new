@@ -1,0 +1,75 @@
+/**
+ * app.ts — the SHINRAI BE Express app (auth gate, ns-gated stores, CORS
+ * allow-list).
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ *
+ * CORS is an explicit allow-list of the FE origin ONLY (env CORS_ORIGIN). Every
+ * non-GET verb the API uses MUST be in Access-Control-Allow-Methods or the
+ * browser preflight blocks it (a server-side smoke won't catch that). The
+ * X-Shinrai-Product + Authorization headers are allow-listed so the FE can send
+ * the namespace + the bearer token.
+ */
+import express, { type NextFunction, type Request, type Response } from "express";
+import { chatsRouter } from "./routes/chats.ts";
+import { filesRouter } from "./routes/files.ts";
+import { PRODUCT_HEADER } from "./lib/product.ts";
+
+const DEFAULT_CORS_ORIGIN = "http://localhost:3137";
+const BOOT_MARKER = "shinrai-be-skeleton-p4s3";
+
+/** Strict CORS: reflect ONLY the configured FE origin; enumerate every verb the
+ *  API uses (GET/POST/PATCH/DELETE/OPTIONS) + the headers the FE must send. */
+function cors(allowedOrigin: string) {
+    return (req: Request, res: Response, next: NextFunction): void => {
+        const origin = req.headers.origin;
+        if (origin === allowedOrigin) {
+            res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
+            res.setHeader("Vary", "Origin");
+            res.setHeader("Access-Control-Allow-Credentials", "true");
+        }
+        res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+        res.setHeader(
+            "Access-Control-Allow-Headers",
+            `Content-Type, Authorization, ${PRODUCT_HEADER}`,
+        );
+        if (req.method === "OPTIONS") {
+            res.status(204).end();
+            return;
+        }
+        next();
+    };
+}
+
+/** Build the Express app (no listen — caller bootstraps). */
+export function buildApp(): express.Express {
+    const app = express();
+    const corsOrigin = process.env.CORS_ORIGIN || DEFAULT_CORS_ORIGIN;
+
+    app.disable("x-powered-by");
+    app.disable("etag"); // never ETag tenant-private reads (304 would leak stale ns data)
+    app.use(cors(corsOrigin));
+    app.use(express.json({ limit: "1mb" }));
+
+    // health — unauthenticated liveness probe.
+    app.get("/health", (_req, res) => {
+        res.setHeader("Cache-Control", "no-store");
+        res.json({ service: "shinrai-core-be", boot_marker: BOOT_MARKER });
+    });
+
+    // the ns-gated stores.
+    app.use("/agent/chats", chatsRouter());
+    app.use("/agent/files", filesRouter());
+
+    // fail-closed JSON 500 handler (never leak a stack to the client).
+    app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+        // eslint-disable-next-line no-console
+        console.error("[shinrai-be] unhandled error:", err);
+        if (!res.headersSent) {
+            res.status(500).json({ error: "internal_error" });
+        }
+    });
+
+    return app;
+}
+
+export { BOOT_MARKER };

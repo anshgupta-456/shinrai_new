@@ -1,0 +1,6 @@
+node_modules/
+.dev-data/
+dist/
+*.tsbuildinfo
+.env
+.env.local
