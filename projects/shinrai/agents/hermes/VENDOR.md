@@ -1,0 +1,90 @@
+# VENDOR.md — hermes-agent, stripped for SHINRAI
+> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · vendored 2026-06-10
+
+**Pin:** `nousresearch/hermes-agent` @ `68a997fed4a1747f1e5d8973cc16859c10d849d5` (see `.VENDOR_COMMIT`).
+Upstream license: MIT. SHINRAI code lives ONLY in `../shinrai/` — never patch core here where a
+seam exists. Every deviation from upstream is listed below; keep this ledger exact when rebasing.
+
+## Why this exists
+The SHINRAI on-prem invariant: **no cloud path may even exist in the shipped artifact** — not
+disabled, not key-gated: absent. Plus the moat doctrine: hermes hooks are fail-open, so no SHINRAI
+security property may depend on hermes internals.
+
+## DELETED (directories/files removed outright — import-graph verified)
+- **Cloud model providers**: `plugins/model-providers/*` except `custom/` (27 dirs: anthropic, gemini,
+  bedrock, openrouter, xai, … — registry-discovered, zero static imports).
+- **Messaging platforms**: `gateway/platforms/*` except `api_server.py`, `base.py`, `helpers.py`,
+  `_http_client_limits.py`, `__init__.py` (telegram/slack/matrix/whatsapp/wecom/… ~20 adapters).
+- **Plugin backends**: `plugins/{browser,context_engine,dashboard_auth,disk-cleanup,google_meet,
+  hermes-achievements,image_gen,kanban,memory,observability,platforms,security-guidance,spotify,
+  teams_pipeline,video_gen}`; `plugins/web/*` except `searxng/` (the sole on-prem web backend).
+- **Surfaces**: `apps/`, `web/`, `website/`, `infographic/`, `ui-tui/`, `tui_gateway/`,
+  `acp_adapter/`, `acp_registry/`, `docs/`, `assets/`, `packaging/`, `nix/`, `scripts/`,
+  `tests/` (SHINRAI gates live in the project, not the vendor), `.github/`, `plans/`,
+  `datagen-config-examples/`, `docker/` + Dockerfiles + compose files.
+- **Tools (cloud/dual-use)**: `computer_use_tool.py` + `computer_use/`, `code_execution_tool.py`,
+  browser cluster (`browser_{cdp_tool,dialog_tool,supervisor,camofox,camofox_state}.py`,
+  `agent/browser_{registry,provider}.py`), `mcp_oauth.py`, `mcp_oauth_manager.py`,
+  `x_search_tool.py`, `mixture_of_agents_tool.py`, `openrouter_client.py`, `fal_common.py`,
+  `image_generation_tool.py`.
+- **Modules**: `mini_swe_runner.py`, `batch_runner.py`, `toolset_distributions.py` (datagen engine).
+- **Catalogs**: `optional-skills/`, `optional-mcps/`, bundled `skills/*` (SHINRAI seeds its own
+  JA/EN skills).
+
+## STUBBED (file replaced by a no-op that registers NOTHING — capability ceases to exist)
+- `tools/terminal_tool.py` — shell/terminal removed; preserves the import surface
+  (run_agent/tool_executor/file_tools/thread_context/delegate_tool); `check_terminal_requirements()
+  = False` also disables all file tools (their check_fn delegates here). Env creation raises.
+- `tools/browser_tool.py` — browser removed; `cleanup_browser`/diagnostics inert.
+- `tools/tts_tool.py` — TTS removed (every upstream backend is cloud; the Edge default even
+  pip-installed itself silently at first use). SHINRAI voice = faster-whisper ASR + the 26B.
+- `tools/managed_tool_gateway.py` — the Nous cloud tool-relay removed; every resolver answers
+  unavailable (fixes tts/transcription/modal/setup/nous_subscription importers in one seam).
+
+## SURGICAL EDITS (minimal in-place patches, fail-closed)
+1. `hermes_cli/runtime_provider.py` — **the OpenRouter silent fallback is removed**: an
+   unresolved endpoint now raises (was: defaulted to `https://openrouter.ai/api/v1`); an
+   `openrouter.ai` host is refused outright.
+2. `agent/models_dev.py` — the unauthenticated `models.dev` network fetch removed (metadata comes
+   from config.yaml `model.context_length` + the local endpoint).
+3. `tools/lazy_deps.py` — **runtime pip-install removed**: a missing optional dep now raises
+   `FeatureUnavailable` instead of silently installing from PyPI (zero-egress + supply-chain).
+4. `tools/web_tools.py` — cloud web-provider re-exports replaced with inert fallbacks;
+   `_get_backend()` returns `searxng` only; availability/env tables searxng-only.
+5. `agent/web_search_registry.py` — `_LEGACY_PREFERENCE = ("searxng",)`.
+6. `model_tools.py` — ACP edit-approval guard collapses to a no-op via ImportError guard
+   (acp_adapter deleted; fail-closed branch for write_file/patch retained when present).
+7. `tools/mcp_tool.py` — OAuth 401-recovery falls through to the generic error path via
+   ImportError guard (mcp_oauth deleted; no token auto-refresh).
+8. `hermes_cli/web_server.py` — `_DASHBOARD_EMBEDDED_CHAT_ENABLED = False` (tui_gateway deleted;
+   the documented seam gating /api/pty, /api/ws, /api/pub).
+9. `hermes_cli/tools_config.py` — `IMAGEGEN_BACKENDS = {}` (FAL catalog removed).
+10. `pyproject.toml` — cloud extras removed (anthropic/exa/firecrawl/parallel-web/fal/edge-tts/
+    bedrock/azure-identity/acp/computer-use/messaging-SDKs/…); `messaging` extra = aiohttp only
+    (api_server's HTTP server); `hermes-acp` script dropped; py-modules/packages.find pruned.
+    `MANIFEST.in` grafts for optional catalogs dropped.
+
+## KEPT deliberately (inert without profiles/SDKs/keys — documented decision)
+- `agent/anthropic_adapter.py`, `agent/bedrock_adapter.py`, `agent/gemini_*`, `agent/azure_identity_adapter.py`:
+  module-level-imported by `agent/account_usage.py` (gateway chain) or lazily by the loop. With the
+  provider profiles deleted, the SDKs not installed, lazy-install dead, and the registry resolving
+  ONLY `custom`, no execution path can construct a cloud client. Excising them is a high-churn core
+  refactor that would cost upstream-rebase ability for zero additional safety.
+- `tools/xai_http.py` (~100 lines, stdlib-only, no network at import) — imported by
+  transcription_tools; inert without credentials.
+- `tools/transcription_tools.py` — local faster-whisper path is the only viable backend
+  (cloud paths require keys + SDKs that don't exist; lazy-install is dead).
+- `hermes_cli/auth.py` PROVIDER_REGISTRY constants — resolution short-circuits `custom` before
+  consulting it; auto-extension from profiles yields nothing (only `custom`, which is skip-listed).
+
+## VERIFICATION GATES (re-run after any vendor change)
+```bash
+cd projects/shinrai/agents/hermes && export HERMES_HOME=$(mktemp -d)
+.venv/bin/python -c "import run_agent, model_tools, toolsets, cli, mcp_serve, utils, \
+  gateway.run, gateway.platforms.api_server, cron.scheduler, cron.jobs, hermes_cli.main"
+.venv/bin/python -c "import providers; assert sorted(p.name for p in providers.list_providers())==['custom']"
+.venv/bin/python -c "import model_tools; ns={t['function']['name'] for t in model_tools.get_tool_definitions()}; \
+  assert not ns & {'terminal','execute_code','computer_use','text_to_speech','x_search','image_generate','moa'}; \
+  assert not any(n.startswith('browser_') for n in ns)"
+.venv/bin/python -m compileall -q agent tools gateway cron providers hermes_cli plugins run_agent.py cli.py model_tools.py toolsets.py
+```
