@@ -96,14 +96,6 @@ def test_forbidden_format_and_oversize(app):
     assert r.status_code == 413
 
 
-def test_office_and_image_formats_deferred_415(app):
-    # AGPL decision: the LibreOffice/ImageMagick funnel pulls ghostscript, so
-    # office/image ingest is deferred — clean 415, not a 500 from the funnel
-    for name in ("report.docx", "sheet.xlsx", "scan.png", "photo.jpg"):
-        r = _post_ingest(app, files={"file": (name, b"\x00\x01binary")}, data=NS)
-        assert r.status_code == 415, f"{name} should be a deferred 415"
-
-
 def test_plain_text_ingest(app):
     r = _post_ingest(
         app, files={"file": ("memo.md", "# 議事録\n\n決定事項です。".encode())}, data=NS

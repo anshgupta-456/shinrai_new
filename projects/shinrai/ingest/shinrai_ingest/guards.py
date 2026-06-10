@@ -33,14 +33,6 @@ MAX_TENANT_LEN = 256
 # upstream of any engine (415, permanent — DECISIONS #2).
 FORBIDDEN_EXTENSIONS = frozenset({"svg", "eps", "ps", "ai"})
 
-# Office + raster-image formats: the LibreOffice/ImageMagick→PDF funnel needs
-# libgs10 (AGPL), so it is NOT in the image — these are DEFERRED to an
-# AGPL-free converter (415 with a deferral message, distinct from forbidden).
-# The TRUST-spine path (PDF) and plain text are unaffected.
-DEFERRED_EXTENSIONS = frozenset(
-    {"docx", "xlsx", "pptx", "doc", "xls", "ppt", "png", "jpg", "jpeg", "gif", "bmp", "tiff", "tif", "webp"}
-)
-
 # THE HIGH FIX, part 2: a hard ceiling for any PIL decode in this process.
 # (PIL's default is ~178 MPix with only a warning below 2x; we make it a
 # hard, lower ceiling.)
@@ -98,12 +90,6 @@ def check_forbidden_extension(filename: str) -> None:
             415,
             f".{ext} is not supported (vector formats are not accepted)",
             f".{ext} 形式には対応していません（ベクター形式は受け付けられません）",
-        )
-    if ext in DEFERRED_EXTENSIONS:
-        raise GuardRejection(
-            415,
-            f".{ext} ingest is not yet available on-prem (PDF and text only for now)",
-            f".{ext} の取り込みは現在オンプレミスで未対応です（当面 PDF とテキストのみ）",
         )
 
 

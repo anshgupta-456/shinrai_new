@@ -58,7 +58,10 @@
 > 5 moat-in-loop✅ (mint-only write tools, mutation-proven A–G + LIVE vs the 26B) ·
 > 5b kaizen loop✅ (offline propose-only improvement agent; allow-listed targets; first live run caught the
 > claim-without-mint incident → branch `kaizen/20260610-051359` awaits founder merge) ·
-> **6 ingest(bbox TRUST) ← NEXT** · 7 GBrain · 8 FE shell · 9 TRUST chain · 10 persona mesh + Education.
+> 6 ingest(bbox TRUST)✅ BUILT+adversary-hardened (LiteParse spine·ODL tables·PaddleOCR-jpn; Mac 99/99;
+>   20 adversarial findings fixed; AGPL-clean image (PDF+text+office/image funnel; gs excluded by
+>   --no-install-recommends); **recall gate founder-gated**, see STATUS.md) ·
+> **7 GBrain ← NEXT** (degraded-mode RAG first) · 8 FE shell · 9 TRUST chain · 10 persona mesh + Education.
 
 > **DESIGN OF RECORD: `docs/PRODUCT-DESIGN.md`** (founder vision 2026-06-10): hermes-agent soul ×
 > Odysseus skin × persona-mesh agents with visible handover × SOTA on-prem graph-RAG brain.

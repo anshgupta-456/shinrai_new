@@ -47,8 +47,14 @@
    Gate: `test_adversarial_fixes::test_ns_rejects_control_chars`.
 
 8. **Ghostscript exclusion was a no-op (`apt-get remove … || true`) (LOW, AGPL gate).**
-   **FIX:** build-time assertion that fails the image build if ghostscript/libgs is present or `gs`
-   is on PATH. Recorded in THIRD-PARTY-LICENSES.md.
+   **FIX:** a build-time assertion that fails the image if real ghostscript appears.
+   ⚠️ **Follow-up self-catch:** the first assertion regex `libgs` was too broad — it matched the base
+   image's `libgssapi-krb5-2` (Kerberos, MIT) and falsely failed the build, which nearly led to
+   dropping LibreOffice/ImageMagick. Verified on the WS that the REAL `ghostscript`/`libgs10` packages
+   are a *Recommends* excluded by `--no-install-recommends` (NOT installed even with LO+IM present).
+   Tightened the assertion to match package identity (`ghostscript|libgs[0-9]+|libgs-common`,
+   word-bounded). The office/image funnel STAYS; the image is AGPL-clean. Lesson: a too-broad license
+   grep is itself a defect — assert on package identity, not a substring.
 
 9. **License manifest disagreed with the actual ODL 2.4.7 JAR (MEDIUM, GA license correctness).**
    Claimed BouncyCastle (NOT in the JAR); omitted use-restricted **JJ2000** + EDL-1.0/EPL/Blue-Oak/

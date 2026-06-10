@@ -76,6 +76,37 @@
 > the model CLAIMED a draft without calling the tool → persona now carries the approve-then-send tool doctrine
 > (never claim a draft without a draft_id) + write toolsets; re-verified one-shot EN mint. Recipe in STATUS.md.
 >
+> 🟢 **2026-06-10 P4·6 INGEST SIDECAR BUILT + ADVERSARY-HARDENED (resume here → next = P4·7 GBrain).**
+> Built to `docs/INGEST-PLAN.md` (11 steps) in `projects/shinrai/ingest/` (uv pkg `shinrai_ingest`).
+> **Hybrid engine:** LiteParse 2.0.7 text+bbox+page-segment spine (real engine, Mac-runnable) · ODL
+> 2.4.7 tables lane (hardened DIRECT-child JVM spawn — the wheel's `run_jar` is timeoutless — +
+> `-Xmx`/concurrency-sem; the ONE bottom-left→top-left flip lives in `coords.py`; fail-soft `[]`;
+> `layout_mode` default off) · PaddleOCR-jpn 2.10 behind LiteParse's `ocr_server_url` (separate
+> OCR_API_SPEC image, `det_limit_side_len=2880`, polygon-forwarding, thread-locked, **language
+> allowlist = zero runtime egress**) · chunker **lifted verbatim** from internal-rag @8b90cc7
+> (char-span + page-span tracking — the citation primitive). `POST /ingest` additive contract
+> `{source_kind, chunks[], tables[], regions[], assets[]}`; the sidecar **NEVER embeds / writes-brain /
+> egresses** (Node owns those); ns fail-closed defense-in-depth. `coords.py` = THE single conversion
+> module, every parser ships a render-verified golden bbox overlay. **THE HIGH pixel-cap finding
+> CLOSED** (per-page budget now WIRED into the live parse path + PIL ceiling).
+> **Gates: Mac `uv run pytest` 99/99 · mutants A–H RED-verified · adversarial-verify (workflow
+> w40nil470) 20 findings, ALL survived refutation → distinct defects FIXED** (zip-bomb prefix
+> fail-open, dead pixel-budget, NUL→cells, OCR engine thread-safety, OCR-egress language allowlist,
+> ODL heap/concurrency caps, tenant control-char log-injection, ghostscript no-op, license-manifest
+> vs the real JAR incl. JJ2000-use-restricted) — ledger `agents/ADVERSARIAL-VERIFY-P4S6.md`.
+> **AGPL gate (resolved clean):** the gs build-assertion fired, but it was a FALSE POSITIVE — the regex
+> `libgs` matched the base image's `libgssapi-krb5` (Kerberos, MIT). Verified real `ghostscript`/`libgs10`
+> are a *Recommends* excluded by `--no-install-recommends` (NOT installed even with LO+IM). So the
+> office/image funnel STAYS, the image IS AGPL-clean, and the assertion now matches package identity
+> (`ghostscript|libgs[0-9]+|libgs-common`). Lesson: a too-broad license grep is itself a defect.
+> **⚠️ RECALL = FOUNDER-GATED (the INGEST-PLAN step-10 OPEN item, NOT a code bug):** WS real-engine JA
+> char-bigram recall on SYNTHETIC rasterized-born-digital fixtures = **s104 0.858 · 085 0.724 · ja 0.761**
+> (dpi 150→300 was a real fix, lifted s104 from 0.293). The 0.907 threshold came from a DIFFERENT
+> pre-wipe corpus; **G0's own best was 0.883 (< 0.907)** so it was never met even there. Per the plan:
+> do NOT improvise a second text lane — threshold-recalibration / spine-fallback is a founder decision,
+> and genuine-scanned validation deepens at P5/P6 with real datasets. Numbers in `ingest/eval/`.
+> **NEXT = P4·7 GBrain** (degraded-mode RAG first; consumes the `/ingest` contract).
+
 > **P4·5b KAIZEN ✅ SHIPPED + LIVE-VERIFIED (same day, founder pulled forward):** `agents/kaizen/kaizen.py`
 > — offline PROPOSE-ONLY improvement loop (reads logs → 26B proposes → `kaizen/<ts>` branch via detached
 > worktree, main untouched, human merges = the approval). Allow-list 6/6 verified (moat/BE/hermes/traversal
