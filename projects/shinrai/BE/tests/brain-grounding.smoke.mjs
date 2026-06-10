@@ -22,7 +22,7 @@ import { join } from "node:path";
 import jwt from "jsonwebtoken";
 
 const dir = mkdtempSync(join(tmpdir(), "shinrai-brain-"));
-const JWT_SECRET = "brain-smoke-secret";
+const JWT_SECRET = "brain-smoke-secret-padded-to-32c!";
 const RUNTIME_KEY = "k".repeat(64);
 
 process.env.SHINRAI_DB_PATH = join(dir, "brain.db");

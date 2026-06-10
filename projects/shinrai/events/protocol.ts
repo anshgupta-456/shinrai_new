@@ -277,8 +277,9 @@ export interface ApprovalDraftEvent extends ShinraiEventBase {
     title: string;
     /** Card summary (raw). */
     summary: string;
-    /** The genius-signed HMAC token, byte-intact. NEVER re-signed by Core. */
-    token: string;
+    /** The genius-signed HMAC token — OMITTED from SSE (DB-only); present
+     *  only in internal frames / test harnesses. */
+    token?: string;
     /** ISO-8601 expiry (mirrors the token's expires_at). */
     expires_at: string;
 }
@@ -559,12 +560,10 @@ export function assertShinraiEvent(ev: unknown): asserts ev is ShinraiEvent {
             reqStr(ev, "status", t);
             return;
         case "approval_draft":
-            // The moat surface: validate the load-bearing token + action_kind.
             reqStr(ev, "draft_id", t);
             reqStr(ev, "action_kind", t);
             reqStr(ev, "title", t);
             reqStr(ev, "summary", t);
-            reqStr(ev, "token", t);
             reqStr(ev, "expires_at", t);
             return;
         case "approval_resolved":

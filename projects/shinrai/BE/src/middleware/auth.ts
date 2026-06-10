@@ -57,8 +57,10 @@ export function productOf(req: Request, res: Response): Product | null {
 function jwtSecret(): string {
     const secret = process.env.SUPABASE_JWT_SECRET;
     if (!secret || secret.length === 0) {
-        // No secret ⇒ we cannot verify ANY token ⇒ deny everything. Fail-closed.
         throw new Error("SUPABASE_JWT_SECRET is not set — refusing to verify tokens");
+    }
+    if (secret.length < 32) {
+        throw new Error("SUPABASE_JWT_SECRET must be at least 32 characters");
     }
     return secret;
 }

@@ -452,7 +452,6 @@ export function runChatTurn(opts: {
                             action_kind: draft.action_kind,
                             title: draft.title,
                             summary: draft.summary,
-                            token: draft.token,
                             expires_at: draft.expires_at,
                         });
                         break;

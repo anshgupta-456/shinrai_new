@@ -8,7 +8,7 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 
 **P4 build ladder steps 7–10 SHIPPED on main** (GBrain · FE shell · TRUST verifier · persona mesh skeleton).
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
-**→ NEXT: rotate tunnel token (last ops step) · P8 hardening.**
+**→ NEXT: rotate tunnel token · P8 load verify + restore drill · real executors.**
 
 ## ✅ DONE (committed + pushed to GitHub `jaishy0x/SHINRAI` + on-prem Forgejo)
 | Phase | What |
@@ -54,6 +54,14 @@ Four license-vetted fixtures · `vet.py` gate · live ingest→GBrain · MHLW ci
 | `ws-full-verify.sh` | ✅ 19/19 |
 | `ws-product-smoke.sh` | ✅ ALL GREEN |
 | Ingress shim | ✅ removed (CF dashboard fixed) |
+
+## ▶ P8 IN PROGRESS (2026-06-11)
+| Slice | Status |
+|---|---|
+| Security pass | ✅ dev-login default OFF + tenant allowlist; JWT secret runtime-only; min-32 secrets; moat token stripped from SSE |
+| Load verify | ⏳ |
+| Restore drill | ⏳ |
+| Real executors | ⏳ |
 
 ## ▶ NEXT (P8 → GA)
 - **Founder/ops** — Rotate Cloudflare tunnel token (last item before GA prep).

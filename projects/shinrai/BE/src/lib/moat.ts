@@ -39,7 +39,11 @@ export const APPROVAL_ACTION_KINDS = moat.APPROVAL_ACTION_KINDS;
 /** The deployment moat secret, or null (fail-closed) when unset/empty. */
 export function moatSecret(): string | null {
     const s = process.env.SHINRAI_MOAT_SECRET;
-    return s && s.length > 0 ? s : null;
+    if (!s || s.length === 0) return null;
+    if (s.length < 32) {
+        throw new Error("SHINRAI_MOAT_SECRET must be at least 32 characters");
+    }
+    return s;
 }
 
 /**

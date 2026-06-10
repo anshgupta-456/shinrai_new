@@ -51,6 +51,10 @@ if [[ "${SHINRAI_MOAT_SECRET:-}" == change-me-moat-secret-32bytes-minimum!! ]] |
   sed -i "s|^SHINRAI_MOAT_SECRET=.*|SHINRAI_MOAT_SECRET=${SHINRAI_MOAT_SECRET}|" "$ENV_FILE"
   log "generated SHINRAI_MOAT_SECRET"
 fi
+if ! grep -q '^SHINRAI_ALLOW_DEV_LOGIN=' "$ENV_FILE" 2>/dev/null; then
+  echo "SHINRAI_ALLOW_DEV_LOGIN=1" >> "$ENV_FILE"
+  log "set SHINRAI_ALLOW_DEV_LOGIN=1 (demo login until real auth at GA)"
+fi
 
 RUNTIME_PORT_CORPORATE="${RUNTIME_PORT_CORPORATE:-8801}"
 RUNTIME_PORT_EDUCATION="${RUNTIME_PORT_EDUCATION:-8802}"

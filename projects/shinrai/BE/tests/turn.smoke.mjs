@@ -23,7 +23,7 @@ import jwt from "jsonwebtoken";
 import { sessionKey } from "../src/lib/agentRuntime.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "shinrai-turn-"));
-const JWT_SECRET = "turn-smoke-secret";
+const JWT_SECRET = "turn-smoke-secret-padded-to-32ch!";
 const RUNTIME_KEY = "k".repeat(64);
 
 process.env.SHINRAI_DB_PATH = join(dir, "turn.db");

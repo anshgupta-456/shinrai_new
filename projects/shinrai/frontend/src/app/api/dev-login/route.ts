@@ -15,6 +15,10 @@ export async function POST(req: Request) {
     if (!tenantId) {
         return new NextResponse("tenantId required", { status: 400 });
     }
+    const DEV_TENANTS: ReadonlySet<string> = new Set(["tenant-corp-0001", "tenant-edu-0001"]);
+    if (!DEV_TENANTS.has(tenantId)) {
+        return new NextResponse("forbidden", { status: 403 });
+    }
     const token = jwt.sign({ sub: tenantId, role: "authenticated" }, secret, {
         algorithm: "HS256",
         expiresIn: "12h",

@@ -32,7 +32,7 @@ const AGENTS_DIR = join(HERE, "../../agents");
 const HERMES_PY = join(AGENTS_DIR, "hermes/.venv/bin/python");
 
 const dir = mkdtempSync(join(tmpdir(), "shinrai-moat-loop-"));
-const JWT_SECRET = "moat-loop-jwt-secret";
+const JWT_SECRET = "moat-loop-jwt-secret-padded-to-32!";
 const RUNTIME_KEY = "k".repeat(64);
 const MOAT_SECRET = "moat-loop-secret-0123456789abcdef";
 
@@ -172,15 +172,19 @@ const goodDraft = pythonMint({
     secret: MOAT_SECRET,
 });
 
-await check("POSITIVE: python-minted draft → approval_draft event, token byte-intact (G)", async () => {
+await check("POSITIVE: python-minted draft → approval_draft event, token NOT in SSE, byte-intact in DB (G)", async () => {
     assert.equal(goodDraft.__shinrai_approval_draft__, true);
     const events = await runTurn([goodDraft]);
     const draftEv = events.find((e) => e.type === "approval_draft");
     assert.ok(draftEv, "approval_draft event must be emitted");
     assert.equal(draftEv.draft_id, goodDraft.draft_id);
     assert.equal(draftEv.action_kind, "task_create");
-    // Mutant G: the token on the wire === the token Python minted, byte for byte.
-    assert.equal(draftEv.token, goodDraft.token);
+    assert.equal(draftEv.token, undefined, "token must NOT leak into the SSE frame");
+    // Mutant G: the token in the DB === the token Python minted, byte for byte.
+    const { getDb } = await import("../src/db/shinraiDb.ts");
+    const row = getDb().open("tenant-corp", "corporate").getDraft(goodDraft.draft_id);
+    assert.ok(row, "draft must be persisted in DB");
+    assert.equal(row.token, goodDraft.token, "DB token must be byte-identical to the Python mint");
 });
 
 await check("POSITIVE: draft listed pending, token NEVER in the list payload", async () => {
