@@ -24,7 +24,11 @@ if ! command -v docker >/dev/null; then die "docker missing — run ws-bootstrap
 campus-doctor.sh >/dev/null || die "campus-doctor failed — fix infra before product deploy"
 
 log "git pull (Forgejo origin)…"
-git pull --ff-only origin main
+if [[ "${SHINRAI_SKIP_GIT_PULL:-}" != "1" ]]; then
+  git pull --ff-only origin main
+else
+  log "SHINRAI_SKIP_GIT_PULL=1 — skipping git pull"
+fi
 
 # ── deploy secrets (.env) ───────────────────────────────────────────────────
 mkdir -p "$(dirname "$ENV_FILE")"
@@ -54,7 +58,9 @@ RUNTIME_PORT_EDUCATION="${RUNTIME_PORT_EDUCATION:-8802}"
 HERMES_DIR="$REPO/projects/shinrai/agents/hermes"
 if [[ ! -x "$HERMES_DIR/.venv/bin/python" ]]; then
   log "bootstrapping hermes venv (first run — may take several minutes)…"
-  python3 -m pip install --user -q uv
+  if ! command -v uv >/dev/null; then
+    curl -LsSf https://astral.sh/uv/install.sh | sh
+  fi
   export PATH="$HOME/.local/bin:$PATH"
   cd "$HERMES_DIR"
   uv venv
