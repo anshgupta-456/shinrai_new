@@ -14,3 +14,10 @@
    (separation by construction). Budget: ~1.5GB RAM/process; appliance SKU sizing derives from it.
 5. **Brand engraving: metadata-only re-save** of the Apache-2.0 QAT artifacts at P8
    (GGUF general.organization/description + model card + producer key) — satisfies invariant #7.
+
+## SUPERSEDED — 2026-06-10 later (founder: "one model")
+Decision #1 above is REFINED: not "two Gemmas" but ONE — the 26B-A4B QAT + mmproj is the SOLE brain
+(text+vision+voice-understanding), the 12B tier is DROPPED. See the AGENTS §0 SINGLE-GENIUS banner +
+deploy/llm-stack (`-c 524288 -np 2 --kv-unified --reasoning-budget -1`, measured 26.3/48GB). The
+DESIGN-V2-SYNTHESIS §2 two-tier ledger is historical; the single-genius ledger in deploy/llm-stack/README.md
+is current. ASR (faster-whisper) stays as the transcription UTILITY on CPU (not a competing LLM).
