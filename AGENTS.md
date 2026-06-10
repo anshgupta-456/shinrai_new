@@ -56,6 +56,20 @@
 > P4 core re-architecture → P5 doc-ingest/retrieval → P6 real datasets → P7 deploy+verify → P8 hardening.
 > Architecture + drive doctrine: `docs/ARCHITECTURE.md`. Mac root: `~/Desktop/SHINRAI-WS/` (founder-chosen, 2026-06-10).
 
+> 🟢 **2026-06-10 P4·4 DONE + P4·5 DESIGNED (resume here).** P4·4 hermes vendor + BE seam SHIPPED:
+> hermes @68a997f vendored + stripped 114M→17M (cloud providers/messaging/apps/tui/acp/datagen GONE;
+> terminal/browser/tts/managed-gateway STUBBED; OpenRouter+models.dev+lazy-pip-install REMOVED fail-closed —
+> ledger `agents/hermes/VENDOR.md`). SHINRAI overlay: `agents/shinrai/soul/SOUL.md` (bilingual 信頼 identity)
+> + `personas/assistant.yaml` (read-only). One HERMES_HOME per tenant×product (`agents/runtime/mk-home.sh`).
+> BE `src/lib/agentRuntime.ts` maps hermes `/v1/runs` SSE → ShinraiEvent bus; **turn.smoke 10/10 + LIVE e2e
+> EN+JA against the 26B** (the model self-identifies as SHINRAI built by スリスティバース合同会社). Adversary fleet:
+> 4 confirmed fixed (sessionKey SHA-256 anti-collision, 2MB SSE buffer cap, _pip_install neutered, run_id
+> validation) / 15 refuted — ledger `agents/ADVERSARIAL-VERIFY-P4S4.md`. **NO TIERS — permanent** (DECISIONS #6).
+> **NEXT = P4·5 the moat in the loop: BUILD per `docs/MOAT-IN-LOOP-PLAN.md`** (design done; step 1 =
+> `agents/shinrai/moat_signer.py`). Commits f092347→ pushed to GitHub jaishy0x/SHINRAI + Forgejo.
+> ⚠️ FOUNDER GATE for P4·5: provision `MOAT_SECRET` (per-deployment; same value to the runtime `.env` AND the
+> Core BE `SHINRAI_MOAT_SECRET`; never in git, alongside restic/forgejo passwords).
+
 ---
 
 ## 0.5 THE COMPANY (read this as identity)

@@ -20,11 +20,15 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 | **P4·4 hermes vendor + BE seam** | hermes @68a997f vendored + stripped 114M→17M (cloud providers/messaging/apps/tui/acp/datagen GONE; terminal/browser/tts/managed-gateway STUBBED; OpenRouter+models.dev+lazy-pip-install REMOVED fail-closed). SHINRAI overlay (SOUL.md + assistant persona). One HERMES_HOME per tenant×product (Edu⟂Corp by construction). BE `agentRuntime.ts` maps hermes `/v1/runs` SSE → ShinraiEvent bus; **turn.smoke 7/7 + LIVE e2e EN+JA against the 26B** (language mirror, session continuity, fail-closed 503, 404-as-separation). **NO TIERS — permanent** (DECISIONS #6). |
 
 ## ▶ NEXT (P4 build ladder — DESIGN-V2-SYNTHESIS.md §3.2)
-**→ P4·5: the moat inside the loop** — SHINRAI write tools (email_send, calendar_create, task_create,
-minutes_writeback, grade_commit, exam_publish) as MINT-ONLY handlers in `agents/shinrai/` whose only
-effect is minting the HMAC `approval_draft` (moat signer, byte-parity w/ Node); landing happens solely
-in Core's `POST /agent/approve` verify+land. **Mutation-prove the gate** (neuter the signer → smoke must
-fail). Thread-whitelist per-persona deny wired.
+**→ P4·5: the moat inside the loop — DESIGN DONE, BUILD NEXT. Build plan: `docs/MOAT-IN-LOOP-PLAN.md`**
+(3-architect judged design, investigated against the live vendored code). Architecture (preserves sacred
+invariant #1): **mint-in-agent → additive `tool.result` SSE frame → Core persists draft → landing SOLELY
+via Core `POST /agent/approve` with an atomic one-shot CAS.** The genius MINTS the HMAC token; Core VERIFIES
+byte-intact and NEVER re-signs; the side effect physically cannot occur in the agent process. 10 ordered
+build steps + a 7-mutant mutation-proof spec are in the plan doc. **Build step 1 = `agents/shinrai/moat_signer.py`**
+(path-bound importlib shim to the byte-intact moat). FOUNDER NOTE: the design keeps invariant #1 intact (it
+rejected "Core-mints" precisely because that would need a founder-gated #1 rewrite); the one carried risk is
+MOAT_SECRET living in the agent env — mitigated, escalation path documented.
 
 Then: P4·6 ingest sidecar (LiteParse+ODL+PaddleOCR, bbox TRUST chain) → P4·7 GBrain (degraded-mode RAG
 first) → P4·8 FE shell (Next.js, brand, chrome-verify) → P4·9 TRUST chain (bbox overlays) → P4·10 persona
