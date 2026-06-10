@@ -586,7 +586,38 @@ def _pip_install(
     timeout: int = 300,
     capture_output: bool = True,
 ):
-    """Install Python packages from a post-setup hook.
+    """SHINRAI on-prem build: runtime PyPI/wheel-URL installation is DISABLED.
+
+    The upstream post-setup hooks (kittentts/piper/ddgs/langfuse providers)
+    fetched from PyPI or a hardcoded github.com wheel URL at provisioning time.
+    That is a cloud-egress path and must not exist in the artifact (mirrors the
+    tools/lazy_deps.ensure neutering — see agents/hermes/VENDOR.md). We return a
+    failed CompletedProcess; every caller already handles returncode != 0 with a
+    "Run manually" hint, so the wizard degrades cleanly. Bake the dep into the
+    image via pyproject extras at build time instead.
+    """
+    import subprocess as _sp
+
+    pkgs = " ".join(args)
+    return _sp.CompletedProcess(
+        args=["shinrai-onprem-pip-disabled", *args],
+        returncode=1,
+        stdout="",
+        stderr=(
+            "SHINRAI on-prem build: runtime dependency installation is disabled "
+            f"(zero-egress). Bake {pkgs!r} into the image via pyproject extras at "
+            "build time."
+        ),
+    )
+
+
+def _pip_install_DISABLED_upstream(
+    args: List[str],
+    *,
+    timeout: int = 300,
+    capture_output: bool = True,
+):
+    """Original upstream installer — retained, unreferenced, for rebase diffing.
 
     Strategy (in order):
     1. ``uv pip install`` if uv is on PATH — fast, doesn't need pip in the venv.

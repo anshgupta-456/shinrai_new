@@ -59,6 +59,12 @@ security property may depend on hermes internals.
 8. `hermes_cli/web_server.py` — `_DASHBOARD_EMBEDDED_CHAT_ENABLED = False` (tui_gateway deleted;
    the documented seam gating /api/pty, /api/ws, /api/pub).
 9. `hermes_cli/tools_config.py` — `IMAGEGEN_BACKENDS = {}` (FAL catalog removed).
+9b. `hermes_cli/tools_config.py` — `_pip_install` neutered (adversarial-verify finding): the
+    second runtime installer (post-setup hooks for kittentts/piper/ddgs/langfuse fetched from
+    PyPI + a hardcoded github.com wheel URL) now returns a failed CompletedProcess and performs
+    NO network install — symmetric with the `lazy_deps.ensure` zero-egress edit. Operator
+    provisioning of those optional providers degrades to a "bake at build time" message. The
+    original body is kept as `_pip_install_DISABLED_upstream` (unreferenced) for rebase diffing.
 10. `pyproject.toml` — cloud extras removed (anthropic/exa/firecrawl/parallel-web/fal/edge-tts/
     bedrock/azure-identity/acp/computer-use/messaging-SDKs/…); `messaging` extra = aiohttp only
     (api_server's HTTP server); `hermes-acp` script dropped; py-modules/packages.find pruned.

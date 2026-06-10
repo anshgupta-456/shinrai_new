@@ -20,6 +20,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import jwt from "jsonwebtoken";
+import { sessionKey } from "../src/lib/agentRuntime.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "shinrai-turn-"));
 const JWT_SECRET = "turn-smoke-secret";
@@ -42,7 +43,8 @@ async function check(name, fn) {
 
 // ── the FAKE hermes runtime ──────────────────────────────────────────────────
 const runtimeCalls = [];
-let scriptMode = "happy"; // happy | failed
+// happy | failed | bad_runid (non-string run_id) | flood (oversized un-newlined line)
+let scriptMode = "happy";
 const fakeRuntime = createServer((req, res) => {
     const auth = req.headers.authorization ?? "";
     if (auth !== `Bearer ${RUNTIME_KEY}`) {
@@ -56,7 +58,10 @@ const fakeRuntime = createServer((req, res) => {
         req.on("end", () => {
             runtimeCalls.push({ kind: "submit", body: JSON.parse(body) });
             res.writeHead(202, { "content-type": "application/json" });
-            res.end(JSON.stringify({ run_id: "run_fake01", status: "started" }));
+            // bad_runid: numeric run_id → the adapter must reject as a protocol
+            // violation and NOT fire a /stop against the bogus id.
+            const rid = scriptMode === "bad_runid" ? 12345 : "run_fake01";
+            res.end(JSON.stringify({ run_id: rid, status: "started" }));
         });
         return;
     }
@@ -65,6 +70,13 @@ const fakeRuntime = createServer((req, res) => {
         res.writeHead(200, { "content-type": "text/event-stream" });
         const send = (obj) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
         res.write(`: keepalive\n\n`);
+        if (scriptMode === "flood") {
+            // A single `data: ` line that never ends in a newline — must trip the
+            // MAX_SSE_LINE_BYTES guard, terminate, and stop the run.
+            res.write("data: ");
+            res.write("x".repeat(3 * 1024 * 1024));
+            return; // intentionally never newline / close
+        }
         if (scriptMode === "happy") {
             send({ event: "reasoning.available", run_id: "run_fake01", timestamp: 1, text: "considering…" });
             send({ event: "tool.started", run_id: "run_fake01", timestamp: 2, tool: "memory", preview: "recalling" });
@@ -80,7 +92,7 @@ const fakeRuntime = createServer((req, res) => {
         return;
     }
     if (req.method === "POST" && req.url?.endsWith("/stop")) {
-        runtimeCalls.push({ kind: "stop" });
+        runtimeCalls.push({ kind: "stop", url: req.url });
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ run_id: "run_fake01", status: "stopping" }));
         return;
@@ -160,12 +172,23 @@ await check("happy path: full ShinraiEvent stream, ordered + stamped", async () 
     });
 });
 
-await check("runtime received key, persona instructions, stable session", async () => {
+await check("runtime received key, persona instructions, collision-free session", async () => {
     const submit = runtimeCalls.find((c) => c.kind === "submit");
     assert.ok(submit, "runtime must have been called");
     assert.equal(submit.body.input, "こんにちは");
     assert.match(submit.body.instructions, /SHINRAI Assistant persona/);
-    assert.equal(submit.body.session_id, "tenant-corp--chat-1");
+    // session id is the collision-free hash, NOT the ambiguous 'tenant--chat' join.
+    assert.equal(submit.body.session_id, sessionKey("tenant-corp", "chat-1"));
+    assert.match(submit.body.session_id, /^[0-9a-f]{64}$/);
+});
+
+await check("sessionKey is injective — no '--' delimiter collision", async () => {
+    // The classic ambiguity: (t='a--b', c='c') vs (t='a', c='b--c') must NOT collide.
+    assert.notEqual(sessionKey("a--b", "c"), sessionKey("a", "b--c"));
+    // Distinct tenants, same chat id → distinct keys (the tenant wall inside hermes).
+    assert.notEqual(sessionKey("tenant-A", "chat-1"), sessionKey("tenant-B", "chat-1"));
+    // Deterministic (continuity across turns).
+    assert.equal(sessionKey("t", "c"), sessionKey("t", "c"));
 });
 
 await check("chat preview persisted after the final message", async () => {
@@ -236,6 +259,41 @@ await check("unreachable runtime → run_error{runtime_unreachable} on-stream", 
     assert.equal(last.code, "runtime_unreachable");
     delete process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION;
     delete process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION;
+});
+
+await check("malformed run_id → run_error{runtime_protocol}, NO spurious /stop", async () => {
+    scriptMode = "bad_runid";
+    const before = runtimeCalls.filter((c) => c.kind === "stop").length;
+    const res = await fetch(`${BE}/agent/chats/chat-1/turns`, {
+        method: "POST",
+        headers: H("corporate"),
+        body: JSON.stringify({ message: "bad runid" }),
+    });
+    const events = await readSse(res);
+    const last = events.at(-1);
+    assert.equal(last.type, "run_error");
+    assert.equal(last.code, "runtime_protocol");
+    // runId never assigned (rejected before assignment) → no /stop fired.
+    const after = runtimeCalls.filter((c) => c.kind === "stop").length;
+    assert.equal(after, before, "must NOT POST /stop against a bogus run_id");
+    scriptMode = "happy";
+});
+
+await check("oversized un-newlined SSE line → run_error{runtime_protocol}, fail-closed", async () => {
+    scriptMode = "flood";
+    const t0 = Date.now();
+    const res = await fetch(`${BE}/agent/chats/chat-1/turns`, {
+        method: "POST",
+        headers: H("corporate"),
+        body: JSON.stringify({ message: "flood me" }),
+    });
+    const events = await readSse(res);
+    const last = events.at(-1);
+    assert.equal(last.type, "run_error");
+    assert.equal(last.code, "runtime_protocol");
+    // Terminated by the buffer cap, NOT the 15s turn timeout.
+    assert.ok(Date.now() - t0 < 10000, "must terminate well before the turn timeout");
+    scriptMode = "happy";
 });
 
 server.close();

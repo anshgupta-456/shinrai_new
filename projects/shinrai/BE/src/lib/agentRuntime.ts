@@ -4,11 +4,15 @@
  * ShinraiEvent bus.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  *
- * Topology: ONE hermes runtime (process + HERMES_HOME) per tenant×product —
- * Edu⟂Corp separation BY CONSTRUCTION (hermes memory/skills/state.db are
- * process-global). Core reaches it over loopback/compose-net with a Bearer key;
- * Core is the ONLY key-holder. Config is env-only and FAIL-CLOSED: a product
- * with no configured runtime gets a 503, never a shared default.
+ * Topology: ONE hermes runtime (process + HERMES_HOME) per PRODUCT (corporate ⟂
+ * education) — that wall is Edu⟂Corp separation by construction (a product can
+ * only resolve its own env-keyed runtime URL/key). WITHIN a product, all tenants
+ * share that one hermes process, so the per-turn `session_id` is the SOLE
+ * tenant-separation key inside hermes (its SessionDB/memory are keyed by it).
+ * That key MUST be collision-free across (tenant, chat) pairs — see sessionKey().
+ * Core reaches the runtime over loopback/compose-net with a Bearer key; Core is
+ * the ONLY key-holder. Config is env-only and FAIL-CLOSED: a product with no
+ * configured runtime gets a 503, never a shared default.
  *
  *   SHINRAI_AGENT_RUNTIME_URL_CORPORATE / SHINRAI_AGENT_RUNTIME_URL_EDUCATION
  *   SHINRAI_AGENT_RUNTIME_KEY_CORPORATE / SHINRAI_AGENT_RUNTIME_KEY_EDUCATION
@@ -27,6 +31,7 @@
  * (fail-closed) and logged. SHINRAI approvals are per-draft HMAC tokens minted
  * by mint-only tools and landed solely via Core's POST /agent/approve (P4·5).
  */
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,10 +42,44 @@ import type { SseEmitter } from "../events/emitter.ts";
 /** Wall-clock cap for one turn (the genius thinks unlimited; the HTTP turn must not). */
 const TURN_TIMEOUT_MS = Number(process.env.SHINRAI_TURN_TIMEOUT_MS) || 10 * 60 * 1000;
 
+/** Hard cap on a single un-newlined SSE line. The runtime is an UNTRUSTED protocol
+ *  peer (a buggy/compromised loopback hermes could stream bytes without a newline and
+ *  OOM the Core BE, which holds tenant sessions for BOTH products). 2MB sits far above
+ *  any legitimate run.completed/reasoning.available frame. Fail-closed on exceed. */
+const MAX_SSE_LINE_BYTES = 2 * 1024 * 1024;
+
+/**
+ * sessionKey — the collision-free per-(tenant, chat) hermes session id.
+ *
+ * Within a product, ALL tenants share one hermes process, so this key is the SOLE
+ * tenant-separation boundary inside hermes's SessionDB/memory. A naive `${tenant}--${chatId}`
+ * join is ambiguous: (tenant="a--b", chat="c") and (tenant="a", chat="b--c") collide,
+ * which — if any identity provider ever issues a `--`-bearing subject (on-prem JP SSO
+ * NameIDs, emails, slugs) — would let one tenant resume another's conversation. A
+ * length-prefixed SHA-256 is injective in (tenant, chatId): no two distinct pairs can
+ * map to the same digest. Hashing also strips any CR/LF/NUL the runtime would otherwise
+ * see in the session id.
+ */
+export function sessionKey(tenant: string, chatId: string): string {
+    return createHash("sha256")
+        .update(`${tenant.length}:${tenant}:${chatId.length}:${chatId}`)
+        .digest("hex");
+}
+
 export class AgentRuntimeUnavailable extends Error {
     constructor(product: Product, reason: string) {
         super(`agent runtime for "${product}" unavailable: ${reason}`);
         this.name = "AgentRuntimeUnavailable";
+    }
+}
+
+/** The runtime answered, but spoke malformed HTTP/SSE (bad status, non-JSON,
+ *  missing run_id). Distinct from a network failure so the terminal run_error
+ *  carries `runtime_protocol`, not `runtime_unreachable`. */
+class ProtocolError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "ProtocolError";
     }
 }
 
@@ -184,9 +223,11 @@ export function runChatTurn(opts: {
     }
 
     const done = (async () => {
-        // 1. Submit the run. The hermes session is keyed to the chat so the
-        //    runtime's SessionDB carries the conversation across turns.
-        const sessionId = `${tenant}--${chatId}`;
+        // 1. Submit the run. The hermes session is keyed by the collision-free
+        //    sessionKey (the sole in-hermes tenant boundary; see its docstring),
+        //    so the runtime's SessionDB carries the conversation across turns
+        //    without any cross-tenant resume risk.
+        const sessionId = sessionKey(tenant, chatId);
         const res = await fetch(`${target.baseUrl}/v1/runs`, {
             method: "POST",
             headers,
@@ -199,9 +240,16 @@ export function runChatTurn(opts: {
         });
         if (res.status !== 202) {
             const body = await res.text().catch(() => "");
-            throw new Error(`runtime rejected run: HTTP ${res.status} ${body.slice(0, 300)}`);
+            throw new ProtocolError(`runtime rejected run: HTTP ${res.status} ${body.slice(0, 300)}`);
         }
-        const { run_id } = (await res.json()) as { run_id: string };
+        // Validate run_id BEFORE assigning runId — a malformed run_id is a
+        // protocol violation (labeled distinctly), and assigning a bogus id first
+        // would later fire a spurious /stop against it.
+        const submitted = (await res.json().catch(() => null)) as { run_id?: unknown } | null;
+        if (!submitted || typeof submitted.run_id !== "string" || submitted.run_id.length === 0) {
+            throw new ProtocolError(`runtime returned malformed run_id: ${JSON.stringify(submitted)}`);
+        }
+        const run_id = submitted.run_id;
         runId = run_id;
         emitter.emit({ type: "run_started", run_id, persona: persona.key });
 
@@ -211,7 +259,7 @@ export function runChatTurn(opts: {
             signal: controller.signal,
         });
         if (!stream.ok || !stream.body) {
-            throw new Error(`runtime event stream failed: HTTP ${stream.status}`);
+            throw new ProtocolError(`runtime event stream failed: HTTP ${stream.status}`);
         }
 
         // Correlate tool.started/tool.completed (hermes /v1/runs carries no tool
@@ -224,6 +272,20 @@ export function runChatTurn(opts: {
         let buf = "";
         for await (const chunk of stream.body) {
             buf += decoder.decode(chunk as Uint8Array, { stream: true });
+            // Fail-closed resource guard: an untrusted runtime that streams bytes
+            // without a newline would otherwise grow `buf` until the turn timeout
+            // and could OOM the Core BE. Terminate the moment a pending line blows
+            // past the cap.
+            if (buf.length > MAX_SSE_LINE_BYTES) {
+                terminate({
+                    type: "run_error",
+                    run_id: runId ?? undefined,
+                    code: "runtime_protocol",
+                    message: "agent runtime sent an over-long SSE line (protocol violation)",
+                });
+                void stopRun();
+                break;
+            }
             let nl: number;
             while ((nl = buf.indexOf("\n")) >= 0) {
                 const line = buf.slice(0, nl).replace(/\r$/, "");
@@ -301,8 +363,19 @@ export function runChatTurn(opts: {
                             content,
                             persona: persona.key,
                         });
-                        onAssistantFinal?.(content);
+                        // Terminate FIRST so a store-side preview failure can never
+                        // relabel a successful turn as a runtime error (the callback
+                        // is a DB write that can throw). Isolate it.
                         terminate({ type: "run_finished", run_id });
+                        try {
+                            onAssistantFinal?.(content);
+                        } catch (cbErr) {
+                            // eslint-disable-next-line no-console
+                            console.warn(
+                                `[agent-runtime] onAssistantFinal store error (run ${run_id} already completed):`,
+                                cbErr,
+                            );
+                        }
                         break;
                     }
                     case "run.failed":
@@ -340,10 +413,17 @@ export function runChatTurn(opts: {
     })()
         .catch((err: unknown) => {
             const aborted = controller.signal.aborted;
+            // Distinguish: aborted (timeout/disconnect) · runtime_protocol (the
+            // runtime spoke malformed HTTP/SSE) · runtime_unreachable (network).
+            const code = aborted
+                ? "aborted"
+                : err instanceof ProtocolError
+                  ? "runtime_protocol"
+                  : "runtime_unreachable";
             terminate({
                 type: "run_error",
                 run_id: runId ?? undefined,
-                code: aborted ? "aborted" : "runtime_unreachable",
+                code,
                 message: aborted
                     ? "turn aborted"
                     : `agent runtime error: ${err instanceof Error ? err.message : String(err)}`,
