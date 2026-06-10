@@ -1,0 +1,362 @@
+/**
+ * agentRuntime.ts — the Core↔hermes seam (P4·4): runs ONE chat turn against the
+ * per-(tenant,product) hermes runtime and maps its /v1/runs SSE onto the
+ * ShinraiEvent bus.
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ *
+ * Topology: ONE hermes runtime (process + HERMES_HOME) per tenant×product —
+ * Edu⟂Corp separation BY CONSTRUCTION (hermes memory/skills/state.db are
+ * process-global). Core reaches it over loopback/compose-net with a Bearer key;
+ * Core is the ONLY key-holder. Config is env-only and FAIL-CLOSED: a product
+ * with no configured runtime gets a 503, never a shared default.
+ *
+ *   SHINRAI_AGENT_RUNTIME_URL_CORPORATE / SHINRAI_AGENT_RUNTIME_URL_EDUCATION
+ *   SHINRAI_AGENT_RUNTIME_KEY_CORPORATE / SHINRAI_AGENT_RUNTIME_KEY_EDUCATION
+ *
+ * hermes /v1/runs contract (verified against the vendored fork @68a997f):
+ *   POST /v1/runs {input, instructions?, session_id?}  → 202 {run_id}
+ *   GET  /v1/runs/{id}/events → DATA-ONLY SSE (`data: <json>`, event name INSIDE
+ *   the JSON `event` field; `: keepalive` comments; `: stream closed` terminal):
+ *     message.delta{delta} · reasoning.available{text} · tool.started{tool,preview}
+ *     · tool.completed{tool,duration,error} · approval.request{...} ·
+ *     run.completed{output,usage} · run.failed{error} · run.cancelled
+ *   POST /v1/runs/{id}/approval {choice} · POST /v1/runs/{id}/stop
+ *
+ * Moat doctrine: hermes-native approval semantics (once/session/always) are NOT
+ * a SHINRAI execution path — any approval.request that surfaces here is DENIED
+ * (fail-closed) and logged. SHINRAI approvals are per-draft HMAC tokens minted
+ * by mint-only tools and landed solely via Core's POST /agent/approve (P4·5).
+ */
+import { readFileSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parse as parseYaml } from "yaml";
+import type { Product } from "./product.ts";
+import type { SseEmitter } from "../events/emitter.ts";
+
+/** Wall-clock cap for one turn (the genius thinks unlimited; the HTTP turn must not). */
+const TURN_TIMEOUT_MS = Number(process.env.SHINRAI_TURN_TIMEOUT_MS) || 10 * 60 * 1000;
+
+export class AgentRuntimeUnavailable extends Error {
+    constructor(product: Product, reason: string) {
+        super(`agent runtime for "${product}" unavailable: ${reason}`);
+        this.name = "AgentRuntimeUnavailable";
+    }
+}
+
+interface RuntimeTarget {
+    baseUrl: string;
+    key: string;
+}
+
+/** Resolve the runtime for a product from env. FAIL-CLOSED: missing → throw. */
+export function runtimeFor(product: Product): RuntimeTarget {
+    const suffix = product.toUpperCase();
+    const baseUrl = process.env[`SHINRAI_AGENT_RUNTIME_URL_${suffix}`];
+    const key = process.env[`SHINRAI_AGENT_RUNTIME_KEY_${suffix}`];
+    if (!baseUrl || !key) {
+        throw new AgentRuntimeUnavailable(product, "runtime URL/key not configured");
+    }
+    return { baseUrl: baseUrl.replace(/\/+$/, ""), key };
+}
+
+// ── persona ──────────────────────────────────────────────────────────────────
+
+interface Persona {
+    key: string;
+    system_message: string;
+    toolsets: string[];
+}
+
+const __dir = dirname(fileURLToPath(import.meta.url));
+/** agents/shinrai/personas/ relative to BE/src/lib/ (repo-pinned layout). */
+const PERSONAS_DIR =
+    process.env.SHINRAI_PERSONAS_DIR ?? join(__dir, "../../../agents/shinrai/personas");
+
+const personaCache = new Map<string, Persona>();
+
+/** Load a persona definition. Personas are repo files (trusted), cached on first read. */
+export function loadPersona(key: string): Persona {
+    const cached = personaCache.get(key);
+    if (cached) return cached;
+    // Allow-list the key shape — it lands in a file path.
+    if (!/^[a-z][a-z0-9_-]{0,63}$/.test(key)) {
+        throw new Error(`invalid persona key: ${JSON.stringify(key)}`);
+    }
+    const raw = readFileSync(join(PERSONAS_DIR, `${key}.yaml`), "utf8");
+    const doc = parseYaml(raw) as Partial<Persona> | null;
+    if (!doc || typeof doc.system_message !== "string" || doc.key !== key) {
+        throw new Error(`malformed persona file: ${key}.yaml`);
+    }
+    const persona: Persona = {
+        key,
+        system_message: doc.system_message,
+        toolsets: Array.isArray(doc.toolsets) ? doc.toolsets.map(String) : [],
+    };
+    personaCache.set(key, persona);
+    return persona;
+}
+
+// ── hermes wire shapes (the subset we consume) ───────────────────────────────
+
+interface HermesEvent {
+    event: string;
+    run_id?: string;
+    delta?: string;
+    text?: string;
+    tool?: string;
+    preview?: string;
+    duration?: number;
+    error?: boolean | string;
+    output?: string;
+}
+
+// ── the turn ─────────────────────────────────────────────────────────────────
+
+export interface TurnHandle {
+    /** Resolves when the turn fully completes (stream closed, terminal emitted). */
+    done: Promise<void>;
+    /** Abort the turn (client disconnect): stops the hermes run + closes the SSE. */
+    abort: () => void;
+}
+
+/**
+ * runChatTurn — POST the user message to the product's hermes runtime and pump
+ * its event stream onto the ShinraiEvent emitter. The emitter validates every
+ * frame (fail-closed); a terminal frame (run_finished | run_error) is ALWAYS
+ * emitted exactly once before the SSE closes.
+ */
+export function runChatTurn(opts: {
+    product: Product;
+    tenant: string;
+    chatId: string;
+    message: string;
+    personaKey: string;
+    emitter: SseEmitter;
+    /** Called with the final assistant text (for store-side preview persistence). */
+    onAssistantFinal?: (content: string) => void;
+}): TurnHandle {
+    const { product, tenant, chatId, message, personaKey, emitter, onAssistantFinal } = opts;
+    const target = runtimeFor(product); // throws AgentRuntimeUnavailable pre-stream
+    const persona = loadPersona(personaKey);
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(new Error("turn timeout")), TURN_TIMEOUT_MS);
+
+    let runId: string | null = null;
+    let terminalSent = false;
+
+    const headers = {
+        Authorization: `Bearer ${target.key}`,
+        "Content-Type": "application/json",
+    };
+
+    function terminate(ev: { type: "run_finished"; run_id: string } | { type: "run_error"; run_id?: string; code: string; message: string }): void {
+        if (terminalSent) return;
+        terminalSent = true;
+        try {
+            emitter.emit(ev);
+        } finally {
+            emitter.close();
+        }
+    }
+
+    async function stopRun(): Promise<void> {
+        if (!runId) return;
+        try {
+            await fetch(`${target.baseUrl}/v1/runs/${runId}/stop`, { method: "POST", headers });
+        } catch {
+            /* the runtime may already be gone — nothing to unwind */
+        }
+    }
+
+    async function denyApproval(): Promise<void> {
+        if (!runId) return;
+        try {
+            await fetch(`${target.baseUrl}/v1/runs/${runId}/approval`, {
+                method: "POST",
+                headers,
+                body: JSON.stringify({ choice: "deny" }),
+            });
+        } catch {
+            /* deny is best-effort; the run times out closed otherwise */
+        }
+    }
+
+    const done = (async () => {
+        // 1. Submit the run. The hermes session is keyed to the chat so the
+        //    runtime's SessionDB carries the conversation across turns.
+        const sessionId = `${tenant}--${chatId}`;
+        const res = await fetch(`${target.baseUrl}/v1/runs`, {
+            method: "POST",
+            headers,
+            signal: controller.signal,
+            body: JSON.stringify({
+                input: message,
+                instructions: persona.system_message,
+                session_id: sessionId,
+            }),
+        });
+        if (res.status !== 202) {
+            const body = await res.text().catch(() => "");
+            throw new Error(`runtime rejected run: HTTP ${res.status} ${body.slice(0, 300)}`);
+        }
+        const { run_id } = (await res.json()) as { run_id: string };
+        runId = run_id;
+        emitter.emit({ type: "run_started", run_id, persona: persona.key });
+
+        // 2. Stream the events (data-only SSE; event name inside the JSON).
+        const stream = await fetch(`${target.baseUrl}/v1/runs/${run_id}/events`, {
+            headers: { Authorization: headers.Authorization },
+            signal: controller.signal,
+        });
+        if (!stream.ok || !stream.body) {
+            throw new Error(`runtime event stream failed: HTTP ${stream.status}`);
+        }
+
+        // Correlate tool.started/tool.completed (hermes /v1/runs carries no tool
+        // id) — FIFO queue per tool name, ids synthesized per start.
+        const openToolIds = new Map<string, string[]>();
+        let toolSeq = 0;
+        const startedAt = new Map<string, number>();
+
+        const decoder = new TextDecoder();
+        let buf = "";
+        for await (const chunk of stream.body) {
+            buf += decoder.decode(chunk as Uint8Array, { stream: true });
+            let nl: number;
+            while ((nl = buf.indexOf("\n")) >= 0) {
+                const line = buf.slice(0, nl).replace(/\r$/, "");
+                buf = buf.slice(nl + 1);
+                if (line === "" || line.startsWith(":")) continue; // keepalive/comment
+                if (!line.startsWith("data:")) continue;
+                let ev: HermesEvent;
+                try {
+                    ev = JSON.parse(line.slice(5).trim()) as HermesEvent;
+                } catch {
+                    continue; // a malformed runtime frame is dropped, never forwarded
+                }
+                switch (ev.event) {
+                    case "message.delta":
+                        if (typeof ev.delta === "string" && ev.delta.length > 0) {
+                            emitter.emit({ type: "text_delta", delta: ev.delta });
+                        }
+                        break;
+                    case "reasoning.available":
+                        if (typeof ev.text === "string" && ev.text.length > 0) {
+                            emitter.emit({ type: "thinking_delta", delta: ev.text });
+                        }
+                        break;
+                    case "tool.started": {
+                        const name = String(ev.tool ?? "tool");
+                        const toolId = `t${++toolSeq}:${name}`;
+                        const q = openToolIds.get(name) ?? [];
+                        q.push(toolId);
+                        openToolIds.set(name, q);
+                        startedAt.set(toolId, Date.now());
+                        emitter.emit({
+                            type: "tool_call_start",
+                            tool_id: toolId,
+                            name,
+                            why: typeof ev.preview === "string" ? ev.preview : undefined,
+                            persona: persona.key,
+                        });
+                        break;
+                    }
+                    case "tool.completed": {
+                        const name = String(ev.tool ?? "tool");
+                        const q = openToolIds.get(name) ?? [];
+                        const toolId = q.shift() ?? `t${++toolSeq}:${name}`;
+                        const t0 = startedAt.get(toolId);
+                        startedAt.delete(toolId);
+                        const elapsed =
+                            typeof ev.duration === "number"
+                                ? Math.round(ev.duration * 1000)
+                                : t0
+                                  ? Date.now() - t0
+                                  : 0;
+                        emitter.emit({
+                            type: "tool_call_done",
+                            tool_id: toolId,
+                            name,
+                            ok: !ev.error,
+                            elapsed_ms: elapsed,
+                        });
+                        break;
+                    }
+                    case "approval.request":
+                        // hermes-native approvals are NOT a SHINRAI execution path.
+                        // Fail-closed: deny. (Mint-only HMAC drafts arrive in P4·5.)
+                        // eslint-disable-next-line no-console
+                        console.warn(
+                            `[agent-runtime] DENYING hermes-native approval.request (run ${run_id}, ${product})`,
+                        );
+                        void denyApproval();
+                        break;
+                    case "run.completed": {
+                        const content = typeof ev.output === "string" ? ev.output : "";
+                        emitter.emit({
+                            type: "message",
+                            role: "assistant",
+                            content,
+                            persona: persona.key,
+                        });
+                        onAssistantFinal?.(content);
+                        terminate({ type: "run_finished", run_id });
+                        break;
+                    }
+                    case "run.failed":
+                        terminate({
+                            type: "run_error",
+                            run_id,
+                            code: "agent_failed",
+                            message: typeof ev.error === "string" ? ev.error : "agent run failed",
+                        });
+                        break;
+                    case "run.cancelled":
+                        terminate({
+                            type: "run_error",
+                            run_id,
+                            code: "cancelled",
+                            message: "run cancelled",
+                        });
+                        break;
+                    default:
+                        break; // unknown runtime frames are ignored (forward-compat)
+                }
+                if (terminalSent) break;
+            }
+            if (terminalSent) break;
+        }
+        // Stream ended without a terminal frame (runtime crash / TTL sweep).
+        if (!terminalSent) {
+            terminate({
+                type: "run_error",
+                run_id: runId ?? undefined,
+                code: "runtime_stream_ended",
+                message: "agent runtime closed the stream without completing the run",
+            });
+        }
+    })()
+        .catch((err: unknown) => {
+            const aborted = controller.signal.aborted;
+            terminate({
+                type: "run_error",
+                run_id: runId ?? undefined,
+                code: aborted ? "aborted" : "runtime_unreachable",
+                message: aborted
+                    ? "turn aborted"
+                    : `agent runtime error: ${err instanceof Error ? err.message : String(err)}`,
+            });
+            void stopRun();
+        })
+        .finally(() => clearTimeout(timeout));
+
+    return {
+        done,
+        abort: () => {
+            controller.abort(new Error("client disconnected"));
+            void stopRun();
+        },
+    };
+}

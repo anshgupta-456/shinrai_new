@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# run-api-server.sh — boot ONE SHINRAI hermes runtime (the trimmed api_server gateway).
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Usage: bash run-api-server.sh <home-dir>
+# The home must have been created by mk-home.sh (config.yaml + SOUL.md + .env).
+# Binds per the home's .env (loopback + key-required — api_server REFUSES to
+# start without API_SERVER_KEY).
+set -euo pipefail
+
+HOME_DIR="${1:?home dir (from mk-home.sh)}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERMES_DIR="$(dirname "$HERE")/hermes"
+
+[ -f "$HOME_DIR/config.yaml" ] || { echo "no config.yaml in $HOME_DIR — run mk-home.sh first" >&2; exit 1; }
+[ -f "$HOME_DIR/.env" ] || { echo "no .env in $HOME_DIR — run mk-home.sh first" >&2; exit 1; }
+
+export HERMES_HOME="$HOME_DIR"
+cd "$HERMES_DIR"
+exec .venv/bin/python -m hermes_cli.main gateway run

@@ -15,6 +15,13 @@
 import { Router, type Request, type Response } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
+import { sse } from "../events/emitter.ts";
+import {
+    AgentRuntimeUnavailable,
+    loadPersona,
+    runChatTurn,
+    runtimeFor,
+} from "../lib/agentRuntime.ts";
 
 export function chatsRouter(): Router {
     const router = Router();
@@ -94,6 +101,78 @@ export function chatsRouter(): Router {
             return;
         }
         res.status(204).end();
+    });
+
+    // POST /agent/chats/:chat_id/turns — run ONE agent turn; response = the
+    // ShinraiEvent SSE stream (run_started → text_delta*/thinking_delta*/tool_*
+    // → message → run_finished | run_error). The chat must exist in THIS ns
+    // (404-as-separation) BEFORE any runtime traffic. Runtime resolution is
+    // fail-closed: an unconfigured product → 503, never a shared default.
+    router.post("/:chat_id/turns", requireAuth, (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        const chatId = req.params.chat_id;
+        const chat = h.getChat(chatId);
+        if (chat === null) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const message = body.message;
+        if (typeof message !== "string" || message.trim().length === 0) {
+            res.status(400).json({ error: "bad_request", message: "message required" });
+            return;
+        }
+        const product = productOf(req, res);
+        if (product === null) return;
+
+        // Pre-flight BEFORE the stream opens, so config failures stay plain
+        // HTTP (fail-closed 503) and the FE can tell them from mid-run errors.
+        try {
+            runtimeFor(product);
+            loadPersona("assistant");
+        } catch (err) {
+            const unavailable = err instanceof AgentRuntimeUnavailable;
+            res.status(unavailable ? 503 : 500).json({
+                error: unavailable ? "agent_runtime_unavailable" : "internal_error",
+            });
+            return;
+        }
+
+        const emitter = sse(res);
+        let turn;
+        try {
+            turn = runChatTurn({
+                product,
+                tenant: tenantOf(res),
+                chatId,
+                message,
+                personaKey: "assistant",
+                emitter,
+                onAssistantFinal: (content) => {
+                    h.upsertChat({
+                        chat_id: chatId,
+                        title: chat.title,
+                        last_turn_preview: content.slice(0, 200),
+                    });
+                },
+            });
+        } catch (err) {
+            // Late failure after headers — terminal frame on the open stream.
+            emitter.emit({
+                type: "run_error",
+                code: "internal",
+                message: err instanceof Error ? err.message : "internal error",
+            });
+            emitter.close();
+            return;
+        }
+        // Disconnect detection: res 'close' also fires on NORMAL end in modern
+        // Node, so gate on writableEnded — only a premature close aborts the
+        // turn (and stops the hermes run).
+        res.on("close", () => {
+            if (!res.writableEnded) turn.abort();
+        });
     });
 
     return router;

@@ -77,6 +77,16 @@ security property may depend on hermes internals.
 - `hermes_cli/auth.py` PROVIDER_REGISTRY constants — resolution short-circuits `custom` before
   consulting it; auto-extension from profiles yields nothing (only `custom`, which is skip-listed).
 
+## DEVIATION NOTE — api_server "trim"
+The vendor plan said "trim api_server to /v1/runs + SSE". Upstream `gateway/platforms/api_server.py`
+(4,316 lines) already: binds `127.0.0.1` by default, REFUSES startup without `API_SERVER_KEY`
+(even on loopback), Bearer-gates every route, caps bodies at 10MB, and fail-closes CORS. The
+extra surfaces (/v1/chat/completions, /v1/responses, /api/sessions, /api/jobs) are key-gated
+loopback HTTP over data the runtime already holds — Core is the only key-holder. Physically
+forking the file would cost upstream-rebase ability for zero additional isolation, so the trim
+is operational (loopback + key + Core-only client) rather than a source fork. Revisit at P8 if
+the hardening pass wants the routes compiled out.
+
 ## VERIFICATION GATES (re-run after any vendor change)
 ```bash
 cd projects/shinrai/agents/hermes && export HERMES_HOME=$(mktemp -d)

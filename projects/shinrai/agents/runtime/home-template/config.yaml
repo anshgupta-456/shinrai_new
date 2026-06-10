@@ -1,0 +1,46 @@
+# HERMES_HOME/config.yaml — SHINRAI runtime template (one home per tenant×product).
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Instantiated by mk-home.sh, which substitutes __GENIUS_BASE_URL__ (the ONLY
+# model endpoint — NO TIERS, DECISIONS-2026-06-10 #6) and writes the api_server
+# bind/key into HERMES_HOME/.env. Memory/skills/state.db/cron are process-global
+# in hermes, so Edu⟂Corp separation is BY CONSTRUCTION: one home, one process,
+# one product namespace.
+
+model:
+  provider: custom            # the OpenAI-compatible profile — the only one in the artifact
+  default: shinrai-genius     # verified live: GET /v1/models on the genius
+  base_url: __GENIUS_BASE_URL__
+  context_length: 262144      # n_ctx_train of the 26B-A4B QAT (server runs -c 524288 -np 2)
+  max_tokens: 65536
+
+agent:
+  max_turns: 90
+
+# The api_server platform is the ONLY gateway platform in this build (loopback,
+# key-required). The persona allow-list: read-only set until P4·5 wires the
+# mint-only write tools (the moat in the loop).
+platform_toolsets:
+  api_server:
+    - memory
+    - session_search
+    - skills
+    - todo
+
+skills:
+  # Agent-created skills go through the same security scan as hub installs
+  # (upstream default is False — flipped ON per the SHINRAI vendor plan).
+  guard_agent_created: true
+  # Never execute skill-authored shell on the host (upstream default kept,
+  # pinned here so a config merge can't flip it silently).
+  inline_shell: false
+
+memory:
+  memory_enabled: true
+  user_profile_enabled: true
+
+web:
+  backend: searxng            # the only web backend in the artifact (SEARXNG_URL gates it)
+
+logging:
+  level: INFO
