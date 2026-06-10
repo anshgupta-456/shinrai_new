@@ -271,6 +271,15 @@ TRUST LAW: deterministic extractors own ALL coordinates; the VLM never draws box
 - **License gates at GA:** A3 manifest must ship with the SKU; A4 re-scan on any ODL bump; A12 LiteParse
   recorded Apache-2.0.
 
+## AGPL DECISION (2026-06-10, adversarial-verify — supersedes the office/image funnel rows above)
+The §1.2 table lists a LibreOffice/ImageMagick office+image→PDF funnel. On Debian BOTH packages
+HARD-depend on `libgs10` (ghostscript, **AGPL**) — it cannot be purged without removing them (verified
+on the WS). The sacred on-prem/AGPL invariant (#4 / DECISIONS #2) wins over that SECONDARY funnel, so
+the shipped P4·6 image is **PDF + plain-text only, provably AGPL-clean** (a build-time assertion fails
+the image if ghostscript ever reappears). The bbox TRUST spine is unaffected (PDF: pdfium=BSD, ODL
+JAR=Apache subprocess). Office (docx/xlsx/pptx) and image (png/jpg/…) ingest are **DEFERRED** to a
+follow-up with an AGPL-free converter; the sidecar returns a clear 415 "deferred" for them meanwhile.
+
 ## OPEN / FOUNDER
 - **None blocking.** Two ratifications to surface at the next checkpoint (proceed meanwhile per §1.2):
   (1) OCR-primary = PaddleOCR is effectively decided by §1.2 — memory lists it as founder-ratify; confirm no

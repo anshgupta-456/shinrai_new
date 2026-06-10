@@ -1,29 +1,27 @@
 # shinrai-ingest sidecar image (:8209) — INGEST-PLAN step 8.
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
-# JRE for the ODL JAR (subprocess-only) + LibreOffice/ImageMagick for the
-# LiteParse office/image→PDF funnel. NO ghostscript (AGPL — A8).
+# JRE for the ODL JAR (subprocess-only) + CJK fonts. fonts-noto-cjk = OFL-1.1.
+#
+# AGPL DECISION (2026-06-10, adversarial-verify): LibreOffice AND ImageMagick
+# both HARD-depend on libgs10 (ghostscript, AGPL) on Debian — it cannot be
+# purged without removing them. The sacred on-prem/AGPL invariant (#4 /
+# DECISIONS #2) wins over the SECONDARY office/image→PDF funnel, so this image
+# ships PDF + plain-text ingest ONLY (the bbox TRUST spine is PDF — fully
+# AGPL-clean: pdfium=BSD, ODL JAR=Apache subprocess). Office (docx/xlsx) and
+# image (png/jpg) ingest are DEFERRED to a follow-up with an AGPL-free
+# converter; the sidecar 415s them with a clear "deferred" message meanwhile.
 FROM python:3.12-slim-bookworm
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         default-jre-headless \
-        libreoffice-writer libreoffice-calc libreoffice-impress \
-        imagemagick \
         fonts-noto-cjk \
     && rm -rf /var/lib/apt/lists/*
 
-# AGPL gate (DECISIONS #2): assert ghostscript is genuinely ABSENT from the
-# built image — fail the build if any apt dep dragged it in. (The old
-# `apt-get remove ... || true` was a no-op that silenced its own failure.)
+# AGPL gate (DECISIONS #2): assert ghostscript is genuinely ABSENT — fail the
+# build if any apt dep ever drags it back in. (This assertion already caught
+# the LibreOffice/ImageMagick libgs10 dependency — it works.)
 RUN if dpkg -l | grep -qiE '^ii\s+(ghostscript|libgs)' || command -v gs >/dev/null 2>&1; then \
         echo "FATAL: ghostscript present in image (AGPL — forbidden)"; exit 1; \
-    fi
-
-# ImageMagick hardening (ImageTragick class): disable the dangerous coders
-# the LiteParse image funnel never needs (URL/HTTPS/MSL/EPHEMERAL/PS/PDF via
-# delegate). Defense-in-depth on the conversion seam.
-RUN POLICY=$(find /etc -name policy.xml -path '*ImageMagick*' | head -1); \
-    if [ -n "$POLICY" ]; then \
-        sed -i '/<\/policymap>/i \  <policy domain="coder" rights="none" pattern="{HTTPS,HTTP,URL,FTP,MSL,EPHEMERAL,PS,PS2,PS3,EPS,PDF,XPS}" />' "$POLICY"; \
     fi
 
 RUN useradd --create-home --uid 10001 shinrai

@@ -74,8 +74,17 @@ def test_forbidden_vector_formats_415(name):
 
 
 def test_allowed_extensions_pass():
-    for name in ("a.pdf", "b.docx", "c.xlsx", "d.txt", "e.md", "f.png", "noext"):
+    # PDF + plain text are the AGPL-clean P4·6 surface
+    for name in ("a.pdf", "d.txt", "e.md", "noext"):
         check_forbidden_extension(name)
+
+
+@pytest.mark.parametrize("name", ["b.docx", "c.xlsx", "f.png", "g.jpg", "h.pptx"])
+def test_office_and_image_deferred_415(name):
+    # office/image funnel needs ghostscript (AGPL) — deferred, clean 415
+    with pytest.raises(GuardRejection) as e:
+        check_forbidden_extension(name)
+    assert e.value.status_code == 415
 
 
 def test_zip_member_bomb_rejected_pre_expand():

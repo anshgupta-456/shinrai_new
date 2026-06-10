@@ -60,9 +60,8 @@ every bump (C4). Package roots observed: `org/apache` (PDFBox, commons-cli), `co
 | Tool | License | Note |
 |---|---|---|
 | default-jre-headless (OpenJDK) | GPL-2.0 + Classpath Exception | JVM for the ODL JAR; subprocess only |
-| LibreOffice | MPL-2.0 | office→PDF funnel (LiteParse-managed, throwaway profiles) |
-| ImageMagick | ImageMagick License (Apache-style) | image→PDF funnel; dangerous coders disabled via policy.xml (Dockerfile) |
-| fonts-noto-cjk | **SIL OFL-1.1** | CJK rendering for the LibreOffice/render funnel (was omitted — adversarial-verify finding) |
+| fonts-noto-cjk | **SIL OFL-1.1** | CJK rendering (was omitted — adversarial-verify finding) |
+| ~~LibreOffice / ImageMagick~~ | — | **REMOVED from the image (adversarial-verify):** both HARD-depend on libgs10 (ghostscript, AGPL) on Debian — cannot be purged without removing them. The AGPL invariant wins; office/image→PDF ingest is DEFERRED to an AGPL-free converter. P4·6 ships PDF + text only. |
 | **ghostscript** | — | **ASSERTED ABSENT** at build time (AGPL — Dockerfile fails the build if present; replaces the old no-op `remove \|\| true`) |
 
 ## BANNED — never add (enforced by tests/test_banned_deps.py)
