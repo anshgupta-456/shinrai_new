@@ -1,8 +1,10 @@
-# SHRISTYVERSE campus LLM stack — ONE engine doctrine (llama.cpp server-cuda) + ASR.
+# SHRISTYVERSE campus LLM stack — SINGLE-GENIUS doctrine (founder 2026-06-10).
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
-# Design of record: docs/DESIGN-V2-SYNTHESIS.md §2 (vRAM ledger 43.5/48GB, ≥4.5GB headroom).
-# Model lineup is FINAL: Gemma 4 26B-A4B QAT (genius) + Gemma 4 12B QAT+mmproj (multimodal)
-# + bge-m3 (embed) + bge-reranker-v2-m3 (rerank) + faster-whisper (ASR). LFM2.5 dropped.
+# ONE model does it all: Gemma 4 26B-A4B QAT (MoE, ~4B active) + its mmproj = text +
+# tools + vision/doc-understanding + voice-understanding, squeezed to MAX (256K ctx,
+# unlimited thinking). The separate 12B tier is DROPPED; its vRAM went to the genius.
+# + bge-m3 (embed) + bge-reranker-v2-m3 (rerank) on GPU; faster-whisper ASR on CPU.
+# vRAM measured 2026-06-10: genius 256K×2 = 41.8GB; full stack fits 48GB (see README).
 #
 # Doctrine:
 #  * ALL host ports bind 127.0.0.1 (hardening) — in-cluster DNS on llm-stack-net for services.
@@ -32,7 +34,7 @@ x-gpu: &gpu
             capabilities: [gpu]
 
 services:
-  # ── genius — Gemma 4 26B-A4B QAT (text + tools ONLY; no mmproj here) ── cap 22.0 GB
+  # ── genius — Gemma 4 26B-A4B QAT + mmproj — THE single multimodal brain ── ~42 GB
   llm-genius:
     <<: *gpu
     image: ${LLAMACPP_IMAGE:?pin the server-cuda digest in .env}
@@ -41,42 +43,32 @@ services:
     networks: [llm-stack-net]
     ports: ["127.0.0.1:8003:8080"]
     volumes: [ "/mnt/d/models:/models:ro" ]
+    # SINGLE-GENIUS DOCTRINE (founder 2026-06-10): ONE model does it all — text +
+    # tools + vision/doc-understanding + voice-understanding — squeezed to MAX.
+    # The 26B-A4B QAT is a MoE (≈4B active → fast) with an mmproj (multimodal,
+    # VERIFIED loads on this build) and a 262144 (256K) trained context. We dropped
+    # the separate 12B tier and gave its vRAM to the genius:
+    #   -c 524288 -np 2  → each conversation gets the FULL 256K model-max context,
+    #                      2 truly-concurrent heavy sessions (measured ~41.8 GB).
+    #   --reasoning-budget -1  → UNLIMITED thinking (founder: "max thinking").
+    #   --mmproj  → vision + chart/figure reading + voice-understanding in ONE model.
+    # TRUST LAW (G0-proven, non-negotiable): the VLM does NOT draw bounding boxes
+    # (zero-shot VLM bbox ≈1.5% acc) — deterministic extractors own bbox coordinates;
+    # the genius READS/VERIFIES/SELECTS regions. NEVER add --swa-full (kills iSWA KV).
     command: >
       -m /models/gemma4-qat/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
+      --mmproj /models/gemma4-qat/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B-it-mmproj.gguf
       --alias shinrai-genius
-      -ngl 999 -fa on -c 131072 -np 4 --kv-unified -ctk q8_0 -ctv q8_0
-      -b 2048 -ub 512 --cache-reuse 256 --reasoning-budget 2048
+      -ngl 999 -fa on -c 524288 -np 2 --kv-unified -ctk q8_0 -ctv q8_0
+      -b 2048 -ub 512 --cache-reuse 256 --reasoning-budget -1
       --jinja --metrics --slots -t 6 -tb 6
       --host 0.0.0.0 --port 8080
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
       interval: 30s
       timeout: 5s
-      start_period: 120s
-      retries: 5
-
-  # ── multimodal — Gemma 4 12B QAT + mmproj (vision + audio assist) ── cap 11.0 GB
-  llm-multimodal:
-    <<: *gpu
-    image: ${LLAMACPP_IMAGE:?pin the server-cuda digest in .env}
-    container_name: llm-multimodal
-    restart: unless-stopped
-    networks: [llm-stack-net]
-    ports: ["127.0.0.1:8092:8080"]
-    volumes: [ "/mnt/d/models:/models:ro" ]
-    command: >
-      -m /models/gemma4-qat/gemma-4-12B-it-qat-q4_0-gguf/gemma-4-12b-it-qat-q4_0.gguf
-      --mmproj /models/gemma4-qat/gemma-4-12B-it-qat-q4_0-gguf/mmproj-gemma-4-12b-it-qat-q4_0.gguf
-      --alias shinrai-multimodal
-      -ngl 999 -fa on -c 32768 -np 2 -ctk q8_0 -ctv q8_0 --reasoning-budget 1024
-      --jinja --metrics -t 4
-      --host 0.0.0.0 --port 8080
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
-      interval: 30s
-      timeout: 5s
-      start_period: 90s
-      retries: 5
+      start_period: 180s
+      retries: 6
 
   # ── embed — bge-m3 FP16 ── cap 2.5 GB
   embed:
@@ -133,7 +125,7 @@ services:
     ports: ["127.0.0.1:8207:8207"]
     volumes: [ "/mnt/d/models/asr:/models/asr:ro" ]
     environment:
-      ASR_DEVICE: "${ASR_DEVICE:-cuda}"          # env-switchable to cpu (contingency)
+      ASR_DEVICE: "${ASR_DEVICE:-cpu}"           # CPU by default — frees GPU for the max-context single genius; ~2-6min/hr penalty (acceptable, G0-measured)
       ASR_COMPUTE_TYPE: "${ASR_COMPUTE_TYPE:-int8_float16}"
       ASR_MODEL_JA: "/models/asr/kotoba-whisper-v2.0-faster"
       ASR_MODEL_EN: "/models/asr/faster-whisper-large-v3-turbo-ct2"
