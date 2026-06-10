@@ -11,6 +11,9 @@ set -euo pipefail
 HOME_DIR="${1:?home dir (from mk-home.sh)}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HERMES_DIR="$(dirname "$HERE")/hermes"
+HERMES_VENV="${SHINRAI_HERMES_VENV:-$HERMES_DIR/.venv}"
+HERMES_PY="$HERMES_VENV/bin/python"
+[ -x "$HERMES_PY" ] || { echo "hermes venv missing at $HERMES_VENV — run ws-product-deploy.sh" >&2; exit 1; }
 
 [ -f "$HOME_DIR/config.yaml" ] || { echo "no config.yaml in $HOME_DIR — run mk-home.sh first" >&2; exit 1; }
 [ -f "$HOME_DIR/.env" ] || { echo "no .env in $HOME_DIR — run mk-home.sh first" >&2; exit 1; }
@@ -20,4 +23,4 @@ export HERMES_HOME="$HOME_DIR"
 # mint-only write tools) — hermes loads it via the vendored discovery hooks.
 export PYTHONPATH="$(dirname "$HERE")${PYTHONPATH:+:$PYTHONPATH}"
 cd "$HERMES_DIR"
-exec .venv/bin/python -m hermes_cli.main gateway run
+exec "$HERMES_PY" -m hermes_cli.main gateway run --replace

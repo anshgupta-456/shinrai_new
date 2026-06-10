@@ -213,3 +213,19 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
   SSH BatchMode OK. Corporate SSL bundle `~/.certs/claude-ca-bundle.pem` for HTTPS code.
 - Demo login (when live): `/login` → Demo User (`user@shinrai.shristyverse.com` / `password123`).
 - IDEABOX Internal-RAG source: `~/Desktop/IDEABOX/RAG/internal-rag` (survived — pattern source for P5).
+
+## Learned User Preferences
+
+- Dual-agent team: Cursor (Composer) = project manager / WS deploy-verify; Claude Code (Fable 5) = Mac implementation engineer — only these two execute tasks.
+- Give Claude Code one bounded slice at a time with explicit PM go; do not dump bulk onboarding or multi-step playbooks in one message.
+- When `STATUS.md` and `ROADMAP.md` disagree on phase numbering, follow `STATUS.md`.
+- On WS, run only one GPU LLM at a time — switch models by name via `ops/ws-llm-switch.sh`, not by running both concurrently.
+- Do not commit or push unless the founder explicitly asks.
+
+## Learned Workspace Facts
+
+- WS canonical repo checkout: `/home/dev/projects/shinrai-ws` — use for ops scripts and `.env`; avoid relying on `/mnt/d` paths alone in deploy/smoke scripts.
+- Two switchable LLMs on WS (mutually exclusive): Gemma 4 26B-A4B QAT + mmproj (`genius`, :8003) and CohereLabs/North-Mini-Code (`north`); switch with `bash ops/ws-llm-switch.sh {genius|north|status}`.
+- Production genius KV uses `llama-cpp-turboquant:cuda` via `GENIUS_LLAMACPP_IMAGE` with `-ctk turbo4 -ctv turbo4`; embed/rerank stay on pinned upstream `LLAMACPP_IMAGE`.
+- `ops/ws-full-verify.sh` is the end-to-end WS harness (embed, rerank, genius, north switch, product stack).
+- P4 build ladder is complete on `main`; next step per `STATUS.md` is P5 (license-vetted real datasets through real ingest paths).

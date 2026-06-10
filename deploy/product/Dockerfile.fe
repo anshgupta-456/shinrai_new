@@ -13,6 +13,7 @@ COPY projects/shinrai/frontend/postcss.config.mjs ./
 COPY projects/shinrai/frontend/next-env.d.ts ./
 COPY projects/shinrai/frontend/src ./src
 COPY projects/shinrai/events ../events
+COPY projects/shinrai/moat ../moat
 
 RUN npm install && npm run build
 
@@ -23,7 +24,7 @@ ENV PORT=3137
 ENV HOSTNAME=0.0.0.0
 
 COPY --from=builder /app/projects/shinrai/frontend/.next/standalone ./
-COPY --from=builder /app/projects/shinrai/frontend/.next/static ./frontend/.next/static
+COPY --from=builder /app/projects/shinrai/frontend/.next/static ./.next/static
 
 EXPOSE 3137
-CMD ["node", "frontend/server.js"]
+CMD ["node", "server.js"]

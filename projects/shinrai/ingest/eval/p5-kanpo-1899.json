@@ -1,0 +1,28 @@
+{
+  "id": "ndl-kanpo-18990424",
+  "fixture": "ja_ndl_kanpo_18990424_pid2948031.pdf",
+  "evaluated_at": "2026-06-10",
+  "pipeline": "file → ingest :8209 → GBrain :8210 (tenant-corp-0001/corporate)",
+  "pypdfium2_text_chars": 0,
+  "ingest_source_kind": "ocr",
+  "ingest_pages": 9,
+  "ingest_chunks": 14,
+  "ocr_output_chars": 10084,
+  "content_token_survival": {
+    "官報": 0,
+    "勅令": 0,
+    "臺灣": 0,
+    "師範": 0,
+    "學校": 0,
+    "明治": 0,
+    "郵便": 2
+  },
+  "char_bigram_recall": null,
+  "recall_gate_status": "deferred",
+  "recall_gate_reason": "No ground-truth transcript for Meiji-era 官報 1899-04-24; P4·6 founder-gated threshold recalibration applies to real scans with GT — not derivable here.",
+  "qualitative": "Effective recall ≈ 0 on vertical 旧字体 print; OCR path honest but output is noise.",
+  "indexed": true,
+  "cross_doc_retrieval": "Content queries do not retrieve Kanpō (negative rerank scores — honest no-match); doc-filtered search hits 郵便 on p8.",
+  "citation_demo_eligible": false,
+  "notes": "Keep as hard-case eval datapoint for founder threshold decision; use PPC + NIST for TRUST citation demos."
+}

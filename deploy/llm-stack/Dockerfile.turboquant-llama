@@ -1,0 +1,35 @@
+# llama.cpp server-cuda with TurboQuant+ KV (TheTom/turboquant_plus).
+# Build on WS:
+#   docker build -f deploy/llm-stack/Dockerfile.turboquant-llama -t llama-cpp-turboquant:cuda .
+# Use: --cache-type-k turbo4 --cache-type-v turbo4 (or asymmetric turbo3/turbo2 per model card)
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+FROM nvidia/cuda:12.4.1-devel-ubuntu22.04 AS build
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git build-essential cmake curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+# turboquant_plus is docs-only; build from llama-cpp-turboquant feature branch.
+RUN git clone --depth 1 --branch feature/turboquant-kv-cache \
+    https://github.com/TheTom/llama-cpp-turboquant.git .
+
+RUN cmake -B build \
+      -DGGML_CUDA=ON \
+      -DLLAMA_BUILD_SERVER=ON \
+      -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_EXE_LINKER_FLAGS="-Wl,-rpath,/usr/local/cuda/lib64 -L/usr/local/cuda/lib64/stubs -lcuda" \
+    && cmake --build build --config Release -j "$(nproc)" --target llama-server
+
+FROM nvidia/cuda:12.4.1-runtime-ubuntu22.04
+
+RUN apt-get update && apt-get install -y --no-install-recommends curl libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY --from=build /src/build/bin/llama-server /app/llama-server
+COPY --from=build /src/build/bin/lib*.so* /app/
+
+ENV LD_LIBRARY_PATH=/app
+EXPOSE 8080
+ENTRYPOINT ["/app/llama-server"]

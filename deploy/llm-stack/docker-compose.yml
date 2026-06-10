@@ -37,7 +37,7 @@ services:
   # ── genius — Gemma 4 26B-A4B QAT + mmproj — THE single multimodal brain ── ~42 GB
   llm-genius:
     <<: *gpu
-    image: ${LLAMACPP_IMAGE:?pin the server-cuda digest in .env}
+    image: ${GENIUS_LLAMACPP_IMAGE:-${LLAMACPP_IMAGE:?pin the server-cuda digest in .env}}
     container_name: llm-genius
     restart: unless-stopped
     networks: [llm-stack-net]
@@ -59,7 +59,8 @@ services:
       -m /models/gemma4-qat/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
       --mmproj /models/gemma4-qat/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B-it-mmproj.gguf
       --alias shinrai-genius
-      -ngl 999 -fa on -c 524288 -np 2 --kv-unified -ctk q8_0 -ctv q8_0
+      -ngl 999 -fa on -c 524288 -np 2 --kv-unified
+      -ctk ${GENIUS_CACHE_TYPE_K:-q8_0} -ctv ${GENIUS_CACHE_TYPE_V:-q4_0}
       -b 2048 -ub 512 --cache-reuse 256 --reasoning-budget -1
       --jinja --metrics --slots -t 6 -tb 6
       --host 0.0.0.0 --port 8080

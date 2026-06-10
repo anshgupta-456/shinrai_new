@@ -4,18 +4,28 @@
 set -euo pipefail
 
 REPO="${SHINRAI_WS_ROOT:-/mnt/d/projects/shinrai-ws}"
-ENV_FILE="$REPO/deploy/product/.env"
+ENV_FILE="${SHINRAI_PRODUCT_ENV:-$HOME/.shinrai/product.env}"
 
 check() {
   local name="$1" url="$2"
-  curl -fsS "$url" >/dev/null || { echo "FAIL $name ($url)" >&2; exit 1; }
-  echo "OK  $name"
+  local tries="${3:-1}"
+  local i=1
+  while [[ $i -le $tries ]]; do
+    if curl -fsS "$url" >/dev/null 2>&1; then
+      echo "OK  $name"
+      return 0
+    fi
+    sleep 2
+    i=$((i + 1))
+  done
+  echo "FAIL $name ($url)" >&2
+  exit 1
 }
 
 check "llm-genius"  "http://127.0.0.1:8003/health"
 check "llm-embed"   "http://127.0.0.1:8220/health"
 check "llm-rerank"  "http://127.0.0.1:8221/health"
-check "ingest"      "http://127.0.0.1:8209/health"
+check "ingest"      "http://127.0.0.1:8209/health" 15
 check "gbrain"      "http://127.0.0.1:8210/health"
 check "core-be"     "http://127.0.0.1:3001/health"
 check "core-fe"     "http://127.0.0.1:3137/login"

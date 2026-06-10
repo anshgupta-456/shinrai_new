@@ -16,7 +16,8 @@
     "test:turn": "node --experimental-strip-types tests/turn.smoke.mjs",
     "test:moat-loop": "node --experimental-strip-types tests/moat-loop.smoke.mjs",
     "test:brain-grounding": "node --experimental-strip-types tests/brain-grounding.smoke.mjs",
-    "test:citation-ladder": "node --experimental-strip-types tests/citation-ladder.smoke.mjs"
+    "test:citation-ladder": "node --experimental-strip-types tests/citation-ladder.smoke.mjs",
+    "test:p5-live-grounding": "node --experimental-strip-types tests/p5-live-grounding.mjs"
   },
   "dependencies": {
     "better-sqlite3": "^11.10.0",
