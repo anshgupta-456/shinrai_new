@@ -16,5 +16,8 @@ HERMES_DIR="$(dirname "$HERE")/hermes"
 [ -f "$HOME_DIR/.env" ] || { echo "no .env in $HOME_DIR — run mk-home.sh first" >&2; exit 1; }
 
 export HERMES_HOME="$HOME_DIR"
+# The SHINRAI overlay package (agents/shinrai: soul, moat signer shim,
+# mint-only write tools) — hermes loads it via the vendored discovery hooks.
+export PYTHONPATH="$(dirname "$HERE")${PYTHONPATH:+:$PYTHONPATH}"
 cd "$HERMES_DIR"
 exec .venv/bin/python -m hermes_cli.main gateway run

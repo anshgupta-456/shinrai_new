@@ -59,6 +59,16 @@ MUTATING_TOOL_NAMES = frozenset(
     }
 )
 
+# SHINRAI overlay (VENDORED ADDITION — see VENDOR.md): the mint-only write
+# tools join the loop-guardrail mutating set. ADVISORY ONLY (hard_stop_enabled
+# defaults False) — repeat-call hygiene, NOT the gate; the moat is Core's
+# verified POST /agent/approve.
+try:
+    from shinrai.tools import SHINRAI_MINT_TOOL_NAMES as _SHINRAI_MINT_TOOL_NAMES
+    MUTATING_TOOL_NAMES = MUTATING_TOOL_NAMES | _SHINRAI_MINT_TOOL_NAMES
+except ImportError:
+    pass
+
 
 @dataclass(frozen=True)
 class ToolCallGuardrailConfig:

@@ -18,14 +18,17 @@ agent:
   max_turns: 90
 
 # The api_server platform is the ONLY gateway platform in this build (loopback,
-# key-required). The persona allow-list: read-only set until P4·5 wires the
-# mint-only write tools (the moat in the loop).
+# key-required). Read-only base set + the PRODUCT's mint-only write toolsets
+# (substituted by mk-home.sh — Edu⟂Corp at the allow-list level: a corporate
+# home never lists grading/exams and vice versa). Every write tool only MINTS
+# an approval draft; landing happens solely in Core POST /agent/approve.
 platform_toolsets:
   api_server:
     - memory
     - session_search
     - skills
     - todo
+__PRODUCT_TOOLSETS__
 
 skills:
   # Agent-created skills go through the same security scan as hub installs

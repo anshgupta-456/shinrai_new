@@ -32,7 +32,21 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SHINRAI_DIR="$(dirname "$HERE")/shinrai"
 
 mkdir -p "$HOME_DIR"
-sed "s|__GENIUS_BASE_URL__|${GENIUS_URL}|" "$HERE/home-template/config.yaml" > "$HOME_DIR/config.yaml"
+# Product-gated write toolsets (Edu⟂Corp at the allow-list level — a corporate
+# home never lists grading/exams toolsets and vice versa). All mint-only.
+if [[ "$PRODUCT" == "corporate" ]]; then
+  TOOLSET_LINES=(shinrai_inbox shinrai_calendar shinrai_meetings shinrai_files shinrai_brain)
+else
+  TOOLSET_LINES=(shinrai_files shinrai_brain shinrai_grading shinrai_exams)
+fi
+: > "$HOME_DIR/config.yaml"
+while IFS= read -r line; do
+  if [[ "$line" == "__PRODUCT_TOOLSETS__" ]]; then
+    for ts in "${TOOLSET_LINES[@]}"; do printf '    - %s\n' "$ts" >> "$HOME_DIR/config.yaml"; done
+  else
+    printf '%s\n' "${line//__GENIUS_BASE_URL__/${GENIUS_URL}}" >> "$HOME_DIR/config.yaml"
+  fi
+done < "$HERE/home-template/config.yaml"
 cp "$SHINRAI_DIR/soul/SOUL.md" "$HOME_DIR/SOUL.md"
 
 # .env is loaded into the process env by hermes (override=true). Loopback bind:

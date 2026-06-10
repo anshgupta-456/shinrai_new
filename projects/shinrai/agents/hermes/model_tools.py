@@ -179,6 +179,15 @@ def _run_async(coro):
 
 discover_builtin_tools()
 
+# SHINRAI overlay tool discovery (VENDORED ADDITION — see VENDOR.md): importing
+# shinrai.tools registers the mint-only write tools (their ONLY effect is an
+# HMAC approval draft; landing happens solely in Core /agent/approve). Absent
+# overlay/PYTHONPATH → no write tools at all (fail-closed).
+try:
+    import shinrai.tools  # noqa: F401
+except ImportError:
+    pass
+
 # MCP tool discovery (external MCP servers from config) used to run here as
 # a module-level side effect.  It was removed because discover_mcp_tools()
 # internally uses a blocking future.result(timeout=120) wait, and the

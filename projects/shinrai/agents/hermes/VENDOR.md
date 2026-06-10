@@ -65,7 +65,23 @@ security property may depend on hermes internals.
     NO network install — symmetric with the `lazy_deps.ensure` zero-egress edit. Operator
     provisioning of those optional providers degrades to a "bake at build time" message. The
     original body is kept as `_pip_install_DISABLED_upstream` (unreferenced) for rebase diffing.
-10. `pyproject.toml` — cloud extras removed (anthropic/exa/firecrawl/parallel-web/fal/edge-tts/
+10. (P4·5) **SHINRAI overlay hooks — three ADDITIVE try-import seams**, all collapsing to
+    vanilla hermes when the overlay package is absent from PYTHONPATH (fail-closed: the
+    mint-only write tools simply don't exist):
+    - `model_tools.py` — after `discover_builtin_tools()`: `import shinrai.tools` (registers
+      the 10 mint-only write tools; their ONLY effect is an HMAC approval draft).
+    - `toolsets.py` — after the `TOOLSETS` literal: `TOOLSETS.update(SHINRAI_TOOLSETS)`
+      (surfaces shinrai_inbox/calendar/meetings/files/brain/grading/exams + shinrai_god).
+    - `agent/tool_guardrails.py` — after `MUTATING_TOOL_NAMES`: union with
+      `SHINRAI_MINT_TOOL_NAMES` (ADVISORY loop hygiene only — the moat gate is Core's
+      verified `POST /agent/approve`, never this set).
+11. (P4·5) `gateway/platforms/api_server.py` — `POST /v1/runs` additionally binds the
+    BE-supplied `user_id` body field into the session contextvars (`HERMES_SESSION_USER_ID`)
+    so mint tools read the TENANT from the key-gated run context, never from model input;
+    and the `tool.completed` callback additionally pushes one `tool.result` frame when an
+    allowlisted SHINRAI mint tool returns an approval draft (additive; `tool.completed`
+    itself unchanged).
+12. `pyproject.toml` — cloud extras removed (anthropic/exa/firecrawl/parallel-web/fal/edge-tts/
     bedrock/azure-identity/acp/computer-use/messaging-SDKs/…); `messaging` extra = aiohttp only
     (api_server's HTTP server); `hermes-acp` script dropped; py-modules/packages.find pruned.
     `MANIFEST.in` grafts for optional catalogs dropped.
