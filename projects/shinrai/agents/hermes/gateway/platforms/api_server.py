@@ -61,6 +61,17 @@ from gateway.platforms.base import (
 
 logger = logging.getLogger(__name__)
 
+# SHINRAI (VENDORED ADDITION — see VENDOR.md): the mint-tool allowlist for the
+# additive `tool.result` approval-draft frame. Absent overlay → empty set →
+# the frame can never fire (vanilla behavior, fail-closed).
+try:
+    from shinrai.tools import SHINRAI_MINT_TOOL_NAMES as _SHINRAI_MINT_TOOL_NAMES
+except ImportError:
+    _SHINRAI_MINT_TOOL_NAMES = frozenset()
+# Far above any real draft (~3KB: token + title/summary); a result beyond this
+# bound is never parsed (resource guard symmetric with Core's SSE line cap).
+_SHINRAI_DRAFT_RESULT_MAX_BYTES = 32768
+
 
 def _hermes_version() -> str:
     """Return the hermes-agent version string, or "dev" if it can't be resolved.
@@ -3611,6 +3622,34 @@ class APIServerAdapter(BasePlatformAdapter):
                     "duration": round(kwargs.get("duration", 0), 3),
                     "error": kwargs.get("is_error", False),
                 })
+                # SHINRAI (VENDORED ADDITION — see VENDOR.md): when an
+                # allowlisted mint-only write tool returns an approval draft,
+                # push ONE additive `tool.result` frame carrying it to the
+                # Core BE (which persists the token byte-intact and surfaces
+                # the approval card). `tool.completed` above is untouched.
+                # Parse failures are tolerated silently — a malformed result
+                # simply produces no draft frame (fail-closed).
+                if tool_name in _SHINRAI_MINT_TOOL_NAMES:
+                    result = kwargs.get("result")
+                    if (
+                        isinstance(result, str)
+                        and len(result) <= _SHINRAI_DRAFT_RESULT_MAX_BYTES
+                    ):
+                        try:
+                            parsed = json.loads(result)
+                        except ValueError:
+                            parsed = None
+                        if (
+                            isinstance(parsed, dict)
+                            and parsed.get("__shinrai_approval_draft__") is True
+                        ):
+                            _push({
+                                "event": "tool.result",
+                                "run_id": run_id,
+                                "timestamp": ts,
+                                "tool": tool_name,
+                                "approval_draft": parsed,
+                            })
             elif event_type == "reasoning.available":
                 _push({
                     "event": "reasoning.available",
@@ -3703,6 +3742,13 @@ class APIServerAdapter(BasePlatformAdapter):
         run_id = f"run_{uuid.uuid4().hex}"
         session_id = body.get("session_id") or stored_session_id or run_id
         approval_session_key = gateway_session_key or session_id or run_id
+        # SHINRAI (VENDORED ADDITION — see VENDOR.md): the Core BE binds the
+        # TENANT identity for this run via the key-gated request body (the
+        # model never controls it). Mint tools read it from the session
+        # contextvar; empty → minting fails closed.
+        run_user_id = body.get("user_id")
+        if not isinstance(run_user_id, str) or len(run_user_id) > 256 or re.search(r"[\r\n\x00]", run_user_id):
+            run_user_id = ""
         ephemeral_system_prompt = instructions
         loop = asyncio.get_running_loop()
         q: "asyncio.Queue[Optional[Dict]]" = asyncio.Queue()
@@ -3785,6 +3831,7 @@ class APIServerAdapter(BasePlatformAdapter):
                         session_tokens = set_session_vars(
                             platform="api_server",
                             session_key=approval_session_key,
+                            user_id=run_user_id,
                         )
                         register_gateway_notify(approval_session_key, _approval_notify)
                         r = agent.run_conversation(
