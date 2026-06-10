@@ -33,7 +33,11 @@ from shinrai_ingest.guards import (
 from shinrai_ingest.types import LayoutRegion, ParsedDocument, TextSegment
 
 PAGE_JOIN = "\n\n"
-DEFAULT_DPI = 150.0
+# 300 dpi is load-bearing for JA OCR recall: LiteParse renders OCR page
+# images at THIS dpi; dense JP at 150 dpi collapses recall (G0 measured the
+# same engine at 0.883 on 300-DPI rasters; the first WS eval at 150 dpi got
+# 0.293). The pixel-budget guard still bounds hostile pages.
+DEFAULT_DPI = float(os.environ.get("SHINRAI_INGEST_DPI", "300"))
 # below this average chars/page a text-extracted PDF is treated as a scan
 SCAN_DENSITY_CHARS_PER_PAGE = 50
 # analytics threshold from G0 (recorded in parser_meta, not a gate)
