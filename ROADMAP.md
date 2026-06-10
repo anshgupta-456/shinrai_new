@@ -54,7 +54,11 @@
 - [x] Oracle preserved as Forgejo repo `shinrai-oracle-20260519` (read-only reference).
 
 ## P4 — CORE RE-ARCHITECTURE  ▶ IN PROGRESS (build ladder; step-level status in STATUS.md)
-> Ladder (DESIGN-V2-SYNTHESIS §3.2): 1 moat✅ · 2 events✅ · 3 BE skeleton✅ · 4 hermes vendor✅ · **5 mint-only write tools ← NEXT** ·
+> Ladder (DESIGN-V2-SYNTHESIS §3.2): 1 moat✅ · 2 events✅ · 3 BE skeleton✅ · 4 hermes vendor✅ ·
+> 5 moat-in-loop✅ (mint-only write tools, mutation-proven A–G + LIVE vs the 26B) ·
+> **5b kaizen loop ← NEXT (founder pulled forward 2026-06-10: offline propose-only improvement agent — reads run
+> logs/evals, proposes persona/prompt/config diffs as reviewable commits on a branch, NEVER self-applies;
+> the moat pattern applied to self-improvement; targets allow-listed to personas/SOUL/config only)** ·
 > 6 ingest(bbox TRUST) · 7 GBrain · 8 FE shell · 9 TRUST chain · 10 persona mesh + Education.
 
 > **DESIGN OF RECORD: `docs/PRODUCT-DESIGN.md`** (founder vision 2026-06-10): hermes-agent soul ×

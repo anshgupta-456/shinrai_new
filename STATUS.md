@@ -18,22 +18,30 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 | **P4·2 event bus** | `events/protocol.ts` — 22-member append-only ShinraiEvent union (agent mesh + TRUST citations + moat surface), lockstep-guarded. |
 | **P4·3 BE skeleton** | Express+TS, ns-gated stores (chats+files), SSE emitter, requireAuth. **Edu⟂Corp separation mutation-proven on BOTH dimensions** (18/18 live-HTTP attacks held). |
 | **P4·4 hermes vendor + BE seam** | hermes @68a997f vendored + stripped 114M→17M (cloud providers/messaging/apps/tui/acp/datagen GONE; terminal/browser/tts/managed-gateway STUBBED; OpenRouter+models.dev+lazy-pip-install REMOVED fail-closed). SHINRAI overlay (SOUL.md + assistant persona). One HERMES_HOME per tenant×product (Edu⟂Corp by construction). BE `agentRuntime.ts` maps hermes `/v1/runs` SSE → ShinraiEvent bus; **turn.smoke 7/7 + LIVE e2e EN+JA against the 26B** (language mirror, session continuity, fail-closed 503, 404-as-separation). **NO TIERS — permanent** (DECISIONS #6). |
+| **P4·5 the moat in the loop** | Built exactly to `docs/MOAT-IN-LOOP-PLAN.md`: ① `moat_signer.py` path-bound shim ② MOAT_SECRET plumbing (mk-home 6th arg + BE `moat.ts` boot self-test + doctor containment) ③ 10 mint-only tools (1:1 frozen union; `_mint` core: tenant from session contextvar, mint-then-self-verify, 3 fail-closed gates) ④ shinrai_* toolsets + product-gated home allow-lists + advisory mutating union ⑤ api_server additive `tool.result` frame + key-gated `user_id` tenant binding ⑥ agentRuntime validates fail-closed → ns-persists token BYTE-INTACT → emits `approval_draft` ⑦ approvals table w/ one-shot CAS ⑧ `/agent/approve` (CAS→verify, NEVER re-sign→ns cross-check→sole executor dispatch) + reject/list ⑨ **moat-loop.smoke 13/13 (mutants A–G incl. concurrency race; CAS + signer mutation drills RED-verified)** ⑩ **LIVE vs the real 26B**: JA email mint→approve→landed EXACTLY once→replay 409; EN calendar mint; foreign tenant/product walled; reject = no side effect; persona hardened (never claim a draft without minting — caught live, fixed, re-verified one-shot). |
 
 ## ▶ NEXT (P4 build ladder — DESIGN-V2-SYNTHESIS.md §3.2)
-**→ P4·5: the moat inside the loop — DESIGN DONE, BUILD NEXT. Build plan: `docs/MOAT-IN-LOOP-PLAN.md`**
-(3-architect judged design, investigated against the live vendored code). Architecture (preserves sacred
-invariant #1): **mint-in-agent → additive `tool.result` SSE frame → Core persists draft → landing SOLELY
-via Core `POST /agent/approve` with an atomic one-shot CAS.** The genius MINTS the HMAC token; Core VERIFIES
-byte-intact and NEVER re-signs; the side effect physically cannot occur in the agent process. 10 ordered
-build steps + a 7-mutant mutation-proof spec are in the plan doc. **Build step 1 = `agents/shinrai/moat_signer.py`**
-(path-bound importlib shim to the byte-intact moat). FOUNDER NOTE: the design keeps invariant #1 intact (it
-rejected "Core-mints" precisely because that would need a founder-gated #1 rewrite); the one carried risk is
-MOAT_SECRET living in the agent env — mitigated, escalation path documented.
+**→ P4·5b: the KAIZEN loop (founder pulled forward, 2026-06-10).** The SIA-inspired piece we adopted:
+an **offline, propose-only improvement agent** — a scheduled job reads run logs + eval results, asks the
+26B what to repair, and proposes persona/prompt/config diffs as **reviewable commits on a branch — NEVER
+self-applies** (the moat pattern applied to self-improvement; the human approves the agent's improvement
+the same way they approve its emails). Guardrails: diff targets allow-listed to `agents/shinrai/personas/*.yaml`
++ `soul/SOUL.md` + `runtime/home-template/config.yaml` ONLY (never moat/BE/runtime code); fail-closed; runs
+on the WS as a cron. First live test case exists already: today's e2e caught the model CLAIMING a calendar
+draft without calling the tool — kaizen should detect exactly that class from logs and propose the persona fix.
+⚠️ Model gotcha (founder): the 26B flags prompts on doubt — keep kaizen's analysis prompts neutral/factual
+(log excerpts + "what repair?"), never leading/safety-triggering.
+**Status: building now (task #9). Rejected SIA levers: self-updating weights + self-rewriting scaffolding
+(= the wipe's failure mode; conflicts w/ official-models-only + the frozen verified scaffold).**
 
 Then: P4·6 ingest sidecar (LiteParse+ODL+PaddleOCR, bbox TRUST chain) → P4·7 GBrain (degraded-mode RAG
 first) → P4·8 FE shell (Next.js, brand, chrome-verify) → P4·9 TRUST chain (bbox overlays) → P4·10 persona
 mesh + Education grading.
 Then P5 datasets · P6 deploy+verify on the live domain · P7/P8 hardening + GA.
+
+**Live-domain reality check (founder asked 2026-06-10): `shinrai.shristyverse.com` stays DOWN until P6/P7
+deploy; there is NO FE until P4·8 — human-style chrome-devtools verification of the product becomes possible
+at P4·8, mandatory at P7. What IS verified live today: the full moat-in-loop chain against the real 26B.**
 
 ## How to continue
 Implement → re-run the gates (moat byte-parity, BE tsc + smokes) + chrome-devtools on the live app →
@@ -44,6 +52,7 @@ moat/separation/security-critical work.
 - WS LLM stack: genius :8003 (26B+mmproj, model id `shinrai-genius`) · embed :8220 · rerank :8221 (all 127.0.0.1, healthy).
 - Forgejo :3000 (loopback; Mac tunnel `ops/forge-tunnel.sh`). Domain `shinrai.shristyverse.com` = DOWN until P6 product deploy.
 - hermes runtime: `agents/runtime/mk-home.sh` + `run-api-server.sh` boot one loopback api_server per tenant×product (key-required). Mac dev: `ops/genius-tunnel.sh` → 26B on localhost:8003.
+- Mac live-e2e recipe (P4·5·10, repeatable): genius-tunnel → `mk-home.sh /tmp/shinrai-homes/dev-corp corporate http://127.0.0.1:8003/v1 8801 "" <devsecret>` → `run-api-server.sh` → `BE/tests/live-e2e-server.mts` (real app + logging sink, env: SHINRAI_MOAT_SECRET + RUNTIME_URL/KEY_CORPORATE). Dev MOAT_SECRET is ephemeral (/tmp); the PRODUCTION secret remains FOUNDER-provisioned at P6 deploy (runtime .env + Core SHINRAI_MOAT_SECRET, never in git).
 
 ## Founder decisions locked (no re-asking — PM authority)
 NO TIERS — one model, permanently (LFM2.5 + 12B + the tier abstraction all removed; DECISIONS #6) · AGPL gap accepted (no PyMuPDF/Ghostscript) · graph eval-gated (degraded RAG ships first) ·

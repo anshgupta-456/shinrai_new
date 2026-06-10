@@ -56,19 +56,33 @@
 > P4 core re-architecture → P5 doc-ingest/retrieval → P6 real datasets → P7 deploy+verify → P8 hardening.
 > Architecture + drive doctrine: `docs/ARCHITECTURE.md`. Mac root: `~/Desktop/SHINRAI-WS/` (founder-chosen, 2026-06-10).
 
-> 🟢 **2026-06-10 P4·4 DONE + P4·5 DESIGNED (resume here).** P4·4 hermes vendor + BE seam SHIPPED:
-> hermes @68a997f vendored + stripped 114M→17M (cloud providers/messaging/apps/tui/acp/datagen GONE;
-> terminal/browser/tts/managed-gateway STUBBED; OpenRouter+models.dev+lazy-pip-install REMOVED fail-closed —
-> ledger `agents/hermes/VENDOR.md`). SHINRAI overlay: `agents/shinrai/soul/SOUL.md` (bilingual 信頼 identity)
-> + `personas/assistant.yaml` (read-only). One HERMES_HOME per tenant×product (`agents/runtime/mk-home.sh`).
-> BE `src/lib/agentRuntime.ts` maps hermes `/v1/runs` SSE → ShinraiEvent bus; **turn.smoke 10/10 + LIVE e2e
-> EN+JA against the 26B** (the model self-identifies as SHINRAI built by スリスティバース合同会社). Adversary fleet:
-> 4 confirmed fixed (sessionKey SHA-256 anti-collision, 2MB SSE buffer cap, _pip_install neutered, run_id
-> validation) / 15 refuted — ledger `agents/ADVERSARIAL-VERIFY-P4S4.md`. **NO TIERS — permanent** (DECISIONS #6).
-> **NEXT = P4·5 the moat in the loop: BUILD per `docs/MOAT-IN-LOOP-PLAN.md`** (design done; step 1 =
-> `agents/shinrai/moat_signer.py`). Commits f092347→ pushed to GitHub jaishy0x/SHINRAI + Forgejo.
-> ⚠️ FOUNDER GATE for P4·5: provision `MOAT_SECRET` (per-deployment; same value to the runtime `.env` AND the
-> Core BE `SHINRAI_MOAT_SECRET`; never in git, alongside restic/forgejo passwords).
+> 🟢 **2026-06-10 P4·5 MOAT-IN-LOOP SHIPPED + LIVE-VERIFIED (resume here → next = the KAIZEN loop).**
+> Built exactly to `docs/MOAT-IN-LOOP-PLAN.md`, all 10 steps: `agents/shinrai/moat_signer.py` (path-bound
+> shim to the byte-intact moat) · MOAT_SECRET plumbing (mk-home 6th arg; BE `src/lib/moat.ts` computed-
+> specifier import + boot self-test; doctor containment check) · **10 mint-only tools 1:1 with the frozen
+> union** (`agents/shinrai/tools/`, `_mint.py` core: tenant from the run session contextvar (BE-bound
+> `user_id`, key-gated, never model input), product from home env, mint-then-self-verify, fail-closed on
+> missing secret/tenant/product) · shinrai_* toolsets product-gated in the home config (corp: inbox/calendar/
+> meetings/files/brain; edu: files/brain/grading/exams) · 3 ADDITIVE vendored hooks (toolsets merge, discovery
+> import, advisory mutating union — VENDOR.md #10/#11; absent overlay → vanilla, fail-closed) · api_server
+> pushes ONE additive `tool.result` frame for allowlisted mint results · agentRuntime validates fail-closed →
+> persists token BYTE-INTACT into the ns-gated approvals table → emits `approval_draft` · landing SOLELY via
+> `POST /agent/approve`: one-shot CAS → verify (NEVER re-sign) → tenant/product cross-check → sole executor
+> dispatch (`src/lib/actionExecutors.ts`; real executors land P4·6+, no executor → 501 + claim released).
+> **Gates: moat-loop.smoke 13/13 (mutants A–G + concurrency race; CAS-drop + neutered-signer drills RED-
+> verified) · byte-parity 20/20 · save-gen 6/6 · turn/store/separation green · tsc clean.**
+> **LIVE vs the real 26B (tunnel): JA email mint→approve→landed EXACTLY once→replay 409; EN calendar mint;
+> foreign tenant/product walled (409/empty list); reject = no side effect; BE log clean.** Live finding fixed:
+> the model CLAIMED a draft without calling the tool → persona now carries the approve-then-send tool doctrine
+> (never claim a draft without a draft_id) + write toolsets; re-verified one-shot EN mint. Recipe in STATUS.md.
+>
+> **NEXT = P4·5b KAIZEN (founder pulled forward): offline propose-only improvement agent** — scheduled job
+> reads run logs + evals, asks the 26B what to repair, proposes persona/prompt/config diffs as reviewable
+> commits on a branch, NEVER self-applies (moat pattern for self-improvement). Targets allow-listed to
+> personas/SOUL/home-template ONLY. Rejected SIA levers: self-updating weights, self-rewriting scaffolding
+> (the wipe's failure mode). ⚠️ the 26B flags doubtful prompts — keep kaizen prompts neutral/factual.
+> Then P4·6 ingest. ⚠️ FOUNDER GATE unchanged for PRODUCTION: provision the real `MOAT_SECRET` at P6 deploy
+> (runtime `.env` + Core `SHINRAI_MOAT_SECRET`; never in git). Dev uses an ephemeral /tmp secret.
 
 ---
 
