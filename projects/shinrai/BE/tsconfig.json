@@ -1,0 +1,13 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "rootDir": "..",
+    "resolveJsonModule": true
+  },
+  "include": [
+    "src/**/*.ts",
+    "../events/**/*.ts",
+    "../moat/hmac/agentApprovals.types.ts"
+  ]
+}

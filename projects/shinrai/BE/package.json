@@ -1,0 +1,30 @@
+{
+  "name": "@shristyverse/shinrai-be",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SHINRAI BE core — Express+TS, ns-gated stores, HMAC approve-then-send moat, SSE event bus. Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "seed": "node src/seed/seed-dev.mjs",
+    "test:store": "node tests/store.smoke.mjs",
+    "test:separation": "node tests/separation.smoke.mjs",
+    "test": "npm run test:store && npm run test:separation"
+  },
+  "dependencies": {
+    "better-sqlite3": "^11.10.0",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/express": "^4.17.21",
+    "@types/jsonwebtoken": "^9.0.7",
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.0"
+  }
+}
