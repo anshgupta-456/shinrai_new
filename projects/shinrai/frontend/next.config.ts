@@ -3,6 +3,7 @@ import type { NextConfig } from "next";
 const beTarget = process.env.CORE_API_PROXY_TARGET ?? "http://127.0.0.1:3001";
 
 const nextConfig: NextConfig = {
+    output: "standalone",
     reactStrictMode: true,
     async rewrites() {
         return [

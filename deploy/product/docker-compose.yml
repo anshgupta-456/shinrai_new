@@ -1,0 +1,89 @@
+# SHINRAI product stack on the WS — GBrain + Core BE + Core FE.
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Prereqs: llm-stack-net + shinrai-net exist; llm-embed + llm-rerank healthy.
+# Hermes runtimes bind host loopback (8801/8802) — BE reaches them via host-gateway.
+#
+# Bring-up (from repo root on WS):
+#   cp deploy/product/.env.example deploy/product/.env  # fill secrets once
+#   bash ops/ws-product-deploy.sh
+name: shinrai-product
+
+networks:
+  shinrai-net:
+    name: shinrai-net
+    external: true
+  llm-stack-net:
+    name: llm-stack-net
+    external: true
+
+volumes:
+  gbrain-data:
+  be-data:
+
+services:
+  gbrain:
+    build:
+      context: ../../projects/shinrai/brain
+      dockerfile: Dockerfile
+    container_name: shinrai-gbrain
+    restart: unless-stopped
+    networks: [shinrai-net, llm-stack-net]
+    ports: ["127.0.0.1:8210:8210"]
+    environment:
+      SHINRAI_EMBED_URL: http://llm-embed:8080
+      SHINRAI_RERANK_URL: http://llm-rerank:8080
+      SHINRAI_GBRAIN_DATA: /data/gbrain
+    volumes:
+      - gbrain-data:/data/gbrain
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8210/health')\""]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  core-be:
+    build:
+      context: ../..
+      dockerfile: deploy/product/Dockerfile.be
+    container_name: shinrai-core-be
+    restart: unless-stopped
+    networks: [shinrai-net]
+    ports: ["127.0.0.1:3001:3001"]
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      PORT: "3001"
+      SHINRAI_DB_PATH: /data/shinrai.db
+      SHINRAI_BRAIN_URL: http://gbrain:8210
+      CORS_ORIGIN: http://127.0.0.1:3137
+      SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET in deploy/product/.env}
+      SHINRAI_MOAT_SECRET: ${SHINRAI_MOAT_SECRET:?set SHINRAI_MOAT_SECRET in deploy/product/.env}
+      SHINRAI_AGENT_RUNTIME_URL_CORPORATE: http://host.docker.internal:${RUNTIME_PORT_CORPORATE:-8801}
+      SHINRAI_AGENT_RUNTIME_KEY_CORPORATE: ${RUNTIME_KEY_CORPORATE:?set RUNTIME_KEY_CORPORATE}
+      SHINRAI_AGENT_RUNTIME_URL_EDUCATION: http://host.docker.internal:${RUNTIME_PORT_EDUCATION:-8802}
+      SHINRAI_AGENT_RUNTIME_KEY_EDUCATION: ${RUNTIME_KEY_EDUCATION:?set RUNTIME_KEY_EDUCATION}
+    volumes:
+      - be-data:/data
+    depends_on:
+      gbrain:
+        condition: service_healthy
+
+  core-fe:
+    build:
+      context: ../..
+      dockerfile: deploy/product/Dockerfile.fe
+      args:
+        SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET}
+    container_name: shinrai-core-fe
+    restart: unless-stopped
+    networks: [shinrai-net]
+    ports: ["127.0.0.1:3137:3137"]
+    environment:
+      CORE_API_PROXY_TARGET: http://core-be:3001
+      SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET}
+      NODE_ENV: production
+      PORT: "3137"
+      HOSTNAME: "0.0.0.0"
+    depends_on: [core-be]
