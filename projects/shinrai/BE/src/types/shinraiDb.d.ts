@@ -88,6 +88,24 @@ export interface ApprovalDraftInsert {
     created_at?: string;
 }
 
+/** A connected Google account row (refresh token encrypted at rest). */
+export interface GoogleAccountRow {
+    tenant_id: string;
+    product: Product;
+    email: string;
+    encrypted_refresh: string;
+    scopes: string;
+    connected_at: string;
+}
+
+/** Upsert a Google account (ns columns fixed by the handle). */
+export interface GoogleAccountUpsert {
+    email: string;
+    encrypted_refresh: string;
+    scopes: string;
+    connected_at?: string;
+}
+
 /**
  * ShinraiHandle — every method is implicitly scoped by the (tenant_id, product)
  * baked in at `open()`. There is no method that crosses the namespace; a getX
@@ -138,6 +156,14 @@ export interface ShinraiHandle {
     listDrafts(status?: ApprovalDraftStatus): ApprovalDraftRow[];
     /** Terminal transition (approved|rejected); null if not in this ns. */
     resolveDraft(draftId: string, status: "approved" | "rejected"): ApprovalDraftRow | null;
+
+    // ── google_accounts ──────────────────────────────────────────────────────
+    /** Connected Google account in this ns, or null. */
+    getGoogleAccount(): GoogleAccountRow | null;
+    /** Insert-or-update Google OAuth credentials in this ns. */
+    upsertGoogleAccount(input: GoogleAccountUpsert): GoogleAccountRow;
+    /** Remove Google connection; rows removed (0 if none). */
+    deleteGoogleAccount(): number;
 }
 
 /** The DB façade: the only way to obtain a handle is `open(tenantId, product)`. */

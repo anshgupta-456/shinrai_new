@@ -1,0 +1,119 @@
+/**
+ * routes/oauth.ts — Google OAuth connect/disconnect + callback.
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ */
+import { Router, type Request, type Response } from "express";
+import { getDb } from "../db/shinraiDb.ts";
+import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
+import type { Product } from "../lib/product.ts";
+import { GOOGLE_SCOPES, feOrigin, googleOAuthConfig } from "../lib/google/config.ts";
+import {
+    buildGoogleAuthUrl,
+    exchangeCode,
+    fetchGoogleEmail,
+    newOAuthNonce,
+    signOAuthState,
+    verifyOAuthState,
+} from "../lib/google/oauth.ts";
+import { encryptSecret } from "../lib/google/tokenStore.ts";
+
+function handleFor(req: Request, res: Response) {
+    const product = productOf(req, res);
+    if (product === null) return null;
+    res.setHeader("Cache-Control", "no-store");
+    return { h: getDb().open(tenantOf(res), product), product };
+}
+
+export function oauthRouter(): Router {
+    const router = Router();
+
+    // GET /agent/oauth/google/status — connected account metadata.
+    router.get("/oauth/google/status", requireAuth, (req, res) => {
+        const ctx = handleFor(req, res);
+        if (!ctx) return;
+        const account = ctx.h.getGoogleAccount();
+        if (!account) {
+            res.json({ connected: false });
+            return;
+        }
+        res.json({
+            connected: true,
+            email: account.email,
+            connected_at: account.connected_at,
+            scopes: account.scopes.split(" "),
+        });
+    });
+
+    // GET /agent/oauth/google/start — redirect to Google consent.
+    router.get("/oauth/google/start", requireAuth, (req, res) => {
+        const ctx = handleFor(req, res);
+        if (!ctx) return;
+        try {
+            googleOAuthConfig();
+        } catch {
+            res.status(503).json({ error: "google_oauth_not_configured" });
+            return;
+        }
+        const state = signOAuthState({
+            tenant_id: ctx.h.tenantId,
+            product: ctx.product,
+            nonce: newOAuthNonce(),
+        });
+        const url = buildGoogleAuthUrl(state);
+        res.json({ url });
+    });
+
+    // GET /agent/oauth/google/callback — browser redirect (no JWT; state carries ns).
+    router.get("/oauth/google/callback", async (req, res) => {
+        const code = req.query.code;
+        const stateRaw = req.query.state;
+        const err = req.query.error;
+        if (typeof err === "string") {
+            res.redirect(`${feOrigin()}/settings?oauth=error&reason=${encodeURIComponent(err)}`);
+            return;
+        }
+        if (typeof code !== "string" || typeof stateRaw !== "string") {
+            res.redirect(`${feOrigin()}/settings?oauth=error&reason=missing_code`);
+            return;
+        }
+        const state = verifyOAuthState(stateRaw);
+        if (!state) {
+            res.redirect(`${feOrigin()}/settings?oauth=error&reason=invalid_state`);
+            return;
+        }
+        const product = state.product as Product;
+        if (product !== "corporate" && product !== "education") {
+            res.redirect(`${feOrigin()}/settings?oauth=error&reason=invalid_product`);
+            return;
+        }
+        try {
+            const tokens = await exchangeCode(code);
+            if (!tokens.refresh_token) {
+                res.redirect(`${feOrigin()}/settings?oauth=error&reason=no_refresh_token`);
+                return;
+            }
+            const email = await fetchGoogleEmail(tokens.access_token);
+            const h = getDb().open(state.tenant_id, product);
+            h.upsertGoogleAccount({
+                email,
+                encrypted_refresh: encryptSecret(tokens.refresh_token),
+                scopes: tokens.scope ?? GOOGLE_SCOPES,
+            });
+            res.redirect(`${feOrigin()}/settings?oauth=ok`);
+        } catch (e) {
+            // eslint-disable-next-line no-console
+            console.error("[oauth] callback failed:", e);
+            res.redirect(`${feOrigin()}/settings?oauth=error&reason=exchange_failed`);
+        }
+    });
+
+    // DELETE /agent/oauth/google — disconnect.
+    router.delete("/oauth/google", requireAuth, (req, res) => {
+        const ctx = handleFor(req, res);
+        if (!ctx) return;
+        const removed = ctx.h.deleteGoogleAccount();
+        res.json({ disconnected: removed > 0 });
+    });
+
+    return router;
+}

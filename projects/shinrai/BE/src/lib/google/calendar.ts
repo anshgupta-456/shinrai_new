@@ -1,0 +1,144 @@
+/**
+ * calendar.ts — Google Calendar API adapter.
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ */
+
+export interface CalendarEventSummary {
+    event_id: string;
+    title: string;
+    starts_at: string;
+    ends_at: string;
+    location: string;
+    attendees: string[];
+    description: string;
+    status: string;
+}
+
+interface GoogleEvent {
+    id: string;
+    status?: string;
+    summary?: string;
+    description?: string;
+    location?: string;
+    start?: { dateTime?: string; date?: string };
+    end?: { dateTime?: string; date?: string };
+    attendees?: { email?: string }[];
+}
+
+function mapEvent(ev: GoogleEvent): CalendarEventSummary {
+    return {
+        event_id: ev.id,
+        title: ev.summary ?? "(no title)",
+        starts_at: ev.start?.dateTime ?? ev.start?.date ?? "",
+        ends_at: ev.end?.dateTime ?? ev.end?.date ?? "",
+        location: ev.location ?? "",
+        attendees: (ev.attendees ?? []).map((a) => a.email ?? "").filter(Boolean),
+        description: ev.description ?? "",
+        status: ev.status ?? "confirmed",
+    };
+}
+
+export async function listEvents(
+    accessToken: string,
+    from: string,
+    to: string,
+): Promise<CalendarEventSummary[]> {
+    const url = new URL(
+        "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+    );
+    url.searchParams.set("timeMin", from);
+    url.searchParams.set("timeMax", to);
+    url.searchParams.set("singleEvents", "true");
+    url.searchParams.set("orderBy", "startTime");
+    url.searchParams.set("maxResults", "250");
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!res.ok) throw new Error(`Calendar listEvents failed: ${res.status}`);
+    const data = (await res.json()) as { items?: GoogleEvent[] };
+    return (data.items ?? []).map(mapEvent);
+}
+
+export async function createEvent(
+    accessToken: string,
+    args: {
+        title: string;
+        starts_at: string;
+        ends_at: string;
+        location?: string;
+        attendees?: string;
+        notes?: string;
+        nonce?: string;
+    },
+): Promise<{ event_id: string }> {
+    const attendeeList = (args.attendees ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .map((email) => ({ email }));
+    const body: Record<string, unknown> = {
+        summary: args.title,
+        description: args.notes ?? "",
+        location: args.location ?? "",
+        start: { dateTime: args.starts_at },
+        end: { dateTime: args.ends_at },
+    };
+    if (attendeeList.length) body.attendees = attendeeList;
+    if (args.nonce) {
+        body.extendedProperties = { private: { shinrai_nonce: args.nonce } };
+    }
+    const res = await fetch(
+        "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify(body),
+        },
+    );
+    if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Calendar createEvent failed: ${res.status} ${text.slice(0, 200)}`);
+    }
+    const ev = (await res.json()) as GoogleEvent;
+    return { event_id: ev.id };
+}
+
+export async function updateEvent(
+    accessToken: string,
+    args: {
+        event_id: string;
+        title?: string;
+        starts_at?: string;
+        ends_at?: string;
+        location?: string;
+        notes?: string;
+        nonce?: string;
+    },
+): Promise<{ event_id: string }> {
+    const patch: Record<string, unknown> = {};
+    if (args.title) patch.summary = args.title;
+    if (args.notes) patch.description = args.notes;
+    if (args.location) patch.location = args.location;
+    if (args.starts_at) patch.start = { dateTime: args.starts_at };
+    if (args.ends_at) patch.end = { dateTime: args.ends_at };
+    if (args.nonce) {
+        patch.extendedProperties = { private: { shinrai_nonce: args.nonce } };
+    }
+    const res = await fetch(
+        `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(args.event_id)}`,
+        {
+            method: "PATCH",
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify(patch),
+        },
+    );
+    if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Calendar updateEvent failed: ${res.status} ${text.slice(0, 200)}`);
+    }
+    return { event_id: args.event_id };
+}

@@ -1,18 +1,77 @@
 "use client";
 
+import { useCallback, useEffect, useState } from "react";
 import { useApp } from "@/lib/app-context";
-
-function StubPage({ title }: { title: string }) {
-    const { messages } = useApp();
-    return (
-        <div className="p-6">
-            <h1 className="font-display mb-2 text-2xl font-semibold">{title}</h1>
-            <p className="text-sm text-[var(--color-muted)]">{messages.stubPage}</p>
-        </div>
-    );
-}
+import { EmailShell } from "@/components/email/EmailShell";
+import {
+    getGoogleStatus,
+    getInboxThread,
+    listInboxThreads,
+    type InboxThreadDetail,
+    type InboxThreadSummary,
+} from "@/lib/coreClient";
 
 export default function EmailPage() {
-    const { messages } = useApp();
-    return <StubPage title={messages.email} />;
+    const { messages, session } = useApp();
+    const [connected, setConnected] = useState(false);
+    const [threads, setThreads] = useState<InboxThreadSummary[]>([]);
+    const [selectedId, setSelectedId] = useState<string | null>(null);
+    const [thread, setThread] = useState<InboxThreadDetail | null>(null);
+    const [loading, setLoading] = useState(true);
+    const [detailLoading, setDetailLoading] = useState(false);
+
+    const apiOpts = session ? { token: session.token, product: session.product } : null;
+
+    const refresh = useCallback(async () => {
+        if (!apiOpts) return;
+        setLoading(true);
+        try {
+            const status = await getGoogleStatus(apiOpts);
+            setConnected(status.connected);
+            if (status.connected) {
+                setThreads(await listInboxThreads(apiOpts));
+            } else {
+                setThreads([]);
+            }
+        } catch {
+            setConnected(false);
+            setThreads([]);
+        } finally {
+            setLoading(false);
+        }
+    }, [apiOpts]);
+
+    useEffect(() => {
+        void refresh();
+    }, [refresh]);
+
+    useEffect(() => {
+        if (!apiOpts || !selectedId) {
+            setThread(null);
+            return;
+        }
+        setDetailLoading(true);
+        void getInboxThread(apiOpts, selectedId)
+            .then(setThread)
+            .catch(() => setThread(null))
+            .finally(() => setDetailLoading(false));
+    }, [apiOpts, selectedId]);
+
+    return (
+        <div className="flex h-full flex-col">
+            <header className="border-b border-[var(--line)] px-4 py-3 md:hidden">
+                <h1 className="font-display text-xl font-semibold">{messages.email}</h1>
+            </header>
+            <EmailShell
+                threads={threads}
+                thread={thread}
+                selectedId={selectedId}
+                onSelect={setSelectedId}
+                onRefresh={() => void refresh()}
+                loading={loading}
+                detailLoading={detailLoading}
+                connected={connected}
+            />
+        </div>
+    );
 }

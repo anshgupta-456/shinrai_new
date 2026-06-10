@@ -85,6 +85,114 @@ export async function rejectDraft(opts: ApiOptions, draftId: string): Promise<vo
     if (!res.ok) throw new Error(`reject ${res.status}`);
 }
 
+export interface GoogleStatus {
+    connected: boolean;
+    email?: string;
+    connected_at?: string;
+}
+
+export async function getGoogleStatus(opts: ApiOptions): Promise<GoogleStatus> {
+    const res = await fetch("/agent/oauth/google/status", {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`googleStatus ${res.status}`);
+    return (await res.json()) as GoogleStatus;
+}
+
+export async function getGoogleOAuthStartUrl(opts: ApiOptions): Promise<string> {
+    const res = await fetch("/agent/oauth/google/start", {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`googleOAuthStart ${res.status}`);
+    const data = (await res.json()) as { url: string };
+    return data.url;
+}
+
+export async function disconnectGoogle(opts: ApiOptions): Promise<void> {
+    const res = await fetch("/agent/oauth/google", {
+        method: "DELETE",
+        headers: headers(opts),
+    });
+    if (!res.ok) throw new Error(`googleDisconnect ${res.status}`);
+}
+
+export interface InboxThreadSummary {
+    thread_id: string;
+    subject: string;
+    from: string;
+    snippet: string;
+    date: string;
+    unread: boolean;
+}
+
+export interface InboxMessage {
+    message_id: string;
+    from: string;
+    to: string;
+    subject: string;
+    date: string;
+    body_text: string;
+}
+
+export interface InboxThreadDetail {
+    thread_id: string;
+    subject: string;
+    messages: InboxMessage[];
+}
+
+export async function listInboxThreads(opts: ApiOptions, limit = 50): Promise<InboxThreadSummary[]> {
+    const res = await fetch(`/agent/inbox/threads?limit=${limit}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (res.status === 502) return [];
+    if (!res.ok) throw new Error(`listInboxThreads ${res.status}`);
+    const data = (await res.json()) as { threads: InboxThreadSummary[] };
+    return data.threads;
+}
+
+export async function getInboxThread(
+    opts: ApiOptions,
+    threadId: string,
+): Promise<InboxThreadDetail> {
+    const res = await fetch(`/agent/inbox/threads/${encodeURIComponent(threadId)}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`getInboxThread ${res.status}`);
+    const data = (await res.json()) as { thread: InboxThreadDetail };
+    return data.thread;
+}
+
+export interface CalendarEventSummary {
+    event_id: string;
+    title: string;
+    starts_at: string;
+    ends_at: string;
+    location: string;
+    attendees: string[];
+    description: string;
+    status: string;
+}
+
+export async function listCalendarEvents(
+    opts: ApiOptions,
+    from: string,
+    to: string,
+): Promise<CalendarEventSummary[]> {
+    const q = new URLSearchParams({ from, to });
+    const res = await fetch(`/agent/calendar/events?${q}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (res.status === 502) return [];
+    if (!res.ok) throw new Error(`listCalendarEvents ${res.status}`);
+    const data = (await res.json()) as { events: CalendarEventSummary[] };
+    return data.events;
+}
+
 export async function postTurn(
     opts: ApiOptions,
     chatId: string,

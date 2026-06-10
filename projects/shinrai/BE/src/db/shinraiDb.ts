@@ -30,6 +30,8 @@ import type {
     ChatUpsert,
     FileInsert,
     FileRow,
+    GoogleAccountRow,
+    GoogleAccountUpsert,
     ShinraiDB,
     ShinraiHandle,
 } from "../types/shinraiDb.d.ts";
@@ -87,6 +89,16 @@ function ensureSchema(db: Database.Database): void {
         );
         CREATE INDEX IF NOT EXISTS approvals_ns_pending
             ON approvals (tenant_id, product, status, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS google_accounts (
+            tenant_id          TEXT NOT NULL,
+            product            TEXT NOT NULL,
+            email              TEXT NOT NULL,
+            encrypted_refresh  TEXT NOT NULL,
+            scopes             TEXT NOT NULL DEFAULT '',
+            connected_at       TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product)
+        );
     `);
 }
 
@@ -318,6 +330,50 @@ class Handle implements ShinraiHandle {
             .run(status, ...this.ns, draftId);
         if (info.changes === 0) return null;
         return this.getDraft(draftId);
+    }
+
+    // ── google_accounts (OAuth refresh token vault, ns-gated) ───────────────
+    getGoogleAccount(): GoogleAccountRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT tenant_id, product, email, encrypted_refresh, scopes, connected_at
+                 FROM google_accounts
+                 WHERE tenant_id = ? AND product = ?`,
+            )
+            .get(...this.ns) as GoogleAccountRow | undefined;
+        return row ?? null;
+    }
+
+    upsertGoogleAccount(input: GoogleAccountUpsert): GoogleAccountRow {
+        const now = new Date().toISOString();
+        this.db
+            .prepare(
+                `INSERT INTO google_accounts (tenant_id, product, email, encrypted_refresh, scopes, connected_at)
+                 VALUES (@tenant_id, @product, @email, @encrypted_refresh, @scopes, @connected_at)
+                 ON CONFLICT (tenant_id, product) DO UPDATE SET
+                     email = excluded.email,
+                     encrypted_refresh = excluded.encrypted_refresh,
+                     scopes = excluded.scopes,
+                     connected_at = excluded.connected_at`,
+            )
+            .run({
+                tenant_id: this.tenantId,
+                product: this.product,
+                email: input.email,
+                encrypted_refresh: input.encrypted_refresh,
+                scopes: input.scopes,
+                connected_at: input.connected_at ?? now,
+            });
+        const row = this.getGoogleAccount();
+        if (row === null) throw new Error("upsertGoogleAccount: row vanished after write");
+        return row;
+    }
+
+    deleteGoogleAccount(): number {
+        const info = this.db
+            .prepare(`DELETE FROM google_accounts WHERE tenant_id = ? AND product = ?`)
+            .run(...this.ns);
+        return info.changes;
     }
 }
 

@@ -9,6 +9,7 @@
  */
 import { buildApp, BOOT_MARKER } from "./app.ts";
 import { moatBootSelfTest } from "./lib/moat.ts";
+import { wireGoogleExecutors } from "./lib/wireGoogleExecutors.ts";
 
 const PORT = Number(process.env.PORT) || 3051;
 
@@ -20,6 +21,8 @@ if (!moatBootSelfTest()) {
         "[shinrai-be] WARNING: SHINRAI_MOAT_SECRET unset — every approve will 403 (fail-closed)",
     );
 }
+
+wireGoogleExecutors();
 
 const app = buildApp();
 app.listen(PORT, () => {

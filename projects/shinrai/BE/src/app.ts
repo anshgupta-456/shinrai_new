@@ -11,8 +11,11 @@
  */
 import express, { type NextFunction, type Request, type Response } from "express";
 import { approvalsRouter } from "./routes/approvals.ts";
+import { calendarRouter } from "./routes/calendar.ts";
 import { chatsRouter } from "./routes/chats.ts";
 import { filesRouter } from "./routes/files.ts";
+import { inboxRouter } from "./routes/inbox.ts";
+import { oauthRouter } from "./routes/oauth.ts";
 import { PRODUCT_HEADER } from "./lib/product.ts";
 
 const DEFAULT_CORS_ORIGIN = "http://localhost:3137";
@@ -60,6 +63,9 @@ export function buildApp(): express.Express {
     // the ns-gated stores.
     app.use("/agent/chats", chatsRouter());
     app.use("/agent/files", filesRouter());
+    app.use("/agent", oauthRouter());
+    app.use("/agent", inboxRouter());
+    app.use("/agent", calendarRouter());
     // THE MOAT's landing gate: /agent/approve · /agent/reject · /agent/approvals
     // (GET/POST only — both already in the CORS verb allow-list above).
     app.use("/agent", approvalsRouter());
