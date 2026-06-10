@@ -7,8 +7,8 @@ Rebuilding SHINRAI from zero after the 2026-06-10 wipe — **better than before*
 survivability-first, one max-squeezed model, adversarially-verified at every layer.
 
 **P4 build ladder steps 7–10 SHIPPED on main** (GBrain · FE shell · TRUST verifier · persona mesh skeleton).
-**P5 real datasets IN PROGRESS on branch `p5-real-datasets` (PR #1).**
-**→ NEXT: merge P5 PR · P6 deploy+verify on the live domain · P7/P8 hardening + GA.**
+**P5 MERGED to `main` (2026-06-10). P6 product deploy LIVE on WS loopback — verified 14/14.**
+**→ NEXT: cloudflared / live domain · chrome-devtools full-stack · P7/P8 hardening + GA.**
 
 ## ✅ DONE (committed + pushed to GitHub `jaishy0x/SHINRAI` + on-prem Forgejo)
 | Phase | What |
@@ -30,20 +30,19 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 | **P4·9 TRUST chain** | `citationLadder.ts` — [n] resolution + default-ON deterministic verifier → `citation_verification` frames; FE bbox overlay + clickable refs + verdict badges. citation-ladder.smoke green. |
 | **P4·10 persona mesh + Education** | Personas: orchestrator, inbox, calendar, grading, exams (+ assistant); FE handover/plan frames; Education grading + exams skeleton pages; product-gated nav (Corp ⟂ Edu). |
 
-## ▶ P5 progress (branch `p5-real-datasets`, PR #1)
-| Slice | Status |
+## ✅ P5 SHIPPED (merged `main` @ `75c08ae`)
+Four license-vetted fixtures · `vet.py` gate · live ingest→GBrain · MHLW citation doc · WS E: archive.
+
+## ▶ P6 progress (WS loopback LIVE 2026-06-10)
+| Item | Status |
 |---|---|
-| A | ✅ MANIFEST + `vet.py` + 3 fixtures (PPC, Kanpō, NIST) |
-| B | ✅ Live ingest→GBrain index/search JA+EN |
-| C | ✅ `p5-live-grounding.mjs` + Kanpō honest eval record |
-| D | ✅ MHLW 医薬品等適正広告基準 born-digital + top-1 search proof |
-| E | ✅ WS `/mnt/e/ai/datasets/shinrai/` staged (4 fixtures + MANIFEST) |
+| `ws-product-deploy.sh` | ✅ FE :3137 · BE :3001 · GBrain :8210 · Ingest :8209 · runtimes :8801/:8802 |
+| `SHINRAI_MOAT_SECRET` | ✅ Auto-generated in `~/.shinrai/product.env` on WS (same value → runtime homes `MOAT_SECRET` + BE container) |
+| `ws-full-verify.sh` | ✅ 14/14 ALL GREEN (genius 256K KV, product smoke) |
+| Live domain | ⏳ `shinrai.shristyverse.com` still needs cloudflared cutover |
 
-**Blockers:** Greptile GitHub App not installed on `jaishy0x/SHINRAI` (greploop cannot reach 5/5). Claude Code CLI reviewer hangs non-interactively (PM verified Slice D+E directly).
-
-## ▶ NEXT (P5 merge → P8)
-- **P5 merge** — Founder review PR #1; install Greptile app if automated review wanted.
-- **P6** — Compose deploy on WS; cloudflared; provision production `MOAT_SECRET`; chrome-devtools full-stack on live domain.
+## ▶ NEXT (P6 finish → P8)
+- **P6** — cloudflared tunnel to loopback :3137; chrome-devtools full-stack on live domain.
 - **P7/P8** — Security pass · brand engraving · load verify · restore drill · GA.
 
 **Live-domain reality check:** `shinrai.shristyverse.com` stays DOWN until P6 deploy. Mac dev: BE :3001 + FE :3137 (proxy `/agent/*` → BE). Chrome-verify mandatory at P7.
