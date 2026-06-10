@@ -159,7 +159,7 @@ a `/send/i` selector can hit "Approve & Send" — use exact aria-labels.
 **Sidecar/Python:** subprocess engines must be DIRECT children with `timeout=` (the ODL JVM hang);
 sync parse on the event loop wedges /health → `run_in_threadpool`; paddle needs libgomp1+libgl1+libglib2.0-0
 on slim; bake OCR models at build AS the runtime user (zero runtime egress); density-gate OCR (~150 chars/page);
-⚠️ OPEN security fix: per-page pixel-cap on pdfium rasterization + PIL MAX_IMAGE_PIXELS (HIGH, from review).
+✅ CLOSED (P4·6 step 4): the HIGH pixel-cap finding — `ingest/shinrai_ingest/guards.py check_pixel_budget()` (per-page budget pre-render) + PIL MAX_IMAGE_PIXELS hard ceiling; huge-MediaBox DoS fixture proves rejection.
 **Moat/separation:** DB walls ≠ API gates (mutation-prove both directions); pending approvals must be
 BE-persisted (FE context dies on reload); approval tokens stored byte-intact, signature = the only authorization.
 **Rerank (G4, contract verified live):** `POST http://rerank-baseline:8221/rerank {query, passages[], top_n?}`
