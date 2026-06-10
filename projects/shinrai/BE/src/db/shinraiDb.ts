@@ -23,6 +23,9 @@ import { dirname } from "node:path";
 import Database from "better-sqlite3";
 import type { Product } from "../lib/product.ts";
 import type {
+    ApprovalDraftInsert,
+    ApprovalDraftRow,
+    ApprovalDraftStatus,
     ChatRow,
     ChatUpsert,
     FileInsert,
@@ -68,6 +71,22 @@ function ensureSchema(db: Database.Database): void {
         );
         CREATE INDEX IF NOT EXISTS files_ns_recency
             ON files (tenant_id, product, created_at DESC);
+
+        CREATE TABLE IF NOT EXISTS approvals (
+            draft_id    TEXT NOT NULL,
+            tenant_id   TEXT NOT NULL,
+            product     TEXT NOT NULL,
+            action_kind TEXT NOT NULL,
+            token       TEXT NOT NULL,
+            status      TEXT NOT NULL DEFAULT 'pending',
+            title       TEXT NOT NULL DEFAULT '',
+            summary     TEXT NOT NULL DEFAULT '',
+            expires_at  TEXT NOT NULL,
+            created_at  TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, draft_id)
+        );
+        CREATE INDEX IF NOT EXISTS approvals_ns_pending
+            ON approvals (tenant_id, product, status, created_at DESC);
     `);
 }
 
@@ -210,6 +229,82 @@ class Handle implements ShinraiHandle {
             .prepare(`DELETE FROM files WHERE tenant_id = ? AND product = ? AND file_id = ?`)
             .run(...this.ns, fileId);
         return info.changes;
+    }
+
+    // ── approvals (THE MOAT's draft store) ───────────────────────────────────
+    insertDraft(input: ApprovalDraftInsert): ApprovalDraftRow {
+        // The token is stored BYTE-INTACT — its signature is the ONLY
+        // authorization; the row's other columns are display metadata.
+        this.db
+            .prepare(
+                `INSERT INTO approvals (draft_id, tenant_id, product, action_kind, token,
+                                        status, title, summary, expires_at, created_at)
+                 VALUES (@draft_id, @tenant_id, @product, @action_kind, @token,
+                         'pending', @title, @summary, @expires_at, @created_at)`,
+            )
+            .run({
+                draft_id: input.draft_id,
+                tenant_id: this.tenantId,
+                product: this.product,
+                action_kind: input.action_kind,
+                token: input.token,
+                title: input.title,
+                summary: input.summary,
+                expires_at: input.expires_at,
+                created_at: input.created_at ?? new Date().toISOString(),
+            });
+        const row = this.getDraft(input.draft_id);
+        if (row === null) throw new Error("insertDraft: row vanished after write");
+        return row;
+    }
+
+    /** The ONE-SHOT CAS: pending → approving. Exactly one caller can ever win
+     *  this transition for a draft (replay/double-approve loses with false). */
+    claimDraft(draftId: string): boolean {
+        const info = this.db
+            .prepare(
+                `UPDATE approvals SET status = 'approving'
+                 WHERE tenant_id = ? AND product = ? AND draft_id = ? AND status = 'pending'`,
+            )
+            .run(...this.ns, draftId);
+        return info.changes === 1;
+    }
+
+    getDraft(draftId: string): ApprovalDraftRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT draft_id, tenant_id, product, action_kind, token, status,
+                        title, summary, expires_at, created_at
+                 FROM approvals
+                 WHERE tenant_id = ? AND product = ? AND draft_id = ?`,
+            )
+            .get(...this.ns, draftId) as ApprovalDraftRow | undefined;
+        return row ?? null;
+    }
+
+    listDrafts(status?: ApprovalDraftStatus): ApprovalDraftRow[] {
+        const base = `SELECT draft_id, tenant_id, product, action_kind, token, status,
+                             title, summary, expires_at, created_at
+                      FROM approvals WHERE tenant_id = ? AND product = ?`;
+        if (status) {
+            return this.db
+                .prepare(`${base} AND status = ? ORDER BY created_at DESC`)
+                .all(...this.ns, status) as ApprovalDraftRow[];
+        }
+        return this.db
+            .prepare(`${base} ORDER BY created_at DESC`)
+            .all(...this.ns) as ApprovalDraftRow[];
+    }
+
+    resolveDraft(draftId: string, status: "approved" | "rejected"): ApprovalDraftRow | null {
+        const info = this.db
+            .prepare(
+                `UPDATE approvals SET status = ?
+                 WHERE tenant_id = ? AND product = ? AND draft_id = ?`,
+            )
+            .run(status, ...this.ns, draftId);
+        if (info.changes === 0) return null;
+        return this.getDraft(draftId);
     }
 }
 

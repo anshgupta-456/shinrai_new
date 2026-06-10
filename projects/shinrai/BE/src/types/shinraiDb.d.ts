@@ -55,6 +55,39 @@ export interface FileInsert {
     created_at?: string;
 }
 
+/** Lifecycle of an approval draft. `approving` is the transient CAS-claimed
+ *  state between claimDraft and resolveDraft (a crash there leaves the draft
+ *  un-landable — fail-closed; an operator can inspect and reject). */
+export type ApprovalDraftStatus = "pending" | "approving" | "approved" | "rejected";
+
+/** A persisted approval draft (THE MOAT's pending unit). The token is stored
+ *  BYTE-INTACT — its HMAC signature is the only authorization. */
+export interface ApprovalDraftRow {
+    draft_id: string;
+    tenant_id: string;
+    product: Product;
+    action_kind: string;
+    token: string;
+    status: ApprovalDraftStatus;
+    title: string;
+    summary: string;
+    /** ISO-8601; mirrors the token payload (display only — verify re-checks). */
+    expires_at: string;
+    created_at: string;
+}
+
+/** Fields a caller may set when persisting a draft (ns columns are NOT
+ *  accepted; status always starts 'pending'). */
+export interface ApprovalDraftInsert {
+    draft_id: string;
+    action_kind: string;
+    token: string;
+    title: string;
+    summary: string;
+    expires_at: string;
+    created_at?: string;
+}
+
 /**
  * ShinraiHandle — every method is implicitly scoped by the (tenant_id, product)
  * baked in at `open()`. There is no method that crosses the namespace; a getX
@@ -89,6 +122,19 @@ export interface ShinraiHandle {
     getFile(fileId: string): FileRow | null;
     /** Delete a file in this ns; returns rows removed (0 if not in ns). */
     deleteFile(fileId: string): number;
+
+    // ── approvals (THE MOAT's draft store) ───────────────────────────────────
+    /** Persist a draft IN THIS NS, token byte-intact, status 'pending'. */
+    insertDraft(input: ApprovalDraftInsert): ApprovalDraftRow;
+    /** The atomic one-shot CAS pending→approving. True exactly once per draft;
+     *  a replay, foreign-ns id, or non-pending draft returns false. */
+    claimDraft(draftId: string): boolean;
+    /** The draft by id IN THIS NS, or null (404-as-separation). */
+    getDraft(draftId: string): ApprovalDraftRow | null;
+    /** Drafts in this ns, newest first; optionally filtered by status. */
+    listDrafts(status?: ApprovalDraftStatus): ApprovalDraftRow[];
+    /** Terminal transition (approved|rejected); null if not in this ns. */
+    resolveDraft(draftId: string, status: "approved" | "rejected"): ApprovalDraftRow | null;
 }
 
 /** The DB façade: the only way to obtain a handle is `open(tenantId, product)`. */
