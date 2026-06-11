@@ -62,130 +62,132 @@ body {
   font-family: var(--font-body);
 }
 
-.font-display {
-  font-family: var(--font-display);
-}
+@layer components {
+  .font-display {
+    font-family: var(--font-display);
+  }
 
-/* ── JA-first typography (requires <html lang> set from the locale) ───────── */
-:lang(ja) body,
-body:lang(ja) {
-  line-height: 1.9;
-  letter-spacing: 0.04em;
-}
+  /* ── JA-first typography (requires <html lang> set from the locale) ───────── */
+  :lang(ja) body,
+  body:lang(ja) {
+    line-height: 1.9;
+    letter-spacing: 0.04em;
+  }
 
-:lang(ja) h1,
-:lang(ja) h2,
-:lang(ja) h3,
-:lang(ja) .font-display {
-  line-height: 1.5;
-  letter-spacing: 0.08em;
-  font-feature-settings: "palt" 1;
-}
+  :lang(ja) h1,
+  :lang(ja) h2,
+  :lang(ja) h3,
+  :lang(ja) .font-display {
+    line-height: 1.5;
+    letter-spacing: 0.08em;
+    font-feature-settings: "palt" 1;
+  }
 
-:lang(ja) .prose-assistant,
-:lang(ja) p {
-  line-break: strict;
-  word-break: normal;
-  overflow-wrap: anywhere;
-}
+  :lang(ja) .prose-assistant,
+  :lang(ja) p {
+    line-break: strict;
+    word-break: normal;
+    overflow-wrap: anywhere;
+  }
 
-/* emphasis in JA is weight or color, never italics */
-:lang(ja) em,
-.em-ja {
-  font-style: normal;
-  font-weight: 700;
-  color: var(--accent);
-}
+  /* emphasis in JA is weight or color, never italics */
+  :lang(ja) em,
+  .em-ja {
+    font-style: normal;
+    font-weight: 700;
+    color: var(--accent);
+  }
 
-.tabular {
-  font-variant-numeric: tabular-nums;
-}
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
 
-/* ── surfaces ──────────────────────────────────────────────────────────────── */
-.shinrai-card {
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 0.75rem;
-  box-shadow: var(--shadow-1);
-}
+  /* ── surfaces ──────────────────────────────────────────────────────────────── */
+  .shinrai-card {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    box-shadow: var(--shadow-1);
+  }
 
-.shinrai-card-interactive {
-  transition: transform var(--duration-base) var(--ease-out-soft),
-    box-shadow var(--duration-base) var(--ease-out-soft);
-}
+  .shinrai-card-interactive {
+    transition: transform var(--duration-base) var(--ease-out-soft),
+      box-shadow var(--duration-base) var(--ease-out-soft);
+  }
 
-.shinrai-card-interactive:hover {
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-2);
-}
+  .shinrai-card-interactive:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-2);
+  }
 
-/* washi paper grain — content area only */
-.washi {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
-}
+  /* washi paper grain — content area only */
+  .washi {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+  }
 
-[data-theme="dark"] .washi {
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='0.015'/%3E%3C/svg%3E");
-}
+  [data-theme="dark"] .washi {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='0.015'/%3E%3C/svg%3E");
+  }
 
-/* ── buttons ──────────────────────────────────────────────────────────────── */
-.shinrai-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.375rem;
-  border-radius: 0.5rem;
-  padding: 0.5rem 0.875rem;
-  font-size: 0.875rem;
-  font-weight: 500;
-  transition: background var(--duration-fast) ease, color var(--duration-fast) ease,
-    border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
-}
+  /* ── buttons ──────────────────────────────────────────────────────────────── */
+  .shinrai-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.875rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    transition: background var(--duration-fast) ease, color var(--duration-fast) ease,
+      border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+  }
 
-.shinrai-btn:focus-visible,
-a:focus-visible,
-button:focus-visible,
-input:focus-visible,
-select:focus-visible,
-textarea:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
+  .shinrai-btn:focus-visible,
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
 
-.shinrai-btn-primary {
-  background: var(--accent);
-  color: white;
-  box-shadow: var(--shadow-1);
-}
+  .shinrai-btn-primary {
+    background: var(--accent);
+    color: white;
+    box-shadow: var(--shadow-1);
+  }
 
-.shinrai-btn-primary:hover {
-  filter: brightness(1.05);
-  box-shadow: var(--shadow-2);
-}
+  .shinrai-btn-primary:hover {
+    filter: brightness(1.05);
+    box-shadow: var(--shadow-2);
+  }
 
-.shinrai-btn-ghost {
-  background: transparent;
-  border: 1px solid var(--line);
-  color: var(--fg);
-}
+  .shinrai-btn-ghost {
+    background: transparent;
+    border: 1px solid var(--line);
+    color: var(--fg);
+  }
 
-.shinrai-btn-ghost:hover {
-  background: color-mix(in srgb, var(--line) 40%, transparent);
-}
+  .shinrai-btn-ghost:hover {
+    background: color-mix(in srgb, var(--line) 40%, transparent);
+  }
 
-.prose-assistant {
-  white-space: pre-wrap;
-  line-height: 1.6;
-}
+  .prose-assistant {
+    white-space: pre-wrap;
+    line-height: 1.6;
+  }
 
-.citation-ref {
-  color: var(--accent);
-  font-weight: 600;
-  cursor: pointer;
-}
+  .citation-ref {
+    color: var(--accent);
+    font-weight: 600;
+    cursor: pointer;
+  }
 
-.citation-ref:hover {
-  text-decoration: underline;
+  .citation-ref:hover {
+    text-decoration: underline;
+  }
 }
 
 /* ── motion ───────────────────────────────────────────────────────────────── */
