@@ -22,8 +22,13 @@ if [[ -d "$TARGET" && -f "$TARGET/config.yaml" ]]; then
 fi
 
 command -v git-lfs >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq git-lfs; git lfs install; }
-log "cloning pyannote/speaker-diarization-community-1 (CC-BY-4.0)…"
+# drvfs cannot host .git (chmod fails) — clone on ext4, copy the payload only.
+SCRATCH="$(mktemp -d ~/asr-stage-XXXX)"
+log "cloning pyannote/speaker-diarization-community-1 (CC-BY-4.0) → ext4 scratch…"
 GIT_LFS_SKIP_SMUDGE=0 git clone --depth 1 \
-  https://huggingface.co/pyannote/speaker-diarization-community-1 "$TARGET"
+  https://huggingface.co/pyannote/speaker-diarization-community-1 "$SCRATCH/repo"
+mkdir -p "$TARGET"
+rsync -a --exclude=.git "$SCRATCH/repo/" "$TARGET/"
+rm -rf "$SCRATCH"
 ls -la "$TARGET" | head -10
 log "staged. Sidecar will report diarization=ready after restart."

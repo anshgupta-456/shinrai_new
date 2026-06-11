@@ -17,6 +17,7 @@ import { filesRouter } from "./routes/files.ts";
 import { inboxRouter } from "./routes/inbox.ts";
 import { brainRouter } from "./routes/brain.ts";
 import { ingestRouter } from "./routes/ingest.ts";
+import { meetingsRouter } from "./routes/meetings.ts";
 import { oauthRouter } from "./routes/oauth.ts";
 import { PRODUCT_HEADER } from "./lib/product.ts";
 import { createRequire } from "node:module";
@@ -78,6 +79,7 @@ export function buildApp(): express.Express {
     app.use("/agent", inboxRouter());
     app.use("/agent", brainRouter());
     app.use("/agent", ingestRouter());
+    app.use("/agent", meetingsRouter());
     app.use("/agent", calendarRouter());
     // THE MOAT's landing gate: /agent/approve · /agent/reject · /agent/approvals
     // (GET/POST only — both already in the CORS verb allow-list above).
