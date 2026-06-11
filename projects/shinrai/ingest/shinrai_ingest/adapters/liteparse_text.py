@@ -50,6 +50,7 @@ _TEXT_EXTENSIONS = frozenset(
     {"txt", "md", "json", "yaml", "yml", "xml", "log", "ini", "conf", "toml"}
 )
 _SAFE_EXT = re.compile(r"^[a-z0-9]{1,8}$")
+_IMAGE_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"})
 
 
 def _strip_html(markup: str) -> str:
@@ -171,11 +172,52 @@ class LiteParseTextParser:
             kwargs["ocr_enabled"] = False
         return LiteParse(**kwargs)
 
+
+    def _parse_image_via_ocr(self, data: bytes) -> ParsedDocument:
+        """Standalone image → one-page PDF via pypdfium2 (1px = 1pt) → the
+        NORMAL PDF lane (density gate → LiteParse's own OCR client). No
+        ImageMagick/ghostscript detour, no network code in this tree, and
+        OCR bboxes come back in the image's own pixel space."""
+        if not self.ocr_server_url:
+            raise OcrUnavailable()
+        import io as _io
+
+        import pypdfium2 as pdfium
+        import PIL.Image
+
+        try:
+            pil = PIL.Image.open(_io.BytesIO(data))
+            pil.load()
+        except Exception as exc:  # noqa: BLE001
+            raise GuardRejection(422, "unreadable image", "画像を読み込めません") from exc
+        check_pixel_budget(pil.width, pil.height, 72.0)
+
+        pdf = pdfium.PdfDocument.new()
+        try:
+            img = pdfium.PdfImage.new(pdf)
+            img.set_bitmap(pdfium.PdfBitmap.from_pil(pil.convert("RGB")))
+            img.set_matrix(pdfium.PdfMatrix().scale(pil.width, pil.height))
+            page = pdf.new_page(pil.width, pil.height)
+            page.insert_obj(img)
+            page.gen_content()
+            buf = _io.BytesIO()
+            pdf.save(buf)
+        finally:
+            pdf.close()
+        parsed = self.parse(buf.getvalue(), "wrapped-image.pdf")
+        parsed.parser_meta["image_px"] = [pil.width, pil.height]
+        return parsed
+
     # ── TextParser ───────────────────────────────────────────────────────────
     def parse(self, data: bytes, filename: str) -> ParsedDocument:
         ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
         if ext in _TEXT_EXTENSIONS:
             return self._parse_plain_text(data)
+        if ext in _IMAGE_EXTENSIONS:
+            # standalone images go STRAIGHT to the on-prem OCR server —
+            # LiteParse's image lane detours via ImageMagick→PDF, which the
+            # IM security policy (correctly, no ghostscript) blocks.
+            return self._parse_image_via_ocr(data)
 
         # THE pixel-budget guard, now on the LIVE path (was dead in
         # screenshot_pages only): LiteParse rasterizes low-density/scanned PDF
