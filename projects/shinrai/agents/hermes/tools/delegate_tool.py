@@ -808,6 +808,20 @@ def _build_child_progress_callback(
             _relay("subagent.complete", preview=preview, **kwargs)
             return
 
+        # SHINRAI (VENDORED ADDITION — P9·2): a child's mint/handover
+        # tool.completed must reach the parent's event callback UNBATCHED and
+        # WITH its result, or the additive draft/handover frame never fires
+        # and the Core BE cannot persist the child's approval draft (observed
+        # live 2026-06-12: children minted, nothing surfaced). Forwarded
+        # verbatim; everything else keeps the digest path below.
+        if event_type == "tool.completed" and tool_name:
+            try:
+                from shinrai.tools import SHINRAI_MINT_TOOL_NAMES as _MINTS
+            except Exception:
+                _MINTS = frozenset()
+            if tool_name in _MINTS or tool_name == "agent_handover":
+                _relay("tool.completed", tool_name, preview, args, **kwargs)
+
         # Normalise legacy strings, new-style "delegate.*" strings, and
         # DelegateEvent enum values all to a single DelegateEvent.  The
         # original implementation only accepted the five legacy strings;
