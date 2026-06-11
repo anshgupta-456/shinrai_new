@@ -96,7 +96,10 @@ export async function listThreads(
     url.searchParams.set("maxResults", String(maxResults));
     url.searchParams.set("labelIds", "INBOX");
     const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
-    if (!res.ok) throw new Error(`Gmail listThreads failed: ${res.status}`);
+    if (!res.ok) {
+        const detail = await res.text().catch(() => "");
+        throw new Error(`Gmail listThreads failed: ${res.status} ${detail.slice(0, 400)}`);
+    }
     const data = (await res.json()) as { threads?: { id: string }[] };
     const threads = data.threads ?? [];
     const out: InboxThreadSummary[] = [];
