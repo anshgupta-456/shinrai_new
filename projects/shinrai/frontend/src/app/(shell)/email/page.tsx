@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useApp } from "@/lib/app-context";
+import { AssistantDock } from "@/components/dock/AssistantDock";
 import { EmailShell } from "@/components/email/EmailShell";
 import {
     getGoogleStatus,
@@ -71,6 +72,22 @@ export default function EmailPage() {
                 loading={loading}
                 detailLoading={detailLoading}
                 connected={connected}
+            />
+            <AssistantDock
+                page="email"
+                context={
+                    thread
+                        ? `Selected email thread: "${thread.subject}"\n` +
+                          thread.messages
+                              .map((m) => `From ${m.from} (${m.date}): ${m.body_text.slice(0, 800)}`)
+                              .join("\n---\n")
+                              .slice(0, 5000)
+                        : null
+                }
+                suggestions={[
+                    { label: messages.dockSummarizeThread, prompt: messages.dockSummarizeThreadPrompt },
+                    { label: messages.dockDraftReply, prompt: messages.dockDraftReplyPrompt },
+                ]}
             />
         </div>
     );

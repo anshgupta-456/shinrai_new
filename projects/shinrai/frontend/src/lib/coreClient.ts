@@ -90,6 +90,80 @@ export async function deleteChat(opts: ApiOptions, chatId: string): Promise<void
     if (!res.ok && res.status !== 404) throw new Error(`deleteChat ${res.status}`);
 }
 
+
+export interface FileRow {
+    file_id: string;
+    name: string;
+    kind: string;
+    folder: string;
+    size_bytes: number;
+    created_at: string;
+    meta: string;
+}
+
+export async function listFiles(opts: ApiOptions): Promise<FileRow[]> {
+    const res = await fetch("/agent/files", { headers: headers(opts), cache: "no-store" });
+    if (!res.ok) throw new Error(`listFiles ${res.status}`);
+    const data = (await res.json()) as { files: FileRow[] };
+    return data.files;
+}
+
+export async function deleteFile(opts: ApiOptions, fileId: string): Promise<void> {
+    const res = await fetch(`/agent/files/${encodeURIComponent(fileId)}`, {
+        method: "DELETE",
+        headers: headers(opts),
+    });
+    if (!res.ok && res.status !== 404) throw new Error(`deleteFile ${res.status}`);
+}
+
+/** Upload raw bytes → BE parses via the ingest sidecar + indexes GBrain. */
+export async function ingestFile(
+    opts: ApiOptions,
+    file: File,
+    kind?: string,
+): Promise<{ file: FileRow; chunks_indexed: number }> {
+    const q = new URLSearchParams({ filename: file.name });
+    if (kind) q.set("kind", kind);
+    const res = await fetch(`/agent/ingest?${q}`, {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+            "Content-Type": "application/octet-stream",
+        },
+        body: file,
+    });
+    if (!res.ok) {
+        const detail = await res.text();
+        throw new Error(`ingest ${res.status}: ${detail.slice(0, 160)}`);
+    }
+    return (await res.json()) as { file: FileRow; chunks_indexed: number };
+}
+
+export interface BrainSearchResult {
+    chunk_id: string;
+    document_id: string;
+    title: string;
+    chunk_index: number;
+    content: string;
+    page_start: number;
+    page_end: number;
+    evidence_type: "chunk" | "table";
+    bbox: [number, number, number, number] | null;
+    score: number;
+}
+
+export async function brainSearch(opts: ApiOptions, query: string): Promise<BrainSearchResult[]> {
+    const res = await fetch("/agent/brain/search", {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify({ query }),
+    });
+    if (!res.ok) throw new Error(`brainSearch ${res.status}`);
+    const data = (await res.json()) as { results: BrainSearchResult[] };
+    return data.results;
+}
+
 export async function listApprovals(opts: ApiOptions, status = "pending"): Promise<ApprovalRow[]> {
     const res = await fetch(`/agent/approvals?status=${encodeURIComponent(status)}`, {
         headers: headers(opts),
