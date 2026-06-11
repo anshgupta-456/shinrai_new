@@ -63,19 +63,35 @@ export default function ApprovalsPage() {
                     <p className="text-sm text-[var(--color-muted)]">{messages.noApprovals}</p>
                 ) : tab === "pending" ? (
                     <div className="space-y-4">
-                        {rows.map((d) => (
-                            <ApprovalCard
-                                key={d.draft_id}
-                                draft={{
-                                    draft_id: d.draft_id,
-                                    action_kind: d.action_kind as ApprovalActionKind,
-                                    title: d.title,
-                                    summary: d.summary,
-                                    expires_at: d.expires_at,
-                                }}
-                                onResolved={() => void reload()}
-                            />
-                        ))}
+                        {rows.map((d) => {
+                            let advisory: { consistency?: string; recheck_scores?: number[] } = {};
+                            try {
+                                advisory = JSON.parse(d.meta || "{}");
+                            } catch {
+                                /* display-only */
+                            }
+                            return (
+                                <div key={d.draft_id}>
+                                    {advisory.consistency === "disagree" && (
+                                        <p className="mb-1 inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--color-gold)_18%,transparent)] px-2 py-0.5 text-xs font-medium text-[var(--color-gold)]">
+                                            ⚠ {messages.consistencyReview}
+                                            {Array.isArray(advisory.recheck_scores) &&
+                                                ` (${messages.consistencyRecheck}: ${advisory.recheck_scores.join("/")})`}
+                                        </p>
+                                    )}
+                                    <ApprovalCard
+                                        draft={{
+                                            draft_id: d.draft_id,
+                                            action_kind: d.action_kind as ApprovalActionKind,
+                                            title: d.title,
+                                            summary: d.summary,
+                                            expires_at: d.expires_at,
+                                        }}
+                                        onResolved={() => void reload()}
+                                    />
+                                </div>
+                            );
+                        })}
                     </div>
                 ) : (
                     <ul className="stagger-in space-y-3">

@@ -44,6 +44,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import type { Product } from "./product.ts";
+import { checkGradingConsistency } from "./consistency.ts";
 import type { BrainGrounding } from "./brainClient.ts";
 import type { SseEmitter } from "../events/emitter.ts";
 import type { ApprovalActionKind } from "../../../moat/hmac/agentApprovals.types.ts";
@@ -546,6 +547,17 @@ ${note}` : ""),
                             summary: draft.summary,
                             expires_at: draft.expires_at,
                         });
+                        // P9·3 advisory self-consistency on grading drafts
+                        // (fire-and-forget; never blocks the stream)
+                        if (draft.action_kind === "grading_commit") {
+                            checkGradingConsistency({
+                                tenant,
+                                product,
+                                draftId: draft.draft_id,
+                                title: draft.title,
+                                material: message,
+                            });
+                        }
                         break;
                     }
                     case "clarify.request": {

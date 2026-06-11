@@ -121,6 +121,8 @@ export interface ApprovalDraftRow {
     /** ISO-8601; mirrors the token payload (display only — verify re-checks). */
     expires_at: string;
     created_at: string;
+    /** Advisory JSON (consistency verdicts etc., P9·3) — display only. */
+    meta: string;
 }
 
 /** Fields a caller may set when persisting a draft (ns columns are NOT
@@ -206,6 +208,7 @@ export interface ShinraiHandle {
     /** Drafts in this ns, newest first; optionally filtered by status. */
     listDrafts(status?: ApprovalDraftStatus): ApprovalDraftRow[];
     /** Terminal transition (approved|rejected); null if not in this ns. */
+    setApprovalMeta(draftId: string, meta: string): number;
     resolveDraft(draftId: string, status: "approved" | "rejected"): ApprovalDraftRow | null;
 
     // ── google_accounts ──────────────────────────────────────────────────────
