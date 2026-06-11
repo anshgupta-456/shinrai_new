@@ -62,6 +62,6 @@ registry.register(
             "required": ["to_page", "reason"],
         },
     },
-    function=_agent_handover,
+    handler=lambda args, **kw: _agent_handover(args.get("to_page",""), args.get("reason",""), args.get("context_note","")),
     emoji="⇄",
 )

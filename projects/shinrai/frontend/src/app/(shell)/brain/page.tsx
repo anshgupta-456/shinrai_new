@@ -4,10 +4,21 @@ import { AssistantDock } from "@/components/dock/AssistantDock";
 import { BrainSearch } from "@/components/brain/BrainSearch";
 import { useApp } from "@/lib/app-context";
 import type { BrainSearchResult } from "@/lib/coreClient";
-import { useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 
 export default function BrainPage() {
+    return (
+        <Suspense>
+            <BrainPageInner />
+        </Suspense>
+    );
+}
+
+function BrainPageInner() {
     const { messages } = useApp();
+    const params = useSearchParams();
+    const q = params.get("q") ?? undefined;
     const [selected, setSelected] = useState<BrainSearchResult | null>(null);
 
     return (
@@ -17,7 +28,7 @@ export default function BrainPage() {
                 <p className="mb-4 text-sm text-[var(--color-muted)]">{messages.brainHint}</p>
             </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
-                <BrainSearch onSelect={setSelected} />
+                <BrainSearch onSelect={setSelected} initialQuery={q} key={q ?? "_"} />
             </div>
             <AssistantDock
                 page="brain"

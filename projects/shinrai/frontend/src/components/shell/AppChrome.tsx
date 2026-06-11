@@ -4,6 +4,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useApp } from "@/lib/app-context";
 import { HankoSeal } from "@/components/brand/HankoSeal";
+import { ApprovalsBell } from "@/components/shell/ApprovalsBell";
+import { GlobalSearch } from "@/components/shell/GlobalSearch";
+import { ProfileMenu } from "@/components/shell/ProfileMenu";
 
 const CORP_NAV = [
     { href: "/assistant", key: "assistant" as const },
@@ -80,11 +83,13 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
 }
 
 export function TopBar({ onMenu }: { onMenu?: () => void }) {
-    const { session, messages, product, setProduct, locale, setLocale, setSession } = useApp();
+    const { session, messages, product } = useApp();
 
+    // The YouTube-pattern header (founder reference 2026-06-12):
+    // left context · centered search pill · bell + avatar menu right.
     return (
-        <header className="flex items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-4 py-3 md:px-6">
-            <div className="flex min-w-0 items-center gap-2">
+        <header className="flex items-center gap-3 border-b border-[var(--line)] bg-[var(--surface)] px-4 py-2.5 md:px-6">
+            <div className="flex min-w-0 shrink-0 items-center gap-2">
                 <button
                     type="button"
                     aria-label={messages.menu}
@@ -93,40 +98,16 @@ export function TopBar({ onMenu }: { onMenu?: () => void }) {
                 >
                     ☰
                 </button>
-                <div className="hidden truncate text-sm text-[var(--color-muted)] sm:block">
+                <div className="hidden max-w-44 truncate text-sm text-[var(--color-muted)] lg:block">
                     {session?.tenantId}
                     {" · "}
                     {product === "corporate" ? messages.corporate : messages.education}
                 </div>
             </div>
-            <div className="flex items-center gap-2">
-                <select
-                    name="product"
-                    aria-label={messages.product}
-                    className="rounded border border-[var(--line)] bg-transparent px-2 py-1 text-sm"
-                    value={product}
-                    onChange={(e) => setProduct(e.target.value as typeof product)}
-                >
-                    <option value="corporate">{messages.corporate}</option>
-                    <option value="education">{messages.education}</option>
-                </select>
-                <select
-                    name="locale"
-                    aria-label="Language"
-                    className="rounded border border-[var(--line)] bg-transparent px-2 py-1 text-sm"
-                    value={locale}
-                    onChange={(e) => setLocale(e.target.value as typeof locale)}
-                >
-                    <option value="en">EN</option>
-                    <option value="ja">JA</option>
-                </select>
-                <button
-                    type="button"
-                    className="shinrai-btn shinrai-btn-ghost whitespace-nowrap"
-                    onClick={() => setSession(null)}
-                >
-                    {messages.signOut}
-                </button>
+            <GlobalSearch />
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+                <ApprovalsBell />
+                <ProfileMenu />
             </div>
         </header>
     );
