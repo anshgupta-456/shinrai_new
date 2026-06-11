@@ -25,17 +25,15 @@ const themeBoot = `(function(){try{var s=localStorage.getItem('shinrai.session')
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
     return (
-        <html lang="en" suppressHydrationWarning>
+        // font variable classes live on <html>: custom properties resolve var()
+        // refs AT THE DECLARING ELEMENT — :root tokens composing
+        // var(--font-fraunces) need the hashed vars ON :root (live-debugged
+        // 2026-06-11; on <body> they computed to guaranteed-invalid → empty).
+        <html lang="en" className={`${inter.variable} ${fraunces.variable}`} suppressHydrationWarning>
             <head>
                 <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
             </head>
-            <body
-                className={`${inter.variable} ${fraunces.variable} antialiased`}
-                style={{
-                    fontFamily:
-                        'var(--font-inter), "Zen Kaku Gothic New", system-ui, sans-serif',
-                }}
-            >
+            <body className="antialiased" style={{ fontFamily: "var(--font-body)" }}>
                 <AppProvider>{children}</AppProvider>
             </body>
         </html>
