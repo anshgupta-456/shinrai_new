@@ -108,11 +108,21 @@ are discarded.
 - Respond in EXACTLY this format, with NO other commentary before or after:
 
 SUMMARY: <one line describing the change>
+=== EDIT: <repo-relative path> ===
+<<<<<<< SEARCH
+<exact text copied verbatim from the current file — including whitespace>
+=======
+<the replacement text>
+>>>>>>> REPLACE
+=== END EDIT ===
+
+Rules for EDIT blocks: the SEARCH text must match the current file EXACTLY ONCE
+(copy it character-for-character — include enough surrounding lines to be
+unique). Use several small EDIT blocks rather than one big one. Only for
+CREATING a brand-new file, use instead:
 === FILE: <repo-relative path> ===
 <entire new file content>
 === END FILE ===
-
-(repeat the FILE block for every changed/created file)
 
 {feedback}
 ===== CURRENT FILES =====
@@ -177,23 +187,31 @@ FILE_BLOCK_RE = re.compile(
     r"^=== FILE: (?P<path>\S+) ===\n(?P<content>.*?)\n=== END FILE ===",
     re.MULTILINE | re.DOTALL,
 )
+EDIT_BLOCK_RE = re.compile(
+    r"^=== EDIT: (?P<path>\S+) ===\n<<<<<<< SEARCH\n(?P<search>.*?)\n=======\n"
+    r"(?P<replace>.*?)\n>>>>>>> REPLACE\n=== END EDIT ===",
+    re.MULTILINE | re.DOTALL,
+)
 
 
 def parse_patch(text):
-    """Fail-closed: no parse → no patch. Primary dialect = sectioned FILE
-    blocks; JSON object with files[] accepted as fallback. Leaked special
-    tokens like <|END_OF_TURN_TOKEN|> are stripped first."""
+    """Fail-closed: no parse → no patch. Primary dialect = EDIT (search/replace)
+    blocks — north's reliable mode (whole-file rewrites collapse on multi-file
+    tasks, verified cycles 7-10); FILE blocks create new files; JSON accepted
+    as legacy fallback. Leaked special tokens are stripped first."""
     text = re.sub(r"<\|[A-Za-z0-9_]+\|>", "", text)
-    blocks = FILE_BLOCK_RE.findall(text)
-    if blocks:
+    edits = [{"path": p, "search": s, "replace": r}
+             for p, s, r in EDIT_BLOCK_RE.findall(text)]
+    files_raw = FILE_BLOCK_RE.findall(text)
+    if edits or files_raw:
         sm = re.search(r"^SUMMARY:[ \t]*(.+)$", text, re.MULTILINE)
-        # the model may emit several attempts at the same file — LAST wins
         dedup = {}
-        for p, c in blocks:
+        for p, c in files_raw:
             dedup[p] = c
         return {
             "summary": sm.group(1).strip() if sm else "",
             "files": [{"path": p, "content": c} for p, c in dedup.items()],
+            "edits": edits,
         }
     dec = json.JSONDecoder()
     for m in re.finditer(r"\{", text):
@@ -204,6 +222,7 @@ def parse_patch(text):
         if isinstance(obj, dict):
             files = obj.get("files")
             if isinstance(files, list) and files:
+                obj.setdefault("edits", [])
                 return obj
     return None
 
@@ -223,16 +242,44 @@ def path_allowed(rel, worktree):
 
 
 def validate_patch(patch, worktree):
-    files = patch["files"][:MAX_FILES]
+    files = patch.get("files", [])[:MAX_FILES]
+    edits = patch.get("edits", [])[:MAX_FILES * 4]
     total = 0
     for f in files:
         rel, content = f.get("path"), f.get("content")
         if not isinstance(content, str) or not path_allowed(rel, worktree):
-            return None, f"rejected path or content: {f.get('path')!r}"
+            return None, None, f"rejected path or content: {f.get('path')!r}"
         total += len(content.encode())
+    for e in edits:
+        if not isinstance(e.get("search"), str) or not isinstance(e.get("replace"), str) \
+                or not e["search"].strip() or not path_allowed(e.get("path"), worktree):
+            return None, None, f"rejected edit block for: {e.get('path')!r}"
+        total += len(e["replace"].encode())
+    if not files and not edits:
+        return None, None, "patch contains no files or edits"
     if total > MAX_TOTAL_BYTES:
-        return None, f"patch too large: {total} bytes > {MAX_TOTAL_BYTES}"
-    return files, None
+        return None, None, f"patch too large: {total} bytes > {MAX_TOTAL_BYTES}"
+    return files, edits, None
+
+
+def apply_edits(worktree, edits):
+    """Apply SEARCH/REPLACE edits in order. Returns (touched_paths, error)."""
+    touched = []
+    for e in edits:
+        f = worktree / e["path"]
+        if not f.is_file():
+            return touched, f"EDIT target does not exist: {e['path']} (use a FILE block to create files)"
+        text = f.read_text()
+        n = text.count(e["search"])
+        if n == 0:
+            return touched, (f"SEARCH text not found in {e['path']} — copy it from CURRENT FILES "
+                             f"character-for-character. Failed SEARCH began: {e['search'][:120]!r}")
+        if n > 1:
+            return touched, (f"SEARCH text matches {n} places in {e['path']} — add surrounding "
+                             f"lines so it is unique. SEARCH began: {e['search'][:120]!r}")
+        f.write_text(text.replace(e["search"], e["replace"], 1))
+        touched.append(e["path"])
+    return touched, None
 
 
 def parse_backlog(path):
@@ -354,11 +401,13 @@ def main():
                 (HERE / "proposals" / f"{ts}-UNPARSEABLE-r{rnd}.txt").write_text(answer)
                 feedback = ("===== PREVIOUS ATTEMPT REJECTED =====\n"
                             "Your previous reply did not follow the required output format. "
-                            "Respond with ONLY: a SUMMARY line, then one FILE block per file "
-                            "(=== FILE: <path> === ... === END FILE ===). No other text.\n")
+                            "Respond with ONLY: a SUMMARY line, then EDIT blocks "
+                            "(=== EDIT: <path> === <<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE "
+                            "=== END EDIT ===) for changes, or FILE blocks only for new files. "
+                            "No other text.\n")
                 ok = False
                 continue
-            files, err = validate_patch(patch, wt)
+            files, edits, err = validate_patch(patch, wt)
             if err:
                 log(f"patch validation failed: {err} (round {rnd}) — burning a repair round")
                 feedback = ("===== PREVIOUS ATTEMPT REJECTED =====\n"
@@ -367,15 +416,26 @@ def main():
                 ok = False
                 continue
             if args.dry_run:
-                log(f"DRY-RUN: would write {[f['path'] for f in files]}")
-                print(json.dumps({"summary": patch.get("summary"), "files": [f["path"] for f in files]}, indent=2))
+                log(f"DRY-RUN: files={[f['path'] for f in files]} edits={[e['path'] for e in edits]}")
+                print(json.dumps({"summary": patch.get("summary"),
+                                  "files": [f["path"] for f in files],
+                                  "edits": [e["path"] for e in edits]}, indent=2))
                 return 0
             for f in files:
                 dest = wt / f["path"]
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_text(f["content"])
+            touched, edit_err = apply_edits(wt, edits)
+            if edit_err:
+                log(f"edit application failed (round {rnd}): {edit_err[:120]}")
+                # roll the worktree back to a clean state before the next attempt
+                subprocess.run(["git", "checkout", "--", "."], cwd=wt, check=False, capture_output=True)
+                feedback = ("===== PREVIOUS ATTEMPT REJECTED =====\n" + edit_err + "\n")
+                ok = False
+                continue
             applied_summary = patch.get("summary", "")
-            log(f"applied {len(files)} file(s): {[f['path'] for f in files]}")
+            all_paths = [f["path"] for f in files] + touched
+            log(f"applied {len(all_paths)} change(s): {all_paths}")
             ok, gate_out = run_gates(wt, task["gates"])
             (run_dir / f"r{rnd}-gates.txt").write_text(gate_out)
             if ok:
@@ -383,7 +443,7 @@ def main():
             log(f"gates RED (round {rnd}) — feeding failure back")
             feedback = FEEDBACK_TEMPLATE.format(gate_output=gate_out)
             # context files now include the applied (failing) patch — re-snapshot
-            task["context"] = sorted(set(task["context"]) | {f["path"] for f in files})
+            task["context"] = sorted(set(task["context"]) | set(all_paths))
 
         if not ok:
             log(f"gates still RED after {args.max_rounds} round(s) — NO branch kept (guardrail 3)")
