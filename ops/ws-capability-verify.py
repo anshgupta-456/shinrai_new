@@ -43,7 +43,8 @@ def record(name, verdict, evidence=""):
 
 def http(method, url, body=None, headers=None, timeout=30, raw=False):
     data = None
-    h = dict(headers or {})
+    h = {"User-Agent": "shinrai-capability-verify/1.0"}
+    h.update(headers or {})
     if body is not None:
         data = body if isinstance(body, bytes) else json.dumps(body).encode()
         h.setdefault("Content-Type", "application/json")
@@ -79,7 +80,8 @@ def sse_turn(be, token, product, chat_id, message, timeout=TURN_TIMEOUT):
     req = urllib.request.Request(
         url, data=json.dumps({"message": message}).encode(),
         headers={**auth_headers(token, product), "Content-Type": "application/json",
-                 "Accept": "text/event-stream"}, method="POST")
+                 "Accept": "text/event-stream",
+                 "User-Agent": "shinrai-capability-verify/1.0"}, method="POST")
     events = []
     deadline = time.time() + timeout
     try:
