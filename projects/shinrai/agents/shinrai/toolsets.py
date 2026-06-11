@@ -50,12 +50,18 @@ SHINRAI_TOOLSETS: dict = {
         "tools": ["exam_publish"],
         "includes": [],
     },
+    "shinrai_mesh": {
+        "description": "SHINRAI agent mesh (P9·2): visible cross-page handover with context (same-ns only)",
+        "tools": ["agent_handover"],
+        "includes": [],
+    },
     "shinrai_god": {
         "description": "Every SHINRAI toolset (product gating still applies via persona/config)",
         "tools": [],
         "includes": [
             "shinrai_inbox", "shinrai_calendar", "shinrai_meetings",
             "shinrai_files", "shinrai_brain", "shinrai_grading", "shinrai_exams",
+            "shinrai_mesh",
         ],
     },
 }

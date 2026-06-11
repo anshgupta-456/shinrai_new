@@ -61,11 +61,11 @@ export function reduceTurnEvent(turn: TraceTurn, ev: AnyEvent): TraceTurn {
             return {
                 ...turn,
                 handover: {
-                    from: String(ev.from ?? ""),
-                    to: String(ev.to ?? ""),
+                    from: String(ev.from_persona ?? ev.from ?? ""),
+                    to: String(ev.to_persona ?? ev.to ?? ""),
                     reason: typeof ev.reason === "string" ? ev.reason : undefined,
                 },
-                persona: String(ev.to ?? turn.persona),
+                persona: String(ev.to_persona ?? ev.to ?? turn.persona),
             };
         case "agent_plan":
             return Array.isArray(ev.steps)

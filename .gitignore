@@ -16,3 +16,4 @@ research/
 .pytest-cache/
 # asr sidecar local env
 projects/shinrai/asr/.venv/
+projects/shinrai/agents/hermes/.venv

@@ -35,9 +35,9 @@ mkdir -p "$HOME_DIR"
 # Product-gated write toolsets (Edu⟂Corp at the allow-list level — a corporate
 # home never lists grading/exams toolsets and vice versa). All mint-only.
 if [[ "$PRODUCT" == "corporate" ]]; then
-  TOOLSET_LINES=(shinrai_inbox shinrai_calendar shinrai_meetings shinrai_files shinrai_brain)
+  TOOLSET_LINES=(shinrai_inbox shinrai_calendar shinrai_meetings shinrai_files shinrai_brain shinrai_mesh)
 else
-  TOOLSET_LINES=(shinrai_files shinrai_brain shinrai_grading shinrai_exams)
+  TOOLSET_LINES=(shinrai_files shinrai_brain shinrai_grading shinrai_exams shinrai_mesh)
 fi
 : > "$HOME_DIR/config.yaml"
 while IFS= read -r line; do

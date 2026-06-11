@@ -204,6 +204,19 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
   (NO LLM, bbox TRUST intact) + path signal in GBrain retrieval fusion + optional offline 26B section
   summaries. Recorded as a POST-GA eval-gated GBrain enhancement (same gate as graph: only if eval shows
   recall/accuracy lift on the P5/P6 real-corpus baseline). Do NOT adopt the stack.
+- **deepagents (langchain-ai) — evaluated 2026-06-12, NOT adopted as harness; pattern reference for P9·2+.**
+  Founder raised github.com/langchain-ai/deepagents (MIT, 15k★, actively maintained — license CLEAN).
+  It is a LangGraph-based agent RUNTIME (create_deep_agent → CompiledStateGraph) with middleware
+  (planning, filesystem, summarization, subagents, skills, MCP). Verdict: replacing our vendored
+  hermes runtime mid-P9 would be the highest-blast-radius move available for zero user value — the
+  moat integration (contextvar tenant binding, mint-only tools, approval+clarify gateways, the
+  BE↔runtime SSE contract, mutation-proven separation) lives IN the runtime we carry (ADR-0001 +
+  P4·4 locked). Its feature set maps 1:1 onto what we ship or have queued (agent_plan frames,
+  P9·2 delegate, vault lane, chat_summaries, skills toolset) — it validates the architecture.
+  STEAL as reference: the middleware hook protocol (before-agent / wrap-model-call / wrap-tool-call)
+  as the post-GA seam refactor shape, and its subagent budgeting ergonomics for P9·2 delegate.
+  Also: adopting LangGraph wholesale violates OSS=pattern-steal. Sources: github.com/langchain-ai/
+  deepagents, deepwiki.com/langchain-ai/deepagents (architecture/middleware pages).
 - **OmniParse — evaluated 2026-06-11, NOT adopted; pattern-steal the single-entry ingest (shipped same day).**
   Founder raised github.com/adithya-s-k/omniparse (7.6k★, "one server, every format"). Verified blockers:
   repo is **GPL-3.0** (nothing GPL ships in our tree — the pdftoppm rule); its PDF lane is Marker/Surya
