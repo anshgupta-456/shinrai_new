@@ -19,8 +19,14 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
   same-ns only) → additive frame → BE emits the banner + appends the context note
   into the target page's dock chat. LIVE: assistant→calendar handoff visible in
   dock-calendar; **edu read of the corp mirror chat = 404 (wall mutation-checked)**.
-- **Delegate enabled**: delegation toolset + per-child max_iterations 20;
-  thread_context propagation verified wired (tool_executor). Batch gate next loop.
+- **Delegate GATE PASSED (same night)**: 3-submission grading batch → delegate_task
+  → 3 children, EACH minted its own grading_commit draft, all 3 persisted as
+  pending approvals in the edu ns. Two vendored fixes en route: children now
+  inherit ContextVars (mint was failing closed — the wall worked) + child
+  mint/handover tool.completed forwards (with result) to the parent's event
+  callback so the draft frames reach the Core BE. Quality note: children graded
+  leniently (watanabe 3/3 should be 1/3) — the human gate caught it; P9·3
+  grading self-consistency is the fix.
 - **Header (founder reference)**: GlobalSearch pill (/ shortcut → /brain?q=),
   ApprovalsBell live badge, ProfileMenu avatar dropdown. Chrome-verified live.
 - **Audio ingest lane**: /agent/ingest routes audio → ASR → transcript meta +
