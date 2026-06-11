@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""forge.py — the SHINRAI FORGE loop: the project builds itself, PROPOSE-ONLY.
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+Kaizen's sibling for CODE. The coder model is whatever chat LLM is live on
+:8003/v1 — in practice North-Mini-Code (`ops/ws-llm-switch.sh north`), the
+coding genius. FORGE takes ONE task from the PM-curated BACKLOG, has the model
+write the patch, applies it in a DETACHED WORKTREE on a `forge/<ts>` branch,
+runs the REAL gates inside that worktree, and feeds failures back to the model
+for self-repair (bounded rounds). The moat pattern applied to self-building:
+
+    the model drafts the change → the gates verify it → the PM/founder
+    reviews + merges (git review = the approval). FORGE NEVER writes to main,
+    NEVER touches the checked-out tree, NEVER edits anything deny-listed.
+
+Hard guardrails (all fail-closed — the 2026-06-10 wipe lesson):
+  1. DENY-LISTED PATHS (model may never target): the moat, the frozen event
+     protocol, vendored hermes, kaizen+forge themselves (no scaffolding
+     self-rewrite — the rejected SIA lever), ops/, deploy/, dotfiles.
+  2. PROPOSE-ONLY: output = one branch `forge/<ts>` built in a detached
+     worktree + a report under agents/forge/proposals/. Main is never modified.
+  3. GATES ARE THE JUDGE: the branch is only kept if every gate the task
+     declares passes inside the worktree. No green, no branch.
+  4. NO NETWORK except the on-prem coder endpoint (loopback).
+  5. Bounded: ≤{MAX_FILES} files, ≤{MAX_TOTAL_BYTES} bytes, ≤--max-rounds
+     repair rounds, paths resolved + contained inside the repo (no traversal,
+     no symlink escape).
+
+Usage (on the WS, with north live on :8003 — see ops/ws-forge-cycle.sh):
+  python3 forge.py [--backlog <path>] [--task "<inline spec>"]
+                   [--coder http://127.0.0.1:8003/v1] [--max-rounds 3]
+                   [--dry-run] [--no-push]
+
+Exit codes: 0 = branch ready (or clean no-op) · 2 = fail-closed abort.
+"""
+import argparse
+import datetime as _dt
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent              # agents/forge
+REPO_ROOT = Path(subprocess.run(
+    ["git", "rev-parse", "--show-toplevel"], cwd=HERE,
+    capture_output=True, text=True, check=True,
+).stdout.strip())
+
+# Guardrail 1 — prefixes the model may NEVER target (repo-relative, fail-closed).
+DENY_PREFIXES = (
+    "projects/shinrai/moat/",
+    "projects/shinrai/events/protocol.ts",     # frozen append-only union
+    "projects/shinrai/agents/hermes/",          # vendored — pattern-steal, never edit
+    "projects/shinrai/agents/kaizen/",          # no scaffolding self-rewrite
+    "projects/shinrai/agents/forge/",           # no self-rewrite (this tool)
+    "ops/", "deploy/", ".github/", ".gitignore", "salvage/", "research/",
+)
+MAX_FILES = 10
+MAX_TOTAL_BYTES = 200 * 1024
+MAX_GATE_OUTPUT = 6000          # chars of failing gate output fed back per round
+MAX_CONTEXT_FILE_BYTES = 64 * 1024
+
+# Gate commands per declared gate key, run with cwd = <worktree>/<dir>.
+GATES = {
+    "BE":      ("projects/shinrai/BE",       [["npm", "run", "typecheck"], ["npm", "run", "test"]]),
+    "FE":      ("projects/shinrai/frontend", [["npm", "run", "typecheck"]]),
+    "ingest":  ("projects/shinrai/ingest",   [["uv", "run", "pytest", "-q"]]),
+    "brain":   ("projects/shinrai/brain",    [["uv", "run", "pytest", "-q"]]),
+}
+# Heavy dirs reused from the live checkout (symlinked into the worktree).
+REUSE_DIRS = {
+    "BE": "projects/shinrai/BE/node_modules",
+    "FE": "projects/shinrai/frontend/node_modules",
+    "ingest": "projects/shinrai/ingest/.venv",
+    "brain": "projects/shinrai/brain/.venv",
+}
+
+PROMPT_TEMPLATE = """You are the SHINRAI forge coder — a precise senior engineer. You receive ONE \
+bounded task and the current content of the files it concerns. Produce the \
+COMPLETE new content of every file you change or create (never a fragment, \
+never a diff). Change as little as possible; match the surrounding style; keep \
+everything that already works. Bilingual JA+EN product — never break either.
+
+TASK:
+{task}
+
+Rules:
+- Only touch files needed for THIS task. You may create new files.
+- NEVER touch: the moat (projects/shinrai/moat/), events/protocol.ts, vendored \
+hermes, agents/kaizen/, agents/forge/, ops/, deploy/ — proposals naming them \
+are discarded.
+- Respond with ONLY a JSON object, no other text:
+{{"summary": "<one line>", "files": [{{"path": "<repo-relative>", "content": "<entire new file content>"}}], "notes": "<anything the reviewer must know>"}}
+
+{feedback}
+===== CURRENT FILES =====
+{context}
+"""
+
+FEEDBACK_TEMPLATE = """===== PREVIOUS ATTEMPT FAILED ITS GATES =====
+Your previous patch was applied and the gates below FAILED. Fix the patch.
+The files shown in CURRENT FILES already include your previous changes.
+{gate_output}
+"""
+
+
+def log(msg):
+    print(f"[forge] {msg}", file=sys.stderr)
+
+
+def ask_coder(base, prompt):
+    """One structured synth call. response_format json_object is MANDATORY on
+    this stack (the 2026-06-10 deliberation-spiral gotcha)."""
+    req = urllib.request.Request(
+        base.rstrip("/") + "/chat/completions",
+        data=json.dumps({
+            "model": "forge-coder",
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": 32768,
+            "temperature": 0.2,
+            "response_format": {"type": "json_object"},
+        }).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=1800) as r:
+        body = json.load(r)
+    choice = body["choices"][0]
+    msg = choice["message"]
+    log(f"coder answered — finish={choice.get('finish_reason')} "
+        f"content={len(msg.get('content') or '')}ch "
+        f"reasoning={len(msg.get('reasoning_content') or '')}ch")
+    return msg.get("content") or ""
+
+
+def parse_patch(text):
+    """Fail-closed: no parse → no patch."""
+    m = re.search(r"\{.*\}", text, re.DOTALL)
+    if not m:
+        return None
+    try:
+        obj = json.loads(m.group(0))
+    except ValueError:
+        return None
+    files = obj.get("files")
+    if not isinstance(files, list) or not files:
+        return None
+    return obj
+
+
+def path_allowed(rel, worktree):
+    """Repo-relative, normalized, inside the worktree, not deny-listed."""
+    if not isinstance(rel, str) or not rel or rel.startswith(("/", "~")) or ".." in rel.split("/"):
+        return False
+    if any(rel == p.rstrip("/") or rel.startswith(p) for p in DENY_PREFIXES):
+        return False
+    resolved = (worktree / rel).resolve()
+    try:
+        resolved.relative_to(worktree.resolve())
+    except ValueError:
+        return False
+    return True
+
+
+def validate_patch(patch, worktree):
+    files = patch["files"][:MAX_FILES]
+    total = 0
+    for f in files:
+        rel, content = f.get("path"), f.get("content")
+        if not isinstance(content, str) or not path_allowed(rel, worktree):
+            return None, f"rejected path or content: {f.get('path')!r}"
+        total += len(content.encode())
+    if total > MAX_TOTAL_BYTES:
+        return None, f"patch too large: {total} bytes > {MAX_TOTAL_BYTES}"
+    return files, None
+
+
+def parse_backlog(path):
+    """First unchecked task block:  - [ ] TASK: <title>\\n  context: a, b\\n  gates: BE, FE\\n  spec: ..."""
+    text = Path(path).read_text()
+    m = re.search(
+        r"^- \[ \] TASK: (?P<title>.+?)\n(?P<body>(?:^[ \t]+\S.*\n?)+)",
+        text, re.MULTILINE,
+    )
+    if not m:
+        return None
+    body = m.group("body")
+    def field(name):
+        fm = re.search(rf"^[ \t]+{name}:[ \t]*(.+(?:\n[ \t]+(?!context:|gates:|spec:)\S.*)*)", body, re.MULTILINE)
+        return re.sub(r"\n[ \t]+", " ", fm.group(1)).strip() if fm else ""
+    return {
+        "title": m.group("title").strip(),
+        "context": [c.strip() for c in field("context").split(",") if c.strip()],
+        "gates": [g.strip() for g in field("gates").split(",") if g.strip()],
+        "spec": field("spec"),
+        "raw_line": f"- [ ] TASK: {m.group('title').strip()}",
+    }
+
+
+def snapshot_files(worktree, rels):
+    out = []
+    for rel in rels:
+        f = worktree / rel
+        if f.is_file():
+            text = f.read_bytes()[:MAX_CONTEXT_FILE_BYTES].decode("utf-8", errors="replace")
+            out.append(f"===== FILE: {rel} =====\n{text}")
+        else:
+            out.append(f"===== FILE: {rel} ===== (does not exist yet)")
+    return "\n\n".join(out)
+
+
+def link_reuse_dirs(worktree, gate_keys):
+    for key in gate_keys:
+        rel = REUSE_DIRS.get(key)
+        if not rel:
+            continue
+        src, dst = REPO_ROOT / rel, worktree / rel
+        if src.is_dir() and not dst.exists():
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.symlink_to(src)
+
+
+def run_gates(worktree, gate_keys):
+    """Run every declared gate inside the worktree. Returns (ok, transcript)."""
+    transcript = []
+    for key in gate_keys:
+        if key not in GATES:
+            return False, f"unknown gate key: {key!r} (fail-closed)"
+        rel, cmds = GATES[key]
+        cwd = worktree / rel
+        for cmd in cmds:
+            log(f"gate [{key}] {' '.join(cmd)}")
+            r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=1200)
+            tail = (r.stdout + "\n" + r.stderr)[-MAX_GATE_OUTPUT:]
+            transcript.append(f"$ ({rel}) {' '.join(cmd)} → exit {r.returncode}\n{tail}")
+            if r.returncode != 0:
+                return False, "\n\n".join(transcript)
+    return True, "\n\n".join(transcript)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--backlog", default=str(HERE / "BACKLOG.md"))
+    ap.add_argument("--task", help="inline task spec (overrides backlog)")
+    ap.add_argument("--gates", default="", help="comma gate keys for --task mode")
+    ap.add_argument("--context", default="", help="comma context paths for --task mode")
+    ap.add_argument("--coder", default=os.environ.get("FORGE_CODER_URL", "http://127.0.0.1:8003/v1"))
+    ap.add_argument("--max-rounds", type=int, default=3)
+    ap.add_argument("--dry-run", action="store_true", help="ask + validate only; write nothing")
+    ap.add_argument("--no-push", action="store_true")
+    args = ap.parse_args()
+
+    if args.task:
+        task = {"title": args.task[:80], "spec": args.task,
+                "context": [c for c in args.context.split(",") if c.strip()],
+                "gates": [g for g in args.gates.split(",") if g.strip()],
+                "raw_line": None}
+    else:
+        task = parse_backlog(args.backlog)
+        if task is None:
+            log("backlog has no unchecked TASK — clean no-op")
+            return 0
+    if not task["gates"]:
+        log("task declares NO gates — fail-closed (every forge task must name its judge)")
+        return 2
+
+    ts = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    branch = f"forge/{ts}"
+    wt = Path(f"/tmp/forge-wt-{ts}")
+    log(f"task: {task['title']} · gates: {task['gates']} · branch: {branch}")
+
+    subprocess.run(["git", "worktree", "add", "-b", branch, str(wt), "HEAD"],
+                   cwd=REPO_ROOT, check=True, capture_output=True)
+    ok = False
+    try:
+        link_reuse_dirs(wt, task["gates"])
+        feedback = ""
+        rounds_used = 0
+        applied_summary = ""
+        for rnd in range(1, args.max_rounds + 1):
+            rounds_used = rnd
+            prompt = PROMPT_TEMPLATE.format(
+                task=f"{task['title']}\n\n{task['spec']}",
+                feedback=feedback,
+                context=snapshot_files(wt, task["context"]),
+            )
+            log(f"round {rnd}/{args.max_rounds}: asking the coder ({args.coder}) — {len(prompt)} chars")
+            answer = ask_coder(args.coder, prompt)
+            patch = parse_patch(answer)
+            if patch is None:
+                log("coder output not parseable — fail-closed")
+                (HERE / "proposals").mkdir(exist_ok=True)
+                (HERE / "proposals" / f"{ts}-UNPARSEABLE-r{rnd}.txt").write_text(answer)
+                return 2
+            files, err = validate_patch(patch, wt)
+            if err:
+                log(f"patch validation failed: {err} — fail-closed")
+                return 2
+            if args.dry_run:
+                log(f"DRY-RUN: would write {[f['path'] for f in files]}")
+                print(json.dumps({"summary": patch.get("summary"), "files": [f["path"] for f in files]}, indent=2))
+                return 0
+            for f in files:
+                dest = wt / f["path"]
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_text(f["content"])
+            applied_summary = patch.get("summary", "")
+            log(f"applied {len(files)} file(s): {[f['path'] for f in files]}")
+            ok, gate_out = run_gates(wt, task["gates"])
+            if ok:
+                break
+            log(f"gates RED (round {rnd}) — feeding failure back")
+            feedback = FEEDBACK_TEMPLATE.format(gate_output=gate_out)
+            # context files now include the applied (failing) patch — re-snapshot
+            task["context"] = sorted(set(task["context"]) | {f["path"] for f in files})
+
+        if not ok:
+            log(f"gates still RED after {args.max_rounds} round(s) — NO branch kept (guardrail 3)")
+            return 2
+
+        # tick the backlog box in the BRANCH copy (scripted, not model content)
+        if task["raw_line"]:
+            bl = wt / Path(args.backlog).resolve().relative_to(REPO_ROOT)
+            if bl.is_file():
+                bl.write_text(bl.read_text().replace(task["raw_line"], task["raw_line"].replace("- [ ]", "- [x]"), 1))
+        rep_dir = wt / "projects/shinrai/agents/forge/proposals"
+        rep_dir.mkdir(parents=True, exist_ok=True)
+        report = (f"# forge proposal {ts}\n\n- task: {task['title']}\n- summary: {applied_summary}\n"
+                  f"- gates: {task['gates']} → ALL GREEN (rounds used: {rounds_used})\n"
+                  f"- PROPOSE-ONLY: review + merge = the approval.\n")
+        (rep_dir / f"{ts}.md").write_text(report)
+        subprocess.run(["git", "add", "-A"], cwd=wt, check=True)
+        # the reuse symlinks must never enter git
+        subprocess.run(["git", "reset", "-q", "--", *[REUSE_DIRS[k] for k in task["gates"] if k in REUSE_DIRS]],
+                       cwd=wt, check=False, capture_output=True)
+        msg = (f"forge proposal {ts}: {task['title']} — PROPOSE-ONLY, gates green, review before merge\n\n"
+               f"{applied_summary}\n\nCo-Authored-By: SHINRAI forge (north-mini-code)")
+        subprocess.run(["git", "commit", "-q", "-m", msg], cwd=wt, check=True)
+        if not args.no_push:
+            subprocess.run(["git", "push", "-q", "origin", branch], cwd=wt, check=True)
+        log(f"proposal branch ready → {branch}" + ("" if args.no_push else " (pushed)"))
+        print(report)
+        return 0
+    finally:
+        subprocess.run(["git", "worktree", "remove", "--force", str(wt)],
+                       cwd=REPO_ROOT, check=False, capture_output=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
