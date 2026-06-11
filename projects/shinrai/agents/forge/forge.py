@@ -305,14 +305,30 @@ def parse_backlog(path):
 
 
 def snapshot_files(worktree, rels):
+    """Context entries are `path` (whole file) or `path#A-B` (1-based line
+    excerpt) — north degrades hard above ~8K-char prompts (cycles 10-11), so
+    the PM scopes big files down to the regions a task actually touches."""
     out = []
     for rel in rels:
+        rng = None
+        if "#" in rel:
+            rel, _, spec = rel.partition("#")
+            m = re.fullmatch(r"(\d+)-(\d+)", spec.strip())
+            if m:
+                rng = (int(m.group(1)), int(m.group(2)))
         f = worktree / rel
-        if f.is_file():
-            text = f.read_bytes()[:MAX_CONTEXT_FILE_BYTES].decode("utf-8", errors="replace")
-            out.append(f"===== FILE: {rel} =====\n{text}")
-        else:
+        if not f.is_file():
             out.append(f"===== FILE: {rel} ===== (does not exist yet)")
+            continue
+        text = f.read_bytes()[:MAX_CONTEXT_FILE_BYTES].decode("utf-8", errors="replace")
+        if rng:
+            lines = text.split("\n")
+            a, b = max(1, rng[0]), min(len(lines), rng[1])
+            excerpt = "\n".join(lines[a - 1:b])
+            out.append(f"===== FILE: {rel} (EXCERPT lines {a}-{b} of {len(lines)} — "
+                       f"the file continues outside this excerpt) =====\n{excerpt}")
+        else:
+            out.append(f"===== FILE: {rel} =====\n{text}")
     return "\n\n".join(out)
 
 
