@@ -16,9 +16,15 @@ services:
       SHINRAI_LAYOUT_MODE: odl
     ports:
       - "127.0.0.1:8209:8209"
-    networks: [ingest-net]
+    # shinrai-net (external): lets the containerized core-be reach /ingest by
+    # service name (P8·7 slice 2 — mirrors the gbrain pattern). The sidecar
+    # still publishes loopback-only on the host.
+    networks: [ingest-net, shinrai-net]
     depends_on: [ocr-server]
     restart: unless-stopped
 
 networks:
   ingest-net: {}
+  shinrai-net:
+    name: shinrai-net
+    external: true

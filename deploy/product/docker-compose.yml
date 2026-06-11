@@ -57,6 +57,7 @@ services:
       PORT: "3001"
       SHINRAI_DB_PATH: /data/shinrai.db
       SHINRAI_BRAIN_URL: http://gbrain:8210
+      SHINRAI_INGEST_URL: http://ingest:8209
       CORS_ORIGIN: https://shinrai.shristyverse.com
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET in deploy/product/.env}
       SHINRAI_MOAT_SECRET: ${SHINRAI_MOAT_SECRET:?set SHINRAI_MOAT_SECRET in deploy/product/.env}
