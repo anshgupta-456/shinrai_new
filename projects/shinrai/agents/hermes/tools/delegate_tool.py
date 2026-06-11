@@ -1561,7 +1561,15 @@ def _run_single_child(
                 task_id=child_task_id,
             )
 
-        _child_future = _timeout_executor.submit(_run_with_thread_capture)
+        # SHINRAI (VENDORED ADDITION — P9·2): children must inherit the
+        # parent's ContextVars (gateway session_key + the BE-bound user_id
+        # tenant identity) or every mint tool fails closed in the child
+        # (observed live 2026-06-12: 'approval minting failed').
+        from tools.thread_context import propagate_context_to_thread
+
+        _child_future = _timeout_executor.submit(
+            propagate_context_to_thread(_run_with_thread_capture)
+        )
         try:
             result = _child_future.result(timeout=child_timeout)
         except Exception as _timeout_exc:
@@ -2151,11 +2159,15 @@ def delegate_task(
         completed_count = 0
         spinner_ref = getattr(parent_agent, "_delegate_spinner", None)
 
+        # SHINRAI (VENDORED ADDITION — P9·2): see the single-child note —
+        # ContextVars must follow each batch child or mint tools fail closed.
+        from tools.thread_context import propagate_context_to_thread
+
         with ThreadPoolExecutor(max_workers=max_children) as executor:
             futures = {}
             for i, t, child in children:
                 future = executor.submit(
-                    _run_single_child,
+                    propagate_context_to_thread(_run_single_child),
                     task_index=i,
                     goal=t["goal"],
                     child=child,
