@@ -8,6 +8,7 @@ import {
     getGoogleStatus,
     getInboxThread,
     listInboxThreads,
+    RateLimitedError,
     type InboxThreadDetail,
     type InboxThreadSummary,
 } from "@/lib/coreClient";
@@ -19,6 +20,7 @@ export default function EmailPage() {
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [thread, setThread] = useState<InboxThreadDetail | null>(null);
     const [loading, setLoading] = useState(true);
+    const [rateLimited, setRateLimited] = useState(false);
     const [detailLoading, setDetailLoading] = useState(false);
 
     const apiOpts = session ? { token: session.token, product: session.product } : null;
@@ -26,11 +28,29 @@ export default function EmailPage() {
     const refresh = useCallback(async () => {
         if (!apiOpts) return;
         setLoading(true);
+        setRateLimited(false);
         try {
-            const status = await getGoogleStatus(apiOpts);
+            // one retry on the status probe — a transient mount failure must
+            // not stick as a false "not connected" (loop-fix follow-through)
+            let status;
+            try {
+                status = await getGoogleStatus(apiOpts);
+            } catch {
+                await new Promise((r) => setTimeout(r, 1500));
+                status = await getGoogleStatus(apiOpts);
+            }
             setConnected(status.connected);
             if (status.connected) {
-                setThreads(await listInboxThreads(apiOpts));
+                try {
+                    setThreads(await listInboxThreads(apiOpts));
+                } catch (err) {
+                    if (err instanceof RateLimitedError) {
+                        setRateLimited(true);
+                        setThreads([]);
+                    } else {
+                        throw err;
+                    }
+                }
             } else {
                 setThreads([]);
             }
@@ -63,6 +83,11 @@ export default function EmailPage() {
             <header className="border-b border-[var(--line)] px-4 py-3 md:hidden">
                 <h1 className="font-display text-xl font-semibold">{messages.email}</h1>
             </header>
+            {rateLimited && (
+                <p className="shrink-0 border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--color-gold)_10%,transparent)] px-4 py-2 text-sm">
+                    {messages.gmailRateLimited}
+                </p>
+            )}
             <EmailShell
                 threads={threads}
                 thread={thread}

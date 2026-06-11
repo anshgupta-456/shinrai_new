@@ -306,11 +306,14 @@ export interface InboxThreadDetail {
     messages: InboxMessage[];
 }
 
-export async function listInboxThreads(opts: ApiOptions, limit = 50): Promise<InboxThreadSummary[]> {
+export class RateLimitedError extends Error {}
+
+export async function listInboxThreads(opts: ApiOptions, limit = 15): Promise<InboxThreadSummary[]> {
     const res = await fetch(`/agent/inbox/threads?limit=${limit}`, {
         headers: headers(opts),
         cache: "no-store",
     });
+    if (res.status === 429) throw new RateLimitedError("gmail rate limited");
     if (res.status === 502) return [];
     if (!res.ok) throw new Error(`listInboxThreads ${res.status}`);
     const data = (await res.json()) as { threads: InboxThreadSummary[] };
