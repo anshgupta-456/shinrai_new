@@ -23,6 +23,7 @@ import {
     runtimeFor,
 } from "../lib/agentRuntime.ts";
 import { groundInBrain } from "../lib/brainClient.ts";
+import { episodicBlock, maybeSummarize } from "../lib/memory.ts";
 
 export function chatsRouter(): Router {
     const router = Router();
@@ -157,6 +158,15 @@ export function chatsRouter(): Router {
         // the turn proceeds ungrounded; this await can never 500 the route.
         const grounding = await groundInBrain(tenantOf(res), product, message);
 
+        // P8·8 episodic memory: this chat's rolling summary rides into the
+        // instructions (UNTRUSTED data block) and is disclosed on-stream.
+        let episodic: ReturnType<typeof episodicBlock> = null;
+        try {
+            episodic = episodicBlock(tenantOf(res), product, chatId);
+        } catch {
+            episodic = null;
+        }
+
         // Transcript persistence (P8·7 slice 1): the user message lands before
         // the run; the assistant message lands in onAssistantFinal. Isolated —
         // a store failure must never block the turn.
@@ -192,6 +202,7 @@ export function chatsRouter(): Router {
                 personaKey: "assistant",
                 emitter,
                 grounding,
+                extraInstructions: episodic?.block ?? null,
                 onAssistantFinal: (content) => {
                     try {
                         h.appendTurn(chatId, {
@@ -209,6 +220,7 @@ export function chatsRouter(): Router {
                         title: chat.title,
                         last_turn_preview: content.slice(0, 200),
                     });
+                    maybeSummarize(tenantOf(res), product, chatId);
                 },
             });
         } catch (err) {
@@ -220,6 +232,13 @@ export function chatsRouter(): Router {
             });
             emitter.close();
             return;
+        }
+        if (episodic) {
+            emitter.emit({
+                type: "memories_used",
+                count: episodic.count,
+                items: [{ kind: "episodic", preview: episodic.preview }],
+            });
         }
         // Disconnect detection: res 'close' also fires on NORMAL end in modern
         // Node, so gate on writableEnded — only a premature close aborts the
@@ -246,9 +265,17 @@ export function chatsRouter(): Router {
             res.json({ suggestions: [] });
             return;
         }
-        const transcript = turns
-            .map((t) => `${t.role}: ${t.content.slice(0, 700)}`)
-            .join("\n");
+        let memoryCtx = "";
+        try {
+            const prod = productOf(req, res);
+            const ep = prod ? episodicBlock(tenantOf(res), prod, chatId) : null;
+            if (ep) memoryCtx = `${ep.block}\n\n`;
+        } catch {
+            memoryCtx = "";
+        }
+        const transcript =
+            memoryCtx +
+            turns.map((t) => `${t.role}: ${t.content.slice(0, 700)}`).join("\n");
         const geniusUrl = process.env.SHINRAI_GENIUS_URL || "http://host.docker.internal:8003/v1";
         try {
             const r = await fetch(`${geniusUrl.replace(/\/+$/, "")}/chat/completions`, {

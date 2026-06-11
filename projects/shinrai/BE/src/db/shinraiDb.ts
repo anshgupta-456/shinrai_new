@@ -24,6 +24,8 @@ import Database from "better-sqlite3";
 import type { Product } from "../lib/product.ts";
 import type {
     ApprovalDraftInsert,
+    ChatSummaryRow,
+    ChatSummaryUpsert,
     ApprovalDraftRow,
     ApprovalDraftStatus,
     ChatRow,
@@ -120,6 +122,19 @@ function ensureSchema(db: Database.Database): void {
     } catch {
         /* column exists */
     }
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS chat_summaries (
+            tenant_id           TEXT NOT NULL,
+            product             TEXT NOT NULL,
+            chat_id             TEXT NOT NULL,
+            version             INTEGER NOT NULL DEFAULT 1,
+            summary             TEXT NOT NULL DEFAULT '',
+            key_facts           TEXT NOT NULL DEFAULT '[]',
+            last_summarized_seq INTEGER NOT NULL DEFAULT 0,
+            updated_at          TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, chat_id)
+        );
+    `);
     // additive migration: chat_turns.thinking — the model's reasoning is KEPT
     // (labelled, referable later in the conversation) but never shown raw in
     // the UI (founder UX directive 2026-06-11).
@@ -247,6 +262,48 @@ class Handle implements ShinraiHandle {
                 thinking: input.thinking ?? "",
             }) as TurnRow | undefined;
         if (!row) throw new Error("appendTurn: row vanished after write");
+        return row;
+    }
+
+    // ── chat_summaries (the EPISODIC memory tier — rolling, budgeted) ───────
+    getChatSummary(chatId: string): ChatSummaryRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT tenant_id, product, chat_id, version, summary, key_facts,
+                        last_summarized_seq, updated_at
+                 FROM chat_summaries
+                 WHERE tenant_id = ? AND product = ? AND chat_id = ?`,
+            )
+            .get(...this.ns, chatId) as ChatSummaryRow | undefined;
+        return row ?? null;
+    }
+
+    upsertChatSummary(chatId: string, input: ChatSummaryUpsert): ChatSummaryRow {
+        this.db
+            .prepare(
+                `INSERT INTO chat_summaries
+                     (tenant_id, product, chat_id, version, summary, key_facts,
+                      last_summarized_seq, updated_at)
+                 VALUES (@tenant_id, @product, @chat_id, 1, @summary, @key_facts,
+                         @last_summarized_seq, @updated_at)
+                 ON CONFLICT (tenant_id, product, chat_id) DO UPDATE SET
+                     version             = chat_summaries.version + 1,
+                     summary             = excluded.summary,
+                     key_facts           = excluded.key_facts,
+                     last_summarized_seq = excluded.last_summarized_seq,
+                     updated_at          = excluded.updated_at`,
+            )
+            .run({
+                tenant_id: this.tenantId,
+                product: this.product,
+                chat_id: chatId,
+                summary: input.summary.slice(0, 1200),
+                key_facts: JSON.stringify(input.key_facts.slice(0, 12)),
+                last_summarized_seq: input.last_summarized_seq,
+                updated_at: new Date().toISOString(),
+            });
+        const row = this.getChatSummary(chatId);
+        if (row === null) throw new Error("upsertChatSummary: row vanished after write");
         return row;
     }
 

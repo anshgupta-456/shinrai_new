@@ -56,6 +56,26 @@ export interface TurnRow {
     thinking: string;
 }
 
+/** Episodic memory: one rolling budgeted summary per chat (P8·8 memory v1). */
+export interface ChatSummaryRow {
+    tenant_id: string;
+    product: Product;
+    chat_id: string;
+    version: number;
+    /** ≤1200 chars — holistic regeneration keeps it O(1) forever. */
+    summary: string;
+    /** JSON array, ≤12 short strings. */
+    key_facts: string;
+    last_summarized_seq: number;
+    updated_at: string;
+}
+
+export interface ChatSummaryUpsert {
+    summary: string;
+    key_facts: string[];
+    last_summarized_seq: number;
+}
+
 export interface TurnInsert {
     role: "user" | "assistant";
     content: string;
@@ -151,6 +171,8 @@ export interface ShinraiHandle {
     listChats(): ChatRow[];
     appendTurn(chatId: string, input: TurnInsert): TurnRow;
     listTurns(chatId: string): TurnRow[];
+    getChatSummary(chatId: string): ChatSummaryRow | null;
+    upsertChatSummary(chatId: string, input: ChatSummaryUpsert): ChatSummaryRow;
     /** The chat by id IN THIS NS, or null (a foreign id is indistinguishable
      *  from a missing id). */
     getChat(chatId: string): ChatRow | null;

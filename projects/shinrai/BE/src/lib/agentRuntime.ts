@@ -238,8 +238,10 @@ export function runChatTurn(opts: {
      *  UNTRUSTED fence); citations are emitted as `agent_sources` right after
      *  run_started so the FE Sources panel renders before the answer. */
     grounding?: BrainGrounding | null;
+    /** Additional UNTRUSTED context block (episodic memory — P8·8). */
+    extraInstructions?: string | null;
 }): TurnHandle {
-    const { product, tenant, chatId, message, personaKey, emitter, onAssistantFinal, grounding } =
+    const { product, tenant, chatId, message, personaKey, emitter, onAssistantFinal, grounding, extraInstructions } =
         opts;
     const target = runtimeFor(product); // throws AgentRuntimeUnavailable pre-stream
     const persona = loadPersona(personaKey);
@@ -299,9 +301,13 @@ export function runChatTurn(opts: {
             signal: controller.signal,
             body: JSON.stringify({
                 input: message,
-                instructions: grounding
-                    ? `${persona.system_message}\n${grounding.contextBlock}`
-                    : persona.system_message,
+                instructions: [
+                    persona.system_message,
+                    grounding?.contextBlock,
+                    extraInstructions,
+                ]
+                    .filter(Boolean)
+                    .join("\n"),
                 session_id: sessionId,
                 // The TENANT identity for the run (key-gated body — the model
                 // never controls it). Mint tools fail closed without it.
