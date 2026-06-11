@@ -15,6 +15,7 @@ model:
   max_tokens: 65536
 
 agent:
+  clarify_timeout: 240
   max_turns: 90
 
 # The api_server platform is the ONLY gateway platform in this build (loopback,
@@ -24,6 +25,7 @@ agent:
 # an approval draft; landing happens solely in Core POST /agent/approve.
 platform_toolsets:
   api_server:
+    - clarify
     - memory
     - session_search
     - skills

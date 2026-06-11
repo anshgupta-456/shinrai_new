@@ -20,8 +20,110 @@ const SIDECAR_TIMEOUT_MS = 300_000;
 const BRAIN_TIMEOUT_MS = 120_000;
 const MAX_INDEX_CHUNKS = 400;
 
+// ONE ingest entry across modalities (the OmniParse pattern, natively):
+// audio routes to the on-prem ASR sidecar instead of the doc sidecar.
+const AUDIO_EXTS = new Set([".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".webm", ".opus"]);
+const ASR_TIMEOUT_MS = 30 * 60 * 1000;
+
+function asrUrl(): string {
+    return (process.env.SHINRAI_ASR_URL || "http://asr:8211").replace(/\/+$/, "");
+}
+
 function sidecarUrl(): string {
     return (process.env.SHINRAI_INGEST_URL || "http://127.0.0.1:8209").replace(/\/+$/, "");
+}
+
+async function audioIngestJob(opts: {
+    tenant: string;
+    product: string;
+    fileId: string;
+    filename: string;
+    bytes: Buffer;
+    blobOk: boolean;
+}): Promise<void> {
+    const { tenant, product, fileId, filename, bytes, blobOk } = opts;
+    const h = getDb().open(tenant, product as never);
+    const setMeta = (meta: Record<string, unknown>) => {
+        try {
+            const row = h.getFile(fileId);
+            if (row) {
+                h.deleteFile(fileId);
+                h.insertFile({ ...row, meta: JSON.stringify(meta) });
+            }
+        } catch {
+            /* status best-effort */
+        }
+    };
+    const blobMeta = blobOk ? { blob_ext: extOf(filename) } : {};
+    try {
+        const form = new FormData();
+        form.set("tenant_id", tenant);
+        form.set("product", product);
+        form.set("language", "auto");
+        form.set("diarize", "1");
+        form.set("file", new Blob([new Uint8Array(bytes)]), filename);
+        const r = await fetch(`${asrUrl()}/transcribe`, {
+            method: "POST",
+            body: form,
+            signal: AbortSignal.timeout(ASR_TIMEOUT_MS),
+        });
+        if (!r.ok) {
+            setMeta({ ...blobMeta, status: "failed", reason: `asr ${r.status}` });
+            return;
+        }
+        const out = (await r.json()) as {
+            language: string;
+            duration_s: number;
+            diarization: string;
+            speakers: string[];
+            text: string;
+            segments: { start: number; end: number; text: string; speaker: string }[];
+        };
+        setMeta({
+            ...blobMeta,
+            status: "done",
+            language: out.language,
+            duration_s: out.duration_s,
+            diarization: out.diarization,
+            speakers: out.speakers,
+            segments: out.segments.slice(0, 500),
+        });
+        const brainBase = process.env.SHINRAI_BRAIN_URL;
+        if (brainBase && out.text.trim()) {
+            const chunks: { index: number; content: string }[] = [];
+            let buf = "";
+            for (const seg of out.segments) {
+                const line = `[${seg.speaker} ${Math.floor(seg.start / 60)}:${String(Math.floor(seg.start % 60)).padStart(2, "0")}] ${seg.text}`;
+                if (buf.length + line.length > 900 && buf) {
+                    chunks.push({ index: chunks.length, content: buf });
+                    buf = "";
+                }
+                buf += (buf ? "\n" : "") + line;
+            }
+            if (buf) chunks.push({ index: chunks.length, content: buf });
+            try {
+                await fetch(`${brainBase.replace(/\/+$/, "")}/index`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS),
+                    body: JSON.stringify({
+                        tenant_id: tenant,
+                        product,
+                        document_id: fileId,
+                        title: filename,
+                        chunks: chunks.slice(0, MAX_INDEX_CHUNKS),
+                    }),
+                });
+            } catch (err) {
+                // eslint-disable-next-line no-console
+                console.warn("[ingest-audio] brain index failed (transcript kept):", err);
+            }
+        }
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error("[ingest-audio] job failed:", err);
+        setMeta({ ...blobMeta, status: "failed", reason: err instanceof Error ? err.message.slice(0, 150) : "unknown" });
+    }
 }
 
 export function ingestRouter(): Router {
@@ -51,6 +153,34 @@ export function ingestRouter(): Router {
             const bytes = req.body as Buffer;
             if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
                 res.status(400).json({ error: "bad_request", message: "file bytes required" });
+                return;
+            }
+
+            // audio lane: file row now (202-style), ASR + brain in background
+            const earlyExt = extOf(filename);
+            if (AUDIO_EXTS.has(earlyExt)) {
+                const fileId = `file_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
+                let blobOk = false;
+                try {
+                    putBlob(tenant, product, fileId, earlyExt, bytes);
+                    blobOk = true;
+                } catch {
+                    /* transcript still lands; original just won't be replayable */
+                }
+                const h = getDb().open(tenant, product);
+                const file = h.insertFile({
+                    file_id: fileId,
+                    name: filename,
+                    kind: "recording",
+                    folder,
+                    size_bytes: bytes.length,
+                    meta: JSON.stringify({
+                        status: "transcribing",
+                        ...(blobOk ? { blob_ext: earlyExt } : {}),
+                    }),
+                });
+                void audioIngestJob({ tenant, product, fileId, filename, bytes, blobOk });
+                res.status(201).json({ file, chunks_indexed: 0, transcribing: true });
                 return;
             }
 

@@ -334,6 +334,17 @@ export interface BudgetExceededEvent extends ShinraiEventBase {
 /** EMIT: BE after a tool effect lands (agent acts → cockpit updates). FE:
  *  refetches a cockpit, navigates, or toasts. `target`/`payload` are
  *  action-specific (e.g. refetch the calendar; navigate to a file). */
+/** P9·2: the agent asks a structured mid-run question (the clarify tool).
+ *  The run BLOCKS (fail-soft timeout) until POST /agent/clarify answers it. */
+export interface ClarifyRequestEvent extends ShinraiEventBase {
+    type: "clarify_request";
+    run_id: string;
+    clarify_id: string;
+    question: string;
+    /** ≤4 options; absent → free-text answer expected */
+    choices?: string[];
+}
+
 export interface UiControlEvent extends ShinraiEventBase {
     type: "ui_control";
     action: "refetch" | "navigate" | "toast";
@@ -379,7 +390,9 @@ export type ShinraiEvent =
     | CompactedEvent
     | BudgetExceededEvent
     // ui control
-    | UiControlEvent;
+    | UiControlEvent
+    // agent mesh (P9·2)
+    | ClarifyRequestEvent;
 
 /** The `type` literal of every member — for narrowing helpers + validation. */
 export type ShinraiEventType = ShinraiEvent["type"];
@@ -413,6 +426,7 @@ export const SHINRAI_EVENT_TYPES = [
     "compacted",
     "budget_exceeded",
     "ui_control",
+    "clarify_request",
 ] as const satisfies readonly ShinraiEventType[];
 
 // ───────────────────────── the emitter-side guard ───────────────────────────
@@ -587,6 +601,11 @@ export function assertShinraiEvent(ev: unknown): asserts ev is ShinraiEvent {
             return;
         case "ui_control":
             reqStr(ev, "action", t);
+            return;
+        case "clarify_request":
+            reqStr(ev, "run_id", t);
+            reqStr(ev, "clarify_id", t);
+            reqStr(ev, "question", t);
             return;
         default: {
             // Exhaustiveness: if a member is added to the union but not here,

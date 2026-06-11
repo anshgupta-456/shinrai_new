@@ -111,6 +111,22 @@ export function reduceTurnEvent(turn: TraceTurn, ev: AnyEvent): TraceTurn {
                         : t,
                 ),
             };
+        case "clarify_request":
+            return typeof ev.clarify_id === "string" &&
+                typeof ev.question === "string" &&
+                typeof ev.run_id === "string"
+                ? {
+                      ...turn,
+                      clarify: {
+                          run_id: ev.run_id,
+                          clarify_id: ev.clarify_id,
+                          question: ev.question,
+                          choices: Array.isArray(ev.choices)
+                              ? (ev.choices as string[])
+                              : undefined,
+                      },
+                  }
+                : turn;
         case "memories_used":
             return typeof ev.count === "number"
                 ? {
