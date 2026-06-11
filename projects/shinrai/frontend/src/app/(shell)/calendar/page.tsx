@@ -39,8 +39,10 @@ export default function CalendarPage() {
                 setEvents([]);
                 return;
             }
+            // fetch 4 weeks ahead: the grid filters per-day, and the
+            // empty-week notice can then point at the NEXT event
             const from = weekStart.toISOString();
-            const to = addDays(weekStart, 7).toISOString();
+            const to = addDays(weekStart, 28).toISOString();
             setEvents(await listCalendarEvents(apiOpts, from, to));
         } catch {
             setConnected(false);
@@ -96,6 +98,13 @@ export default function CalendarPage() {
                         aria-label="Next week"
                     >
                         ▶
+                    </button>
+                    <button
+                        type="button"
+                        className="shinrai-btn shinrai-btn-ghost text-sm"
+                        onClick={() => setWeekStart(startOfWeek(new Date()))}
+                    >
+                        {messages.jumpToToday}
                     </button>
                 </div>
                 <div className="flex items-center gap-2">

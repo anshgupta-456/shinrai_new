@@ -129,6 +129,40 @@ def build_app(
             "parser_meta": parsed.parser_meta,
         }
 
+    @app.post("/render")
+    async def render(request: Request):
+        """One page → PNG for the FE bbox TRUST overlay (multipart file+page).
+
+        No ns fields: the BE only ever sends bytes it already authorized from
+        its own blob store, and nothing here persists or egresses.
+        """
+        from fastapi import Response
+
+        from shinrai_ingest.render import render_page
+
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or isinstance(upload, str):
+            raise GuardRejection(422, "file is required", "file は必須です")
+        filename = upload.filename or "upload.bin"
+        data = await upload.read()
+        check_upload_size(data)
+        check_forbidden_extension(filename)
+        try:
+            page = int(str(form.get("page") or "1"))
+        except ValueError:
+            raise GuardRejection(422, "bad page", "page が不正です") from None
+        png, w_pt, h_pt, count = await run_in_threadpool(render_page, data, filename, page)
+        return Response(
+            content=png,
+            media_type="image/png",
+            headers={
+                "X-Page-Width-Pts": f"{w_pt:.2f}",
+                "X-Page-Height-Pts": f"{h_pt:.2f}",
+                "X-Page-Count": str(count),
+            },
+        )
+
     @app.get("/health")
     def health():
         # trivial by design — never awaits parsing (C3); the wedge test holds this

@@ -21,6 +21,7 @@ const EDU_NAV = [
     { href: "/education/grading", key: "grading" as const },
     { href: "/education/exams", key: "exams" as const },
     { href: "/files", key: "files" as const },
+    { href: "/brain", key: "brain" as const },
     { href: "/approvals", key: "approvals" as const },
     { href: "/settings", key: "settings" as const },
 ];
