@@ -66,8 +66,10 @@ Four license-vetted fixtures · `vet.py` gate · live ingest→GBrain · MHLW ci
 | **P8·6 FORGE self-build** | ✅ LIVE: `agents/forge/` + `ops/ws-forge-cycle.sh` — North-Mini-Code codes a PM backlog task in a detached worktree, gates judge, PM merges. First proposal landed (amended): BE `npm run test` now runs typecheck first. 6 cycles of guardrail-verified iteration (all failures fail-closed, genius auto-restored every time). |
 | **P8·7 UI elevation** | ✅ Billion-dollar bilingual pass (plan shimmering-moseying-lake): brand bugs fixed (Fraunces/Zen JA fonts NEVER rendered before — fontsource self-hosted; html lang; @theme/@layer gotchas) · hanko seal + elevation/motion/JA typography · chat history w/ BE-persisted transcripts · **AssistantDock (Gemini pattern) on email/files/brain/grading/exams/meetings** · Files+ingest pipeline (upload→sidecar→Node indexes GBrain) · Education grading + exams cockpits · Brain console · Meetings workspace — ZERO placeholder pages. Live-verified loops: JA grading (hanko-stamped), exam publish, meeting minutes on the real calendar, brain deep-link. Executors live for all 7 moat kinds. |
 
-## ▶ NEXT — prioritized (redated 2026-06-11)
-1. **P9·1 voice-meetings pipeline** (founder mandate): audio upload + record button in Meetings → on-prem ASR (faster-whisper) → diarization-if-clean-license → minutes via meeting_minutes_writeback. Roadmap doc landing from the P9 research workflow → docs/ROADMAP-P9.md.
+## ✅ P9·1 VOICE-MEETINGS SHIPPED (2026-06-11 EOD) — full chain E2E-verified
+audio upload/record → ASR sidecar :8211 (kotoba-whisper JA char-perfect, ~1.2×RT CPU; guards 6/6) → transcript record + GBrain indexing (JA-searchable) → minutes via the moat (mint→approve→record, JA 議事録). Diarization: pyannote staged via ops/ws-asr-stage.sh; flips from 'unavailable' on sidecar restart. FE record button + transcript UI deployed. Memory v1 E2E also green same day (memories_used + 4/4 fact recall).
+
+## ▶ NEXT — prioritized
 2. **P9·2 page-agent mesh**: per-page agents communicating (hermes A2A/handoff adoption beyond current orchestrator role).
 3. **P9·3 real datasets all formats** (docx/xlsx/pptx/images/scans/audio, JA+EN) → end-to-end testing through real ingest paths.
 4. **Memory v2**: semantic tier (memory_facts + consolidation + GBrain mirror per docs/MEMORY-ARCHITECTURE.md).
