@@ -46,8 +46,38 @@ SCAN_DENSITY_CHARS_PER_PAGE = 50
 DENSITY_ANALYTICS_THRESHOLD = 150
 MAX_REGIONS = 20_000
 
-_TEXT_EXTENSIONS = frozenset({"txt", "md"})
+_TEXT_EXTENSIONS = frozenset(
+    {"txt", "md", "json", "yaml", "yml", "xml", "log", "ini", "conf", "toml"}
+)
 _SAFE_EXT = re.compile(r"^[a-z0-9]{1,8}$")
+
+
+def _strip_html(markup: str) -> str:
+    """Visible text from HTML via the stdlib parser (no deps, no execution)."""
+    from html.parser import HTMLParser
+
+    class _T(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__()
+            self.parts: list[str] = []
+            self._skip = 0
+
+        def handle_starttag(self, tag, attrs):  # noqa: ANN001
+            if tag in ("script", "style"):
+                self._skip += 1
+
+        def handle_endtag(self, tag):  # noqa: ANN001
+            if tag in ("script", "style") and self._skip:
+                self._skip -= 1
+
+        def handle_data(self, d):  # noqa: ANN001
+            if not self._skip and d.strip():
+                self.parts.append(d.strip())
+
+    t = _T()
+    t.feed(markup)
+    return "\n".join(t.parts)
+
 
 
 class OcrUnavailable(GuardRejection):
@@ -155,10 +185,27 @@ class LiteParseTextParser:
         if ext == "pdf" or (not ext and data[:5] == b"%PDF-"):
             self._guard_pdf_pixels(data)
 
-        with tempfile.TemporaryDirectory(prefix="shinrai-ingest-") as td:
-            path = Path(td) / f"upload{_safe_suffix(filename)}"
-            path.write_bytes(data)
-            result = self._engine().parse(path)
+        try:
+            with tempfile.TemporaryDirectory(prefix="shinrai-ingest-") as td:
+                path = Path(td) / f"upload{_safe_suffix(filename)}"
+                path.write_bytes(data)
+                result = self._engine().parse(path)
+        except Exception as exc:  # noqa: BLE001
+            if "unsupported file format" in str(exc).lower():
+                # fail HONEST, never 500: decodable text gets the plaintext
+                # lane (html additionally tag-stripped); binary gets a 415.
+                try:
+                    text = data.decode("utf-8")
+                except UnicodeDecodeError:
+                    raise GuardRejection(
+                        415,
+                        f"unsupported file format: .{ext}",
+                        f"未対応のファイル形式です: .{ext}",
+                    ) from exc
+                if ext in {"html", "htm"}:
+                    text = _strip_html(text)
+                return self._parse_plain_text(text.encode("utf-8"))
+            raise
 
         check_page_count(len(result.pages))
 
