@@ -8,7 +8,28 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 
 **P4 build ladder steps 7–10 SHIPPED on main** (GBrain · FE shell · TRUST verifier · persona mesh skeleton).
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
-**→ NEXT: P9·2 clarify/delegate/mirror · P9·3 eval corpora · P9·4 email read+triage (w/ injection hardening) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
+**→ NEXT: P9·2 delegate batch gate (5-submission grading fan-out) · P9·3 eval corpora · P9·4 email read+triage (w/ injection hardening) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
+
+## ✅ P9·2 MESH SHIPPED + LIVE-VERIFIED (2026-06-12 — clarify · handover-mirror · delegate)
+- **Clarify E2E vs the real 26B**: vendored-additive api_server (callback + POST
+  /v1/runs/{id}/clarify), clarify_request protocol event, BE ns-bound run registry +
+  POST /agent/clarify (404-as-separation), FE ClarifyCard chips in every thread.
+  LIVE: model asks 日本語/English → answer posted → reply in the chosen language.
+- **Handover mirror E2E**: agent_handover mesh tool (fixed page enum, non-mint,
+  same-ns only) → additive frame → BE emits the banner + appends the context note
+  into the target page's dock chat. LIVE: assistant→calendar handoff visible in
+  dock-calendar; **edu read of the corp mirror chat = 404 (wall mutation-checked)**.
+- **Delegate enabled**: delegation toolset + per-child max_iterations 20;
+  thread_context propagation verified wired (tool_executor). Batch gate next loop.
+- **Header (founder reference)**: GlobalSearch pill (/ shortcut → /brain?q=),
+  ApprovalsBell live badge, ProfileMenu avatar dropdown. Chrome-verified live.
+- **Audio ingest lane**: /agent/ingest routes audio → ASR → transcript meta +
+  GBrain (the OmniParse single-entry pattern, natively; OmniParse itself REJECTED:
+  GPL-3.0 + cc-by-nc Surya/Marker — AGENTS.md §4). deepagents: NOT adopted
+  (MIT but a runtime swap; middleware-seam pattern referenced) — AGENTS.md §4.
+- **Deploy root-cause**: ws-product-deploy defaulted to the STALE /mnt/d checkout
+  (shipped old images + old runtime homes silently) → canonical /home/dev default;
+  FE keeps --no-cache. dev-login 403 + "stale cache" incidents all trace here.
 
 ## ✅ P9 DAY-2 SHIPPED (2026-06-11 late — the founder's 7-track directive, all live-verified)
 - **Render-loop epidemic KILLED** (email/calendar/settings flicker = apiOpts object-identity
