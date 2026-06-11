@@ -11,6 +11,7 @@
  * the ns-gated files store (kind:"grade").
  */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
+import { Markdown } from "@/components/trace/Markdown";
 import { useApp } from "@/lib/app-context";
 import { listApprovals, listFiles, type ApprovalRow, type FileRow } from "@/lib/coreClient";
 import { useCallback, useEffect, useState } from "react";
@@ -115,9 +116,14 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
                                             </p>
                                         )}
                                         {m.feedback && (
-                                            <p className="mt-1 text-xs whitespace-pre-wrap text-[var(--color-muted)]">
-                                                {m.feedback.slice(0, 400)}
-                                            </p>
+                                            <div className="mt-1 text-xs text-[var(--color-muted)]">
+                                                <Markdown
+                                                    content={m.feedback.slice(0, 800)}
+                                                    citations={[]}
+                                                    activeRef={null}
+                                                    onCitationClick={() => undefined}
+                                                />
+                                            </div>
                                         )}
                                     </li>
                                 );

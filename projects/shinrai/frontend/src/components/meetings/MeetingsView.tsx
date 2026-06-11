@@ -8,6 +8,7 @@
  * meeting_minutes_writeback moat path and read back from files kind:"minutes".
  */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
+import { Markdown } from "@/components/trace/Markdown";
 import { useApp } from "@/lib/app-context";
 import {
     listApprovals,
@@ -202,9 +203,18 @@ export function MeetingsView({
                                     return (
                                         <div
                                             key={m.file_id}
-                                            className="mt-2 rounded-lg border border-[var(--line)] p-3 text-sm whitespace-pre-wrap"
+                                            className="mt-2 rounded-lg border border-[var(--line)] p-3 text-sm"
                                         >
-                                            {md || m.name}
+                                            {md ? (
+                                                <Markdown
+                                                    content={md}
+                                                    citations={[]}
+                                                    activeRef={null}
+                                                    onCitationClick={() => undefined}
+                                                />
+                                            ) : (
+                                                m.name
+                                            )}
                                         </div>
                                     );
                                 })
