@@ -11,6 +11,7 @@
  */
 import express, { type NextFunction, type Request, type Response } from "express";
 import { approvalsRouter } from "./routes/approvals.ts";
+import { clarifyRouter } from "./routes/clarify.ts";
 import { calendarRouter } from "./routes/calendar.ts";
 import { chatsRouter } from "./routes/chats.ts";
 import { filesRouter } from "./routes/files.ts";
@@ -84,6 +85,7 @@ export function buildApp(): express.Express {
     // THE MOAT's landing gate: /agent/approve · /agent/reject · /agent/approvals
     // (GET/POST only — both already in the CORS verb allow-list above).
     app.use("/agent", approvalsRouter());
+    app.use("/agent", clarifyRouter());
 
     // fail-closed JSON 500 handler (never leak a stack to the client).
     app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

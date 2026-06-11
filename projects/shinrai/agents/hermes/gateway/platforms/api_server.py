@@ -1193,6 +1193,7 @@ class APIServerAdapter(BasePlatformAdapter):
                 "run_status": {"method": "GET", "path": "/v1/runs/{run_id}"},
                 "run_events": {"method": "GET", "path": "/v1/runs/{run_id}/events"},
                 "run_approval": {"method": "POST", "path": "/v1/runs/{run_id}/approval"},
+                "run_clarify": {"method": "POST", "path": "/v1/runs/{run_id}/clarify"},
                 "run_stop": {"method": "POST", "path": "/v1/runs/{run_id}/stop"},
                 "skills": {"method": "GET", "path": "/v1/skills"},
                 "toolsets": {"method": "GET", "path": "/v1/toolsets"},
@@ -3793,6 +3794,52 @@ class APIServerAdapter(BasePlatformAdapter):
                 )
                 self._active_run_agents[run_id] = agent
 
+                # SHINRAI (VENDORED ADDITION — see VENDOR.md): the clarify
+                # tool under /v1/runs. The agent thread registers a gateway
+                # entry, pushes ONE additive `clarify.request` frame into the
+                # run stream, and blocks (1s heartbeat slices) until
+                # POST /v1/runs/{run_id}/clarify resolves it or the timeout
+                # unwinds the thread. Timeout/cancel → sentinel string, the
+                # run continues (fail-soft, never hangs).
+                def _clarify_callback_sync(question: str, choices=None) -> str:
+                    import uuid as _uuid
+
+                    from tools import clarify_gateway as _clarify_mod
+
+                    clarify_id = _uuid.uuid4().hex[:10]
+                    _clarify_mod.register(
+                        clarify_id=clarify_id,
+                        session_key=approval_session_key,
+                        question=str(question),
+                        choices=list(choices) if choices else None,
+                    )
+                    self._set_run_status(
+                        run_id,
+                        "waiting_for_clarify",
+                        last_event="clarify.request",
+                    )
+                    try:
+                        loop.call_soon_threadsafe(q.put_nowait, {
+                            "event": "clarify.request",
+                            "run_id": run_id,
+                            "timestamp": time.time(),
+                            "clarify_id": clarify_id,
+                            "question": str(question),
+                            "choices": list(choices) if choices else None,
+                        })
+                    except Exception:
+                        _clarify_mod.clear_session(approval_session_key)
+                        self._set_run_status(run_id, "running")
+                        return "[clarify prompt could not be delivered]"
+                    timeout = float(_clarify_mod.get_clarify_timeout())
+                    response = _clarify_mod.wait_for_response(clarify_id, timeout=timeout)
+                    self._set_run_status(run_id, "running")
+                    if response is None or response == "":
+                        return f"[user did not respond within {int(timeout / 60)}m]"
+                    return response
+
+                agent.clarify_callback = _clarify_callback_sync
+
                 def _approval_notify(approval_data: Dict[str, Any]) -> None:
                     event = dict(approval_data or {})
                     event.update({
@@ -4030,6 +4077,49 @@ class APIServerAdapter(BasePlatformAdapter):
         return response
 
 
+    async def _handle_run_clarify(self, request: "web.Request") -> "web.Response":
+        """POST /v1/runs/{run_id}/clarify — answer a pending clarify question.
+
+        SHINRAI (VENDORED ADDITION — see VENDOR.md). Body:
+        {"clarify_id": str, "response": str}. 404 unknown run, 409 when the
+        entry is gone (answered/expired), 200 {"ok": true} on resolve.
+        """
+        auth_err = self._check_auth(request)
+        if auth_err:
+            return auth_err
+        run_id = request.match_info["run_id"]
+        if self._run_statuses.get(run_id) is None:
+            return web.json_response(
+                _openai_error(f"Run not found: {run_id}", code="run_not_found"),
+                status=404,
+            )
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response(_openai_error("Invalid JSON"), status=400)
+        clarify_id = str(body.get("clarify_id", "")).strip()
+        response = body.get("response")
+        if not clarify_id or not isinstance(response, str) or len(response) > 4000:
+            return web.json_response(
+                _openai_error(
+                    "clarify_id and response (string ≤4000 chars) required",
+                    code="invalid_clarify",
+                ),
+                status=400,
+            )
+        from tools import clarify_gateway as _clarify_mod
+
+        resolved = _clarify_mod.resolve_gateway_clarify(clarify_id, response)
+        if not resolved:
+            return web.json_response(
+                _openai_error(
+                    f"No pending clarify {clarify_id} on run {run_id}",
+                    code="clarify_not_pending",
+                ),
+                status=409,
+            )
+        return web.json_response({"ok": True, "run_id": run_id, "clarify_id": clarify_id})
+
     async def _handle_run_approval(self, request: "web.Request") -> "web.Response":
         """POST /v1/runs/{run_id}/approval — resolve a pending run approval."""
         auth_err = self._check_auth(request)
@@ -4242,6 +4332,7 @@ class APIServerAdapter(BasePlatformAdapter):
             self._app.router.add_get("/v1/runs/{run_id}", self._handle_get_run)
             self._app.router.add_get("/v1/runs/{run_id}/events", self._handle_run_events)
             self._app.router.add_post("/v1/runs/{run_id}/approval", self._handle_run_approval)
+            self._app.router.add_post("/v1/runs/{run_id}/clarify", self._handle_run_clarify)
             self._app.router.add_post("/v1/runs/{run_id}/stop", self._handle_stop_run)
             # Store the adapter after native routes are registered. Local Hermes-Relay
             # bootstrap shims use this key as a feature-detection hook; registering

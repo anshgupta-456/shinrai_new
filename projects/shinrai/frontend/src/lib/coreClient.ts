@@ -440,3 +440,19 @@ export async function getFileContent(opts: ApiOptions, fileId: string): Promise<
     if (!res.ok) return null;
     return res.blob();
 }
+
+
+/** P9·2: answer a pending mid-run clarify question (unblocks the agent). */
+export async function answerClarify(
+    opts: ApiOptions,
+    runId: string,
+    clarifyId: string,
+    response: string,
+): Promise<void> {
+    const res = await fetch("/agent/clarify", {
+        method: "POST",
+        headers: { ...headers(opts), "Content-Type": "application/json" },
+        body: JSON.stringify({ run_id: runId, clarify_id: clarifyId, response }),
+    });
+    if (!res.ok) throw new Error(`answerClarify ${res.status}`);
+}

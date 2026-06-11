@@ -204,6 +204,18 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
   (NO LLM, bbox TRUST intact) + path signal in GBrain retrieval fusion + optional offline 26B section
   summaries. Recorded as a POST-GA eval-gated GBrain enhancement (same gate as graph: only if eval shows
   recall/accuracy lift on the P5/P6 real-corpus baseline). Do NOT adopt the stack.
+- **OmniParse — evaluated 2026-06-11, NOT adopted; pattern-steal the single-entry ingest (shipped same day).**
+  Founder raised github.com/adithya-s-k/omniparse (7.6k★, "one server, every format"). Verified blockers:
+  repo is **GPL-3.0** (nothing GPL ships in our tree — the pdftoppm rule); its PDF lane is Marker/Surya
+  whose model weights are **cc-by-nc-sa-4.0 with a <$5M revenue waiver** (the exact license-gate class
+  that killed MinerU); README admits "non-English languages struggle" (we are JA-first — Sudachi +
+  PaddleOCR-jpn det 2880 were chosen FOR dense JP); audio/video = Whisper *Small* (our kotoba-JA +
+  large-v3-turbo are stronger); web lane = Selenium browser egress (we have SearXNG + guarded
+  web_extract); Surya/Florence GPU lanes would contend with the 26B genius (ASR stays CPU by doctrine).
+  Sources: github.com/adithya-s-k/omniparse (+ /blob/main/LICENSE, README).
+  The VALID idea: ONE ingest entry point across modalities — implemented natively: BE /agent/ingest
+  now routes audio extensions to the ASR sidecar (transcript → GBrain, same ns law); video lane
+  queued P9·3+ (ffmpeg demux → same ASR path). Our sidecar already covers pdf/office/images/text-family.
 - **DiffusionGemma 26B-A4B — evaluated 2026-06-11, NOT adopted (revisit when upstream matures).**
   Founder raised swapping the genius to `unsloth/diffusiongemma-26B-A4B-it-GGUF`. Verified blockers:
   llama.cpp support = DRAFT PR #24423 (CLI-only `llama-diffusion-cli`, NO llama-server /v1+SSE+tools,

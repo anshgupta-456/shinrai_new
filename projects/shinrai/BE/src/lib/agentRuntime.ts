@@ -162,6 +162,10 @@ interface HermesEvent {
     output?: string;
     /** Only on `tool.result` frames (the mint-only approval draft). */
     approval_draft?: unknown;
+    /** Only on `clarify.request` frames (P9·2). */
+    clarify_id?: string;
+    question?: string;
+    choices?: unknown;
 }
 
 /** Bounds for an inbound approval-draft frame (fail-closed validation — the
@@ -224,6 +228,41 @@ export interface TurnHandle {
  * frame (fail-closed); a terminal frame (run_finished | run_error) is ALWAYS
  * emitted exactly once before the SSE closes.
  */
+/** Active runs that may receive clarify answers — ns-bound so the answer
+ *  route can verify the caller owns the run (P9·2). Entries die with the
+ *  turn (deleted on terminal) + a 30-min sweep backstop. */
+const clarifyRuns = new Map<
+    string,
+    { tenant: string; product: Product; baseUrl: string; key: string; at: number }
+>();
+setInterval(() => {
+    const cutoff = Date.now() - 30 * 60 * 1000;
+    for (const [id, v] of clarifyRuns) if (v.at < cutoff) clarifyRuns.delete(id);
+}, 5 * 60 * 1000).unref();
+
+export class ClarifyForbidden extends Error {}
+
+/** Forward a clarify answer to the runtime — fail-closed on ns mismatch. */
+export async function answerClarify(opts: {
+    tenant: string;
+    product: Product;
+    runId: string;
+    clarifyId: string;
+    response: string;
+}): Promise<{ ok: boolean; status: number }> {
+    const entry = clarifyRuns.get(opts.runId);
+    if (!entry || entry.tenant !== opts.tenant || entry.product !== opts.product) {
+        throw new ClarifyForbidden("run not found in this namespace");
+    }
+    const r = await fetch(`${entry.baseUrl}/v1/runs/${opts.runId}/clarify`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${entry.key}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ clarify_id: opts.clarifyId, response: opts.response }),
+        signal: AbortSignal.timeout(15_000),
+    });
+    return { ok: r.ok, status: r.status };
+}
+
 export function runChatTurn(opts: {
     product: Product;
     tenant: string;
@@ -260,6 +299,7 @@ export function runChatTurn(opts: {
     function terminate(ev: { type: "run_finished"; run_id: string } | { type: "run_error"; run_id?: string; code: string; message: string }): void {
         if (terminalSent) return;
         terminalSent = true;
+        if (runId) clarifyRuns.delete(runId);
         try {
             emitter.emit(ev);
         } finally {
@@ -327,6 +367,7 @@ export function runChatTurn(opts: {
         }
         const run_id = submitted.run_id;
         runId = run_id;
+        clarifyRuns.set(run_id, { tenant, product, baseUrl: target.baseUrl, key: target.key, at: Date.now() });
         emitter.emit({ type: "run_started", run_id, persona: persona.key });
         if (grounding && grounding.citations.length > 0) {
             emitter.emit({ type: "agent_sources", citations: grounding.citations });
@@ -459,6 +500,24 @@ export function runChatTurn(opts: {
                             title: draft.title,
                             summary: draft.summary,
                             expires_at: draft.expires_at,
+                        });
+                        break;
+                    }
+                    case "clarify.request": {
+                        // P9·2: structured mid-run question → FE chips.
+                        if (
+                            typeof ev.clarify_id !== "string" ||
+                            typeof ev.question !== "string"
+                        )
+                            break;
+                        emitter.emit({
+                            type: "clarify_request",
+                            run_id,
+                            clarify_id: ev.clarify_id,
+                            question: ev.question.slice(0, 2000),
+                            ...(Array.isArray(ev.choices) && ev.choices.length > 0
+                                ? { choices: ev.choices.slice(0, 4).map(String) }
+                                : {}),
                         });
                         break;
                     }
