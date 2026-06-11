@@ -7,8 +7,6 @@ TARGET page agent's dock chat and surfaces the handover banner. The page key
 is a fixed enum; tenant/product never appear here (the BE's ns-bound handle
 is the wall — same doctrine as every store route).
 """
-import json
-
 from tools.registry import registry, tool_error, tool_result
 
 _PAGES = ["assistant", "inbox", "calendar", "meetings", "files", "brain", "grading", "exams"]
@@ -26,7 +24,7 @@ def _agent_handover(to_page: str, reason: str, context_note: str = "") -> str:
         "reason": reason[:500],
         "context_note": str(context_note or "")[:2000],
     }
-    return tool_result(json.dumps(payload, ensure_ascii=False))
+    return tool_result(payload)
 
 
 registry.register(
