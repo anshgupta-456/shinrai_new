@@ -158,6 +158,22 @@ export function filesRouter(): Router {
         }
         const ext = row ? blobExtOf(row) : null;
         if (row && ext !== null) deleteBlob(tenantOf(res), row.product, row.file_id, ext);
+        // un-index from GBrain (best-effort) — deleted files must stop
+        // surfacing in brain search (the 2026-06-11 orphan-chunk finding)
+        const brainBase = process.env.SHINRAI_BRAIN_URL;
+        if (row && brainBase) {
+            void fetch(`${brainBase.replace(/\/+$/, "")}/documents/delete`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                signal: AbortSignal.timeout(15_000),
+                body: JSON.stringify({
+                    tenant_id: tenantOf(res),
+                    product: row.product,
+                    document_id: row.file_id,
+                }),
+                // eslint-disable-next-line no-console
+            }).catch((err) => console.warn("[files] brain un-index failed:", err));
+        }
         res.status(204).end();
     });
 

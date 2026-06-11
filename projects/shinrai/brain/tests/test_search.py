@@ -117,3 +117,41 @@ def test_fts_injection_is_inert(client):
     for q in ('wakati: NEAR(a b)', '"unclosed', "x OR rowid:1", "col:val*"):
         r = search(client, q)
         assert r.status_code == 200, q
+
+
+def test_chunk_anchors_survive_index_and_search(client):
+    """P9: chunks carry page_number+bbox (the citation-rect primitive) —
+    the chunk lane must store them like the tables lane always has."""
+    client.post(
+        "/index",
+        json={
+            "tenant_id": "tenant-a",
+            "product": "corporate",
+            "document_id": "anchored-doc",
+            "title": "anchored",
+            "chunks": [
+                {
+                    "index": 0,
+                    "content": "アンカー付きチャンクのテスト本文です。座標を保持します。",
+                    "char_start": 0,
+                    "char_end": 30,
+                    "page_number": 7,
+                    "bbox": [10.5, 20.5, 300.0, 40.25],
+                },
+                {
+                    "index": 1,
+                    "content": "従来形式（page_start/page_end のみ）も引き続き有効です。",
+                    "char_start": 30,
+                    "char_end": 60,
+                    "page_start": 2,
+                    "page_end": 3,
+                },
+            ],
+        },
+    )
+    r = search(client, "アンカー付きチャンク 座標")
+    rows = {x["chunk_index"]: x for x in r.json()["results"]}
+    assert rows[0]["page_start"] == 7 and rows[0]["page_end"] == 7
+    assert rows[0]["bbox"] == [10.5, 20.5, 300.0, 40.25]
+    assert rows[1]["page_start"] == 2 and rows[1]["page_end"] == 3
+    assert rows[1]["bbox"] is None

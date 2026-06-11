@@ -131,18 +131,17 @@ export function ingestRouter(): Router {
                                 : typeof o.content === "string"
                                   ? o.content
                                   : "";
-                        // GBrain /index reads page_number + bbox (top-left pts,
-                        // the coords.py law). Sidecar chunks carry page spans
-                        // only — the bbox comes from the region match above.
-                        // (Sending page_start under the wrong key was the
-                        // 2026-06-11 page=1 wiring bug.)
+                        // Anchors for the TRUST overlay: the page SPAN rides
+                        // through as-is; the bbox is the deterministic region
+                        // match above (extractor coordinates — coords.py law).
                         const page = typeof o.page_start === "number" ? o.page_start : 1;
                         return {
                             index: i,
                             content,
                             char_start: typeof o.char_start === "number" ? o.char_start : 0,
                             char_end: typeof o.char_end === "number" ? o.char_end : 0,
-                            page_number: page,
+                            page_start: page,
+                            page_end: typeof o.page_end === "number" ? o.page_end : page,
                             bbox: content ? bboxFor(content, page) : null,
                         };
                     })

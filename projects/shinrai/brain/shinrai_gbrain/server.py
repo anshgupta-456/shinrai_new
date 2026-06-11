@@ -64,6 +64,16 @@ def _chunk_rows_from_payload(
             v = c.get(key, default)
             return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else default
 
+        # ADDITIVE (P9): chunks may carry the same page_number/bbox anchors the
+        # tables lane has always honored — the citation-rectangle primitive.
+        page_number = c.get("page_number")
+        has_pn = isinstance(page_number, int) and not isinstance(page_number, bool) and page_number >= 1
+        c_bbox = c.get("bbox")
+        c_bbox_ok = (
+            isinstance(c_bbox, list)
+            and len(c_bbox) == 4
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in c_bbox)
+        )
         rows.append(
             ChunkRow(
                 chunk_id=f"{document_id}:chunk:{idx}",
@@ -75,9 +85,9 @@ def _chunk_rows_from_payload(
                 content=content[:MAX_CHUNK_CHARS],
                 char_start=_i("char_start", 0),
                 char_end=_i("char_end", 0),
-                page_start=_i("page_start", 1),
-                page_end=_i("page_end", 1),
-                bbox=None,
+                page_start=page_number if has_pn else _i("page_start", 1),
+                page_end=page_number if has_pn else _i("page_end", 1),
+                bbox=[float(v) for v in c_bbox] if c_bbox_ok else None,
             )
         )
     if tables is None:
