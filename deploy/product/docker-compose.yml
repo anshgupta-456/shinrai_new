@@ -49,7 +49,7 @@ services:
       dockerfile: deploy/product/Dockerfile.be
     container_name: shinrai-core-be
     restart: unless-stopped
-    networks: [shinrai-net]
+    networks: [shinrai-net, llm-stack-net]
     ports: ["127.0.0.1:3001:3001"]
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -58,6 +58,7 @@ services:
       SHINRAI_DB_PATH: /data/shinrai.db
       SHINRAI_BRAIN_URL: http://gbrain:8210
       SHINRAI_INGEST_URL: http://ingest:8209
+      SHINRAI_GENIUS_URL: http://llm-genius:8080/v1
       CORS_ORIGIN: https://shinrai.shristyverse.com
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET in deploy/product/.env}
       SHINRAI_MOAT_SECRET: ${SHINRAI_MOAT_SECRET:?set SHINRAI_MOAT_SECRET in deploy/product/.env}
