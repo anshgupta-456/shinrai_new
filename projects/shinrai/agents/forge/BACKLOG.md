@@ -11,9 +11,9 @@
   spec: In projects/shinrai/BE/package.json, the "test" script runs the smoke suites via node --experimental-strip-types, which strips types without checking them — on 2026-06-11 a real TS2345 error hid while every smoke stayed green. Change ONLY the "test" script so it runs the existing "typecheck" script first and then the existing smoke chain unchanged (prepend "npm run typecheck && " to the current value). Do not modify any other script or field.
 
 - [ ] TASK: BE health endpoint reports version and commit
-  context: projects/shinrai/BE/src/server.ts, projects/shinrai/BE/package.json
+  context: projects/shinrai/BE/src/app.ts, projects/shinrai/BE/package.json
   gates: BE
-  spec: The GET /health response currently returns only {service, boot_marker}. Add two fields: "version" read from the BE package.json "version" field (import or require the JSON at module load — match the project's existing import style), and "commit" read from the optional environment variable SHINRAI_GIT_COMMIT (omit the field entirely when the variable is unset or empty). Do not change the existing fields, the route path, or anything else in server.ts. Keep the endpoint unauthenticated and synchronous.
+  spec: The GET /health route is defined in projects/shinrai/BE/src/app.ts (around line 58) and currently returns {service, boot_marker}. Add two fields to that JSON response: "version" — read the BE package.json "version" value at module load using node createRequire (import { createRequire } from "node:module"; const require_ = createRequire(import.meta.url); const pkg = require_("../package.json")) — do NOT use a static JSON import; and "commit" — from the environment variable SHINRAI_GIT_COMMIT, omitting the field entirely when unset or empty (spread-conditional like ...(process.env.SHINRAI_GIT_COMMIT ? { commit: process.env.SHINRAI_GIT_COMMIT } : {})). Change nothing else in app.ts: keep every other route, field, and the boot marker exactly as-is.
 
 - [ ] TASK: FE verdict badge shows trust score tooltip
   context: projects/shinrai/frontend/src/components/sources/SourcesPanel.tsx, projects/shinrai/frontend/src/app/(shell)/assistant/page.tsx
