@@ -228,18 +228,19 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
 - On WS, run only one GPU LLM at a time — switch models by name via `ops/ws-llm-switch.sh`, not by running both concurrently.
 - Do not commit or push unless the founder explicitly asks; when authorized to proceed, PM has full autonomy for merge, deploy, and MOAT_SECRET auto-provision (founder need not know the secret).
 - Compulsory workflows (greploop, claude-code-supervisor) run one-by-one in sequence, not batched.
+- Mac is a thin dev terminal only — live product, GPU stack, and OAuth run on WS; keep local MCP/Claude Code/Chrome load minimal; test at public domains, not local `npm run dev`/docker.
 
 ## Learned Workspace Facts
 
 - WS canonical repo checkout: `/home/dev/projects/shinrai-ws` — use for ops scripts and `.env`; avoid relying on `/mnt/d` paths alone in deploy/smoke scripts.
 - Two switchable LLMs on WS (mutually exclusive): Gemma 4 26B-A4B QAT + mmproj (`genius`, :8003) and CohereLabs/North-Mini-Code (`north`); switch with `bash ops/ws-llm-switch.sh {genius|north|status}`.
 - `ops/ws-full-verify.sh` is the end-to-end WS harness; 14/14 green includes genius, embed, rerank, and product stack on loopback.
-- P6/P7 live on public domains (`shinrai.shristyverse.com`, `shinrai-api.shristyverse.com`) via containerized cloudflared on `shinrai-net`; BE `CORS_ORIGIN=https://shinrai.shristyverse.com`.
-- CF tunnel Public Hostnames must target `http://core-fe:3137` (FE) and `http://core-be:3001` (BE) on `shinrai-net` — not `host.docker.internal`.
+- P6/P7 live on public domains (`shinrai.shristyverse.com`, `shinrai-api.shristyverse.com`) via containerized cloudflared on `shinrai-net`; BE `CORS_ORIGIN=https://shinrai.shristyverse.com`; CF Public Hostnames → `http://core-fe:3137` (FE) and `http://core-be:3001` (BE) on `shinrai-net` — not `host.docker.internal`.
 - Login is tenant ID + product only (no password); dev-login allowlist: `tenant-corp-0001`/Corporate, `tenant-edu-0001`/Education.
 - `SHINRAI_ALLOW_DEV_LOGIN` defaults OFF in compose; `ws-product-deploy.sh` sets `=1` for demo until GA auth.
 - Production FE `Dockerfile.fe` bakes `CORE_API_PROXY_TARGET=http://core-be:3001` at build (Next rewrites; loopback breaks in compose).
 - Moat approval tokens omitted from `approval_draft` SSE; FE approves by `draft_id` only (token persisted in DB).
 - WS `git pull` via Forgejo localhost hangs; deploy via Mac→WS tar sync + `SHINRAI_SKIP_GIT_PULL=1`.
 - `SHINRAI_MOAT_SECRET` auto-generated in `~/.shinrai/product.env` on WS first deploy; JWT/moat secrets must be ≥32 chars at boot (runtime env, not FE image layers).
-- Greptile GitHub App not installed on `jaishy0x/SHINRAI`; `claude-agent.sh` hangs non-interactively from Cursor — use PM path or interactive Claude Code.
+- P8·4 live: Google OAuth + four Gmail/Calendar moat executors; inline Connect on Settings/Email/Calendar; `GET /agent/oauth/google/setup-hint`; default callback `https://shinrai-api.shristyverse.com/agent/oauth/google/callback` — also register FE URI in GCP (`docs/P8-GOOGLE-OAUTH-GCP.md`).
+- Google OAuth gotchas: `redirect_uri_mismatch` = GCP Authorized redirect URIs; `invalid_client` = refresh `GOOGLE_OAUTH_CLIENT_SECRET` in `~/.shinrai/product.env` + restart `core-be`; brand verification ≠ Gmail/Calendar scope approval (100-user cap until scopes verified).

@@ -49,6 +49,8 @@ GOOGLE_OAUTH_CLIENT_SECRET=<rotated-secret>
 GOOGLE_OAUTH_REDIRECT_URI=https://shinrai-api.shristyverse.com/agent/oauth/google/callback
 ```
 
+**Local reference (gitignored, never commit):** Mac `salvage/google-oauth/client_secret_<gcp-client-id>.json` — GCP download with redirect URIs + JS origin pre-filled. Copy values into WS `product.env` only; do not add to git.
+
 Restart `core-be` after env change: `docker compose ... up -d core-be` from `deploy/product`.
 
 ## Verify
