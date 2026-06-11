@@ -11,7 +11,7 @@
   spec: In projects/shinrai/BE/package.json, the "test" script runs the smoke suites via node --experimental-strip-types, which strips types without checking them — on 2026-06-11 a real TS2345 error hid while every smoke stayed green. Change ONLY the "test" script so it runs the existing "typecheck" script first and then the existing smoke chain unchanged (prepend "npm run typecheck && " to the current value). Do not modify any other script or field.
 
 - [ ] TASK: FE verdict badge shows trust score tooltip
-  context: projects/shinrai/frontend/src/components/sources/SourcesPanel.tsx, projects/shinrai/frontend/src/app/(shell)/assistant/page.tsx
+  context: projects/shinrai/frontend/src/components/sources/SourcesPanel.tsx, projects/shinrai/frontend/src/app/(shell)/assistant/page.tsx#1-40, projects/shinrai/frontend/src/app/(shell)/assistant/page.tsx#60-90, projects/shinrai/frontend/src/app/(shell)/assistant/page.tsx#110-150, projects/shinrai/frontend/src/app/(shell)/assistant/page.tsx#265-286
   gates: FE
   spec: The citation_verification SSE event carries an optional numeric trust_score (0..1) alongside status, but the FE only stores the status string. In the assistant page SSE handler, also capture ev.trust_score (when it is a number) keyed by ref, store it next to the existing verifications state (extend the existing state shapes minimally — for example a parallel map of ref to number). Pass it into SourcesPanel and show it on the VerdictBadge as a native title tooltip formatted as a percentage (for example title="trust 87%") only when a score exists. Preserve all existing markup, classes, and behavior; TypeScript must stay strict-clean.
 
