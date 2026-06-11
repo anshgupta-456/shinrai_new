@@ -184,6 +184,18 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
   behind a clean orchestrator interface (a seam only — NO second model behind it, DECISIONS #6).
 - **Model doctrine:** official high-level models only (no custom finetunes for now); swap-by-env;
   engrave-by-metadata pre-GA (founder-gated). ONE model, NO TIERS (DECISIONS #6).
+- **Knowhere (Ontos-AI) — evaluated 2026-06-11, NOT adopted; pattern-steal the hierarchy idea (eval-gated).**
+  Founder raised the doc-memory layer github.com/Ontos-AI/knowhere (Apache-2.0, 1.2k stars, open-sourced
+  2026-05-07). Verified blockers: default pipeline calls CLOUD LLMs (DeepSeek summarize, Qwen-VL image
+  descriptions; self-hosted variant still expects provider APIs) — violates invariant #4 on-prem; default
+  parser = MinerU (we DROPPED it at the license gate); infra = Postgres+Redis+Milvus — replaces GBrain's
+  ns-gated one-SQLite-per-tenant×product separation primitive; no JA/CJK support documented (we are
+  Sudachi-first); chunks would not carry our bbox/char-span TRUST citation primitive; benchmarks are
+  internal, no methodology. Per OSS=pattern-steal doctrine: the VALID idea is hierarchy retention —
+  a deterministic `section_path` (heading-trail) per chunk derived from ingest's existing layout data
+  (NO LLM, bbox TRUST intact) + path signal in GBrain retrieval fusion + optional offline 26B section
+  summaries. Recorded as a POST-GA eval-gated GBrain enhancement (same gate as graph: only if eval shows
+  recall/accuracy lift on the P5/P6 real-corpus baseline). Do NOT adopt the stack.
 - **DiffusionGemma 26B-A4B — evaluated 2026-06-11, NOT adopted (revisit when upstream matures).**
   Founder raised swapping the genius to `unsloth/diffusiongemma-26B-A4B-it-GGUF`. Verified blockers:
   llama.cpp support = DRAFT PR #24423 (CLI-only `llama-diffusion-cli`, NO llama-server /v1+SSE+tools,
