@@ -29,7 +29,15 @@ export function calendarRouter(): Router {
                 res.status(502).json({ error: "google_not_connected" });
                 return;
             }
-            throw err;
+            // An upstream Google failure (403 scope/API-disabled, 5xx, network)
+            // must NEVER escape the async handler — an unhandled rejection
+            // kills the whole BE process (crashed live 2026-06-11). Fail closed.
+            // eslint-disable-next-line no-console
+            console.error("[calendar] Google upstream failed:", err);
+            res.status(502).json({
+                error: "google_upstream_failed",
+                detail: err instanceof Error ? err.message : "unknown",
+            });
         }
     });
 

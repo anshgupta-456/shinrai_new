@@ -25,19 +25,39 @@ export function inboxRouter(): Router {
         }
     }
 
+    // An upstream Gmail failure must NEVER escape the async handler — an
+    // unhandled rejection kills the whole BE process (the calendar twin
+    // crashed live 2026-06-11). Fail closed with a 502 body instead.
+    function upstream502(res: Response, where: string, err: unknown) {
+        // eslint-disable-next-line no-console
+        console.error(`[inbox] Google upstream failed (${where}):`, err);
+        res.status(502).json({
+            error: "google_upstream_failed",
+            detail: err instanceof Error ? err.message : "unknown",
+        });
+    }
+
     router.get("/inbox/threads", requireAuth, async (req, res) => {
         const tok = await access(req, res);
         if (!tok) return;
         const max = Math.min(Number(req.query.limit) || 50, 100);
-        const threads = await gmail.listThreads(tok.accessToken, max);
-        res.json({ threads });
+        try {
+            const threads = await gmail.listThreads(tok.accessToken, max);
+            res.json({ threads });
+        } catch (err) {
+            upstream502(res, "listThreads", err);
+        }
     });
 
     router.get("/inbox/threads/:id", requireAuth, async (req, res) => {
         const tok = await access(req, res);
         if (!tok) return;
-        const thread = await gmail.getThread(tok.accessToken, req.params.id);
-        res.json({ thread });
+        try {
+            const thread = await gmail.getThread(tok.accessToken, req.params.id);
+            res.json({ thread });
+        } catch (err) {
+            upstream502(res, "getThread", err);
+        }
     });
 
     return router;
