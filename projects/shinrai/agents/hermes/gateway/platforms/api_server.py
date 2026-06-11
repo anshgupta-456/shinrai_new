@@ -3651,6 +3651,28 @@ class APIServerAdapter(BasePlatformAdapter):
                                 "tool": tool_name,
                                 "approval_draft": parsed,
                             })
+                # SHINRAI (VENDORED ADDITION — P9·2 mesh): the agent_handover
+                # tool's marker result rides the same additive seam. The Core
+                # BE validates the page enum + bounds and mirrors the note
+                # into the target page's chat (same-ns only, by construction).
+                if tool_name == "agent_handover":
+                    result = kwargs.get("result")
+                    if isinstance(result, str) and len(result) <= 8192:
+                        try:
+                            parsed = json.loads(result)
+                        except ValueError:
+                            parsed = None
+                        if (
+                            isinstance(parsed, dict)
+                            and parsed.get("__shinrai_handover__") is True
+                        ):
+                            _push({
+                                "event": "tool.result",
+                                "run_id": run_id,
+                                "timestamp": ts,
+                                "tool": tool_name,
+                                "handover": parsed,
+                            })
             elif event_type == "reasoning.available":
                 _push({
                     "event": "reasoning.available",

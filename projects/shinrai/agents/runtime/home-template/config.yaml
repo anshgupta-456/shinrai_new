@@ -16,6 +16,11 @@ model:
 
 agent:
   clarify_timeout: 240
+
+# P9·2 delegate: per-child iteration budget (the 26B runs -np 2 — two
+# physical slots; children queue beyond that). Keep children SHORT.
+delegation:
+  max_iterations: 20
   max_turns: 90
 
 # The api_server platform is the ONLY gateway platform in this build (loopback,
@@ -26,6 +31,7 @@ agent:
 platform_toolsets:
   api_server:
     - clarify
+    - delegation
     - memory
     - session_search
     - skills

@@ -8,6 +8,7 @@ flows through ``_mint.mint_draft``; no module here may import an I/O sink
 (smtplib/imaplib/caldav/socket/...) — enforced by the mutation-proof gate.
 """
 from shinrai.tools import (  # noqa: F401  (import == registration)
+    agent_handover,
     calendar_create_event,
     calendar_update_event,
     email_send_new_draft,

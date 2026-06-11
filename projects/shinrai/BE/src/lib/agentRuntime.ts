@@ -166,6 +166,8 @@ interface HermesEvent {
     clarify_id?: string;
     question?: string;
     choices?: unknown;
+    /** Only on agent_handover `tool.result` frames (P9·2 mesh). */
+    handover?: unknown;
 }
 
 /** Bounds for an inbound approval-draft frame (fail-closed validation — the
@@ -467,6 +469,49 @@ export function runChatTurn(opts: {
                         break;
                     }
                     case "tool.result": {
+                        // P9·2 mesh: handover marker → banner event + a mirror
+                        // note in the TARGET page's dock chat. The handle is
+                        // ns-bound, so the wall is structural; the model only
+                        // ever names a page key from a fixed enum.
+                        if (ev.handover && typeof ev.handover === "object") {
+                            const h = ev.handover as Record<string, unknown>;
+                            const to = typeof h.to === "string" ? h.to : "";
+                            const reason =
+                                typeof h.reason === "string" ? h.reason.slice(0, 500) : "";
+                            const note =
+                                typeof h.context_note === "string"
+                                    ? h.context_note.slice(0, 2000)
+                                    : "";
+                            const PAGES = new Set([
+                                "assistant", "inbox", "calendar", "meetings",
+                                "files", "brain", "grading", "exams",
+                            ]);
+                            if (!PAGES.has(to) || !reason) break;
+                            emitter.emit({
+                                type: "agent_handover",
+                                from_persona: persona.key,
+                                to_persona: to,
+                                reason,
+                            });
+                            try {
+                                const h2 = getDb().open(tenant, product);
+                                const targetChat = `dock-${to}`;
+                                h2.upsertChat({ chat_id: targetChat, title: `✦ ${to}` });
+                                h2.appendTurn(targetChat, {
+                                    role: "assistant",
+                                    content:
+                                        `⇄ Handover from ${persona.key}: ${reason}` +
+                                        (note ? `
+
+${note}` : ""),
+                                    persona: persona.key,
+                                });
+                            } catch (mirrorErr) {
+                                // eslint-disable-next-line no-console
+                                console.warn("[agent-runtime] handover mirror failed:", mirrorErr);
+                            }
+                            break;
+                        }
                         // The mint-only approval draft. Validate fail-closed,
                         // persist the token BYTE-INTACT (never re-signed —
                         // invariant #1) into THIS turn's ns, then surface the
