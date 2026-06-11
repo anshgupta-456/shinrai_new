@@ -99,6 +99,9 @@ TASK:
 
 Rules:
 - Only touch files needed for THIS task. You may create new files.
+- Reproduce every part of a file you are NOT changing BYTE-FOR-BYTE: same key \
+order, same fields, same formatting, same trailing newline. Removing or \
+reordering anything outside the task is a defect.
 - NEVER touch: the moat (projects/shinrai/moat/), events/protocol.ts, vendored \
 hermes, agents/kaizen/, agents/forge/, ops/, deploy/ — proposals naming them \
 are discarded.
