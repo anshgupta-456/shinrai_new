@@ -1,5 +1,5 @@
 # STATUS — SHINRAI rebuild · one-glance current state
-> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-06-11
+> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-06-11 (redate pass)
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
@@ -66,9 +66,13 @@ Four license-vetted fixtures · `vet.py` gate · live ingest→GBrain · MHLW ci
 | **P8·6 FORGE self-build** | ✅ LIVE: `agents/forge/` + `ops/ws-forge-cycle.sh` — North-Mini-Code codes a PM backlog task in a detached worktree, gates judge, PM merges. First proposal landed (amended): BE `npm run test` now runs typecheck first. 6 cycles of guardrail-verified iteration (all failures fail-closed, genius auto-restored every time). |
 | **P8·7 UI elevation** | ✅ Billion-dollar bilingual pass (plan shimmering-moseying-lake): brand bugs fixed (Fraunces/Zen JA fonts NEVER rendered before — fontsource self-hosted; html lang; @theme/@layer gotchas) · hanko seal + elevation/motion/JA typography · chat history w/ BE-persisted transcripts · **AssistantDock (Gemini pattern) on email/files/brain/grading/exams/meetings** · Files+ingest pipeline (upload→sidecar→Node indexes GBrain) · Education grading + exams cockpits · Brain console · Meetings workspace — ZERO placeholder pages. Live-verified loops: JA grading (hanko-stamped), exam publish, meeting minutes on the real calendar, brain deep-link. Executors live for all 7 moat kinds. |
 
-## ▶ NEXT (P8 → GA)
-- **Founder** — Settings → Connect Google → live mint→approve→Gmail/Calendar smoke; rotate Google client secret + Cloudflare tunnel token.
-- **P8** — Brand engraving · GA hardening.
+## ▶ NEXT — prioritized (redated 2026-06-11)
+1. **P9·1 voice-meetings pipeline** (founder mandate): audio upload + record button in Meetings → on-prem ASR (faster-whisper) → diarization-if-clean-license → minutes via meeting_minutes_writeback. Roadmap doc landing from the P9 research workflow → docs/ROADMAP-P9.md.
+2. **P9·2 page-agent mesh**: per-page agents communicating (hermes A2A/handoff adoption beyond current orchestrator role).
+3. **P9·3 real datasets all formats** (docx/xlsx/pptx/images/scans/audio, JA+EN) → end-to-end testing through real ingest paths.
+4. **Memory v2**: semantic tier (memory_facts + consolidation + GBrain mirror per docs/MEMORY-ARCHITECTURE.md).
+5. **Founder items**: rotate CF tunnel token + Google client secret · locked restic passwords · brand engraving (P8) · Google app verification (lifts the Gmail quota that 429'd today — quota doctrine now in gmail.ts).
+6. **Product split execution** (docs/ARCHITECTURE-PRODUCT-SPLIT.md steps 1–4, non-breaking).
 
 **Live now:** https://shinrai.shristyverse.com · https://shinrai-api.shristyverse.com · loopback unchanged. Login: tenant `tenant-corp-0001` + Corporate (no password).
 
