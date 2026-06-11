@@ -66,8 +66,14 @@ MAX_GATE_OUTPUT = 6000          # chars of failing gate output fed back per roun
 MAX_CONTEXT_FILE_BYTES = 64 * 1024
 
 # Gate commands per declared gate key, run with cwd = <worktree>/<dir>.
+# BE: the worktree-runnable subset — moat-loop.smoke needs the live checkout's
+# python mint env and is NOT included here (cycle-5 lesson); the FULL `npm run
+# test` chain runs at PM merge time on the real checkout.
 GATES = {
-    "BE":      ("projects/shinrai/BE",       [["npm", "run", "typecheck"], ["npm", "run", "test"]]),
+    "BE":      ("projects/shinrai/BE",
+                [["npm", "run", "typecheck"], ["npm", "run", "test:store"],
+                 ["npm", "run", "test:separation"], ["npm", "run", "test:turn"],
+                 ["npm", "run", "test:brain-grounding"], ["npm", "run", "test:citation-ladder"]]),
     "FE":      ("projects/shinrai/frontend", [["npm", "run", "typecheck"]]),
     "ingest":  ("projects/shinrai/ingest",   [["uv", "run", "pytest", "-q"]]),
     "brain":   ("projects/shinrai/brain",    [["uv", "run", "pytest", "-q"]]),
