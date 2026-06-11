@@ -52,6 +52,8 @@ export interface TurnRow {
     /** Persona key for assistant turns; '' otherwise. */
     persona: string;
     created_at: string;
+    /** The model's reasoning — stored labelled, NEVER rendered raw in the UI. */
+    thinking: string;
 }
 
 export interface TurnInsert {
@@ -59,6 +61,7 @@ export interface TurnInsert {
     content: string;
     persona?: string;
     created_at?: string;
+    thinking?: string;
 }
 
 export interface ChatUpsert {

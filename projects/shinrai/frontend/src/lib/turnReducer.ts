@@ -19,6 +19,10 @@ export function reduceTurnEvent(turn: TraceTurn, ev: AnyEvent): TraceTurn {
             return typeof ev.delta === "string"
                 ? { ...turn, content: turn.content + ev.delta }
                 : turn;
+        case "thinking_summary":
+            return typeof ev.duration_ms === "number"
+                ? { ...turn, thinkingMs: ev.duration_ms }
+                : turn;
         case "thinking_delta":
             return typeof ev.delta === "string"
                 ? { ...turn, thinking: (turn.thinking ?? "") + ev.delta }

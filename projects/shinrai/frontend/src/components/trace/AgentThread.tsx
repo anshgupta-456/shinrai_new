@@ -3,6 +3,7 @@
 import type { AnswerCitation, ApprovalActionKind, CitationVerification, PlanStep } from "@core-events";
 import { ApprovalCard, type ApprovalDraftView } from "@/components/approvals/ApprovalCard";
 import { HandoverBanner, PlanWindow } from "@/components/trace/PlanWindow";
+import { Markdown } from "@/components/trace/Markdown";
 import { MemoriesChip, ToolCallRows, TurnNotices } from "@/components/trace/TraceChips";
 import { useApp } from "@/lib/app-context";
 import { personaLabel } from "@/lib/i18n";
@@ -21,7 +22,10 @@ export interface TraceTurn {
     role: "user" | "assistant";
     content: string;
     persona?: string;
+    /** Reasoning text is accumulated for state but NEVER rendered raw (stored
+     *  labelled in the BE; founder UX directive 2026-06-11). */
     thinking?: string;
+    thinkingMs?: number;
     drafts: ApprovalDraftView[];
     citations: AnswerCitation[];
     verifications: Record<number, CitationVerification>;
@@ -83,9 +87,18 @@ export function AgentThread({
                                 {personaLabel(locale, turn.persona)}
                             </p>
                         )}
-                        <div className="prose-assistant">
-                            {renderContent(turn.content, turn.citations, activeCitationRef, onCitationClick)}
-                        </div>
+                        {turn.role === "assistant" ? (
+                            <div className={`prose-assistant ${turn.streaming && turn.content ? "stream-caret" : ""}`}>
+                                <Markdown
+                                    content={turn.content}
+                                    citations={turn.citations}
+                                    activeRef={activeCitationRef}
+                                    onCitationClick={onCitationClick}
+                                />
+                            </div>
+                        ) : (
+                            <div className="prose-user">{turn.content}</div>
+                        )}
                         {turn.role === "assistant" && !turn.streaming && turn.content && (
                             <div className="mt-2 flex gap-1 opacity-0 transition-opacity duration-150 group-hover/turn:opacity-100">
                                 <button
@@ -113,13 +126,17 @@ export function AgentThread({
                         {turn.memories && <MemoriesChip memories={turn.memories} />}
                         {turn.tools && turn.tools.length > 0 && <ToolCallRows tools={turn.tools} />}
                         {turn.notices && turn.notices.length > 0 && <TurnNotices notices={turn.notices} />}
-                        {turn.thinking && (
-                            <details className="mt-3 text-xs text-[var(--color-muted)]">
-                                <summary>{messages.cotLabel}</summary>
-                                <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap">
-                                    {turn.thinking}
-                                </pre>
-                            </details>
+                        {turn.role === "assistant" && turn.streaming && !turn.content && turn.thinking && (
+                            <p className="thinking-shimmer text-xs text-[var(--color-muted)]">
+                                {messages.thinkingNow}
+                            </p>
+                        )}
+                        {turn.role === "assistant" && !turn.streaming && (turn.thinking || turn.thinkingMs) && (
+                            <p className="text-xs text-[var(--color-muted)]">
+                                {typeof turn.thinkingMs === "number"
+                                    ? messages.thoughtFor.replace("{s}", (turn.thinkingMs / 1000).toFixed(0))
+                                    : messages.thought}
+                            </p>
                         )}
                         {turn.streaming && (
                             <span className="mt-2 inline-block h-4 w-1 animate-pulse bg-[var(--accent)]" />
@@ -141,31 +158,6 @@ export function AgentThread({
     );
 }
 
-function renderContent(
-    content: string,
-    citations: AnswerCitation[],
-    activeRef: number | null,
-    onCitationClick: (ref: number) => void,
-) {
-    const parts = content.split(/(\[\d+\])/g);
-    return parts.map((part, i) => {
-        const m = /^\[(\d+)\]$/.exec(part);
-        if (!m) return <span key={i}>{part}</span>;
-        const ref = Number(m[1]);
-        const known = citations.some((c) => c.ref === ref);
-        return (
-            <button
-                key={i}
-                type="button"
-                className={`citation-ref ${activeRef === ref ? "underline" : ""}`}
-                onClick={() => known && onCitationClick(ref)}
-                disabled={!known}
-            >
-                [{ref}]
-            </button>
-        );
-    });
-}
 
 export function useEmptyTurn(id: string, role: TraceTurn["role"], content: string): TraceTurn {
     return useMemo(

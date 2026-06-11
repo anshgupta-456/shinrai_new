@@ -168,6 +168,20 @@ export function chatsRouter(): Router {
         }
 
         const emitter = sse(res);
+        // Capture the reasoning stream for storage (labelled, never shown raw).
+        let thinkingAcc = "";
+        const rawEmit = emitter.emit.bind(emitter);
+        emitter.emit = (ev) => {
+            if (
+                ev &&
+                (ev as { type?: string }).type === "thinking_delta" &&
+                typeof (ev as { delta?: unknown }).delta === "string" &&
+                thinkingAcc.length < 256_000
+            ) {
+                thinkingAcc += (ev as { delta: string }).delta;
+            }
+            return rawEmit(ev);
+        };
         let turn;
         try {
             turn = runChatTurn({
@@ -180,7 +194,12 @@ export function chatsRouter(): Router {
                 grounding,
                 onAssistantFinal: (content) => {
                     try {
-                        h.appendTurn(chatId, { role: "assistant", content, persona: "assistant" });
+                        h.appendTurn(chatId, {
+                            role: "assistant",
+                            content,
+                            persona: "assistant",
+                            thinking: thinkingAcc,
+                        });
                     } catch (err) {
                         // eslint-disable-next-line no-console
                         console.error("[chats] appendTurn(assistant) failed:", err);

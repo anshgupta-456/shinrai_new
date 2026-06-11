@@ -120,6 +120,14 @@ function ensureSchema(db: Database.Database): void {
     } catch {
         /* column exists */
     }
+    // additive migration: chat_turns.thinking — the model's reasoning is KEPT
+    // (labelled, referable later in the conversation) but never shown raw in
+    // the UI (founder UX directive 2026-06-11).
+    try {
+        db.exec(`ALTER TABLE chat_turns ADD COLUMN thinking TEXT NOT NULL DEFAULT ''`);
+    } catch {
+        /* column exists */
+    }
 }
 
 /**
@@ -221,12 +229,12 @@ class Handle implements ShinraiHandle {
         // better-sqlite3's serialized access.
         const row = this.db
             .prepare(
-                `INSERT INTO chat_turns (tenant_id, product, chat_id, seq, role, content, persona, created_at)
+                `INSERT INTO chat_turns (tenant_id, product, chat_id, seq, role, content, persona, created_at, thinking)
                  SELECT @tenant_id, @product, @chat_id,
-                        COALESCE(MAX(seq), 0) + 1, @role, @content, @persona, @created_at
+                        COALESCE(MAX(seq), 0) + 1, @role, @content, @persona, @created_at, @thinking
                  FROM chat_turns
                  WHERE tenant_id = @tenant_id AND product = @product AND chat_id = @chat_id
-                 RETURNING tenant_id, product, chat_id, seq, role, content, persona, created_at`,
+                 RETURNING tenant_id, product, chat_id, seq, role, content, persona, created_at, thinking`,
             )
             .get({
                 tenant_id: this.tenantId,
@@ -236,6 +244,7 @@ class Handle implements ShinraiHandle {
                 content: input.content,
                 persona: input.persona ?? "",
                 created_at: input.created_at ?? new Date().toISOString(),
+                thinking: input.thinking ?? "",
             }) as TurnRow | undefined;
         if (!row) throw new Error("appendTurn: row vanished after write");
         return row;
@@ -244,7 +253,7 @@ class Handle implements ShinraiHandle {
     listTurns(chatId: string): TurnRow[] {
         return this.db
             .prepare(
-                `SELECT tenant_id, product, chat_id, seq, role, content, persona, created_at
+                `SELECT tenant_id, product, chat_id, seq, role, content, persona, created_at, thinking
                  FROM chat_turns
                  WHERE tenant_id = ? AND product = ? AND chat_id = ?
                  ORDER BY seq ASC`,
