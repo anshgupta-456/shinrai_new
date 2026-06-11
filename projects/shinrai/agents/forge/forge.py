@@ -139,8 +139,12 @@ def ask_coder(base, prompt):
             {"role": "user", "content": prompt},
         ],
         "max_tokens": int(os.environ.get("FORGE_MAX_TOKENS", "16384")),
-        "temperature": 0.2,
     }
+    # Sampling: do NOT override by default — the serve config carries the
+    # model's recommended params (north: temp 1.0/top-p 0.95 per the HF card;
+    # temp 0.2 sent it into repetition loops, verified live 2026-06-11).
+    if os.environ.get("FORGE_TEMP"):
+        payload["temperature"] = float(os.environ["FORGE_TEMP"])
     if os.environ.get("FORGE_JSON_MODE") == "1":
         payload["response_format"] = {"type": "json_object"}
     req = urllib.request.Request(
@@ -172,9 +176,13 @@ def parse_patch(text):
     blocks = FILE_BLOCK_RE.findall(text)
     if blocks:
         sm = re.search(r"^SUMMARY:[ \t]*(.+)$", text, re.MULTILINE)
+        # the model may emit several attempts at the same file — LAST wins
+        dedup = {}
+        for p, c in blocks:
+            dedup[p] = c
         return {
             "summary": sm.group(1).strip() if sm else "",
-            "files": [{"path": p, "content": c} for p, c in blocks],
+            "files": [{"path": p, "content": c} for p, c in dedup.items()],
         }
     dec = json.JSONDecoder()
     for m in re.finditer(r"\{", text):
@@ -327,6 +335,9 @@ def main():
             )
             log(f"round {rnd}/{args.max_rounds}: asking the coder ({args.coder}) — {len(prompt)} chars")
             answer = ask_coder(args.coder, prompt)
+            run_dir = HERE / "proposals" / ts
+            run_dir.mkdir(parents=True, exist_ok=True)
+            (run_dir / f"r{rnd}-answer.txt").write_text(answer)
             patch = parse_patch(answer)
             if patch is None:
                 log(f"coder output not parseable (round {rnd}) — burning a repair round")
@@ -357,6 +368,7 @@ def main():
             applied_summary = patch.get("summary", "")
             log(f"applied {len(files)} file(s): {[f['path'] for f in files]}")
             ok, gate_out = run_gates(wt, task["gates"])
+            (run_dir / f"r{rnd}-gates.txt").write_text(gate_out)
             if ok:
                 break
             log(f"gates RED (round {rnd}) — feeding failure back")
