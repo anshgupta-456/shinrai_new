@@ -24,3 +24,8 @@
   context: projects/shinrai/BE/src/app.ts, projects/shinrai/BE/package.json
   gates: BE
   spec: The GET /health route is defined in projects/shinrai/BE/src/app.ts (around line 58) and currently returns {service, boot_marker}. Add two fields to that JSON response: "version" — read the BE package.json "version" value at module load using node createRequire (import { createRequire } from "node:module"; const require_ = createRequire(import.meta.url); const pkg = require_("../package.json")) — do NOT use a static JSON import; and "commit" — from the environment variable SHINRAI_GIT_COMMIT, omitting the field entirely when unset or empty (spread-conditional like ...(process.env.SHINRAI_GIT_COMMIT ? { commit: process.env.SHINRAI_GIT_COMMIT } : {})). Change nothing else in app.ts: keep every other route, field, and the boot marker exactly as-is.
+
+- [ ] TASK: brain search results carry document title
+  context: projects/shinrai/brain/shinrai_gbrain/server.py, projects/shinrai/brain/tests/test_search.py
+  gates: brain
+  spec: /search results return document_id but title is always "" (ChunkRow.title is never filled from the documents table). In the /search handler, join or look up each result's document title from the documents table and include it as a "title" field in the result dict (empty string when the document row is missing). Add a pytest asserting an indexed doc's title comes back in search results. Change nothing else.

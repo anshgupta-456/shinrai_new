@@ -8,7 +8,34 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 
 **P4 build ladder steps 7–10 SHIPPED on main** (GBrain · FE shell · TRUST verifier · persona mesh skeleton).
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
-**→ NEXT: real executors · rotate tunnel token.**
+**→ NEXT: P9·2 clarify/delegate/mirror · P9·3 eval corpora · P9·4 email read+triage (w/ injection hardening) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
+
+## ✅ P9 DAY-2 SHIPPED (2026-06-11 late — the founder's 7-track directive, all live-verified)
+- **Render-loop epidemic KILLED** (email/calendar/settings flicker = apiOpts object-identity
+  in effect deps → infinite refetch; ALSO the Gmail-quota burner). Meetings page partial-
+  failure-tolerant; quota-aware polling (calendar 60s, local 8s); honest 429 banner EN/JA.
+- **DB cleaned**: 57→3 chats · 14→7 files · 23→3 approvals; GBrain cruft scrubbed + FTS
+  rebuilt; backup at WS /mnt/e/archive/shinrai-db-20260611-201505.db. Keep-list preserved
+  (Google connection, Inochi minutes, founder docx, mhlw KB, edu demo set).
+- **TRUST bbox chain END-TO-END**: originals stored ns-gated (BE blobStore) → sidecar
+  POST /render (pypdfium2 page PNG + pts dims, 5 tests) → BE /files/:id/{content,pages/:n}
+  → GBrain chunk lane stores page+bbox (was hardcoding bbox=None — fixed additively,
+  55/55) → BE ingest sends span + deterministic region-matched bbox → FE PageEvidence
+  draws the rect over the REAL page. **Chrome-verified live: citation click → rectangle
+  on the rendered J-Net21 flyer, Supported-100% badges.** File delete now un-indexes GBrain.
+- **FileViewer per format** (PDF/image page-nav · text inline · records md · facts card)
+  + files split-pane + display names from meta. Chrome-verified.
+- **Dock per-page histories (Gemini pattern)**: each page agent lists/switches/resumes its
+  own conversations (⋮ menu), turns hydrate from BE on reopen, auto-title. Chrome-verified.
+- **Page polish**: calendar today-highlight + empty-week notice + next-event pointer +
+  Today jump; approvals pending/approved/rejected audit tabs; edu nav gets Brain.
+- **AGENT MESH personas**: all 6 know their teammates + the god-mode assistant; handover
+  doctrine EN+JA (P9·2 roster leg; mirror substrate queued).
+- **Dataset corpus on WS**: /mnt/e/ai/datasets/doc-corpus (102 real JA-gov PDFs + 7-format
+  fixture set + S104, 201MB, manifest provenance) — reusable for all future projects.
+  Format sweep running through the LIVE chain (report → ingest/eval/).
+- **Tool-gap ledger**: docs/TOOL-GAPS-P9.md (hermes 64 × odysseus 65+17 mined, ranked;
+  read tools ship WITH injection hardening at P9·4, never before).
 
 ## ✅ DONE (committed + pushed to GitHub `jaishy0x/SHINRAI` + on-prem Forgejo)
 | Phase | What |
