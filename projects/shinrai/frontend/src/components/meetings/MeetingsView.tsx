@@ -1,0 +1,218 @@
+"use client";
+
+/**
+ * MeetingsView — MeetingList (today/upcoming/past from the live calendar) +
+ * MeetingWorkspace (detail + committed minutes records) — P8·7 slice 6.
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ * v1 doctrine: meetings ARE calendar events; minutes land via the
+ * meeting_minutes_writeback moat path and read back from files kind:"minutes".
+ */
+import { ApprovalCard } from "@/components/approvals/ApprovalCard";
+import { useApp } from "@/lib/app-context";
+import {
+    listApprovals,
+    listCalendarEvents,
+    listFiles,
+    type ApprovalRow,
+    type CalendarEventSummary,
+    type FileRow,
+} from "@/lib/coreClient";
+import { useCallback, useEffect, useState } from "react";
+
+type Group = "today" | "upcoming" | "past";
+
+function groupOf(ev: CalendarEventSummary, now: Date): Group {
+    const start = new Date(ev.starts_at);
+    const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const dayEnd = new Date(dayStart);
+    dayEnd.setDate(dayEnd.getDate() + 1);
+    if (start >= dayStart && start < dayEnd) return "today";
+    return start >= dayEnd ? "upcoming" : "past";
+}
+
+function minutesFor(files: FileRow[], eventId: string): FileRow[] {
+    return files.filter((f) => {
+        if (f.kind !== "minutes") return false;
+        try {
+            const m = JSON.parse(f.meta) as { meeting_id?: string };
+            return m.meeting_id === eventId;
+        } catch {
+            return f.name.includes(eventId);
+        }
+    });
+}
+
+export function MeetingsView({
+    onSelect,
+}: {
+    onSelect?: (ev: CalendarEventSummary | null) => void;
+}) {
+    const { session, product, locale, messages } = useApp();
+    const [events, setEvents] = useState<CalendarEventSummary[]>([]);
+    const [selected, setSelected] = useState<CalendarEventSummary | null>(null);
+    const [minutes, setMinutes] = useState<FileRow[]>([]);
+    const [pending, setPending] = useState<ApprovalRow[]>([]);
+    const [loading, setLoading] = useState(true);
+
+    const refresh = useCallback(async () => {
+        if (!session) return;
+        const opts = { token: session.token, product };
+        const from = new Date();
+        from.setDate(from.getDate() - 14);
+        const to = new Date();
+        to.setDate(to.getDate() + 14);
+        try {
+            const [evs, files, approvals] = await Promise.all([
+                listCalendarEvents(opts, from.toISOString(), to.toISOString()),
+                listFiles(opts),
+                listApprovals(opts, "pending"),
+            ]);
+            setEvents(evs);
+            setMinutes(files.filter((f) => f.kind === "minutes"));
+            setPending(approvals.filter((a) => a.action_kind === "meeting_minutes_writeback"));
+        } catch {
+            setEvents([]);
+        } finally {
+            setLoading(false);
+        }
+    }, [session, product]);
+
+    useEffect(() => {
+        void refresh();
+        const t = setInterval(() => void refresh(), 8000);
+        return () => clearInterval(t);
+    }, [refresh]);
+
+    const now = new Date();
+    const groups: { key: Group; label: string }[] = [
+        { key: "today", label: messages.todayMeetings },
+        { key: "upcoming", label: messages.upcoming },
+        { key: "past", label: messages.past },
+    ];
+    const fmt = (iso: string) =>
+        new Date(iso).toLocaleString(locale === "ja" ? "ja-JP" : "en-US", {
+            month: "short",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+        });
+
+    return (
+        <div className="flex h-full flex-col gap-6 lg:flex-row">
+            <section className="lg:w-[38%] lg:overflow-y-auto">
+                {loading ? (
+                    <p className="text-sm text-[var(--color-muted)]">…</p>
+                ) : events.length === 0 ? (
+                    <p className="text-sm text-[var(--color-muted)]">{messages.noMeetings}</p>
+                ) : (
+                    groups.map(({ key, label }) => {
+                        const list = events.filter((e) => groupOf(e, now) === key);
+                        if (list.length === 0) return null;
+                        return (
+                            <div key={key} className="mb-4">
+                                <h2 className="mb-1 text-xs font-medium uppercase tracking-wide text-[var(--color-muted)]">
+                                    {label}
+                                </h2>
+                                <ul className="stagger-in space-y-1.5">
+                                    {list.map((ev) => (
+                                        <li key={ev.event_id}>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setSelected(ev);
+                                                    onSelect?.(ev);
+                                                }}
+                                                className={`shinrai-card shinrai-card-interactive w-full p-3 text-left text-sm ${
+                                                    selected?.event_id === ev.event_id
+                                                        ? "border-[var(--accent)]"
+                                                        : ""
+                                                }`}
+                                            >
+                                                <span className="block truncate font-medium">
+                                                    {ev.title}
+                                                </span>
+                                                <span className="tabular text-xs text-[var(--color-muted)]">
+                                                    {fmt(ev.starts_at)}
+                                                    {ev.attendees.length > 0 &&
+                                                        ` · ${ev.attendees.length} ${messages.attendeesCount}`}
+                                                </span>
+                                            </button>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                        );
+                    })
+                )}
+            </section>
+            <section className="min-w-0 flex-1 lg:overflow-y-auto">
+                {pending.length > 0 && (
+                    <div className="stagger-in mb-4 space-y-3">
+                        {pending.map((d) => (
+                            <ApprovalCard
+                                key={d.draft_id}
+                                draft={{
+                                    draft_id: d.draft_id,
+                                    action_kind: d.action_kind as never,
+                                    title: d.title,
+                                    summary: d.summary,
+                                    expires_at: d.expires_at,
+                                }}
+                                onResolved={() => void refresh()}
+                            />
+                        ))}
+                    </div>
+                )}
+                {!selected ? (
+                    <p className="text-sm text-[var(--color-muted)]">{messages.pickMeeting}</p>
+                ) : (
+                    <article className="shinrai-card space-y-3 p-5">
+                        <h2 className="font-display text-xl font-semibold">{selected.title}</h2>
+                        <p className="tabular text-sm text-[var(--color-muted)]">
+                            {fmt(selected.starts_at)} – {fmt(selected.ends_at)}
+                        </p>
+                        {selected.attendees.length > 0 && (
+                            <p className="text-sm">
+                                <span className="text-[var(--color-muted)]">
+                                    {messages.attendeesCount}:
+                                </span>{" "}
+                                {selected.attendees.join(", ")}
+                            </p>
+                        )}
+                        {selected.description && (
+                            <p className="text-sm whitespace-pre-wrap">{selected.description}</p>
+                        )}
+                        <div>
+                            <h3 className="font-display mb-1 text-base font-semibold">
+                                {messages.minutes}
+                            </h3>
+                            {minutesFor(minutes, selected.event_id).length === 0 ? (
+                                <p className="text-sm text-[var(--color-muted)]">
+                                    {messages.noMinutes}
+                                </p>
+                            ) : (
+                                minutesFor(minutes, selected.event_id).map((m) => {
+                                    let md = "";
+                                    try {
+                                        md = (JSON.parse(m.meta) as { minutes_md?: string })
+                                            .minutes_md ?? "";
+                                    } catch {
+                                        md = "";
+                                    }
+                                    return (
+                                        <div
+                                            key={m.file_id}
+                                            className="mt-2 rounded-lg border border-[var(--line)] p-3 text-sm whitespace-pre-wrap"
+                                        >
+                                            {md || m.name}
+                                        </div>
+                                    );
+                                })
+                            )}
+                        </div>
+                    </article>
+                )}
+            </section>
+        </div>
+    );
+}
