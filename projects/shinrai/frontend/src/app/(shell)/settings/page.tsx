@@ -25,7 +25,7 @@ export default function SettingsPage() {
         } catch {
             setGoogle({ connected: false });
         }
-    }, [apiOpts]);
+    }, [session]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
         void loadGoogle();

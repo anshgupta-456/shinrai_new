@@ -50,7 +50,7 @@ export default function CalendarPage() {
             setLoading(false);
             setStatusChecked(true);
         }
-    }, [apiOpts, weekStart, messages.googleOAuthError]);
+    }, [session, weekStart]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
         void load();

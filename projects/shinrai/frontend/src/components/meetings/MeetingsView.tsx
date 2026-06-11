@@ -64,28 +64,54 @@ export function MeetingsView({
         from.setDate(from.getDate() - 14);
         const to = new Date();
         to.setDate(to.getDate() + 14);
-        try {
-            const [evs, files, approvals] = await Promise.all([
-                listCalendarEvents(opts, from.toISOString(), to.toISOString()),
-                listFiles(opts),
-                listApprovals(opts, "pending"),
-            ]);
-            setEvents(evs);
-            setAllFiles(files);
-            setMinutes(files.filter((f) => f.kind === "minutes"));
-            setPending(approvals.filter((a) => a.action_kind === "meeting_minutes_writeback"));
-        } catch {
-            setEvents([]);
-        } finally {
-            setLoading(false);
+        // partial-tolerant: one failing endpoint never blanks the page
+        const [evsR, filesR, approvalsR] = await Promise.allSettled([
+            listCalendarEvents(opts, from.toISOString(), to.toISOString()),
+            listFiles(opts),
+            listApprovals(opts, "pending"),
+        ]);
+        if (evsR.status === "fulfilled") setEvents(evsR.value);
+        if (filesR.status === "fulfilled") {
+            setAllFiles(filesR.value);
+            setMinutes(filesR.value.filter((f) => f.kind === "minutes"));
+        }
+        if (approvalsR.status === "fulfilled") {
+            setPending(
+                approvalsR.value.filter((a) => a.action_kind === "meeting_minutes_writeback"),
+            );
+        }
+        setLoading(false);
+    }, [session, product]);
+
+    /** local-data poll (files + approvals) every 8s; the Google calendar
+     *  fetch is quota-bearing — once on mount + every 60s only. */
+    const refreshLocal = useCallback(async () => {
+        if (!session) return;
+        const opts = { token: session.token, product };
+        const [filesR, approvalsR] = await Promise.allSettled([
+            listFiles(opts),
+            listApprovals(opts, "pending"),
+        ]);
+        if (filesR.status === "fulfilled") {
+            setAllFiles(filesR.value);
+            setMinutes(filesR.value.filter((f) => f.kind === "minutes"));
+        }
+        if (approvalsR.status === "fulfilled") {
+            setPending(
+                approvalsR.value.filter((a) => a.action_kind === "meeting_minutes_writeback"),
+            );
         }
     }, [session, product]);
 
     useEffect(() => {
         void refresh();
-        const t = setInterval(() => void refresh(), 8000);
-        return () => clearInterval(t);
-    }, [refresh]);
+        const tLocal = setInterval(() => void refreshLocal(), 8000);
+        const tCal = setInterval(() => void refresh(), 60000);
+        return () => {
+            clearInterval(tLocal);
+            clearInterval(tCal);
+        };
+    }, [refresh, refreshLocal]);
 
     const now = new Date();
     const groups: { key: Group; label: string }[] = [
