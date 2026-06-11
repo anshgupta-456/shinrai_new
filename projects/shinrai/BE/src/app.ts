@@ -17,9 +17,13 @@ import { filesRouter } from "./routes/files.ts";
 import { inboxRouter } from "./routes/inbox.ts";
 import { oauthRouter } from "./routes/oauth.ts";
 import { PRODUCT_HEADER } from "./lib/product.ts";
+import { createRequire } from "node:module";
 
 const DEFAULT_CORS_ORIGIN = "http://localhost:3137";
 const BOOT_MARKER = "shinrai-be-skeleton-p4s3";
+const require_ = createRequire(import.meta.url);
+const pkg = require_("../package.json");
+const VERSION = pkg.version;
 
 /** Strict CORS: reflect ONLY the configured FE origin; enumerate every verb the
  *  API uses (GET/POST/PATCH/DELETE/OPTIONS) + the headers the FE must send. */
@@ -57,7 +61,12 @@ export function buildApp(): express.Express {
     // health — unauthenticated liveness probe.
     app.get("/health", (_req, res) => {
         res.setHeader("Cache-Control", "no-store");
-        res.json({ service: "shinrai-core-be", boot_marker: BOOT_MARKER });
+        res.json({
+            service: "shinrai-core-be",
+            version: VERSION,
+            boot_marker: BOOT_MARKER,
+            ...(process.env.SHINRAI_GIT_COMMIT ? { commit: process.env.SHINRAI_GIT_COMMIT } : {}),
+        });
     });
 
     // the ns-gated stores.

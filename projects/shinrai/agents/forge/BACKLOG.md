@@ -20,7 +20,7 @@
   gates: brain
   spec: The POST /search endpoint should fail closed on malformed queries the way /index already guards chunks. Add validation: query must be a non-empty string after strip, and at most 2000 characters; violations raise the existing GuardRejection pattern with status 422 and bilingual EN+JA messages matching the file's existing style. Add pytest cases covering: empty string, whitespace-only, over-2000-chars, and a valid query still succeeding. Follow the existing test file's fixtures and patterns exactly. Do not change any other endpoint or behavior.
 
-- [ ] TASK: BE health endpoint reports version and commit
+- [x] TASK: BE health endpoint reports version and commit
   context: projects/shinrai/BE/src/app.ts, projects/shinrai/BE/package.json
   gates: BE
   spec: The GET /health route is defined in projects/shinrai/BE/src/app.ts (around line 58) and currently returns {service, boot_marker}. Add two fields to that JSON response: "version" — read the BE package.json "version" value at module load using node createRequire (import { createRequire } from "node:module"; const require_ = createRequire(import.meta.url); const pkg = require_("../package.json")) — do NOT use a static JSON import; and "commit" — from the environment variable SHINRAI_GIT_COMMIT, omitting the field entirely when unset or empty (spread-conditional like ...(process.env.SHINRAI_GIT_COMMIT ? { commit: process.env.SHINRAI_GIT_COMMIT } : {})). Change nothing else in app.ts: keep every other route, field, and the boot marker exactly as-is.
