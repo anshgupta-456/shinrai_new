@@ -65,12 +65,22 @@ export function filesRouter(): Router {
             res.status(404).json({ error: "not_found" });
             return;
         }
-        res.setHeader("Content-Type", MIME_BY_EXT[ext] ?? "application/octet-stream");
+        // Stored-XSS guard: ONLY render-safe types are served inline with a
+        // real MIME; anything else (html/svg/xml/…) is a forced download as
+        // octet-stream so uploaded markup can never execute on this origin.
+        const RENDER_INLINE = new Set([".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".tif", ".tiff"]);
+        const inline = RENDER_INLINE.has(ext);
+        res.setHeader(
+            "Content-Type",
+            inline ? (MIME_BY_EXT[ext] ?? "application/octet-stream") : "application/octet-stream",
+        );
         res.setHeader("Content-Length", String(info.size));
         res.setHeader(
             "Content-Disposition",
-            `inline; filename*=UTF-8''${encodeURIComponent(row.name)}`,
+            `${inline ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(row.name)}`,
         );
+        res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
+        res.setHeader("X-Content-Type-Options", "nosniff");
         blobStream(tenantOf(res), row.product, row.file_id, ext).pipe(res);
     });
 
