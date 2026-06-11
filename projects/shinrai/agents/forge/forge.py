@@ -113,14 +113,26 @@ def log(msg):
     print(f"[forge] {msg}", file=sys.stderr)
 
 
+SYSTEM_PROMPT = (
+    "You are the SHINRAI forge coder, a precise senior engineer. You respond "
+    "with ONLY one valid JSON object — no prose, no markdown fences, no "
+    "reasoning text before or after the JSON."
+)
+
+
 def ask_coder(base, prompt):
-    """One structured synth call. response_format json_object is MANDATORY on
-    this stack (the 2026-06-10 deliberation-spiral gotcha)."""
+    """One structured synth call. The system message + response_format are BOTH
+    required: gemma needs the json grammar (2026-06-10 deliberation-spiral
+    gotcha); north ignores the grammar but obeys the system message and reasons
+    INLINE without one (verified live 2026-06-11, probes 1-3)."""
     req = urllib.request.Request(
         base.rstrip("/") + "/chat/completions",
         data=json.dumps({
             "model": "forge-coder",
-            "messages": [{"role": "user", "content": prompt}],
+            "messages": [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
             "max_tokens": 32768,
             "temperature": 0.2,
             "response_format": {"type": "json_object"},
@@ -138,18 +150,21 @@ def ask_coder(base, prompt):
 
 
 def parse_patch(text):
-    """Fail-closed: no parse → no patch."""
-    m = re.search(r"\{.*\}", text, re.DOTALL)
-    if not m:
-        return None
-    try:
-        obj = json.loads(m.group(0))
-    except ValueError:
-        return None
-    files = obj.get("files")
-    if not isinstance(files, list) or not files:
-        return None
-    return obj
+    """Fail-closed: no parse → no patch. Tolerates inline reasoning around the
+    JSON (north) and leaked special tokens like <|END_OF_TURN_TOKEN|>: strips
+    them, then scans for the first balanced JSON object carrying files[]."""
+    text = re.sub(r"<\|[A-Za-z0-9_]+\|>", "", text)
+    dec = json.JSONDecoder()
+    for m in re.finditer(r"\{", text):
+        try:
+            obj, _ = dec.raw_decode(text, m.start())
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            files = obj.get("files")
+            if isinstance(files, list) and files:
+                return obj
+    return None
 
 
 def path_allowed(rel, worktree):
@@ -292,14 +307,22 @@ def main():
             answer = ask_coder(args.coder, prompt)
             patch = parse_patch(answer)
             if patch is None:
-                log("coder output not parseable — fail-closed")
+                log(f"coder output not parseable (round {rnd}) — burning a repair round")
                 (HERE / "proposals").mkdir(exist_ok=True)
                 (HERE / "proposals" / f"{ts}-UNPARSEABLE-r{rnd}.txt").write_text(answer)
-                return 2
+                feedback = ("===== PREVIOUS ATTEMPT REJECTED =====\n"
+                            "Your previous reply was NOT a single valid JSON object with a "
+                            "non-empty files[] list. Respond with ONLY the JSON object.\n")
+                ok = False
+                continue
             files, err = validate_patch(patch, wt)
             if err:
-                log(f"patch validation failed: {err} — fail-closed")
-                return 2
+                log(f"patch validation failed: {err} (round {rnd}) — burning a repair round")
+                feedback = ("===== PREVIOUS ATTEMPT REJECTED =====\n"
+                            f"Your previous patch was rejected before any gate ran: {err}. "
+                            "Only repo-relative paths outside the deny-list, within size caps.\n")
+                ok = False
+                continue
             if args.dry_run:
                 log(f"DRY-RUN: would write {[f['path'] for f in files]}")
                 print(json.dumps({"summary": patch.get("summary"), "files": [f["path"] for f in files]}, indent=2))
