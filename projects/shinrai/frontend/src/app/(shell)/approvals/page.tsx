@@ -1,58 +1,116 @@
 "use client";
 
+/**
+ * Approvals — pending queue + the resolved AUDIT TRAIL (P9: the moat's
+ * decision history is a product surface, not just a table).
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { useApp } from "@/lib/app-context";
-import { listApprovals } from "@/lib/coreClient";
+import { listApprovals, type ApprovalRow } from "@/lib/coreClient";
 import type { ApprovalActionKind } from "@core-events";
 import { useCallback, useEffect, useState } from "react";
 
-interface PendingDraft {
-    draft_id: string;
-    action_kind: ApprovalActionKind;
-    title: string;
-    summary: string;
-    expires_at?: string;
-}
+type Tab = "pending" | "approved" | "rejected";
 
 export default function ApprovalsPage() {
-    const { session, product, messages } = useApp();
-    const [drafts, setDrafts] = useState<PendingDraft[]>([]);
+    const { session, product, messages, locale } = useApp();
+    const [tab, setTab] = useState<Tab>("pending");
+    const [rows, setRows] = useState<ApprovalRow[]>([]);
 
     const reload = useCallback(async () => {
         if (!session) return;
-        const rows = await listApprovals({ token: session.token, product });
-        setDrafts(
-            rows.map((r) => ({
-                draft_id: r.draft_id,
-                action_kind: r.action_kind as ApprovalActionKind,
-                title: r.title,
-                summary: r.summary,
-                expires_at: r.expires_at,
-            })),
-        );
-    }, [session, product]);
+        try {
+            setRows(await listApprovals({ token: session.token, product }, tab));
+        } catch {
+            setRows([]);
+        }
+    }, [session, product, tab]);
 
     useEffect(() => {
         void reload();
     }, [reload]);
 
+    const tabs: { key: Tab; label: string }[] = [
+        { key: "pending", label: messages.approvalsTabPending },
+        { key: "approved", label: messages.approvalsTabApproved },
+        { key: "rejected", label: messages.approvalsTabRejected },
+    ];
+
     return (
-        <div className="h-full overflow-y-auto"><div className="mx-auto max-w-2xl p-6">
-            <h1 className="font-display mb-6 text-2xl font-semibold">{messages.pendingApprovals}</h1>
-            {drafts.length === 0 ? (
-                <p className="text-sm text-[var(--color-muted)]">{messages.noApprovals}</p>
-            ) : (
-                <div className="space-y-4">
-                    {drafts.map((d) => (
-                        <ApprovalCard
-                            key={d.draft_id}
-                            draft={d}
-                            onResolved={() => void reload()}
-                        />
+        <div className="h-full overflow-y-auto">
+            <div className="mx-auto max-w-2xl p-6">
+                <h1 className="font-display mb-4 text-2xl font-semibold">
+                    {messages.pendingApprovals}
+                </h1>
+                <div className="mb-6 flex gap-1 rounded-lg border border-[var(--line)] p-1 text-sm">
+                    {tabs.map((t) => (
+                        <button
+                            key={t.key}
+                            type="button"
+                            className={`flex-1 rounded-md px-3 py-1.5 transition ${
+                                tab === t.key
+                                    ? "bg-[var(--accent)] font-medium text-white"
+                                    : "hover:bg-[color-mix(in_srgb,var(--line)_40%,transparent)]"
+                            }`}
+                            onClick={() => setTab(t.key)}
+                        >
+                            {t.label}
+                        </button>
                     ))}
                 </div>
-            )}
-        </div>
+                {rows.length === 0 ? (
+                    <p className="text-sm text-[var(--color-muted)]">{messages.noApprovals}</p>
+                ) : tab === "pending" ? (
+                    <div className="space-y-4">
+                        {rows.map((d) => (
+                            <ApprovalCard
+                                key={d.draft_id}
+                                draft={{
+                                    draft_id: d.draft_id,
+                                    action_kind: d.action_kind as ApprovalActionKind,
+                                    title: d.title,
+                                    summary: d.summary,
+                                    expires_at: d.expires_at,
+                                }}
+                                onResolved={() => void reload()}
+                            />
+                        ))}
+                    </div>
+                ) : (
+                    <ul className="stagger-in space-y-3">
+                        {rows.map((d) => (
+                            <li key={d.draft_id} className="shinrai-card p-4 text-sm">
+                                <div className="mb-1 flex items-center gap-2">
+                                    <span className="text-xs tracking-wide text-[var(--color-muted)] uppercase">
+                                        {d.action_kind}
+                                    </span>
+                                    <span
+                                        className={`ml-auto rounded-full px-2 py-0.5 text-xs ${
+                                            tab === "approved"
+                                                ? "bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] text-[var(--color-success)]"
+                                                : "bg-[color-mix(in_srgb,var(--color-danger)_12%,transparent)] text-[var(--color-danger)]"
+                                        }`}
+                                    >
+                                        {tab === "approved"
+                                            ? messages.approvalsTabApproved
+                                            : messages.approvalsTabRejected}
+                                    </span>
+                                </div>
+                                <p className="font-medium">{d.title}</p>
+                                <p className="mt-1 text-[var(--color-muted)]">{d.summary}</p>
+                                {d.created_at && (
+                                    <p className="tabular mt-2 text-xs text-[var(--color-muted)]">
+                                        {new Date(d.created_at).toLocaleString(
+                                            locale === "ja" ? "ja-JP" : "en-US",
+                                        )}
+                                    </p>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
         </div>
     );
 }

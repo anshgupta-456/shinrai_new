@@ -399,3 +399,44 @@ export async function postTurn(
         }
     }
 }
+
+/* ── P9: original-file viewing (the bbox TRUST substrate) ──────────────── */
+
+export interface PageImage {
+    /** object URL — caller revokes via URL.revokeObjectURL when done */
+    url: string;
+    widthPts: number;
+    heightPts: number;
+    pageCount: number;
+}
+
+/** Fetch one rendered page of a stored original (PDF/image) as an object URL
+ *  plus its point-space dims, so citation bboxes scale onto the real page. */
+export async function getFilePage(
+    opts: ApiOptions,
+    fileId: string,
+    page: number,
+): Promise<PageImage | null> {
+    const res = await fetch(`/agent/files/${encodeURIComponent(fileId)}/pages/${page}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return {
+        url: URL.createObjectURL(blob),
+        widthPts: Number(res.headers.get("x-page-width-pts")) || 595,
+        heightPts: Number(res.headers.get("x-page-height-pts")) || 842,
+        pageCount: Number(res.headers.get("x-page-count")) || 1,
+    };
+}
+
+/** Fetch the stored original bytes (download / inline text preview). */
+export async function getFileContent(opts: ApiOptions, fileId: string): Promise<Blob | null> {
+    const res = await fetch(`/agent/files/${encodeURIComponent(fileId)}/content`, {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (!res.ok) return null;
+    return res.blob();
+}

@@ -1,0 +1,72 @@
+"""render.py — page-image rendering for the bbox TRUST overlay (P9).
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+Renders ONE page of a PDF (pypdfium2, BSD/Apache) or an image file to PNG so
+the FE can draw citation rectangles over the ORIGINAL document. Deterministic,
+offline, guarded by the same pixel budget as every other rasterization site.
+Returns (png_bytes, page_width_pt, page_height_pt, page_count); coordinates
+stay in the top-left-origin point space that coords.py mandates for bboxes,
+so scaling a bbox onto the PNG is a pure ratio.
+"""
+from __future__ import annotations
+
+import io
+
+from shinrai_ingest.guards import GuardRejection, check_pixel_budget
+
+RENDER_DPI = 150
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".tif", ".tiff", ".bmp"}
+
+
+def _ext_of(filename: str) -> str:
+    dot = filename.rfind(".")
+    return filename[dot:].lower() if dot >= 0 else ""
+
+
+def render_page(data: bytes, filename: str, page: int) -> tuple[bytes, float, float, int]:
+    """Render 1-based ``page`` to PNG. 422 on bad input — never crashes."""
+    ext = _ext_of(filename)
+    if ext in IMAGE_EXTS:
+        return _render_image(data)
+    return _render_pdf(data, page)
+
+
+def _render_image(data: bytes) -> tuple[bytes, float, float, int]:
+    from PIL import Image
+
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except Exception as exc:  # noqa: BLE001
+        raise GuardRejection(422, "unreadable image", "画像を読み込めません") from exc
+    # image pixel == its own coordinate space; report pixels as "points"
+    check_pixel_budget(img.width, img.height, 72.0)
+    out = io.BytesIO()
+    img.convert("RGB").save(out, format="PNG")
+    return out.getvalue(), float(img.width), float(img.height), 1
+
+
+def _render_pdf(data: bytes, page: int) -> tuple[bytes, float, float, int]:
+    import pypdfium2 as pdfium
+
+    try:
+        doc = pdfium.PdfDocument(data)
+    except Exception as exc:  # noqa: BLE001
+        raise GuardRejection(422, "unreadable PDF", "PDF を読み込めません") from exc
+    try:
+        count = len(doc)
+        if page < 1 or page > count:
+            raise GuardRejection(
+                422, f"page out of range (1..{count})", f"ページ範囲外です (1..{count})"
+            )
+        p = doc[page - 1]
+        w_pt, h_pt = float(p.get_width()), float(p.get_height())
+        check_pixel_budget(w_pt, h_pt, RENDER_DPI)
+        bitmap = p.render(scale=RENDER_DPI / 72.0)
+        pil = bitmap.to_pil()
+        out = io.BytesIO()
+        pil.save(out, format="PNG")
+        return out.getvalue(), w_pt, h_pt, count
+    finally:
+        doc.close()

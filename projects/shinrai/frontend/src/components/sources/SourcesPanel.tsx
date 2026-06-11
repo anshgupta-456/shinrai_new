@@ -2,7 +2,7 @@
 
 import type { AnswerCitation, CitationVerification } from "@core-events";
 import { useApp } from "@/lib/app-context";
-import { BboxOverlay } from "./BboxOverlay";
+import { PageEvidence } from "./PageEvidence";
 import { TrustScoreBadge } from "@/components/chat/TrustScoreBadge";
 
 interface SourcesPanelProps {
@@ -63,9 +63,13 @@ export function SourcesPanel({ citations, verifications, trustScores, activeRef,
                                     {c.evidence_type}
                                 </p>
                                 <p className="mt-2 line-clamp-4 text-[var(--fg)]">{c.title}</p>
-                                {active && c.bbox && (
+                                {active && (
                                     <div className="mt-3">
-                                        <BboxOverlay bbox={c.bbox} page={c.page_start} />
+                                        <PageEvidence
+                                            documentId={c.document_id}
+                                            page={c.page_start}
+                                            bbox={c.bbox ?? null}
+                                        />
                                     </div>
                                 )}
                             </button>

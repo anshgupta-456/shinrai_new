@@ -13,6 +13,7 @@ import { randomUUID } from "node:crypto";
 import { raw, Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
+import { extOf, putBlob } from "../lib/blobStore.ts";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const SIDECAR_TIMEOUT_MS = 300_000;
@@ -58,7 +59,7 @@ export function ingestRouter(): Router {
             form.set("tenant_id", tenant);
             form.set("product", product);
             form.set("file", new Blob([new Uint8Array(bytes)]), filename);
-            let parsed: { chunks?: unknown[]; tables?: unknown[] };
+            let parsed: { chunks?: unknown[]; tables?: unknown[]; regions?: unknown[] };
             try {
                 const r = await fetch(`${sidecarUrl()}/ingest`, {
                     method: "POST",
@@ -82,6 +83,39 @@ export function ingestRouter(): Router {
             }
             const chunks = Array.isArray(parsed.chunks) ? parsed.chunks : [];
 
+            // Deterministic chunk→bbox: union the layout regions (sidecar
+            // extractor coordinates — the VLM never draws boxes) whose text
+            // head appears inside the chunk on the chunk's start page.
+            const norm = (s: string) => s.replace(/\s+/g, "");
+            const regions = (Array.isArray(parsed.regions) ? parsed.regions : [])
+                .map((r) => (r ?? {}) as Record<string, unknown>)
+                .filter(
+                    (r) =>
+                        typeof r.page_number === "number" &&
+                        Array.isArray(r.bbox) &&
+                        r.bbox.length === 4 &&
+                        typeof r.content === "string" &&
+                        norm(r.content).length >= 8,
+                );
+            const bboxFor = (content: string, page: number): number[] | null => {
+                const hay = norm(content);
+                let box: number[] | null = null;
+                for (const r of regions) {
+                    if (r.page_number !== page) continue;
+                    if (!hay.includes(norm(r.content as string).slice(0, 30))) continue;
+                    const b = (r.bbox as number[]).map(Number);
+                    box = box
+                        ? [
+                              Math.min(box[0], b[0]),
+                              Math.min(box[1], b[1]),
+                              Math.max(box[2], b[2]),
+                              Math.max(box[3], b[3]),
+                          ]
+                        : b;
+                }
+                return box;
+            };
+
             // 2. Node-owned brain indexing (honest-skip when grounding is off)
             const fileId = `file_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
             let chunksIndexed = 0;
@@ -97,13 +131,19 @@ export function ingestRouter(): Router {
                                 : typeof o.content === "string"
                                   ? o.content
                                   : "";
+                        // GBrain /index reads page_number + bbox (top-left pts,
+                        // the coords.py law). Sidecar chunks carry page spans
+                        // only — the bbox comes from the region match above.
+                        // (Sending page_start under the wrong key was the
+                        // 2026-06-11 page=1 wiring bug.)
+                        const page = typeof o.page_start === "number" ? o.page_start : 1;
                         return {
                             index: i,
                             content,
                             char_start: typeof o.char_start === "number" ? o.char_start : 0,
                             char_end: typeof o.char_end === "number" ? o.char_end : 0,
-                            page_start: typeof o.page_start === "number" ? o.page_start : 1,
-                            page_end: typeof o.page_end === "number" ? o.page_end : 1,
+                            page_number: page,
+                            bbox: content ? bboxFor(content, page) : null,
                         };
                     })
                     .filter((c) => c.content.trim().length > 0);
@@ -138,7 +178,18 @@ export function ingestRouter(): Router {
                 }
             }
 
-            // 3. metadata row (ns from the handle, as always)
+            // 3. original bytes → ns-gated blob store (the bbox TRUST substrate)
+            const ext = extOf(filename);
+            let blobStored = false;
+            try {
+                putBlob(tenant, product, fileId, ext, bytes);
+                blobStored = true;
+            } catch (err) {
+                // eslint-disable-next-line no-console
+                console.warn("[ingest-proxy] blob store failed (file kept):", err);
+            }
+
+            // 4. metadata row (ns from the handle, as always)
             const h = getDb().open(tenant, product);
             const file = h.insertFile({
                 file_id: fileId,
@@ -146,7 +197,10 @@ export function ingestRouter(): Router {
                 kind,
                 folder,
                 size_bytes: bytes.length,
-                meta: chunksIndexed > 0 ? JSON.stringify({ chunks_indexed: chunksIndexed }) : "",
+                meta: JSON.stringify({
+                    ...(chunksIndexed > 0 ? { chunks_indexed: chunksIndexed } : {}),
+                    ...(blobStored ? { blob_ext: ext } : {}),
+                }),
             });
             res.status(201).json({ file, chunks_indexed: chunksIndexed });
         },

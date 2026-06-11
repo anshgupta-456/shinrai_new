@@ -11,6 +11,19 @@
 import { Router, type Request, type Response } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
+import type { FileRow } from "../types/shinraiDb.d.ts";
+import { blobInfo, blobStream, deleteBlob, MIME_BY_EXT } from "../lib/blobStore.ts";
+
+const RENDER_TIMEOUT_MS = 60_000;
+
+function blobExtOf(row: FileRow): string | null {
+    try {
+        const meta = JSON.parse(row.meta || "{}") as { blob_ext?: string };
+        return typeof meta.blob_ext === "string" ? meta.blob_ext : null;
+    } catch {
+        return null;
+    }
+}
 
 export function filesRouter(): Router {
     const router = Router();
@@ -39,6 +52,73 @@ export function filesRouter(): Router {
             return;
         }
         res.json({ file: row });
+    });
+
+    // GET /agent/files/:file_id/content — the stored ORIGINAL bytes (ns-gated).
+    router.get("/:file_id/content", requireAuth, (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        const row = h.getFile(req.params.file_id);
+        const ext = row ? blobExtOf(row) : null;
+        const info = row && ext !== null ? blobInfo(tenantOf(res), row.product, row.file_id, ext) : null;
+        if (!row || ext === null || !info) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        res.setHeader("Content-Type", MIME_BY_EXT[ext] ?? "application/octet-stream");
+        res.setHeader("Content-Length", String(info.size));
+        res.setHeader(
+            "Content-Disposition",
+            `inline; filename*=UTF-8''${encodeURIComponent(row.name)}`,
+        );
+        blobStream(tenantOf(res), row.product, row.file_id, ext).pipe(res);
+    });
+
+    // GET /agent/files/:file_id/pages/:n — page n rendered as PNG via the
+    // ingest sidecar (PDF/images). Headers carry the page size in points so
+    // the FE can scale citation bboxes onto the real page (the TRUST overlay).
+    router.get("/:file_id/pages/:n", requireAuth, async (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        const row = h.getFile(req.params.file_id);
+        const ext = row ? blobExtOf(row) : null;
+        const info = row && ext !== null ? blobInfo(tenantOf(res), row.product, row.file_id, ext) : null;
+        if (!row || ext === null || !info) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        const page = Number(req.params.n);
+        if (!Number.isInteger(page) || page < 1 || page > 2000) {
+            res.status(422).json({ error: "bad_page" });
+            return;
+        }
+        try {
+            const { readFileSync } = await import("node:fs");
+            const bytes = readFileSync(info.path);
+            const form = new FormData();
+            form.set("file", new Blob([new Uint8Array(bytes)]), row.name);
+            form.set("page", String(page));
+            const base = (process.env.SHINRAI_INGEST_URL || "http://127.0.0.1:8209").replace(/\/+$/, "");
+            const r = await fetch(`${base}/render`, {
+                method: "POST",
+                body: form,
+                signal: AbortSignal.timeout(RENDER_TIMEOUT_MS),
+            });
+            if (!r.ok) {
+                res.status(r.status === 422 ? 422 : 502).json({ error: "render_failed" });
+                return;
+            }
+            res.setHeader("Content-Type", "image/png");
+            for (const hdr of ["x-page-width-pts", "x-page-height-pts", "x-page-count"]) {
+                const v = r.headers.get(hdr);
+                if (v) res.setHeader(hdr, v);
+            }
+            res.send(Buffer.from(await r.arrayBuffer()));
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[files] render failed:", err);
+            res.status(502).json({ error: "render_failed" });
+        }
     });
 
     // POST /agent/files — insert a file record in this ns.
@@ -70,11 +150,14 @@ export function filesRouter(): Router {
     router.delete("/:file_id", requireAuth, (req, res) => {
         const h = handleFor(req, res);
         if (!h) return;
+        const row = h.getFile(req.params.file_id);
         const removed = h.deleteFile(req.params.file_id);
         if (removed === 0) {
             res.status(404).json({ error: "not_found" });
             return;
         }
+        const ext = row ? blobExtOf(row) : null;
+        if (row && ext !== null) deleteBlob(tenantOf(res), row.product, row.file_id, ext);
         res.status(204).end();
     });
 

@@ -6,6 +6,7 @@
  * Upload → BE /agent/ingest (raw bytes; BE parses via the sidecar and indexes
  * GBrain itself) → "Ingested · N chunks" chip → row in the table.
  */
+import { displayName } from "@/components/files/FileViewer";
 import { useApp } from "@/lib/app-context";
 import {
     deleteFile,
@@ -161,7 +162,7 @@ export function FilesView({
                                         }}
                                     >
                                         <td className="px-4 py-2.5">
-                                            <span className="font-medium">{r.name}</span>
+                                            <span className="font-medium">{displayName(r)}</span>
                                             {chunks !== null && (
                                                 <span className="ml-2 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-2 py-0.5 text-xs text-[var(--color-success)]">
                                                     {messages.ingested} · {chunks} {messages.chunks}

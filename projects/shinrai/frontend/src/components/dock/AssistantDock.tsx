@@ -6,12 +6,22 @@
  * context + suggestion chips + ask-composer; answers reuse the full turn
  * machinery (SSE trace, approval cards with the hanko stamp, citations) — so a
  * dock suggestion is a GOVERNED ACTION, not just text.
+ * P9: each page agent keeps its OWN conversation history (list/switch/resume/
+ * new via the ⋮ menu), hydrated from the BE turns store on reopen.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { AgentThread, type TraceTurn } from "@/components/trace/AgentThread";
 import { HankoSeal } from "@/components/brand/HankoSeal";
 import { useApp } from "@/lib/app-context";
-import { ingestFile, postTurn, upsertChat } from "@/lib/coreClient";
+import {
+    getChatTurns,
+    ingestFile,
+    listChats,
+    postTurn,
+    renameChat,
+    upsertChat,
+    type ChatRow,
+} from "@/lib/coreClient";
 import { reduceTurnEvent } from "@/lib/turnReducer";
 import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
@@ -22,7 +32,7 @@ export interface DockSuggestion {
 }
 
 interface AssistantDockProps {
-    /** Stable page key — keeps one dock conversation per page. */
+    /** Stable page key — scopes this dock's conversation history. */
     page: string;
     /** Page-scoped context injected under the user's ask (selected thread,
      *  file, meeting…). Keep it short and factual. */
@@ -34,28 +44,94 @@ function emptyTurn(id: string, role: "user" | "assistant", content = ""): TraceT
     return { id, role, content, drafts: [], citations: [], verifications: {}, planSteps: [] };
 }
 
+function newDockId(page: string): string {
+    return `dock-${page}-${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+}
+
 export function AssistantDock({ page, context, suggestions }: AssistantDockProps) {
     const { session, product, messages } = useApp();
     const router = useRouter();
     const [open, setOpen] = useState(false);
     const [wide, setWide] = useState(false);
     const [menuOpen, setMenuOpen] = useState(false);
+    const [history, setHistory] = useState<ChatRow[]>([]);
     const [attaching, setAttaching] = useState(false);
     const [turns, setTurns] = useState<TraceTurn[]>([]);
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
     const chatReady = useRef(false);
+    const hydrated = useRef(false);
     const lastAsk = useRef<string>("");
-    const chatId = `dock-${page}`;
+    const [chatId, setChatId] = useState(() => newDockId(page));
 
     if (!session) return null;
     const opts = { token: session.token, product };
+
+    /** legacy single chat (`dock-email`) stays visible + resumable */
+    const isPageChat = (c: ChatRow) =>
+        c.chat_id === `dock-${page}` || c.chat_id.startsWith(`dock-${page}-`);
+
+    const hydrateTurns = async (id: string) => {
+        try {
+            const rows = await getChatTurns(opts, id);
+            setTurns(
+                rows.map((r) => ({
+                    ...emptyTurn(`p_${r.seq}`, r.role === "user" ? "user" : "assistant", r.content),
+                    persona: r.persona || undefined,
+                })),
+            );
+        } catch {
+            setTurns([]);
+        }
+    };
+
+    const openDock = async () => {
+        setOpen(true);
+        if (hydrated.current) return;
+        hydrated.current = true;
+        // resume the most recent conversation for this page, if any
+        try {
+            const mine = (await listChats(opts)).filter(isPageChat);
+            setHistory(mine);
+            if (mine.length > 0) {
+                setChatId(mine[0].chat_id);
+                chatReady.current = true;
+                await hydrateTurns(mine[0].chat_id);
+            }
+        } catch {
+            /* fresh chat stays */
+        }
+    };
+
+    const switchChat = async (id: string) => {
+        setMenuOpen(false);
+        if (id === chatId) return;
+        setChatId(id);
+        chatReady.current = true;
+        await hydrateTurns(id);
+    };
+
+    const newChat = () => {
+        setMenuOpen(false);
+        setChatId(newDockId(page));
+        setTurns([]);
+        chatReady.current = false;
+    };
+
+    const refreshHistory = async () => {
+        try {
+            setHistory((await listChats(opts)).filter(isPageChat));
+        } catch {
+            /* keep stale list */
+        }
+    };
 
     const ask = async (prompt: string) => {
         if (busy || !prompt.trim()) return;
         lastAsk.current = prompt;
         setBusy(true);
-        if (!chatReady.current) {
+        const firstAsk = !chatReady.current;
+        if (firstAsk) {
             await upsertChat(opts, { chat_id: chatId, title: `✦ ${page}` }).catch(() => undefined);
             chatReady.current = true;
         }
@@ -74,6 +150,11 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                     prev.map((t) => (t.id === assistantId ? reduceTurnEvent(t, ev) : t)),
                 );
             });
+            if (firstAsk) {
+                // distinguishable history entries (the assistant-page pattern)
+                await renameChat(opts, chatId, `✦ ${prompt.slice(0, 40)}`).catch(() => undefined);
+                void refreshHistory();
+            }
         } catch (err) {
             setTurns((prev) =>
                 prev.map((t) =>
@@ -107,7 +188,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
             <button
                 type="button"
                 aria-label={messages.dockOpen}
-                onClick={() => setOpen(true)}
+                onClick={() => void openDock()}
                 className="shinrai-card shinrai-card-interactive fixed right-4 bottom-4 z-40 flex items-center gap-2 px-3 py-2 text-sm font-medium"
             >
                 <HankoSeal size={16} />
@@ -149,7 +230,10 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                         type="button"
                         aria-label={messages.menu}
                         className="shinrai-btn shinrai-btn-ghost px-2 text-xs"
-                        onClick={() => setMenuOpen((m) => !m)}
+                        onClick={() => {
+                            setMenuOpen((m) => !m);
+                            void refreshHistory();
+                        }}
                     >
                         ⋮
                     </button>
@@ -163,14 +247,29 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                     </button>
                 </div>
                 {menuOpen && (
-                    <div className="shinrai-card absolute top-full right-2 z-50 mt-1 w-56 p-1 text-sm shadow-[var(--shadow-2)]">
+                    <div className="shinrai-card absolute top-full right-2 z-50 mt-1 max-h-80 w-64 overflow-y-auto p-1 text-sm shadow-[var(--shadow-2)]">
                         <button
                             type="button"
-                            className="w-full rounded px-3 py-2 text-left hover:bg-[color-mix(in_srgb,var(--line)_50%,transparent)]"
-                            onClick={() => router.push(`/assistant?chat=${encodeURIComponent(chatId)}`)}
+                            className="w-full rounded px-3 py-2 text-left font-medium hover:bg-[color-mix(in_srgb,var(--line)_50%,transparent)]"
+                            onClick={newChat}
                         >
-                            {messages.dockHistory}
+                            ＋ {messages.newChat}
                         </button>
+                        {history.length > 0 && (
+                            <p className="px-3 pt-2 pb-1 text-xs font-medium tracking-wide text-[var(--color-muted)] uppercase">
+                                {messages.dockHistory}
+                            </p>
+                        )}
+                        {history.map((c) => (
+                            <button
+                                key={c.chat_id}
+                                type="button"
+                                className={`w-full truncate rounded px-3 py-2 text-left hover:bg-[color-mix(in_srgb,var(--line)_50%,transparent)] ${c.chat_id === chatId ? "bg-[color-mix(in_srgb,var(--accent)_10%,transparent)]" : ""}`}
+                                onClick={() => void switchChat(c.chat_id)}
+                            >
+                                {c.title || messages.untitledChat}
+                            </button>
+                        ))}
                     </div>
                 )}
             </header>
@@ -179,7 +278,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                     {messages.dockContextNote}
                 </p>
             )}
-            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <div className="min-h-0 flex-1 overflow-y-auto p-4" onClick={() => setMenuOpen(false)}>
                 {turns.length === 0 ? (
                     <div className="space-y-2">
                         <p className="text-sm text-[var(--color-muted)]">{messages.dockEmpty}</p>
