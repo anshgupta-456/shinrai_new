@@ -184,6 +184,14 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
   behind a clean orchestrator interface (a seam only — NO second model behind it, DECISIONS #6).
 - **Model doctrine:** official high-level models only (no custom finetunes for now); swap-by-env;
   engrave-by-metadata pre-GA (founder-gated). ONE model, NO TIERS (DECISIONS #6).
+- **Extend UI (extend-hq/ui) — evaluated 2026-06-11, ADOPT SELECTIVELY post-GA (FE polish track).**
+  MIT, shadcn-registry copy-in (source lands in OUR tree — doctrine-perfect: customizable, no vendor
+  runtime, no API key documented). 502★, prod-tested by Extend. Adopt: `pdf-viewer` +
+  `bounding-box-citations` (upgrade the hand-rolled P4·9 TRUST overlay), `docx/xlsx/csv viewers`
+  (real gap — sources panel can't preview office docs we ingest), `file-upload`/`thumbnail`
+  (composer). SKIP: e-signature (approvals are HMAC moat, not e-sign). Adoption gates: per-component
+  transitive-license check (the AGPL lesson — verify what the viewers wrap), chrome-devtools
+  zero-egress check (invariant #4), JA fixture render check (CJK undocumented). github.com/extend-hq/ui
 - **Knowhere (Ontos-AI) — evaluated 2026-06-11, NOT adopted; pattern-steal the hierarchy idea (eval-gated).**
   Founder raised the doc-memory layer github.com/Ontos-AI/knowhere (Apache-2.0, 1.2k stars, open-sourced
   2026-05-07). Verified blockers: default pipeline calls CLOUD LLMs (DeepSeek summarize, Qwen-VL image
