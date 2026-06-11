@@ -9,20 +9,33 @@ import { BboxOverlay } from "@/components/sources/BboxOverlay";
 import { useApp } from "@/lib/app-context";
 import { brainSearch, type BrainSearchResult } from "@/lib/coreClient";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export function BrainSearch({
     onSelect,
+    initialQuery,
 }: {
     onSelect?: (r: BrainSearchResult | null) => void;
+    /** Pre-filled query (the header GlobalSearch deep-link) — runs once. */
+    initialQuery?: string;
 }) {
     const { session, product, messages } = useApp();
     const router = useRouter();
-    const [query, setQuery] = useState("");
+    const [query, setQuery] = useState(initialQuery ?? "");
     const [results, setResults] = useState<BrainSearchResult[] | null>(null);
     const [active, setActive] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
+
+    // header deep-link: run the prefilled query once on mount
+    const autoRan = useRef(false);
+    useEffect(() => {
+        if (initialQuery && !autoRan.current) {
+            autoRan.current = true;
+            void search();
+        }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [initialQuery]);
 
     const search = async () => {
         if (!session || !query.trim() || busy) return;
