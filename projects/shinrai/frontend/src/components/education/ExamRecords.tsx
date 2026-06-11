@@ -19,9 +19,18 @@ interface ExamQuestion {
 
 function questionsOf(row: FileRow): ExamQuestion[] {
     try {
-        const m = JSON.parse(row.meta) as Record<string, string>;
-        const qs = JSON.parse(m.questions_json ?? "[]") as ExamQuestion[];
-        return Array.isArray(qs) ? qs : [];
+        const m = JSON.parse(row.meta) as Record<string, unknown>;
+        let raw = m.questions_json ?? m.questions ?? "[]";
+        if (typeof raw === "string") raw = JSON.parse(raw);
+        // tolerate object wrappers like {questions:[...]}
+        if (raw && !Array.isArray(raw) && typeof raw === "object") {
+            const o = raw as Record<string, unknown>;
+            raw = o.questions ?? o.items ?? [];
+        }
+        if (!Array.isArray(raw)) return [];
+        return raw.map((q) =>
+            typeof q === "string" ? { stem: q } : (q as ExamQuestion),
+        );
     } catch {
         return [];
     }

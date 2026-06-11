@@ -91,6 +91,14 @@ export default function AssistantPage() {
     }, [refreshChats, session, product]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
+        const prefill = sessionStorage.getItem("shinrai.composer.prefill");
+        if (prefill) {
+            setInput(prefill);
+            sessionStorage.removeItem("shinrai.composer.prefill");
+        }
+    }, []);
+
+    useEffect(() => {
         if (!session) return;
         void (async () => {
             const rows = await refreshChats();
