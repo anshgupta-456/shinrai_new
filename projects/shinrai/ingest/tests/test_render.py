@@ -98,3 +98,55 @@ def test_ingest_unsupported_binary_415(client):
     )
     assert r.status_code in (415, 422)
     assert "ja" in r.json()["error"]
+
+
+def test_ingest_image_via_ocr_lane(monkeypatch):
+    """Standalone images wrap into a 1px=1pt PDF and ride the NORMAL PDF
+    lane (no ImageMagick/gs, no network code in this tree)."""
+    import io
+
+    from PIL import Image
+
+    from shinrai_ingest.adapters.liteparse_text import LiteParseTextParser
+
+    seen = {}
+
+    class FakeItem:
+        def __init__(self):
+            self.text, self.confidence = "領収書", 0.97
+            self.x, self.y, self.width, self.height = 10.0, 5.0, 80.0, 15.0
+
+    class FakePage:
+        text = "領収書"
+        text_items = [FakeItem()]
+
+    class FakeResult:
+        pages = [FakePage()]
+
+    class FakeEngine:
+        def parse(self, path):
+            seen["suffix"] = str(path).rsplit(".", 1)[-1]
+            seen["bytes"] = open(path, "rb").read(5)
+            return FakeResult()
+
+    parser = LiteParseTextParser(ocr_server_url="http://ocr-test:8829/ocr")
+    monkeypatch.setattr(LiteParseTextParser, "_engine", lambda self: FakeEngine())
+    buf = io.BytesIO()
+    Image.new("RGB", (200, 100), "white").save(buf, format="PNG")
+    doc = parser.parse(buf.getvalue(), "receipt.png")
+    assert seen["suffix"] == "pdf" and seen["bytes"] == b"%PDF-"
+    assert doc.page_count == 1 and "領収書" in doc.text
+    assert doc.parser_meta["image_px"] == [200, 100]
+    assert doc.layout_regions and doc.layout_regions[0].bbox == [10.0, 5.0, 90.0, 20.0]
+
+
+def test_ingest_unsupported_binary_415(client):
+    r = client.post(
+        "/ingest",
+        data={"tenant_id": "t-a", "product": "corporate"},
+        files={"file": ("a.bin", b"\x00\x01\x02\xff\xfe binary", "application/octet-stream")},
+    )
+    assert r.status_code in (415, 422)
+    assert "ja" in r.json()["error"]
+
+
