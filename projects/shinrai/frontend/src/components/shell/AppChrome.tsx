@@ -25,13 +25,26 @@ const EDU_NAV = [
     { href: "/settings", key: "settings" as const },
 ];
 
-export function Sidebar() {
+export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
     const pathname = usePathname();
     const { messages, product } = useApp();
     const nav = product === "education" ? EDU_NAV : CORP_NAV;
 
     return (
-        <aside className="flex w-56 shrink-0 flex-col border-r border-[var(--line)] bg-[var(--surface)]">
+        <>
+            {open && (
+                <button
+                    type="button"
+                    aria-label={messages.close}
+                    className="fixed inset-0 z-30 bg-black/40 md:hidden"
+                    onClick={onClose}
+                />
+            )}
+            <aside
+                className={`fixed inset-y-0 left-0 z-40 flex w-56 shrink-0 flex-col border-r border-[var(--line)] bg-[var(--surface)] transition-transform duration-200 md:static md:translate-x-0 ${
+                    open ? "translate-x-0 shadow-[var(--shadow-3)]" : "-translate-x-full md:shadow-none"
+                }`}
+            >
             <div className="border-b border-[var(--line)] px-4 py-5">
                 <div className="flex items-center gap-2">
                     <HankoSeal size={24} />
@@ -48,6 +61,7 @@ export function Sidebar() {
                         <Link
                             key={item.href}
                             href={item.href}
+                            onClick={onClose}
                             className={`rounded-lg px-3 py-2 text-sm transition ${
                                 active
                                     ? "bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] font-medium text-[var(--accent)]"
@@ -59,19 +73,30 @@ export function Sidebar() {
                     );
                 })}
             </nav>
-        </aside>
+            </aside>
+        </>
     );
 }
 
-export function TopBar() {
+export function TopBar({ onMenu }: { onMenu?: () => void }) {
     const { session, messages, product, setProduct, locale, setLocale, setSession } = useApp();
 
     return (
-        <header className="flex items-center justify-between border-b border-[var(--line)] bg-[var(--surface)] px-6 py-3">
-            <div className="text-sm text-[var(--color-muted)]">
-                {session?.tenantId}
-                {" · "}
-                {product === "corporate" ? messages.corporate : messages.education}
+        <header className="flex items-center justify-between gap-2 border-b border-[var(--line)] bg-[var(--surface)] px-4 py-3 md:px-6">
+            <div className="flex min-w-0 items-center gap-2">
+                <button
+                    type="button"
+                    aria-label={messages.menu}
+                    className="shinrai-btn shinrai-btn-ghost px-2 md:hidden"
+                    onClick={onMenu}
+                >
+                    ☰
+                </button>
+                <div className="truncate text-sm text-[var(--color-muted)]">
+                    {session?.tenantId}
+                    {" · "}
+                    {product === "corporate" ? messages.corporate : messages.education}
+                </div>
             </div>
             <div className="flex items-center gap-2">
                 <select

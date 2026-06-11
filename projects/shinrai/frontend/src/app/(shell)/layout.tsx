@@ -3,11 +3,12 @@
 import { Sidebar, TopBar } from "@/components/shell/AppChrome";
 import { useApp } from "@/lib/app-context";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 export default function ShellLayout({ children }: { children: React.ReactNode }) {
     const { session } = useApp();
     const router = useRouter();
+    const [navOpen, setNavOpen] = useState(false);
 
     useEffect(() => {
         if (!session) router.replace("/login");
@@ -17,9 +18,9 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
 
     return (
         <div className="flex min-h-screen">
-            <Sidebar />
+            <Sidebar open={navOpen} onClose={() => setNavOpen(false)} />
             <div className="flex min-w-0 flex-1 flex-col">
-                <TopBar />
+                <TopBar onMenu={() => setNavOpen(true)} />
                 <div className="washi flex-1 overflow-hidden">{children}</div>
             </div>
         </div>
