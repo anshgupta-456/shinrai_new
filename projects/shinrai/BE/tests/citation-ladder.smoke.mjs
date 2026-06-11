@@ -37,7 +37,7 @@ assert.deepEqual(refs, [1, 2, 9]);
 
 const verdicts = verifyCitations(answer, citations);
 assert.equal(verdicts.length, 3);
-assert.equal(verdicts.find((v) => v.ref === 1)?.verdict, "supported");
-assert.equal(verdicts.find((v) => v.ref === 9)?.verdict, "unsupported");
+assert.equal(verdicts.find((v) => v.ref === 1)?.status, "supported");
+assert.equal(verdicts.find((v) => v.ref === 9)?.status, "unsupported");
 
 console.log("citation-ladder.smoke: ALL GREEN");

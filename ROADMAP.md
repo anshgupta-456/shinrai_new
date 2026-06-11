@@ -7,8 +7,12 @@
 > this agent's full project-brain context + memory, and ollama/gemma-code.
 > **We rebuild deliberately — better architecture, real datasets, and survivability first.**
 >
-> ▶ **LIVE STATUS: see `STATUS.md`.** P0–P3 ✅ DONE · P2 LLM stack LIVE (single-genius) · P4 build ladder IN PROGRESS
-> (moat✅ events✅ BE✅ → next = hermes vendor). Mac home = `~/Desktop/SHINRAI-WS`. Pushed to GitHub jaishy0x/SHINRAI + Forgejo.
+> ▶ **LIVE STATUS: see `STATUS.md` — AUTHORITATIVE (phase numbering + progress follow STATUS, not this file).**
+> P0–P4 ✅ DONE (full build ladder) · P5 fixtures ✅ · **P6 LIVE + P7 VERIFIED on public domains (2026-06-11)** ·
+> ▶ P8 IN PROGRESS (security✅ load✅ restore-drill✅ OAuth executors✅ → brand engraving + GA hardening).
+> NOTE: STATUS renumbered the later phases (ingest/retrieval landed as P4·6–P4·7; P5=real datasets,
+> P6=deploy, P7=verify). The sections below keep their original headings as a historical plan.
+> Mac home = `~/Desktop/SHINRAI-WS`. Pushed to GitHub jaishy0x/SHINRAI + Forgejo.
 
 ## P0 — SALVAGE  ✅ DONE
 - [x] Mac workspace = `~/Desktop/SHINRAI-WS` (founder-chosen; the SINGLE project root).
@@ -38,8 +42,9 @@
 - [x] Drive layout enforced: D:=hot (WSL, docker-data, active models, checkouts, secrets),
       E:=bulk (datasets/corpora, model+project archive, restic DR), F:=snapshots/scratch.
 - [x] Docker networks (`llm-stack-net`, `shinrai-net`) ✅. (supabase + cloudflared deferred to P6 product deploy.)
-- [ ] (P6) supabase self-host + cloudflared tunnel
-      (`shinrai.shristyverse.com` / `shinrai-api.shristyverse.com`) re-provisioned.
+- [x] cloudflared tunnel ✅ LIVE 2026-06-11 (containerized on `shinrai-net`;
+      `shinrai.shristyverse.com` / `shinrai-api.shristyverse.com` both 200).
+      supabase self-host: deferred — not needed by the current stack (ns-gated SQLite).
 - [x] Re-download models (all wiped, archived to E:): **Gemma 4 QAT** 26B-A4B-it-qat-q4_0 GGUF (genius) +
       12B-it-qat-q4_0 + mmproj (multimodal) → `/mnt/d/models/gemma4-qat/`;
       **bge-m3** + **bge-reranker-v2-m3** → `/mnt/d/models/retrieval/`; faster-whisper cache.
@@ -62,46 +67,49 @@
 >   20 adversarial findings fixed; AGPL-clean image (PDF+text+office/image funnel; gs excluded by
 >   --no-install-recommends); **recall gate founder-gated**, see STATUS.md) ·
 > **7 GBrain ✅** (degraded-mode RAG first) · **8 FE shell ✅** · **9 TRUST chain ✅** · **10 persona mesh + Education skeleton ✅**
-> **← NEXT: P5 real datasets**
+> **P5 fixtures ✅ · P6 deploy ✅ · P7 verify ✅ (STATUS numbering) — current work = P8 → GA**
 
 > **DESIGN OF RECORD: `docs/PRODUCT-DESIGN.md`** (founder vision 2026-06-10): hermes-agent soul ×
 > Odysseus skin × persona-mesh agents with visible handover × SOTA on-prem graph-RAG brain.
 Founder mandate: treat everything previously built as an OUTLINE. Keep what was proven; redesign the rest.
-- [ ] **Design doc first** (1 day, not weeks): two products (Corporate ⊥ Education) on one shell;
+- [x] **Design doc first** (1 day, not weeks): two products (Corporate ⊥ Education) on one shell;
       typed event bus (AG-UI-aligned, ~42 members — regenerate from knowledge);
       6-pt ns-gated data-plane store pattern (inbox·calendar·files·projects·brain·meetings·grading·exams·approvals·chats);
       **multi-agent handoff designed-in from day 1** (orchestrator ROLE on the one model + visible PLAN frames + peer handoff —
       not bolted onto a frozen genius); HMAC approve-then-send on every write path; Edu⟂Corp at every layer.
-- [ ] BE: Express+TS, genius-proxy seam kept BUT behind a clean orchestrator interface
+- [x] BE: Express+TS, genius-proxy seam kept BUT behind a clean orchestrator interface
       (a seam only — NO second model behind it; ADR-0005 evolved, DECISIONS #6).
-- [ ] FE: Next.js + Tailwind, the editorial brand (hanko seal + Fraunces/Inter + Zen Old Mincho/Zen Kaku Gothic),
+- [x] FE: Next.js + Tailwind, the editorial brand (hanko seal + Fraunces/Inter + Zen Old Mincho/Zen Kaku Gothic),
       the proven frontier-UX set rebuilt from knowledge: Activity rail, sources panel, canvas/export,
       composer attachments, chat search/rename/groups, cross-session memory, Projects.
-- [ ] Apply the Codex harvest (28 files) wherever the new FE/BE matches its shape.
+- [x] Apply the Codex harvest (28 files) wherever the new FE/BE matches its shape.
 
-## P5 — DOC-INGEST + RETRIEVAL (regenerate G1–G5; the code lives in this agent's context/memory)
-- [ ] `lib/doc_ingest` sidecar: parse+JA-chunk, tenant fail-closed, `tables[]` (G1),
-      ODL layout adapter w/ JVM-timeout+threadpool hardening (G2),
-      PaddleOCR-jpn density-gated OCR (G3, **+ the open security fix: per-page pixel-cap on rasterization
-      + PIL MAX_IMAGE_PIXELS** — flagged HIGH by review, fix at rebuild).
-- [ ] G4 rerank post-step (bge-reranker @ :8221 — contract already verified: POST /rerank {query,passages,top_n}).
-- [ ] G5 hybrid recall: JA tokenizer + RRF.
+## P5 — DOC-INGEST + RETRIEVAL  ✅ SHIPPED EARLY as STATUS P4·6–P4·7 (regenerated G1–G5)
+- [x] `lib/doc_ingest` sidecar → landed as `projects/shinrai/ingest/` (P4·6): LiteParse spine, tenant
+      fail-closed, `tables[]` via ODL w/ JVM-timeout+threadpool hardening, PaddleOCR-jpn density-gated OCR.
+      **Pixel-cap security fix CLOSED at P4·6 step 4** (per-page budget + PIL MAX_IMAGE_PIXELS).
+- [x] G4 rerank post-step (bge-reranker @ :8221 — live contract is llama.cpp `/v1/rerank {documents[]}` →
+      `relevance_score`; the pre-wipe `{passages[]}` shape is DEAD).
+- [x] G5 hybrid recall: Sudachi JA tokenizer + FTS5 BM25 + dense RRF → rerank (P4·7 GBrain).
 
-## P6 — REAL DATA (founder mandate: NO demo data)
-- [ ] License-vetted real internet datasets EN+JA for BOTH products: docs (gov white papers, e-Gov, PPC),
-      emails, calendars, meeting audio+transcripts, knowledge corpora — every format incl. voice.
-      Staging at WS `/mnt/e/ai/datasets/shinrai/`.
-- [ ] Seed pipelines write through the REAL ingest paths (files→auto-ingest→brain), not direct DB inserts.
+## P6 — REAL DATA  ✅ SHIPPED as STATUS P5 (merged main @ 75c08ae)
+- [x] License-vetted real fixtures EN+JA + `vet.py` gate + MHLW citation doc; WS E: archive.
+      (Deeper corpus growth continues post-GA as an ongoing track.)
+- [x] Seed pipelines write through the REAL ingest paths (files→auto-ingest→brain), not direct DB inserts.
 
-## P7 — DEPLOY + VERIFY (the standing rule)
-- [ ] Compose deploy on the WS; cloudflared ingress; smoke suites green
-      (HMAC 18/18+6/6, separation bites non-vacuous both directions, store smokes, contract smokes).
-- [ ] chrome-devtools full-stack verify on https://shinrai.shristyverse.com: every cockpit,
-      EN⟂JA zero leakage, moat mint→approve→land live, Edu⟂Corp bidirectional, console clean.
+## P7 — DEPLOY + VERIFY  ✅ DONE as STATUS P6+P7 (live domains 2026-06-11)
+- [x] Compose deploy on the WS; cloudflared ingress; smoke suites green
+      (HMAC 20/20+6/6, separation bites non-vacuous both directions, store smokes, contract smokes).
+- [x] chrome-devtools full-stack verify on https://shinrai.shristyverse.com: login (corp+edu),
+      EN⟂JA, Edu⟂Corp cross-ns 404, `ws-full-verify.sh` 19/19, `ws-product-smoke.sh` ALL GREEN.
 
-## P8 — HARDENING & GA GATES
-- [ ] Security pass (SSRF guard, prompt-injection fences, token-at-rest, RLS).
+## P8 — HARDENING & GA GATES  ▶ IN PROGRESS
+- [x] Security pass (dev-login default OFF + tenant allowlist; JWT secret runtime-only; min-32 secrets;
+      moat token stripped from SSE).
 - [ ] Brand engraving reconciliation (metadata-only on official QAT re-saves — founder-gated).
-- [ ] 10-concurrent load verify; backup/restore DRILL (restore a snapshot to prove the loop works).
+- [x] 10-concurrent load verify (`ops/ws-load-verify.sh` 10×5: BE p95=9ms, gbrain p95=2393ms, genius p95=1134ms);
+      backup/restore DRILL (`ops/ws-restore-drill.sh` — F:+E: byte-identical probe restore).
+- [ ] Rotate Cloudflare tunnel token + Google OAuth client secret (both transited chat — see STATUS).
+- [ ] FOUNDER: GCP redirect URIs + Connect Google → live mint→approve→Gmail/Calendar smoke (P8·4).
 
 **Cadence:** each phase = goals executed via /loop until chrome-verified; commit + PUSH TO FORGEJO at every green step.

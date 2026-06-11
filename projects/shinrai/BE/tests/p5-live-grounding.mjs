@@ -34,11 +34,11 @@ assert.ok(en.citations[0].page_start >= 1);
 const jaAnswer = "漏えいが発生した場合の報告義務について説明します [1]。";
 const verdicts = verifyCitations(jaAnswer, ja.citations);
 assert.equal(verdicts.length, 1);
-assert.equal(verdicts[0].verdict, "supported");
+assert.equal(verdicts[0].status, "supported");
 assert.equal(verdicts[0].ref, 1);
 
 const bad = verifyCitations("See also [9].", ja.citations);
-assert.equal(bad.find((v) => v.ref === 9)?.verdict, "unsupported");
+assert.equal(bad.find((v) => v.ref === 9)?.status, "unsupported");
 
 console.log("p5-live-grounding: ALL GREEN");
 console.log(
