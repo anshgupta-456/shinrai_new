@@ -92,7 +92,7 @@ export function TopBar({ onMenu }: { onMenu?: () => void }) {
                 >
                     ☰
                 </button>
-                <div className="truncate text-sm text-[var(--color-muted)]">
+                <div className="hidden truncate text-sm text-[var(--color-muted)] sm:block">
                     {session?.tenantId}
                     {" · "}
                     {product === "corporate" ? messages.corporate : messages.education}
@@ -117,7 +117,7 @@ export function TopBar({ onMenu }: { onMenu?: () => void }) {
                 </select>
                 <button
                     type="button"
-                    className="shinrai-btn shinrai-btn-ghost"
+                    className="shinrai-btn shinrai-btn-ghost whitespace-nowrap"
                     onClick={() => setSession(null)}
                 >
                     {messages.signOut}
