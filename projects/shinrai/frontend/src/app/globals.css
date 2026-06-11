@@ -10,15 +10,16 @@
   --color-muted: #78716c;
   --color-success: #2d6a4f;
   --color-danger: #9b2226;
-  /* next/font registers HASHED family names on --font-fraunces/--font-inter
-     (literal "Fraunces" never resolved — latent brand bug fixed 2026-06-11);
-     the Zen families are fontsource-self-hosted under their REAL names. */
-  --font-display: var(--font-fraunces), "Zen Old Mincho", Georgia, serif;
-  --font-body: var(--font-inter), "Zen Kaku Gothic New", system-ui, sans-serif;
 }
 
 :root {
   color-scheme: light;
+  /* font tokens live OUTSIDE @theme: Tailwind v4 emits @theme font values
+     containing var() references as EMPTY (verified live 2026-06-11).
+     next/font registers HASHED names on --font-fraunces/--font-inter; the Zen
+     families are fontsource-self-hosted under their REAL names. */
+  --font-display: var(--font-fraunces), "Zen Old Mincho", Georgia, serif;
+  --font-body: var(--font-inter), "Zen Kaku Gothic New", system-ui, sans-serif;
   --bg: var(--color-cream);
   --fg: var(--color-ink);
   --surface: var(--color-panel);
