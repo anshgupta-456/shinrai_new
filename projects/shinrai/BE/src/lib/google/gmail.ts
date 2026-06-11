@@ -90,10 +90,14 @@ function mapMessage(msg: GmailMessage): InboxMessage {
 
 export async function listThreads(
     accessToken: string,
-    maxResults = 50,
+    maxResults = 15,
 ): Promise<InboxThreadSummary[]> {
+    // QUOTA DOCTRINE (2026-06-11, learned at 429): listing uses metadata-format
+    // thread fetches (1-2 quota units) — full bodies load only on thread open.
+    // 50×full-format burned ~500 units per refresh and exhausted the
+    // unverified-app Gmail quota; app verification is the GA-side fix.
     const url = new URL("https://gmail.googleapis.com/gmail/v1/users/me/threads");
-    url.searchParams.set("maxResults", String(maxResults));
+    url.searchParams.set("maxResults", String(Math.min(maxResults, 25)));
     url.searchParams.set("labelIds", "INBOX");
     const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
     if (!res.ok) {
@@ -104,7 +108,7 @@ export async function listThreads(
     const threads = data.threads ?? [];
     const out: InboxThreadSummary[] = [];
     for (const t of threads.slice(0, maxResults)) {
-        const detail = await getThread(accessToken, t.id);
+        const detail = await getThreadMeta(accessToken, t.id);
         const last = detail.messages.at(-1);
         if (!last) continue;
         const unread = detail.messages.some((m) =>
@@ -122,6 +126,22 @@ export async function listThreads(
         });
     }
     return out;
+}
+
+/** Metadata-only thread fetch — headers + snippet, ~1-2 quota units. */
+async function getThreadMeta(accessToken: string, threadId: string): Promise<InboxThreadDetail> {
+    const url =
+        `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}` +
+        `?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`;
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!res.ok) {
+        const detail = await res.text().catch(() => "");
+        throw new Error(`Gmail getThreadMeta failed: ${res.status} ${detail.slice(0, 300)}`);
+    }
+    const data = (await res.json()) as GmailThread;
+    const messages = (data.messages ?? []).map(mapMessage);
+    const subject = messages[0]?.subject ?? "";
+    return { thread_id: data.id, subject, messages };
 }
 
 export async function getThread(accessToken: string, threadId: string): Promise<InboxThreadDetail> {
