@@ -94,8 +94,14 @@ Rules:
 - NEVER touch: the moat (projects/shinrai/moat/), events/protocol.ts, vendored \
 hermes, agents/kaizen/, agents/forge/, ops/, deploy/ — proposals naming them \
 are discarded.
-- Respond with ONLY a JSON object, no other text:
-{{"summary": "<one line>", "files": [{{"path": "<repo-relative>", "content": "<entire new file content>"}}], "notes": "<anything the reviewer must know>"}}
+- Respond in EXACTLY this format, with NO other commentary before or after:
+
+SUMMARY: <one line describing the change>
+=== FILE: <repo-relative path> ===
+<entire new file content>
+=== END FILE ===
+
+(repeat the FILE block for every changed/created file)
 
 {feedback}
 ===== CURRENT FILES =====
@@ -115,28 +121,31 @@ def log(msg):
 
 SYSTEM_PROMPT = (
     "You are the SHINRAI forge coder, a precise senior engineer. You respond "
-    "with ONLY one valid JSON object — no prose, no markdown fences, no "
-    "reasoning text before or after the JSON."
+    "in exactly the output format the task specifies — no extra commentary, "
+    "no markdown fences, no reasoning text outside the format."
 )
 
 
 def ask_coder(base, prompt):
-    """One structured synth call. The system message + response_format are BOTH
-    required: gemma needs the json grammar (2026-06-10 deliberation-spiral
-    gotcha); north ignores the grammar but obeys the system message and reasons
-    INLINE without one (verified live 2026-06-11, probes 1-3)."""
+    """One structured synth call. North (cohere2) verified live 2026-06-11:
+    json_object grammar is NOT enforced by its image and JSON-escaping whole
+    file bodies makes it ramble to ctx-end — the sectioned format + system
+    message is the reliable dialect. FORGE_JSON_MODE=1 re-adds the grammar for
+    gemma-backed runs (the 2026-06-10 deliberation-spiral gotcha)."""
+    payload = {
+        "model": "forge-coder",
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ],
+        "max_tokens": int(os.environ.get("FORGE_MAX_TOKENS", "16384")),
+        "temperature": 0.2,
+    }
+    if os.environ.get("FORGE_JSON_MODE") == "1":
+        payload["response_format"] = {"type": "json_object"}
     req = urllib.request.Request(
         base.rstrip("/") + "/chat/completions",
-        data=json.dumps({
-            "model": "forge-coder",
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                {"role": "user", "content": prompt},
-            ],
-            "max_tokens": 32768,
-            "temperature": 0.2,
-            "response_format": {"type": "json_object"},
-        }).encode(),
+        data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json"},
     )
     with urllib.request.urlopen(req, timeout=1800) as r:
@@ -149,11 +158,24 @@ def ask_coder(base, prompt):
     return msg.get("content") or ""
 
 
+FILE_BLOCK_RE = re.compile(
+    r"^=== FILE: (?P<path>\S+) ===\n(?P<content>.*?)\n=== END FILE ===",
+    re.MULTILINE | re.DOTALL,
+)
+
+
 def parse_patch(text):
-    """Fail-closed: no parse → no patch. Tolerates inline reasoning around the
-    JSON (north) and leaked special tokens like <|END_OF_TURN_TOKEN|>: strips
-    them, then scans for the first balanced JSON object carrying files[]."""
+    """Fail-closed: no parse → no patch. Primary dialect = sectioned FILE
+    blocks; JSON object with files[] accepted as fallback. Leaked special
+    tokens like <|END_OF_TURN_TOKEN|> are stripped first."""
     text = re.sub(r"<\|[A-Za-z0-9_]+\|>", "", text)
+    blocks = FILE_BLOCK_RE.findall(text)
+    if blocks:
+        sm = re.search(r"^SUMMARY:[ \t]*(.+)$", text, re.MULTILINE)
+        return {
+            "summary": sm.group(1).strip() if sm else "",
+            "files": [{"path": p, "content": c} for p, c in blocks],
+        }
     dec = json.JSONDecoder()
     for m in re.finditer(r"\{", text):
         try:
@@ -311,8 +333,9 @@ def main():
                 (HERE / "proposals").mkdir(exist_ok=True)
                 (HERE / "proposals" / f"{ts}-UNPARSEABLE-r{rnd}.txt").write_text(answer)
                 feedback = ("===== PREVIOUS ATTEMPT REJECTED =====\n"
-                            "Your previous reply was NOT a single valid JSON object with a "
-                            "non-empty files[] list. Respond with ONLY the JSON object.\n")
+                            "Your previous reply did not follow the required output format. "
+                            "Respond with ONLY: a SUMMARY line, then one FILE block per file "
+                            "(=== FILE: <path> === ... === END FILE ===). No other text.\n")
                 ok = False
                 continue
             files, err = validate_patch(patch, wt)
