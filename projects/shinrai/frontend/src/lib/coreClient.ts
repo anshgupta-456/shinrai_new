@@ -54,6 +54,42 @@ export async function upsertChat(
     return data.chat;
 }
 
+
+export interface TurnRow {
+    seq: number;
+    role: "user" | "assistant";
+    content: string;
+    persona: string;
+    created_at: string;
+}
+
+export async function getChatTurns(opts: ApiOptions, chatId: string): Promise<TurnRow[]> {
+    const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}/turns`, {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`getChatTurns ${res.status}`);
+    const data = (await res.json()) as { turns: TurnRow[] };
+    return data.turns;
+}
+
+export async function renameChat(opts: ApiOptions, chatId: string, title: string): Promise<void> {
+    const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}`, {
+        method: "PATCH",
+        headers: headers(opts),
+        body: JSON.stringify({ title }),
+    });
+    if (!res.ok) throw new Error(`renameChat ${res.status}`);
+}
+
+export async function deleteChat(opts: ApiOptions, chatId: string): Promise<void> {
+    const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}`, {
+        method: "DELETE",
+        headers: headers(opts),
+    });
+    if (!res.ok && res.status !== 404) throw new Error(`deleteChat ${res.status}`);
+}
+
 export async function listApprovals(opts: ApiOptions, status = "pending"): Promise<ApprovalRow[]> {
     const res = await fetch(`/agent/approvals?status=${encodeURIComponent(status)}`, {
         headers: headers(opts),

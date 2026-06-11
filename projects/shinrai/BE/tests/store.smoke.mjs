@@ -106,6 +106,30 @@ check("files: insert + list + get + delete round-trip", () => {
     assert.equal(h.deleteFile("nope"), 0);
 });
 
+check("chat_turns: append/list ns-gated transcript; delete cascades", () => {
+    const h2 = db.open("tenant-x", "corporate");
+    h2.upsertChat({ chat_id: "ct1", title: "t" });
+    const t1 = h2.appendTurn("ct1", { role: "user", content: "hello" });
+    const t2 = h2.appendTurn("ct1", { role: "assistant", content: "world", persona: "assistant" });
+    assert.equal(t1.seq, 1);
+    assert.equal(t2.seq, 2);
+    const turns = h2.listTurns("ct1");
+    assert.equal(turns.length, 2);
+    assert.equal(turns[0].role, "user");
+    assert.equal(turns[1].content, "world");
+    assert.equal(turns[1].persona, "assistant");
+
+    // separation: another ns sees an empty transcript for the same id
+    const foreign = db.open("tenant-x", "education");
+    assert.equal(foreign.listTurns("ct1").length, 0);
+    const other = db.open("tenant-y", "corporate");
+    assert.equal(other.listTurns("ct1").length, 0);
+
+    // delete cascades the transcript
+    assert.equal(h2.deleteChat("ct1"), 1);
+    assert.equal(h2.listTurns("ct1").length, 0);
+});
+
 db.close();
 rmSync(dir, { recursive: true, force: true });
 

@@ -1,6 +1,7 @@
 "use client";
 
 import { Sidebar, TopBar } from "@/components/shell/AppChrome";
+import { ToastHost } from "@/components/shell/Toast";
 import { useApp } from "@/lib/app-context";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -22,6 +23,7 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
             <div className="flex min-w-0 flex-1 flex-col">
                 <TopBar onMenu={() => setNavOpen(true)} />
                 <div className="washi flex-1 overflow-hidden">{children}</div>
+                <ToastHost />
             </div>
         </div>
     );

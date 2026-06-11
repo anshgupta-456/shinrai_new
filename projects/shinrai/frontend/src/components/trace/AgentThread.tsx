@@ -3,9 +3,18 @@
 import type { AnswerCitation, ApprovalActionKind, CitationVerification, PlanStep } from "@core-events";
 import { ApprovalCard, type ApprovalDraftView } from "@/components/approvals/ApprovalCard";
 import { HandoverBanner, PlanWindow } from "@/components/trace/PlanWindow";
+import { MemoriesChip, ToolCallRows, TurnNotices } from "@/components/trace/TraceChips";
 import { useApp } from "@/lib/app-context";
 import { personaLabel } from "@/lib/i18n";
 import { useMemo } from "react";
+
+export interface ToolRow {
+    tool_id: string;
+    name: string;
+    state: "running" | "done" | "failed";
+    note?: string;
+    elapsed_ms?: number;
+}
 
 export interface TraceTurn {
     id: string;
@@ -16,8 +25,14 @@ export interface TraceTurn {
     drafts: ApprovalDraftView[];
     citations: AnswerCitation[];
     verifications: Record<number, CitationVerification>;
+    /** Per-citation trust score (0..1) from citation_verification frames. */
+    trustScores?: Record<number, number>;
     handover?: { from: string; to: string; reason?: string };
     planSteps: PlanStep[];
+    tools?: ToolRow[];
+    memories?: { count: number; items?: { kind: string; preview: string }[] };
+    /** Honest-disclosure notices: model_fallback | compacted | budget_exceeded. */
+    notices?: string[];
     streaming?: boolean;
     error?: string;
 }
@@ -64,6 +79,9 @@ export function AgentThread({
                         <div className="prose-assistant">
                             {renderContent(turn.content, turn.citations, activeCitationRef, onCitationClick)}
                         </div>
+                        {turn.memories && <MemoriesChip memories={turn.memories} />}
+                        {turn.tools && turn.tools.length > 0 && <ToolCallRows tools={turn.tools} />}
+                        {turn.notices && turn.notices.length > 0 && <TurnNotices notices={turn.notices} />}
                         {turn.thinking && (
                             <details className="mt-3 text-xs text-[var(--color-muted)]">
                                 <summary>{messages.cotLabel}</summary>

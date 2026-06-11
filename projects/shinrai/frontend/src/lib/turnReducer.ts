@@ -1,0 +1,145 @@
+/**
+ * turnReducer.ts — the SSE event switch as a pure function (P8·7 slice 1).
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ *
+ * The assistant page applies every ShinraiEvent to the streaming turn through
+ * here; keeping it pure makes the event coverage reviewable and testable.
+ */
+import type { TraceTurn, ToolRow } from "@/components/trace/AgentThread";
+import { parseApprovalDraft } from "@/components/trace/AgentThread";
+import type { AnswerCitation, CitationVerification, PlanStep } from "@core-events";
+
+export type AnyEvent = Record<string, unknown>;
+
+/** Apply one event to the streaming assistant turn (pure — returns a new turn). */
+export function reduceTurnEvent(turn: TraceTurn, ev: AnyEvent): TraceTurn {
+    const type = ev.type;
+    switch (type) {
+        case "text_delta":
+            return typeof ev.delta === "string"
+                ? { ...turn, content: turn.content + ev.delta }
+                : turn;
+        case "thinking_delta":
+            return typeof ev.delta === "string"
+                ? { ...turn, thinking: (turn.thinking ?? "") + ev.delta }
+                : turn;
+        case "message":
+            return typeof ev.content === "string"
+                ? {
+                      ...turn,
+                      content: ev.content,
+                      persona: typeof ev.persona === "string" ? ev.persona : turn.persona,
+                  }
+                : turn;
+        case "agent_sources":
+            return Array.isArray(ev.citations)
+                ? { ...turn, citations: ev.citations as AnswerCitation[] }
+                : turn;
+        case "citation_verification": {
+            if (typeof ev.ref !== "number" || typeof ev.status !== "string") return turn;
+            const next: TraceTurn = {
+                ...turn,
+                verifications: {
+                    ...turn.verifications,
+                    [ev.ref]: ev.status as CitationVerification,
+                },
+            };
+            if (typeof ev.trust_score === "number") {
+                next.trustScores = { ...turn.trustScores, [ev.ref]: ev.trust_score };
+            }
+            return next;
+        }
+        case "approval_draft": {
+            const draft = parseApprovalDraft(ev);
+            return draft ? { ...turn, drafts: [...turn.drafts, draft] } : turn;
+        }
+        case "agent_handover":
+            return {
+                ...turn,
+                handover: {
+                    from: String(ev.from ?? ""),
+                    to: String(ev.to ?? ""),
+                    reason: typeof ev.reason === "string" ? ev.reason : undefined,
+                },
+                persona: String(ev.to ?? turn.persona),
+            };
+        case "agent_plan":
+            return Array.isArray(ev.steps)
+                ? { ...turn, planSteps: ev.steps as PlanStep[] }
+                : turn;
+        case "agent_plan_step":
+            return {
+                ...turn,
+                planSteps: turn.planSteps.map((s) =>
+                    s.id === ev.id ? { ...s, status: ev.status as PlanStep["status"] } : s,
+                ),
+            };
+        case "tool_call_start": {
+            if (typeof ev.tool_id !== "string") return turn;
+            const row: ToolRow = {
+                tool_id: ev.tool_id,
+                name: String(ev.name ?? ""),
+                state: "running",
+            };
+            return { ...turn, tools: [...(turn.tools ?? []), row] };
+        }
+        case "tool_progress":
+            return {
+                ...turn,
+                tools: (turn.tools ?? []).map((t) =>
+                    t.tool_id === ev.tool_id
+                        ? { ...t, note: typeof ev.note === "string" ? ev.note : t.note }
+                        : t,
+                ),
+            };
+        case "tool_call_done":
+            return {
+                ...turn,
+                tools: (turn.tools ?? []).map((t) =>
+                    t.tool_id === ev.tool_id
+                        ? {
+                              ...t,
+                              state: ev.ok === false ? "failed" : "done",
+                              elapsed_ms:
+                                  typeof ev.elapsed_ms === "number" ? ev.elapsed_ms : undefined,
+                              note: typeof ev.summary === "string" ? ev.summary : t.note,
+                          }
+                        : t,
+                ),
+            };
+        case "memories_used":
+            return typeof ev.count === "number"
+                ? {
+                      ...turn,
+                      memories: {
+                          count: ev.count,
+                          items: Array.isArray(ev.items)
+                              ? (ev.items as { kind: string; preview: string }[])
+                              : undefined,
+                      },
+                  }
+                : turn;
+        case "model_fallback":
+            return { ...turn, notices: [...(turn.notices ?? []), "model_fallback"] };
+        case "compacted":
+            return { ...turn, notices: [...(turn.notices ?? []), "compacted"] };
+        case "budget_exceeded":
+            return { ...turn, notices: [...(turn.notices ?? []), "budget_exceeded"] };
+        case "run_error":
+            return {
+                ...turn,
+                error: typeof ev.message === "string" ? ev.message : "run error",
+                streaming: false,
+            };
+        case "run_finished":
+            return { ...turn, streaming: false };
+        default:
+            return turn;
+    }
+}
+
+/** ui_control side-channel (toast/refetch/navigate) — not turn state. */
+export function uiControlOf(ev: AnyEvent): { action: string; target?: string } | null {
+    if (ev.type !== "ui_control" || typeof ev.action !== "string") return null;
+    return { action: ev.action, target: typeof ev.target === "string" ? ev.target : undefined };
+}

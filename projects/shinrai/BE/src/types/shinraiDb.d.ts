@@ -38,6 +38,27 @@ export interface FileRow {
 
 /** Fields a caller may set when upserting a chat (ns columns are NOT accepted —
  *  they are fixed by the handle). */
+/** A persisted transcript row (the chat's message history, ns-gated). */
+export interface TurnRow {
+    tenant_id: string;
+    product: Product;
+    chat_id: string;
+    /** 1-based monotone sequence within (ns, chat). */
+    seq: number;
+    role: "user" | "assistant";
+    content: string;
+    /** Persona key for assistant turns; '' otherwise. */
+    persona: string;
+    created_at: string;
+}
+
+export interface TurnInsert {
+    role: "user" | "assistant";
+    content: string;
+    persona?: string;
+    created_at?: string;
+}
+
 export interface ChatUpsert {
     chat_id: string;
     title: string;
@@ -122,6 +143,8 @@ export interface ShinraiHandle {
     upsertChat(input: ChatUpsert): ChatRow;
     /** All chats in this ns, newest-updated first. */
     listChats(): ChatRow[];
+    appendTurn(chatId: string, input: TurnInsert): TurnRow;
+    listTurns(chatId: string): TurnRow[];
     /** The chat by id IN THIS NS, or null (a foreign id is indistinguishable
      *  from a missing id). */
     getChat(chatId: string): ChatRow | null;

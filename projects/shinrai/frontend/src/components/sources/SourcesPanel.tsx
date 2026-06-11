@@ -3,15 +3,17 @@
 import type { AnswerCitation, CitationVerification } from "@core-events";
 import { useApp } from "@/lib/app-context";
 import { BboxOverlay } from "./BboxOverlay";
+import { TrustScoreBadge } from "@/components/chat/TrustScoreBadge";
 
 interface SourcesPanelProps {
     citations: AnswerCitation[];
     verifications: Record<number, CitationVerification>;
+    trustScores?: Record<number, number>;
     activeRef: number | null;
     onSelectRef: (ref: number) => void;
 }
 
-export function SourcesPanel({ citations, verifications, activeRef, onSelectRef }: SourcesPanelProps) {
+export function SourcesPanel({ citations, verifications, trustScores, activeRef, onSelectRef }: SourcesPanelProps) {
     const { messages } = useApp();
 
     if (citations.length === 0) {
@@ -49,7 +51,9 @@ export function SourcesPanel({ citations, verifications, activeRef, onSelectRef 
                                     <span className="citation-ref">[{c.ref}]</span>
                                     <span className="truncate font-medium">{c.title}</span>
                                     {verdict && (
-                                        <VerdictBadge verdict={verdict} />
+                                        <span className="ml-auto">
+                                            <TrustScoreBadge verdict={verdict} score={trustScores?.[c.ref]} />
+                                        </span>
                                     )}
                                 </div>
                                 <p className="text-xs text-[var(--color-muted)]">

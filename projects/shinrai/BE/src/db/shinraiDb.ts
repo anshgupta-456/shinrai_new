@@ -34,6 +34,8 @@ import type {
     GoogleAccountUpsert,
     ShinraiDB,
     ShinraiHandle,
+    TurnInsert,
+    TurnRow,
 } from "../types/shinraiDb.d.ts";
 
 const DEFAULT_DB_PATH = "./.dev-data/shinrai.db";
@@ -59,6 +61,18 @@ function ensureSchema(db: Database.Database): void {
         );
         CREATE INDEX IF NOT EXISTS chats_ns_recency
             ON chats (tenant_id, product, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS chat_turns (
+            tenant_id   TEXT NOT NULL,
+            product     TEXT NOT NULL,
+            chat_id     TEXT NOT NULL,
+            seq         INTEGER NOT NULL,
+            role        TEXT NOT NULL,
+            content     TEXT NOT NULL,
+            persona     TEXT NOT NULL DEFAULT '',
+            created_at  TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, chat_id, seq)
+        );
 
         CREATE TABLE IF NOT EXISTS files (
             file_id     TEXT NOT NULL,
@@ -185,10 +199,51 @@ class Handle implements ShinraiHandle {
     }
 
     deleteChat(chatId: string): number {
+        // transcript rows go with the chat (same ns predicate)
+        this.db
+            .prepare(`DELETE FROM chat_turns WHERE tenant_id = ? AND product = ? AND chat_id = ?`)
+            .run(...this.ns, chatId);
         const info = this.db
             .prepare(`DELETE FROM chats WHERE tenant_id = ? AND product = ? AND chat_id = ?`)
             .run(...this.ns, chatId);
         return info.changes;
+    }
+
+    // ── chat_turns (the persisted transcript) ───────────────────────────────
+    appendTurn(chatId: string, input: TurnInsert): TurnRow {
+        // seq = next within (ns, chat) — single-statement, race-safe under
+        // better-sqlite3's serialized access.
+        const row = this.db
+            .prepare(
+                `INSERT INTO chat_turns (tenant_id, product, chat_id, seq, role, content, persona, created_at)
+                 SELECT @tenant_id, @product, @chat_id,
+                        COALESCE(MAX(seq), 0) + 1, @role, @content, @persona, @created_at
+                 FROM chat_turns
+                 WHERE tenant_id = @tenant_id AND product = @product AND chat_id = @chat_id
+                 RETURNING tenant_id, product, chat_id, seq, role, content, persona, created_at`,
+            )
+            .get({
+                tenant_id: this.tenantId,
+                product: this.product,
+                chat_id: chatId,
+                role: input.role,
+                content: input.content,
+                persona: input.persona ?? "",
+                created_at: input.created_at ?? new Date().toISOString(),
+            }) as TurnRow | undefined;
+        if (!row) throw new Error("appendTurn: row vanished after write");
+        return row;
+    }
+
+    listTurns(chatId: string): TurnRow[] {
+        return this.db
+            .prepare(
+                `SELECT tenant_id, product, chat_id, seq, role, content, persona, created_at
+                 FROM chat_turns
+                 WHERE tenant_id = ? AND product = ? AND chat_id = ?
+                 ORDER BY seq ASC`,
+            )
+            .all(...this.ns, chatId) as TurnRow[];
     }
 
     // ── files ────────────────────────────────────────────────────────────────

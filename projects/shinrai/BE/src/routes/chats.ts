@@ -92,6 +92,18 @@ export function chatsRouter(): Router {
         res.json({ chat: row });
     });
 
+    // GET /agent/chats/:chat_id/turns — the persisted transcript (ns-gated;
+    // 404-as-separation when the chat is not in this ns).
+    router.get("/:chat_id/turns", requireAuth, (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        if (h.getChat(req.params.chat_id) === null) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        res.json({ turns: h.listTurns(req.params.chat_id) });
+    });
+
     // DELETE /agent/chats/:chat_id — delete; 404 if not in this ns (0 rows).
     router.delete("/:chat_id", requireAuth, (req, res) => {
         const h = handleFor(req, res);
@@ -145,6 +157,16 @@ export function chatsRouter(): Router {
         // the turn proceeds ungrounded; this await can never 500 the route.
         const grounding = await groundInBrain(tenantOf(res), product, message);
 
+        // Transcript persistence (P8·7 slice 1): the user message lands before
+        // the run; the assistant message lands in onAssistantFinal. Isolated —
+        // a store failure must never block the turn.
+        try {
+            h.appendTurn(chatId, { role: "user", content: message });
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[chats] appendTurn(user) failed:", err);
+        }
+
         const emitter = sse(res);
         let turn;
         try {
@@ -157,6 +179,12 @@ export function chatsRouter(): Router {
                 emitter,
                 grounding,
                 onAssistantFinal: (content) => {
+                    try {
+                        h.appendTurn(chatId, { role: "assistant", content, persona: "assistant" });
+                    } catch (err) {
+                        // eslint-disable-next-line no-console
+                        console.error("[chats] appendTurn(assistant) failed:", err);
+                    }
                     h.upsertChat({
                         chat_id: chatId,
                         title: chat.title,
