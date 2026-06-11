@@ -73,11 +73,13 @@ GATES = {
     "brain":   ("projects/shinrai/brain",    [["uv", "run", "pytest", "-q"]]),
 }
 # Heavy dirs reused from the live checkout (symlinked into the worktree).
+# projects/shinrai is an npm WORKSPACES root — deps hoist to ITS node_modules
+# (tsc lives there, not under BE/); both levels must be linked (cycle-4 lesson).
 REUSE_DIRS = {
-    "BE": "projects/shinrai/BE/node_modules",
-    "FE": "projects/shinrai/frontend/node_modules",
-    "ingest": "projects/shinrai/ingest/.venv",
-    "brain": "projects/shinrai/brain/.venv",
+    "BE": ["projects/shinrai/node_modules", "projects/shinrai/BE/node_modules"],
+    "FE": ["projects/shinrai/node_modules", "projects/shinrai/frontend/node_modules"],
+    "ingest": ["projects/shinrai/ingest/.venv"],
+    "brain": ["projects/shinrai/brain/.venv"],
 }
 
 PROMPT_TEMPLATE = """You are the SHINRAI forge coder — a precise senior engineer. You receive ONE \
@@ -260,13 +262,11 @@ def snapshot_files(worktree, rels):
 
 def link_reuse_dirs(worktree, gate_keys):
     for key in gate_keys:
-        rel = REUSE_DIRS.get(key)
-        if not rel:
-            continue
-        src, dst = REPO_ROOT / rel, worktree / rel
-        if src.is_dir() and not dst.exists():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.symlink_to(src)
+        for rel in REUSE_DIRS.get(key, []):
+            src, dst = REPO_ROOT / rel, worktree / rel
+            if src.is_dir() and not dst.exists():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                dst.symlink_to(src)
 
 
 def run_gates(worktree, gate_keys):
@@ -393,8 +393,10 @@ def main():
         (rep_dir / f"{ts}.md").write_text(report)
         subprocess.run(["git", "add", "-A"], cwd=wt, check=True)
         # the reuse symlinks must never enter git
-        subprocess.run(["git", "reset", "-q", "--", *[REUSE_DIRS[k] for k in task["gates"] if k in REUSE_DIRS]],
-                       cwd=wt, check=False, capture_output=True)
+        reuse_paths = [p for k in task["gates"] for p in REUSE_DIRS.get(k, [])]
+        if reuse_paths:
+            subprocess.run(["git", "reset", "-q", "--", *reuse_paths],
+                           cwd=wt, check=False, capture_output=True)
         msg = (f"forge proposal {ts}: {task['title']} — PROPOSE-ONLY, gates green, review before merge\n\n"
                f"{applied_summary}\n\nCo-Authored-By: SHINRAI forge (north-mini-code)")
         subprocess.run(["git", "commit", "-q", "-m", msg], cwd=wt, check=True)
