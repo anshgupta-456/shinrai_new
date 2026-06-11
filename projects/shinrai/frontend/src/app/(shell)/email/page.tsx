@@ -13,7 +13,7 @@ import {
 } from "@/lib/coreClient";
 
 export default function EmailPage() {
-    const { messages, session } = useApp();
+    const { messages, session, product } = useApp();
     const [connected, setConnected] = useState(false);
     const [threads, setThreads] = useState<InboxThreadSummary[]>([]);
     const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -40,7 +40,7 @@ export default function EmailPage() {
         } finally {
             setLoading(false);
         }
-    }, [apiOpts]);
+    }, [session, product]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
         void refresh();
@@ -56,7 +56,7 @@ export default function EmailPage() {
             .then(setThread)
             .catch(() => setThread(null))
             .finally(() => setDetailLoading(false));
-    }, [apiOpts, selectedId]);
+    }, [session, product, selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
     return (
         <div className="flex h-full flex-col">

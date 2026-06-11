@@ -80,7 +80,7 @@ export function GoogleConnectPanel({
         } catch {
             setHint(FALLBACK_HINT);
         }
-    }, [apiOpts]);
+    }, [session]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
         void loadHint();
