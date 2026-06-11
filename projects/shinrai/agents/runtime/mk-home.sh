@@ -58,6 +58,10 @@ API_SERVER_PORT=${API_PORT}
 API_SERVER_KEY=${API_KEY}
 SHINRAI_PRODUCT=${PRODUCT}
 EOF
+if [[ -n "${SEARXNG_URL:-}" ]]; then
+  # research toolset gate — the hermes web backend lights up only when set
+  echo "SEARXNG_URL=${SEARXNG_URL}" >> "$HOME_DIR/.env"
+fi
 if [[ -n "$MOAT_SECRET" ]]; then
   echo "MOAT_SECRET=${MOAT_SECRET}" >> "$HOME_DIR/.env"
 else

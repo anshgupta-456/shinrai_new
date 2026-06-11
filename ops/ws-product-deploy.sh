@@ -103,6 +103,8 @@ if [[ "$need_hermes_sync" == true ]]; then
   cd "$REPO"
 fi
 export SHINRAI_HERMES_VENV="$HERMES_VENV"
+# research toolset backend (loopback searxng; deploy/searxng compose)
+export SEARXNG_URL="${SHINRAI_SEARXNG_URL:-http://127.0.0.1:8230}"
 
 # ── hermes runtime homes + api_server processes ─────────────────────────────
 mkdir -p "$RUNTIME_ROOT"/{corporate,education} "$LOG_DIR"

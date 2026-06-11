@@ -1,0 +1,27 @@
+# deploy/searxng — self-hosted metasearch for the SHINRAI research toolset.
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# On-prem doctrine: the genius never talks to a cloud search API. SearXNG is
+# the ONLY web backend in the artifact (hermes web toolset, SEARXNG_URL-gated).
+# Loopback :8230 (documented in the WS port allocation). JSON format enabled
+# via the mounted settings.yml (off by default upstream).
+#
+#   docker compose -f deploy/searxng/docker-compose.yml up -d
+#   curl 'http://127.0.0.1:8230/search?q=test&format=json' | head
+services:
+  searxng:
+    image: searxng/searxng:latest
+    container_name: shinrai-searxng
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8230:8080"
+    volumes:
+      - ./settings.yml:/etc/searxng/settings.yml:ro
+    environment:
+      - SEARXNG_BASE_URL=http://127.0.0.1:8230/
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID

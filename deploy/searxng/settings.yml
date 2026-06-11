@@ -1,0 +1,20 @@
+# SearXNG settings for SHINRAI research toolset.
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+# Minimal delta from defaults: JSON output enabled (the hermes provider calls
+# /search?format=json), loopback-only deployment, no telemetry.
+use_default_settings: true
+
+server:
+  # loopback-only via the compose port mapping; key still set (searxng requires one)
+  secret_key: "shinrai-searxng-loopback-0611"  # not security-sensitive: bound to 127.0.0.1 only
+  limiter: false
+  image_proxy: false
+
+search:
+  formats:
+    - html
+    - json
+
+general:
+  debug: false
+  instance_name: "SHINRAI Research"

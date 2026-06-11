@@ -28,6 +28,7 @@ platform_toolsets:
     - session_search
     - skills
     - todo
+    - web
 __PRODUCT_TOOLSETS__
 
 skills:
