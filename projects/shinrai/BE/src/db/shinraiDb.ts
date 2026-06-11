@@ -114,6 +114,12 @@ function ensureSchema(db: Database.Database): void {
             PRIMARY KEY (tenant_id, product)
         );
     `);
+    // additive migration: files.meta (JSON payload for grade/exam/minutes records)
+    try {
+        db.exec(`ALTER TABLE files ADD COLUMN meta TEXT NOT NULL DEFAULT ''`);
+    } catch {
+        /* column exists */
+    }
 }
 
 /**
@@ -251,8 +257,8 @@ class Handle implements ShinraiHandle {
         const now = new Date().toISOString();
         this.db
             .prepare(
-                `INSERT INTO files (file_id, tenant_id, product, name, kind, folder, size_bytes, created_at)
-                 VALUES (@file_id, @tenant_id, @product, @name, @kind, @folder, @size_bytes, @created_at)`,
+                `INSERT INTO files (file_id, tenant_id, product, name, kind, folder, size_bytes, created_at, meta)
+                 VALUES (@file_id, @tenant_id, @product, @name, @kind, @folder, @size_bytes, @created_at, @meta)`,
             )
             .run({
                 file_id: input.file_id,
@@ -263,6 +269,7 @@ class Handle implements ShinraiHandle {
                 folder: input.folder ?? "/",
                 size_bytes: input.size_bytes,
                 created_at: input.created_at ?? now,
+                meta: input.meta ?? "",
             });
         const row = this.getFile(input.file_id);
         if (row === null) throw new Error("insertFile: row vanished after write");
@@ -272,7 +279,7 @@ class Handle implements ShinraiHandle {
     listFiles(): FileRow[] {
         return this.db
             .prepare(
-                `SELECT file_id, tenant_id, product, name, kind, folder, size_bytes, created_at
+                `SELECT file_id, tenant_id, product, name, kind, folder, size_bytes, created_at, meta
                  FROM files
                  WHERE tenant_id = ? AND product = ?
                  ORDER BY created_at DESC`,
@@ -283,7 +290,7 @@ class Handle implements ShinraiHandle {
     getFile(fileId: string): FileRow | null {
         const row = this.db
             .prepare(
-                `SELECT file_id, tenant_id, product, name, kind, folder, size_bytes, created_at
+                `SELECT file_id, tenant_id, product, name, kind, folder, size_bytes, created_at, meta
                  FROM files
                  WHERE tenant_id = ? AND product = ? AND file_id = ?`,
             )

@@ -32,6 +32,8 @@ export interface FileRow {
     /** Folder path; "/" for root. */
     folder: string;
     size_bytes: number;
+    /** Optional JSON payload (grade/exam/minutes records); '' when unused. */
+    meta: string;
     /** ISO-8601 creation time. */
     created_at: string;
 }
@@ -74,6 +76,7 @@ export interface FileInsert {
     folder?: string;
     size_bytes: number;
     created_at?: string;
+    meta?: string;
 }
 
 /** Lifecycle of an approval draft. `approving` is the transient CAS-claimed

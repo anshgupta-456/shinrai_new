@@ -1,0 +1,75 @@
+/**
+ * recordExecutors.ts — grading/exam/minutes executors (post-moat landing).
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ *
+ * v1 doctrine (P8·7): a landed education/meeting action persists a RECORD into
+ * the ns-gated files store (kind: grade | exam | minutes) with the structured
+ * payload in `meta` — no new tables, no union widening, fully separable per ns.
+ * The cockpits read these records back through the existing files routes.
+ */
+import { randomUUID } from "node:crypto";
+import { getDb } from "../db/shinraiDb.ts";
+import type { Product } from "./product.ts";
+import type { VerifiedApprovalPayload } from "./actionExecutors.ts";
+
+function ctx(payload: VerifiedApprovalPayload): { tenantId: string; product: Product } {
+    const tenantId = payload.tenant_id;
+    const product = payload.product;
+    if (typeof tenantId !== "string" || tenantId.length === 0) {
+        throw new Error("executor payload missing tenant_id");
+    }
+    if (product !== "corporate" && product !== "education") {
+        throw new Error("invalid product in payload");
+    }
+    return { tenantId, product };
+}
+
+function bodyOf(payload: VerifiedApprovalPayload): Record<string, string> {
+    const raw = payload.body;
+    if (typeof raw !== "string" || raw.length === 0) {
+        throw new Error("executor payload missing body");
+    }
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+        if (v !== undefined && v !== null) out[k] = String(v);
+    }
+    return out;
+}
+
+function persistRecord(
+    payload: VerifiedApprovalPayload,
+    kind: "grade" | "exam" | "minutes",
+    name: string,
+    folder: string,
+): void {
+    const { tenantId, product } = ctx(payload);
+    const body = bodyOf(payload);
+    const h = getDb().open(tenantId, product);
+    h.insertFile({
+        file_id: `${kind}_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
+        name,
+        kind,
+        folder,
+        size_bytes: 0,
+        meta: JSON.stringify(body),
+    });
+}
+
+export function executeGradingCommit(payload: VerifiedApprovalPayload): void {
+    const body = bodyOf(payload);
+    if (!body.submission_id) throw new Error("grading_commit requires submission_id");
+    persistRecord(payload, "grade", `grade:${body.submission_id}`, "/grades");
+}
+
+export function executeExamPublish(payload: VerifiedApprovalPayload): void {
+    const body = bodyOf(payload);
+    if (!body.exam_id) throw new Error("exam_publish requires exam_id");
+    persistRecord(payload, "exam", body.title || `exam:${body.exam_id}`, "/exams");
+}
+
+export function executeMeetingMinutesWriteback(payload: VerifiedApprovalPayload): void {
+    const body = bodyOf(payload);
+    if (!body.meeting_id) throw new Error("meeting_minutes_writeback requires meeting_id");
+    persistRecord(payload, "minutes", `minutes:${body.meeting_id}`, "/minutes");
+}
