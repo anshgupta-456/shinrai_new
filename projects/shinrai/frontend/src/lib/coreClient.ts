@@ -31,6 +31,8 @@ export interface ApprovalRow {
     status: string;
     created_at?: string;
     expires_at?: string;
+    /** Advisory JSON (e.g. grading consistency) — display only. */
+    meta?: string;
 }
 
 export async function listChats(opts: ApiOptions): Promise<ChatRow[]> {

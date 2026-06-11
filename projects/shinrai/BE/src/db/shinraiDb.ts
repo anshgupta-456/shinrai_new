@@ -116,6 +116,12 @@ function ensureSchema(db: Database.Database): void {
             PRIMARY KEY (tenant_id, product)
         );
     `);
+    // additive migration: approvals.meta (consistency verdicts etc. — P9·3)
+    try {
+        db.exec(`ALTER TABLE approvals ADD COLUMN meta TEXT NOT NULL DEFAULT ''`);
+    } catch {
+        /* column exists */
+    }
     // additive migration: files.meta (JSON payload for grade/exam/minutes records)
     try {
         db.exec(`ALTER TABLE files ADD COLUMN meta TEXT NOT NULL DEFAULT ''`);
@@ -372,6 +378,15 @@ class Handle implements ShinraiHandle {
     }
 
     // ── approvals (THE MOAT's draft store) ───────────────────────────────────
+    /** Attach/replace advisory metadata on an approval row (ns-gated). */
+    setApprovalMeta(draftId: string, meta: string): number {
+        return this.db
+            .prepare(
+                `UPDATE approvals SET meta = ? WHERE tenant_id = ? AND product = ? AND draft_id = ?`,
+            )
+            .run(meta, ...this.ns, draftId).changes;
+    }
+
     insertDraft(input: ApprovalDraftInsert): ApprovalDraftRow {
         // The token is stored BYTE-INTACT — its signature is the ONLY
         // authorization; the row's other columns are display metadata.
@@ -427,7 +442,7 @@ class Handle implements ShinraiHandle {
         const row = this.db
             .prepare(
                 `SELECT draft_id, tenant_id, product, action_kind, token, status,
-                        title, summary, expires_at, created_at
+                        title, summary, expires_at, created_at, meta
                  FROM approvals
                  WHERE tenant_id = ? AND product = ? AND draft_id = ?`,
             )
@@ -437,7 +452,7 @@ class Handle implements ShinraiHandle {
 
     listDrafts(status?: ApprovalDraftStatus): ApprovalDraftRow[] {
         const base = `SELECT draft_id, tenant_id, product, action_kind, token, status,
-                             title, summary, expires_at, created_at
+                             title, summary, expires_at, created_at, meta
                       FROM approvals WHERE tenant_id = ? AND product = ?`;
         if (status) {
             return this.db
