@@ -164,6 +164,17 @@ export async function brainSearch(opts: ApiOptions, query: string): Promise<Brai
     return data.results;
 }
 
+
+export async function getSuggestions(opts: ApiOptions, chatId: string): Promise<string[]> {
+    const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}/suggest`, {
+        method: "POST",
+        headers: headers(opts),
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { suggestions: string[] };
+    return Array.isArray(data.suggestions) ? data.suggestions : [];
+}
+
 export async function listApprovals(opts: ApiOptions, status = "pending"): Promise<ApprovalRow[]> {
     const res = await fetch(`/agent/approvals?status=${encodeURIComponent(status)}`, {
         headers: headers(opts),

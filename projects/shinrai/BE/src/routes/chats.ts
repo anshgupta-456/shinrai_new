@@ -229,5 +229,68 @@ export function chatsRouter(): Router {
         });
     });
 
+
+    // POST /agent/chats/:chat_id/suggest — 3 short follow-up suggestions
+    // conditioned on the recent transcript (dynamic suggestions UX, founder
+    // directive 2026-06-11). Best-effort: any failure → empty list, never 5xx.
+    router.post("/:chat_id/suggest", requireAuth, async (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        const chatId = req.params.chat_id;
+        if (h.getChat(chatId) === null) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        const turns = h.listTurns(chatId).slice(-6);
+        if (turns.length === 0) {
+            res.json({ suggestions: [] });
+            return;
+        }
+        const transcript = turns
+            .map((t) => `${t.role}: ${t.content.slice(0, 700)}`)
+            .join("\n");
+        const geniusUrl = process.env.SHINRAI_GENIUS_URL || "http://host.docker.internal:8003/v1";
+        try {
+            const r = await fetch(`${geniusUrl.replace(/\/+$/, "")}/chat/completions`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                signal: AbortSignal.timeout(25_000),
+                body: JSON.stringify({
+                    model: "shinrai-genius",
+                    max_tokens: 2048,
+                    temperature: 0.4,
+                    // json grammar — the 26B deliberation gotcha
+                    response_format: { type: "json_object" },
+                    messages: [
+                        {
+                            role: "user",
+                            content:
+                                "Given this assistant conversation, propose 3 SHORT follow-up questions " +
+                                "the user would plausibly ask next (same language as the conversation, " +
+                                "≤9 words each). Respond ONLY {\"suggestions\":[\"…\",\"…\",\"…\"]}.\n\n" +
+                                transcript,
+                        },
+                    ],
+                }),
+            });
+            if (!r.ok) {
+                res.json({ suggestions: [] });
+                return;
+            }
+            const body = (await r.json()) as {
+                choices?: { message?: { content?: string } }[];
+            };
+            const content = body.choices?.[0]?.message?.content ?? "";
+            const m = /\{[\s\S]*\}/.exec(content);
+            const parsed = m ? (JSON.parse(m[0]) as { suggestions?: unknown }) : null;
+            const suggestions = Array.isArray(parsed?.suggestions)
+                ? parsed.suggestions.filter((x): x is string => typeof x === "string").slice(0, 3)
+                : [];
+            res.json({ suggestions });
+        } catch {
+            res.json({ suggestions: [] });
+        }
+    });
+
     return router;
 }

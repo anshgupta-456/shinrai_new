@@ -4,7 +4,7 @@ import type { AnswerCitation, ApprovalActionKind, CitationVerification, PlanStep
 import { ApprovalCard, type ApprovalDraftView } from "@/components/approvals/ApprovalCard";
 import { HandoverBanner, PlanWindow } from "@/components/trace/PlanWindow";
 import { Markdown } from "@/components/trace/Markdown";
-import { MemoriesChip, ToolCallRows, TurnNotices } from "@/components/trace/TraceChips";
+import { MemoriesChip, TurnNotices } from "@/components/trace/TraceChips";
 import { useApp } from "@/lib/app-context";
 import { personaLabel } from "@/lib/i18n";
 import { useMemo } from "react";
@@ -88,7 +88,7 @@ export function AgentThread({
                             </p>
                         )}
                         {turn.role === "assistant" ? (
-                            <div className={`prose-assistant ${turn.streaming && turn.content ? "stream-caret" : ""}`}>
+                            <div className="prose-assistant">
                                 <Markdown
                                     content={turn.content}
                                     citations={turn.citations}
@@ -124,9 +124,8 @@ export function AgentThread({
                             </div>
                         )}
                         {turn.memories && <MemoriesChip memories={turn.memories} />}
-                        {turn.tools && turn.tools.length > 0 && <ToolCallRows tools={turn.tools} />}
                         {turn.notices && turn.notices.length > 0 && <TurnNotices notices={turn.notices} />}
-                        {turn.role === "assistant" && turn.streaming && !turn.content && turn.thinking && (
+                        {turn.role === "assistant" && turn.streaming && !turn.content && (
                             <p className="thinking-shimmer text-xs text-[var(--color-muted)]">
                                 {messages.thinkingNow}
                             </p>

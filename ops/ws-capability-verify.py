@@ -325,11 +325,17 @@ def main():
         http("POST", f"{be}/agent/reject", {"draft_id": d["draft_id"]}, headers=auth_headers(edu, "education"))
 
     # ── 12. separation spot-checks ─────────────────────────────────────────
+    # marker-based: the corp token must never see the EDU TENANT's chats —
+    # its own (corp-tenant, education) ns legitimately exists via the product
+    # switcher, so emptiness is NOT the right assertion.
+    marker = f"sep-marker-{uuid.uuid4().hex[:8]}"
+    http("POST", f"{be}/agent/chats", {"chat_id": marker, "title": "edu marker"},
+         headers=auth_headers(edu, "education"))
     st, body = http("GET", f"{be}/agent/chats", headers=auth_headers(corp, "education"))
-    cross_ns_chats = (body or {}).get("chats") or []
-    record("separation: corp token × edu header sees NO foreign data",
-           "PASS" if st in (401, 403) or (st == 200 and not cross_ns_chats) else "FAIL",
-           f"{st} chats={len(cross_ns_chats)} (JWT has no product claim — GA-auth hardening item)")
+    cross = [c for c in ((body or {}).get("chats") or []) if c.get("chat_id") == marker]
+    record("separation: corp token × edu header sees NO foreign-tenant data",
+           "PASS" if st in (401, 403) or (st == 200 and not cross) else "FAIL",
+           f"{st} foreign_marker_visible={bool(cross)} (JWT product claim = GA-auth hardening)")
     st, body = http("GET", f"{be}/agent/chats/{cid}", headers=auth_headers(edu, "education"))
     record("separation: corp chat invisible to edu ns",
            "PASS" if st == 404 else "FAIL", f"{st}")

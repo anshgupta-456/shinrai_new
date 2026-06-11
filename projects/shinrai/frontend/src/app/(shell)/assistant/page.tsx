@@ -7,6 +7,7 @@ import { toast } from "@/components/shell/Toast";
 import { useApp } from "@/lib/app-context";
 import {
     getChatTurns,
+    getSuggestions,
     listChats,
     postTurn,
     upsertChat,
@@ -15,6 +16,7 @@ import {
 import { ingestFile } from "@/lib/coreClient";
 import { reduceTurnEvent, uiControlOf } from "@/lib/turnReducer";
 import type { AnswerCitation, CitationVerification } from "@core-events";
+import { HankoSeal } from "@/components/brand/HankoSeal";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
@@ -51,8 +53,13 @@ export default function AssistantPage() {
         Record<number, CitationVerification>
     >({});
     const [latestTrustScores, setLatestTrustScores] = useState<Record<number, number>>({});
+    const [suggestions, setSuggestions] = useState<string[]>([]);
 
     const opts = session ? { token: session.token, product } : null;
+    const heroSuggestions =
+        product === "education"
+            ? [messages.heroEdu1, messages.heroEdu2, messages.heroEdu3]
+            : [messages.heroCorp1, messages.heroCorp2, messages.heroCorp3];
 
     const refreshChats = useCallback(async () => {
         if (!opts) return [] as ChatRow[];
@@ -79,6 +86,10 @@ export default function AssistantPage() {
                 );
             } catch {
                 setTurns([]);
+            }
+            setSuggestions([]);
+            if (opts) {
+                void getSuggestions(opts, id).then(setSuggestions).catch(() => undefined);
             }
         },
         [session, product], // eslint-disable-line react-hooks/exhaustive-deps
@@ -186,6 +197,9 @@ export default function AssistantPage() {
                 );
             });
             void refreshChats();
+            void getSuggestions({ token: session.token, product }, chatId)
+                .then(setSuggestions)
+                .catch(() => undefined);
         } catch (err) {
             setTurns((prev) =>
                 prev.map((t) =>
@@ -226,6 +240,24 @@ export default function AssistantPage() {
                     </button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-6">
+                    {turns.length === 0 && !busy && (
+                        <div className="flex h-full flex-col items-center justify-center gap-5">
+                            <HankoSeal size={56} />
+                            <p className="font-display text-xl">{messages.heroPrompt}</p>
+                            <div className="flex max-w-xl flex-wrap justify-center gap-2">
+                                {heroSuggestions.map((q) => (
+                                    <button
+                                        key={q}
+                                        type="button"
+                                        className="shinrai-btn shinrai-btn-ghost text-sm"
+                                        onClick={() => setInput(q)}
+                                    >
+                                        {q}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                     <AgentThread
                         turns={turns}
                         activeCitationRef={activeCitationRef}
@@ -240,7 +272,22 @@ export default function AssistantPage() {
                         }}
                     />
                 </div>
-                <div className="border-t border-[var(--line)] px-4 py-4 md:px-6">
+                <div className="shrink-0 border-t border-[var(--line)] px-4 py-4 md:px-6">
+                    {turns.length > 0 && suggestions.length > 0 && (
+                        <div className="mb-2 flex flex-wrap gap-1.5">
+                            {suggestions.map((q) => (
+                                <button
+                                    key={q}
+                                    type="button"
+                                    className="shinrai-btn shinrai-btn-ghost px-2.5 py-1 text-xs"
+                                    disabled={busy}
+                                    onClick={() => setInput(q)}
+                                >
+                                    {q}
+                                </button>
+                            ))}
+                        </div>
+                    )}
                     <form
                         className="flex gap-2"
                         onSubmit={(e) => {
