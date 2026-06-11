@@ -85,13 +85,18 @@ export function EventDrawer({ event, onClose }: EventDrawerProps) {
         <aside className="w-full shrink-0 border-l border-[var(--line)] bg-[var(--surface)] p-4 md:w-80">
             <div className="mb-4 flex items-start justify-between gap-2">
                 <h3 className="font-display text-lg font-semibold">{event.title}</h3>
-                <button type="button" className="shinrai-btn shinrai-btn-ghost text-xs" onClick={onClose}>
+                <button
+                    type="button"
+                    className="shinrai-btn shinrai-btn-ghost text-xs"
+                    aria-label={messages.close}
+                    onClick={onClose}
+                >
                     ×
                 </button>
             </div>
             <dl className="space-y-3 text-sm">
                 <div>
-                    <dt className="text-xs text-[var(--color-muted)]">Time</dt>
+                    <dt className="text-xs text-[var(--color-muted)]">{messages.time}</dt>
                     <dd>
                         {new Date(event.starts_at).toLocaleString()} –{" "}
                         {new Date(event.ends_at).toLocaleString()}

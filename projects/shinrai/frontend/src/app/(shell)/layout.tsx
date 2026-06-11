@@ -20,7 +20,7 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
             <Sidebar />
             <div className="flex min-w-0 flex-1 flex-col">
                 <TopBar />
-                <div className="flex-1 overflow-hidden">{children}</div>
+                <div className="washi flex-1 overflow-hidden">{children}</div>
             </div>
         </div>
     );

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useApp } from "@/lib/app-context";
+import { HankoSeal } from "@/components/brand/HankoSeal";
 
 const CORP_NAV = [
     { href: "/assistant", key: "assistant" as const },
@@ -32,10 +33,13 @@ export function Sidebar() {
     return (
         <aside className="flex w-56 shrink-0 flex-col border-r border-[var(--line)] bg-[var(--surface)]">
             <div className="border-b border-[var(--line)] px-4 py-5">
-                <div className="font-display text-xl font-semibold tracking-tight">
-                    {messages.brand}
+                <div className="flex items-center gap-2">
+                    <HankoSeal size={24} />
+                    <div className="font-display text-xl font-semibold tracking-tight">
+                        {messages.brand}
+                    </div>
                 </div>
-                <p className="text-xs text-[var(--color-muted)]">{messages.tagline}</p>
+                <p className="mt-1 text-xs text-[var(--color-muted)]">{messages.tagline}</p>
             </div>
             <nav className="flex flex-1 flex-col gap-1 p-3">
                 {nav.map((item) => {

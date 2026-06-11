@@ -10,8 +10,11 @@
   --color-muted: #78716c;
   --color-success: #2d6a4f;
   --color-danger: #9b2226;
-  --font-display: "Fraunces", "Zen Old Mincho", Georgia, serif;
-  --font-body: "Inter", "Zen Kaku Gothic New", system-ui, sans-serif;
+  /* next/font registers HASHED family names on --font-fraunces/--font-inter
+     (literal "Fraunces" never resolved — latent brand bug fixed 2026-06-11);
+     the Zen families are fontsource-self-hosted under their REAL names. */
+  --font-display: var(--font-fraunces), "Zen Old Mincho", Georgia, serif;
+  --font-body: var(--font-inter), "Zen Kaku Gothic New", system-ui, sans-serif;
 }
 
 :root {
@@ -21,6 +24,17 @@
   --surface: var(--color-panel);
   --line: var(--color-border);
   --accent: var(--color-terracotta);
+
+  /* elevation — ink-tinted, never pure black (washi warmth) */
+  --shadow-1: 0 1px 2px rgb(28 25 23 / 0.04), 0 1px 1px rgb(28 25 23 / 0.03);
+  --shadow-2: 0 4px 12px rgb(28 25 23 / 0.08), 0 1px 3px rgb(28 25 23 / 0.05);
+  --shadow-3: 0 16px 40px rgb(28 25 23 / 0.14), 0 4px 12px rgb(28 25 23 / 0.06);
+
+  /* motion */
+  --duration-fast: 120ms;
+  --duration-base: 200ms;
+  --duration-slow: 320ms;
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-theme="dark"] {
@@ -30,6 +44,10 @@
   --surface: #1f1c19;
   --line: #3d3832;
   --accent: #e07a5f;
+  /* shadows alone don't read on near-black — deepen + rely on the brightened line */
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-2: 0 4px 14px rgb(0 0 0 / 0.45);
+  --shadow-3: 0 18px 44px rgb(0 0 0 / 0.55);
 }
 
 html,
@@ -47,12 +65,69 @@ body {
   font-family: var(--font-display);
 }
 
+/* ── JA-first typography (requires <html lang> set from the locale) ───────── */
+:lang(ja) body,
+body:lang(ja) {
+  line-height: 1.9;
+  letter-spacing: 0.04em;
+}
+
+:lang(ja) h1,
+:lang(ja) h2,
+:lang(ja) h3,
+:lang(ja) .font-display {
+  line-height: 1.5;
+  letter-spacing: 0.08em;
+  font-feature-settings: "palt" 1;
+}
+
+:lang(ja) .prose-assistant,
+:lang(ja) p {
+  line-break: strict;
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+
+/* emphasis in JA is weight or color, never italics */
+:lang(ja) em,
+.em-ja {
+  font-style: normal;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── surfaces ──────────────────────────────────────────────────────────────── */
 .shinrai-card {
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 0.75rem;
+  box-shadow: var(--shadow-1);
 }
 
+.shinrai-card-interactive {
+  transition: transform var(--duration-base) var(--ease-out-soft),
+    box-shadow var(--duration-base) var(--ease-out-soft);
+}
+
+.shinrai-card-interactive:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-2);
+}
+
+/* washi paper grain — content area only */
+.washi {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+}
+
+[data-theme="dark"] .washi {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23n)' opacity='0.015'/%3E%3C/svg%3E");
+}
+
+/* ── buttons ──────────────────────────────────────────────────────────────── */
 .shinrai-btn {
   display: inline-flex;
   align-items: center;
@@ -62,16 +137,29 @@ body {
   padding: 0.5rem 0.875rem;
   font-size: 0.875rem;
   font-weight: 500;
-  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease,
+    border-color var(--duration-fast) ease, box-shadow var(--duration-fast) ease;
+}
+
+.shinrai-btn:focus-visible,
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .shinrai-btn-primary {
   background: var(--accent);
   color: white;
+  box-shadow: var(--shadow-1);
 }
 
 .shinrai-btn-primary:hover {
   filter: brightness(1.05);
+  box-shadow: var(--shadow-2);
 }
 
 .shinrai-btn-ghost {
@@ -99,6 +187,7 @@ body {
   text-decoration: underline;
 }
 
+/* ── motion ───────────────────────────────────────────────────────────────── */
 @keyframes handover-pulse {
   0%,
   100% {
@@ -111,4 +200,91 @@ body {
 
 .handover-banner {
   animation: handover-pulse 1.2s ease-in-out 2;
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.page-enter {
+  animation: page-enter var(--duration-slow) var(--ease-out-soft);
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.stagger-in > * {
+  animation: rise-in var(--duration-base) var(--ease-out-soft) both;
+}
+
+.stagger-in > *:nth-child(1) { animation-delay: 0ms; }
+.stagger-in > *:nth-child(2) { animation-delay: 30ms; }
+.stagger-in > *:nth-child(3) { animation-delay: 60ms; }
+.stagger-in > *:nth-child(4) { animation-delay: 90ms; }
+.stagger-in > *:nth-child(5) { animation-delay: 120ms; }
+.stagger-in > *:nth-child(6) { animation-delay: 150ms; }
+.stagger-in > *:nth-child(7) { animation-delay: 180ms; }
+.stagger-in > *:nth-child(8) { animation-delay: 210ms; }
+
+/* the hanko is PRESSED, not dropped — one decisive thump, no bounce */
+@keyframes hanko-stamp {
+  0% {
+    opacity: 0;
+    transform: scale(1.4) rotate(-3deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.98) rotate(-3deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-3deg);
+  }
+}
+
+.hanko-stamp {
+  animation: hanko-stamp var(--duration-slow) var(--ease-out-soft) both;
+}
+
+@keyframes caret-blink {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0;
+  }
+}
+
+.stream-caret::after {
+  content: "▍";
+  margin-left: 1px;
+  color: var(--accent);
+  animation: caret-blink 1s steps(1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

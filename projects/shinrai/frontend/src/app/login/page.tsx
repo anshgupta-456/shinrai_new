@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/app-context";
+import { HankoSeal } from "@/components/brand/HankoSeal";
 import type { Product } from "@/lib/i18n";
 
 export default function LoginPage() {
@@ -41,10 +42,17 @@ export default function LoginPage() {
     };
 
     return (
-        <main className="flex min-h-screen items-center justify-center p-6">
-            <form onSubmit={submit} className="shinrai-card w-full max-w-md p-8">
-                <h1 className="font-display mb-1 text-2xl font-semibold">{messages.brand}</h1>
-                <p className="mb-6 text-sm text-[var(--color-muted)]">{messages.tagline}</p>
+        <main className="washi flex min-h-screen items-center justify-center p-6">
+            <form onSubmit={submit} className="shinrai-card page-enter w-full max-w-md p-8">
+                <div className="mb-4 flex justify-center">
+                    <HankoSeal size={96} />
+                </div>
+                <h1 className="font-display mb-1 text-center text-2xl font-semibold">
+                    {messages.brand}
+                </h1>
+                <p className="mb-6 text-center text-sm text-[var(--color-muted)]">
+                    {messages.tagline}
+                </p>
                 <label className="mb-4 block text-sm">
                     <span className="mb-1 block">{messages.tenant}</span>
                     <input

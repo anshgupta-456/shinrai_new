@@ -80,6 +80,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const theme = session?.theme ?? "system";
     const product = session?.product ?? "corporate";
 
+    // <html lang> must track the locale: JA typography (:lang(ja) rules),
+    // UA font selection, and screen-reader language all depend on it.
+    useEffect(() => {
+        document.documentElement.lang = locale;
+    }, [locale]);
+
     const setLocale = (l: Locale) => {
         if (!session) return;
         setSession({ ...session, locale: l });

@@ -2,6 +2,7 @@
 
 import type { ApprovalActionKind } from "@core-events";
 import { useApp } from "@/lib/app-context";
+import { HankoSeal } from "@/components/brand/HankoSeal";
 import { approveDraft, rejectDraft } from "@/lib/coreClient";
 import { useState } from "react";
 
@@ -21,6 +22,7 @@ interface ApprovalCardProps {
 export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
     const { session, product, messages } = useApp();
     const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
+    const [stamped, setStamped] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
     if (!session) return null;
@@ -30,8 +32,14 @@ export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
         setError(null);
         try {
             const opts = { token: session.token, product };
-            if (kind === "approve") await approveDraft(opts, draft.draft_id);
-            else await rejectDraft(opts, draft.draft_id);
+            if (kind === "approve") {
+                await approveDraft(opts, draft.draft_id);
+                // the human's seal lands on the draft — hold the stamp a beat
+                setStamped(true);
+                setTimeout(() => onResolved(draft.draft_id), 1100);
+                return;
+            }
+            await rejectDraft(opts, draft.draft_id);
             onResolved(draft.draft_id);
         } catch (e) {
             setError(e instanceof Error ? e.message : "failed");
@@ -41,7 +49,12 @@ export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
     };
 
     return (
-        <div className="shinrai-card border-l-4 border-l-[var(--accent)] p-4">
+        <div className="shinrai-card relative border-l-4 border-l-[var(--accent)] p-4">
+            {stamped && (
+                <div className="absolute top-3 right-3" role="status" aria-label={messages.approve}>
+                    <HankoSeal size={40} stamped />
+                </div>
+            )}
             <div className="mb-1 text-xs uppercase tracking-wide text-[var(--color-muted)]">
                 {draft.action_kind}
             </div>

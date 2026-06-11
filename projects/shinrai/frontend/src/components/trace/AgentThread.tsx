@@ -35,7 +35,7 @@ export function AgentThread({
     onCitationClick,
     onDraftResolved,
 }: AgentThreadProps) {
-    const { locale } = useApp();
+    const { locale, messages } = useApp();
 
     return (
         <div className="flex flex-col gap-6">
@@ -66,7 +66,7 @@ export function AgentThread({
                         </div>
                         {turn.thinking && (
                             <details className="mt-3 text-xs text-[var(--color-muted)]">
-                                <summary>CoT</summary>
+                                <summary>{messages.cotLabel}</summary>
                                 <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap">
                                     {turn.thinking}
                                 </pre>
