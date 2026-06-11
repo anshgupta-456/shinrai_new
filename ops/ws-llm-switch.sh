@@ -104,7 +104,7 @@ start_north() {
     "$NORTH_IMAGE" \
     -m "/north-archive/$NORTH_GGUF" \
     --alias north-mini-code \
-    -ngl 999 -fa on -c 32768 -np 1 -ctk q8_0 -ctv q8_0 \
+    -ngl 999 -fa on -c 16384 -np 1 \
     --jinja --temp 1.0 --top-p 0.95 \
     -t 6 --host 0.0.0.0 --port 8080
   wait_health || { docker logs "$NORTH_CONTAINER" --tail 30 >&2; die "$NORTH_CONTAINER failed health on :$CHAT_PORT"; }
