@@ -19,10 +19,16 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
 
     return (
         <div className="flex min-h-screen">
+            <a
+                href="#shinrai-main"
+                className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded focus:bg-[var(--surface)] focus:px-3 focus:py-2"
+            >
+                Skip to content
+            </a>
             <Sidebar open={navOpen} onClose={() => setNavOpen(false)} />
             <div className="flex min-w-0 flex-1 flex-col">
                 <TopBar onMenu={() => setNavOpen(true)} />
-                <div className="washi flex-1 overflow-hidden">{children}</div>
+                <div id="shinrai-main" className="washi flex-1 overflow-hidden">{children}</div>
                 <ToastHost />
             </div>
         </div>

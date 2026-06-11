@@ -56,6 +56,7 @@ export default function LoginPage() {
                 <label className="mb-4 block text-sm">
                     <span className="mb-1 block">{messages.tenant}</span>
                     <input
+                        name="tenantId"
                         className="w-full rounded-lg border border-[var(--line)] bg-transparent px-3 py-2"
                         value={tenantId}
                         onChange={(e) => setTenantId(e.target.value)}
@@ -65,6 +66,7 @@ export default function LoginPage() {
                 <label className="mb-6 block text-sm">
                     <span className="mb-1 block">{messages.product}</span>
                     <select
+                        name="product"
                         className="w-full rounded-lg border border-[var(--line)] bg-transparent px-3 py-2"
                         value={product}
                         onChange={(e) => setProduct(e.target.value as Product)}

@@ -52,8 +52,12 @@ export function AgentThread({
 }: AgentThreadProps) {
     const { locale, messages } = useApp();
 
+    const anyStreaming = turns.some((t) => t.streaming);
     return (
         <div className="flex flex-col gap-6">
+            <span className="sr-only" role="status" aria-live="polite">
+                {anyStreaming ? messages.streamingStatus : ""}
+            </span>
             {turns.map((turn) => (
                 <article key={turn.id} className="space-y-3">
                     {turn.handover && (

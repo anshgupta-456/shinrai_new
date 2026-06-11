@@ -123,6 +123,7 @@ export function ChatHistoryRail({
                         {messages.newChat}
                     </button>
                     <input
+                        name="chat-search"
                         className="w-full rounded-lg border border-[var(--line)] bg-transparent px-3 py-2 text-sm"
                         placeholder={messages.searchChats}
                         aria-label={messages.searchChats}

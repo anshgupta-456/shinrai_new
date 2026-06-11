@@ -12,6 +12,7 @@ import {
     upsertChat,
     type ChatRow,
 } from "@/lib/coreClient";
+import { ingestFile } from "@/lib/coreClient";
 import { reduceTurnEvent, uiControlOf } from "@/lib/turnReducer";
 import type { AnswerCitation, CitationVerification } from "@core-events";
 import { useRouter } from "next/navigation";
@@ -42,6 +43,7 @@ export default function AssistantPage() {
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
     const [railOpen, setRailOpen] = useState(false);
+    const [attaching, setAttaching] = useState(false);
     const [activeCitationRef, setActiveCitationRef] = useState<number | null>(null);
     const [latestCitations, setLatestCitations] = useState<AnswerCitation[]>([]);
     const [latestVerifications, setLatestVerifications] = useState<
@@ -232,7 +234,36 @@ export default function AssistantPage() {
                             void send();
                         }}
                     >
+                        <label
+                            className="shinrai-btn shinrai-btn-ghost cursor-pointer px-3"
+                            aria-label={messages.attachFile}
+                            title={messages.attachFile}
+                        >
+                            {attaching ? "…" : "📎"}
+                            <input
+                                type="file"
+                                name="attachment"
+                                hidden
+                                disabled={attaching || busy}
+                                onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    e.target.value = "";
+                                    if (!f || !session) return;
+                                    setAttaching(true);
+                                    void ingestFile({ token: session.token, product }, f)
+                                        .then((r) =>
+                                            setInput(
+                                                (prev) =>
+                                                    `${prev}${prev ? " " : ""}[${messages.attached}: ${f.name} — ${r.chunks_indexed} ${messages.chunks}] `,
+                                            ),
+                                        )
+                                        .catch(() => toast(messages.ingestFailed))
+                                        .finally(() => setAttaching(false));
+                                }}
+                            />
+                        </label>
                         <input
+                            name="composer"
                             className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm"
                             placeholder={messages.composerPlaceholder}
                             aria-label={messages.composerPlaceholder}

@@ -100,6 +100,8 @@ export function TopBar({ onMenu }: { onMenu?: () => void }) {
             </div>
             <div className="flex items-center gap-2">
                 <select
+                    name="product"
+                    aria-label={messages.product}
                     className="rounded border border-[var(--line)] bg-transparent px-2 py-1 text-sm"
                     value={product}
                     onChange={(e) => setProduct(e.target.value as typeof product)}
@@ -108,6 +110,8 @@ export function TopBar({ onMenu }: { onMenu?: () => void }) {
                     <option value="education">{messages.education}</option>
                 </select>
                 <select
+                    name="locale"
+                    aria-label="Language"
                     className="rounded border border-[var(--line)] bg-transparent px-2 py-1 text-sm"
                     value={locale}
                     onChange={(e) => setLocale(e.target.value as typeof locale)}
