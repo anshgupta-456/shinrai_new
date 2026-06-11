@@ -171,13 +171,6 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                         >
                             {messages.dockHistory}
                         </button>
-                        <button
-                            type="button"
-                            className="w-full rounded px-3 py-2 text-left hover:bg-[color-mix(in_srgb,var(--line)_50%,transparent)]"
-                            onClick={() => router.push("/settings")}
-                        >
-                            {messages.settings}
-                        </button>
                     </div>
                 )}
             </header>
