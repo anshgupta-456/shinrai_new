@@ -31,9 +31,16 @@ export function inboxRouter(): Router {
     function upstream502(res: Response, where: string, err: unknown) {
         // eslint-disable-next-line no-console
         console.error(`[inbox] Google upstream failed (${where}):`, err);
+        const msg = err instanceof Error ? err.message : "";
+        // Gmail quota/rate responses (403 rateLimitExceeded / 429) → honest 429
+        // so the FE can say "rate limited" instead of a blank inbox.
+        if (/\b(429|rateLimitExceeded|quota)\b/i.test(msg)) {
+            res.status(429).json({ error: "gmail_rate_limited" });
+            return;
+        }
         res.status(502).json({
             error: "google_upstream_failed",
-            detail: err instanceof Error ? err.message : "unknown",
+            detail: msg || "unknown",
         });
     }
 
