@@ -24,15 +24,15 @@ export default function GradingPage() {
     );
 
     return (
-        <div className="flex h-full flex-col gap-6 overflow-y-auto p-4 md:p-6 lg:flex-row lg:overflow-hidden">
-            <section className="lg:flex lg:w-[44%] lg:min-w-0 lg:flex-col lg:overflow-y-auto">
+        <div className="flex h-full min-h-0 flex-col gap-6 overflow-y-auto p-4 md:p-6 lg:flex-row lg:overflow-hidden">
+            <section className="lg:flex lg:min-h-0 lg:w-[44%] lg:min-w-0 lg:flex-col lg:overflow-y-auto">
                 <h1 className="font-display mb-1 text-2xl font-semibold">
                     {messages.educationGradingTitle}
                 </h1>
                 <p className="mb-4 text-sm text-[var(--color-muted)]">{messages.submissionsHint}</p>
                 <FilesView onSelect={setSelected} kindFilter={SUBMISSION_KINDS} />
             </section>
-            <section className="lg:min-w-0 lg:flex-1 lg:overflow-y-auto">
+            <section className="lg:min-h-0 lg:min-w-0 lg:flex-1 lg:overflow-y-auto">
                 <GradingCockpit selected={selected} />
             </section>
             <AssistantDock

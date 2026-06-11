@@ -11,10 +11,14 @@ export default function BrainPage() {
     const [selected, setSelected] = useState<BrainSearchResult | null>(null);
 
     return (
-        <div className="h-full overflow-y-auto p-4 md:p-6">
-            <h1 className="font-display mb-1 text-2xl font-semibold">{messages.brain}</h1>
-            <p className="mb-4 text-sm text-[var(--color-muted)]">{messages.brainHint}</p>
-            <BrainSearch onSelect={setSelected} />
+        <div className="flex h-full min-h-0 flex-col p-4 md:p-6">
+            <div className="shrink-0">
+                <h1 className="font-display mb-1 text-2xl font-semibold">{messages.brain}</h1>
+                <p className="mb-4 text-sm text-[var(--color-muted)]">{messages.brainHint}</p>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+                <BrainSearch onSelect={setSelected} />
+            </div>
             <AssistantDock
                 page="brain"
                 context={

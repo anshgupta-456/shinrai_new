@@ -11,9 +11,11 @@ export default function FilesPage() {
     const [selected, setSelected] = useState<FileRow | null>(null);
 
     return (
-        <div className="h-full overflow-y-auto p-4 md:p-6">
-            <h1 className="font-display mb-4 text-2xl font-semibold">{messages.files}</h1>
-            <FilesView onSelect={setSelected} />
+        <div className="flex h-full min-h-0 flex-col p-4 md:p-6">
+            <h1 className="font-display mb-4 shrink-0 text-2xl font-semibold">{messages.files}</h1>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+                <FilesView onSelect={setSelected} />
+            </div>
             <AssistantDock
                 page="files"
                 context={

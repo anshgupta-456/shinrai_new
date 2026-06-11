@@ -58,7 +58,7 @@ export default function SettingsPage() {
     }
 
     return (
-        <div className="mx-auto max-w-lg p-6">
+        <div className="h-full overflow-y-auto"><div className="mx-auto max-w-lg p-6">
             <h1 className="font-display mb-6 text-2xl font-semibold">{messages.settings}</h1>
             {toast && (
                 <p className="shinrai-card mb-4 px-4 py-2 text-sm" role="status">
@@ -122,6 +122,7 @@ export default function SettingsPage() {
             <p className="mt-4 text-center text-xs text-[var(--color-muted)]">
                 <Link href="/assistant">{messages.assistant}</Link>
             </p>
+        </div>
         </div>
     );
 }

@@ -42,8 +42,15 @@ Every cockpit answers three questions the same way:
 - Answers render as real typography (md-answer); user messages stay literal pre-wrap.
 - Citations are [n] chips everywhere they appear; verification badge + trust % on hover.
 
+## 5b. Scroll doctrine (container-based, founder directive 2026-06-11)
+- The BODY never scrolls: the shell is `h-screen overflow-hidden`; sidebar + topbar are part of the fixed frame.
+- Every page is `flex h-full min-h-0 flex-col`: headers/composers are `shrink-0`; each content pane is `min-h-0 flex-1 overflow-y-auto`.
+- Multi-pane pages (email, meetings, grading, exams): each pane scrolls INDEPENDENTLY on lg; below lg the page becomes one scrolling column.
+- Never size with 100vh math (`calc(100vh-…)`) — heights flow from the flex frame.
+
 ## 6. The veto list (things we deliberately do NOT do)
 - No dock on Approvals/Settings. No second settings entry anywhere.
 - No raw markup, no raw CoT, no spinner-only loading (skeleton or shimmer with words).
 - No new colors, fonts, shadows, or animations outside the tokens.
+- No body scroll, no 100vh sizing hacks — the frame owns heights.
 - No write action that bypasses an ApprovalCard.

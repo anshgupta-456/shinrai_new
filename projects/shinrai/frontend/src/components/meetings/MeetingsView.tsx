@@ -99,8 +99,8 @@ export function MeetingsView({
         });
 
     return (
-        <div className="flex h-full flex-col gap-6 lg:flex-row">
-            <section className="lg:w-[38%] lg:overflow-y-auto">
+        <div className="flex h-full min-h-0 flex-col gap-6 overflow-y-auto lg:flex-row lg:overflow-hidden">
+            <section className="lg:min-h-0 lg:w-[38%] lg:overflow-y-auto">
                 {loading ? (
                     <p className="text-sm text-[var(--color-muted)]">…</p>
                 ) : events.length === 0 ? (
@@ -146,7 +146,7 @@ export function MeetingsView({
                     })
                 )}
             </section>
-            <section className="min-w-0 flex-1 lg:overflow-y-auto">
+            <section className="min-w-0 flex-1 lg:min-h-0 lg:overflow-y-auto">
                 {pending.length > 0 && (
                     <div className="stagger-in mb-4 space-y-3">
                         {pending.map((d) => (

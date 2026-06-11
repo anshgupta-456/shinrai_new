@@ -18,7 +18,7 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
     if (!session) return null;
 
     return (
-        <div className="flex min-h-screen">
+        <div className="flex h-screen overflow-hidden">
             <a
                 href="#shinrai-main"
                 className="sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-50 focus:rounded focus:bg-[var(--surface)] focus:px-3 focus:py-2"

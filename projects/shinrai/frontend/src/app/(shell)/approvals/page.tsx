@@ -37,7 +37,7 @@ export default function ApprovalsPage() {
     }, [reload]);
 
     return (
-        <div className="mx-auto max-w-2xl p-6">
+        <div className="h-full overflow-y-auto"><div className="mx-auto max-w-2xl p-6">
             <h1 className="font-display mb-6 text-2xl font-semibold">{messages.pendingApprovals}</h1>
             {drafts.length === 0 ? (
                 <p className="text-sm text-[var(--color-muted)]">{messages.noApprovals}</p>
@@ -52,6 +52,7 @@ export default function ApprovalsPage() {
                     ))}
                 </div>
             )}
+        </div>
         </div>
     );
 }

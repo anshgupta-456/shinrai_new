@@ -32,9 +32,11 @@ export default function MeetingsPage() {
     }
 
     return (
-        <div className="h-full overflow-hidden p-4 md:p-6">
-            <h1 className="font-display mb-4 text-2xl font-semibold">{messages.meetings}</h1>
-            <MeetingsView onSelect={setSelected} />
+        <div className="flex h-full min-h-0 flex-col p-4 md:p-6">
+            <h1 className="font-display mb-4 shrink-0 text-2xl font-semibold">{messages.meetings}</h1>
+            <div className="min-h-0 flex-1">
+                <MeetingsView onSelect={setSelected} />
+            </div>
             <AssistantDock
                 page="meetings"
                 context={
