@@ -9,6 +9,7 @@
  */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { Markdown } from "@/components/trace/Markdown";
+import { MeetingAudio } from "@/components/meetings/MeetingAudio";
 import { useApp } from "@/lib/app-context";
 import {
     listApprovals,
@@ -52,6 +53,7 @@ export function MeetingsView({
     const [events, setEvents] = useState<CalendarEventSummary[]>([]);
     const [selected, setSelected] = useState<CalendarEventSummary | null>(null);
     const [minutes, setMinutes] = useState<FileRow[]>([]);
+    const [allFiles, setAllFiles] = useState<FileRow[]>([]);
     const [pending, setPending] = useState<ApprovalRow[]>([]);
     const [loading, setLoading] = useState(true);
 
@@ -69,6 +71,7 @@ export function MeetingsView({
                 listApprovals(opts, "pending"),
             ]);
             setEvents(evs);
+            setAllFiles(files);
             setMinutes(files.filter((f) => f.kind === "minutes"));
             setPending(approvals.filter((a) => a.action_kind === "meeting_minutes_writeback"));
         } catch {
@@ -183,6 +186,12 @@ export function MeetingsView({
                         {selected.description && (
                             <p className="text-sm whitespace-pre-wrap">{selected.description}</p>
                         )}
+                        <MeetingAudio
+                            meetingId={selected.event_id}
+                            meetingTitle={selected.title}
+                            files={allFiles}
+                            onChanged={() => void refresh()}
+                        />
                         <div>
                             <h3 className="font-display mb-1 text-base font-semibold">
                                 {messages.minutes}

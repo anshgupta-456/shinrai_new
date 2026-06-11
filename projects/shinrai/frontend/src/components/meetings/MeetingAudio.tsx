@@ -1,0 +1,246 @@
+"use client";
+
+/**
+ * MeetingAudio — record/upload → ASR → transcript → minutes (P9·1 slice 4).
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ * Recording: MediaRecorder webm/opus. Status rides the files-meta poll the
+ * meetings page already runs. Minutes: a normal agent turn (the moat path) on
+ * the dedicated chat `minutes-<meeting>` with the transcript inlined.
+ */
+import { useApp } from "@/lib/app-context";
+import {
+    postTurn,
+    uploadMeetingAudio,
+    upsertChat,
+    type FileRow,
+} from "@/lib/coreClient";
+import { useEffect, useRef, useState } from "react";
+
+interface TranscriptSegment {
+    start: number;
+    end: number;
+    text: string;
+    speaker: string;
+}
+
+function metaOf(row: FileRow): Record<string, unknown> {
+    try {
+        return JSON.parse(row.meta) as Record<string, unknown>;
+    } catch {
+        return {};
+    }
+}
+
+function ts(sec: number): string {
+    return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+}
+
+export function MeetingAudio({
+    meetingId,
+    meetingTitle,
+    files,
+    onChanged,
+}: {
+    meetingId: string;
+    meetingTitle: string;
+    files: FileRow[];
+    onChanged: () => void;
+}) {
+    const { session, product, messages } = useApp();
+    const [recording, setRecording] = useState(false);
+    const [elapsed, setElapsed] = useState(0);
+    const [uploading, setUploading] = useState(false);
+    const [generating, setGenerating] = useState(false);
+    const recorder = useRef<MediaRecorder | null>(null);
+    const chunks = useRef<Blob[]>([]);
+    const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+    const fileInput = useRef<HTMLInputElement>(null);
+
+    useEffect(() => () => {
+        if (timer.current) clearInterval(timer.current);
+        recorder.current?.stream.getTracks().forEach((t) => t.stop());
+    }, []);
+
+    if (!session) return null;
+    const opts = { token: session.token, product };
+
+    const recordings = files.filter(
+        (f) => f.kind === "recording" && metaOf(f).meeting_id === meetingId,
+    );
+    const transcripts = files.filter(
+        (f) => f.kind === "transcript" && metaOf(f).meeting_id === meetingId,
+    );
+
+    const upload = async (blob: Blob, filename: string) => {
+        setUploading(true);
+        try {
+            await uploadMeetingAudio(opts, meetingId, blob, filename);
+            onChanged();
+        } finally {
+            setUploading(false);
+        }
+    };
+
+    const startRecording = async () => {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const rec = new MediaRecorder(stream, { mimeType: "audio/webm;codecs=opus" });
+        chunks.current = [];
+        rec.ondataavailable = (e) => e.data.size > 0 && chunks.current.push(e.data);
+        rec.onstop = () => {
+            stream.getTracks().forEach((t) => t.stop());
+            const blob = new Blob(chunks.current, { type: "audio/webm" });
+            if (blob.size > 0) void upload(blob, `recording-${Date.now()}.webm`);
+        };
+        rec.start(1000);
+        recorder.current = rec;
+        setElapsed(0);
+        setRecording(true);
+        timer.current = setInterval(() => setElapsed((e) => e + 1), 1000);
+    };
+
+    const stopRecording = () => {
+        recorder.current?.stop();
+        if (timer.current) clearInterval(timer.current);
+        setRecording(false);
+    };
+
+    const generateMinutes = async () => {
+        const t = transcripts[0];
+        if (!t || generating) return;
+        setGenerating(true);
+        try {
+            const meta = metaOf(t);
+            const segments = (meta.segments as TranscriptSegment[] | undefined) ?? [];
+            const text = segments
+                .map((s) => `[${s.speaker} ${ts(s.start)}] ${s.text}`)
+                .join("\n")
+                .slice(0, 20000);
+            const chatId = `minutes-${meetingId}`;
+            await upsertChat(opts, { chat_id: chatId, title: `✦ minutes ${meetingTitle}` }).catch(
+                () => undefined,
+            );
+            await postTurn(
+                opts,
+                chatId,
+                `Generate concise meeting minutes (same language as the transcript: summary, ` +
+                    `decisions, action items with owners) for the meeting "${meetingTitle}" from ` +
+                    `this diarized transcript, then commit them with your meeting minutes tool ` +
+                    `using meeting_id ${meetingId}.\n\n----- TRANSCRIPT -----\n${text}`,
+                () => undefined,
+            );
+            onChanged();
+        } finally {
+            setGenerating(false);
+        }
+    };
+
+    return (
+        <div className="space-y-3">
+            <h3 className="font-display text-base font-semibold">{messages.recordings}</h3>
+            <div className="flex flex-wrap items-center gap-2">
+                {recording ? (
+                    <button
+                        type="button"
+                        className="shinrai-btn bg-[var(--color-danger)] text-white"
+                        onClick={stopRecording}
+                    >
+                        ■ {messages.stopRecording} <span className="tabular">{ts(elapsed)}</span>
+                    </button>
+                ) : (
+                    <button
+                        type="button"
+                        className="shinrai-btn shinrai-btn-primary"
+                        disabled={uploading}
+                        onClick={() => void startRecording()}
+                    >
+                        ● {messages.record}
+                    </button>
+                )}
+                <button
+                    type="button"
+                    className="shinrai-btn shinrai-btn-ghost"
+                    disabled={uploading || recording}
+                    onClick={() => fileInput.current?.click()}
+                >
+                    {uploading ? "…" : messages.uploadAudio}
+                </button>
+                <input
+                    ref={fileInput}
+                    type="file"
+                    name="meeting-audio"
+                    accept="audio/*,.m4a,.mp3,.wav,.webm,.ogg,.aac,.mp4,.flac"
+                    hidden
+                    onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (f) void upload(f, f.name);
+                    }}
+                />
+                {transcripts.length > 0 && (
+                    <button
+                        type="button"
+                        className="shinrai-btn shinrai-btn-primary"
+                        disabled={generating}
+                        onClick={() => void generateMinutes()}
+                    >
+                        {generating ? messages.generatingMinutes : messages.generateMinutes}
+                    </button>
+                )}
+            </div>
+            {recordings.map((r) => {
+                const m = metaOf(r);
+                const status = String(m.status ?? "");
+                const tone =
+                    status === "done"
+                        ? "var(--color-success)"
+                        : status === "failed"
+                          ? "var(--color-danger)"
+                          : "var(--color-gold)";
+                const label =
+                    status === "done"
+                        ? messages.transcribed
+                        : status === "failed"
+                          ? messages.transcribeFailed
+                          : messages.transcribing;
+                return (
+                    <p key={r.file_id} className="flex items-center gap-2 text-sm">
+                        <span className="min-w-0 truncate">{r.name}</span>
+                        <span
+                            className={`rounded-full px-2 py-0.5 text-xs ${status === "transcribing" ? "thinking-shimmer" : ""}`}
+                            style={{ color: tone, background: `color-mix(in srgb, ${tone} 12%, transparent)` }}
+                        >
+                            {label}
+                        </span>
+                    </p>
+                );
+            })}
+            {transcripts.map((t) => {
+                const m = metaOf(t);
+                const segments = (m.segments as TranscriptSegment[] | undefined) ?? [];
+                return (
+                    <details key={t.file_id} className="rounded-lg border border-[var(--line)] p-3 text-sm">
+                        <summary className="cursor-pointer">
+                            {messages.transcript} · {String(m.language ?? "?")} ·{" "}
+                            {(m.speakers as string[] | undefined)?.length ?? 1} {messages.speakersCount}
+                            {m.diarization === "unavailable" && (
+                                <span className="ml-1 text-xs text-[var(--color-muted)]">
+                                    ({messages.diarizationUnavailable})
+                                </span>
+                            )}
+                        </summary>
+                        <div className="mt-2 max-h-72 space-y-1 overflow-y-auto">
+                            {segments.map((s, i) => (
+                                <p key={i}>
+                                    <span className="tabular text-xs text-[var(--color-muted)]">
+                                        {s.speaker} {ts(s.start)}
+                                    </span>{" "}
+                                    {s.text}
+                                </p>
+                            ))}
+                        </div>
+                    </details>
+                );
+            })}
+        </div>
+    );
+}

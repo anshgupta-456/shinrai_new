@@ -175,6 +175,29 @@ export async function getSuggestions(opts: ApiOptions, chatId: string): Promise<
     return Array.isArray(data.suggestions) ? data.suggestions : [];
 }
 
+
+export async function uploadMeetingAudio(
+    opts: ApiOptions,
+    meetingId: string,
+    audio: Blob,
+    filename: string,
+): Promise<void> {
+    const q = new URLSearchParams({ filename });
+    const res = await fetch(
+        `/agent/meetings/${encodeURIComponent(meetingId)}/audio?${q}`,
+        {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${opts.token}`,
+                [PRODUCT_HEADER]: opts.product,
+                "Content-Type": "application/octet-stream",
+            },
+            body: audio,
+        },
+    );
+    if (!res.ok) throw new Error(`uploadMeetingAudio ${res.status}`);
+}
+
 export async function listApprovals(opts: ApiOptions, status = "pending"): Promise<ApprovalRow[]> {
     const res = await fetch(`/agent/approvals?status=${encodeURIComponent(status)}`, {
         headers: headers(opts),
