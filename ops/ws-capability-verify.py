@@ -223,7 +223,7 @@ def main():
                f"status={st} chunks={len(chunks)} tables={len(tables)}")
         # index into gbrain under the corp ns
         if chunks:
-            idx_chunks = [{"chunk_id": f"{doc_id}:chunk:{i}", "chunk_index": i,
+            idx_chunks = [{"index": i,
                            "content": c.get("text") or c.get("content") or "",
                            "char_start": c.get("char_start", 0), "char_end": c.get("char_end", 0),
                            "page_start": c.get("page_start", 1), "page_end": c.get("page_end", 1)}
