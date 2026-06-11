@@ -59,6 +59,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
     const [turns, setTurns] = useState<TraceTurn[]>([]);
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
+    const abortRef = useRef<AbortController | null>(null);
     const chatReady = useRef(false);
     const hydrated = useRef(false);
     const lastAsk = useRef<string>("");
@@ -145,7 +146,8 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
             ? `${prompt}\n\n----- ${messages.dockContextLabel} -----\n${context.slice(0, 6000)}`
             : prompt;
         try {
-            await postTurn(opts, chatId, message, (ev) => {
+            abortRef.current = new AbortController();
+            await postTurn({ ...opts, signal: abortRef.current.signal }, chatId, message, (ev) => {
                 setTurns((prev) =>
                     prev.map((t) => (t.id === assistantId ? reduceTurnEvent(t, ev) : t)),
                 );
@@ -156,6 +158,13 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                 void refreshHistory();
             }
         } catch (err) {
+            if (err instanceof DOMException && err.name === "AbortError") {
+                setTurns((prev) =>
+                    prev.map((t) => (t.id === assistantId ? { ...t, streaming: false } : t)),
+                );
+                setBusy(false);
+                return;
+            }
             setTurns((prev) =>
                 prev.map((t) =>
                     t.id === assistantId
@@ -367,13 +376,25 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                     onChange={(e) => setInput(e.target.value)}
                     disabled={busy}
                 />
-                <button
-                    type="submit"
-                    className="shinrai-btn shinrai-btn-primary px-3"
-                    disabled={busy || !input.trim()}
-                >
-                    {messages.send}
-                </button>
+                {busy ? (
+                    <button
+                        type="button"
+                        className="shinrai-btn px-3"
+                        style={{ background: "var(--color-danger)", color: "white" }}
+                        onClick={() => abortRef.current?.abort()}
+                        aria-label={messages.stop}
+                    >
+                        ■
+                    </button>
+                ) : (
+                    <button
+                        type="submit"
+                        className="shinrai-btn shinrai-btn-primary px-3"
+                        disabled={!input.trim()}
+                    >
+                        {messages.send}
+                    </button>
+                )}
             </form>
         </aside>
     );

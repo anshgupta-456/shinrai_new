@@ -18,7 +18,7 @@ import { reduceTurnEvent, uiControlOf } from "@/lib/turnReducer";
 import type { AnswerCitation, CitationVerification } from "@core-events";
 import { HankoSeal } from "@/components/brand/HankoSeal";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 
 function newId() {
     return `chat_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -45,6 +45,7 @@ export default function AssistantPage() {
     const [turns, setTurns] = useState<TraceTurn[]>([]);
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
+    const abortRef = useRef<AbortController | null>(null);
     const [railOpen, setRailOpen] = useState(false);
     const [attaching, setAttaching] = useState(false);
     const [activeCitationRef, setActiveCitationRef] = useState<number | null>(null);
@@ -165,7 +166,12 @@ export default function AssistantPage() {
         }
 
         try {
-            await postTurn({ token: session.token, product }, chatId, userText, (ev) => {
+            abortRef.current = new AbortController();
+            await postTurn(
+                { token: session.token, product, signal: abortRef.current.signal },
+                chatId,
+                userText,
+                (ev) => {
                 const ui = uiControlOf(ev);
                 if (ui) {
                     if (ui.action === "toast" && ui.target) toast(ui.target);
@@ -195,12 +201,22 @@ export default function AssistantPage() {
                 setTurns((prev) =>
                     prev.map((t) => (t.id === assistantId ? reduceTurnEvent(t, ev) : t)),
                 );
-            });
+                },
+            );
             void refreshChats();
             void getSuggestions({ token: session.token, product }, chatId)
                 .then(setSuggestions)
                 .catch(() => undefined);
         } catch (err) {
+            if (err instanceof DOMException && err.name === "AbortError") {
+                setTurns((prev) =>
+                    prev.map((t) =>
+                        t.id === assistantId ? { ...t, streaming: false } : t,
+                    ),
+                );
+                setBusy(false);
+                return;
+            }
             setTurns((prev) =>
                 prev.map((t) =>
                     t.id === assistantId
@@ -332,13 +348,25 @@ export default function AssistantPage() {
                             onChange={(e) => setInput(e.target.value)}
                             disabled={busy || !chatId}
                         />
-                        <button
-                            type="submit"
-                            className="shinrai-btn shinrai-btn-primary px-5"
-                            disabled={busy || !chatId}
-                        >
-                            {messages.send}
-                        </button>
+                        {busy ? (
+                            <button
+                                type="button"
+                                className="shinrai-btn px-5"
+                                style={{ background: "var(--color-danger)", color: "white" }}
+                                onClick={() => abortRef.current?.abort()}
+                                aria-label={messages.stop}
+                            >
+                                ■ {messages.stop}
+                            </button>
+                        ) : (
+                            <button
+                                type="submit"
+                                className="shinrai-btn shinrai-btn-primary px-5"
+                                disabled={!chatId}
+                            >
+                                {messages.send}
+                            </button>
+                        )}
                     </form>
                 </div>
             </section>
