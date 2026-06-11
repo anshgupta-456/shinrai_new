@@ -62,6 +62,8 @@ Four license-vetted fixtures · `vet.py` gate · live ingest→GBrain · MHLW ci
 | Load verify | ✅ `ops/ws-load-verify.sh` 10×5 concurrent — BE p95=9ms, gbrain p95=2393ms, genius p95=1134ms |
 | Restore drill | ✅ `ops/ws-restore-drill.sh` — F: + E: repos byte-identical probe restore |
 | **P8·4 executors + UI** | ✅ Google OAuth + 4 moat executors + inline Connect on Settings/Email/Calendar + GCP copy-paste hints (`/setup-hint`). Redirect URI now **API-direct**. **Founder:** add both redirect URIs in GCP (see `docs/P8-GOOGLE-OAUTH-GCP.md`) then Connect Google. |
+| **P8·5 capability matrix** | ✅ `ops/ws-capability-verify.py` 2026-06-11: 18 PASS — chat EN/JA · email+calendar mint→approve/reject (replay 409, fail-closed sans Google) · MHLW PDF ingest→chunks · GBrain index/search · RAG citations+verification · report gen · memory recall · vision (mmproj) · grading+exam mints · separation. Findings: JWT product-claim hardening (GA auth) · exams tool-use variance (prompt tune). |
+| **P8·6 FORGE self-build** | ✅ LIVE: `agents/forge/` + `ops/ws-forge-cycle.sh` — North-Mini-Code codes a PM backlog task in a detached worktree, gates judge, PM merges. First proposal landed (amended): BE `npm run test` now runs typecheck first. 6 cycles of guardrail-verified iteration (all failures fail-closed, genius auto-restored every time). |
 
 ## ▶ NEXT (P8 → GA)
 - **Founder** — Settings → Connect Google → live mint→approve→Gmail/Calendar smoke; rotate Google client secret + Cloudflare tunnel token.
