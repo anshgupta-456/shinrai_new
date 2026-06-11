@@ -15,7 +15,7 @@ import {
 import { ingestFile } from "@/lib/coreClient";
 import { reduceTurnEvent, uiControlOf } from "@/lib/turnReducer";
 import type { AnswerCitation, CitationVerification } from "@core-events";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 function newId() {
@@ -37,6 +37,7 @@ function emptyTurn(id: string, role: "user" | "assistant", content = ""): TraceT
 export default function AssistantPage() {
     const { session, product, messages } = useApp();
     const router = useRouter();
+    const searchParams = useSearchParams();
     const [chats, setChats] = useState<ChatRow[]>([]);
     const [chatId, setChatId] = useState<string | null>(null);
     const [turns, setTurns] = useState<TraceTurn[]>([]);
@@ -102,10 +103,16 @@ export default function AssistantPage() {
 
     useEffect(() => {
         if (!session) return;
+        const requested = searchParams.get("chat");
         void (async () => {
             const rows = await refreshChats();
-            if (rows.length > 0) await openChat(rows[0].chat_id);
-            else await startNewChat();
+            if (requested && rows.some((c) => c.chat_id === requested)) {
+                await openChat(requested);
+            } else if (rows.length > 0) {
+                await openChat(rows[0].chat_id);
+            } else {
+                await startNewChat();
+            }
         })().catch(() => setChatId(newId()));
     }, [session, product]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -224,6 +231,13 @@ export default function AssistantPage() {
                         activeCitationRef={activeCitationRef}
                         onCitationClick={setActiveCitationRef}
                         onDraftResolved={onDraftResolved}
+                        onRetry={(turnId) => {
+                            const idx = turns.findIndex((t) => t.id === turnId);
+                            const prevUser = [...turns.slice(0, idx)].reverse().find((t) => t.role === "user");
+                            if (prevUser) {
+                                setInput(prevUser.content);
+                            }
+                        }}
                     />
                 </div>
                 <div className="border-t border-[var(--line)] px-4 py-4 md:px-6">

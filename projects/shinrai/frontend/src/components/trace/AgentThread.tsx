@@ -42,6 +42,8 @@ interface AgentThreadProps {
     activeCitationRef: number | null;
     onCitationClick: (ref: number) => void;
     onDraftResolved: (turnId: string, draftId: string) => void;
+    /** Re-run the user ask that produced this assistant turn (Gemini Retry). */
+    onRetry?: (turnId: string) => void;
 }
 
 export function AgentThread({
@@ -49,6 +51,7 @@ export function AgentThread({
     activeCitationRef,
     onCitationClick,
     onDraftResolved,
+    onRetry,
 }: AgentThreadProps) {
     const { locale, messages } = useApp();
 
@@ -59,7 +62,7 @@ export function AgentThread({
                 {anyStreaming ? messages.streamingStatus : ""}
             </span>
             {turns.map((turn) => (
-                <article key={turn.id} className="space-y-3">
+                <article key={turn.id} className="group/turn space-y-3">
                     {turn.handover && (
                         <HandoverBanner
                             from={turn.handover.from}
@@ -83,6 +86,30 @@ export function AgentThread({
                         <div className="prose-assistant">
                             {renderContent(turn.content, turn.citations, activeCitationRef, onCitationClick)}
                         </div>
+                        {turn.role === "assistant" && !turn.streaming && turn.content && (
+                            <div className="mt-2 flex gap-1 opacity-0 transition-opacity duration-150 group-hover/turn:opacity-100">
+                                <button
+                                    type="button"
+                                    aria-label={messages.copyAnswer}
+                                    title={messages.copyAnswer}
+                                    className="rounded px-1.5 py-0.5 text-xs text-[var(--color-muted)] hover:bg-[color-mix(in_srgb,var(--line)_50%,transparent)] hover:text-[var(--fg)]"
+                                    onClick={() => void navigator.clipboard.writeText(turn.content)}
+                                >
+                                    ⧉ {messages.copyAnswer}
+                                </button>
+                                {onRetry && (
+                                    <button
+                                        type="button"
+                                        aria-label={messages.retryAnswer}
+                                        title={messages.retryAnswer}
+                                        className="rounded px-1.5 py-0.5 text-xs text-[var(--color-muted)] hover:bg-[color-mix(in_srgb,var(--line)_50%,transparent)] hover:text-[var(--fg)]"
+                                        onClick={() => onRetry(turn.id)}
+                                    >
+                                        ↻ {messages.retryAnswer}
+                                    </button>
+                                )}
+                            </div>
+                        )}
                         {turn.memories && <MemoriesChip memories={turn.memories} />}
                         {turn.tools && turn.tools.length > 0 && <ToolCallRows tools={turn.tools} />}
                         {turn.notices && turn.notices.length > 0 && <TurnNotices notices={turn.notices} />}

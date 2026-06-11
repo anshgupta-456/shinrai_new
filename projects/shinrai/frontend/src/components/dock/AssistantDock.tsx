@@ -11,8 +11,9 @@
 import { AgentThread, type TraceTurn } from "@/components/trace/AgentThread";
 import { HankoSeal } from "@/components/brand/HankoSeal";
 import { useApp } from "@/lib/app-context";
-import { postTurn, upsertChat } from "@/lib/coreClient";
+import { ingestFile, postTurn, upsertChat } from "@/lib/coreClient";
 import { reduceTurnEvent } from "@/lib/turnReducer";
+import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
 
 export interface DockSuggestion {
@@ -35,11 +36,16 @@ function emptyTurn(id: string, role: "user" | "assistant", content = ""): TraceT
 
 export function AssistantDock({ page, context, suggestions }: AssistantDockProps) {
     const { session, product, messages } = useApp();
+    const router = useRouter();
     const [open, setOpen] = useState(false);
+    const [wide, setWide] = useState(false);
+    const [menuOpen, setMenuOpen] = useState(false);
+    const [attaching, setAttaching] = useState(false);
     const [turns, setTurns] = useState<TraceTurn[]>([]);
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
     const chatReady = useRef(false);
+    const lastAsk = useRef<string>("");
     const chatId = `dock-${page}`;
 
     if (!session) return null;
@@ -47,6 +53,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
 
     const ask = async (prompt: string) => {
         if (busy || !prompt.trim()) return;
+        lastAsk.current = prompt;
         setBusy(true);
         if (!chatReady.current) {
             await upsertChat(opts, { chat_id: chatId, title: `✦ ${page}` }).catch(() => undefined);
@@ -111,22 +118,68 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
 
     return (
         <aside
-            className="fixed inset-y-0 right-0 z-40 flex w-full max-w-md flex-col border-l border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-3)]"
+            className={`fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-3)] transition-[max-width] duration-200 ${wide ? "max-w-2xl" : "max-w-md"}`}
             aria-label={messages.dockTitle}
         >
-            <header className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
+            <header className="relative flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
                 <div className="flex items-center gap-2">
                     <HankoSeal size={16} />
                     <h2 className="font-display text-base font-semibold">{messages.dockTitle}</h2>
                 </div>
-                <button
-                    type="button"
-                    aria-label={messages.close}
-                    className="shinrai-btn shinrai-btn-ghost px-2 text-xs"
-                    onClick={() => setOpen(false)}
-                >
-                    ×
-                </button>
+                <div className="flex items-center gap-1">
+                    <button
+                        type="button"
+                        aria-label={messages.dockContinueInAssistant}
+                        title={messages.dockContinueInAssistant}
+                        className="shinrai-btn shinrai-btn-ghost px-2 text-xs"
+                        onClick={() => router.push(`/assistant?chat=${encodeURIComponent(chatId)}`)}
+                    >
+                        ↗
+                    </button>
+                    <button
+                        type="button"
+                        aria-label={wide ? messages.dockSide : messages.dockWide}
+                        title={wide ? messages.dockSide : messages.dockWide}
+                        className="hidden px-2 text-xs shinrai-btn shinrai-btn-ghost md:inline-flex"
+                        onClick={() => setWide((w) => !w)}
+                    >
+                        {wide ? "⇥" : "⇤"}
+                    </button>
+                    <button
+                        type="button"
+                        aria-label={messages.menu}
+                        className="shinrai-btn shinrai-btn-ghost px-2 text-xs"
+                        onClick={() => setMenuOpen((m) => !m)}
+                    >
+                        ⋮
+                    </button>
+                    <button
+                        type="button"
+                        aria-label={messages.close}
+                        className="shinrai-btn shinrai-btn-ghost px-2 text-xs"
+                        onClick={() => setOpen(false)}
+                    >
+                        ×
+                    </button>
+                </div>
+                {menuOpen && (
+                    <div className="shinrai-card absolute top-full right-2 z-50 mt-1 w-56 p-1 text-sm shadow-[var(--shadow-2)]">
+                        <button
+                            type="button"
+                            className="w-full rounded px-3 py-2 text-left hover:bg-[color-mix(in_srgb,var(--line)_50%,transparent)]"
+                            onClick={() => router.push(`/assistant?chat=${encodeURIComponent(chatId)}`)}
+                        >
+                            {messages.dockHistory}
+                        </button>
+                        <button
+                            type="button"
+                            className="w-full rounded px-3 py-2 text-left hover:bg-[color-mix(in_srgb,var(--line)_50%,transparent)]"
+                            onClick={() => router.push("/settings")}
+                        >
+                            {messages.settings}
+                        </button>
+                    </div>
+                )}
             </header>
             {context && (
                 <p className="border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--color-gold)_8%,transparent)] px-4 py-2 text-xs text-[var(--color-muted)]">
@@ -157,6 +210,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                         activeCitationRef={null}
                         onCitationClick={() => undefined}
                         onDraftResolved={onDraftResolved}
+                        onRetry={() => void ask(lastAsk.current)}
                     />
                 )}
             </div>
@@ -184,6 +238,34 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                     void ask(q);
                 }}
             >
+                <label
+                    className="shinrai-btn shinrai-btn-ghost cursor-pointer px-2"
+                    aria-label={messages.attachFile}
+                    title={messages.attachFile}
+                >
+                    {attaching ? "…" : "＋"}
+                    <input
+                        type="file"
+                        name="dock-attachment"
+                        hidden
+                        disabled={attaching || busy}
+                        onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = "";
+                            if (!f) return;
+                            setAttaching(true);
+                            void ingestFile(opts, f)
+                                .then((r) =>
+                                    setInput(
+                                        (prev) =>
+                                            `${prev}${prev ? " " : ""}[${messages.attached}: ${f.name} — ${r.chunks_indexed} ${messages.chunks}] `,
+                                    ),
+                                )
+                                .catch(() => undefined)
+                                .finally(() => setAttaching(false));
+                        }}
+                    />
+                </label>
                 <input
                     name="dock-ask"
                     className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-transparent px-3 py-2 text-sm"
