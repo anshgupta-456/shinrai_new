@@ -8,7 +8,10 @@
 # Idempotent: safe to re-run after code updates.
 set -euo pipefail
 
-REPO="${SHINRAI_WS_ROOT:-/mnt/d/projects/shinrai-ws}"
+# CANONICAL checkout = /home/dev/projects/shinrai-ws (ext4). The old /mnt/d
+# default silently deployed a STALE checkout on 2026-06-12 (old images, old
+# runtime homes, runtimes without the clarify endpoint) — never default there.
+REPO="${SHINRAI_WS_ROOT:-/home/dev/projects/shinrai-ws}"
 ENV_FILE="${SHINRAI_PRODUCT_ENV:-$HOME/.shinrai/product.env}"
 RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
 GENIUS_URL="${SHINRAI_GENIUS_URL:-http://127.0.0.1:8003/v1}"
@@ -164,6 +167,10 @@ start_runtime education "$RUNTIME_PORT_EDUCATION"
 # ── docker product stack ────────────────────────────────────────────────────
 log "building + starting product compose (gbrain, core-be, core-fe)…"
 docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" build
+# ROOT-CAUSED 2026-06-12: the "stale image" incidents were the /mnt/d REPO
+# default above, not layer cache. FE keeps --no-cache per the standing Next
+# stale-bundle gotcha; BE builds normally.
+docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" build --no-cache core-fe
 docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" up -d
 
 # ── ingest sidecar (refresh if compose present) ─────────────────────────────
