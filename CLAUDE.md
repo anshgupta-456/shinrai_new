@@ -9,12 +9,12 @@
 2. **`AGENTS.md` §0 RESUME** — the deep current state + sacred invariants (auto-loaded above).
 3. **`ROADMAP.md`** — the end-to-end plan (P0 salvage → P8 GA), with ✅/▶ status.
 
-Then pick up at the **next unchecked P4 build-ladder step** (STATUS.md names it) and continue:
+Then pick up at the **next step STATUS.md names** (currently: P8 → GA) and continue:
 implement → verify (re-run gates + chrome-devtools on the live app) → commit → **`git push origin main`**
 (pushes to BOTH GitHub + on-prem Forgejo) → next step.
 
 ## What to say to resume (any of these works — the docs carry the context)
-> "Read STATUS.md + AGENTS.md §0, then continue the SHINRAI rebuild from the next P4 step."
+> "Read STATUS.md + AGENTS.md §0, then continue the SHINRAI rebuild from the next step STATUS names."
 
 or simply: **"continue the build"** — CLAUDE.md + AGENTS.md auto-load and point to the exact next action.
 
@@ -34,7 +34,7 @@ ROADMAP.md            end-to-end plan P0→P8 with status
 AGENTS.md             the project brain (§0 resume, invariants, gotchas, decisions)
 docs/                 ARCHITECTURE · DESIGN-V2-SYNTHESIS (binding) · PRODUCT-DESIGN ·
                       EMAIL-CALENDAR-PLAN · HERMES-VENDOR-PLAN · DECISIONS · WS-BEAST-PLAN(history)
-projects/shinrai/     THE product — moat✅ · events✅ · BE✅ · (agents/ingest/brain/frontend next)
+projects/shinrai/     THE product — moat · events · BE · agents · ingest · brain · FE: ALL SHIPPED (P8 hardening now)
 ops/                  ws-bootstrap.sh (the WS-beast as code) · forge-tunnel · postboot · backup/doctor
 research/             OSS pattern refs (hermes-agent, odysseus, liteparse) — gitignored, never shipped
 salvage/              recovery artifacts — gitignored (on disk + WS restic only; NEVER in git/GitHub)

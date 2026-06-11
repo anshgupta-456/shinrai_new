@@ -124,11 +124,11 @@
 > — offline PROPOSE-ONLY improvement loop (reads logs → 26B proposes → `kaizen/<ts>` branch via detached
 > worktree, main untouched, human merges = the approval). Allow-list 6/6 verified (moat/BE/hermes/traversal
 > refused). First live run detected the real claim-without-mint incident from logs and proposed the persona
-> fix → **branch `kaizen/20260610-051359` pushed, ⏳ FOUNDER review/merge**. Rejected SIA levers: weights +
+> fix → **branch `kaizen/20260610-051359` MERGED ✅** (STATUS P4·5b). Rejected SIA levers: weights +
 > scaffolding self-rewrite (the wipe's failure mode). 🔑 GOTCHA: open-ended review asks → the 26B deliberates
 > forever; `response_format:{"type":"json_object"}` makes it answer (use for EVERY structured synth call);
-> distill SSE before feeding. **NEXT = P4·6 ingest sidecar.** ⚠️ FOUNDER GATE unchanged for PRODUCTION:
-> provision the real `MOAT_SECRET` at P6 deploy (runtime `.env` + Core `SHINRAI_MOAT_SECRET`; never in git).
+> distill SSE before feeding. ✅ MOAT_SECRET gate RESOLVED at P6: 64-char auto-provisioned in WS
+> `~/.shinrai/product.env` (never in git; PM auto-provision authority per Learned Preferences).
 
 ---
 
@@ -145,12 +145,12 @@ today `projects/shinrai` (corporate + education); future products land as siblin
 **SHINRAI (信頼)** — bilingual (EN/JA) **on-prem agentic AI workspace for Japanese enterprises**.
 Two products on shared infra: **Corporate** (email · calendar · meetings · files · approvals · knowledge)
 and **Education** (grading · exams · files). The moat = the **HMAC approve-then-send HITL gate** +
-**Edu⟂Corp data separation**. Live domain: `shinrai.shristyverse.com` (down until P7).
+**Edu⟂Corp data separation**. Live domain: `shinrai.shristyverse.com` (LIVE since 2026-06-11).
 The product LLM is ONE on-prem model: **Gemma 4 26B-A4B QAT + mmproj** (text+vision+voice-understanding);
 bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS** (DECISIONS-2026-06-10 #6).
 
 ## 2. SACRED INVARIANTS (never violate)
-1. **HMAC byte-parity** — Python==Node canonicalJson+sign+verify byte-identical (18/18 + save-gen 6/6).
+1. **HMAC byte-parity** — Python==Node canonicalJson+sign+verify byte-identical (20/20 + save-gen 6/6).
 2. **The 10-member frozen `ApprovalActionKind` union never widens.**
 3. **Edu⟂Corp separation** — bidirectional zero-leak at every layer; `product` from header/context, never a body.
 4. **On-prem** — no cloud LLM/ASR/embed/OCR on tenant/student/corp data. Ever.
@@ -184,6 +184,16 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
   behind a clean orchestrator interface (a seam only — NO second model behind it, DECISIONS #6).
 - **Model doctrine:** official high-level models only (no custom finetunes for now); swap-by-env;
   engrave-by-metadata pre-GA (founder-gated). ONE model, NO TIERS (DECISIONS #6).
+- **DiffusionGemma 26B-A4B — evaluated 2026-06-11, NOT adopted (revisit when upstream matures).**
+  Founder raised swapping the genius to `unsloth/diffusiongemma-26B-A4B-it-GGUF`. Verified blockers:
+  llama.cpp support = DRAFT PR #24423 (CLI-only `llama-diffusion-cli`, NO llama-server /v1+SSE+tools,
+  failing tests + CUDA crash report, awaiting ggerganov); GGUF repo ships NO mmproj (vision path dies);
+  Google labels it EXPERIMENTAL with quality BELOW Gemma 4 and recommends Gemma 4 for production;
+  Ollama support claim unverified (no library entry; dLLM issue #9474 open); SSE streaming semantics
+  for 256-token block diffusion undefined; only OpenAI-compatible server today = vLLM FP8 (no GGUF).
+  Re-evaluate when ALL of: PR #24423 merged WITH llama-server support · an mmproj ships ·
+  tool-calling verified on a server runtime. Until then it may run as an eval-only side endpoint
+  via `ops/ws-llm-switch.sh` (mutual exclusion), never as the product genius.
 - **OSS = pattern-steal, never code-lift** (auth especially). Internal-RAG adoption: lift Protocols/prompts,
   rebuild adapters on our models; PyMuPDF(AGPL)/MinerU dropped; ODL pinned ==2.4.7 (license gate C1).
 - **Hybrid grounding** with explicit ACTION POLICY (prompt changes re-verified on knowledge AND action queries).
@@ -217,7 +227,8 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
   (read for intent); maximum autonomy; terse action-first reporting; no-ego, ship-everything.
 - Mac M5/24GB (thin terminal) · WS `shristyverse-win` RTX 6000 Ada 48GB/128GB/~26TB, WSL2 Ubuntu-24.04 user `dev`,
   SSH BatchMode OK. Corporate SSL bundle `~/.certs/claude-ca-bundle.pem` for HTTPS code.
-- Demo login (when live): `/login` → Demo User (`user@shinrai.shristyverse.com` / `password123`).
+- Demo login (LIVE): `/login` → tenant ID + product only, NO password — allowlist
+  `tenant-corp-0001`/Corporate · `tenant-edu-0001`/Education (`SHINRAI_ALLOW_DEV_LOGIN=1` until GA auth).
 - IDEABOX Internal-RAG source: `~/Desktop/IDEABOX/RAG/internal-rag` (survived — pattern source for P5).
 
 ## Learned User Preferences
@@ -234,7 +245,7 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
 
 - WS canonical repo checkout: `/home/dev/projects/shinrai-ws` — use for ops scripts and `.env`; avoid relying on `/mnt/d` paths alone in deploy/smoke scripts.
 - Two switchable LLMs on WS (mutually exclusive): Gemma 4 26B-A4B QAT + mmproj (`genius`, :8003) and CohereLabs/North-Mini-Code (`north`); switch with `bash ops/ws-llm-switch.sh {genius|north|status}`.
-- `ops/ws-full-verify.sh` is the end-to-end WS harness; 14/14 green includes genius, embed, rerank, and product stack on loopback.
+- `ops/ws-full-verify.sh` is the end-to-end WS harness; 19/19 green (2026-06-11) includes genius, embed, rerank, North mutual-exclusion, and product stack on loopback.
 - P6/P7 live on public domains (`shinrai.shristyverse.com`, `shinrai-api.shristyverse.com`) via containerized cloudflared on `shinrai-net`; BE `CORS_ORIGIN=https://shinrai.shristyverse.com`; CF Public Hostnames → `http://core-fe:3137` (FE) and `http://core-be:3001` (BE) on `shinrai-net` — not `host.docker.internal`.
 - Login is tenant ID + product only (no password); dev-login allowlist: `tenant-corp-0001`/Corporate, `tenant-edu-0001`/Education.
 - `SHINRAI_ALLOW_DEV_LOGIN` defaults OFF in compose; `ws-product-deploy.sh` sets `=1` for demo until GA auth.

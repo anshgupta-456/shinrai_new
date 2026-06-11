@@ -9,6 +9,7 @@
 import type {
     AnswerCitation,
     CitationVerification,
+    CitationVerificationEvent,
 } from "../../../events/protocol.ts";
 
 const REF_RE = /\[(\d+)\]/g;
@@ -23,12 +24,7 @@ export function extractCitationRefs(answer: string): number[] {
     return [...seen].sort((a, b) => a - b);
 }
 
-export interface CitationVerificationEvent {
-    type: "citation_verification";
-    ref: number;
-    verdict: CitationVerification;
-    confidence: number;
-}
+export type { CitationVerificationEvent };
 
 /**
  * verifyCitations — default-ON second pass (no LLM). Maps each [n] in the
@@ -44,12 +40,12 @@ export function verifyCitations(
     const out: CitationVerificationEvent[] = [];
     for (const ref of refs) {
         const hit = byRef.get(ref);
-        const verdict: CitationVerification = hit ? "supported" : "unsupported";
+        const status: CitationVerification = hit ? "supported" : "unsupported";
         out.push({
             type: "citation_verification",
             ref,
-            verdict,
-            confidence: hit ? 1 : 0,
+            status,
+            trust_score: hit ? 1 : 0,
         });
     }
     return out;

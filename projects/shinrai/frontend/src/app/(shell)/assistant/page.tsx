@@ -118,7 +118,7 @@ export default function AssistantPage() {
                 }
                 if (type === "citation_verification") {
                     const ref = ev.ref;
-                    const verdict = ev.verdict;
+                    const verdict = ev.status;
                     if (typeof ref === "number" && typeof verdict === "string") {
                         setLatestVerifications((prev) => ({
                             ...prev,

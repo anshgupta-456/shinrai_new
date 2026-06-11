@@ -5,3 +5,12 @@ salvage/
 .DS_Store
 **/.DS_Store
 .claude/
+# OSS pattern references — never shipped, never committed (top-level guard;
+# research/.gitignore only covers the four named vendored dirs)
+research/
+# env files anywhere in the tree (nested .gitignores only covered some dirs —
+# deploy/llm-stack/.env was committable before this rule)
+.env
+**/.env
+# local test cache
+.pytest-cache/
