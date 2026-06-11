@@ -8,7 +8,20 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 
 **P4 build ladder steps 7–10 SHIPPED on main** (GBrain · FE shell · TRUST verifier · persona mesh skeleton).
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
-**→ NEXT: P9·2 delegate batch gate (5-submission grading fan-out) · P9·3 eval corpora · P9·4 email read+triage (w/ injection hardening) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
+**→ NEXT: P9·3 eval builds (JDocQA TRUST-bbox · NDL OCR CER — corpora staged) · P9·4 email read+triage (w/ injection hardening) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
+
+## ✅ P9·3 LEG 1 + POLISH SHIPPED (2026-06-12 — self-consistency · stop · testdata)
+- **Grading self-consistency LIVE-PROVEN**: every grading_commit draft triggers 2
+  temperature-varied re-grades (Core-side MoA, never re-vendored); verdict persisted on the
+  additive approvals.meta; approvals page shows 要確認 + re-grade scores on disagreement.
+  Live: 3-child batch → drafts 1/2/3 points → rechecks [1,1]/[2,2]/[3,3] all agree.
+- **Stop buttons** (P9·2 task 4 closed): assistant + dock Send⇄■; abort → BE close-detect
+  → runtime /stop → interrupt (children included). Clean stop, not an error.
+- **testdata/ harness**: LICENSES.md (JDocQA CC BY-SA 4.0 + NDL PDM verified w/ sources;
+  negative list), fetch scripts, evals/README gate table w/ recorded baselines.
+  ⚠ fetch-ndl-ocr got 2 files (repo layout differs — fix the find pattern next loop).
+- Gotcha logged: Mac hermes venv for moat-loop = `uv sync --no-editable` in
+  projects/shinrai/agents/hermes (a bare uv venv lacks gateway deps).
 
 ## ✅ P9·2 MESH SHIPPED + LIVE-VERIFIED (2026-06-12 — clarify · handover-mirror · delegate)
 - **Clarify E2E vs the real 26B**: vendored-additive api_server (callback + POST
