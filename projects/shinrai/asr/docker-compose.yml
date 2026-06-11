@@ -1,0 +1,16 @@
+# shinrai-asr deploy — loopback-only publish; shinrai-net for core-be reach.
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+services:
+  asr:
+    build: .
+    container_name: shinrai-asr
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8211:8211"
+    networks: [shinrai-net]
+    volumes:
+      - /mnt/d/models/asr:/models/asr:ro
+networks:
+  shinrai-net:
+    name: shinrai-net
+    external: true

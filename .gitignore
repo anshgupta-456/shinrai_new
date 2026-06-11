@@ -14,3 +14,5 @@ research/
 **/.env
 # local test cache
 .pytest-cache/
+# asr sidecar local env
+projects/shinrai/asr/.venv/
