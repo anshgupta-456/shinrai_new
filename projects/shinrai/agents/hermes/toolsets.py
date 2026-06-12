@@ -560,6 +560,15 @@ try:
 except ImportError:
     pass
 
+# SHINRAI READ toolsets (VENDORED ADDITION — see VENDOR.md #12). Distinct
+# names from the mint toolsets (update() would overwrite shared keys, and the
+# read/write split is what constrained third-party-content runs rely on).
+try:
+    from shinrai_read.toolsets import SHINRAI_READ_TOOLSETS as _SHINRAI_READ_TOOLSETS
+    TOOLSETS.update(_SHINRAI_READ_TOOLSETS)
+except ImportError:
+    pass
+
 
 
 def get_toolset(name: str) -> Optional[Dict[str, Any]]:

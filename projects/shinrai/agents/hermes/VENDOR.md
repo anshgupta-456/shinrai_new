@@ -81,6 +81,15 @@ security property may depend on hermes internals.
     and the `tool.completed` callback additionally pushes one `tool.result` frame when an
     allowlisted SHINRAI mint tool returns an approval draft (additive; `tool.completed`
     itself unchanged).
+11b. (P9·4) **SHINRAI READ overlay hooks — two ADDITIVE try-import seams** (same fail-closed
+    shape as #10; absent overlay → vanilla):
+    - `model_tools.py` — after the shinrai.tools seam: `import shinrai_read.tools` (registers
+      the 5 READ-class tools: email_list/email_search/email_read/calendar_list/calendar_propose;
+      data arrives ONLY via the Core BE's service-key-gated /internal/read channel,
+      UNTRUSTED-fenced + threat-prescanned; no write surface).
+    - `toolsets.py` — after the SHINRAI_TOOLSETS merge: `TOOLSETS.update(SHINRAI_READ_TOOLSETS)`
+      (surfaces shinrai_inbox_read / shinrai_calendar_read — names DISTINCT from the mint
+      toolsets so update() never overwrites them and constrained runs can carry reads sans writes).
 12. `pyproject.toml` — cloud extras removed (anthropic/exa/firecrawl/parallel-web/fal/edge-tts/
     bedrock/azure-identity/acp/computer-use/messaging-SDKs/…); `messaging` extra = aiohttp only
     (api_server's HTTP server); `hermes-acp` script dropped; py-modules/packages.find pruned.

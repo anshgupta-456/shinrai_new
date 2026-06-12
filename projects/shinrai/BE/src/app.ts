@@ -18,6 +18,7 @@ import { filesRouter } from "./routes/files.ts";
 import { inboxRouter } from "./routes/inbox.ts";
 import { brainRouter } from "./routes/brain.ts";
 import { ingestRouter } from "./routes/ingest.ts";
+import { internalReadRouter } from "./routes/internalRead.ts";
 import { meetingsRouter } from "./routes/meetings.ts";
 import { oauthRouter } from "./routes/oauth.ts";
 import { PRODUCT_HEADER } from "./lib/product.ts";
@@ -86,6 +87,9 @@ export function buildApp(): express.Express {
     // (GET/POST only — both already in the CORS verb allow-list above).
     app.use("/agent", approvalsRouter());
     app.use("/agent", clarifyRouter());
+    // runtime→BE read channel (service-key gated, fail-closed; P9·4 task 3).
+    // NOT under /agent: never exposed through the public ingress route map.
+    app.use("/internal/read", internalReadRouter());
 
     // fail-closed JSON 500 handler (never leak a stack to the client).
     app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {

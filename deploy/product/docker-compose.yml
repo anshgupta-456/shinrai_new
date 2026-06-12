@@ -63,6 +63,8 @@ services:
       CORS_ORIGIN: https://shinrai.shristyverse.com
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET in deploy/product/.env}
       SHINRAI_MOAT_SECRET: ${SHINRAI_MOAT_SECRET:?set SHINRAI_MOAT_SECRET in deploy/product/.env}
+      # read channel key (unset → /internal/read fail-closed 503)
+      SHINRAI_RUNTIME_SERVICE_KEY: ${SHINRAI_RUNTIME_SERVICE_KEY:-}
       SHINRAI_AGENT_RUNTIME_URL_CORPORATE: http://host.docker.internal:${RUNTIME_PORT_CORPORATE:-8801}
       SHINRAI_AGENT_RUNTIME_KEY_CORPORATE: ${RUNTIME_KEY_CORPORATE:?set RUNTIME_KEY_CORPORATE}
       SHINRAI_AGENT_RUNTIME_URL_EDUCATION: http://host.docker.internal:${RUNTIME_PORT_EDUCATION:-8802}

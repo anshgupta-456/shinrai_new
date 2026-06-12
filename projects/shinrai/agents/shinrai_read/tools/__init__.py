@@ -1,0 +1,16 @@
+"""shinrai_read.tools — READ-class tools (import == registration).
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+"""
+from shinrai_read.tools import (  # noqa: F401  (import == registration)
+    calendar_tools,
+    email_tools,
+)
+
+SHINRAI_READ_TOOL_NAMES = frozenset((
+    "email_list",
+    "email_search",
+    "email_read",
+    "calendar_list",
+    "calendar_propose",
+))

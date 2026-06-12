@@ -54,6 +54,16 @@ if [[ "${SHINRAI_MOAT_SECRET:-}" == change-me-moat-secret-32bytes-minimum!! ]] |
   sed -i "s|^SHINRAI_MOAT_SECRET=.*|SHINRAI_MOAT_SECRET=${SHINRAI_MOAT_SECRET}|" "$ENV_FILE"
   log "generated SHINRAI_MOAT_SECRET"
 fi
+if [[ -z "${SHINRAI_RUNTIME_SERVICE_KEY:-}" ]] || [[ "${SHINRAI_RUNTIME_SERVICE_KEY:-}" == change-me-* ]]; then
+  SHINRAI_RUNTIME_SERVICE_KEY="$(gen_hex)"
+  if grep -q '^SHINRAI_RUNTIME_SERVICE_KEY=' "$ENV_FILE"; then
+    sed -i "s|^SHINRAI_RUNTIME_SERVICE_KEY=.*|SHINRAI_RUNTIME_SERVICE_KEY=${SHINRAI_RUNTIME_SERVICE_KEY}|" "$ENV_FILE"
+  else
+    echo "SHINRAI_RUNTIME_SERVICE_KEY=${SHINRAI_RUNTIME_SERVICE_KEY}" >> "$ENV_FILE"
+  fi
+  log "generated SHINRAI_RUNTIME_SERVICE_KEY (runtime read channel)"
+fi
+export SHINRAI_RUNTIME_SERVICE_KEY
 if ! grep -q '^SHINRAI_ALLOW_DEV_LOGIN=' "$ENV_FILE" 2>/dev/null; then
   echo "SHINRAI_ALLOW_DEV_LOGIN=1" >> "$ENV_FILE"
   log "set SHINRAI_ALLOW_DEV_LOGIN=1 (demo login until real auth at GA)"
@@ -122,7 +132,7 @@ start_runtime() {
   local key="${!key_var:-}"
 
   if [[ -z "$key" ]]; then
-    key="$(bash "$MK_HOME" "$home" "$product" "$GENIUS_URL" "$port" "" "$SHINRAI_MOAT_SECRET")"
+    key="$(bash "$MK_HOME" "$home" "$product" "$GENIUS_URL" "$port" "" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY")"
     if grep -q "^${key_var}=" "$ENV_FILE"; then
       sed -i "s|^${key_var}=.*|${key_var}=${key}|" "$ENV_FILE"
     else
@@ -130,7 +140,7 @@ start_runtime() {
     fi
     log "minted runtime key for $product → $key_var"
   else
-    bash "$MK_HOME" "$home" "$product" "$GENIUS_URL" "$port" "$key" "$SHINRAI_MOAT_SECRET" >/dev/null
+    bash "$MK_HOME" "$home" "$product" "$GENIUS_URL" "$port" "$key" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" >/dev/null
   fi
 
   if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then

@@ -400,6 +400,35 @@ sys.exit(1 if bad else 0)
     assert.equal(res.status, 0, `forbidden I/O-sink imports: ${res.stdout} ${res.stderr}`);
 });
 
+await check("Mutant D': shinrai_read never imports the moat NOR a write-capable sink (AST)", async () => {
+    // The READ package may speak loopback HTTP (urllib) to the Core's
+    // service-key channel — but reading and minting never share a module:
+    // no moat/signer import, and no send-capable protocol library, ever.
+    const script = `
+import ast, pathlib, sys, json
+FORBIDDEN = {"smtplib", "imaplib", "poplib", "caldav", "ftplib", "telnetlib",
+             "xmlrpc", "subprocess", "socket", "ssl"}
+FORBIDDEN_MODULES = {"shinrai.moat_signer", "shinrai.tools._mint"}
+bad = []
+root = pathlib.Path(${JSON.stringify(join(AGENTS_DIR, "shinrai_read"))})
+for p in root.rglob("*.py"):
+    tree = ast.parse(p.read_text(), filename=str(p))
+    for node in ast.walk(tree):
+        names = []
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            names = [node.module]
+        for n in names:
+            if n.split(".")[0] in FORBIDDEN or n in FORBIDDEN_MODULES or n.startswith("shinrai.moat") or n.endswith("._mint"):
+                bad.append(f"{p}:{node.lineno}:{n}")
+print(json.dumps(bad))
+sys.exit(1 if bad else 0)
+`;
+    const res = spawnSync(HERMES_PY, ["-c", script], { encoding: "utf8" });
+    assert.equal(res.status, 0, `read-package wall breached: ${res.stdout} ${res.stderr}`);
+});
+
 await check("fail-closed: approve with no SHINRAI_MOAT_SECRET → 403", async () => {
     const d = pythonMint({
         tool: "task_create",
