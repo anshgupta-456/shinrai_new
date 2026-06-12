@@ -21,6 +21,7 @@ import type { Messages, Product } from "@/lib/i18n";
 import { productPath } from "@/lib/product-routes";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 type HitKind = "page" | "chat" | "knowledge" | "file" | "email" | "calendar";
 
@@ -173,6 +174,15 @@ export function GlobalSearch() {
     }, [open, openSpotlight, closeSpotlight]);
 
     useEffect(() => {
+        if (!open) return;
+        const prev = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+        return () => {
+            document.body.style.overflow = prev;
+        };
+    }, [open]);
+
+    useEffect(() => {
         if (!open || !session) return;
         const q = query.trim();
         if (q.length < 2) {
@@ -232,26 +242,142 @@ export function GlobalSearch() {
         }
     };
 
-    const columns: { key: HitKind; label: string; items: FlatHit[]; show: boolean }[] = [
-        { key: "page", label: messages.searchColumnPages, items: grouped.page, show: true },
-        { key: "chat", label: messages.searchColumnChats, items: grouped.chat, show: true },
-        { key: "knowledge", label: messages.searchColumnKnowledge, items: grouped.knowledge, show: true },
-        { key: "file", label: messages.searchColumnFiles, items: grouped.file, show: true },
-        {
-            key: "email",
-            label: messages.searchColumnEmail,
-            items: grouped.email,
-            show: product === "corporate",
-        },
-        {
-            key: "calendar",
-            label: messages.searchColumnCalendar,
-            items: grouped.calendar,
-            show: product === "corporate",
-        },
-    ];
+    const columnEntries = useMemo(() => {
+        const visible = [
+            { key: "page" as const, label: messages.searchColumnPages, items: grouped.page, show: true },
+            { key: "chat" as const, label: messages.searchColumnChats, items: grouped.chat, show: true },
+            {
+                key: "knowledge" as const,
+                label: messages.searchColumnKnowledge,
+                items: grouped.knowledge,
+                show: true,
+            },
+            { key: "file" as const, label: messages.searchColumnFiles, items: grouped.file, show: true },
+            {
+                key: "email" as const,
+                label: messages.searchColumnEmail,
+                items: grouped.email,
+                show: product === "corporate",
+            },
+            {
+                key: "calendar" as const,
+                label: messages.searchColumnCalendar,
+                items: grouped.calendar,
+                show: product === "corporate",
+            },
+        ].filter((c) => c.show);
+        let idx = 0;
+        return visible.map((col) => ({
+            ...col,
+            items: col.items.map((hit) => ({ hit, flatIdx: idx++ })),
+        }));
+    }, [grouped, product, messages]);
 
-    let runningIdx = 0;
+    const spotlight =
+        open &&
+        createPortal(
+            <div
+                className="fixed inset-0 z-[200] flex items-center justify-center p-4 sm:p-6"
+                role="dialog"
+                aria-modal="true"
+                aria-label={messages.spotlightTitle}
+                onKeyDown={onOverlayKeyDown}
+            >
+                <button
+                    type="button"
+                    aria-label="close"
+                    className="absolute inset-0 border-0 bg-[color-mix(in_srgb,var(--bg)_72%,#000_28%)] backdrop-blur-2xl backdrop-saturate-150"
+                    onClick={closeSpotlight}
+                />
+                <div className="glass-panel relative flex max-h-[min(82vh,720px)] min-h-[min(42vh,320px)] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--glass-border)] shadow-[var(--shadow-3)]">
+                    <div className="shrink-0 border-b border-[var(--line)] px-4 py-4 sm:px-5">
+                        <div className="flex items-center gap-3">
+                            <NavIconSearch className="h-5 w-5 shrink-0 text-[var(--color-muted)]" />
+                            <input
+                                ref={inputRef}
+                                name="global-search"
+                                className="min-w-0 flex-1 bg-transparent text-base outline-none"
+                                placeholder={messages.globalSearch}
+                                aria-label={messages.spotlightTitle}
+                                value={query}
+                                onChange={(e) => setQuery(e.target.value)}
+                                autoComplete="off"
+                                spellCheck={false}
+                            />
+                            {loading && (
+                                <span className="shinrai-spinner h-4 w-4 shrink-0" aria-hidden />
+                            )}
+                            <kbd className="hidden shrink-0 rounded-md border border-[var(--line)] px-1.5 py-0.5 text-[10px] text-[var(--color-muted)] sm:inline">
+                                esc
+                            </kbd>
+                        </div>
+                        <p className="mt-2 pl-8 text-xs leading-relaxed text-[var(--color-muted)]">
+                            {messages.spotlightHint}
+                            <span className="ml-2 rounded border border-[var(--line)] px-1 py-px text-[10px] opacity-80">
+                                ⌘K
+                            </span>
+                        </p>
+                    </div>
+
+                    <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
+                        {query.trim().length < 2 ? (
+                            <p className="py-8 text-center text-sm text-[var(--color-muted)]">
+                                {messages.searchTypeHint}
+                            </p>
+                        ) : flatHits.length === 0 && !loading ? (
+                            <p className="py-8 text-center text-sm text-[var(--color-muted)]">
+                                {messages.searchNoResults}
+                            </p>
+                        ) : (
+                            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                                {columnEntries.map((col) => (
+                                    <section key={col.key} className="min-w-0">
+                                        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                                            {col.label}
+                                        </h3>
+                                        {col.items.length === 0 ? (
+                                            <p className="text-xs text-[var(--color-muted)] opacity-70">
+                                                {messages.searchNoResults}
+                                            </p>
+                                        ) : (
+                                            <ul className="space-y-1">
+                                                {col.items.map(({ hit, flatIdx }) => {
+                                                    const active = flatIdx === activeIdx;
+                                                    return (
+                                                        <li key={`${hit.kind}-${hit.id}`}>
+                                                            <button
+                                                                type="button"
+                                                                className={`w-full rounded-lg px-2.5 py-2 text-left transition ${
+                                                                    active
+                                                                        ? "bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] ring-1 ring-[color-mix(in_srgb,var(--accent)_35%,var(--line))]"
+                                                                        : "hover:bg-[color-mix(in_srgb,var(--line)_40%,transparent)]"
+                                                                }`}
+                                                                onMouseEnter={() => setActiveIdx(flatIdx)}
+                                                                onClick={() => navigate(hit)}
+                                                            >
+                                                                <p className="truncate text-sm font-medium">
+                                                                    {hit.title}
+                                                                </p>
+                                                                {hit.subtitle && (
+                                                                    <p className="truncate text-xs text-[var(--color-muted)]">
+                                                                        {hit.subtitle}
+                                                                    </p>
+                                                                )}
+                                                            </button>
+                                                        </li>
+                                                    );
+                                                })}
+                                            </ul>
+                                        )}
+                                    </section>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </div>,
+            document.body,
+        );
 
     return (
         <>
@@ -264,6 +390,7 @@ export function GlobalSearch() {
                     className="glass-input flex w-full max-w-xl cursor-text items-center overflow-hidden rounded-full border border-[var(--glass-border)] shadow-[var(--shadow-1)] transition hover:border-[color-mix(in_srgb,var(--accent)_30%,var(--line))]"
                     onClick={openSpotlight}
                     aria-label={messages.globalSearch}
+                    aria-expanded={open}
                 >
                     <span className="min-w-0 flex-1 truncate px-4 py-1.5 text-left text-sm text-[var(--color-muted)]">
                         {messages.globalSearch}
@@ -274,106 +401,7 @@ export function GlobalSearch() {
                 </button>
             </div>
 
-            {open && (
-                <div
-                    className="fixed inset-0 z-[100] flex items-start justify-center px-4 pt-[min(12vh,7rem)]"
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label={messages.spotlightTitle}
-                    onKeyDown={onOverlayKeyDown}
-                >
-                    <button
-                        type="button"
-                        aria-label="close"
-                        className="absolute inset-0 bg-[color-mix(in_srgb,var(--bg)_55%,transparent)] backdrop-blur-md"
-                        onClick={closeSpotlight}
-                    />
-                    <div className="shinrai-card page-enter relative flex max-h-[min(78vh,720px)] w-full max-w-5xl flex-col overflow-hidden shadow-[var(--shadow-3)]">
-                        <div className="border-b border-[var(--line)] px-4 py-3 sm:px-5">
-                            <div className="flex items-center gap-3">
-                                <NavIconSearch className="h-5 w-5 shrink-0 text-[var(--color-muted)]" />
-                                <input
-                                    ref={inputRef}
-                                    name="global-search"
-                                    className="min-w-0 flex-1 bg-transparent text-base outline-none"
-                                    placeholder={messages.globalSearch}
-                                    aria-label={messages.spotlightTitle}
-                                    value={query}
-                                    onChange={(e) => setQuery(e.target.value)}
-                                    autoComplete="off"
-                                    spellCheck={false}
-                                />
-                                {loading && (
-                                    <span className="shinrai-spinner h-4 w-4 shrink-0" aria-hidden />
-                                )}
-                            </div>
-                            <p className="mt-1 pl-8 text-xs text-[var(--color-muted)]">
-                                {messages.spotlightHint}
-                                <span className="ml-2 opacity-70">⌘K</span>
-                            </p>
-                        </div>
-
-                        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-5">
-                            {query.trim().length < 2 ? (
-                                <p className="text-center text-sm text-[var(--color-muted)]">
-                                    {messages.searchTypeHint}
-                                </p>
-                            ) : flatHits.length === 0 && !loading ? (
-                                <p className="text-center text-sm text-[var(--color-muted)]">
-                                    {messages.searchNoResults}
-                                </p>
-                            ) : (
-                                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                                    {columns
-                                        .filter((c) => c.show)
-                                        .map((col) => (
-                                            <section key={col.key} className="min-w-0">
-                                                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
-                                                    {col.label}
-                                                </h3>
-                                                {col.items.length === 0 ? (
-                                                    <p className="text-xs text-[var(--color-muted)] opacity-70">
-                                                        {messages.searchNoResults}
-                                                    </p>
-                                                ) : (
-                                                    <ul className="space-y-1">
-                                                        {col.items.map((hit) => {
-                                                            const idx = runningIdx++;
-                                                            const active = idx === activeIdx;
-                                                            return (
-                                                                <li key={`${hit.kind}-${hit.id}`}>
-                                                                    <button
-                                                                        type="button"
-                                                                        className={`w-full rounded-lg px-2.5 py-2 text-left transition ${
-                                                                            active
-                                                                                ? "bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] ring-1 ring-[color-mix(in_srgb,var(--accent)_35%,var(--line))]"
-                                                                                : "hover:bg-[color-mix(in_srgb,var(--line)_40%,transparent)]"
-                                                                        }`}
-                                                                        onMouseEnter={() => setActiveIdx(idx)}
-                                                                        onClick={() => navigate(hit)}
-                                                                    >
-                                                                        <p className="truncate text-sm font-medium">
-                                                                            {hit.title}
-                                                                        </p>
-                                                                        {hit.subtitle && (
-                                                                            <p className="truncate text-xs text-[var(--color-muted)]">
-                                                                                {hit.subtitle}
-                                                                            </p>
-                                                                        )}
-                                                                    </button>
-                                                                </li>
-                                                            );
-                                                        })}
-                                                    </ul>
-                                                )}
-                                            </section>
-                                        ))}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            )}
+            {spotlight}
         </>
     );
 }
