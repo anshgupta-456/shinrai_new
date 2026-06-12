@@ -10,6 +10,12 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
 **→ NEXT: P9·4 email read+triage (w/ injection hardening, BE/runtime lane) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
 
+## ✅ TRIAGE PRECISION BASELINE RECORDED (2026-06-12 late night)
+- **The P9·4 quality gate, measured** (evals/triage_precision_eval.py, exact BE classify
+  shape): spam **P 0.929 / R 0.975 / F1 0.951** on labeled SpamAssassin (CC0 — license
+  verified; EnronSent retired: unlabeled) · urgency **91.7%** on the in-house bilingual
+  set (adjacent-class misses only, never urgent→low). 0 failed calls.
+
 ## ✅ P9·4 COMPLETE (BE/runtime lane) — task 7 shipped (2026-06-12 night)
 - **Task 7 LIVE**: email→calendar extraction as SUGGESTION — triage's classify now returns
   an optional event_candidate; deterministic validation (ISO times, ≤8h, plausible window)

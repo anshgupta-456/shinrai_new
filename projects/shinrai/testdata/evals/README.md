@@ -12,7 +12,13 @@
 | OCR scanned-JA (stress) | **NDL pdmocrdataset-part1** (PDM, 1870–1940 vertical print) | order-insensitive char-bigram R/P/F1 (CER ill-defined: no reading order in boxes) | **80/80 pages, R 0.095 · P 0.090 · F1 0.088** — honest stress floor; PaddleOCR-jpn is modern-print-tuned. Modern-doc recall baseline stays ingest/eval (s104 0.858) | ✅ recorded |
 | JA ASR CER | in-house recording (zero license risk) | CER vs reference | char-perfect on the P9·1 sample | ✅ spot baseline |
 | grading self-consistency | JMMLU CC-BY-SA subset (verify first) | N-pass score agreement | — (live finding 2026-06-12: children grade leniently — watanabe 3/3, truth 1/3) | ▶ THE motivating case |
-| email triage precision | EnronSent (verify terms first) | urgent/normal/spam precision | — | P9·4 (ships with read tools) |
+| email triage precision | **SpamAssassin** (CC0, labeled) + in-house bilingual urgency set | spam P/R/F1 · urgency accuracy | **spam P 0.929 · R 0.975 · F1 0.951 (40+40) · urgency 91.7% (24 JA+EN, adjacent-class misses only)** (2026-06-12, evals/triage_precision_eval.py) | ✅ recorded |
+
+## Run ledger (additions)
+- 2026-06-12 (P9·4 gate): triage precision — the EXACT BE classify shape vs labeled data.
+  Spam F1 0.951, urgency 91.7% (misses: 1 urgent→normal, 1 normal→low — never urgent→low).
+  EnronSent retired from the plan (unlabeled = no ground truth); SpamAssassin CC0 replaces it.
+  Results: WS ~/.shinrai/triage-precision-eval.json.
 
 ## Eval-REJECTED enhancements (measured, not opinions)
 - **26B vision-assist OCR correction (2026-06-12)**: paired NDL gate (image + OCR text →
