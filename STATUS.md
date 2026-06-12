@@ -10,6 +10,25 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
 **→ NEXT: P9·3 eval builds (JDocQA TRUST-bbox · NDL OCR CER — corpora staged) · P9·4 email read+triage (w/ injection hardening) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
 
+## ✅ FULL RESET + GLASS + REAL-DATA LOOP (2026-06-12 mid-day — founder directive)
+- **Clean slate**: DB (chats/files/approvals) + GBrain ns dbs + blobs wiped (backup
+  /mnt/e/archive/shinrai-20260612-101757.db); Google connection PRESERVED.
+- **Real-world reseed through the LIVE chain**: 16 real docs into corp (~750 page+bbox-
+  anchored chunks: 8 JA-gov PDFs, EN paper, IRS form, scanned receipt, png/docx/xlsx/csv,
+  S104 lease) + edu set (privacy-law source, sato submission).
+- **Voice chain on a REAL recording**: 57s in-house JA meeting audio (zero license risk)
+  → kotoba ASR (near-perfect JA) → transcript record + GBrain → genius 議事録 (概要/決定
+  事項/アクションアイテム) → minted → approved → record. All visible on /meetings.
+- **Glassmorphic redesign (v1+v2)**: ambient warm aura field (terracotta/gold/sage) +
+  frosted cards (blur 18px, alpha .42) + glass chrome (sidebar/header/dock/rails/grid/
+  inputs); fallbacks for no-backdrop-filter + prefers-reduced-transparency; dark twin.
+- **Chrome loop, every page, real data, EN+JA, light+dark — ALL GREEN**: assistant
+  (23-citation grounded answer, PageEvidence bbox over the real page), meetings
+  (transcript + minutes), files (19 rows, 52-page PDF viewer), brain (8 JA results via
+  the header deep-link), approvals (audit trail shows the approved minutes), email
+  (Gmail quota refilled — real threads + reading pane), edu grading/exams (seeded).
+  Diarization still honest-unavailable (pyannote staging pending — P9·1 leftover).
+
 ## ✅ P9·3 LEG 1 + POLISH SHIPPED (2026-06-12 — self-consistency · stop · testdata)
 - **Grading self-consistency LIVE-PROVEN**: every grading_commit draft triggers 2
   temperature-varied re-grades (Core-side MoA, never re-vendored); verdict persisted on the
