@@ -285,7 +285,10 @@ export interface ApprovalDraftEvent extends ShinraiEventBase {
 }
 
 /** EMIT: Core after `POST /agent/approve` lands (or the draft rejects/expires).
- *  FE: clears the card from the pending queue + reflects the outcome. */
+ *  FE: clears the card from the pending queue + reflects the outcome.
+ *  STATUS (audit 2026-06-12): RESERVED — no emitter yet; resolution currently
+ *  travels via the POST response + approvals refetch. Kept for wire-compat
+ *  (append-only union); wire an SSE emitter before relying on it. */
 export interface ApprovalResolvedEvent extends ShinraiEventBase {
     type: "approval_resolved";
     draft_id: string;
@@ -345,6 +348,9 @@ export interface ClarifyRequestEvent extends ShinraiEventBase {
     choices?: string[];
 }
 
+/** STATUS (audit 2026-06-12): RESERVED — the FE consumes this (uiControlOf in
+ *  the assistant page) but no BE path emits it yet. Kept for wire-compat
+ *  (append-only union). */
 export interface UiControlEvent extends ShinraiEventBase {
     type: "ui_control";
     action: "refetch" | "navigate" | "toast";
