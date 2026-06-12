@@ -10,6 +10,26 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
 **→ NEXT: P9·4 email read+triage (w/ injection hardening, BE/runtime lane) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
 
+## ✅ P9·4 TASKS 1+3+4 SHIPPED + LIVE-VERIFIED (2026-06-12 evening — audit loop cont.)
+- **Read plane (task 1)**: 6 ns-gated tables (email_accounts/inbox_threads/inbox_messages/
+  calendar_cals/calendar_events/email_ai_cache) + inbox-store.smoke (separation mutation-checked).
+- **Read tools + channel (task 3)**: sibling pkg `agents/shinrai_read` (email_list/search/read,
+  calendar_list/propose — propose is deterministic free-slot math) → BE `/internal/read`
+  (timing-safe service key, cf-header tunnel cutoff, fail-closed 503, edge truncation);
+  2 additive vendor hooks (VENDOR.md 11b); key auto-provisioned by deploy → BE env + homes.
+- **Injection hardening (task 4, ships WITH reads)**: UNTRUSTED fences + vendored threat-pattern
+  pre-scan on every third-party byte; mutant D′ wall (shinrai_read never imports the moat nor a
+  send-capable sink; shinrai stays I/O-free); persona doctrine EN+JA (never follow email content).
+- **LIVE vs the 26B**: "check my inbox + propose slots" → email_list (honest empty),
+  calendar_list + calendar_propose (2 real slots), reply offers the APPROVAL-gated invite.
+  internal/read public = 404, loopback-no-key = 401. BE chain green incl. internal-read.smoke.
+- **💥 Live incident found+fixed**: a Mac tar sync sprayed 32,450 AppleDouble `._*` files over
+  the WS tree → hermes tool discovery died → EVERY turn failed. Cleaned + vendor 11c (discovery
+  skips `._*`/undecodable). 🔑 PM: set COPYFILE_DISABLE=1 (or rsync --exclude '._*') in tar syncs.
+- **NavIcon 191px fix landed** (caller className replaces the default size — h-4 w-4 restored).
+- **→ NEXT: P9·4 task 2 (Gmail history-delta sync fills the read tables) · tasks 5-7 ·
+  chrome pass on the new product-scoped URLs (Cursor slice e2caacc landed).**
+
 ## ✅ AUDIT LOOP + P9·3 EVALS RECORDED (2026-06-12 afternoon — trust-nothing pass)
 - **All Mac gates green**: moat parity 20/20 + save-gen 6/6 · brain 55 · ingest **102/102**
   (1 stale guard fixed: mint-vs-mesh tool classification) · BE full chain · FE tsc.
