@@ -6,8 +6,8 @@
 ## Verified (2026-06-12)
 | corpus | license | source | allowed use |
 |---|---|---|---|
-| JDocQA (5.5k JA PDFs + 11.6k QA, page+bbox answer clues) | **CC BY-SA 4.0** (annotations) — verified | huggingface.co/datasets/shunk031/JDocQA · github.com/mizuumi/JDocQA · arxiv.org/html/2403.19454v1 | Brain/RAG + TRUST-bbox eval; cite the paper; share-alike on derivatives |
-| NDL pdmocrdataset-part1 (scanned JA + OCR ground truth) | **Public Domain Mark** — verified | github.com/ndl-lab/pdmocrdataset-part1 | OCR CER eval; note modifications; keep the PDM notation |
+| JDocQA (11.6k QA; page-level answer-clue ground truth) | **CC BY-SA 4.0** (annotations) — verified | github.com/mizuumi/JDocQA (annotation JSONLs) · page images via huggingface.co/datasets/speed/JDocQA (the llm-jp-eval-mm set, pdf2image conversion) · arxiv.org/html/2403.19454v1 | Brain/RAG + TRUST clue-PAGE eval; cite the paper; share-alike on derivatives. ⚠ 2026-06-12 re-verify: source-PDF S3 zip 403s (official channel = request form); bbox RECTANGLES never published — eval = page match, not IoU |
+| NDL pdmocrdataset-part1 (2,713 scanned JA pages + OCR ground truth) | **Public Domain Mark** — verified | github.com/ndl-lab/pdmocrdataset-part1 (metadata) · data zips on lab.ndl.go.jp/dataset/pdm_ocr_dataset/line/ (JSON fmt 4.8 GB full-res; PascalVOC 1.8 GB half-res) | OCR CER eval; note modifications; keep the PDM notation. ⚠ era = 1870–1940 print — a stress corpus, not modern-doc baseline |
 | SME consulting corpus (102 JA-gov PDFs) | public gov docs w/ manifest.jsonl provenance (per-file URL+source) | WS /mnt/e/ai/datasets/doc-corpus (internal-rag) | ingest + Brain evals + demo KB |
 
 ## Pending verification (verify BEFORE writing the fetch script — roadmap claims only)
