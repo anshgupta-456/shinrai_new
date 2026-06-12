@@ -8,6 +8,7 @@
  */
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
+import { NavIconSearch } from "@/components/ui/NavIcons";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -53,9 +54,9 @@ export function GlobalSearch() {
                 <button
                     type="submit"
                     aria-label={messages.globalSearch}
-                    className="border-l border-[var(--line)] px-4 py-1.5 text-sm text-[var(--color-muted)] hover:bg-[color-mix(in_srgb,var(--line)_45%,transparent)]"
+                    className="flex shrink-0 items-center justify-center self-stretch border-l border-[var(--line)] px-3.5 text-[var(--color-muted)] transition hover:bg-[color-mix(in_srgb,var(--line)_45%,transparent)] hover:text-[var(--accent)]"
                 >
-                    ⌕
+                    <NavIconSearch className="h-[18px] w-[18px]" />
                 </button>
             </div>
         </form>

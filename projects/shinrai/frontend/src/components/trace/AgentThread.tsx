@@ -1,5 +1,6 @@
 "use client";
 
+import { CitationEvidencePanel } from "@/components/sources/CitationEvidencePanel";
 import type { AnswerCitation, ApprovalActionKind, CitationVerification, PlanStep } from "@core-events";
 import { ApprovalCard, type ApprovalDraftView } from "@/components/approvals/ApprovalCard";
 import { HandoverBanner, PlanWindow } from "@/components/trace/PlanWindow";
@@ -52,8 +53,8 @@ export interface TraceTurn {
 
 interface AgentThreadProps {
     turns: TraceTurn[];
-    activeCitationRef: number | null;
-    onCitationClick: (ref: number) => void;
+    activeSource: { turnId: string; ref: number } | null;
+    onCitationClick: (turnId: string, ref: number) => void;
     onDraftResolved: (turnId: string, draftId: string) => void;
     /** Re-run the user ask that produced this assistant turn (Gemini Retry). */
     onRetry?: (turnId: string) => void;
@@ -61,7 +62,7 @@ interface AgentThreadProps {
 
 export function AgentThread({
     turns,
-    activeCitationRef,
+    activeSource,
     onCitationClick,
     onDraftResolved,
     onRetry,
@@ -74,7 +75,15 @@ export function AgentThread({
             <span className="sr-only" role="status" aria-live="polite">
                 {anyStreaming ? messages.streamingStatus : ""}
             </span>
-            {turns.map((turn) => (
+            {turns.map((turn) => {
+                const activeRef =
+                    activeSource?.turnId === turn.id ? activeSource.ref : null;
+                const selectedCitation =
+                    activeRef !== null
+                        ? turn.citations.find((c) => c.ref === activeRef)
+                        : undefined;
+
+                return (
                 <article key={turn.id} className="group/turn space-y-3">
                     {turn.handover && (
                         <HandoverBanner
@@ -111,8 +120,8 @@ export function AgentThread({
                                 <Markdown
                                     content={turn.content}
                                     citations={turn.citations}
-                                    activeRef={activeCitationRef}
-                                    onCitationClick={onCitationClick}
+                                    activeRef={activeRef}
+                                    onCitationClick={(ref) => onCitationClick(turn.id, ref)}
                                 />
                             </div>
                         ) : (
@@ -163,6 +172,14 @@ export function AgentThread({
                             <p className="mt-2 text-sm text-[var(--color-danger)]">{turn.error}</p>
                         )}
                     </div>
+                    {turn.role === "assistant" && selectedCitation && (
+                        <CitationEvidencePanel
+                            citation={selectedCitation}
+                            verification={turn.verifications[selectedCitation.ref]}
+                            trustScore={turn.trustScores?.[selectedCitation.ref]}
+                            onClose={() => onCitationClick(turn.id, selectedCitation.ref)}
+                        />
+                    )}
                     {turn.clarify && (
                         <ClarifyCard turnId={turn.id} clarify={turn.clarify} />
                     )}
@@ -174,7 +191,8 @@ export function AgentThread({
                         />
                     ))}
                 </article>
-            ))}
+                );
+            })}
         </div>
     );
 }

@@ -11,6 +11,7 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { AgentThread, type TraceTurn } from "@/components/trace/AgentThread";
+import { ChatComposer } from "@/components/chat/ChatComposer";
 import { HankoSeal } from "@/components/brand/HankoSeal";
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
@@ -66,7 +67,6 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
     const [wide, setWide] = useState(false);
     const [menuOpen, setMenuOpen] = useState(false);
     const [history, setHistory] = useState<ChatRow[]>([]);
-    const [attaching, setAttaching] = useState(false);
     const [turns, setTurns] = useState<TraceTurn[]>([]);
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
@@ -347,7 +347,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                 ) : (
                     <AgentThread
                         turns={turns}
-                        activeCitationRef={null}
+                        activeSource={null}
                         onCitationClick={() => undefined}
                         onDraftResolved={onDraftResolved}
                         onRetry={() => void ask(lastAsk.current)}
@@ -369,72 +369,34 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                     ))}
                 </div>
             )}
-            <form
-                className="flex gap-2 border-t border-[var(--line)] p-3"
-                onSubmit={(e) => {
-                    e.preventDefault();
-                    const q = input.trim();
-                    setInput("");
-                    void ask(q);
-                }}
-            >
-                <label
-                    className="shinrai-btn shinrai-btn-ghost cursor-pointer px-2"
-                    aria-label={messages.attachFile}
-                    title={messages.attachFile}
-                >
-                    {attaching ? <span className="shinrai-spinner" aria-hidden /> : "＋"}
-                    <input
-                        type="file"
-                        name="dock-attachment"
-                        hidden
-                        disabled={attaching || busy}
-                        onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = "";
-                            if (!f) return;
-                            setAttaching(true);
-                            void ingestFile(opts, f)
-                                .then((r) =>
-                                    setInput(
-                                        (prev) =>
-                                            `${prev}${prev ? " " : ""}[${messages.attached}: ${f.name} — ${r.chunks_indexed} ${messages.chunks}] `,
-                                    ),
-                                )
-                                .catch(() => undefined)
-                                .finally(() => setAttaching(false));
-                        }}
-                    />
-                </label>
-                <input
-                    name="dock-ask"
-                    className="glass-input min-w-0 flex-1 rounded-lg px-3 py-2 text-sm"
-                    placeholder={messages.dockPlaceholder}
-                    aria-label={messages.dockPlaceholder}
+            <div className="border-t border-[var(--line)] p-3">
+                <ChatComposer
                     value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    disabled={busy}
+                    onChange={setInput}
+                    onSubmit={() => {
+                        const q = input.trim();
+                        setInput("");
+                        void ask(q);
+                    }}
+                    placeholder={messages.dockPlaceholder}
+                    disabled={!opts}
+                    busy={busy}
+                    onStop={() => abortRef.current?.abort()}
+                    api={opts}
+                    name="dock-ask"
+                    onAttach={
+                        opts
+                            ? async (file) => {
+                                  const r = await ingestFile(opts, file);
+                                  setInput(
+                                      (prev) =>
+                                          `${prev}${prev ? " " : ""}[${messages.attached}: ${file.name} — ${r.chunks_indexed} ${messages.chunks}] `,
+                                  );
+                              }
+                            : undefined
+                    }
                 />
-                {busy ? (
-                    <button
-                        type="button"
-                        className="shinrai-btn px-3"
-                        style={{ background: "var(--color-danger)", color: "white" }}
-                        onClick={() => abortRef.current?.abort()}
-                        aria-label={messages.stop}
-                    >
-                        ■
-                    </button>
-                ) : (
-                    <button
-                        type="submit"
-                        className="shinrai-btn shinrai-btn-primary px-3"
-                        disabled={!input.trim()}
-                    >
-                        {messages.send}
-                    </button>
-                )}
-            </form>
+            </div>
         </aside>
     );
 }

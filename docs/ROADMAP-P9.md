@@ -171,7 +171,7 @@ Baseline: P8·7/P8·8 complete — all 7 pages real, AssistantDock everywhere, e
 | FE record / upload / transcript viewer | missing | P9·1 |
 | BE audio job + GBrain transcript indexing | missing | P9·1 |
 | Minutes-generation endpoint (server-side genius turn) | missing | P9·1 |
-| Dock voice dictation (mic → ASR → composer) | missing | P9·1 (stretch) |
+| Dock voice dictation (mic → ASR → composer) | **partial** (FE `ChatComposer` + BE `POST /agent/transcribe`; requires ASR sidecar live) | P9·1 stretch |
 | Clarify tool + `clarify.request` SSE frame + chips | missing (vendored, unwired) | P9·2 |
 | `delegate_task` subagent fan-out + per-child budgets | missing (vendored, unwired) | P9·2 |
 | `thread_context` contextvar propagation | missing | P9·2 |

@@ -47,6 +47,8 @@
 
   /* fixed shell chrome — dock pins below topbar, never under it */
   --shell-topbar-h: 3.25rem;
+  --shell-sidebar-w: 13rem;
+  --shell-sidebar-w-mini: 4.25rem;
 }
 
 [data-theme="dark"] {
@@ -183,6 +185,141 @@ body {
 
   [data-theme="dark"] .glass-input {
     background: rgb(31 28 25 / 0.45);
+  }
+
+  /* unified chat composer — one pill, actions pinned bottom-right */
+  .shinrai-composer {
+    display: flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    border-radius: 1.25rem;
+    border: 1px solid var(--glass-border);
+    background: rgb(255 255 255 / 0.45);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    padding: 0.5rem 0.625rem 0.5rem 0.75rem;
+    box-shadow: var(--shadow-1);
+    transition:
+      border-color var(--duration-fast) ease,
+      box-shadow var(--duration-fast) ease;
+  }
+
+  .shinrai-composer:focus-within {
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+
+  [data-theme="dark"] .shinrai-composer {
+    background: rgb(31 28 25 / 0.45);
+  }
+
+  .shinrai-composer-attach-row {
+    padding: 0 0.125rem;
+  }
+
+  .shinrai-composer-attach-chip {
+    display: inline-flex;
+    max-width: 100%;
+    align-items: center;
+    gap: 0.375rem;
+    border-radius: 9999px;
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--line) 22%, transparent);
+    padding: 0.25rem 0.625rem;
+    font-size: 0.75rem;
+    color: var(--fg);
+  }
+
+  .shinrai-composer-row {
+    display: flex;
+    align-items: flex-end;
+    gap: 0.5rem;
+  }
+
+  .shinrai-composer-input {
+    min-width: 0;
+    flex: 1;
+    resize: none;
+    border: none;
+    background: transparent;
+    padding: 0.375rem 0.125rem 0.375rem 0;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--fg);
+    outline: none;
+    scrollbar-width: none;
+  }
+
+  .shinrai-composer-input::-webkit-scrollbar {
+    display: none;
+  }
+
+  .shinrai-composer-input::placeholder {
+    color: var(--color-muted);
+  }
+
+  .shinrai-composer-actions {
+    display: flex;
+    shrink: 0;
+    align-items: center;
+    gap: 0.125rem;
+    padding-bottom: 0.125rem;
+  }
+
+  .shinrai-composer-icon-btn {
+    display: flex;
+    height: 2rem;
+    width: 2rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    color: var(--color-muted);
+    transition:
+      background var(--duration-fast) ease,
+      color var(--duration-fast) ease;
+  }
+
+  .shinrai-composer-icon-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--line) 40%, transparent);
+    color: var(--fg);
+  }
+
+  .shinrai-composer-icon-btn:disabled {
+    opacity: 0.45;
+  }
+
+  .shinrai-composer-icon-btn-active {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+
+  .shinrai-composer-send {
+    display: flex;
+    height: 2rem;
+    width: 2rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    background: var(--accent);
+    color: white;
+    box-shadow: var(--shadow-1);
+    transition:
+      opacity var(--duration-fast) ease,
+      box-shadow var(--duration-fast) ease,
+      transform var(--duration-fast) ease;
+  }
+
+  .shinrai-composer-send:hover:not(:disabled) {
+    box-shadow: var(--shadow-2);
+  }
+
+  .shinrai-composer-send:disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
+  }
+
+  .shinrai-composer-send-stop {
+    background: var(--color-danger);
   }
 
   /* structural chrome (sidebar · header · dock · sheets) — stronger frost */
@@ -460,6 +597,49 @@ body {
     color: var(--accent);
     font-weight: 600;
     box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  /* sidebar rail — mini icons + hover flyout (layout width stays mini) */
+  .shinrai-sidebar-rail {
+    transition:
+      width var(--duration-base) var(--ease-out-soft),
+      box-shadow var(--duration-base) var(--ease-out-soft);
+  }
+
+  @media (hover: hover) and (min-width: 768px) {
+    .shinrai-sidebar-rail[data-mini="true"]:hover,
+    .shinrai-sidebar-rail[data-mini="true"]:focus-within {
+      width: var(--shell-sidebar-w);
+      z-index: 50;
+      box-shadow: var(--shadow-3);
+    }
+
+    .shinrai-sidebar-rail[data-mini="true"] .shinrai-nav-label {
+      max-width: 0;
+      opacity: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      transition:
+        max-width var(--duration-base) var(--ease-out-soft),
+        opacity var(--duration-fast) ease;
+    }
+
+    .shinrai-sidebar-rail[data-mini="true"]:hover .shinrai-nav-label,
+    .shinrai-sidebar-rail[data-mini="true"]:focus-within .shinrai-nav-label {
+      max-width: 10rem;
+      opacity: 1;
+    }
+
+    .shinrai-sidebar-rail[data-mini="true"] .shinrai-nav-link {
+      justify-content: center;
+      padding-inline: 0.625rem;
+    }
+
+    .shinrai-sidebar-rail[data-mini="true"]:hover .shinrai-nav-link,
+    .shinrai-sidebar-rail[data-mini="true"]:focus-within .shinrai-nav-link {
+      justify-content: flex-start;
+      padding-inline: 0.75rem;
+    }
   }
 
   /* conversation bubbles — constrained width, premium elevation */

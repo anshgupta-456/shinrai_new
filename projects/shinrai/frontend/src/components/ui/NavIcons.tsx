@@ -57,11 +57,30 @@ export function NavIconBrain({ className = "h-4 w-4" }: IconProps) {
     );
 }
 
+export function NavIconSearch({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-4-4" strokeLinecap="round" />
+        </svg>
+    );
+}
+
 export function NavIconApprovals({ className = "h-4 w-4" }: IconProps) {
     return (
         <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
             <circle cx="12" cy="12" r="9" />
             <path d="m8 12 2.5 2.5L16 9" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+    );
+}
+
+/** Header notification bell — stroke-only, matches nav glyph weight. */
+export function NavIconBell({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <path d="M18 8a6 6 0 1 0-12 0c0 7-3 7-3 7h18s-3 0-3-7" strokeLinejoin="round" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" strokeLinecap="round" />
         </svg>
     );
 }

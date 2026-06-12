@@ -1,7 +1,7 @@
 "use client";
 
 import { AgentThread, type TraceTurn } from "@/components/trace/AgentThread";
-import { SourcesPanel } from "@/components/sources/SourcesPanel";
+import { ChatComposer } from "@/components/chat/ChatComposer";
 import { ChatHistoryRail } from "@/components/chat/ChatHistoryRail";
 import { toast } from "@/components/shell/Toast";
 import { useApp } from "@/lib/app-context";
@@ -15,7 +15,6 @@ import {
 } from "@/lib/coreClient";
 import { ingestFile } from "@/lib/coreClient";
 import { reduceTurnEvent, uiControlOf } from "@/lib/turnReducer";
-import type { AnswerCitation, CitationVerification } from "@core-events";
 import { HankoSeal } from "@/components/brand/HankoSeal";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState, useRef } from "react";
@@ -47,13 +46,7 @@ export default function AssistantPage() {
     const [busy, setBusy] = useState(false);
     const abortRef = useRef<AbortController | null>(null);
     const [railOpen, setRailOpen] = useState(false);
-    const [attaching, setAttaching] = useState(false);
-    const [activeCitationRef, setActiveCitationRef] = useState<number | null>(null);
-    const [latestCitations, setLatestCitations] = useState<AnswerCitation[]>([]);
-    const [latestVerifications, setLatestVerifications] = useState<
-        Record<number, CitationVerification>
-    >({});
-    const [latestTrustScores, setLatestTrustScores] = useState<Record<number, number>>({});
+    const [activeSource, setActiveSource] = useState<{ turnId: string; ref: number } | null>(null);
     const [suggestions, setSuggestions] = useState<string[]>([]);
 
     const opts = session ? { token: session.token, product } : null;
@@ -74,9 +67,7 @@ export default function AssistantPage() {
         async (id: string) => {
             if (!opts) return;
             setChatId(id);
-            setLatestCitations([]);
-            setLatestVerifications({});
-            setLatestTrustScores({});
+            setActiveSource(null);
             try {
                 const rows = await getChatTurns(opts, id);
                 setTurns(
@@ -150,9 +141,7 @@ export default function AssistantPage() {
             emptyTurn(`u_${Date.now()}`, "user", userText),
             { ...emptyTurn(assistantId, "assistant"), streaming: true },
         ]);
-        setLatestCitations([]);
-        setLatestVerifications({});
-        setLatestTrustScores({});
+        setActiveSource(null);
 
         // auto-title on the chat's first message
         const current = chats.find((c) => c.chat_id === chatId);
@@ -178,25 +167,6 @@ export default function AssistantPage() {
                     if (ui.action === "navigate" && ui.target) router.push(ui.target);
                     if (ui.action === "refetch") void refreshChats();
                     return;
-                }
-                // side panels track the latest assistant sources
-                if (ev.type === "agent_sources" && Array.isArray(ev.citations)) {
-                    setLatestCitations(ev.citations as AnswerCitation[]);
-                }
-                if (
-                    ev.type === "citation_verification" &&
-                    typeof ev.ref === "number" &&
-                    typeof ev.status === "string"
-                ) {
-                    const ref = ev.ref;
-                    setLatestVerifications((prev) => ({
-                        ...prev,
-                        [ref]: ev.status as CitationVerification,
-                    }));
-                    if (typeof ev.trust_score === "number") {
-                        const score = ev.trust_score;
-                        setLatestTrustScores((prev) => ({ ...prev, [ref]: score }));
-                    }
                 }
                 setTurns((prev) =>
                     prev.map((t) => (t.id === assistantId ? reduceTurnEvent(t, ev) : t)),
@@ -281,8 +251,12 @@ export default function AssistantPage() {
                     )}
                     <AgentThread
                         turns={turns}
-                        activeCitationRef={activeCitationRef}
-                        onCitationClick={setActiveCitationRef}
+                        activeSource={activeSource}
+                        onCitationClick={(turnId, ref) =>
+                            setActiveSource((prev) =>
+                                prev?.turnId === turnId && prev?.ref === ref ? null : { turnId, ref },
+                            )
+                        }
                         onDraftResolved={onDraftResolved}
                         onRetry={(turnId) => {
                             const idx = turns.findIndex((t) => t.id === turnId);
@@ -309,81 +283,29 @@ export default function AssistantPage() {
                             ))}
                         </div>
                     )}
-                    <form
-                        className="flex gap-2"
-                        onSubmit={(e) => {
-                            e.preventDefault();
-                            void send();
-                        }}
-                    >
-                        <label
-                            className="shinrai-btn shinrai-btn-ghost cursor-pointer px-3"
-                            aria-label={messages.attachFile}
-                            title={messages.attachFile}
-                        >
-                            {attaching ? <span className="shinrai-spinner" aria-hidden /> : "📎"}
-                            <input
-                                type="file"
-                                name="attachment"
-                                hidden
-                                disabled={attaching || busy}
-                                onChange={(e) => {
-                                    const f = e.target.files?.[0];
-                                    e.target.value = "";
-                                    if (!f || !session) return;
-                                    setAttaching(true);
-                                    void ingestFile({ token: session.token, product }, f)
-                                        .then((r) =>
-                                            setInput(
-                                                (prev) =>
-                                                    `${prev}${prev ? " " : ""}[${messages.attached}: ${f.name} — ${r.chunks_indexed} ${messages.chunks}] `,
-                                            ),
-                                        )
-                                        .catch(() => toast(messages.ingestFailed))
-                                        .finally(() => setAttaching(false));
-                                }}
-                            />
-                        </label>
-                        <input
-                            name="composer"
-                            className="glass-input min-w-0 flex-1 rounded-xl px-4 py-3 text-sm"
-                            placeholder={messages.composerPlaceholder}
-                            aria-label={messages.composerPlaceholder}
-                            value={input}
-                            onChange={(e) => setInput(e.target.value)}
-                            disabled={busy || !chatId}
-                        />
-                        {busy ? (
-                            <button
-                                type="button"
-                                className="shinrai-btn px-5"
-                                style={{ background: "var(--color-danger)", color: "white" }}
-                                onClick={() => abortRef.current?.abort()}
-                                aria-label={messages.stop}
-                            >
-                                ■ {messages.stop}
-                            </button>
-                        ) : (
-                            <button
-                                type="submit"
-                                className="shinrai-btn shinrai-btn-primary px-5"
-                                disabled={!chatId}
-                            >
-                                {messages.send}
-                            </button>
-                        )}
-                    </form>
+                    <ChatComposer
+                        value={input}
+                        onChange={setInput}
+                        onSubmit={() => void send()}
+                        placeholder={messages.composerPlaceholder}
+                        disabled={!chatId}
+                        busy={busy}
+                        onStop={() => abortRef.current?.abort()}
+                        api={opts}
+                        onAttach={
+                            session
+                                ? async (file) => {
+                                      const r = await ingestFile({ token: session.token, product }, file);
+                                      setInput(
+                                          (prev) =>
+                                              `${prev}${prev ? " " : ""}[${messages.attached}: ${file.name} — ${r.chunks_indexed} ${messages.chunks}] `,
+                                      );
+                                  }
+                                : undefined
+                        }
+                    />
                 </div>
             </section>
-            <div className="hidden w-72 shrink-0 border-l border-[var(--glass-border)] p-3 xl:block">
-                <SourcesPanel
-                    citations={latestCitations}
-                    verifications={latestVerifications}
-                    trustScores={latestTrustScores}
-                    activeRef={activeCitationRef}
-                    onSelectRef={setActiveCitationRef}
-                />
-            </div>
         </div>
     );
 }

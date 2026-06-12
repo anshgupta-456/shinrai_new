@@ -79,7 +79,7 @@ export function ProfileMenu() {
                         </span>
                         <div className="min-w-0">
                             <p className="truncate text-sm font-medium">{session.tenantId}</p>
-                            <p className="text-xs text-[var(--color-muted)]">
+                            <p className="truncate text-xs text-[var(--color-muted)]">
                                 {product === "corporate" ? messages.corporate : messages.education}
                             </p>
                         </div>

@@ -18,7 +18,6 @@ const CORP_NAV = [
     { segment: "files", key: "files" as const },
     { segment: "brain", key: "brain" as const },
     { segment: "approvals", key: "approvals" as const },
-    { segment: "settings", key: "settings" as const },
 ];
 
 const EDU_NAV = [
@@ -28,10 +27,55 @@ const EDU_NAV = [
     { segment: "files", key: "files" as const },
     { segment: "brain", key: "brain" as const },
     { segment: "approvals", key: "approvals" as const },
-    { segment: "settings", key: "settings" as const },
 ];
 
-export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
+function SidebarNav({
+    nav,
+    product,
+    pathname,
+    messages,
+    onNavigate,
+}: {
+    nav: typeof CORP_NAV;
+    product: ReturnType<typeof useApp>["product"];
+    pathname: string;
+    messages: ReturnType<typeof useApp>["messages"];
+    onNavigate?: () => void;
+}) {
+    return (
+        <>
+            {nav.map((item) => {
+                const href = productPath(product, item.segment);
+                const active = pathname === href || pathname.startsWith(`${href}/`);
+                const label = messages[item.key];
+                return (
+                    <Link
+                        key={item.segment}
+                        href={href}
+                        title={label}
+                        onClick={onNavigate}
+                        className={`shinrai-nav-link min-w-0 ${active ? "shinrai-nav-link-active" : "text-[var(--fg)]"}`}
+                    >
+                        <NavIcon name={item.key} className="h-[1.125rem] w-[1.125rem] shrink-0 opacity-85" />
+                        <span className="shinrai-nav-label min-w-0 truncate">{label}</span>
+                    </Link>
+                );
+            })}
+        </>
+    );
+}
+
+export function Sidebar({
+    open = false,
+    onClose,
+    mini = false,
+    onToggleMini,
+}: {
+    open?: boolean;
+    onClose?: () => void;
+    mini?: boolean;
+    onToggleMini?: () => void;
+}) {
     const pathname = usePathname();
     const { messages, product } = useApp();
     const nav = product === "education" ? EDU_NAV : CORP_NAV;
@@ -42,74 +86,114 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
                 <button
                     type="button"
                     aria-label={messages.close}
-                    className="fixed inset-0 z-30 bg-black/40 md:hidden"
+                    className="fixed inset-x-0 bottom-0 top-[var(--shell-topbar-h)] z-30 bg-black/40 md:hidden"
                     onClick={onClose}
                 />
             )}
+
+            {/* Mobile drawer — full labels, no mini mode */}
             <aside
-                className={`fixed inset-y-0 left-0 z-40 flex w-52 shrink-0 flex-col overflow-hidden glass-panel border-r border-[var(--glass-border)] transition-transform duration-200 md:static md:w-52 md:translate-x-0 ${
-                    open ? "translate-x-0 shadow-[var(--shadow-3)]" : "-translate-x-full md:shadow-none"
+                className={`fixed top-[var(--shell-topbar-h)] bottom-0 left-0 z-40 flex w-[var(--shell-sidebar-w)] shrink-0 flex-col overflow-hidden glass-panel border-r border-[var(--glass-border)] transition-transform duration-200 md:hidden ${
+                    open ? "translate-x-0 shadow-[var(--shadow-3)]" : "-translate-x-full"
                 }`}
             >
-            <div className="border-b border-[var(--line)] px-5 py-5">
-                <div className="flex items-center gap-2.5">
-                    <HankoSeal size={24} />
-                    <div>
-                        <div className="font-display text-xl font-semibold tracking-tight leading-none">
-                            {messages.brand}
-                        </div>
-                        <p className="mt-1 text-[0.6875rem] uppercase tracking-[0.14em] text-[var(--color-muted)]">
-                            {messages.tagline}
-                        </p>
-                    </div>
-                </div>
-            </div>
-            <nav className="flex flex-1 flex-col gap-0.5 p-3">
-                {nav.map((item) => {
-                    const href = productPath(product, item.segment);
-                    const active = pathname === href || pathname.startsWith(`${href}/`);
-                    return (
-                        <Link
-                            key={item.segment}
-                            href={href}
-                            onClick={onClose}
-                            className={`shinrai-nav-link min-w-0 ${active ? "shinrai-nav-link-active" : "text-[var(--fg)]"}`}
+                <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-2.5 py-4">
+                    <SidebarNav nav={nav} product={product} pathname={pathname} messages={messages} onNavigate={onClose} />
+                </nav>
+            </aside>
+
+            {/* Desktop rail — mini width in layout; hover expands as overlay */}
+            <aside
+                className="relative hidden shrink-0 md:block"
+                style={{ width: mini ? "var(--shell-sidebar-w-mini)" : "var(--shell-sidebar-w)" }}
+            >
+                <div
+                    data-mini={mini ? "true" : "false"}
+                    className="shinrai-sidebar-rail absolute inset-y-0 left-0 z-40 flex flex-col overflow-hidden glass-panel border-r border-[var(--glass-border)]"
+                    style={{ width: mini ? "var(--shell-sidebar-w-mini)" : "var(--shell-sidebar-w)" }}
+                >
+                    <nav className="flex flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden px-2 py-3.5">
+                        <SidebarNav nav={nav} product={product} pathname={pathname} messages={messages} />
+                    </nav>
+                    {onToggleMini && (
+                        <button
+                            type="button"
+                            aria-label={mini ? messages.sidebarExpand : messages.sidebarCollapse}
+                            aria-pressed={mini}
+                            className="flex shrink-0 items-center justify-center border-t border-[var(--line)] py-2.5 text-[var(--color-muted)] transition hover:bg-[color-mix(in_srgb,var(--line)_35%,transparent)] hover:text-[var(--fg)]"
+                            onClick={onToggleMini}
                         >
-                            <NavIcon name={item.key} className="h-4 w-4 shrink-0 opacity-80" />
-                            <span className="min-w-0 truncate">{messages[item.key]}</span>
-                        </Link>
-                    );
-                })}
-            </nav>
+                            <svg
+                                className={`h-4 w-4 transition-transform ${mini ? "" : "rotate-180"}`}
+                                viewBox="0 0 24 24"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.75"
+                                aria-hidden
+                            >
+                                <path d="M15 6l-6 6 6 6" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                        </button>
+                    )}
+                </div>
             </aside>
         </>
     );
 }
 
-export function TopBar({ onMenu }: { onMenu?: () => void }) {
-    const { session, messages, product } = useApp();
+export function TopBar({
+    onMenu,
+    mini = false,
+}: {
+    onMenu?: () => void;
+    mini?: boolean;
+}) {
+    const { messages, product } = useApp();
+    const homeHref = productPath(product, "assistant");
 
     return (
-        <header className="relative z-50 flex h-[var(--shell-topbar-h)] shrink-0 items-center gap-3 glass-panel border-b border-[var(--glass-border)] px-4 py-2.5 md:px-6">
-            <div className="flex min-w-0 shrink-0 items-center gap-2">
+        <header className="relative z-50 flex h-[var(--shell-topbar-h)] shrink-0 items-stretch glass-panel border-b border-[var(--glass-border)]">
+            {/* Brand column — width tracks sidebar rail */}
+            <div
+                className="hidden shrink-0 items-center border-r border-[var(--glass-border)] transition-[width,padding] duration-200 md:flex"
+                style={{
+                    width: mini ? "var(--shell-sidebar-w-mini)" : "var(--shell-sidebar-w)",
+                    paddingInline: mini ? "0.75rem" : "1rem",
+                    justifyContent: mini ? "center" : "flex-start",
+                }}
+            >
+                <Link
+                    href={homeHref}
+                    className={`flex min-w-0 items-center ${mini ? "justify-center" : "gap-2.5"}`}
+                    title={messages.brand}
+                >
+                    <HankoSeal size={22} />
+                    {!mini && (
+                        <span className="truncate font-display text-lg font-semibold tracking-tight">
+                            {messages.brand}
+                        </span>
+                    )}
+                </Link>
+            </div>
+
+            <div className="flex min-w-0 flex-1 items-center gap-2 px-3 sm:gap-3 sm:px-4 md:px-5">
                 <button
                     type="button"
                     aria-label={messages.menu}
-                    className="shinrai-btn shinrai-btn-ghost px-2 md:hidden"
+                    className="shinrai-btn shinrai-btn-ghost shrink-0 px-2 md:hidden"
                     onClick={onMenu}
                 >
                     ☰
                 </button>
-                <div className="hidden max-w-44 truncate text-sm text-[var(--color-muted)] lg:block">
-                    {session?.tenantId}
-                    {" · "}
-                    {product === "corporate" ? messages.corporate : messages.education}
+                <Link href={homeHref} className="flex shrink-0 items-center gap-2 md:hidden">
+                    <HankoSeal size={20} />
+                    <span className="font-display text-base font-semibold tracking-tight">{messages.brand}</span>
+                </Link>
+                <GlobalSearch />
+                <div className="ml-auto flex shrink-0 items-center gap-2">
+                    <ApprovalsBell />
+                    <ProfileMenu />
                 </div>
-            </div>
-            <GlobalSearch />
-            <div className="ml-auto flex shrink-0 items-center gap-2">
-                <ApprovalsBell />
-                <ProfileMenu />
             </div>
         </header>
     );

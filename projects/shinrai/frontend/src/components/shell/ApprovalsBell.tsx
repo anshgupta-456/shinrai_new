@@ -7,6 +7,7 @@
  */
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
+import { NavIconBell } from "@/components/ui/NavIcons";
 import { listApprovals } from "@/lib/coreClient";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -34,11 +35,15 @@ export function ApprovalsBell() {
         <Link
             href={productPath(product, "approvals")}
             aria-label={`${messages.approvals}${count > 0 ? ` (${count})` : ""}`}
-            className="relative flex h-8 w-8 items-center justify-center rounded-full text-lg hover:bg-[color-mix(in_srgb,var(--line)_45%,transparent)]"
+            className={`relative flex h-8 w-8 items-center justify-center rounded-full text-[var(--accent)] transition hover:bg-[color-mix(in_srgb,var(--accent)_12%,transparent)] ${
+                count > 0
+                    ? "bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] ring-1 ring-[color-mix(in_srgb,var(--accent)_22%,transparent)]"
+                    : ""
+            }`}
         >
-            🔔
+            <NavIconBell className="h-4 w-4" />
             {count > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-semibold text-white">
+                <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--accent)] px-1 text-[10px] font-semibold text-white shadow-[var(--shadow-1)]">
                     {count > 9 ? "9+" : count}
                 </span>
             )}

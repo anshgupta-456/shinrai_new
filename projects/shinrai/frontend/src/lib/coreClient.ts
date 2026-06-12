@@ -142,6 +142,30 @@ export async function ingestFile(
     return (await res.json()) as { file: FileRow; chunks_indexed: number };
 }
 
+/** Push-to-talk dictation — synchronous ASR for composer voice input (P9·1). */
+export async function transcribeAudio(
+    opts: ApiOptions,
+    audio: Blob,
+    filename = "dictation.webm",
+): Promise<{ text: string; language: string }> {
+    const q = new URLSearchParams({ filename });
+    const res = await fetch(`/agent/transcribe?${q}`, {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+            "Content-Type": "application/octet-stream",
+        },
+        body: audio,
+        signal: opts.signal,
+    });
+    if (!res.ok) {
+        const detail = await res.text();
+        throw new Error(`transcribe ${res.status}: ${detail.slice(0, 160)}`);
+    }
+    return (await res.json()) as { text: string; language: string };
+}
+
 export interface BrainSearchResult {
     chunk_id: string;
     document_id: string;
