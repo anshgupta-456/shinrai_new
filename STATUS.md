@@ -27,8 +27,15 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
   the WS tree → hermes tool discovery died → EVERY turn failed. Cleaned + vendor 11c (discovery
   skips `._*`/undecodable). 🔑 PM: set COPYFILE_DISABLE=1 (or rsync --exclude '._*') in tar syncs.
 - **NavIcon 191px fix landed** (caller className replaces the default size — h-4 w-4 restored).
-- **→ NEXT: P9·4 task 2 (Gmail history-delta sync fills the read tables) · tasks 5-7 ·
-  chrome pass on the new product-scoped URLs (Cursor slice e2caacc landed).**
+- **Task 2 SHIPPED + LIVE (same evening)**: Gmail history-delta + calendar sync → read plane
+  (quota-shaped: metadata bootstrap, capped full fetches, 2-unit deltas, expired-cursor resync;
+  jittered fail-soft poller per connected ns; sync.smoke vs a fake Google: bootstrap/delta/
+  expiry/ns-walls). **LIVE: first tick synced 5 real Gmail threads + 4 events; JA turn →
+  email_list → accurate 5-mail JA summary.** Deploy traps fixed en route: uid-501 ownership
+  from Mac tar syncs (chown; PM: tar with COPYFILE_DISABLE=1 + same-uid), node_modules
+  symlink gitignore gap.
+- **→ NEXT: P9·4 tasks 5-7 (tool_result_storage/limits · triage cache + FE rail · email→cal
+  extraction) · chrome pass on the product-scoped URLs.**
 
 ## ✅ AUDIT LOOP + P9·3 EVALS RECORDED (2026-06-12 afternoon — trust-nothing pass)
 - **All Mac gates green**: moat parity 20/20 + save-gen 6/6 · brain 55 · ingest **102/102**
