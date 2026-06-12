@@ -44,6 +44,9 @@
   --duration-base: 200ms;
   --duration-slow: 320ms;
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* fixed shell chrome — dock pins below topbar, never under it */
+  --shell-topbar-h: 3.25rem;
 }
 
 [data-theme="dark"] {

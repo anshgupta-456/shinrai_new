@@ -90,7 +90,7 @@ export function TopBar({ onMenu }: { onMenu?: () => void }) {
     const { session, messages, product } = useApp();
 
     return (
-        <header className="relative z-50 flex shrink-0 items-center gap-3 glass-panel border-b border-[var(--glass-border)] px-4 py-2.5 md:px-6">
+        <header className="relative z-50 flex h-[var(--shell-topbar-h)] shrink-0 items-center gap-3 glass-panel border-b border-[var(--glass-border)] px-4 py-2.5 md:px-6">
             <div className="flex min-w-0 shrink-0 items-center gap-2">
                 <button
                     type="button"

@@ -230,7 +230,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                 type="button"
                 aria-label={messages.dockOpen}
                 onClick={() => void openDock()}
-                className="shinrai-card shinrai-card-interactive fixed right-4 bottom-4 z-40 flex items-center gap-2 px-3 py-2 text-sm font-medium"
+                className="shinrai-card shinrai-card-interactive fixed right-4 bottom-4 z-50 flex items-center gap-2 px-3 py-2 text-sm font-medium"
             >
                 <HankoSeal size={16} />
                 {messages.dockOpen}
@@ -240,10 +240,10 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
 
     return (
         <aside
-            className={`fixed inset-y-0 right-0 z-40 flex w-full flex-col glass-panel border-l border-[var(--glass-border)] shadow-[var(--shadow-3)] transition-[max-width] duration-200 ${wide ? "max-w-2xl" : "max-w-md"}`}
+            className={`fixed right-0 top-[var(--shell-topbar-h)] bottom-0 z-50 flex w-full flex-col glass-panel border-l border-[var(--glass-border)] shadow-[var(--shadow-3)] transition-[max-width] duration-200 ${wide ? "max-w-2xl" : "max-w-md"}`}
             aria-label={messages.dockTitle}
         >
-            <header className="relative flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
+            <header className="relative flex shrink-0 items-center justify-between border-b border-[var(--line)] px-4 py-3">
                 <div className="flex items-center gap-2">
                     <HankoSeal size={16} />
                     <h2 className="font-display text-base font-semibold">{messages.dockTitle}</h2>
