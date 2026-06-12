@@ -208,7 +208,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
 
     return (
         <aside
-            className={`fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-[var(--line)] bg-[var(--surface)] shadow-[var(--shadow-3)] transition-[max-width] duration-200 ${wide ? "max-w-2xl" : "max-w-md"}`}
+            className={`fixed inset-y-0 right-0 z-40 flex w-full flex-col glass-panel border-l border-[var(--glass-border)] shadow-[var(--shadow-3)] transition-[max-width] duration-200 ${wide ? "max-w-2xl" : "max-w-md"}`}
             aria-label={messages.dockTitle}
         >
             <header className="relative flex items-center justify-between border-b border-[var(--line)] px-4 py-3">

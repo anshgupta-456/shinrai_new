@@ -31,6 +31,14 @@
   --shadow-2: 0 4px 12px rgb(28 25 23 / 0.08), 0 1px 3px rgb(28 25 23 / 0.05);
   --shadow-3: 0 16px 40px rgb(28 25 23 / 0.14), 0 4px 12px rgb(28 25 23 / 0.06);
 
+  /* glassmorphism (founder directive 2026-06-12) — frosted panels over an
+     ambient warm gradient field; the washi grain reads THROUGH the glass */
+  --glass-bg: rgb(255 255 255 / 0.52);
+  --glass-bg-strong: rgb(255 255 255 / 0.72);
+  --glass-border: rgb(255 255 255 / 0.65);
+  --glass-edge: rgb(28 25 23 / 0.07);
+  --glass-blur: 18px;
+
   /* motion */
   --duration-fast: 120ms;
   --duration-base: 200ms;
@@ -49,6 +57,10 @@
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.35);
   --shadow-2: 0 4px 14px rgb(0 0 0 / 0.45);
   --shadow-3: 0 18px 44px rgb(0 0 0 / 0.55);
+  --glass-bg: rgb(31 28 25 / 0.48);
+  --glass-bg-strong: rgb(31 28 25 / 0.72);
+  --glass-border: rgb(255 255 255 / 0.12);
+  --glass-edge: rgb(0 0 0 / 0.4);
 }
 
 html,
@@ -57,9 +69,24 @@ body {
 }
 
 body {
-  background: var(--bg);
+  /* the ambient field the glass blurs: warm terracotta + gold auras on cream */
+  background:
+    radial-gradient(42rem 28rem at 12% -8%, rgb(196 92 62 / 0.10), transparent 60%),
+    radial-gradient(36rem 26rem at 88% 4%, rgb(184 134 11 / 0.09), transparent 60%),
+    radial-gradient(50rem 36rem at 50% 110%, rgb(196 92 62 / 0.06), transparent 65%),
+    var(--bg);
+  background-attachment: fixed;
   color: var(--fg);
   font-family: var(--font-body);
+}
+
+[data-theme="dark"] body {
+  background:
+    radial-gradient(42rem 28rem at 12% -8%, rgb(224 122 95 / 0.12), transparent 60%),
+    radial-gradient(36rem 26rem at 88% 4%, rgb(184 134 11 / 0.10), transparent 60%),
+    radial-gradient(50rem 36rem at 50% 110%, rgb(224 122 95 / 0.07), transparent 65%),
+    var(--bg);
+  background-attachment: fixed;
 }
 
 @layer components {
@@ -104,10 +131,43 @@ body {
 
   /* ── surfaces ──────────────────────────────────────────────────────────────── */
   .shinrai-card {
-    background: var(--surface);
-    border: 1px solid var(--line);
-    border-radius: 0.75rem;
-    box-shadow: var(--shadow-1);
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
+    backdrop-filter: blur(var(--glass-blur)) saturate(1.5);
+    border: 1px solid var(--glass-border);
+    border-radius: 0.875rem;
+    box-shadow:
+      var(--shadow-1),
+      inset 0 1px 0 rgb(255 255 255 / 0.35),
+      0 0 0 1px var(--glass-edge);
+  }
+
+  [data-theme="dark"] .shinrai-card {
+    box-shadow:
+      var(--shadow-1),
+      inset 0 1px 0 rgb(255 255 255 / 0.06),
+      0 0 0 1px var(--glass-edge);
+  }
+
+  /* structural chrome (sidebar · header · dock · sheets) — stronger frost */
+  .glass-panel {
+    background: var(--glass-bg-strong);
+    -webkit-backdrop-filter: blur(calc(var(--glass-blur) + 6px)) saturate(1.5);
+    backdrop-filter: blur(calc(var(--glass-blur) + 6px)) saturate(1.5);
+  }
+
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .shinrai-card { background: var(--surface); }
+    .glass-panel { background: var(--surface); }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .shinrai-card,
+    .glass-panel {
+      background: var(--surface);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
   }
 
   .shinrai-card-interactive {
