@@ -218,12 +218,12 @@ export function EventDrawer({ event, onClose }: EventDrawerProps) {
                         <dd className="mt-1">{event.location}</dd>
                     </div>
                 )}
-                {event.attendees.length > 0 && (
+                {event.attendees?.length ? (
                     <div>
                         <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">{messages.eventAttendees}</dt>
                         <dd className="mt-1">{event.attendees.join(", ")}</dd>
                     </div>
-                )}
+                ) : null}
                 {event.description && (
                     <div>
                         <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">{messages.eventNotes}</dt>

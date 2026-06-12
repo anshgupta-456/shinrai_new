@@ -228,7 +228,7 @@ export default function CalendarPage() {
                 page="calendar"
                 context={
                     selected
-                        ? `Selected event: "${selected.title}" (event_id: ${selected.event_id}), ${selected.starts_at} – ${selected.ends_at}, attendees: ${selected.attendees.join(", ") || "none"}. ${selected.description || ""}`
+                        ? `Selected event: "${selected.title}" (event_id: ${selected.event_id}), ${selected.starts_at} – ${selected.ends_at}, attendees: ${selected.attendees?.join(", ") || "none"}. ${selected.description || ""}`
                         : `Visible week starting ${weekStart.toISOString().slice(0, 10)}: ${
                               weekEvents.map((ev) => `"${ev.title}" at ${ev.starts_at}`).join("; ") ||
                               "no events"
