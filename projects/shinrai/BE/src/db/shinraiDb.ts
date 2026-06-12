@@ -28,12 +28,24 @@ import type {
     ChatSummaryUpsert,
     ApprovalDraftRow,
     ApprovalDraftStatus,
+    CalendarCalRow,
+    CalendarCalUpsert,
+    CalendarEventRow,
+    CalendarEventUpsert,
     ChatRow,
     ChatUpsert,
+    EmailAccountRow,
+    EmailAccountUpsert,
+    EmailAiCacheRow,
+    EmailAiCacheUpsert,
     FileInsert,
     FileRow,
     GoogleAccountRow,
     GoogleAccountUpsert,
+    InboxMessageRow,
+    InboxMessageUpsert,
+    InboxThreadRow,
+    InboxThreadUpsert,
     ShinraiDB,
     ShinraiHandle,
     TurnInsert,
@@ -149,6 +161,96 @@ function ensureSchema(db: Database.Database): void {
     } catch {
         /* column exists */
     }
+    // P9·4 task 1: the email/calendar READ plane — sync layer writes here,
+    // agent read tools + the FE read from here. Same ns law as everything else.
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS email_accounts (
+            tenant_id   TEXT NOT NULL,
+            product     TEXT NOT NULL,
+            account_id  TEXT NOT NULL,
+            address     TEXT NOT NULL,
+            provider    TEXT NOT NULL DEFAULT 'google',
+            sync_state  TEXT NOT NULL DEFAULT '',
+            created_at  TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, account_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS inbox_threads (
+            tenant_id       TEXT NOT NULL,
+            product         TEXT NOT NULL,
+            thread_id       TEXT NOT NULL,
+            account_id      TEXT NOT NULL DEFAULT '',
+            subject         TEXT NOT NULL DEFAULT '',
+            snippet         TEXT NOT NULL DEFAULT '',
+            participants    TEXT NOT NULL DEFAULT '[]',
+            labels          TEXT NOT NULL DEFAULT '[]',
+            unread          INTEGER NOT NULL DEFAULT 0,
+            message_count   INTEGER NOT NULL DEFAULT 0,
+            last_message_at TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, thread_id)
+        );
+        CREATE INDEX IF NOT EXISTS inbox_threads_ns_recency
+            ON inbox_threads (tenant_id, product, last_message_at DESC);
+
+        CREATE TABLE IF NOT EXISTS inbox_messages (
+            tenant_id  TEXT NOT NULL,
+            product    TEXT NOT NULL,
+            message_id TEXT NOT NULL,
+            thread_id  TEXT NOT NULL,
+            from_addr  TEXT NOT NULL DEFAULT '',
+            to_addrs   TEXT NOT NULL DEFAULT '[]',
+            cc_addrs   TEXT NOT NULL DEFAULT '[]',
+            sent_at    TEXT NOT NULL,
+            snippet    TEXT NOT NULL DEFAULT '',
+            body_text  TEXT NOT NULL DEFAULT '',
+            labels     TEXT NOT NULL DEFAULT '[]',
+            PRIMARY KEY (tenant_id, product, message_id)
+        );
+        CREATE INDEX IF NOT EXISTS inbox_messages_ns_thread
+            ON inbox_messages (tenant_id, product, thread_id, sent_at);
+
+        CREATE TABLE IF NOT EXISTS calendar_cals (
+            tenant_id  TEXT NOT NULL,
+            product    TEXT NOT NULL,
+            cal_id     TEXT NOT NULL,
+            title      TEXT NOT NULL DEFAULT '',
+            source     TEXT NOT NULL DEFAULT 'local',
+            sync_token TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, cal_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS calendar_events (
+            tenant_id TEXT NOT NULL,
+            product   TEXT NOT NULL,
+            event_id  TEXT NOT NULL,
+            cal_id    TEXT NOT NULL DEFAULT '',
+            uid       TEXT NOT NULL DEFAULT '',
+            title     TEXT NOT NULL DEFAULT '',
+            starts_at TEXT NOT NULL,
+            ends_at   TEXT NOT NULL,
+            rrule     TEXT NOT NULL DEFAULT '',
+            location  TEXT NOT NULL DEFAULT '',
+            origin    TEXT NOT NULL DEFAULT 'local',
+            meta      TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (tenant_id, product, event_id)
+        );
+        CREATE INDEX IF NOT EXISTS calendar_events_ns_time
+            ON calendar_events (tenant_id, product, starts_at);
+
+        CREATE TABLE IF NOT EXISTS email_ai_cache (
+            tenant_id       TEXT NOT NULL,
+            product         TEXT NOT NULL,
+            message_id      TEXT NOT NULL,
+            summary         TEXT NOT NULL DEFAULT '',
+            urgency         TEXT NOT NULL DEFAULT '',
+            is_spam         INTEGER NOT NULL DEFAULT 0,
+            suggested_reply TEXT NOT NULL DEFAULT '',
+            model_meta      TEXT NOT NULL DEFAULT '',
+            updated_at      TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, message_id)
+        );
+    `);
 }
 
 /**
@@ -517,6 +619,239 @@ class Handle implements ShinraiHandle {
             .prepare(`DELETE FROM google_accounts WHERE tenant_id = ? AND product = ?`)
             .run(...this.ns);
         return info.changes;
+    }
+
+    // ── P9·4 email/calendar read plane ───────────────────────────────────────
+    upsertEmailAccount(input: EmailAccountUpsert): EmailAccountRow {
+        this.db
+            .prepare(
+                `INSERT INTO email_accounts (tenant_id, product, account_id, address, provider, sync_state, created_at)
+                 VALUES (?, ?, @account_id, @address, @provider, @sync_state, @created_at)
+                 ON CONFLICT (tenant_id, product, account_id) DO UPDATE SET
+                     address = excluded.address, provider = excluded.provider,
+                     sync_state = excluded.sync_state`,
+            )
+            .run(...this.ns, {
+                account_id: input.account_id,
+                address: input.address,
+                provider: input.provider,
+                sync_state: input.sync_state ?? "",
+                created_at: new Date().toISOString(),
+            });
+        const row = this.getEmailAccount(input.account_id);
+        if (row === null) throw new Error("upsertEmailAccount: row vanished after write");
+        return row;
+    }
+
+    listEmailAccounts(): EmailAccountRow[] {
+        return this.db
+            .prepare(`SELECT * FROM email_accounts WHERE tenant_id = ? AND product = ? ORDER BY created_at`)
+            .all(...this.ns) as EmailAccountRow[];
+    }
+
+    getEmailAccount(accountId: string): EmailAccountRow | null {
+        return (this.db
+            .prepare(`SELECT * FROM email_accounts WHERE tenant_id = ? AND product = ? AND account_id = ?`)
+            .get(...this.ns, accountId) ?? null) as EmailAccountRow | null;
+    }
+
+    upsertInboxThread(input: InboxThreadUpsert): InboxThreadRow {
+        this.db
+            .prepare(
+                `INSERT INTO inbox_threads (tenant_id, product, thread_id, account_id, subject, snippet,
+                                            participants, labels, unread, message_count, last_message_at)
+                 VALUES (?, ?, @thread_id, @account_id, @subject, @snippet, @participants, @labels,
+                         @unread, @message_count, @last_message_at)
+                 ON CONFLICT (tenant_id, product, thread_id) DO UPDATE SET
+                     account_id = excluded.account_id, subject = excluded.subject,
+                     snippet = excluded.snippet, participants = excluded.participants,
+                     labels = excluded.labels, unread = excluded.unread,
+                     message_count = excluded.message_count, last_message_at = excluded.last_message_at`,
+            )
+            .run(...this.ns, {
+                thread_id: input.thread_id,
+                account_id: input.account_id,
+                subject: input.subject,
+                snippet: input.snippet ?? "",
+                participants: input.participants ?? "[]",
+                labels: input.labels ?? "[]",
+                unread: input.unread ?? 0,
+                message_count: input.message_count ?? 0,
+                last_message_at: input.last_message_at,
+            });
+        const row = this.getInboxThread(input.thread_id);
+        if (row === null) throw new Error("upsertInboxThread: row vanished after write");
+        return row;
+    }
+
+    listInboxThreads(limit = 50): InboxThreadRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM inbox_threads WHERE tenant_id = ? AND product = ?
+                 ORDER BY last_message_at DESC LIMIT ?`,
+            )
+            .all(...this.ns, limit) as InboxThreadRow[];
+    }
+
+    getInboxThread(threadId: string): InboxThreadRow | null {
+        return (this.db
+            .prepare(`SELECT * FROM inbox_threads WHERE tenant_id = ? AND product = ? AND thread_id = ?`)
+            .get(...this.ns, threadId) ?? null) as InboxThreadRow | null;
+    }
+
+    upsertInboxMessage(input: InboxMessageUpsert): InboxMessageRow {
+        this.db
+            .prepare(
+                `INSERT INTO inbox_messages (tenant_id, product, message_id, thread_id, from_addr,
+                                             to_addrs, cc_addrs, sent_at, snippet, body_text, labels)
+                 VALUES (?, ?, @message_id, @thread_id, @from_addr, @to_addrs, @cc_addrs,
+                         @sent_at, @snippet, @body_text, @labels)
+                 ON CONFLICT (tenant_id, product, message_id) DO UPDATE SET
+                     thread_id = excluded.thread_id, from_addr = excluded.from_addr,
+                     to_addrs = excluded.to_addrs, cc_addrs = excluded.cc_addrs,
+                     sent_at = excluded.sent_at, snippet = excluded.snippet,
+                     body_text = excluded.body_text, labels = excluded.labels`,
+            )
+            .run(...this.ns, {
+                message_id: input.message_id,
+                thread_id: input.thread_id,
+                from_addr: input.from_addr,
+                to_addrs: input.to_addrs ?? "[]",
+                cc_addrs: input.cc_addrs ?? "[]",
+                sent_at: input.sent_at,
+                snippet: input.snippet ?? "",
+                body_text: input.body_text ?? "",
+                labels: input.labels ?? "[]",
+            });
+        const row = (this.db
+            .prepare(`SELECT * FROM inbox_messages WHERE tenant_id = ? AND product = ? AND message_id = ?`)
+            .get(...this.ns, input.message_id) ?? null) as InboxMessageRow | null;
+        if (row === null) throw new Error("upsertInboxMessage: row vanished after write");
+        return row;
+    }
+
+    listThreadMessages(threadId: string): InboxMessageRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM inbox_messages WHERE tenant_id = ? AND product = ? AND thread_id = ?
+                 ORDER BY sent_at`,
+            )
+            .all(...this.ns, threadId) as InboxMessageRow[];
+    }
+
+    searchInboxMessages(query: string, limit = 20): InboxMessageRow[] {
+        // substring v1 (LIKE with escaped wildcards); FTS lane arrives with the
+        // triage cache job if measured necessary
+        const escaped = query.replace(/[\\%_]/g, (m) => `\\${m}`);
+        const like = `%${escaped}%`;
+        return this.db
+            .prepare(
+                `SELECT * FROM inbox_messages WHERE tenant_id = ? AND product = ?
+                 AND (from_addr LIKE ? ESCAPE '\\' OR snippet LIKE ? ESCAPE '\\' OR body_text LIKE ? ESCAPE '\\')
+                 ORDER BY sent_at DESC LIMIT ?`,
+            )
+            .all(...this.ns, like, like, like, limit) as InboxMessageRow[];
+    }
+
+    upsertCalendarCal(input: CalendarCalUpsert): CalendarCalRow {
+        this.db
+            .prepare(
+                `INSERT INTO calendar_cals (tenant_id, product, cal_id, title, source, sync_token, created_at)
+                 VALUES (?, ?, @cal_id, @title, @source, @sync_token, @created_at)
+                 ON CONFLICT (tenant_id, product, cal_id) DO UPDATE SET
+                     title = excluded.title, source = excluded.source, sync_token = excluded.sync_token`,
+            )
+            .run(...this.ns, {
+                cal_id: input.cal_id,
+                title: input.title,
+                source: input.source,
+                sync_token: input.sync_token ?? "",
+                created_at: new Date().toISOString(),
+            });
+        const row = (this.db
+            .prepare(`SELECT * FROM calendar_cals WHERE tenant_id = ? AND product = ? AND cal_id = ?`)
+            .get(...this.ns, input.cal_id) ?? null) as CalendarCalRow | null;
+        if (row === null) throw new Error("upsertCalendarCal: row vanished after write");
+        return row;
+    }
+
+    listCalendarCals(): CalendarCalRow[] {
+        return this.db
+            .prepare(`SELECT * FROM calendar_cals WHERE tenant_id = ? AND product = ? ORDER BY created_at`)
+            .all(...this.ns) as CalendarCalRow[];
+    }
+
+    upsertCalendarEvent(input: CalendarEventUpsert): CalendarEventRow {
+        this.db
+            .prepare(
+                `INSERT INTO calendar_events (tenant_id, product, event_id, cal_id, uid, title,
+                                              starts_at, ends_at, rrule, location, origin, meta)
+                 VALUES (?, ?, @event_id, @cal_id, @uid, @title, @starts_at, @ends_at,
+                         @rrule, @location, @origin, @meta)
+                 ON CONFLICT (tenant_id, product, event_id) DO UPDATE SET
+                     cal_id = excluded.cal_id, uid = excluded.uid, title = excluded.title,
+                     starts_at = excluded.starts_at, ends_at = excluded.ends_at,
+                     rrule = excluded.rrule, location = excluded.location,
+                     origin = excluded.origin, meta = excluded.meta`,
+            )
+            .run(...this.ns, {
+                event_id: input.event_id,
+                cal_id: input.cal_id,
+                uid: input.uid ?? "",
+                title: input.title,
+                starts_at: input.starts_at,
+                ends_at: input.ends_at,
+                rrule: input.rrule ?? "",
+                location: input.location ?? "",
+                origin: input.origin ?? "local",
+                meta: input.meta ?? "",
+            });
+        const row = (this.db
+            .prepare(`SELECT * FROM calendar_events WHERE tenant_id = ? AND product = ? AND event_id = ?`)
+            .get(...this.ns, input.event_id) ?? null) as CalendarEventRow | null;
+        if (row === null) throw new Error("upsertCalendarEvent: row vanished after write");
+        return row;
+    }
+
+    listCalendarEvents(fromIso: string, toIso: string): CalendarEventRow[] {
+        return this.db
+            .prepare(
+                `SELECT * FROM calendar_events WHERE tenant_id = ? AND product = ?
+                 AND starts_at < ? AND ends_at >= ?
+                 ORDER BY starts_at`,
+            )
+            .all(...this.ns, toIso, fromIso) as CalendarEventRow[];
+    }
+
+    upsertEmailAiCache(input: EmailAiCacheUpsert): EmailAiCacheRow {
+        this.db
+            .prepare(
+                `INSERT INTO email_ai_cache (tenant_id, product, message_id, summary, urgency,
+                                             is_spam, suggested_reply, model_meta, updated_at)
+                 VALUES (?, ?, @message_id, @summary, @urgency, @is_spam, @suggested_reply, @model_meta, @updated_at)
+                 ON CONFLICT (tenant_id, product, message_id) DO UPDATE SET
+                     summary = excluded.summary, urgency = excluded.urgency,
+                     is_spam = excluded.is_spam, suggested_reply = excluded.suggested_reply,
+                     model_meta = excluded.model_meta, updated_at = excluded.updated_at`,
+            )
+            .run(...this.ns, {
+                message_id: input.message_id,
+                summary: input.summary ?? "",
+                urgency: input.urgency ?? "",
+                is_spam: input.is_spam ?? 0,
+                suggested_reply: input.suggested_reply ?? "",
+                model_meta: input.model_meta ?? "",
+                updated_at: new Date().toISOString(),
+            });
+        const row = this.getEmailAiCache(input.message_id);
+        if (row === null) throw new Error("upsertEmailAiCache: row vanished after write");
+        return row;
+    }
+
+    getEmailAiCache(messageId: string): EmailAiCacheRow | null {
+        return (this.db
+            .prepare(`SELECT * FROM email_ai_cache WHERE tenant_id = ? AND product = ? AND message_id = ?`)
+            .get(...this.ns, messageId) ?? null) as EmailAiCacheRow | null;
     }
 }
 
