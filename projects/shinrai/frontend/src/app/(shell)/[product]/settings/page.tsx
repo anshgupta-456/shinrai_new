@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -16,9 +16,12 @@ export default function SettingsPage() {
     const [busy, setBusy] = useState(false);
     const [toast, setToast] = useState<string | null>(null);
 
-    const apiOpts = session
-        ? { token: session.token, product: session.product }
-        : null;
+    // render-loop CLASS guard (2026-06-11/12 gotcha): apiOpts must be
+    // referentially stable or every effect depending on it refetches forever
+    const apiOpts = useMemo(
+        () => (session ? { token: session.token, product: session.product } : null),
+        [session?.token, session?.product],
+    );
 
     const loadGoogle = useCallback(async () => {
         if (!apiOpts) return;

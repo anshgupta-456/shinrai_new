@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useApp } from "@/lib/app-context";
 import {
     getGoogleOAuthSetupHint,
@@ -69,9 +69,12 @@ export function GoogleConnectPanel({
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const apiOpts = session
-        ? { token: session.token, product: session.product }
-        : null;
+    // render-loop CLASS guard (2026-06-11/12 gotcha): apiOpts must be
+    // referentially stable or every effect depending on it refetches forever
+    const apiOpts = useMemo(
+        () => (session ? { token: session.token, product: session.product } : null),
+        [session?.token, session?.product],
+    );
 
     const loadHint = useCallback(async () => {
         if (!apiOpts) return;

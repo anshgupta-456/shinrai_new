@@ -38,7 +38,12 @@ export default function CalendarPage() {
     const [eventModalOpen, setEventModalOpen] = useState(false);
     const [pending, setPending] = useState<Awaited<ReturnType<typeof listApprovals>>>([]);
 
-    const apiOpts = session ? { token: session.token, product: session.product } : null;
+    // render-loop CLASS guard (2026-06-11/12 gotcha): apiOpts must be
+    // referentially stable or every effect depending on it refetches forever
+    const apiOpts = useMemo(
+        () => (session ? { token: session.token, product: session.product } : null),
+        [session?.token, session?.product],
+    );
 
     const weekEvents = useMemo(
         () =>

@@ -36,7 +36,12 @@ export default function EmailPage() {
     const [pending, setPending] = useState<ApprovalRow[]>([]);
     const [autoSelected, setAutoSelected] = useState(false);
 
-    const apiOpts = session ? { token: session.token, product: session.product } : null;
+    // render-loop CLASS guard (2026-06-11/12 gotcha): apiOpts must be
+    // referentially stable or every effect depending on it refetches forever
+    const apiOpts = useMemo(
+        () => (session ? { token: session.token, product: session.product } : null),
+        [session?.token, session?.product],
+    );
 
     const unreadCount = useMemo(() => threads.filter((t) => t.unread).length, [threads]);
 
