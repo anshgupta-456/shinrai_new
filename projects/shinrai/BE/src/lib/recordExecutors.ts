@@ -39,7 +39,7 @@ function bodyOf(payload: VerifiedApprovalPayload): Record<string, string> {
 
 function persistRecord(
     payload: VerifiedApprovalPayload,
-    kind: "grade" | "exam" | "minutes",
+    kind: "grade" | "exam" | "minutes" | "task" | "vault",
     name: string,
     folder: string,
 ): void {
@@ -72,4 +72,24 @@ export function executeMeetingMinutesWriteback(payload: VerifiedApprovalPayload)
     const body = bodyOf(payload);
     if (!body.meeting_id) throw new Error("meeting_minutes_writeback requires meeting_id");
     persistRecord(payload, "minutes", `minutes:${body.meeting_id}`, "/minutes");
+}
+
+export function executeTaskCreate(payload: VerifiedApprovalPayload): void {
+    const body = bodyOf(payload);
+    if (!body.title) throw new Error("task_create requires title");
+    persistRecord(payload, "task", body.title, "/tasks");
+}
+
+export function executeTaskUpdate(payload: VerifiedApprovalPayload): void {
+    const body = bodyOf(payload);
+    if (!body.task_id) throw new Error("task_update requires task_id");
+    if (!body.notes) throw new Error("task_update requires notes");
+    persistRecord(payload, "task", `task-update:${body.task_id}`, "/tasks");
+}
+
+export function executeVaultPut(payload: VerifiedApprovalPayload): void {
+    const body = bodyOf(payload);
+    if (!body.path) throw new Error("vault_put requires path");
+    if (!body.content_md) throw new Error("vault_put requires content_md");
+    persistRecord(payload, "vault", body.path, "/vault");
 }
