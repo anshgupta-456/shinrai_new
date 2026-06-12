@@ -45,7 +45,7 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
                 />
             )}
             <aside
-                className={`fixed inset-y-0 left-0 z-40 flex w-56 shrink-0 flex-col border-r border-[var(--line)] bg-[var(--surface)] transition-transform duration-200 md:static md:translate-x-0 ${
+                className={`fixed inset-y-0 left-0 z-40 flex w-56 shrink-0 flex-col glass-panel border-r border-[var(--glass-border)] transition-transform duration-200 md:static md:translate-x-0 ${
                     open ? "translate-x-0 shadow-[var(--shadow-3)]" : "-translate-x-full md:shadow-none"
                 }`}
             >
@@ -88,7 +88,7 @@ export function TopBar({ onMenu }: { onMenu?: () => void }) {
     // The YouTube-pattern header (founder reference 2026-06-12):
     // left context · centered search pill · bell + avatar menu right.
     return (
-        <header className="flex items-center gap-3 border-b border-[var(--line)] bg-[var(--surface)] px-4 py-2.5 md:px-6">
+        <header className="flex items-center gap-3 glass-panel border-b border-[var(--glass-border)] px-4 py-2.5 md:px-6">
             <div className="flex min-w-0 shrink-0 items-center gap-2">
                 <button
                     type="button"
