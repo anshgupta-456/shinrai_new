@@ -22,11 +22,21 @@ if [[ -d "$TARGET" && -f "$TARGET/config.yaml" ]]; then
 fi
 
 command -v git-lfs >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq git-lfs; git lfs install; }
+
+# THE REPO IS HF-GATED (confirmed 2026-06-12 — anonymous clone hangs on a
+# credential prompt; that silent hang hid this since P9·1). FOUNDER ITEM:
+#   1. huggingface.co account → accept the model conditions on
+#      hf.co/pyannote/speaker-diarization-community-1
+#   2. put a read token in ~/.shinrai/hf.token on the WS (never in git)
+HF_TOKEN_FILE="$HOME/.shinrai/hf.token"
+[[ -s "$HF_TOKEN_FILE" ]] || { log "ERROR: gated repo — founder must place an HF read token at $HF_TOKEN_FILE (see comments)"; exit 2; }
+HF_TOKEN="$(cat "$HF_TOKEN_FILE")"
+
 # drvfs cannot host .git (chmod fails) — clone on ext4, copy the payload only.
 SCRATCH="$(mktemp -d ~/asr-stage-XXXX)"
-log "cloning pyannote/speaker-diarization-community-1 (CC-BY-4.0) → ext4 scratch…"
-GIT_LFS_SKIP_SMUDGE=0 git clone --depth 1 \
-  https://huggingface.co/pyannote/speaker-diarization-community-1 "$SCRATCH/repo"
+log "cloning pyannote/speaker-diarization-community-1 (CC-BY-4.0, gated) → ext4 scratch…"
+GIT_TERMINAL_PROMPT=0 GIT_LFS_SKIP_SMUDGE=0 git clone --depth 1 \
+  "https://hf:${HF_TOKEN}@huggingface.co/pyannote/speaker-diarization-community-1" "$SCRATCH/repo"
 mkdir -p "$TARGET"
 rsync -a --exclude=.git "$SCRATCH/repo/" "$TARGET/"
 rm -rf "$SCRATCH"
