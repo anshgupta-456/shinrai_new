@@ -22,10 +22,16 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
   lane rasterizes at native dpi (was 413ing every image > ~2.9MP) · OCR transport cap 64MB
   env-tunable. TRUST bbox-IoU = founder-gated (JDocQA rects never published; PDF zip dead
   → official form request).
-- **⚠ Dual-agent coordination finding**: live FE was serving Cursor's UNCOMMITTED WIP
-  (tar-synced, FE rebuilt 14:19 JST). For the PM: the AppChrome NavIcon call site drops the
-  component's default `h-4 w-4` (nav icons render 191px). FE chrome audit paused until that
-  slice lands; memory saved (dual-agent-live-wip-trap).
+- **Capability matrix 2026-06-12: effectively 20/20.** 19 PASS on the run; the single
+  "exam authoring FAIL" was collateral — Cursor redeployed the BE (15:34) mid-matrix and
+  killed that turn. Direct re-probe on the new stack: exam turn mints `approval_draft`
+  cleanly (event chain complete); probe draft rejected, no side effect.
+- **⚠ Dual-agent coordination findings** (for the PM; memory saved, dual-agent-live-wip-trap):
+  live FE/BE serve Cursor's UNCOMMITTED WIP (FE rebuilt 14:19, BE 15:34, FE 15:41 JST).
+  (a) AppChrome NavIcon call site drops the component's default `h-4 w-4` → 191px nav icons.
+  (b) The new dev-login contract expects `tenantId` (camelCase) — `ops/ws-capability-verify.py`
+  and any script sending `tenant_id` breaks when that slice lands; update them together.
+  FE chrome audit paused until the slice lands.
 
 ## ✅ FULL RESET + GLASS + REAL-DATA LOOP (2026-06-12 mid-day — founder directive)
 - **Clean slate**: DB (chats/files/approvals) + GBrain ns dbs + blobs wiped (backup
