@@ -204,9 +204,21 @@ class LiteParseTextParser:
             pdf.save(buf)
         finally:
             pdf.close()
-        parsed = self.parse(buf.getvalue(), "wrapped-image.pdf")
+        # The wrapped page is 1pt = 1px, so rendering at 72 dpi IS the image's
+        # native resolution. Re-rasterizing at self.dpi (300, the born-digital
+        # recall fix) upsamples an already-raster source ×(dpi/72)² — zero new
+        # information, and it blew every image > ~2.9MP past the pixel budget
+        # (413 on ordinary smartphone/scan photos — found by the NDL eval).
+        parsed = self._native_image_parser().parse(buf.getvalue(), "wrapped-image.pdf")
         parsed.parser_meta["image_px"] = [pil.width, pil.height]
         return parsed
+
+    def _native_image_parser(self) -> "LiteParseTextParser":
+        """Sibling parser that rasterizes wrapped images at native (72 dpi on
+        a 1pt=1px page) resolution; identity when already at 72."""
+        if self.dpi == 72.0:
+            return self
+        return LiteParseTextParser(self.ocr_server_url, dpi=72.0, max_pages=self.max_pages)
 
     # ── TextParser ───────────────────────────────────────────────────────────
     def parse(self, data: bytes, filename: str) -> ParsedDocument:
