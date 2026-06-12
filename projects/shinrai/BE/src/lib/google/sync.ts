@@ -15,6 +15,7 @@ import type { Product } from "../product.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "./client.ts";
 import * as gmail from "./gmail.ts";
 import * as gcal from "./calendar.ts";
+import { triageInboxOnce } from "./triage.ts";
 
 const ACCOUNT_ID = "google-primary";
 const CAL_ID = "google-primary";
@@ -166,7 +167,12 @@ export function startSyncLoop(): void {
             try {
                 const r = await syncInboxOnce(ns.tenant_id, ns.product);
                 const n = await syncCalendarOnce(ns.tenant_id, ns.product);
-                log(`${ns.tenant_id}/${ns.product}: inbox ${r.mode} ${r.threads_synced} threads · calendar ${n} events`);
+                let tri = "";
+                if (process.env.SHINRAI_TRIAGE_ENABLED !== "0") {
+                    const tr = await triageInboxOnce(ns.tenant_id, ns.product);
+                    if (tr.triaged > 0) tri = ` · triaged ${tr.triaged}`;
+                }
+                log(`${ns.tenant_id}/${ns.product}: inbox ${r.mode} ${r.threads_synced} threads · calendar ${n} events${tri}`);
             } catch (err) {
                 if (err instanceof GoogleNotConnectedError) continue;
                 // fail-soft + quota-aware: 429s just wait for the next jittered tick

@@ -56,15 +56,31 @@ export function inboxRouter(): Router {
         if (rows.length === 0) return false;
         res.setHeader("Cache-Control", "no-store");
         res.json({
-            threads: rows.map((t) => ({
-                thread_id: t.thread_id,
-                subject: t.subject,
-                from: (JSON.parse(t.participants || "[]")[0] as string) ?? "",
-                snippet: t.snippet,
-                date: t.last_message_at,
-                unread: t.unread > 0,
-                label_ids: JSON.parse(t.labels || "[]"),
-            })),
+            threads: rows.map((t) => {
+                // additive triage enrichment (P9·4 task 6) — the FE rail reads
+                // this; absent rows simply omit the field
+                const last = h.listThreadMessages(t.thread_id).at(-1);
+                const cache = last ? h.getEmailAiCache(last.message_id) : null;
+                return {
+                    thread_id: t.thread_id,
+                    subject: t.subject,
+                    from: (JSON.parse(t.participants || "[]")[0] as string) ?? "",
+                    snippet: t.snippet,
+                    date: t.last_message_at,
+                    unread: t.unread > 0,
+                    label_ids: JSON.parse(t.labels || "[]"),
+                    ...(cache
+                        ? {
+                              triage: {
+                                  summary: cache.summary,
+                                  urgency: cache.urgency,
+                                  is_spam: cache.is_spam === 1,
+                                  suggested_reply: cache.suggested_reply,
+                              },
+                          }
+                        : {}),
+                };
+            }),
         });
         return true;
     }
