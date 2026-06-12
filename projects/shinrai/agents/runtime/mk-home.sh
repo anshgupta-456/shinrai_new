@@ -25,6 +25,9 @@ GENIUS_URL="${3:?genius base url, e.g. http://llm-genius:8080/v1}"
 API_PORT="${4:?api server port}"
 API_KEY="${5:-$(openssl rand -hex 32)}"
 MOAT_SECRET="${6:-${MOAT_SECRET:-}}"
+# P9·4 read channel: same value must reach the Core BE as SHINRAI_RUNTIME_SERVICE_KEY.
+SERVICE_KEY="${7:-${SHINRAI_RUNTIME_SERVICE_KEY:-}}"
+CORE_INTERNAL_URL="${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}"
 
 case "$PRODUCT" in corporate|education) ;; *) echo "invalid product: $PRODUCT" >&2; exit 1;; esac
 
@@ -35,7 +38,7 @@ mkdir -p "$HOME_DIR"
 # Product-gated write toolsets (Edu⟂Corp at the allow-list level — a corporate
 # home never lists grading/exams toolsets and vice versa). All mint-only.
 if [[ "$PRODUCT" == "corporate" ]]; then
-  TOOLSET_LINES=(shinrai_inbox shinrai_calendar shinrai_meetings shinrai_files shinrai_brain shinrai_mesh)
+  TOOLSET_LINES=(shinrai_inbox shinrai_inbox_read shinrai_calendar shinrai_calendar_read shinrai_meetings shinrai_files shinrai_brain shinrai_mesh)
 else
   TOOLSET_LINES=(shinrai_files shinrai_brain shinrai_grading shinrai_exams shinrai_mesh)
 fi
@@ -66,6 +69,12 @@ if [[ -n "$MOAT_SECRET" ]]; then
   echo "MOAT_SECRET=${MOAT_SECRET}" >> "$HOME_DIR/.env"
 else
   echo "WARN: no MOAT_SECRET — mint tools will fail closed in this home" >&2
+fi
+if [[ -n "$SERVICE_KEY" ]]; then
+  echo "SHINRAI_RUNTIME_SERVICE_KEY=${SERVICE_KEY}" >> "$HOME_DIR/.env"
+  echo "SHINRAI_CORE_INTERNAL_URL=${CORE_INTERNAL_URL}" >> "$HOME_DIR/.env"
+else
+  echo "WARN: no SHINRAI_RUNTIME_SERVICE_KEY — read tools will fail closed in this home" >&2
 fi
 chmod 600 "$HOME_DIR/.env"
 
