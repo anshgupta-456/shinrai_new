@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { GradingCockpit } from "@/components/education/GradingCockpit";
+import { FileViewer } from "@/components/files/FileViewer";
 import { FilesView } from "@/components/files/FilesView";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
@@ -69,7 +70,16 @@ export default function GradingPage() {
                     loading={loading}
                     signals={
                         pendingGrades > 0
-                            ? [{ count: pendingGrades, label: messages.pendingGrades }]
+                            ? [
+                                  {
+                                      count: pendingGrades,
+                                      label: messages.pendingGrades,
+                                      onClick: () =>
+                                          document
+                                              .getElementById("grading-pending-approvals")
+                                              ?.scrollIntoView({ behavior: "smooth" }),
+                                  },
+                              ]
                             : []
                     }
                     actions={[
@@ -79,12 +89,21 @@ export default function GradingPage() {
                     ]}
                 />
             </div>
-            <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 md:px-5 lg:flex-row lg:overflow-hidden">
-                <section className="lg:flex lg:min-h-0 lg:w-[44%] lg:min-w-0 lg:flex-col lg:overflow-y-auto">
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:px-5 lg:flex-row lg:gap-4 lg:overflow-hidden">
+                <section
+                    className={`min-h-0 lg:flex lg:min-w-0 lg:flex-col lg:overflow-y-auto ${
+                        selected ? "hidden lg:flex lg:w-[30%]" : "lg:w-[44%]"
+                    }`}
+                >
                     <p className="mb-4 text-sm text-[var(--color-muted)]">{messages.submissionsHint}</p>
                     <FilesView onSelect={setSelected} kindFilter={SUBMISSION_KINDS} />
                 </section>
-                <section className="lg:min-h-0 lg:min-w-0 lg:flex-1 lg:overflow-y-auto">
+                {selected && (
+                    <section className="flex min-h-0 min-w-0 flex-1 flex-col lg:w-[34%]">
+                        <FileViewer row={selected} onClose={() => setSelected(null)} />
+                    </section>
+                )}
+                <section className="min-h-0 min-w-0 flex-1 overflow-y-auto lg:overflow-y-auto">
                     <GradingCockpit selected={selected} />
                 </section>
             </div>

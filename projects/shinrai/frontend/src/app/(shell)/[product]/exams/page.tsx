@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { ExamRecords } from "@/components/education/ExamRecords";
+import { FileViewer } from "@/components/files/FileViewer";
 import { FilesView } from "@/components/files/FilesView";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
@@ -62,7 +63,16 @@ export default function ExamsPage() {
                     loading={loading}
                     signals={
                         pendingExams > 0
-                            ? [{ count: pendingExams, label: messages.pendingApproval }]
+                            ? [
+                                  {
+                                      count: pendingExams,
+                                      label: messages.pendingApproval,
+                                      onClick: () =>
+                                          document
+                                              .getElementById("exams-pending-approvals")
+                                              ?.scrollIntoView({ behavior: "smooth" }),
+                                  },
+                              ]
                             : []
                     }
                     actions={[
@@ -72,12 +82,21 @@ export default function ExamsPage() {
                     ]}
                 />
             </div>
-            <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 md:px-5 lg:flex-row lg:overflow-hidden">
-                <section className="lg:flex lg:min-h-0 lg:w-[44%] lg:min-w-0 lg:flex-col lg:overflow-y-auto">
+            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:px-5 lg:flex-row lg:gap-4 lg:overflow-hidden">
+                <section
+                    className={`min-h-0 lg:flex lg:min-w-0 lg:flex-col lg:overflow-y-auto ${
+                        selected ? "hidden lg:flex lg:w-[30%]" : "lg:w-[44%]"
+                    }`}
+                >
                     <p className="mb-4 text-sm text-[var(--color-muted)]">{messages.examSourcesHint}</p>
                     <FilesView onSelect={setSelected} kindFilter={SOURCE_KINDS} />
                 </section>
-                <section className="lg:min-h-0 lg:min-w-0 lg:flex-1 lg:overflow-y-auto">
+                {selected && (
+                    <section className="flex min-h-0 min-w-0 flex-1 flex-col lg:w-[34%]">
+                        <FileViewer row={selected} onClose={() => setSelected(null)} />
+                    </section>
+                )}
+                <section className="min-h-0 min-w-0 flex-1 overflow-y-auto">
                     <ExamRecords />
                 </section>
             </div>

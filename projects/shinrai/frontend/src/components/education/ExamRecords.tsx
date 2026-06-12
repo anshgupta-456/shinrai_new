@@ -64,7 +64,7 @@ export function ExamRecords() {
 
     return (
         <div className="space-y-6">
-            <section>
+            <section id="exams-pending-approvals">
                 <h2 className="font-display mb-2 text-lg font-semibold">{messages.pendingExams}</h2>
                 {pending.length === 0 ? (
                     <p className="text-sm text-[var(--color-muted)]">{messages.noPendingExams}</p>

@@ -13,9 +13,12 @@ export function PlanWindow({ steps }: PlanWindowProps) {
     if (steps.length === 0) return null;
 
     return (
-        <div className="shinrai-card mb-4 p-4">
-            <h3 className="font-display mb-3 text-sm font-semibold">{messages.plan}</h3>
-            <ol className="space-y-2">
+        <details className="shinrai-card mb-4 overflow-hidden" open>
+            <summary className="cursor-pointer px-4 py-3 font-display text-sm font-semibold marker:content-none [&::-webkit-details-marker]:hidden">
+                {messages.plan}
+                <span className="ml-2 text-xs font-normal text-[var(--color-muted)]">({steps.length})</span>
+            </summary>
+            <ol className="space-y-2 border-t border-[var(--line)] px-4 py-3">
                 {steps.map((step) => (
                     <li
                         key={step.id}
@@ -37,7 +40,7 @@ export function PlanWindow({ steps }: PlanWindowProps) {
                     </li>
                 ))}
             </ol>
-        </div>
+        </details>
     );
 }
 

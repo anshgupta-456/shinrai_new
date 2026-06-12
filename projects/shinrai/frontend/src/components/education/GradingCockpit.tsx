@@ -57,7 +57,7 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
 
     return (
         <div className="space-y-6">
-            <section>
+            <section id="grading-pending-approvals">
                 <h2 className="font-display mb-2 text-lg font-semibold">
                     {messages.pendingGrades}
                 </h2>
@@ -101,30 +101,34 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
                                 const m = gradeMeta(g);
                                 return (
                                     <li key={g.file_id} className="shinrai-card p-3 text-sm">
-                                        <div className="flex items-center justify-between">
-                                            <span className="font-medium">{g.name}</span>
-                                            <span className="tabular text-xs text-[var(--color-muted)]">
-                                                {new Date(g.created_at).toLocaleString()}
-                                            </span>
-                                        </div>
-                                        {m.score && (
-                                            <p className="mt-1 text-xs">
-                                                <span className="text-[var(--color-muted)]">
-                                                    {messages.score}:
-                                                </span>{" "}
-                                                <span className="tabular">{m.score}</span>
-                                            </p>
-                                        )}
-                                        {m.feedback && (
-                                            <div className="mt-1 text-xs text-[var(--color-muted)]">
-                                                <Markdown
-                                                    content={m.feedback.slice(0, 800)}
-                                                    citations={[]}
-                                                    activeRef={null}
-                                                    onCitationClick={() => undefined}
-                                                />
+                                        <details>
+                                            <summary className="flex cursor-pointer items-center justify-between gap-2">
+                                                <span className="font-medium">{g.name}</span>
+                                                <span className="tabular shrink-0 text-xs text-[var(--color-muted)]">
+                                                    {new Date(g.created_at).toLocaleString()}
+                                                </span>
+                                            </summary>
+                                            <div className="mt-2 border-t border-[var(--line)] pt-2">
+                                                {m.score && (
+                                                    <p className="text-xs">
+                                                        <span className="text-[var(--color-muted)]">
+                                                            {messages.score}:
+                                                        </span>{" "}
+                                                        <span className="tabular">{m.score}</span>
+                                                    </p>
+                                                )}
+                                                {m.feedback && (
+                                                    <div className="mt-1 text-xs text-[var(--color-muted)]">
+                                                        <Markdown
+                                                            content={m.feedback.slice(0, 800)}
+                                                            citations={[]}
+                                                            activeRef={null}
+                                                            onCitationClick={() => undefined}
+                                                        />
+                                                    </div>
+                                                )}
                                             </div>
-                                        )}
+                                        </details>
                                     </li>
                                 );
                             })}

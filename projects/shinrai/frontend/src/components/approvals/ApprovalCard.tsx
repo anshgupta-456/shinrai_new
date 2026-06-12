@@ -66,7 +66,16 @@ export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
                 {draft.action_kind}
             </div>
             <h3 className="font-display text-base font-semibold">{draft.title}</h3>
-            <p className="mt-2 text-sm whitespace-pre-wrap">{draft.summary}</p>
+            {draft.summary.length > 240 ? (
+                <details className="mt-2">
+                    <summary className="cursor-pointer text-sm text-[var(--color-muted)]">
+                        {messages.viewDetails}
+                    </summary>
+                    <p className="mt-2 text-sm whitespace-pre-wrap">{draft.summary}</p>
+                </details>
+            ) : (
+                <p className="mt-2 text-sm whitespace-pre-wrap">{draft.summary}</p>
+            )}
             {draft.expires_at && (
                 <p className="mt-2 text-xs text-[var(--color-muted)]">{draft.expires_at}</p>
             )}

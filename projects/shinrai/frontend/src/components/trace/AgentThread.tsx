@@ -4,7 +4,7 @@ import type { AnswerCitation, ApprovalActionKind, CitationVerification, PlanStep
 import { ApprovalCard, type ApprovalDraftView } from "@/components/approvals/ApprovalCard";
 import { HandoverBanner, PlanWindow } from "@/components/trace/PlanWindow";
 import { Markdown } from "@/components/trace/Markdown";
-import { MemoriesChip, TurnNotices } from "@/components/trace/TraceChips";
+import { MemoriesChip, ToolCallRows, TurnNotices } from "@/components/trace/TraceChips";
 import { useApp } from "@/lib/app-context";
 import { personaLabel } from "@/lib/i18n";
 import { answerClarify } from "@/lib/coreClient";
@@ -84,6 +84,16 @@ export function AgentThread({
                         />
                     )}
                     {turn.planSteps.length > 0 && <PlanWindow steps={turn.planSteps} />}
+                    {turn.role === "assistant" && turn.tools && turn.tools.length > 0 && (
+                        <details className="shinrai-card mb-2 overflow-hidden">
+                            <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-[var(--color-muted)] marker:content-none [&::-webkit-details-marker]:hidden">
+                                {messages.agentTools} ({turn.tools.length})
+                            </summary>
+                            <div className="border-t border-[var(--line)] px-3 py-2">
+                                <ToolCallRows tools={turn.tools} />
+                            </div>
+                        </details>
+                    )}
                     <div
                         className={`rounded-xl px-4 py-3.5 ${
                             turn.role === "user"

@@ -265,7 +265,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                         type="button"
                         aria-label={wide ? messages.dockSide : messages.dockWide}
                         title={wide ? messages.dockSide : messages.dockWide}
-                        className="hidden px-2 text-xs shinrai-btn shinrai-btn-ghost md:inline-flex"
+                        className="shinrai-btn shinrai-btn-ghost px-2 text-xs"
                         onClick={() => setWide((w) => !w)}
                     >
                         {wide ? "⇥" : "⇤"}
