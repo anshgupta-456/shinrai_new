@@ -45,10 +45,15 @@ def _module_registers_tools(module_path: Path) -> bool:
     Only inspects module-body statements so that helper modules which happen
     to call ``registry.register()`` inside a function are not picked up.
     """
+    # macOS AppleDouble artifacts (._foo.py) from tar/rsync deploys are not
+    # Python and must never wedge discovery (live incident 2026-06-12: 32k
+    # ._ files from a Mac tar sync → UnicodeDecodeError → every turn failed).
+    if module_path.name.startswith("._"):
+        return False
     try:
         source = module_path.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(module_path))
-    except (OSError, SyntaxError):
+    except (OSError, SyntaxError, UnicodeDecodeError, ValueError):
         return False
 
     return any(_is_registry_register_call(stmt) for stmt in tree.body)
