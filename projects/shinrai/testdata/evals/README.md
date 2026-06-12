@@ -14,6 +14,18 @@
 | grading self-consistency | JMMLU CC-BY-SA subset (verify first) | N-pass score agreement | — (live finding 2026-06-12: children grade leniently — watanabe 3/3, truth 1/3) | ▶ THE motivating case |
 | email triage precision | EnronSent (verify terms first) | urgent/normal/spam precision | — | P9·4 (ships with read tools) |
 
+## Eval-REJECTED enhancements (measured, not opinions)
+- **26B vision-assist OCR correction (2026-06-12)**: paired NDL gate (image + OCR text →
+  genius corrects text-only, coords untouched). REJECTED on the current stack: verbatim
+  transcription of dense scans triggers unbounded CoT — `finish_reason: length` with ALL
+  8192 completion tokens in `reasoning_content`, content empty, on 41/41 paired pages
+  (with AND without response_format json_object; the json_object recipe fixes short
+  structured synth, not long transcription). The genius runs `--reasoning-budget -1` by
+  design and llama.cpp+gemma4 has no working per-request thinking off-switch (recorded
+  gotchas). RE-EVALUATE when: upstream ships a per-request reasoning budget that works on
+  /v1+jinja, OR a region-crop variant (short outputs per crop) is built — crops bound the
+  output length and may dodge the CoT spiral. Harness: ndl_ocr_eval.py --vision-assist.
+
 ## Run ledger
 - 2026-06-12 (audit loop): **NDL OCR eval 80/80** (after 2 real product fixes the eval itself
   surfaced: wrapped images now rasterize at NATIVE dpi — the 300dpi re-render 413'd every

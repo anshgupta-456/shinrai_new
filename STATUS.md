@@ -10,6 +10,21 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
 **→ NEXT: P9·4 email read+triage (w/ injection hardening, BE/runtime lane) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
 
+## ✅ CLEANUP PASS + VISION-ASSIST GATE VERDICT (2026-06-12 late night — founder directive)
+- **Stale purge (verified, not guessed)**: turboquant Dockerfile (zero refs) + tracked
+  egg-info cruft deleted (+ *.egg-info/ ignored; node_modules symlink gap closed earlier);
+  WS /home/dev scratch (17 scripts) + forge UNPARSEABLE artifacts purged; runtime-restart
+  lessons promoted to ops/ws-runtime-restart.sh. Protocol members approval_resolved /
+  ui_control annotated RESERVED (append-only wire-compat; uiControlOf IS consumed by the
+  new assistant page — the stale-hunt agent's deletion call was verified WRONG before acting).
+  Gates re-run green after the purge. Kept: scout/kaizen/forge (alive), all eval baselines.
+- **Vision-assist OCR: eval-REJECTED with evidence** (testdata/evals/README.md): on this
+  stack verbatim page transcription sends the 26B into unbounded CoT — all 8192 tokens in
+  reasoning_content, content EMPTY, 41/41 paired pages, even with response_format
+  json_object. No per-request thinking off-switch exists on llama.cpp+gemma4 (recorded).
+  Paddle keeps the OCR lane; re-eval conditions recorded (upstream budget switch, or a
+  region-crop variant). The paired harness ships: ndl_ocr_eval.py --vision-assist.
+
 ## ✅ CHROME SWEEP COMPLETE + 2 LIVE FE DEFECTS KILLED (2026-06-12 night — audit loop final)
 - **Full human-tester sweep on the product-scoped URLs**: corp all 8 pages + edu all 4 pages,
   EN+JA (html lang + full JA nav/copy), light+dark (dark twin verified rgb(20,18,16)),
