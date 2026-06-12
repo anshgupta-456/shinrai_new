@@ -9,7 +9,7 @@ import { MemoriesChip, ToolCallRows, TurnNotices } from "@/components/trace/Trac
 import { useApp } from "@/lib/app-context";
 import { personaLabel } from "@/lib/i18n";
 import { answerClarify } from "@/lib/coreClient";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export interface ToolRow {
     tool_id: string;
@@ -58,6 +58,9 @@ interface AgentThreadProps {
     onDraftResolved: (turnId: string, draftId: string) => void;
     /** Re-run the user ask that produced this assistant turn (Gemini Retry). */
     onRetry?: (turnId: string) => void;
+    /** Edit a user turn in place — resend truncates everything after it. */
+    onEditUserTurn?: (turnId: string, newContent: string) => void;
+    interactionDisabled?: boolean;
 }
 
 export function AgentThread({
@@ -66,8 +69,11 @@ export function AgentThread({
     onCitationClick,
     onDraftResolved,
     onRetry,
+    onEditUserTurn,
+    interactionDisabled = false,
 }: AgentThreadProps) {
     const { locale, messages } = useApp();
+    const [editingTurnId, setEditingTurnId] = useState<string | null>(null);
 
     const anyStreaming = turns.some((t) => t.streaming);
     return (
@@ -103,31 +109,63 @@ export function AgentThread({
                             </div>
                         </details>
                     )}
-                    <div
-                        className={`rounded-xl px-4 py-3.5 ${
-                            turn.role === "user"
-                                ? "chat-bubble-user"
-                                : "chat-bubble-assistant shinrai-card"
-                        }`}
-                    >
-                        {turn.role === "assistant" && turn.persona && (
+                    {turn.role === "user" ? (
+                        <>
+                            <div className="rounded-xl px-4 py-3.5 chat-bubble-user">
+                                {editingTurnId === turn.id ? (
+                                    <UserTurnEditor
+                                        initial={turn.content}
+                                        cancelLabel={messages.cancelEdit}
+                                        sendLabel={messages.send}
+                                        disabled={interactionDisabled || anyStreaming}
+                                        onCancel={() => setEditingTurnId(null)}
+                                        onSubmit={(text) => {
+                                            setEditingTurnId(null);
+                                            onEditUserTurn?.(turn.id, text);
+                                        }}
+                                    />
+                                ) : (
+                                    <div className="prose-user whitespace-pre-wrap">{turn.content}</div>
+                                )}
+                            </div>
+                            {editingTurnId !== turn.id &&
+                                !interactionDisabled &&
+                                !anyStreaming && (
+                                    <div className="flex justify-end gap-0.5 opacity-0 transition-opacity duration-150 group-hover/turn:opacity-100">
+                                        <BubbleIconButton
+                                            label={messages.copyAnswer}
+                                            onClick={() => void navigator.clipboard.writeText(turn.content)}
+                                        >
+                                            <IconCopy />
+                                        </BubbleIconButton>
+                                        {onEditUserTurn && (
+                                            <BubbleIconButton
+                                                label={messages.editMessage}
+                                                title={messages.editResendHint}
+                                                onClick={() => setEditingTurnId(turn.id)}
+                                            >
+                                                <IconEdit />
+                                            </BubbleIconButton>
+                                        )}
+                                    </div>
+                                )}
+                        </>
+                    ) : (
+                    <div className="rounded-xl px-4 py-3.5 chat-bubble-assistant shinrai-card">
+                        {turn.persona && (
                             <p className="mb-2 text-xs font-medium text-[var(--color-muted)]">
                                 {personaLabel(locale, turn.persona)}
                             </p>
                         )}
-                        {turn.role === "assistant" ? (
-                            <div className="prose-assistant">
-                                <Markdown
-                                    content={turn.content}
-                                    citations={turn.citations}
-                                    activeRef={activeRef}
-                                    onCitationClick={(ref) => onCitationClick(turn.id, ref)}
-                                />
-                            </div>
-                        ) : (
-                            <div className="prose-user">{turn.content}</div>
-                        )}
-                        {turn.role === "assistant" && !turn.streaming && turn.content && (
+                        <div className="prose-assistant">
+                            <Markdown
+                                content={turn.content}
+                                citations={turn.citations}
+                                activeRef={activeRef}
+                                onCitationClick={(ref) => onCitationClick(turn.id, ref)}
+                            />
+                        </div>
+                        {!turn.streaming && turn.content && (
                             <div className="mt-2 flex gap-1 opacity-0 transition-opacity duration-150 group-hover/turn:opacity-100">
                                 <button
                                     type="button"
@@ -153,12 +191,12 @@ export function AgentThread({
                         )}
                         {turn.memories && <MemoriesChip memories={turn.memories} />}
                         {turn.notices && turn.notices.length > 0 && <TurnNotices notices={turn.notices} />}
-                        {turn.role === "assistant" && turn.streaming && !turn.content && (
+                        {turn.streaming && !turn.content && (
                             <p className="thinking-shimmer text-xs text-[var(--color-muted)]">
                                 {messages.thinkingNow}
                             </p>
                         )}
-                        {turn.role === "assistant" && !turn.streaming && (turn.thinking || turn.thinkingMs) && (
+                        {!turn.streaming && (turn.thinking || turn.thinkingMs) && (
                             <p className="text-xs text-[var(--color-muted)]">
                                 {typeof turn.thinkingMs === "number"
                                     ? messages.thoughtFor.replace("{s}", (turn.thinkingMs / 1000).toFixed(0))
@@ -172,6 +210,7 @@ export function AgentThread({
                             <p className="mt-2 text-sm text-[var(--color-danger)]">{turn.error}</p>
                         )}
                     </div>
+                    )}
                     {turn.role === "assistant" && selectedCitation && (
                         <CitationEvidencePanel
                             citation={selectedCitation}
@@ -233,6 +272,135 @@ export function parseApprovalDraft(raw: Record<string, unknown>): ApprovalDraftV
         summary,
         expires_at: typeof raw.expires_at === "string" ? raw.expires_at : undefined,
     };
+}
+
+
+function BubbleIconButton({
+    label,
+    title,
+    onClick,
+    children,
+}: {
+    label: string;
+    title?: string;
+    onClick: () => void;
+    children: ReactNode;
+}) {
+    return (
+        <button
+            type="button"
+            aria-label={label}
+            title={title ?? label}
+            className="rounded-md p-1.5 text-[var(--color-muted)] transition-colors hover:bg-[color-mix(in_srgb,var(--line)_45%,transparent)] hover:text-[var(--fg)]"
+            onClick={onClick}
+        >
+            {children}
+        </button>
+    );
+}
+
+function IconCopy() {
+    return (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden>
+            <rect x="9" y="9" width="11" height="11" rx="2" stroke="currentColor" strokeWidth="1.75" />
+            <path
+                d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"
+                stroke="currentColor"
+                strokeWidth="1.75"
+            />
+        </svg>
+    );
+}
+
+function IconEdit() {
+    return (
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden>
+            <path
+                d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3Z"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinejoin="round"
+            />
+            <path d="M13.5 6.5l3 3" stroke="currentColor" strokeWidth="1.75" />
+        </svg>
+    );
+}
+
+function UserTurnEditor({
+    initial,
+    cancelLabel,
+    sendLabel,
+    disabled,
+    onCancel,
+    onSubmit,
+}: {
+    initial: string;
+    cancelLabel: string;
+    sendLabel: string;
+    disabled?: boolean;
+    onCancel: () => void;
+    onSubmit: (text: string) => void;
+}) {
+    const [text, setText] = useState(initial);
+    const taRef = useRef<HTMLTextAreaElement>(null);
+
+    useEffect(() => {
+        const el = taRef.current;
+        if (!el) return;
+        el.style.height = "auto";
+        el.style.height = `${Math.min(el.scrollHeight, 280)}px`;
+    }, [text]);
+
+    useEffect(() => {
+        taRef.current?.focus();
+        const len = taRef.current?.value.length ?? 0;
+        taRef.current?.setSelectionRange(len, len);
+    }, []);
+
+    return (
+        <div className="space-y-2">
+            <textarea
+                ref={taRef}
+                value={text}
+                disabled={disabled}
+                rows={1}
+                className="w-full resize-none bg-transparent text-[length:inherit] leading-relaxed text-[var(--fg)] outline-none"
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                        e.preventDefault();
+                        onCancel();
+                    }
+                    if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        const trimmed = text.trim();
+                        if (trimmed && !disabled) onSubmit(trimmed);
+                    }
+                }}
+            />
+            <div className="flex justify-end gap-1">
+                <button
+                    type="button"
+                    className="rounded-md px-2 py-1 text-xs text-[var(--color-muted)] hover:text-[var(--fg)]"
+                    disabled={disabled}
+                    onClick={onCancel}
+                >
+                    {cancelLabel}
+                </button>
+                <button
+                    type="button"
+                    className="rounded-md bg-[var(--accent)] px-2 py-1 text-xs font-medium text-white disabled:opacity-50"
+                    disabled={disabled || !text.trim()}
+                    onClick={() => {
+                        const trimmed = text.trim();
+                        if (trimmed) onSubmit(trimmed);
+                    }}
+                >
+                    {sendLabel}
+                </button>
+            </div>
+        </div>
+    );
 }
 
 

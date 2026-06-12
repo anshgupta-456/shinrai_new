@@ -4,8 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
-import { HankoSeal } from "@/components/brand/HankoSeal";
-import type { Product } from "@/lib/i18n";
+import { PRODUCT_LOGO, type Product } from "@/lib/i18n";
 
 export default function LoginPage() {
     const { setSession, messages } = useApp();
@@ -56,13 +55,8 @@ export default function LoginPage() {
                 onSubmit={submit}
                 className="shinrai-card page-enter relative w-full max-w-md p-8 shadow-[var(--shadow-3)] md:p-10"
             >
-                <div className="mb-5 flex justify-center">
-                    <div className="rounded-full bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-3">
-                        <HankoSeal size={96} />
-                    </div>
-                </div>
                 <h1 className="font-display mb-1 text-center text-3xl font-semibold tracking-tight">
-                    {messages.brand}
+                    {PRODUCT_LOGO}
                 </h1>
                 <p className="mb-8 text-center text-sm tracking-wide text-[var(--color-muted)]">
                     {messages.tagline}

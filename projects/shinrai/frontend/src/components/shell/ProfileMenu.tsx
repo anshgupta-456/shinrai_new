@@ -36,7 +36,7 @@ export function ProfileMenu() {
     }, [open]);
 
     if (!session) return null;
-    const initial = (session.tenantId.replace(/^tenant-/, "")[0] ?? "信").toUpperCase();
+    const initial = (session.tenantId.replace(/^tenant-/, "")[0] ?? "S").toUpperCase();
 
     const Row = ({
         children,

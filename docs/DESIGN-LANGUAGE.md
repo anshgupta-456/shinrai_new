@@ -42,6 +42,7 @@ Every cockpit answers three questions the same way:
 - Answers render as real typography (md-answer); user messages stay literal pre-wrap.
 - Citations are [n] chips everywhere they appear; verification badge + trust % on hover.
 - **Composer (`ChatComposer`):** ONE glass pill on Assistant + every dock — textarea grows to 7 lines (hidden scrollbar), actions pinned bottom-right inside the pill: **+** attach (docs/images chip on upload), **mic** push-to-talk dictation (`POST /agent/transcribe` → on-prem ASR), **↑** terracotta send / ■ stop while streaming. Never separate floating attach/send rows.
+- **Hanko (信):** ONE placement only — the header **DockLauncher** (opens the page dock). Wordmark is text “SHINRAI”; favicon is terracotta **S** monogram. Never on login, sidebar brand, briefing, approvals stamp, or floating buttons.
 
 ## 5b. Scroll doctrine (container-based, founder directive 2026-06-11)
 - The BODY never scrolls: the shell is `h-screen overflow-hidden`; sidebar + topbar are part of the fixed frame.

@@ -205,8 +205,13 @@ body {
   }
 
   .shinrai-composer:focus-within {
-    border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
+    border-color: color-mix(in srgb, var(--line) 55%, var(--glass-border));
+    box-shadow: var(--shadow-2);
+  }
+
+  .shinrai-composer .shinrai-composer-input:focus,
+  .shinrai-composer .shinrai-composer-input:focus-visible {
+    outline: none;
   }
 
   [data-theme="dark"] .shinrai-composer {
@@ -320,6 +325,13 @@ body {
 
   .shinrai-composer-send-stop {
     background: var(--color-danger);
+  }
+
+  /* header wordmark — fixed rail width aligned to sidebar, never collapses to initials */
+  .shinrai-header-brand {
+    width: var(--shell-sidebar-w);
+    min-width: var(--shell-sidebar-w);
+    flex-shrink: 0;
   }
 
   /* structural chrome (sidebar · header · dock · sheets) — stronger frost */
@@ -901,7 +913,7 @@ body {
   }
 }
 
-.hanko-stamp {
+.approval-stamp {
   animation: hanko-stamp var(--duration-slow) var(--ease-out-soft) both;
 }
 

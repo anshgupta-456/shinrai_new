@@ -1,11 +1,9 @@
 /**
- * HankoSeal — the brand signature: 信 pressed in terracotta.
+ * HankoSeal — 信 in terracotta. THE ONLY in-app placement: header DockLauncher.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  *
- * Pure inline SVG, zero deps. Slightly irregular double ring (a real seal never
- * prints perfectly) + feTurbulence grain. Exactly four placements by doctrine:
- * login (96) · sidebar brand (24) · ApprovalCard approved-stamp (40, animated
- * via .hanko-stamp) · favicon (icon.tsx renders the same mark).
+ * Pure inline SVG, zero deps. Slightly irregular double ring + feTurbulence grain.
+ * Favicon uses the “S” monogram (icon.tsx), not this mark.
  */
 export function HankoSeal({
     size = 24,

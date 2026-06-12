@@ -2,7 +2,7 @@
 
 import type { ApprovalActionKind } from "@core-events";
 import { useApp } from "@/lib/app-context";
-import { HankoSeal } from "@/components/brand/HankoSeal";
+import { NavIconApprovals } from "@/components/ui/NavIcons";
 import { approveDraft, rejectDraft } from "@/lib/coreClient";
 import { useState } from "react";
 
@@ -58,8 +58,14 @@ export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
     return (
         <div className="shinrai-card relative border-l-4 border-l-[var(--accent)] p-4">
             {stamped && (
-                <div className="absolute top-3 right-3" role="status" aria-label={messages.approve}>
-                    <HankoSeal size={40} stamped />
+                <div
+                    className="absolute top-3 right-3 text-[var(--accent)]"
+                    role="status"
+                    aria-label={messages.approve}
+                >
+                    <span className="approval-stamp inline-flex h-10 w-10 items-center justify-center rounded-full border-2 border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_8%,transparent)]">
+                        <NavIconApprovals className="h-5 w-5" />
+                    </span>
                 </div>
             )}
             <div className="mb-1 text-xs uppercase tracking-wide text-[var(--color-muted)]">

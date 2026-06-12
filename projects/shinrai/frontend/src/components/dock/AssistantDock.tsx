@@ -12,8 +12,8 @@
  */
 import { AgentThread, type TraceTurn } from "@/components/trace/AgentThread";
 import { ChatComposer } from "@/components/chat/ChatComposer";
-import { HankoSeal } from "@/components/brand/HankoSeal";
 import { useApp } from "@/lib/app-context";
+import { DOCK_OPEN_CHANGED_EVENT, DOCK_TOGGLE_EVENT } from "@/lib/dockLauncher";
 import { productPath } from "@/lib/product-routes";
 import {
     getChatTurns,
@@ -87,6 +87,21 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
         window.addEventListener("shinrai:dock-ask", onAsk);
         return () => window.removeEventListener("shinrai:dock-ask", onAsk);
     }, [page]);
+
+    useEffect(() => {
+        window.dispatchEvent(
+            new CustomEvent(DOCK_OPEN_CHANGED_EVENT, { detail: { open } }),
+        );
+    }, [open]);
+
+    useEffect(() => {
+        const onToggle = () => {
+            if (open) setOpen(false);
+            else void openDock();
+        };
+        window.addEventListener(DOCK_TOGGLE_EVENT, onToggle);
+        return () => window.removeEventListener(DOCK_TOGGLE_EVENT, onToggle);
+    }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- openDock is stable enough for toggle
 
     if (!session) return null;
     const opts = { token: session.token, product };
@@ -224,19 +239,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
         void ask(prompt);
     };
 
-    if (!open) {
-        return (
-            <button
-                type="button"
-                aria-label={messages.dockOpen}
-                onClick={() => void openDock()}
-                className="shinrai-card shinrai-card-interactive fixed right-4 bottom-4 z-50 flex items-center gap-2 px-3 py-2 text-sm font-medium"
-            >
-                <HankoSeal size={16} />
-                {messages.dockOpen}
-            </button>
-        );
-    }
+    if (!open) return null;
 
     return (
         <aside
@@ -244,10 +247,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
             aria-label={messages.dockTitle}
         >
             <header className="relative flex shrink-0 items-center justify-between border-b border-[var(--line)] px-4 py-3">
-                <div className="flex items-center gap-2">
-                    <HankoSeal size={16} />
-                    <h2 className="font-display text-base font-semibold">{messages.dockTitle}</h2>
-                </div>
+                <h2 className="font-display text-base font-semibold">{messages.dockTitle}</h2>
                 <div className="flex items-center gap-1">
                     <button
                         type="button"

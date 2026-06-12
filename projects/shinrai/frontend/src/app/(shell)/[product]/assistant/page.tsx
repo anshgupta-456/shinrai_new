@@ -15,7 +15,7 @@ import {
 } from "@/lib/coreClient";
 import { ingestFile } from "@/lib/coreClient";
 import { reduceTurnEvent, uiControlOf } from "@/lib/turnReducer";
-import { HankoSeal } from "@/components/brand/HankoSeal";
+import { NavIconAssistant } from "@/components/ui/NavIcons";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useState, useRef } from "react";
 
@@ -129,26 +129,31 @@ export default function AssistantPage() {
         );
     }, []);
 
-    const send = async () => {
-        if (!session || !chatId || !input.trim() || busy) return;
-        const userText = input.trim();
-        setInput("");
+    const dispatchMessage = async (userText: string, opts?: { truncateBeforeTurnId?: string }) => {
+        if (!session || !chatId || !userText.trim() || busy) return;
+        const text = userText.trim();
         setBusy(true);
 
         const assistantId = `a_${Date.now()}`;
-        setTurns((prev) => [
-            ...prev,
-            emptyTurn(`u_${Date.now()}`, "user", userText),
-            { ...emptyTurn(assistantId, "assistant"), streaming: true },
-        ]);
+        setTurns((prev) => {
+            let base = prev;
+            if (opts?.truncateBeforeTurnId) {
+                const idx = prev.findIndex((t) => t.id === opts.truncateBeforeTurnId);
+                if (idx >= 0) base = prev.slice(0, idx);
+            }
+            return [
+                ...base,
+                emptyTurn(`u_${Date.now()}`, "user", text),
+                { ...emptyTurn(assistantId, "assistant"), streaming: true },
+            ];
+        });
         setActiveSource(null);
 
-        // auto-title on the chat's first message
         const current = chats.find((c) => c.chat_id === chatId);
         if (!current || !current.title) {
             void upsertChat(
                 { token: session.token, product },
-                { chat_id: chatId, title: userText.slice(0, 40) },
+                { chat_id: chatId, title: text.slice(0, 40) },
             )
                 .then(() => refreshChats())
                 .catch(() => undefined);
@@ -159,18 +164,18 @@ export default function AssistantPage() {
             await postTurn(
                 { token: session.token, product, signal: abortRef.current.signal },
                 chatId,
-                userText,
+                text,
                 (ev) => {
-                const ui = uiControlOf(ev);
-                if (ui) {
-                    if (ui.action === "toast" && ui.target) toast(ui.target);
-                    if (ui.action === "navigate" && ui.target) router.push(ui.target);
-                    if (ui.action === "refetch") void refreshChats();
-                    return;
-                }
-                setTurns((prev) =>
-                    prev.map((t) => (t.id === assistantId ? reduceTurnEvent(t, ev) : t)),
-                );
+                    const ui = uiControlOf(ev);
+                    if (ui) {
+                        if (ui.action === "toast" && ui.target) toast(ui.target);
+                        if (ui.action === "navigate" && ui.target) router.push(ui.target);
+                        if (ui.action === "refetch") void refreshChats();
+                        return;
+                    }
+                    setTurns((prev) =>
+                        prev.map((t) => (t.id === assistantId ? reduceTurnEvent(t, ev) : t)),
+                    );
                 },
             );
             void refreshChats();
@@ -204,6 +209,13 @@ export default function AssistantPage() {
         }
     };
 
+    const send = async () => {
+        if (!input.trim()) return;
+        const userText = input.trim();
+        setInput("");
+        await dispatchMessage(userText);
+    };
+
     return (
         <div className="flex h-full min-h-0 min-w-0">
             <ChatHistoryRail
@@ -228,8 +240,8 @@ export default function AssistantPage() {
                 <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
                     {turns.length === 0 && !busy && (
                         <div className="flex h-full flex-col items-center justify-center gap-6 px-4">
-                            <div className="rounded-full bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-4">
-                                <HankoSeal size={56} />
+                            <div className="rounded-full bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-4 text-[var(--accent)]">
+                                <NavIconAssistant className="h-14 w-14" />
                             </div>
                             <div className="text-center">
                                 <p className="font-display text-2xl font-semibold tracking-tight">{messages.heroPrompt}</p>
@@ -265,6 +277,10 @@ export default function AssistantPage() {
                                 setInput(prevUser.content);
                             }
                         }}
+                        onEditUserTurn={(turnId, newContent) => {
+                            void dispatchMessage(newContent, { truncateBeforeTurnId: turnId });
+                        }}
+                        interactionDisabled={busy}
                     />
                 </div>
                 <div className="glass-panel shrink-0 border-t border-[var(--glass-border)] px-4 py-4 md:px-8">

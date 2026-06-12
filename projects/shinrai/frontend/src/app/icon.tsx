@@ -3,7 +3,7 @@ import { ImageResponse } from "next/og";
 export const size = { width: 32, height: 32 };
 export const contentType = "image/png";
 
-// The favicon is the hanko: 信 in a terracotta ring on cream (brand mark).
+// Favicon — terracotta monogram on cream (the hanko 信 lives only in the dock launcher).
 export default function Icon() {
     return new ImageResponse(
         (
@@ -27,12 +27,11 @@ export default function Icon() {
                         border: "2px solid #c45c3e",
                         borderRadius: 9999,
                         color: "#c45c3e",
-                        fontSize: 16,
+                        fontSize: 15,
                         fontWeight: 700,
-                        transform: "rotate(-3deg)",
                     }}
                 >
-                    信
+                    S
                 </div>
             </div>
         ),

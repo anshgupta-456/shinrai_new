@@ -2,8 +2,11 @@ export type Locale = "en" | "ja";
 
 export type Product = "corporate" | "education";
 
+/** Product wordmark — always Latin, never localized. */
+export const PRODUCT_LOGO = "SHINRAI" as const;
+
 const en = {
-    brand: "SHINRAI",
+    brand: PRODUCT_LOGO,
     tagline: "Trust, on-prem",
     login: "Sign in",
     tenant: "Tenant ID",
@@ -157,6 +160,9 @@ const en = {
     voiceInput: "Voice input",
     voiceUnavailable: "Microphone unavailable",
     copyAnswer: "Copy",
+    editMessage: "Edit message",
+    cancelEdit: "Cancel edit",
+    editResendHint: "Resending removes this message and everything after it.",
     thinkingNow: "Thinking…",
     heroPrompt: "How can I help today?",
     heroSubline: "Grounded answers with citations you can verify — every write goes through your approval.",
@@ -312,7 +318,7 @@ export type MessageKey = keyof typeof en;
 export type Messages = { [K in MessageKey]: string };
 
 const ja: Messages = {
-    brand: "SHINRAI",
+    brand: PRODUCT_LOGO,
     tagline: "信頼、オンプレ",
     login: "サインイン",
     tenant: "テナント ID",
@@ -466,6 +472,9 @@ const ja: Messages = {
     voiceInput: "音声入力",
     voiceUnavailable: "マイクを使用できません",
     copyAnswer: "コピー",
+    editMessage: "メッセージを編集",
+    cancelEdit: "編集をキャンセル",
+    editResendHint: "再送信すると、このメッセージ以降はすべて削除されます。",
     thinkingNow: "考えています…",
     heroPrompt: "今日は何をお手伝いしましょうか？",
     heroSubline: "根拠付きの回答を提示します。送信は必ずあなたの承認を経由します。",

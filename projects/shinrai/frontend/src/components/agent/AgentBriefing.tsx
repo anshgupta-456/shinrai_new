@@ -5,8 +5,8 @@
  * What is mine · What needs me · What can the agent do — one glance, one tap.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
-import { HankoSeal } from "@/components/brand/HankoSeal";
 import { dockAsk, type DockSuggestion } from "@/components/dock/AssistantDock";
+import { NavIconAssistant } from "@/components/ui/NavIcons";
 import { useApp } from "@/lib/app-context";
 
 export interface BriefingSignal {
@@ -48,7 +48,7 @@ export function AgentBriefing({
     return (
         <div className="shinrai-card mb-3 flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3">
             <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
-                <HankoSeal size={20} className="mt-0.5 shrink-0 sm:mt-0" />
+                <NavIconAssistant className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent)] opacity-80 sm:mt-0" />
                 <p className="min-w-0 text-sm leading-snug">
                     <span className="font-medium text-[var(--fg)]">{messages.agentLabel}</span>
                     <span className="text-[var(--color-muted)]"> · {status}</span>

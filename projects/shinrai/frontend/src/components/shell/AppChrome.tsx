@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useApp } from "@/lib/app-context";
+import { PRODUCT_LOGO } from "@/lib/i18n";
 import { productPath } from "@/lib/product-routes";
-import { HankoSeal } from "@/components/brand/HankoSeal";
 import { ApprovalsBell } from "@/components/shell/ApprovalsBell";
+import { DockLauncher } from "@/components/shell/DockLauncher";
 import { GlobalSearch } from "@/components/shell/GlobalSearch";
 import { ProfileMenu } from "@/components/shell/ProfileMenu";
 import { NavIcon } from "@/components/ui/NavIcons";
@@ -145,40 +146,25 @@ export function Sidebar({
 
 export function TopBar({
     onMenu,
-    mini = false,
 }: {
     onMenu?: () => void;
-    mini?: boolean;
 }) {
     const { messages, product } = useApp();
     const homeHref = productPath(product, "assistant");
 
     return (
         <header className="relative z-50 flex h-[var(--shell-topbar-h)] shrink-0 items-stretch glass-panel border-b border-[var(--glass-border)]">
-            {/* Brand column — width tracks sidebar rail */}
-            <div
-                className="hidden shrink-0 items-center border-r border-[var(--glass-border)] transition-[width,padding] duration-200 md:flex"
-                style={{
-                    width: mini ? "var(--shell-sidebar-w-mini)" : "var(--shell-sidebar-w)",
-                    paddingInline: mini ? "0.75rem" : "1rem",
-                    justifyContent: mini ? "center" : "flex-start",
-                }}
+            <Link
+                href={homeHref}
+                title={PRODUCT_LOGO}
+                className="shinrai-header-brand hidden shrink-0 items-center px-4 md:flex"
             >
-                <Link
-                    href={homeHref}
-                    className={`flex min-w-0 items-center ${mini ? "justify-center" : "gap-2.5"}`}
-                    title={messages.brand}
-                >
-                    <HankoSeal size={22} />
-                    {!mini && (
-                        <span className="truncate font-display text-lg font-semibold tracking-tight">
-                            {messages.brand}
-                        </span>
-                    )}
-                </Link>
-            </div>
+                <span className="font-display text-lg font-semibold tracking-tight whitespace-nowrap">
+                    {PRODUCT_LOGO}
+                </span>
+            </Link>
 
-            <div className="flex min-w-0 flex-1 items-center gap-2 px-3 sm:gap-3 sm:px-4 md:px-5">
+            <div className="flex min-w-0 min-h-0 flex-1 items-center gap-2 px-3 sm:gap-3 sm:px-4 md:px-5">
                 <button
                     type="button"
                     aria-label={messages.menu}
@@ -187,12 +173,14 @@ export function TopBar({
                 >
                     ☰
                 </button>
-                <Link href={homeHref} className="flex shrink-0 items-center gap-2 md:hidden">
-                    <HankoSeal size={20} />
-                    <span className="font-display text-base font-semibold tracking-tight">{messages.brand}</span>
+                <Link href={homeHref} className="flex shrink-0 md:hidden">
+                    <span className="font-display text-base font-semibold tracking-tight whitespace-nowrap">
+                        {PRODUCT_LOGO}
+                    </span>
                 </Link>
                 <GlobalSearch />
                 <div className="ml-auto flex shrink-0 items-center gap-2">
+                    <DockLauncher />
                     <ApprovalsBell />
                     <ProfileMenu />
                 </div>

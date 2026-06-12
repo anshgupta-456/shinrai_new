@@ -53,7 +53,7 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
             >
                 Skip to content
             </a>
-            <TopBar onMenu={() => setNavOpen(true)} mini={sidebarMini} />
+            <TopBar onMenu={() => setNavOpen(true)} />
             <div className="flex min-h-0 flex-1 overflow-hidden">
                 <Sidebar
                     open={navOpen}
