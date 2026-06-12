@@ -71,7 +71,7 @@ export function BrainSearch({
             >
                 <input
                     name="brain-query"
-                    className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-4 py-3 text-sm"
+                    className="glass-input min-w-0 flex-1 rounded-xl px-4 py-3 text-sm"
                     placeholder={messages.brainSearchPlaceholder}
                     aria-label={messages.brainSearchPlaceholder}
                     value={query}

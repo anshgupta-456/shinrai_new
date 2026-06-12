@@ -76,8 +76,8 @@ export function ThreadList({ threads, selectedId, onSelect, loading }: ThreadLis
                     <button
                         type="button"
                         onClick={() => onSelect(t.thread_id)}
-                        className={`w-full border-b border-[var(--line)] px-3 py-3 text-left text-sm transition hover:bg-[var(--bg)] ${
-                            selectedId === t.thread_id ? "bg-[var(--bg)]" : ""
+                        className={`w-full border-b border-[var(--line)] px-3 py-3 text-left text-sm transition hover:bg-[rgb(255_255_255/0.45)] ${
+                            selectedId === t.thread_id ? "bg-[rgb(255_255_255/0.55)]" : ""
                         }`}
                     >
                         <div className="flex items-center gap-2">

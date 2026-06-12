@@ -82,7 +82,7 @@ export function WeekGrid({ weekStart, events, onSelect }: WeekGridProps) {
                 return (
                 <div
                     key={day.toISOString()}
-                    className={`flex min-h-[12rem] flex-col ${isToday ? "bg-[color-mix(in_srgb,var(--accent)_5%,var(--surface))]" : "bg-[var(--surface)]"}`}
+                    className={`flex min-h-[12rem] flex-col ${isToday ? "bg-[color-mix(in_srgb,var(--accent)_10%,rgb(255_255_255/0.45))]" : "bg-[rgb(255_255_255/0.40)]"}`}
                 >
                     <div
                         className={`border-b border-[var(--line)] px-2 py-1.5 text-center text-xs font-medium ${isToday ? "text-[var(--accent)]" : ""}`}
@@ -127,7 +127,7 @@ export function EventDrawer({ event, onClose }: EventDrawerProps) {
     const { messages } = useApp();
     if (!event) return null;
     return (
-        <aside className="w-full shrink-0 border-l border-[var(--line)] bg-[var(--surface)] p-4 md:w-80">
+        <aside className="w-full shrink-0 glass-panel border-l border-[var(--glass-border)] p-4 md:w-80">
             <div className="mb-4 flex items-start justify-between gap-2">
                 <h3 className="font-display text-lg font-semibold">{event.title}</h3>
                 <button

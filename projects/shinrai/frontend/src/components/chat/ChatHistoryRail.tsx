@@ -107,7 +107,7 @@ export function ChatHistoryRail({
                 />
             )}
             <aside
-                className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col border-r border-[var(--line)] bg-[var(--surface)] transition-transform duration-200 md:static md:z-auto md:translate-x-0 ${
+                className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-col glass-panel border-r border-[var(--glass-border)] transition-transform duration-200 md:static md:z-auto md:translate-x-0 ${
                     open ? "translate-x-0 shadow-[var(--shadow-3)]" : "-translate-x-full md:shadow-none"
                 }`}
             >
