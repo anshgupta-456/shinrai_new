@@ -32,6 +32,11 @@ export function unregisterActionExecutor(kind: ApprovalActionKind): void {
     executors.delete(kind);
 }
 
+/** Kinds with an installed executor (completeness gates / diagnostics). */
+export function registeredActionKinds(): readonly ApprovalActionKind[] {
+    return [...executors.keys()];
+}
+
 export class ExecutorUnavailable extends Error {
     constructor(kind: string) {
         super(`no executor installed for action_kind "${kind}" (fail-closed)`);

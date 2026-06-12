@@ -8,6 +8,9 @@ import {
     executeExamPublish,
     executeGradingCommit,
     executeMeetingMinutesWriteback,
+    executeTaskCreate,
+    executeTaskUpdate,
+    executeVaultPut,
 } from "./recordExecutors.ts";
 
 let wired = false;
@@ -19,6 +22,9 @@ export function wireRecordExecutors(): void {
     registerActionExecutor("grading_commit", executeGradingCommit);
     registerActionExecutor("exam_publish", executeExamPublish);
     registerActionExecutor("meeting_minutes_writeback", executeMeetingMinutesWriteback);
+    registerActionExecutor("task_create", executeTaskCreate);
+    registerActionExecutor("task_update", executeTaskUpdate);
+    registerActionExecutor("vault_put", executeVaultPut);
     // eslint-disable-next-line no-console
-    console.log("[shinrai-be] record executors registered (grading + exam + minutes)");
+    console.log("[shinrai-be] record executors registered (grading + exam + minutes + tasks + vault)");
 }
