@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { AssistantDock } from "@/components/dock/AssistantDock";
@@ -26,7 +27,16 @@ import {
 const CALENDAR_ACTIONS = new Set(["calendar_create_event", "calendar_update_event"]);
 
 export default function CalendarPage() {
+    return (
+        <Suspense>
+            <CalendarPageInner />
+        </Suspense>
+    );
+}
+
+function CalendarPageInner() {
     useProductSegmentGuard("corporate");
+    const params = useSearchParams();
     const { messages, session, locale } = useApp();
     const [connected, setConnected] = useState(false);
     const [statusChecked, setStatusChecked] = useState(false);
@@ -94,6 +104,13 @@ export default function CalendarPage() {
     }, [load]);
 
     useEffect(() => {
+        const eventId = params.get("event");
+        if (!eventId || events.length === 0) return;
+        const ev = events.find((e) => e.event_id === eventId);
+        if (ev) setSelected(ev);
+    }, [params, events]);
+
+    useEffect(() => {
         const t = setInterval(() => void refreshPending(), 8000);
         return () => clearInterval(t);
     }, [refreshPending]);
@@ -109,11 +126,13 @@ export default function CalendarPage() {
 
     if (!connected) {
         return (
-            <GoogleConnectPanel
-                title={messages.calendar}
-                description={messages.connectGoogleCalendarCta}
-                variant="page"
-            />
+            <div className="flex h-full min-h-0 flex-col">
+                <PageHeader title={messages.calendar} subtitle={messages.calendarSubtitle} />
+                <GoogleConnectPanel
+                    description={messages.connectGoogleCalendarCta}
+                    variant="page"
+                />
+            </div>
         );
     }
 

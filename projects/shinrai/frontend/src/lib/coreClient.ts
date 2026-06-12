@@ -182,6 +182,58 @@ export interface BrainSearchResult {
     score: number;
 }
 
+export async function omnisearch(
+    opts: ApiOptions,
+    query: string,
+    signal?: AbortSignal,
+): Promise<OmnisearchResponse> {
+    const q = new URLSearchParams({ q: query, limit: "5" });
+    const res = await fetch(`/agent/search?${q}`, {
+        headers: headers(opts),
+        cache: "no-store",
+        signal,
+    });
+    if (!res.ok) throw new Error(`omnisearch ${res.status}`);
+    return (await res.json()) as OmnisearchResponse;
+}
+
+export interface OmnisearchChatHit {
+    chat_id: string;
+    title: string;
+    snippet: string;
+    updated_at?: string;
+}
+
+export interface OmnisearchFileHit {
+    file_id: string;
+    name: string;
+    kind: string;
+}
+
+export interface OmnisearchEmailHit {
+    message_id: string;
+    thread_id: string;
+    from_addr: string;
+    snippet: string;
+    sent_at?: string;
+}
+
+export interface OmnisearchCalendarHit {
+    event_id: string;
+    title: string;
+    starts_at: string;
+    ends_at?: string;
+}
+
+export interface OmnisearchResponse {
+    query: string;
+    chats: OmnisearchChatHit[];
+    files: OmnisearchFileHit[];
+    knowledge: BrainSearchResult[];
+    email: OmnisearchEmailHit[];
+    calendar: OmnisearchCalendarHit[];
+}
+
 export async function brainSearch(opts: ApiOptions, query: string): Promise<BrainSearchResult[]> {
     const res = await fetch("/agent/brain/search", {
         method: "POST",

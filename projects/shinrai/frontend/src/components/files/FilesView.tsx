@@ -36,9 +36,11 @@ function chunksOf(row: FileRow): number | null {
 export function FilesView({
     onSelect,
     kindFilter,
+    initialFileId,
 }: {
     onSelect?: (row: FileRow | null) => void;
     kindFilter?: string[];
+    initialFileId?: string | null;
 }) {
     const { session, product, locale, messages } = useApp();
     const [rows, setRows] = useState<FileRow[]>([]);
@@ -67,6 +69,15 @@ export function FilesView({
     useEffect(() => {
         void refresh();
     }, [refresh]);
+
+    useEffect(() => {
+        if (!initialFileId || rows.length === 0) return;
+        const row = rows.find((r) => r.file_id === initialFileId);
+        if (row) {
+            setSelectedId(row.file_id);
+            onSelect?.(row);
+        }
+    }, [initialFileId, rows, onSelect]);
 
     const upload = async (files: FileList | File[]) => {
         if (!opts) return;

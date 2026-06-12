@@ -11,7 +11,7 @@ import {
 interface GoogleConnectPanelProps {
     /** Short CTA above the connect button (email vs calendar copy). */
     description: string;
-    /** Optional page title (Calendar/Email headers). */
+    /** Optional page title — ignored when variant is page (use PageHeader on the page). */
     title?: string;
     /** Called after successful connect detection (parent may refresh data). */
     onConnected?: () => void;
@@ -103,15 +103,12 @@ export function GoogleConnectPanel({
         }
     }
 
-    const wrapClass =
-        variant === "page"
-            ? "mx-auto max-w-lg p-8 text-center"
-            : "space-y-3";
+    const wrapClass = variant === "page" ? "px-4 py-6 md:px-5" : "space-y-3";
 
     return (
         <div className={wrapClass}>
-            {title && (
-                <h1 className="font-display mb-2 text-2xl font-semibold">{title}</h1>
+            {title && variant !== "page" && (
+                <h2 className="font-display mb-2 text-lg font-semibold">{title}</h2>
             )}
             <p className="text-sm text-[var(--color-muted)]">{description}</p>
             <button

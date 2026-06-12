@@ -301,6 +301,11 @@ export interface ShinraiHandle {
     upsertChat(input: ChatUpsert): ChatRow;
     /** All chats in this ns, newest-updated first. */
     listChats(): ChatRow[];
+    /** Substring search over chat title, preview, and turn content in this ns. */
+    searchChats(
+        query: string,
+        limit?: number,
+    ): { chat_id: string; title: string; snippet: string; updated_at: string }[];
     appendTurn(chatId: string, input: TurnInsert): TurnRow;
     listTurns(chatId: string): TurnRow[];
     getChatSummary(chatId: string): ChatSummaryRow | null;
@@ -319,6 +324,8 @@ export interface ShinraiHandle {
     insertFile(input: FileInsert): FileRow;
     /** All files in this ns, newest-created first. */
     listFiles(): FileRow[];
+    /** Substring search over file names in this ns. */
+    searchFiles(query: string, limit?: number): FileRow[];
     /** The file by id IN THIS NS, or null. */
     getFile(fileId: string): FileRow | null;
     /** Delete a file in this ns; returns rows removed (0 if not in ns). */
@@ -371,6 +378,8 @@ export interface ShinraiHandle {
     upsertCalendarEvent(input: CalendarEventUpsert): CalendarEventRow;
     /** Events overlapping [fromIso, toIso) in this ns, soonest first. */
     listCalendarEvents(fromIso: string, toIso: string): CalendarEventRow[];
+    /** Substring search over event titles in this ns. */
+    searchCalendarEventsByTitle(query: string, limit?: number): CalendarEventRow[];
 
     upsertEmailAiCache(input: EmailAiCacheUpsert): EmailAiCacheRow;
     getEmailAiCache(messageId: string): EmailAiCacheRow | null;

@@ -274,6 +274,11 @@ class Handle implements ShinraiHandle {
         return [this.tenantId, this.product];
     }
 
+    private likePattern(query: string): string {
+        const escaped = query.replace(/[\\%_]/g, (m) => `\\${m}`);
+        return `%${escaped}%`;
+    }
+
     // ── chats ────────────────────────────────────────────────────────────────
     upsertChat(input: ChatUpsert): ChatRow {
         const now = new Date().toISOString();
@@ -311,6 +316,37 @@ class Handle implements ShinraiHandle {
                  ORDER BY updated_at DESC`,
             )
             .all(...this.ns) as ChatRow[];
+    }
+
+    searchChats(
+        query: string,
+        limit = 5,
+    ): { chat_id: string; title: string; snippet: string; updated_at: string }[] {
+        const like = this.likePattern(query);
+        return this.db
+            .prepare(
+                `SELECT c.chat_id, c.title, c.updated_at,
+                        COALESCE(NULLIF(c.last_turn_preview, ''), c.title, '') AS snippet
+                 FROM chats c
+                 WHERE c.tenant_id = ? AND c.product = ?
+                   AND (
+                     c.title LIKE ? ESCAPE '\\'
+                     OR c.last_turn_preview LIKE ? ESCAPE '\\'
+                     OR EXISTS (
+                       SELECT 1 FROM chat_turns t
+                       WHERE t.tenant_id = c.tenant_id AND t.product = c.product
+                         AND t.chat_id = c.chat_id AND t.content LIKE ? ESCAPE '\\'
+                     )
+                   )
+                 ORDER BY c.updated_at DESC
+                 LIMIT ?`,
+            )
+            .all(...this.ns, like, like, like, limit) as {
+            chat_id: string;
+            title: string;
+            snippet: string;
+            updated_at: string;
+        }[];
     }
 
     getChat(chatId: string): ChatRow | null {
@@ -459,6 +495,19 @@ class Handle implements ShinraiHandle {
                  ORDER BY created_at DESC`,
             )
             .all(...this.ns) as FileRow[];
+    }
+
+    searchFiles(query: string, limit = 5): FileRow[] {
+        const like = this.likePattern(query);
+        return this.db
+            .prepare(
+                `SELECT file_id, tenant_id, product, name, kind, folder, size_bytes, created_at, meta
+                 FROM files
+                 WHERE tenant_id = ? AND product = ? AND name LIKE ? ESCAPE '\\'
+                 ORDER BY created_at DESC
+                 LIMIT ?`,
+            )
+            .all(...this.ns, like, limit) as FileRow[];
     }
 
     getFile(fileId: string): FileRow | null {
@@ -821,6 +870,18 @@ class Handle implements ShinraiHandle {
                  ORDER BY starts_at`,
             )
             .all(...this.ns, toIso, fromIso) as CalendarEventRow[];
+    }
+
+    searchCalendarEventsByTitle(query: string, limit = 5): CalendarEventRow[] {
+        const like = this.likePattern(query);
+        return this.db
+            .prepare(
+                `SELECT * FROM calendar_events
+                 WHERE tenant_id = ? AND product = ? AND title LIKE ? ESCAPE '\\'
+                 ORDER BY starts_at ASC
+                 LIMIT ?`,
+            )
+            .all(...this.ns, like, limit) as CalendarEventRow[];
     }
 
     upsertEmailAiCache(input: EmailAiCacheUpsert): EmailAiCacheRow {

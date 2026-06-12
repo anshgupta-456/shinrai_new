@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useState } from "react";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { FilesView } from "@/components/files/FilesView";
@@ -10,7 +11,17 @@ import { useApp } from "@/lib/app-context";
 import { listFiles, type FileRow } from "@/lib/coreClient";
 
 export default function FilesPage() {
+    return (
+        <Suspense>
+            <FilesPageInner />
+        </Suspense>
+    );
+}
+
+function FilesPageInner() {
     const { messages, session, product } = useApp();
+    const params = useSearchParams();
+    const fileParam = params.get("file");
     const [selected, setSelected] = useState<FileRow | null>(null);
     const [fileCount, setFileCount] = useState(0);
     const [loading, setLoading] = useState(true);
@@ -53,7 +64,7 @@ export default function FilesPage() {
                 <div
                     className={`min-h-0 overflow-y-auto ${selected ? "hidden lg:block lg:w-1/2" : "flex-1"}`}
                 >
-                    <FilesView onSelect={setSelected} />
+                    <FilesView onSelect={setSelected} initialFileId={fileParam} />
                 </div>
                 {selected && (
                     <div className="min-h-0 flex-1">

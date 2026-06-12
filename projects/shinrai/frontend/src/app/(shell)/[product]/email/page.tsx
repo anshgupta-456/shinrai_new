@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useApp } from "@/lib/app-context";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
@@ -23,7 +24,16 @@ import {
 const EMAIL_ACTIONS = new Set(["email_send_new_draft", "email_send_reply_draft"]);
 
 export default function EmailPage() {
+    return (
+        <Suspense>
+            <EmailPageInner />
+        </Suspense>
+    );
+}
+
+function EmailPageInner() {
     useProductSegmentGuard("corporate");
+    const params = useSearchParams();
     const { messages, session, product } = useApp();
     const [connected, setConnected] = useState(false);
     const [threads, setThreads] = useState<InboxThreadSummary[]>([]);
@@ -100,6 +110,14 @@ export default function EmailPage() {
     useEffect(() => {
         void refresh();
     }, [refresh]);
+
+    useEffect(() => {
+        const thread = params.get("thread");
+        if (thread) {
+            setSelectedId(thread);
+            setAutoSelected(true);
+        }
+    }, [params]);
 
     useEffect(() => {
         const t = setInterval(() => void refreshPending(), 8000);
