@@ -171,6 +171,7 @@ export function startSyncLoop(): void {
                 if (process.env.SHINRAI_TRIAGE_ENABLED !== "0") {
                     const tr = await triageInboxOnce(ns.tenant_id, ns.product);
                     if (tr.triaged > 0) tri = ` · triaged ${tr.triaged}`;
+                    if (tr.suggested > 0) tri += ` · suggested ${tr.suggested}`;
                 }
                 log(`${ns.tenant_id}/${ns.product}: inbox ${r.mode} ${r.threads_synced} threads · calendar ${n} events${tri}`);
             } catch (err) {

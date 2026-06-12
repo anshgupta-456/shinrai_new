@@ -13,6 +13,7 @@
  * synth deliberates forever; short structured calls answer).
  */
 import { getDb } from "../../db/shinraiDb.ts";
+import { driveCalendarSuggestion, validCandidate } from "./extraction.ts";
 import type { Product } from "../product.ts";
 
 const GENIUS_TIMEOUT_MS = 120_000;
@@ -32,6 +33,8 @@ export interface TriageVerdict {
     urgency: "urgent" | "normal" | "low";
     is_spam: boolean;
     suggested_reply: string;
+    /** P9·4 task 7 — present only when the email proposes a real event. */
+    event_candidate?: unknown;
 }
 
 function validVerdict(v: unknown): TriageVerdict | null {
@@ -44,6 +47,9 @@ function validVerdict(v: unknown): TriageVerdict | null {
         urgency,
         is_spam: o.is_spam === true,
         suggested_reply: typeof o.suggested_reply === "string" ? o.suggested_reply.slice(0, 1000) : "",
+        ...(o.event_candidate !== undefined && o.event_candidate !== null
+            ? { event_candidate: o.event_candidate }
+            : {}),
     };
 }
 
@@ -63,7 +69,9 @@ async function classify(subject: string, fromAddr: string, body: string): Promis
                     content:
                         `Triage this email for a busy professional. Respond ONLY with JSON ` +
                         `{"summary":"one line, in the email's language","urgency":"urgent|normal|low",` +
-                        `"is_spam":true|false,"suggested_reply":"short courteous reply in the sender's language, or empty"}.\n` +
+                        `"is_spam":true|false,"suggested_reply":"short courteous reply in the sender's language, or empty",` +
+                        `"event_candidate":null OR {"title":"…","starts_at":"ISO-8601","ends_at":"ISO-8601","location":"…"} ` +
+                        `ONLY when the email genuinely proposes a meeting/event with a concrete time (never for newsletters/ads)}.\n` +
                         `From: ${fromAddr.slice(0, 200)}\nSubject: ${subject.slice(0, 300)}\n` +
                         `${FENCE_OPEN}\n${body.slice(0, BODY_CAP)}\n${FENCE_CLOSE}`,
                 },
@@ -85,10 +93,11 @@ export async function triageInboxOnce(
     tenantId: string,
     product: Product,
     cap = 4,
-): Promise<{ triaged: number; skipped_cached: number }> {
+): Promise<{ triaged: number; skipped_cached: number; suggested: number }> {
     const h = getDb().open(tenantId, product);
     let triaged = 0;
     let skippedCached = 0;
+    let suggested = 0;
     for (const t of h.listInboxThreads(20)) {
         if (triaged >= cap) break;
         const msgs = h.listThreadMessages(t.thread_id);
@@ -100,15 +109,36 @@ export async function triageInboxOnce(
         }
         const verdict = await classify(t.subject, last.from_addr, last.body_text || t.snippet);
         if (verdict === null) continue; // honest skip — retried next tick
+        const candidate = !verdict.is_spam ? validCandidate(verdict.event_candidate) : null;
         h.upsertEmailAiCache({
             message_id: last.message_id,
             summary: verdict.summary,
             urgency: verdict.urgency,
             is_spam: verdict.is_spam ? 1 : 0,
             suggested_reply: verdict.suggested_reply,
-            model_meta: JSON.stringify({ model: "shinrai-genius", v: 1 }),
+            model_meta: JSON.stringify({
+                model: "shinrai-genius",
+                v: 1,
+                ...(candidate ? { event_candidate: candidate } : {}),
+            }),
         });
         triaged += 1;
+        // task 7: at most ONE suggestion turn per tick (genius load bound);
+        // the agent decides whether to mint — landing stays human-approved.
+        if (candidate !== null && suggested === 0 && process.env.SHINRAI_EXTRACTION_ENABLED !== "0") {
+            try {
+                await driveCalendarSuggestion(
+                    tenantId,
+                    product,
+                    { subject: t.subject, from_addr: last.from_addr, snippet: last.snippet || t.snippet },
+                    candidate,
+                );
+                suggested += 1;
+            } catch (err) {
+                // eslint-disable-next-line no-console
+                console.warn("[triage] suggestion drive failed (isolated):", err);
+            }
+        }
     }
-    return { triaged, skipped_cached: skippedCached };
+    return { triaged, skipped_cached: skippedCached, suggested };
 }
