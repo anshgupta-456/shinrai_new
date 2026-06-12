@@ -3,30 +3,32 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useApp } from "@/lib/app-context";
+import { productPath } from "@/lib/product-routes";
 import { HankoSeal } from "@/components/brand/HankoSeal";
 import { ApprovalsBell } from "@/components/shell/ApprovalsBell";
 import { GlobalSearch } from "@/components/shell/GlobalSearch";
 import { ProfileMenu } from "@/components/shell/ProfileMenu";
+import { NavIcon } from "@/components/ui/NavIcons";
 
 const CORP_NAV = [
-    { href: "/assistant", key: "assistant" as const },
-    { href: "/email", key: "email" as const },
-    { href: "/calendar", key: "calendar" as const },
-    { href: "/meetings", key: "meetings" as const },
-    { href: "/files", key: "files" as const },
-    { href: "/brain", key: "brain" as const },
-    { href: "/approvals", key: "approvals" as const },
-    { href: "/settings", key: "settings" as const },
+    { segment: "assistant", key: "assistant" as const },
+    { segment: "email", key: "email" as const },
+    { segment: "calendar", key: "calendar" as const },
+    { segment: "meetings", key: "meetings" as const },
+    { segment: "files", key: "files" as const },
+    { segment: "brain", key: "brain" as const },
+    { segment: "approvals", key: "approvals" as const },
+    { segment: "settings", key: "settings" as const },
 ];
 
 const EDU_NAV = [
-    { href: "/assistant", key: "assistant" as const },
-    { href: "/education/grading", key: "grading" as const },
-    { href: "/education/exams", key: "exams" as const },
-    { href: "/files", key: "files" as const },
-    { href: "/brain", key: "brain" as const },
-    { href: "/approvals", key: "approvals" as const },
-    { href: "/settings", key: "settings" as const },
+    { segment: "assistant", key: "assistant" as const },
+    { segment: "grading", key: "grading" as const },
+    { segment: "exams", key: "exams" as const },
+    { segment: "files", key: "files" as const },
+    { segment: "brain", key: "brain" as const },
+    { segment: "approvals", key: "approvals" as const },
+    { segment: "settings", key: "settings" as const },
 ];
 
 export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: () => void }) {
@@ -45,34 +47,36 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
                 />
             )}
             <aside
-                className={`fixed inset-y-0 left-0 z-40 flex w-56 shrink-0 flex-col glass-panel border-r border-[var(--glass-border)] transition-transform duration-200 md:static md:translate-x-0 ${
+                className={`fixed inset-y-0 left-0 z-40 flex w-52 shrink-0 flex-col overflow-hidden glass-panel border-r border-[var(--glass-border)] transition-transform duration-200 md:static md:w-52 md:translate-x-0 ${
                     open ? "translate-x-0 shadow-[var(--shadow-3)]" : "-translate-x-full md:shadow-none"
                 }`}
             >
-            <div className="border-b border-[var(--line)] px-4 py-5">
-                <div className="flex items-center gap-2">
+            <div className="border-b border-[var(--line)] px-5 py-5">
+                <div className="flex items-center gap-2.5">
                     <HankoSeal size={24} />
-                    <div className="font-display text-xl font-semibold tracking-tight">
-                        {messages.brand}
+                    <div>
+                        <div className="font-display text-xl font-semibold tracking-tight leading-none">
+                            {messages.brand}
+                        </div>
+                        <p className="mt-1 text-[0.6875rem] uppercase tracking-[0.14em] text-[var(--color-muted)]">
+                            {messages.tagline}
+                        </p>
                     </div>
                 </div>
-                <p className="mt-1 text-xs text-[var(--color-muted)]">{messages.tagline}</p>
             </div>
-            <nav className="flex flex-1 flex-col gap-1 p-3">
+            <nav className="flex flex-1 flex-col gap-0.5 p-3">
                 {nav.map((item) => {
-                    const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                    const href = productPath(product, item.segment);
+                    const active = pathname === href || pathname.startsWith(`${href}/`);
                     return (
                         <Link
-                            key={item.href}
-                            href={item.href}
+                            key={item.segment}
+                            href={href}
                             onClick={onClose}
-                            className={`rounded-lg px-3 py-2 text-sm transition ${
-                                active
-                                    ? "bg-[color-mix(in_srgb,var(--accent)_14%,transparent)] font-medium text-[var(--accent)]"
-                                    : "text-[var(--fg)] hover:bg-[color-mix(in_srgb,var(--line)_50%,transparent)]"
-                            }`}
+                            className={`shinrai-nav-link min-w-0 ${active ? "shinrai-nav-link-active" : "text-[var(--fg)]"}`}
                         >
-                            {messages[item.key]}
+                            <NavIcon name={item.key} className="opacity-80" />
+                            <span className="min-w-0 truncate">{messages[item.key]}</span>
                         </Link>
                     );
                 })}
@@ -85,10 +89,8 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
 export function TopBar({ onMenu }: { onMenu?: () => void }) {
     const { session, messages, product } = useApp();
 
-    // The YouTube-pattern header (founder reference 2026-06-12):
-    // left context · centered search pill · bell + avatar menu right.
     return (
-        <header className="flex items-center gap-3 glass-panel border-b border-[var(--glass-border)] px-4 py-2.5 md:px-6">
+        <header className="relative z-50 flex shrink-0 items-center gap-3 glass-panel border-b border-[var(--glass-border)] px-4 py-2.5 md:px-6">
             <div className="flex min-w-0 shrink-0 items-center gap-2">
                 <button
                     type="button"

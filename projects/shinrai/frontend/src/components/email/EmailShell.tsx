@@ -2,7 +2,13 @@
 
 import Link from "next/link";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
+import { dockAsk } from "@/components/dock/AssistantDock";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { SkeletonThreadList } from "@/components/ui/Skeleton";
+import { NavIconEmail } from "@/components/ui/NavIcons";
 import { useApp } from "@/lib/app-context";
+import { productPath } from "@/lib/product-routes";
+import { formatInboxDate, parseSenderName, senderInitial } from "@/lib/emailFormat";
 import type { InboxThreadDetail, InboxThreadSummary } from "@/lib/coreClient";
 
 interface MessagePaneProps {
@@ -10,43 +16,82 @@ interface MessagePaneProps {
     loading: boolean;
 }
 
-export function MessagePane({ thread, loading }: MessagePaneProps) {
-    const { messages } = useApp();
-    if (loading) {
-        return (
-            <div className="flex flex-1 items-center justify-center p-6 text-sm text-[var(--color-muted)]">
-                …
+function MessageSkeleton() {
+    return (
+        <div className="flex min-h-0 flex-1 flex-col p-6" aria-hidden="true">
+            <div className="mb-4 space-y-2">
+                <div className="shinrai-skeleton h-6 w-3/4" />
+                <div className="shinrai-skeleton h-3 w-1/3" />
             </div>
-        );
+            <div className="space-y-6">
+                {Array.from({ length: 2 }).map((_, i) => (
+                    <div key={i} className="space-y-2">
+                        <div className="shinrai-skeleton h-3 w-24" />
+                        <div className="shinrai-skeleton h-16 w-full" />
+                    </div>
+                ))}
+            </div>
+        </div>
+    );
+}
+
+export function MessagePane({ thread, loading }: MessagePaneProps) {
+    const { messages, locale, product } = useApp();
+    if (loading) {
+        return <MessageSkeleton />;
     }
     if (!thread) {
         return (
-            <div className="flex flex-1 items-center justify-center p-6 text-sm text-[var(--color-muted)]">
-                {messages.selectThread}
-            </div>
+            <EmptyState
+                className="flex-1"
+                icon={<NavIconEmail className="h-7 w-7" />}
+                title={messages.selectThread}
+                description={messages.emailSelectHint}
+            />
         );
     }
     const last = thread.messages.at(-1);
+    const loc = locale === "ja" ? "ja-JP" : "en-US";
     return (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <header className="border-b border-[var(--line)] px-4 py-3">
-                <h2 className="font-display text-lg font-semibold">{thread.subject}</h2>
+            <header className="shinrai-pane-header px-5 py-4">
+                <h2 className="font-display text-lg font-semibold leading-snug">{thread.subject}</h2>
                 {last && (
-                    <p className="mt-1 text-xs text-[var(--color-muted)]">
-                        {last.from} · {new Date(last.date).toLocaleString()}
+                    <p className="mt-1.5 text-xs text-[var(--color-muted)]">
+                        {parseSenderName(last.from)} ·{" "}
+                        {new Date(last.date).toLocaleString(loc, {
+                            dateStyle: "medium",
+                            timeStyle: "short",
+                        })}
                     </p>
                 )}
             </header>
-            <div className="flex-1 overflow-y-auto p-4">
-                {thread.messages.map((m) => (
-                    <article key={m.message_id} className="mb-6 max-w-prose whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">
-                        <p className="mb-1 text-xs font-medium text-[var(--color-muted)]">{m.from}</p>
-                        <div>{m.body_text || m.subject}</div>
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+                {thread.messages.map((m, idx) => (
+                    <article
+                        key={m.message_id}
+                        className={`mb-5 max-w-prose rounded-xl border px-4 py-3 text-sm leading-relaxed [overflow-wrap:anywhere] ${
+                            idx === thread.messages.length - 1
+                                ? "border-[color-mix(in_srgb,var(--accent)_25%,var(--line))] bg-[color-mix(in_srgb,var(--accent)_6%,var(--glass-bg))]"
+                                : "border-[var(--line)] bg-[rgb(255_255_255/0.35)]"
+                        }`}
+                    >
+                        <p className="mb-2 text-xs font-semibold text-[var(--color-muted)]">
+                            {parseSenderName(m.from)}
+                        </p>
+                        <div className="whitespace-pre-wrap">{m.body_text || m.subject}</div>
                     </article>
                 ))}
             </div>
-            <footer className="border-t border-[var(--line)] p-3">
-                <Link href="/assistant" className="shinrai-btn shinrai-btn-primary text-sm">
+            <footer className="shinrai-pane-header flex gap-2 px-4 py-3">
+                <button
+                    type="button"
+                    className="shinrai-btn shinrai-btn-primary text-sm"
+                    onClick={() => dockAsk("email", messages.dockDraftReplyPrompt)}
+                >
+                    ✦ {messages.replyWithAI}
+                </button>
+                <Link href={productPath(product, "assistant")} className="shinrai-btn shinrai-btn-ghost text-sm">
                     {messages.openInAssistant}
                 </Link>
             </footer>
@@ -62,35 +107,62 @@ interface ThreadListProps {
 }
 
 export function ThreadList({ threads, selectedId, onSelect, loading }: ThreadListProps) {
-    const { messages } = useApp();
+    const { messages, locale } = useApp();
     if (loading) {
-        return <div className="p-4 text-sm text-[var(--color-muted)]">…</div>;
+        return <SkeletonThreadList />;
     }
     if (threads.length === 0) {
-        return <div className="p-4 text-sm text-[var(--color-muted)]">{messages.connectGoogleCta}</div>;
+        return (
+            <EmptyState
+                icon={<NavIconEmail className="h-7 w-7" />}
+                title={messages.inboxFolder}
+                description={messages.connectGoogleCta}
+            />
+        );
     }
     return (
-        <ul className="overflow-y-auto">
-            {threads.map((t) => (
-                <li key={t.thread_id}>
-                    <button
-                        type="button"
-                        onClick={() => onSelect(t.thread_id)}
-                        className={`w-full border-b border-[var(--line)] px-3 py-3 text-left text-sm transition hover:bg-[rgb(255_255_255/0.45)] ${
-                            selectedId === t.thread_id ? "bg-[rgb(255_255_255/0.55)]" : ""
-                        }`}
-                    >
-                        <div className="flex items-center gap-2">
+        <ul className="min-h-0 flex-1 overflow-y-auto" role="list">
+            {threads.map((t) => {
+                const selected = selectedId === t.thread_id;
+                const sender = parseSenderName(t.from);
+                const subject = t.subject?.trim() || "—";
+                const preview = t.snippet?.trim();
+                return (
+                    <li key={t.thread_id} role="listitem">
+                        <button
+                            type="button"
+                            onClick={() => onSelect(t.thread_id)}
+                            aria-current={selected ? "true" : undefined}
+                            className={`email-thread-row ${selected ? "email-thread-row-selected" : ""} ${t.unread ? "email-thread-row-unread" : ""}`}
+                        >
+                            <span className="email-thread-avatar" aria-hidden="true">
+                                {senderInitial(t.from)}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                                <div className="flex items-baseline justify-between gap-2">
+                                    <span className="email-thread-sender truncate">{sender}</span>
+                                    <time
+                                        className="email-thread-date shrink-0"
+                                        dateTime={t.date}
+                                    >
+                                        {formatInboxDate(t.date, locale)}
+                                    </time>
+                                </div>
+                                <p className="email-thread-subject truncate">{subject}</p>
+                                {preview && (
+                                    <p className="email-thread-preview truncate">{preview}</p>
+                                )}
+                            </div>
                             {t.unread && (
-                                <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" />
+                                <span
+                                    className="email-thread-unread-dot"
+                                    aria-label={messages.needsYou}
+                                />
                             )}
-                            <span className="truncate font-medium">{t.from || t.subject}</span>
-                        </div>
-                        <p className="truncate text-xs text-[var(--color-muted)]">{t.subject}</p>
-                        <p className="mt-0.5 truncate text-xs text-[var(--color-muted)]">{t.snippet}</p>
-                    </button>
-                </li>
-            ))}
+                        </button>
+                    </li>
+                );
+            })}
         </ul>
     );
 }
@@ -101,6 +173,7 @@ interface EmailShellProps {
     selectedId: string | null;
     onSelect: (id: string) => void;
     onRefresh: () => void;
+    onCompose: () => void;
     loading: boolean;
     detailLoading: boolean;
     connected: boolean;
@@ -112,16 +185,12 @@ export function EmailShell({
     selectedId,
     onSelect,
     onRefresh,
+    onCompose,
     loading,
     detailLoading,
     connected,
 }: EmailShellProps) {
-    const { messages } = useApp();
-    const folders = [
-        { id: "inbox", label: messages.inboxFolder, active: true },
-        { id: "sent", label: messages.sentFolder, active: false },
-        { id: "drafts", label: messages.draftsFolder, active: false },
-    ];
+    const { messages, product } = useApp();
 
     if (!connected) {
         return (
@@ -133,29 +202,23 @@ export function EmailShell({
     }
 
     return (
-        <div className="flex h-[calc(100vh-3.5rem)] flex-col md:flex-row">
-            <aside className="hidden w-40 shrink-0 border-r border-[var(--line)] p-3 md:block">
-                <nav className="space-y-1 text-sm">
-                    {folders.map((f) => (
-                        <div
-                            key={f.id}
-                            className={`rounded-lg px-2 py-1.5 ${f.active ? "bg-[var(--accent)]/10 font-medium" : "text-[var(--color-muted)]"}`}
-                        >
-                            {f.label}
-                        </div>
-                    ))}
-                </nav>
-            </aside>
-            <section className="flex w-full min-w-0 flex-col border-r border-[var(--line)] md:w-72 lg:w-80">
-                <div className="flex items-center justify-between border-b border-[var(--line)] px-3 py-2">
-                    <span className="text-xs font-medium text-[var(--color-muted)]">{messages.needsYou}</span>
+        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+            <section className="flex w-full min-w-0 flex-col border-r border-[var(--glass-border)] shinrai-pane md:w-80 lg:w-96">
+                <div className="shinrai-pane-header flex items-center justify-between px-3 py-2.5">
+                    <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                        {messages.inboxFolder}
+                    </span>
                     <div className="flex gap-2">
-                        <button type="button" className="shinrai-btn shinrai-btn-ghost text-xs" onClick={onRefresh}>
+                        <button type="button" className="shinrai-btn shinrai-btn-ghost px-2.5 py-1 text-xs" onClick={onRefresh}>
                             {messages.refresh}
                         </button>
-                        <Link href="/assistant" className="shinrai-btn shinrai-btn-primary text-xs">
+                        <button
+                            type="button"
+                            className="shinrai-btn shinrai-btn-primary px-2.5 py-1 text-xs"
+                            onClick={onCompose}
+                        >
                             {messages.compose}
-                        </Link>
+                        </button>
                     </div>
                 </div>
                 <ThreadList
@@ -165,7 +228,7 @@ export function EmailShell({
                     loading={loading}
                 />
             </section>
-            <section className="hidden min-w-0 flex-1 md:flex">
+            <section className="hidden min-w-0 flex-1 shinrai-pane md:flex">
                 <MessagePane thread={thread} loading={detailLoading} />
             </section>
         </div>

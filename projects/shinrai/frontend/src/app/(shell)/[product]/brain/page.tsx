@@ -1,7 +1,9 @@
 "use client";
 
 import { AssistantDock } from "@/components/dock/AssistantDock";
+import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { BrainSearch } from "@/components/brain/BrainSearch";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
 import type { BrainSearchResult } from "@/lib/coreClient";
 import { useSearchParams } from "next/navigation";
@@ -22,12 +24,20 @@ function BrainPageInner() {
     const [selected, setSelected] = useState<BrainSearchResult | null>(null);
 
     return (
-        <div className="flex h-full min-h-0 flex-col p-4 md:p-6">
-            <div className="shrink-0">
-                <h1 className="font-display mb-1 text-2xl font-semibold">{messages.brain}</h1>
-                <p className="mb-4 text-sm text-[var(--color-muted)]">{messages.brainHint}</p>
+        <div className="flex h-full min-h-0 flex-col">
+            <PageHeader title={messages.brain} subtitle={messages.brainHint} />
+            <div className="shrink-0 px-4 pt-3 md:px-5">
+                <AgentBriefing
+                    page="brain"
+                    status={messages.agentBrainStatus}
+                    actions={[
+                        { label: messages.agentBrainGap, prompt: messages.agentBrainGapPrompt },
+                        { label: messages.dockExplainChunk, prompt: messages.dockExplainChunkPrompt },
+                        { label: messages.dockFindContradictions, prompt: messages.dockFindContradictionsPrompt },
+                    ]}
+                />
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
+            <div className="min-h-0 flex-1 overflow-y-auto p-4 md:px-5">
                 <BrainSearch onSelect={setSelected} initialQuery={q} key={q ?? "_"} />
             </div>
             <AssistantDock
@@ -35,9 +45,12 @@ function BrainPageInner() {
                 context={
                     selected
                         ? `Selected knowledge chunk from "${selected.title}" (p.${selected.page_start}): ${selected.content.slice(0, 1500)}`
-                        : null
+                        : q
+                          ? `User is searching the knowledge base for: "${q}"`
+                          : null
                 }
                 suggestions={[
+                    { label: messages.agentBrainGap, prompt: messages.agentBrainGapPrompt },
                     { label: messages.dockExplainChunk, prompt: messages.dockExplainChunkPrompt },
                     { label: messages.dockFindContradictions, prompt: messages.dockFindContradictionsPrompt },
                 ]}

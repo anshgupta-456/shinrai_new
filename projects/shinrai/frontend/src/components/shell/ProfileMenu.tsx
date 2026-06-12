@@ -7,12 +7,15 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { useApp } from "@/lib/app-context";
+import { productPath } from "@/lib/product-routes";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 export function ProfileMenu() {
     const { session, messages, product, setProduct, locale, setLocale, theme, setTheme, setSession } =
         useApp();
+    const router = useRouter();
     const [open, setOpen] = useState(false);
     const ref = useRef<HTMLDivElement>(null);
 
@@ -69,7 +72,7 @@ export function ProfileMenu() {
                 {initial}
             </button>
             {open && (
-                <div className="shinrai-card absolute top-10 right-0 z-50 w-72 overflow-hidden py-1 shadow-[var(--shadow-3)]">
+                <div className="shinrai-popover absolute top-10 right-0 z-50 w-72 overflow-hidden py-1">
                     <div className="flex items-center gap-3 px-4 py-3">
                         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-base font-semibold text-white">
                             {initial}
@@ -92,16 +95,19 @@ export function ProfileMenu() {
                         {messages.displayLanguage}: {locale === "ja" ? "日本語" : "English"}
                     </Row>
                     <Row
-                        onClick={() =>
-                            setProduct(product === "corporate" ? "education" : "corporate")
-                        }
+                        onClick={() => {
+                            const next = product === "corporate" ? "education" : "corporate";
+                            setProduct(next);
+                            router.push(productPath(next, "assistant"));
+                            setOpen(false);
+                        }}
                     >
                         <span aria-hidden>⇄</span>
                         {messages.switchProduct}:{" "}
                         {product === "corporate" ? messages.education : messages.corporate}
                     </Row>
                     <hr className="border-[var(--line)]" />
-                    <Row href="/settings">
+                    <Row href={productPath(product, "settings")}>
                         <span aria-hidden>⚙</span>
                         {messages.settings}
                     </Row>

@@ -42,7 +42,14 @@ export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
             await rejectDraft(opts, draft.draft_id);
             onResolved(draft.draft_id);
         } catch (e) {
-            setError(e instanceof Error ? e.message : "failed");
+            const raw = e instanceof Error ? e.message : "";
+            setError(
+                raw.includes("executor_failed")
+                    ? messages.executorFailed
+                    : raw.includes("not_pending")
+                      ? messages.draftNotPending
+                      : raw || "failed",
+            );
         } finally {
             setBusy(null);
         }

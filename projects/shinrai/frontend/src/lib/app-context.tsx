@@ -118,8 +118,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     if (!hydrated) {
         return (
-            <div className="flex min-h-screen items-center justify-center text-sm text-[var(--color-muted)]">
-                …
+            <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[var(--bg)]">
+                <span className="shinrai-spinner" aria-hidden="true" />
+                <span className="font-display text-sm text-[var(--color-muted)]">SHINRAI</span>
             </div>
         );
     }

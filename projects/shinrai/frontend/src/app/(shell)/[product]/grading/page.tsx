@@ -1,0 +1,108 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AgentBriefing } from "@/components/agent/AgentBriefing";
+import { AssistantDock } from "@/components/dock/AssistantDock";
+import { GradingCockpit } from "@/components/education/GradingCockpit";
+import { FilesView } from "@/components/files/FilesView";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { useApp } from "@/lib/app-context";
+import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
+import { listApprovals, listFiles, type FileRow } from "@/lib/coreClient";
+
+const SUBMISSION_KINDS = ["submission"];
+
+export default function GradingPage() {
+    useProductSegmentGuard("education");
+    const { messages, session, product } = useApp();
+    const [selected, setSelected] = useState<FileRow | null>(null);
+    const [submissionCount, setSubmissionCount] = useState(0);
+    const [pendingGrades, setPendingGrades] = useState(0);
+    const [loading, setLoading] = useState(true);
+
+    const refreshPulse = useCallback(async () => {
+        if (!session) return;
+        setLoading(true);
+        const opts = { token: session.token, product };
+        try {
+            const [files, approvals] = await Promise.all([
+                listFiles(opts),
+                listApprovals(opts, "pending"),
+            ]);
+            setSubmissionCount(files.filter((f) => SUBMISSION_KINDS.includes(f.kind)).length);
+            setPendingGrades(approvals.filter((a) => a.action_kind === "grading_commit").length);
+        } catch {
+            setSubmissionCount(0);
+            setPendingGrades(0);
+        } finally {
+            setLoading(false);
+        }
+    }, [session, product]);
+
+    useEffect(() => {
+        void refreshPulse();
+        const t = setInterval(() => void refreshPulse(), 8000);
+        return () => clearInterval(t);
+    }, [refreshPulse]);
+
+    const gradePrompt = useMemo(
+        () =>
+            selected
+                ? messages.dockGradePrompt
+                      .replace("{id}", selected.file_id)
+                      .replace("{name}", selected.name)
+                : messages.dockGradePromptGeneric,
+        [selected, messages],
+    );
+
+    const statusLine = messages.agentGradingStatus
+        .replace("{submissions}", String(submissionCount))
+        .replace("{pending}", String(pendingGrades));
+
+    return (
+        <div className="flex h-full min-h-0 flex-col">
+            <PageHeader title={messages.educationGradingTitle} subtitle={messages.gradingSubtitle} />
+            <div className="shrink-0 px-4 pt-3 md:px-5">
+                <AgentBriefing
+                    page="grading"
+                    status={statusLine}
+                    loading={loading}
+                    signals={
+                        pendingGrades > 0
+                            ? [{ count: pendingGrades, label: messages.pendingGrades }]
+                            : []
+                    }
+                    actions={[
+                        { label: messages.agentGradingBatch, prompt: messages.agentGradingBatchPrompt },
+                        { label: messages.dockGrade, prompt: gradePrompt },
+                        { label: messages.dockRubricHelp, prompt: messages.dockRubricHelpPrompt },
+                    ]}
+                />
+            </div>
+            <div className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-4 md:px-5 lg:flex-row lg:overflow-hidden">
+                <section className="lg:flex lg:min-h-0 lg:w-[44%] lg:min-w-0 lg:flex-col lg:overflow-y-auto">
+                    <p className="mb-4 text-sm text-[var(--color-muted)]">{messages.submissionsHint}</p>
+                    <FilesView onSelect={setSelected} kindFilter={SUBMISSION_KINDS} />
+                </section>
+                <section className="lg:min-h-0 lg:min-w-0 lg:flex-1 lg:overflow-y-auto">
+                    <GradingCockpit selected={selected} />
+                </section>
+            </div>
+            <AssistantDock
+                page="grading"
+                context={
+                    selected
+                        ? `Selected submission file_id: ${selected.file_id}, name: ${selected.name} (uploaded ${selected.created_at}). Its content is in the knowledge base.`
+                        : submissionCount > 0
+                          ? `${submissionCount} submissions uploaded; ${pendingGrades} grade drafts awaiting approval.`
+                          : null
+                }
+                suggestions={[
+                    { label: messages.agentGradingBatch, prompt: messages.agentGradingBatchPrompt },
+                    { label: messages.dockGrade, prompt: gradePrompt },
+                    { label: messages.dockRubricHelp, prompt: messages.dockRubricHelpPrompt },
+                ]}
+            />
+        </div>
+    );
+}

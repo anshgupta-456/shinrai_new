@@ -4,6 +4,7 @@ import type { AnswerCitation, CitationVerification } from "@core-events";
 import { useApp } from "@/lib/app-context";
 import { PageEvidence } from "./PageEvidence";
 import { TrustScoreBadge } from "@/components/chat/TrustScoreBadge";
+import { EmptyState } from "@/components/ui/EmptyState";
 
 interface SourcesPanelProps {
     citations: AnswerCitation[];
@@ -18,11 +19,15 @@ export function SourcesPanel({ citations, verifications, trustScores, activeRef,
 
     if (citations.length === 0) {
         return (
-            <aside className="shinrai-card flex h-full flex-col p-4 text-sm text-[var(--color-muted)]">
-                <h2 className="font-display mb-3 text-base font-semibold text-[var(--fg)]">
-                    {messages.sources}
-                </h2>
-                <p>{messages.noSources}</p>
+            <aside className="shinrai-card flex h-full flex-col overflow-hidden">
+                <div className="shinrai-pane-header px-4 py-3">
+                    <h2 className="font-display text-base font-semibold">{messages.sources}</h2>
+                </div>
+                <EmptyState
+                    className="flex-1 py-16"
+                    title={messages.noSources}
+                    description={messages.sourcesEmptyHint}
+                />
             </aside>
         );
     }

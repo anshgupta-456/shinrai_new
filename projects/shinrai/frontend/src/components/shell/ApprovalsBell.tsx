@@ -6,6 +6,7 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { useApp } from "@/lib/app-context";
+import { productPath } from "@/lib/product-routes";
 import { listApprovals } from "@/lib/coreClient";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -31,7 +32,7 @@ export function ApprovalsBell() {
 
     return (
         <Link
-            href="/approvals"
+            href={productPath(product, "approvals")}
             aria-label={`${messages.approvals}${count > 0 ? ` (${count})` : ""}`}
             className="relative flex h-8 w-8 items-center justify-center rounded-full text-lg hover:bg-[color-mix(in_srgb,var(--line)_45%,transparent)]"
         >

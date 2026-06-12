@@ -85,10 +85,10 @@ export function AgentThread({
                     )}
                     {turn.planSteps.length > 0 && <PlanWindow steps={turn.planSteps} />}
                     <div
-                        className={`rounded-xl px-4 py-3 ${
+                        className={`rounded-xl px-4 py-3.5 ${
                             turn.role === "user"
-                                ? "ml-8 bg-[color-mix(in_srgb,var(--accent)_12%,transparent)]"
-                                : "mr-8 shinrai-card"
+                                ? "chat-bubble-user"
+                                : "chat-bubble-assistant shinrai-card"
                         }`}
                     >
                         {turn.role === "assistant" && turn.persona && (

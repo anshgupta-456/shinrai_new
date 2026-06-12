@@ -235,7 +235,7 @@ export default function AssistantPage() {
     };
 
     return (
-        <div className="flex h-full min-h-0">
+        <div className="flex h-full min-h-0 min-w-0">
             <ChatHistoryRail
                 chats={chats}
                 activeChatId={chatId}
@@ -245,7 +245,7 @@ export default function AssistantPage() {
                 onNewChat={() => void startNewChat()}
                 onChanged={() => void refreshChats()}
             />
-            <section className="flex h-full min-w-0 flex-1 flex-col">
+            <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
                 <div className="flex items-center gap-2 border-b border-[var(--line)] px-4 py-2 md:hidden">
                     <button
                         type="button"
@@ -255,17 +255,22 @@ export default function AssistantPage() {
                         {messages.chatHistory}
                     </button>
                 </div>
-                <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-6">
+                <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
                     {turns.length === 0 && !busy && (
-                        <div className="flex h-full flex-col items-center justify-center gap-5">
-                            <HankoSeal size={56} />
-                            <p className="font-display text-xl">{messages.heroPrompt}</p>
-                            <div className="flex max-w-xl flex-wrap justify-center gap-2">
+                        <div className="flex h-full flex-col items-center justify-center gap-6 px-4">
+                            <div className="rounded-full bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-4">
+                                <HankoSeal size={56} />
+                            </div>
+                            <div className="text-center">
+                                <p className="font-display text-2xl font-semibold tracking-tight">{messages.heroPrompt}</p>
+                                <p className="mt-2 max-w-md text-sm text-[var(--color-muted)]">{messages.heroSubline}</p>
+                            </div>
+                            <div className="flex max-w-2xl flex-wrap justify-center gap-2 stagger-in">
                                 {heroSuggestions.map((q) => (
                                     <button
                                         key={q}
                                         type="button"
-                                        className="shinrai-btn shinrai-btn-ghost text-sm"
+                                        className="shinrai-btn shinrai-btn-ghost shinrai-card-interactive text-sm"
                                         onClick={() => setInput(q)}
                                     >
                                         {q}
@@ -288,7 +293,7 @@ export default function AssistantPage() {
                         }}
                     />
                 </div>
-                <div className="shrink-0 border-t border-[var(--line)] px-4 py-4 md:px-6">
+                <div className="glass-panel shrink-0 border-t border-[var(--glass-border)] px-4 py-4 md:px-8">
                     {turns.length > 0 && suggestions.length > 0 && (
                         <div className="mb-2 flex flex-wrap gap-1.5">
                             {suggestions.map((q) => (
@@ -316,7 +321,7 @@ export default function AssistantPage() {
                             aria-label={messages.attachFile}
                             title={messages.attachFile}
                         >
-                            {attaching ? "…" : "📎"}
+                            {attaching ? <span className="shinrai-spinner" aria-hidden /> : "📎"}
                             <input
                                 type="file"
                                 name="attachment"
@@ -370,7 +375,7 @@ export default function AssistantPage() {
                     </form>
                 </div>
             </section>
-            <div className="hidden w-80 shrink-0 border-l border-[var(--line)] p-4 lg:block">
+            <div className="hidden w-72 shrink-0 border-l border-[var(--glass-border)] p-3 xl:block">
                 <SourcesPanel
                     citations={latestCitations}
                     verifications={latestVerifications}

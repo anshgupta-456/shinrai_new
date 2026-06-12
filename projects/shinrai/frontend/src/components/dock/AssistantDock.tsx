@@ -13,6 +13,7 @@
 import { AgentThread, type TraceTurn } from "@/components/trace/AgentThread";
 import { HankoSeal } from "@/components/brand/HankoSeal";
 import { useApp } from "@/lib/app-context";
+import { productPath } from "@/lib/product-routes";
 import {
     getChatTurns,
     ingestFile,
@@ -24,11 +25,20 @@ import {
 } from "@/lib/coreClient";
 import { reduceTurnEvent } from "@/lib/turnReducer";
 import { useRouter } from "next/navigation";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export interface DockSuggestion {
     label: string;
     prompt: string;
+}
+
+/** Page surfaces (compose modal, reply button, new-event form) hand a
+ *  structured ask to their page's dock agent — the answer arrives as a
+ *  governed turn (mint → ApprovalCard), never a direct write. */
+export function dockAsk(page: string, prompt: string) {
+    window.dispatchEvent(
+        new CustomEvent("shinrai:dock-ask", { detail: { page, prompt } }),
+    );
 }
 
 interface AssistantDockProps {
@@ -64,6 +74,18 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
     const hydrated = useRef(false);
     const lastAsk = useRef<string>("");
     const [chatId, setChatId] = useState(() => newDockId(page));
+    /** External-ask bridge (dockAsk) — ref escapes the early session return. */
+    const externalAsk = useRef<(prompt: string) => void>(() => undefined);
+
+    useEffect(() => {
+        const onAsk = (e: Event) => {
+            const detail = (e as CustomEvent<{ page?: string; prompt?: string }>).detail;
+            if (!detail?.prompt || detail.page !== page) return;
+            externalAsk.current(detail.prompt);
+        };
+        window.addEventListener("shinrai:dock-ask", onAsk);
+        return () => window.removeEventListener("shinrai:dock-ask", onAsk);
+    }, [page]);
 
     if (!session) return null;
     const opts = { token: session.token, product };
@@ -192,6 +214,15 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
         );
     };
 
+    externalAsk.current = (prompt: string) => {
+        // Open without resuming history: a purposeful ask starts (or continues)
+        // the current conversation; ask() upserts the chat when needed.
+        setOpen(true);
+        hydrated.current = true;
+        void refreshHistory();
+        void ask(prompt);
+    };
+
     if (!open) {
         return (
             <button
@@ -222,7 +253,11 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                         aria-label={messages.dockContinueInAssistant}
                         title={messages.dockContinueInAssistant}
                         className="shinrai-btn shinrai-btn-ghost px-2 text-xs"
-                        onClick={() => router.push(`/assistant?chat=${encodeURIComponent(chatId)}`)}
+                        onClick={() =>
+                            router.push(
+                                `${productPath(product, "assistant")}?chat=${encodeURIComponent(chatId)}`,
+                            )
+                        }
                     >
                         ↗
                     </button>

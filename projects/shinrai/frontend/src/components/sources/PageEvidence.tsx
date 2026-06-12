@@ -55,7 +55,12 @@ export function PageEvidence({ documentId, page, bbox }: PageEvidenceProps) {
         return bbox ? <BboxOverlay bbox={bbox} page={page} /> : null;
     }
     if (!img) {
-        return <p className="text-xs text-[var(--color-muted)]">…</p>;
+        return (
+            <div className="space-y-2 py-2" aria-hidden="true">
+                <div className="shinrai-skeleton h-3 w-24" />
+                <div className="shinrai-skeleton aspect-[3/4] w-full rounded-lg" />
+            </div>
+        );
     }
 
     const pct = (v: number, total: number) => `${(v / total) * 100}%`;

@@ -14,6 +14,7 @@ import {
     listFiles,
     type FileRow,
 } from "@/lib/coreClient";
+import { SkeletonThreadList } from "@/components/ui/Skeleton";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 function fmtBytes(n: number): string {
@@ -41,6 +42,7 @@ export function FilesView({
 }) {
     const { session, product, locale, messages } = useApp();
     const [rows, setRows] = useState<FileRow[]>([]);
+    const [loading, setLoading] = useState(true);
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [uploading, setUploading] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -51,11 +53,14 @@ export function FilesView({
 
     const refresh = useCallback(async () => {
         if (!opts) return;
+        setLoading(true);
         try {
             const all = await listFiles(opts);
             setRows(kindFilter ? all.filter((r) => kindFilter.includes(r.kind)) : all);
         } catch {
             setRows([]);
+        } finally {
+            setLoading(false);
         }
     }, [session, product, kindFilter?.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -123,7 +128,9 @@ export function FilesView({
                 />
             </button>
             {error && <p className="text-sm text-[var(--color-danger)]">{error}</p>}
-            {rows.length === 0 ? (
+            {loading ? (
+                <SkeletonThreadList count={5} />
+            ) : rows.length === 0 ? (
                 <p className="py-8 text-center text-sm text-[var(--color-muted)]">
                     {messages.noFiles}
                 </p>

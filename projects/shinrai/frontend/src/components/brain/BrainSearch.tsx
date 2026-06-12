@@ -8,6 +8,7 @@
 import { PageEvidence } from "@/components/sources/PageEvidence";
 import { useApp } from "@/lib/app-context";
 import { brainSearch, type BrainSearchResult } from "@/lib/coreClient";
+import { productPath } from "@/lib/product-routes";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -57,7 +58,7 @@ export function BrainSearch({
             "shinrai.composer.prefill",
             `${messages.brainDeepLinkPrefix} "${r.title}" (p.${r.page_start}): ${r.content.slice(0, 280)}`,
         );
-        router.push("/assistant");
+        router.push(productPath(product, "assistant"));
     };
 
     return (

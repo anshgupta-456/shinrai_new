@@ -53,6 +53,7 @@
   --surface: #1f1c19;
   --line: #3d3832;
   --accent: #e07a5f;
+  --color-muted: #a8a29e;
   /* shadows alone don't read on near-black — deepen + rely on the brightened line */
   --shadow-1: 0 1px 2px rgb(0 0 0 / 0.35);
   --shadow-2: 0 4px 14px rgb(0 0 0 / 0.45);
@@ -150,6 +151,23 @@ body {
       var(--shadow-1),
       inset 0 1px 0 rgb(255 255 255 / 0.06),
       0 0 0 1px var(--glass-edge);
+  }
+
+  /* dropdowns / menus — opaque enough to read over page content */
+  .shinrai-popover {
+    background: var(--surface);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.3);
+    backdrop-filter: blur(var(--glass-blur)) saturate(1.3);
+    border: 1px solid var(--glass-border);
+    border-radius: 0.875rem;
+    box-shadow: var(--shadow-3);
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .shinrai-popover {
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
   }
 
   /* frosted inputs (composers, search pills) */
@@ -303,6 +321,287 @@ body {
   .citation-ref:hover {
     text-decoration: underline;
   }
+
+  /* ── form controls (glass, consistent) ─────────────────────────────────── */
+  .shinrai-field {
+    display: block;
+    width: 100%;
+    border-radius: 0.625rem;
+    border: 1px solid var(--glass-border);
+    background: rgb(255 255 255 / 0.45);
+    padding: 0.625rem 0.875rem;
+    font-size: 0.875rem;
+    transition:
+      border-color var(--duration-fast) ease,
+      box-shadow var(--duration-fast) ease,
+      background var(--duration-fast) ease;
+  }
+
+  [data-theme="dark"] .shinrai-field {
+    background: rgb(31 28 25 / 0.45);
+  }
+
+  .shinrai-field:focus {
+    outline: none;
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+
+  /* split-pane surfaces (email, files, meetings…) */
+  .shinrai-pane {
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+    backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+    border-color: var(--glass-border);
+  }
+
+  .shinrai-pane-header {
+    border-bottom: 1px solid var(--glass-border);
+    background: color-mix(in srgb, var(--glass-bg-strong) 80%, transparent);
+  }
+
+  /* inbox thread rows — Apple Mail / Outlook density */
+  .email-thread-row {
+    display: flex;
+    width: 100%;
+    gap: 0.75rem;
+    border-bottom: 1px solid var(--line);
+    padding: 0.625rem 0.75rem;
+    text-align: left;
+    transition: background var(--duration-fast) ease;
+  }
+
+  .email-thread-row:hover {
+    background: color-mix(in srgb, var(--line) 30%, transparent);
+  }
+
+  .email-thread-row-selected {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  .email-thread-avatar {
+    display: flex;
+    height: 2.25rem;
+    width: 2.25rem;
+    shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--accent) 14%, var(--line));
+    font-size: 0.75rem;
+    font-weight: 600;
+    color: var(--accent);
+  }
+
+  .email-thread-row-unread .email-thread-subject,
+  .email-thread-row-unread .email-thread-sender {
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .email-thread-sender {
+    font-size: 0.875rem;
+    color: color-mix(in srgb, var(--fg) 88%, var(--color-muted));
+  }
+
+  .email-thread-subject {
+    font-size: 0.8125rem;
+    line-height: 1.35;
+    color: var(--fg);
+  }
+
+  .email-thread-preview {
+    font-size: 0.75rem;
+    line-height: 1.35;
+    color: var(--color-muted);
+  }
+
+  .email-thread-date {
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-muted);
+  }
+
+  .email-thread-unread-dot {
+    margin-top: 0.375rem;
+    height: 0.5rem;
+    width: 0.5rem;
+    shrink: 0;
+    border-radius: 9999px;
+    background: var(--accent);
+  }
+
+  /* sidebar nav — active rail + icon alignment */
+  .shinrai-nav-link {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-width: 0;
+    overflow: hidden;
+    border-radius: 0.625rem;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
+    transition:
+      background var(--duration-fast) ease,
+      color var(--duration-fast) ease,
+      box-shadow var(--duration-fast) ease;
+  }
+
+  .shinrai-nav-link:hover {
+    background: color-mix(in srgb, var(--line) 35%, transparent);
+  }
+
+  .shinrai-nav-link-active {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    color: var(--accent);
+    font-weight: 600;
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  /* conversation bubbles — constrained width, premium elevation */
+  .chat-bubble-user {
+    margin-left: auto;
+    max-width: min(42rem, 88%);
+    border-radius: 1rem 1rem 0.25rem 1rem;
+    background: color-mix(in srgb, var(--accent) 11%, var(--glass-bg));
+    border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--glass-border));
+    box-shadow: var(--shadow-1);
+  }
+
+  [data-theme="dark"] .chat-bubble-user {
+    background: color-mix(in srgb, var(--accent) 16%, var(--surface));
+    border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+  }
+
+  .chat-bubble-assistant {
+    margin-right: auto;
+    max-width: min(46rem, 92%);
+    border-radius: 1rem 1rem 1rem 0.25rem;
+  }
+
+  /* status chips */
+  .shinrai-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    border-radius: 9999px;
+    padding: 0.125rem 0.5rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+  }
+
+  .shinrai-badge-accent {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--accent);
+  }
+
+  .shinrai-badge-muted {
+    background: color-mix(in srgb, var(--line) 50%, transparent);
+    color: var(--color-muted);
+  }
+
+  /* skeleton + spinner (DESIGN-LANGUAGE §6) */
+  .shinrai-skeleton {
+    border-radius: 0.375rem;
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--line) 55%, transparent) 0%,
+      color-mix(in srgb, var(--line) 25%, transparent) 50%,
+      color-mix(in srgb, var(--line) 55%, transparent) 100%
+    );
+    background-size: 200% 100%;
+    animation: skeleton-shimmer 1.5s ease-in-out infinite;
+  }
+
+  .shinrai-spinner {
+    width: 1rem;
+    height: 1rem;
+    border-radius: 9999px;
+    border: 2px solid color-mix(in srgb, var(--line) 60%, transparent);
+    border-top-color: var(--accent);
+    animation: spin 0.7s linear infinite;
+  }
+
+  /* calendar hour grid */
+  .cal-hour-grid {
+    display: grid;
+    grid-template-columns: 3rem repeat(7, minmax(0, 1fr));
+    grid-auto-rows: var(--cal-hour-h, 3rem);
+  }
+
+  .cal-hour-label {
+    font-size: 0.625rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-muted);
+    padding-right: 0.5rem;
+    text-align: right;
+    border-right: 1px solid var(--line);
+  }
+
+  .cal-day-col {
+    position: relative;
+    border-right: 1px solid var(--line);
+    background: rgb(255 255 255 / 0.28);
+  }
+
+  [data-theme="dark"] .cal-day-col {
+    background: rgb(31 28 25 / 0.35);
+  }
+
+  .cal-day-col-today {
+    background: color-mix(in srgb, var(--accent) 8%, rgb(255 255 255 / 0.28));
+  }
+
+  [data-theme="dark"] .cal-day-col-today {
+    background: color-mix(in srgb, var(--accent) 10%, rgb(31 28 25 / 0.35));
+  }
+
+  .cal-event-block {
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    z-index: 2;
+    overflow: hidden;
+    border-radius: 0.375rem;
+    padding: 0.25rem 0.375rem;
+    font-size: 0.6875rem;
+    line-height: 1.25;
+    color: white;
+    background: var(--accent);
+    box-shadow: var(--shadow-1);
+    border: 1px solid color-mix(in srgb, white 20%, transparent);
+    text-align: left;
+    transition: filter var(--duration-fast) ease, transform var(--duration-fast) ease;
+  }
+
+  .cal-event-block:hover {
+    filter: brightness(1.06);
+    transform: scale(1.01);
+  }
+
+  .cal-now-line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: var(--accent);
+    z-index: 3;
+    pointer-events: none;
+  }
+
+  .cal-now-line::before {
+    content: "";
+    position: absolute;
+    left: -4px;
+    top: -3px;
+    width: 8px;
+    height: 8px;
+    border-radius: 9999px;
+    background: var(--accent);
+  }
 }
 
 /* ── motion ───────────────────────────────────────────────────────────────── */
@@ -404,6 +703,21 @@ body {
 
 .thinking-shimmer {
   animation: thinking-shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

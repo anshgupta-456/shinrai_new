@@ -6,6 +6,9 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { NavIconApprovals } from "@/components/ui/NavIcons";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
 import { listApprovals, type ApprovalRow } from "@/lib/coreClient";
 import type { ApprovalActionKind } from "@core-events";
@@ -38,12 +41,11 @@ export default function ApprovalsPage() {
     ];
 
     return (
-        <div className="h-full overflow-y-auto">
+        <div className="flex h-full min-h-0 flex-col">
+            <PageHeader title={messages.pendingApprovals} subtitle={messages.approvalsSubtitle} />
+            <div className="min-h-0 flex-1 overflow-y-auto">
             <div className="mx-auto max-w-2xl p-6">
-                <h1 className="font-display mb-4 text-2xl font-semibold">
-                    {messages.pendingApprovals}
-                </h1>
-                <div className="mb-6 flex gap-1 rounded-lg border border-[var(--line)] p-1 text-sm">
+                <div className="mb-6 flex gap-1 rounded-lg border border-[var(--line)] bg-[var(--glass-bg)] p-1 text-sm">
                     {tabs.map((t) => (
                         <button
                             key={t.key}
@@ -60,7 +62,11 @@ export default function ApprovalsPage() {
                     ))}
                 </div>
                 {rows.length === 0 ? (
-                    <p className="text-sm text-[var(--color-muted)]">{messages.noApprovals}</p>
+                    <EmptyState
+                        icon={<NavIconApprovals className="h-7 w-7" />}
+                        title={messages.noApprovals}
+                        description={messages.approvalsEmptyHint}
+                    />
                 ) : tab === "pending" ? (
                     <div className="space-y-4">
                         {rows.map((d) => {
@@ -126,6 +132,7 @@ export default function ApprovalsPage() {
                         ))}
                     </ul>
                 )}
+            </div>
             </div>
         </div>
     );

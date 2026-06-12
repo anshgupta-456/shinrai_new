@@ -7,11 +7,12 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { useApp } from "@/lib/app-context";
+import { productPath } from "@/lib/product-routes";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 export function GlobalSearch() {
-    const { messages } = useApp();
+    const { messages, product } = useApp();
     const router = useRouter();
     const [q, setQ] = useState("");
     const inputRef = useRef<HTMLInputElement>(null);
@@ -36,10 +37,10 @@ export function GlobalSearch() {
                 e.preventDefault();
                 const query = q.trim();
                 if (!query) return;
-                router.push(`/brain?q=${encodeURIComponent(query)}`);
+                router.push(`${productPath(product, "brain")}?q=${encodeURIComponent(query)}`);
             }}
         >
-            <div className="flex w-full max-w-xl items-center overflow-hidden rounded-full border border-[var(--line)] bg-[color-mix(in_srgb,var(--line)_18%,transparent)] focus-within:border-[var(--accent)]">
+            <div className="glass-input flex w-full max-w-xl items-center overflow-hidden rounded-full border border-[var(--glass-border)] shadow-[var(--shadow-1)] focus-within:border-[color-mix(in_srgb,var(--accent)_40%,var(--line))] focus-within:shadow-[0_0_0_3px_color-mix(in_srgb,var(--accent)_12%,transparent)]">
                 <input
                     ref={inputRef}
                     name="global-search"

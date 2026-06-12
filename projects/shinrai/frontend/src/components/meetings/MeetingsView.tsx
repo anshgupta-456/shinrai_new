@@ -10,6 +10,7 @@
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { Markdown } from "@/components/trace/Markdown";
 import { MeetingAudio } from "@/components/meetings/MeetingAudio";
+import { SkeletonThreadList } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import {
     listApprovals,
@@ -131,7 +132,7 @@ export function MeetingsView({
         <div className="flex h-full min-h-0 flex-col gap-6 overflow-y-auto lg:flex-row lg:overflow-hidden">
             <section className="lg:min-h-0 lg:w-[38%] lg:overflow-y-auto">
                 {loading ? (
-                    <p className="text-sm text-[var(--color-muted)]">…</p>
+                    <SkeletonThreadList count={4} />
                 ) : events.length === 0 ? (
                     <p className="text-sm text-[var(--color-muted)]">{messages.noMeetings}</p>
                 ) : (

@@ -1,0 +1,113 @@
+/** Inline nav glyphs — stroke-only, token-colored, no external icon deps. */
+
+type IconProps = { className?: string };
+
+export function NavIconAssistant({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <path d="M12 3c-4 0-7 2.5-7 6v8l3-2 2 2 2-2 2 2 2-2 3 2V9c0-3.5-3-6-7-6z" strokeLinejoin="round" />
+            <circle cx="9" cy="10" r="1" fill="currentColor" stroke="none" />
+            <circle cx="15" cy="10" r="1" fill="currentColor" stroke="none" />
+        </svg>
+    );
+}
+
+export function NavIconEmail({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <rect x="3" y="5" width="18" height="14" rx="2" />
+            <path d="m3 7 9 6 9-6" strokeLinejoin="round" />
+        </svg>
+    );
+}
+
+export function NavIconCalendar({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <rect x="3" y="4" width="18" height="18" rx="2" />
+            <path d="M3 10h18M8 2v4M16 2v4" strokeLinecap="round" />
+        </svg>
+    );
+}
+
+export function NavIconMeetings({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <path d="M4 6h16v12H4z" strokeLinejoin="round" />
+            <path d="M8 10h8M8 14h5" strokeLinecap="round" />
+        </svg>
+    );
+}
+
+export function NavIconFiles({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <path d="M8 4h8l4 4v12H8z" strokeLinejoin="round" />
+            <path d="M16 4v4h4" strokeLinejoin="round" />
+        </svg>
+    );
+}
+
+export function NavIconBrain({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <circle cx="11" cy="11" r="7" />
+            <path d="m20 20-4-4" strokeLinecap="round" />
+        </svg>
+    );
+}
+
+export function NavIconApprovals({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <circle cx="12" cy="12" r="9" />
+            <path d="m8 12 2.5 2.5L16 9" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+    );
+}
+
+export function NavIconSettings({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" strokeLinecap="round" />
+        </svg>
+    );
+}
+
+export function NavIconGrading({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <path d="M6 4h12v16H6z" strokeLinejoin="round" />
+            <path d="M9 8h6M9 12h6M9 16h4" strokeLinecap="round" />
+        </svg>
+    );
+}
+
+export function NavIconExams({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <path d="M7 3h7l5 5v13H7z" strokeLinejoin="round" />
+            <path d="M14 3v5h5" strokeLinejoin="round" />
+            <path d="M10 13h6M10 17h4" strokeLinecap="round" />
+        </svg>
+    );
+}
+
+const NAV_ICONS = {
+    assistant: NavIconAssistant,
+    email: NavIconEmail,
+    calendar: NavIconCalendar,
+    meetings: NavIconMeetings,
+    files: NavIconFiles,
+    brain: NavIconBrain,
+    approvals: NavIconApprovals,
+    settings: NavIconSettings,
+    grading: NavIconGrading,
+    exams: NavIconExams,
+} as const;
+
+export function NavIcon({ name, className = "" }: { name: keyof typeof NAV_ICONS; className?: string }) {
+    const Icon = NAV_ICONS[name];
+    return <Icon className={`h-4 w-4 shrink-0 ${className}`.trim()} />;
+}

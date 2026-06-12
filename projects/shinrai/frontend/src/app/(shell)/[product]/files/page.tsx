@@ -1,0 +1,81 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import { AgentBriefing } from "@/components/agent/AgentBriefing";
+import { AssistantDock } from "@/components/dock/AssistantDock";
+import { FilesView } from "@/components/files/FilesView";
+import { FileViewer } from "@/components/files/FileViewer";
+import { PageHeader } from "@/components/ui/PageHeader";
+import { useApp } from "@/lib/app-context";
+import { listFiles, type FileRow } from "@/lib/coreClient";
+
+export default function FilesPage() {
+    const { messages, session, product } = useApp();
+    const [selected, setSelected] = useState<FileRow | null>(null);
+    const [fileCount, setFileCount] = useState(0);
+    const [loading, setLoading] = useState(true);
+
+    const refreshCount = useCallback(async () => {
+        if (!session) return;
+        setLoading(true);
+        try {
+            const rows = await listFiles({ token: session.token, product });
+            setFileCount(rows.length);
+        } catch {
+            setFileCount(0);
+        } finally {
+            setLoading(false);
+        }
+    }, [session, product]);
+
+    useEffect(() => {
+        void refreshCount();
+    }, [refreshCount]);
+
+    const statusLine = messages.agentFilesStatus.replace("{n}", String(fileCount));
+
+    return (
+        <div className="flex h-full min-h-0 flex-col">
+            <PageHeader title={messages.files} subtitle={messages.filesSubtitle} />
+            <div className="shrink-0 px-4 pt-3 md:px-5">
+                <AgentBriefing
+                    page="files"
+                    status={statusLine}
+                    loading={loading}
+                    actions={[
+                        { label: messages.agentFilesBrief, prompt: messages.agentFilesBriefPrompt },
+                        { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
+                        { label: messages.dockAskFile, prompt: messages.dockAskFilePrompt },
+                    ]}
+                />
+            </div>
+            <div className="flex min-h-0 flex-1 gap-4 p-4 md:px-5">
+                <div
+                    className={`min-h-0 overflow-y-auto ${selected ? "hidden lg:block lg:w-1/2" : "flex-1"}`}
+                >
+                    <FilesView onSelect={setSelected} />
+                </div>
+                {selected && (
+                    <div className="min-h-0 flex-1">
+                        <FileViewer row={selected} onClose={() => setSelected(null)} />
+                    </div>
+                )}
+            </div>
+            <AssistantDock
+                page="files"
+                context={
+                    selected
+                        ? `Selected file: ${selected.name} (kind: ${selected.kind}, ${selected.size_bytes} bytes, uploaded ${selected.created_at})`
+                        : fileCount > 0
+                          ? `${fileCount} files indexed in the knowledge base.`
+                          : null
+                }
+                suggestions={[
+                    { label: messages.agentFilesBrief, prompt: messages.agentFilesBriefPrompt },
+                    { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
+                    { label: messages.dockAskFile, prompt: messages.dockAskFilePrompt },
+                ]}
+            />
+        </div>
+    );
+}

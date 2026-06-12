@@ -28,7 +28,7 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
             <Sidebar open={navOpen} onClose={() => setNavOpen(false)} />
             <div className="flex min-w-0 flex-1 flex-col">
                 <TopBar onMenu={() => setNavOpen(true)} />
-                <div id="shinrai-main" className="washi flex-1 overflow-hidden">{children}</div>
+                <div id="shinrai-main" className="washi min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
                 <ToastHost />
             </div>
         </div>

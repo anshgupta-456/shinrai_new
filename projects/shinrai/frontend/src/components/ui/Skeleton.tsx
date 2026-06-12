@@ -1,0 +1,64 @@
+/** Loading placeholders — DESIGN-LANGUAGE §6: no spinner-only loading. */
+
+export function Skeleton({ className = "" }: { className?: string }) {
+    return <div className={`shinrai-skeleton ${className}`.trim()} aria-hidden="true" />;
+}
+
+export function SkeletonText({ lines = 3 }: { lines?: number }) {
+    return (
+        <div className="space-y-2.5" aria-hidden="true">
+            {Array.from({ length: lines }, (_, i) => (
+                <Skeleton key={i} className={`h-3 ${i === lines - 1 ? "w-3/5" : "w-full"}`} />
+            ))}
+        </div>
+    );
+}
+
+export function SkeletonThreadList({ count = 6 }: { count?: number }) {
+    return (
+        <ul className="divide-y divide-[var(--line)]" aria-hidden="true">
+            {Array.from({ length: count }, (_, i) => (
+                <li key={i} className="flex gap-3 px-3 py-2.5">
+                    <Skeleton className="h-9 w-9 shrink-0 rounded-full" />
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                        <div className="flex justify-between gap-2">
+                            <Skeleton className="h-3.5 w-2/5" />
+                            <Skeleton className="h-3 w-10" />
+                        </div>
+                        <Skeleton className="h-3 w-4/5" />
+                        <Skeleton className="h-2.5 w-full" />
+                    </div>
+                </li>
+            ))}
+        </ul>
+    );
+}
+
+export function SkeletonCalendarGrid() {
+    return (
+        <div className="flex flex-1 flex-col gap-2 p-4" aria-hidden="true">
+            <Skeleton className="h-8 w-48" />
+            <div className="grid flex-1 grid-cols-8 gap-1">
+                {Array.from({ length: 8 * 10 }, (_, i) => (
+                    <Skeleton key={i} className="min-h-[2.5rem] rounded-md" />
+                ))}
+            </div>
+        </div>
+    );
+}
+
+export function LoadingPane({ label }: { label: string }) {
+    return (
+        <div
+            className="flex min-h-0 flex-1 flex-col items-center justify-center gap-4 p-8"
+            role="status"
+            aria-live="polite"
+        >
+            <div className="flex items-center gap-2">
+                <span className="shinrai-spinner" aria-hidden="true" />
+                <span className="text-sm text-[var(--color-muted)]">{label}</span>
+            </div>
+            <SkeletonText lines={2} />
+        </div>
+    );
+}

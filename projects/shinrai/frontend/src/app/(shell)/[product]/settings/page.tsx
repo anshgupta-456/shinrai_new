@@ -3,13 +3,15 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
+import { productPath } from "@/lib/product-routes";
 import type { ThemeMode } from "@/lib/app-context";
 import type { Locale } from "@/lib/i18n";
 import { disconnectGoogle, getGoogleStatus, type GoogleStatus } from "@/lib/coreClient";
 
 export default function SettingsPage() {
-    const { messages, session, locale, setLocale, theme, setTheme } = useApp();
+    const { messages, session, product, locale, setLocale, theme, setTheme } = useApp();
     const [google, setGoogle] = useState<GoogleStatus | null>(null);
     const [busy, setBusy] = useState(false);
     const [toast, setToast] = useState<string | null>(null);
@@ -58,8 +60,9 @@ export default function SettingsPage() {
     }
 
     return (
-        <div className="h-full overflow-y-auto"><div className="mx-auto max-w-lg p-6">
-            <h1 className="font-display mb-6 text-2xl font-semibold">{messages.settings}</h1>
+        <div className="flex h-full min-h-0 flex-col">
+        <PageHeader title={messages.settings} />
+        <div className="min-h-0 flex-1 overflow-y-auto"><div className="mx-auto max-w-lg p-6">
             {toast && (
                 <p className="shinrai-card mb-4 px-4 py-2 text-sm" role="status">
                     {toast}
@@ -96,9 +99,9 @@ export default function SettingsPage() {
             </div>
             <div className="shinrai-card space-y-4 p-6">
                 <label className="block text-sm">
-                    <span className="mb-1 block">{messages.locale}</span>
+                    <span className="mb-1.5 block font-medium">{messages.locale}</span>
                     <select
-                        className="w-full rounded-lg border border-[var(--line)] bg-transparent px-3 py-2"
+                        className="shinrai-field"
                         value={locale}
                         onChange={(e) => setLocale(e.target.value as Locale)}
                     >
@@ -107,9 +110,9 @@ export default function SettingsPage() {
                     </select>
                 </label>
                 <label className="block text-sm">
-                    <span className="mb-1 block">{messages.theme}</span>
+                    <span className="mb-1.5 block font-medium">{messages.theme}</span>
                     <select
-                        className="w-full rounded-lg border border-[var(--line)] bg-transparent px-3 py-2"
+                        className="shinrai-field"
                         value={theme}
                         onChange={(e) => setTheme(e.target.value as ThemeMode)}
                     >
@@ -120,8 +123,9 @@ export default function SettingsPage() {
                 </label>
             </div>
             <p className="mt-4 text-center text-xs text-[var(--color-muted)]">
-                <Link href="/assistant">{messages.assistant}</Link>
+                <Link href={productPath(product, "assistant")}>{messages.assistant}</Link>
             </p>
+        </div>
         </div>
         </div>
     );

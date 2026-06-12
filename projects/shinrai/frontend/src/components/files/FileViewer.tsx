@@ -12,6 +12,7 @@
  */
 import { Markdown } from "@/components/trace/Markdown";
 import { useApp } from "@/lib/app-context";
+import { productPath } from "@/lib/product-routes";
 import {
     getFileContent,
     getFilePage,
@@ -155,7 +156,10 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                     />
                 )}
                 {renderable && !img && !unavailable && (
-                    <p className="text-sm text-[var(--color-muted)]">…</p>
+                    <div className="space-y-2" aria-hidden="true">
+                        <div className="shinrai-skeleton h-4 w-32" />
+                        <div className="shinrai-skeleton aspect-[4/3] w-full rounded-lg" />
+                    </div>
                 )}
                 {textual && text !== null && (
                     <pre className="text-xs leading-relaxed whitespace-pre-wrap">{text}</pre>
@@ -181,7 +185,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                         </dl>
                         <Link
                             className="shinrai-btn shinrai-btn-ghost text-xs"
-                            href={`/assistant?prefill=${encodeURIComponent(`${displayName(row)}: `)}`}
+                            href={`${productPath(product, "assistant")}?prefill=${encodeURIComponent(`${displayName(row)}: `)}`}
                         >
                             {messages.askAboutFile}
                         </Link>

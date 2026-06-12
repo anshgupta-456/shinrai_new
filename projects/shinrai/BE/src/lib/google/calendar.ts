@@ -57,6 +57,15 @@ export async function listEvents(
     return (data.items ?? []).map(mapEvent);
 }
 
+/** Google requires a zone when dateTime carries no offset (model-minted
+ *  times are usually local-naive, e.g. "2026-06-13T10:00:00"). */
+const DEFAULT_TZ = process.env.SHINRAI_DEFAULT_TZ || "Asia/Tokyo";
+
+function gcalTime(dateTime: string): { dateTime: string; timeZone?: string } {
+    const hasOffset = /(?:Z|[+-]\d{2}:?\d{2})$/.test(dateTime.trim());
+    return hasOffset ? { dateTime } : { dateTime, timeZone: DEFAULT_TZ };
+}
+
 export async function createEvent(
     accessToken: string,
     args: {
@@ -78,8 +87,8 @@ export async function createEvent(
         summary: args.title,
         description: args.notes ?? "",
         location: args.location ?? "",
-        start: { dateTime: args.starts_at },
-        end: { dateTime: args.ends_at },
+        start: gcalTime(args.starts_at),
+        end: gcalTime(args.ends_at),
     };
     if (attendeeList.length) body.attendees = attendeeList;
     if (args.nonce) {
@@ -120,8 +129,8 @@ export async function updateEvent(
     if (args.title) patch.summary = args.title;
     if (args.notes) patch.description = args.notes;
     if (args.location) patch.location = args.location;
-    if (args.starts_at) patch.start = { dateTime: args.starts_at };
-    if (args.ends_at) patch.end = { dateTime: args.ends_at };
+    if (args.starts_at) patch.start = gcalTime(args.starts_at);
+    if (args.ends_at) patch.end = gcalTime(args.ends_at);
     if (args.nonce) {
         patch.extendedProperties = { private: { shinrai_nonce: args.nonce } };
     }
