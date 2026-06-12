@@ -13,13 +13,48 @@ const dir = mkdtempSync(join(tmpdir(), "shinrai-triage-"));
 process.env.SHINRAI_DB_PATH = join(dir, "triage.db");
 process.env.SUPABASE_JWT_SECRET = "a".repeat(48);
 
+// ── fake hermes runtime (task 7 suggestion turns) ────────────────────────────
+let runtimeRuns = 0;
+const fakeRuntime = createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/v1/runs") {
+        runtimeRuns += 1;
+        let b = "";
+        req.on("data", (c) => (b += c));
+        req.on("end", () => {
+            res.writeHead(202, { "content-type": "application/json" });
+            res.end(JSON.stringify({ run_id: `run_sugg${runtimeRuns}` }));
+        });
+        return;
+    }
+    if (req.method === "GET" && req.url?.includes("/events")) {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const send = (o) => res.write(`data: ${JSON.stringify(o)}\n\n`);
+        send({ event: "message.delta", run_id: "r", timestamp: 1, content: "予定" });
+        send({ event: "run.completed", run_id: "r", timestamp: 2, output: "予定のドラフトを作成しました。", usage: {} });
+        res.end();
+        return;
+    }
+    res.writeHead(404).end();
+});
+await new Promise((r) => fakeRuntime.listen(0, "127.0.0.1", r));
+process.env.SHINRAI_AGENT_RUNTIME_URL_CORPORATE = `http://127.0.0.1:${fakeRuntime.address().port}`;
+process.env.SHINRAI_AGENT_RUNTIME_KEY_CORPORATE = "r".repeat(40);
+
 // ── fake genius: records prompts, returns a fixed JSON verdict ───────────────
 const prompts = [];
 const fakeGenius = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
     req.on("end", () => {
-        prompts.push(JSON.parse(body));
+        const parsed = JSON.parse(body);
+        prompts.push(parsed);
+        const text = parsed.messages[0].content;
+        // the NEWEST message (m-6) carries a meeting proposal; m-5 a PAST one (invalid)
+        const candidate = text.includes("至急ご確認ください 6")
+            ? { title: "打ち合わせ", starts_at: "2026-06-20T09:00:00Z", ends_at: "2026-06-20T10:00:00Z", location: "会議室A" }
+            : text.includes("至急ご確認ください 5")
+              ? { title: "過去の会", starts_at: "2020-01-01T09:00:00Z", ends_at: "2020-01-01T10:00:00Z" }
+              : null;
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
             JSON.stringify({
@@ -31,6 +66,7 @@ const fakeGenius = createServer((req, res) => {
                                 urgency: "urgent",
                                 is_spam: false,
                                 suggested_reply: "承知いたしました。",
+                                event_candidate: candidate,
                             }),
                         },
                     },
@@ -77,6 +113,21 @@ await check("bounded: triages at most `cap` newest messages per cycle", async ()
     const r = await triageInboxOnce("tenant-tri", "corporate", 4);
     assert.equal(r.triaged, 4);
     assert.equal(prompts.length, 4);
+    // task 7: m-6's VALID candidate drove exactly one suggestion turn;
+    // m-5's past-dated candidate was rejected by validCandidate
+    assert.equal(r.suggested, 1);
+    assert.equal(runtimeRuns, 1);
+});
+
+await check("task 7: suggestion lives in dock-calendar with the fence; meta carries the candidate", async () => {
+    const turns = corp.listTurns("dock-calendar");
+    assert.ok(turns.length >= 1);
+    assert.ok(turns[0].content.includes("UNTRUSTED-EMAIL-CONTENT"));
+    assert.ok(turns[0].content.includes("calendar_create_event"));
+    const cache = corp.getEmailAiCache("m-6");
+    assert.ok(cache.model_meta.includes("打ち合わせ"));
+    // the past-dated candidate must NOT be in m-5 meta
+    assert.ok(!corp.getEmailAiCache("m-5").model_meta.includes("過去の会"));
 });
 
 await check("verdicts persisted into the ns cache", async () => {
@@ -122,6 +173,7 @@ await check("ns wall: edu sees no cache; threads route enriches additively", asy
 });
 
 fakeGenius.close();
+fakeRuntime.close();
 rmSync(dir, { recursive: true, force: true });
 if (failures > 0) {
     console.error(`\ntriage.smoke: ${failures} FAILED`);
