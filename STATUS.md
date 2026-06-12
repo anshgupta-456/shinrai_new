@@ -10,6 +10,25 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
 **→ NEXT: P9·4 email read+triage (w/ injection hardening, BE/runtime lane) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
 
+## ✅ P9·4 TASKS 5+6(BE) SHIPPED + LIVE (2026-06-12 night — audit loop cont.)
+- **Task 5 closed as ALREADY-ACTIVE** (verified, nothing built): tool_result_storage +
+  enforce_turn_budget run unconditionally in agent/tool_executor.py (persist >100k chars/
+  result, 200k/turn budget, read_file unbounded) — the plan's "enable" was a no-op.
+- **Task 6 BE half LIVE**: triage cache job — ≤4 newest uncached messages classified per
+  sync tick (genius, json_object, UNTRUSTED-fenced bodies), idempotent via email_ai_cache;
+  /agent/inbox/threads enriched with an additive `triage` field for the FE rail (Cursor's
+  lane). triage.smoke 5/5 (cap·idempotency·fence·ns-walls). **LIVE: 8/10 real threads
+  classified — Google security alert=urgent, newsletters/job-ads=low, summaries mirror
+  each mail's language.**
+- **Live fixes en route**: undecryptable google_accounts row (tenant-edu-0001×corporate,
+  wrong-key encryption) deleted — the sync poller error loop stopped · dev-login outage
+  (Cursor's 18:40 FE recreate ran without sourcing product.env → ALLOW_DEV_LOGIN=0)
+  fixed by env-correct recreate. 🔑 PM: deploy via ws-product-deploy.sh or `set -a;
+  source ~/.shinrai/product.env` first — and watch uid-501 tar ownership + untracked-file
+  collisions (both bit the WS pulls again tonight).
+- **→ NEXT: P9·4 task 7 (email→calendar extraction as SUGGESTION drafts) · FE triage rail
+  (Cursor) · email triage precision eval (EnronSent, license check first).**
+
 ## ✅ CLEANUP PASS + VISION-ASSIST GATE VERDICT (2026-06-12 late night — founder directive)
 - **Stale purge (verified, not guessed)**: turboquant Dockerfile (zero refs) + tracked
   egg-info cruft deleted (+ *.egg-info/ ignored; node_modules symlink gap closed earlier);
