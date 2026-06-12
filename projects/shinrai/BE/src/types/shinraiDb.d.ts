@@ -155,6 +155,136 @@ export interface GoogleAccountUpsert {
     connected_at?: string;
 }
 
+// ── P9·4 task 1: email/calendar read plane (sync target + triage cache) ─────
+export interface EmailAccountRow {
+    tenant_id: string;
+    product: Product;
+    account_id: string;
+    address: string;
+    provider: string; // 'google' | 'imap' (caldav later)
+    sync_state: string; // provider cursor JSON (Gmail historyId etc.)
+    created_at: string;
+}
+export interface EmailAccountUpsert {
+    account_id: string;
+    address: string;
+    provider: string;
+    sync_state?: string;
+}
+
+export interface InboxThreadRow {
+    tenant_id: string;
+    product: Product;
+    thread_id: string;
+    account_id: string;
+    subject: string;
+    snippet: string;
+    participants: string; // JSON array of addresses
+    labels: string; // JSON array
+    unread: number;
+    message_count: number;
+    last_message_at: string;
+}
+export interface InboxThreadUpsert {
+    thread_id: string;
+    account_id: string;
+    subject: string;
+    snippet?: string;
+    participants?: string;
+    labels?: string;
+    unread?: number;
+    message_count?: number;
+    last_message_at: string;
+}
+
+export interface InboxMessageRow {
+    tenant_id: string;
+    product: Product;
+    message_id: string;
+    thread_id: string;
+    from_addr: string;
+    to_addrs: string; // JSON array
+    cc_addrs: string; // JSON array
+    sent_at: string;
+    snippet: string;
+    body_text: string;
+    labels: string; // JSON array
+}
+export interface InboxMessageUpsert {
+    message_id: string;
+    thread_id: string;
+    from_addr: string;
+    to_addrs?: string;
+    cc_addrs?: string;
+    sent_at: string;
+    snippet?: string;
+    body_text?: string;
+    labels?: string;
+}
+
+export interface CalendarCalRow {
+    tenant_id: string;
+    product: Product;
+    cal_id: string;
+    title: string;
+    source: string; // 'local' | 'google' | 'caldav'
+    sync_token: string;
+    created_at: string;
+}
+export interface CalendarCalUpsert {
+    cal_id: string;
+    title: string;
+    source: string;
+    sync_token?: string;
+}
+
+export interface CalendarEventRow {
+    tenant_id: string;
+    product: Product;
+    event_id: string;
+    cal_id: string;
+    uid: string;
+    title: string;
+    starts_at: string;
+    ends_at: string;
+    rrule: string;
+    location: string;
+    origin: string; // 'local' | 'google' | 'caldav'
+    meta: string;
+}
+export interface CalendarEventUpsert {
+    event_id: string;
+    cal_id: string;
+    uid?: string;
+    title: string;
+    starts_at: string;
+    ends_at: string;
+    rrule?: string;
+    location?: string;
+    origin?: string;
+    meta?: string;
+}
+
+export interface EmailAiCacheRow {
+    tenant_id: string;
+    product: Product;
+    message_id: string;
+    summary: string;
+    urgency: string; // 'urgent' | 'normal' | 'low' | ''
+    is_spam: number;
+    suggested_reply: string;
+    model_meta: string;
+    updated_at: string;
+}
+export interface EmailAiCacheUpsert {
+    message_id: string;
+    summary?: string;
+    urgency?: string;
+    is_spam?: number;
+    suggested_reply?: string;
+    model_meta?: string;
+}
+
 /**
  * ShinraiHandle — every method is implicitly scoped by the (tenant_id, product)
  * baked in at `open()`. There is no method that crosses the namespace; a getX
@@ -218,6 +348,32 @@ export interface ShinraiHandle {
     upsertGoogleAccount(input: GoogleAccountUpsert): GoogleAccountRow;
     /** Remove Google connection; rows removed (0 if none). */
     deleteGoogleAccount(): number;
+
+    // ── P9·4 email/calendar read plane (all IN THIS NS) ─────────────────────
+    upsertEmailAccount(input: EmailAccountUpsert): EmailAccountRow;
+    listEmailAccounts(): EmailAccountRow[];
+    getEmailAccount(accountId: string): EmailAccountRow | null;
+
+    upsertInboxThread(input: InboxThreadUpsert): InboxThreadRow;
+    /** Threads in this ns, newest activity first. */
+    listInboxThreads(limit?: number): InboxThreadRow[];
+    getInboxThread(threadId: string): InboxThreadRow | null;
+
+    upsertInboxMessage(input: InboxMessageUpsert): InboxMessageRow;
+    /** Messages of one thread in this ns, oldest first. */
+    listThreadMessages(threadId: string): InboxMessageRow[];
+    /** Substring search over subject/from/snippet/body in this ns. */
+    searchInboxMessages(query: string, limit?: number): InboxMessageRow[];
+
+    upsertCalendarCal(input: CalendarCalUpsert): CalendarCalRow;
+    listCalendarCals(): CalendarCalRow[];
+
+    upsertCalendarEvent(input: CalendarEventUpsert): CalendarEventRow;
+    /** Events overlapping [fromIso, toIso) in this ns, soonest first. */
+    listCalendarEvents(fromIso: string, toIso: string): CalendarEventRow[];
+
+    upsertEmailAiCache(input: EmailAiCacheUpsert): EmailAiCacheRow;
+    getEmailAiCache(messageId: string): EmailAiCacheRow | null;
 }
 
 /** The DB façade: the only way to obtain a handle is `open(tenantId, product)`. */
