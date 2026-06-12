@@ -3,6 +3,7 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { Router, type Request, type Response } from "express";
+import { getDb } from "../db/shinraiDb.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "../lib/google/client.ts";
 import * as gmail from "../lib/google/gmail.ts";
@@ -44,10 +45,61 @@ export function inboxRouter(): Router {
         });
     }
 
+    // P9·4 task 2 switchover: the synced store is the FIRST read source — a
+    // page refresh costs ZERO Gmail quota once the poller has run. The live
+    // proxy survives only as the pre-first-sync fallback.
+    function storeThreads(req: Request, res: Response, max: number): boolean {
+        const product = productOf(req, res);
+        if (product === null) return true; // response already sent
+        const h = getDb().open(tenantOf(res), product);
+        const rows = h.listInboxThreads(max);
+        if (rows.length === 0) return false;
+        res.setHeader("Cache-Control", "no-store");
+        res.json({
+            threads: rows.map((t) => ({
+                thread_id: t.thread_id,
+                subject: t.subject,
+                from: (JSON.parse(t.participants || "[]")[0] as string) ?? "",
+                snippet: t.snippet,
+                date: t.last_message_at,
+                unread: t.unread > 0,
+                label_ids: JSON.parse(t.labels || "[]"),
+            })),
+        });
+        return true;
+    }
+
+    function storeThread(req: Request, res: Response, threadId: string): boolean {
+        const product = productOf(req, res);
+        if (product === null) return true;
+        const h = getDb().open(tenantOf(res), product);
+        const t = h.getInboxThread(threadId);
+        if (t === null) return false;
+        const msgs = h.listThreadMessages(threadId);
+        if (msgs.length === 0) return false; // metadata-only row → live fetch
+        res.setHeader("Cache-Control", "no-store");
+        res.json({
+            thread: {
+                thread_id: t.thread_id,
+                subject: t.subject,
+                messages: msgs.map((m) => ({
+                    message_id: m.message_id,
+                    from: m.from_addr,
+                    to: (JSON.parse(m.to_addrs || "[]")[0] as string) ?? "",
+                    subject: t.subject,
+                    date: m.sent_at,
+                    body_text: m.body_text,
+                })),
+            },
+        });
+        return true;
+    }
+
     router.get("/inbox/threads", requireAuth, async (req, res) => {
+        const max = Math.min(Number(req.query.limit) || 50, 100);
+        if (storeThreads(req, res, max)) return;
         const tok = await access(req, res);
         if (!tok) return;
-        const max = Math.min(Number(req.query.limit) || 50, 100);
         try {
             const threads = await gmail.listThreads(tok.accessToken, max);
             res.json({ threads });
@@ -57,6 +109,7 @@ export function inboxRouter(): Router {
     });
 
     router.get("/inbox/threads/:id", requireAuth, async (req, res) => {
+        if (storeThread(req, res, req.params.id)) return;
         const tok = await access(req, res);
         if (!tok) return;
         try {
