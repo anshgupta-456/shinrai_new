@@ -10,6 +10,19 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
 **→ NEXT: P9·4 email read+triage (w/ injection hardening, BE/runtime lane) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
 
+## ✅ P9·4 COMPLETE (BE/runtime lane) — task 7 shipped (2026-06-12 night)
+- **Task 7 LIVE**: email→calendar extraction as SUGGESTION — triage's classify now returns
+  an optional event_candidate; deterministic validation (ISO times, ≤8h, plausible window)
+  judges it; a valid candidate drives ONE agent turn per tick in dock-calendar (calendar
+  persona, fenced email) where the AGENT decides whether to mint calendar_create_event —
+  the BE never mints, landing stays human-approved (the plan's explicit REFUSE honored).
+  triage.smoke 6/6 incl. past-date rejection + per-tick cap vs a fake runtime. Deployed;
+  activates organically on the next real scheduling email.
+- **P9·4 ledger: tasks 1-7 done in the BE/runtime lane** (1 data plane · 2 sync · 3 read
+  tools+channel · 4 injection hardening · 5 verified already-active · 6 triage cache ·
+  7 extraction suggestions). Remaining: task 6 FE triage rail (Cursor's lane) ·
+  EnronSent triage-precision eval (license check first).
+
 ## ✅ P9·4 TASKS 5+6(BE) SHIPPED + LIVE (2026-06-12 night — audit loop cont.)
 - **Task 5 closed as ALREADY-ACTIVE** (verified, nothing built): tool_result_storage +
   enforce_turn_budget run unconditionally in agent/tool_executor.py (persist >100k chars/
