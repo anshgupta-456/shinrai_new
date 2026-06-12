@@ -265,10 +265,11 @@ export function chatsRouter(): Router {
             res.json({ suggestions: [] });
             return;
         }
+        const prod = productOf(req, res);
+        if (prod === null) return;
         let memoryCtx = "";
         try {
-            const prod = productOf(req, res);
-            const ep = prod ? episodicBlock(tenantOf(res), prod, chatId) : null;
+            const ep = episodicBlock(tenantOf(res), prod, chatId);
             if (ep) memoryCtx = `${ep.block}\n\n`;
         } catch {
             memoryCtx = "";
@@ -276,6 +277,10 @@ export function chatsRouter(): Router {
         const transcript =
             memoryCtx +
             turns.map((t) => `${t.role}: ${t.content.slice(0, 700)}`).join("\n");
+        const productHint =
+            prod === "education"
+                ? "Product: Education (grading, exams, knowledge)."
+                : "Product: Corporate (email, calendar, meetings, files, knowledge).";
         const geniusUrl = process.env.SHINRAI_GENIUS_URL || "http://host.docker.internal:8003/v1";
         try {
             const r = await fetch(`${geniusUrl.replace(/\/+$/, "")}/chat/completions`, {
@@ -292,9 +297,11 @@ export function chatsRouter(): Router {
                         {
                             role: "user",
                             content:
-                                "Given this assistant conversation, propose 3 SHORT follow-up questions " +
-                                "the user would plausibly ask next (same language as the conversation, " +
-                                "≤9 words each). Respond ONLY {\"suggestions\":[\"…\",\"…\",\"…\"]}.\n\n" +
+                                `${productHint}\nGiven this assistant conversation, propose 3 SHORT follow-up ` +
+                                "suggestions the user would plausibly tap next. Same language as the conversation. " +
+                                "Each item: label (≤9 words, chip text) and prompt (1–2 actionable sentences " +
+                                "the user would send — include tool/moat hints when a write is implied). " +
+                                'Respond ONLY {"suggestions":[{"label":"…","prompt":"…"},…]}.\n\n' +
                                 transcript,
                         },
                     ],
@@ -310,9 +317,28 @@ export function chatsRouter(): Router {
             const content = body.choices?.[0]?.message?.content ?? "";
             const m = /\{[\s\S]*\}/.exec(content);
             const parsed = m ? (JSON.parse(m[0]) as { suggestions?: unknown }) : null;
-            const suggestions = Array.isArray(parsed?.suggestions)
-                ? parsed.suggestions.filter((x): x is string => typeof x === "string").slice(0, 3)
-                : [];
+            const raw = parsed?.suggestions;
+            const suggestions: { label: string; prompt: string }[] = [];
+            if (Array.isArray(raw)) {
+                for (const item of raw) {
+                    if (typeof item === "string" && item.trim()) {
+                        const t = item.trim();
+                        suggestions.push({ label: t, prompt: t });
+                    } else if (
+                        item &&
+                        typeof item === "object" &&
+                        typeof (item as { label?: unknown }).label === "string"
+                    ) {
+                        const label = (item as { label: string }).label.trim();
+                        const prompt =
+                            typeof (item as { prompt?: unknown }).prompt === "string"
+                                ? (item as { prompt: string }).prompt.trim()
+                                : label;
+                        if (label) suggestions.push({ label, prompt: prompt || label });
+                    }
+                    if (suggestions.length >= 3) break;
+                }
+            }
             res.json({ suggestions });
         } catch {
             res.json({ suggestions: [] });

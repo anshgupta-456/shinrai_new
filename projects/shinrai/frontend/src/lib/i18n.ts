@@ -167,11 +167,23 @@ const en = {
     heroPrompt: "How can I help today?",
     heroSubline: "Grounded answers with citations you can verify — every write goes through your approval.",
     heroCorp1: "Summarize my latest emails",
+    heroCorp1Prompt:
+        "Summarize my latest unread emails. For each thread give a one-line summary, urgency (high/medium/low), and flag anything that needs a reply today.",
     heroCorp2: "What is on my calendar this week?",
+    heroCorp2Prompt:
+        "What is on my calendar this week? Summarize meetings, free blocks, conflicts, and anything I should prepare for.",
     heroCorp3: "Search the knowledge base",
+    heroCorp3Prompt:
+        "Search the knowledge base for information relevant to my work this week. Cite sources with [n] references.",
     heroEdu1: "Grade the latest submission",
+    heroEdu1Prompt:
+        "List uploaded submissions, grade the most recent one using the knowledge base for evidence, and mint a grade draft for my approval.",
     heroEdu2: "Draft exam questions from my sources",
+    heroEdu2Prompt:
+        "Draft five exam questions from indexed source materials in the knowledge base. Number them with answers and points, then mint an exam draft for my approval.",
     heroEdu3: "Search the knowledge base",
+    heroEdu3Prompt:
+        "Search the knowledge base for material relevant to upcoming exams and grading. Cite sources with [n] references.",
     thought: "Thought before answering",
     thoughtFor: "Thought for {s}s",
     retryAnswer: "Retry",
@@ -479,11 +491,23 @@ const ja: Messages = {
     heroPrompt: "今日は何をお手伝いしましょうか？",
     heroSubline: "根拠付きの回答を提示します。送信は必ずあなたの承認を経由します。",
     heroCorp1: "最新のメールを要約して",
+    heroCorp1Prompt:
+        "未読メールを要約してください。各スレッドについて一行要約、緊急度（高/中/低）、本日返信が必要かを示してください。",
     heroCorp2: "今週の予定は？",
+    heroCorp2Prompt:
+        "今週のカレンダーを要約してください。会議、空き時間、競合、準備が必要なものを挙げてください。",
     heroCorp3: "ナレッジベースを検索",
+    heroCorp3Prompt:
+        "今週の業務に関連する情報をナレッジベースで検索し、[n] 形式で出典を引用してください。",
     heroEdu1: "最新の答案を採点して",
+    heroEdu1Prompt:
+        "アップロード済みの答案を一覧し、最新のものをナレッジベースの根拠付きで採点し、承認用の成績ドラフトを作成してください。",
     heroEdu2: "教材から試験問題を作成して",
+    heroEdu2Prompt:
+        "ナレッジベースの教材から試験問題を5問作成してください。番号・解答・配点を付け、承認用の試験ドラフトを作成してください。",
     heroEdu3: "ナレッジベースを検索",
+    heroEdu3Prompt:
+        "試験・採点に関連する資料をナレッジベースで検索し、[n] 形式で出典を引用してください。",
     thought: "回答前に思考しました",
     thoughtFor: "{s}秒間思考しました",
     retryAnswer: "再試行",

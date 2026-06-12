@@ -1,4 +1,7 @@
+import { normalizeSuggestions, type AssistantSuggestion } from "./assistantSuggestions";
 import type { Product } from "./i18n";
+
+export type { AssistantSuggestion };
 
 const PRODUCT_HEADER = "x-shinrai-product";
 
@@ -191,14 +194,17 @@ export async function brainSearch(opts: ApiOptions, query: string): Promise<Brai
 }
 
 
-export async function getSuggestions(opts: ApiOptions, chatId: string): Promise<string[]> {
+export async function getSuggestions(
+    opts: ApiOptions,
+    chatId: string,
+): Promise<AssistantSuggestion[]> {
     const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}/suggest`, {
         method: "POST",
         headers: headers(opts),
     });
     if (!res.ok) return [];
-    const data = (await res.json()) as { suggestions: string[] };
-    return Array.isArray(data.suggestions) ? data.suggestions : [];
+    const data = (await res.json()) as { suggestions?: unknown };
+    return normalizeSuggestions(data.suggestions);
 }
 
 

@@ -6,18 +6,22 @@ import { ChatHistoryRail } from "@/components/chat/ChatHistoryRail";
 import { toast } from "@/components/shell/Toast";
 import { useApp } from "@/lib/app-context";
 import {
+    starterSuggestions,
+    type AssistantSuggestion,
+} from "@/lib/assistantSuggestions";
+import {
     getChatTurns,
     getSuggestions,
+    ingestFile,
     listChats,
     postTurn,
     upsertChat,
     type ChatRow,
 } from "@/lib/coreClient";
-import { ingestFile } from "@/lib/coreClient";
 import { reduceTurnEvent, uiControlOf } from "@/lib/turnReducer";
 import { NavIconAssistant } from "@/components/ui/NavIcons";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 function newId() {
     return `chat_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -47,13 +51,13 @@ export default function AssistantPage() {
     const abortRef = useRef<AbortController | null>(null);
     const [railOpen, setRailOpen] = useState(false);
     const [activeSource, setActiveSource] = useState<{ turnId: string; ref: number } | null>(null);
-    const [suggestions, setSuggestions] = useState<string[]>([]);
+    const [suggestions, setSuggestions] = useState<AssistantSuggestion[]>([]);
 
     const opts = session ? { token: session.token, product } : null;
-    const heroSuggestions =
-        product === "education"
-            ? [messages.heroEdu1, messages.heroEdu2, messages.heroEdu3]
-            : [messages.heroCorp1, messages.heroCorp2, messages.heroCorp3];
+    const heroSuggestions = useMemo(
+        () => starterSuggestions(product, messages),
+        [product, messages],
+    );
 
     const refreshChats = useCallback(async () => {
         if (!opts) return [] as ChatRow[];
@@ -81,7 +85,9 @@ export default function AssistantPage() {
             }
             setSuggestions([]);
             if (opts) {
-                void getSuggestions(opts, id).then(setSuggestions).catch(() => undefined);
+                void getSuggestions(opts, id)
+                    .then((rows) => setSuggestions(rows.length > 0 ? rows : starterSuggestions(product, messages)))
+                    .catch(() => setSuggestions(starterSuggestions(product, messages)));
             }
         },
         [session, product], // eslint-disable-line react-hooks/exhaustive-deps
@@ -93,6 +99,7 @@ export default function AssistantPage() {
         await upsertChat(opts, { chat_id: id, title: "" }).catch(() => undefined);
         setTurns([]);
         setChatId(id);
+        setSuggestions(starterSuggestions(product, messages));
         void refreshChats();
     }, [refreshChats, session, product]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -180,7 +187,7 @@ export default function AssistantPage() {
             );
             void refreshChats();
             void getSuggestions({ token: session.token, product }, chatId)
-                .then(setSuggestions)
+                .then((rows) => setSuggestions(rows.length > 0 ? rows : starterSuggestions(product, messages)))
                 .catch(() => undefined);
         } catch (err) {
             if (err instanceof DOMException && err.name === "AbortError") {
@@ -248,14 +255,15 @@ export default function AssistantPage() {
                                 <p className="mt-2 max-w-md text-sm text-[var(--color-muted)]">{messages.heroSubline}</p>
                             </div>
                             <div className="flex max-w-2xl flex-wrap justify-center gap-2 stagger-in">
-                                {heroSuggestions.map((q) => (
+                                {heroSuggestions.map((s) => (
                                     <button
-                                        key={q}
+                                        key={s.label}
                                         type="button"
                                         className="shinrai-btn shinrai-btn-ghost shinrai-card-interactive text-sm"
-                                        onClick={() => setInput(q)}
+                                        disabled={busy}
+                                        onClick={() => void dispatchMessage(s.prompt)}
                                     >
-                                        {q}
+                                        {s.label}
                                     </button>
                                 ))}
                             </div>
@@ -286,15 +294,15 @@ export default function AssistantPage() {
                 <div className="glass-panel shrink-0 border-t border-[var(--glass-border)] px-4 py-4 md:px-8">
                     {turns.length > 0 && suggestions.length > 0 && (
                         <div className="mb-2 flex flex-wrap gap-1.5">
-                            {suggestions.map((q) => (
+                            {suggestions.map((s) => (
                                 <button
-                                    key={q}
+                                    key={s.label}
                                     type="button"
                                     className="shinrai-btn shinrai-btn-ghost px-2.5 py-1 text-xs"
                                     disabled={busy}
-                                    onClick={() => setInput(q)}
+                                    onClick={() => void dispatchMessage(s.prompt)}
                                 >
-                                    {q}
+                                    {s.label}
                                 </button>
                             ))}
                         </div>
