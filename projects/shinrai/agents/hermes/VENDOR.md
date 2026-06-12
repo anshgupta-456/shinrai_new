@@ -90,6 +90,11 @@ security property may depend on hermes internals.
     - `toolsets.py` — after the SHINRAI_TOOLSETS merge: `TOOLSETS.update(SHINRAI_READ_TOOLSETS)`
       (surfaces shinrai_inbox_read / shinrai_calendar_read — names DISTINCT from the mint
       toolsets so update() never overwrites them and constrained runs can carry reads sans writes).
+11c. (P9·4 live incident) `tools/registry.py` `_module_registers_tools` — skips `._*` AppleDouble
+    artifacts and treats UnicodeDecodeError/ValueError like OSError (return False). A Mac tar
+    sync sprayed 32k `._*.py` resource-fork files over the WS tree and discovery died on the
+    first one, failing EVERY turn. Deploy hygiene fix is separate (COPYFILE_DISABLE=1); this
+    makes discovery robust regardless.
 12. `pyproject.toml` — cloud extras removed (anthropic/exa/firecrawl/parallel-web/fal/edge-tts/
     bedrock/azure-identity/acp/computer-use/messaging-SDKs/…); `messaging` extra = aiohttp only
     (api_server's HTTP server); `hermes-acp` script dropped; py-modules/packages.find pruned.
