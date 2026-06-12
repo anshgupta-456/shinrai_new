@@ -162,7 +162,11 @@ export function MeetingAudio({
                     disabled={uploading || recording}
                     onClick={() => fileInput.current?.click()}
                 >
-                    {uploading ? "…" : messages.uploadAudio}
+                    {uploading ? (
+                        <span className="shinrai-spinner" aria-hidden />
+                    ) : (
+                        messages.uploadAudio
+                    )}
                 </button>
                 <input
                     ref={fileInput}

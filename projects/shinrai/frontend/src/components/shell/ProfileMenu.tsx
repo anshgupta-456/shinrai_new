@@ -111,7 +111,13 @@ export function ProfileMenu() {
                         <span aria-hidden>⚙</span>
                         {messages.settings}
                     </Row>
-                    <Row onClick={() => setSession(null)}>
+                    <Row
+                        onClick={() => {
+                            setSession(null);
+                            setOpen(false);
+                            router.replace("/login");
+                        }}
+                    >
                         <span aria-hidden>↪</span>
                         {messages.signOut}
                     </Row>

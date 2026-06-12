@@ -14,6 +14,7 @@ import type { InboxThreadDetail, InboxThreadSummary } from "@/lib/coreClient";
 interface MessagePaneProps {
     thread: InboxThreadDetail | null;
     loading: boolean;
+    onBack?: () => void;
 }
 
 function MessageSkeleton() {
@@ -35,7 +36,7 @@ function MessageSkeleton() {
     );
 }
 
-export function MessagePane({ thread, loading }: MessagePaneProps) {
+export function MessagePane({ thread, loading, onBack }: MessagePaneProps) {
     const { messages, locale, product } = useApp();
     if (loading) {
         return <MessageSkeleton />;
@@ -54,6 +55,17 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
     const loc = locale === "ja" ? "ja-JP" : "en-US";
     return (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {onBack && (
+                <div className="shinrai-pane-header flex items-center gap-2 px-3 py-2 md:hidden">
+                    <button
+                        type="button"
+                        className="shinrai-btn shinrai-btn-ghost px-2.5 py-1 text-sm"
+                        onClick={onBack}
+                    >
+                        ← {messages.backToInbox}
+                    </button>
+                </div>
+            )}
             <header className="shinrai-pane-header px-5 py-4">
                 <h2 className="font-display text-lg font-semibold leading-snug">{thread.subject}</h2>
                 {last && (
@@ -70,10 +82,10 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
                 {thread.messages.map((m, idx) => (
                     <article
                         key={m.message_id}
-                        className={`mb-5 max-w-prose rounded-xl border px-4 py-3 text-sm leading-relaxed [overflow-wrap:anywhere] ${
+                        className={`mb-5 max-w-prose rounded-xl px-4 py-3 text-sm leading-relaxed [overflow-wrap:anywhere] ${
                             idx === thread.messages.length - 1
-                                ? "border-[color-mix(in_srgb,var(--accent)_25%,var(--line))] bg-[color-mix(in_srgb,var(--accent)_6%,var(--glass-bg))]"
-                                : "border-[var(--line)] bg-[rgb(255_255_255/0.35)]"
+                                ? "shinrai-email-message-latest"
+                                : "shinrai-email-message"
                         }`}
                     >
                         <p className="mb-2 text-xs font-semibold text-[var(--color-muted)]">
@@ -102,7 +114,7 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
 interface ThreadListProps {
     threads: InboxThreadSummary[];
     selectedId: string | null;
-    onSelect: (id: string) => void;
+    onSelect: (id: string | null) => void;
     loading: boolean;
 }
 
@@ -171,7 +183,7 @@ interface EmailShellProps {
     threads: InboxThreadSummary[];
     thread: InboxThreadDetail | null;
     selectedId: string | null;
-    onSelect: (id: string) => void;
+    onSelect: (id: string | null) => void;
     onRefresh: () => void;
     onCompose: () => void;
     loading: boolean;
@@ -203,7 +215,11 @@ export function EmailShell({
 
     return (
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-            <section className="flex w-full min-w-0 flex-col border-r border-[var(--glass-border)] shinrai-pane md:w-80 lg:w-96">
+            <section
+                className={`flex w-full min-w-0 flex-col border-r border-[var(--glass-border)] shinrai-pane md:w-80 lg:w-96 ${
+                    selectedId ? "hidden md:flex" : "flex"
+                }`}
+            >
                 <div className="shinrai-pane-header flex items-center justify-between px-3 py-2.5">
                     <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
                         {messages.inboxFolder}
@@ -228,8 +244,14 @@ export function EmailShell({
                     loading={loading}
                 />
             </section>
-            <section className="hidden min-w-0 flex-1 shinrai-pane md:flex">
-                <MessagePane thread={thread} loading={detailLoading} />
+            <section
+                className={`min-w-0 flex-1 shinrai-pane ${selectedId ? "flex" : "hidden md:flex"}`}
+            >
+                <MessagePane
+                    thread={thread}
+                    loading={detailLoading}
+                    onBack={selectedId ? () => onSelect(null) : undefined}
+                />
             </section>
         </div>
     );

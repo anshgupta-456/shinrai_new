@@ -480,6 +480,50 @@ body {
     border-radius: 1rem 1rem 1rem 0.25rem;
   }
 
+  /* muted content surfaces — dark-mode safe (no hardcoded white) */
+  .shinrai-surface-subtle {
+    background: color-mix(in srgb, var(--glass-bg) 75%, var(--surface));
+    border: 1px solid var(--line);
+  }
+
+  [data-theme="dark"] .shinrai-surface-subtle {
+    background: color-mix(in srgb, var(--surface) 88%, var(--glass-bg));
+  }
+
+  .shinrai-email-message {
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--surface) 80%, var(--glass-bg));
+  }
+
+  [data-theme="dark"] .shinrai-email-message {
+    background: color-mix(in srgb, var(--surface) 92%, rgb(31 28 25 / 0.4));
+  }
+
+  .shinrai-email-message-latest {
+    border-color: color-mix(in srgb, var(--accent) 25%, var(--line));
+    background: color-mix(in srgb, var(--accent) 6%, var(--glass-bg));
+  }
+
+  [data-theme="dark"] .shinrai-email-message-latest {
+    background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  }
+
+  .cal-week-shell {
+    background: color-mix(in srgb, var(--glass-bg) 70%, transparent);
+  }
+
+  [data-theme="dark"] .cal-week-shell {
+    background: color-mix(in srgb, var(--surface) 55%, transparent);
+  }
+
+  .cal-week-empty-overlay {
+    background: color-mix(in srgb, var(--surface) 72%, transparent);
+  }
+
+  [data-theme="dark"] .cal-week-empty-overlay {
+    background: color-mix(in srgb, var(--surface) 85%, rgb(0 0 0 / 0.35));
+  }
+
   /* status chips */
   .shinrai-badge {
     display: inline-flex;

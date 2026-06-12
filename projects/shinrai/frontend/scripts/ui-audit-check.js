@@ -16,7 +16,7 @@
   const navLinks = [...document.querySelectorAll("a.shinrai-nav-link, a[class*='shinrai-nav-link']")];
   const path = location.pathname;
   const activeNav = navLinks.find((a) => a.className.includes("shinrai-nav-link-active"));
-  if (navLinks.length && !activeNav && !path.includes("/education")) {
+  if (navLinks.length && !activeNav) {
     issues.push("NO_ACTIVE_NAV");
   }
   const brokenImgs = [...document.images].filter((img) => img.naturalWidth === 0 && img.src);

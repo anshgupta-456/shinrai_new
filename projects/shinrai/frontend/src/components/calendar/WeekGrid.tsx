@@ -76,9 +76,9 @@ export function WeekGrid({ weekStart, events, onSelect }: WeekGridProps) {
             : null;
 
     return (
-        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--line)] bg-[rgb(255_255_255/0.25)] shadow-[var(--shadow-1)]">
+        <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--line)] cal-week-shell shadow-[var(--shadow-1)]">
             {weekEmpty && (
-                <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[rgb(255_255_255/0.55)] text-sm text-[var(--color-muted)] backdrop-blur-[2px]">
+                <div className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 cal-week-empty-overlay text-sm text-[var(--color-muted)] backdrop-blur-[2px]">
                     <p>{messages.noEventsThisWeek}</p>
                     {nextEvent && (
                         <button

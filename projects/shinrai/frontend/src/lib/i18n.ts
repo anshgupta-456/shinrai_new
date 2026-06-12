@@ -291,7 +291,8 @@ const en = {
     agentExamsStatus: "{sources} sources · {records} exam records",
     agentExamsDraftBatch: "Draft from sources",
     agentExamsDraftBatchPrompt:
-        "Review uploaded exam sources and draft a balanced exam (5–8 questions with answers and points). Mint for my approval when ready.",
+        "Draft exam questions from indexed sources with citations, and mint exam records for my approval.",
+    backToInbox: "Back to inbox",
 };
 
 export type MessageKey = keyof typeof en;
@@ -586,6 +587,7 @@ const ja: Messages = {
     agentExamsDraftBatch: "教材から作成",
     agentExamsDraftBatchPrompt:
         "アップロード済みの試験教材を確認し、バランスの取れた試験（5〜8問、解答・配点付き）を作成。準備ができたら承認用ドラフトを作成してください。",
+    backToInbox: "受信トレイに戻る",
 };
 
 export const catalogs: Record<Locale, Messages> = { en: en as Messages, ja };

@@ -379,7 +379,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                     aria-label={messages.attachFile}
                     title={messages.attachFile}
                 >
-                    {attaching ? "…" : "＋"}
+                    {attaching ? <span className="shinrai-spinner" aria-hidden /> : "＋"}
                     <input
                         type="file"
                         name="dock-attachment"
@@ -404,7 +404,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                 </label>
                 <input
                     name="dock-ask"
-                    className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-transparent px-3 py-2 text-sm"
+                    className="glass-input min-w-0 flex-1 rounded-lg px-3 py-2 text-sm"
                     placeholder={messages.dockPlaceholder}
                     aria-label={messages.dockPlaceholder}
                     value={input}
