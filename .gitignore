@@ -17,3 +17,5 @@ research/
 # asr sidecar local env
 projects/shinrai/asr/.venv/
 projects/shinrai/agents/hermes/.venv
+projects/shinrai/agents/hermes/build/
+projects/shinrai/agents/hermes/uv.lock
