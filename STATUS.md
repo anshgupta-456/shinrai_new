@@ -10,6 +10,19 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
 **→ NEXT: P9·4 email read+triage (w/ injection hardening, BE/runtime lane) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
 
+## ✅ CHROME SWEEP COMPLETE + 2 LIVE FE DEFECTS KILLED (2026-06-12 night — audit loop final)
+- **Full human-tester sweep on the product-scoped URLs**: corp all 8 pages + edu all 4 pages,
+  EN+JA (html lang + full JA nav/copy), light+dark (dark twin verified rgb(20,18,16)),
+  **zero console errors**, SKU guard redirects /education/email → assistant, NavIcon 16×16 live.
+  Evidence: worktree .claude/chrome-evidence/sweep-*.png.
+- **💥 Render-loop epidemic RETURNED in the product-scoped pages and is dead again**: 4 new
+  pages (email/calendar/settings/GoogleConnectPanel) re-introduced unstable `apiOpts` in effect
+  deps → 83k requests until ERR_INSUFFICIENT_RESOURCES, the email page's false "Connect Google"
+  state, and today's Gmail quota burn. useMemo-on-primitives fix deployed; post-fix: 88 requests
+  total, 15 real threads render. 🔑 PM: the 2026-06-11 gotcha class needs a lint guard.
+- **Inbox routes now read the synced store FIRST** (zero Gmail quota per page view; live proxy
+  = pre-first-sync fallback only) — the P9·4 task-2 switchover the sweep proved necessary.
+
 ## ✅ P9·4 TASKS 1+3+4 SHIPPED + LIVE-VERIFIED (2026-06-12 evening — audit loop cont.)
 - **Read plane (task 1)**: 6 ns-gated tables (email_accounts/inbox_threads/inbox_messages/
   calendar_cals/calendar_events/email_ai_cache) + inbox-store.smoke (separation mutation-checked).
