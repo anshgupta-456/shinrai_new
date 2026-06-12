@@ -33,14 +33,28 @@ def test_frozen_union_is_exactly_the_10():
     assert "document_ingest" not in src and "ingest" not in members
 
 
+# P9·2 mesh tools live beside the mint tools but NEVER import the mint core.
+# Any new tool file must be classified here deliberately or this guard fires.
+NON_MINT_MESH_TOOLS = ["agent_handover"]
+
+
 def test_exactly_10_mint_tools():
     tools_dir = SHINRAI_ROOT / "agents" / "shinrai" / "tools"
-    mint_modules = sorted(
-        p.stem for p in tools_dir.glob("*.py") if not p.name.startswith("_") and p.name != "__init__.py"
-    )
-    assert mint_modules == sorted(FROZEN_UNION), (
+    tool_files = {
+        p.stem: p for p in tools_dir.glob("*.py") if not p.name.startswith("_") and p.name != "__init__.py"
+    }
+    minters = sorted(name for name, p in tool_files.items() if "_mint" in p.read_text(encoding="utf-8"))
+    assert minters == sorted(FROZEN_UNION), (
         "mint tools no longer 1:1 with the frozen union — ingest must not add write tools"
     )
+    unclassified = sorted(set(tool_files) - set(FROZEN_UNION) - set(NON_MINT_MESH_TOOLS))
+    assert not unclassified, (
+        f"unclassified tool files {unclassified} — classify as mint (frozen union) or NON_MINT_MESH_TOOLS"
+    )
+    for name in NON_MINT_MESH_TOOLS:
+        assert "_mint" not in tool_files[name].read_text(encoding="utf-8"), (
+            f"{name} is declared non-mint but touches the mint core"
+        )
 
 
 def test_ingest_package_never_imports_the_moat():
