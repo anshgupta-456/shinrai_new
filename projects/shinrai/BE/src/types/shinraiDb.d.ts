@@ -381,6 +381,8 @@ export interface ShinraiDB {
     /** Open a namespace-locked handle. Both args are required; there is no
      *  default product (default-DENY happens upstream in currentProduct). */
     open(tenantId: string, product: Product): ShinraiHandle;
+    /** ns KEYS of every connected Google account (BE-internal sync poller). */
+    listGoogleAccountNamespaces(): { tenant_id: string; product: Product }[];
     /** Close the underlying database (tests/shutdown). */
     close(): void;
 }
