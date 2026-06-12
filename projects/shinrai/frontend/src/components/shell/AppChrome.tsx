@@ -29,6 +29,8 @@ const EDU_NAV = [
     { segment: "approvals", key: "approvals" as const },
 ];
 
+type NavItem = (typeof CORP_NAV | typeof EDU_NAV)[number];
+
 function SidebarNav({
     nav,
     product,
@@ -36,7 +38,7 @@ function SidebarNav({
     messages,
     onNavigate,
 }: {
-    nav: typeof CORP_NAV;
+    nav: readonly NavItem[];
     product: ReturnType<typeof useApp>["product"];
     pathname: string;
     messages: ReturnType<typeof useApp>["messages"];
