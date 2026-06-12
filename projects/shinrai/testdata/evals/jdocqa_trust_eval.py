@@ -130,6 +130,8 @@ def ingest_documents(doc_pages: dict[str, list[tuple[int, bytes]]]) -> None:
 
     Image.MAX_IMAGE_PIXELS = None  # eval-side: we downscale below, the sidecar keeps ITS guard
 
+    PART_PAGES = 6  # keep each assembled PDF under the sidecar's 20MB upload cap
+
     for n, (pdf_name, pages) in enumerate(sorted(doc_pages.items()), 1):
         ims = []
         for _, data in pages:
@@ -140,45 +142,53 @@ def ingest_documents(doc_pages: dict[str, list[tuple[int, bytes]]]) -> None:
             if max(im.size) > 2880:
                 im.thumbnail((2880, 2880))
             ims.append(im)
-        buf = io.BytesIO()
-        ims[0].save(buf, format="PDF", save_all=True, append_images=ims[1:])
-        buf.seek(0)
-        r = requests.post(
-            INGEST_URL,
-            data={"tenant_id": TENANT, "product": PRODUCT},
-            files={"file": (pdf_name, buf, "application/pdf")},
-            timeout=1800,
-        )
-        r.raise_for_status()
-        payload = r.json()
-        chunks = [
-            {
-                "index": i,
-                "content": c.get("text") or c.get("content") or "",
-                "char_start": c.get("char_start", 0),
-                "char_end": c.get("char_end", 0),
-                "page_start": c.get("page_start", 1),
-                "page_end": c.get("page_end", 1),
-            }
-            for i, c in enumerate(payload.get("chunks", []))
-            if (c.get("text") or c.get("content") or "").strip()
-        ]
-        if not chunks:
-            print(f"[warn] {pdf_name}: 0 chunks from sidecar")
-            continue
-        r2 = requests.post(
-            f"{GBRAIN_URL}/index",
-            json={
-                "tenant_id": TENANT,
-                "product": PRODUCT,
-                "document_id": pdf_name,
-                "title": pdf_name,
-                "chunks": chunks,
-            },
-            timeout=600,
-        )
-        r2.raise_for_status()
-        print(f"[{n}/{len(doc_pages)}] {pdf_name}: {len(pages)} pages → {len(chunks)} chunks indexed")
+        total_chunks = 0
+        for part_no, start in enumerate(range(0, len(ims), PART_PAGES), 1):
+            part = ims[start : start + PART_PAGES]
+            buf = io.BytesIO()
+            # resolution=300 → MediaBox = pixels/300*72 pt (real scanner
+            # geometry); pixel-dims-as-points pages are 40-inch MediaBoxes the
+            # sidecar's 300dpi render budget correctly refuses
+            part[0].save(buf, format="PDF", save_all=True, append_images=part[1:], resolution=300.0)
+            buf.seek(0)
+            doc_id = pdf_name if len(ims) <= PART_PAGES else f"{pdf_name}::p{part_no}"
+            r = requests.post(
+                INGEST_URL,
+                data={"tenant_id": TENANT, "product": PRODUCT},
+                files={"file": (pdf_name, buf, "application/pdf")},
+                timeout=1800,
+            )
+            r.raise_for_status()
+            payload = r.json()
+            chunks = [
+                {
+                    "index": i,
+                    "content": c.get("text") or c.get("content") or "",
+                    "char_start": c.get("char_start", 0),
+                    "char_end": c.get("char_end", 0),
+                    "page_start": c.get("page_start", 1),
+                    "page_end": c.get("page_end", 1),
+                }
+                for i, c in enumerate(payload.get("chunks", []))
+                if (c.get("text") or c.get("content") or "").strip()
+            ]
+            if not chunks:
+                print(f"[warn] {doc_id}: 0 chunks from sidecar")
+                continue
+            r2 = requests.post(
+                f"{GBRAIN_URL}/index",
+                json={
+                    "tenant_id": TENANT,
+                    "product": PRODUCT,
+                    "document_id": doc_id,
+                    "title": pdf_name,
+                    "chunks": chunks,
+                },
+                timeout=600,
+            )
+            r2.raise_for_status()
+            total_chunks += len(chunks)
+        print(f"[{n}/{len(doc_pages)}] {pdf_name}: {len(pages)} pages → {total_chunks} chunks indexed")
 
 
 def run_retrieval(questions: list[dict]) -> dict:
@@ -192,7 +202,7 @@ def run_retrieval(questions: list[dict]) -> dict:
             timeout=120,
         )
         r.raise_for_status()
-        docs = [res.get("document_id") for res in r.json().get("results", [])]
+        docs = [str(res.get("document_id", "")).split("::")[0] for res in r.json().get("results", [])]
         scored += 1
         for k in hits:
             if q["pdf_name"] in docs[:k]:

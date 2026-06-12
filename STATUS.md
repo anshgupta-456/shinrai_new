@@ -8,7 +8,24 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 
 **P4 build ladder steps 7–10 SHIPPED on main** (GBrain · FE shell · TRUST verifier · persona mesh skeleton).
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
-**→ NEXT: P9·3 eval builds (JDocQA TRUST-bbox · NDL OCR CER — corpora staged) · P9·4 email read+triage (w/ injection hardening) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
+**→ NEXT: P9·4 email read+triage (w/ injection hardening, BE/runtime lane) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
+
+## ✅ AUDIT LOOP + P9·3 EVALS RECORDED (2026-06-12 afternoon — trust-nothing pass)
+- **All Mac gates green**: moat parity 20/20 + save-gen 6/6 · brain 55 · ingest **102/102**
+  (1 stale guard fixed: mint-vs-mesh tool classification) · BE full chain · FE tsc.
+- **Wire-up matrix**: one real defect fixed — task_create/task_update/vault_put had NO
+  executors (approve → 501); record executors shipped + **10/10 completeness gate** in
+  record-executors.smoke. Deployed; capability matrix re-run all-PASS through report-gen leg.
+- **P9·3 evals recorded** (testdata/evals/README.md): JDocQA retrieval **hit@1 0.85 /
+  hit@4 0.93 / hit@8 0.97** (60q, 30 OCR'd docs, real chain) · NDL 1870–1940 stress OCR
+  **bigram F1 0.088, 80/80 pages**. Two product bugs the evals surfaced are FIXED: image
+  lane rasterizes at native dpi (was 413ing every image > ~2.9MP) · OCR transport cap 64MB
+  env-tunable. TRUST bbox-IoU = founder-gated (JDocQA rects never published; PDF zip dead
+  → official form request).
+- **⚠ Dual-agent coordination finding**: live FE was serving Cursor's UNCOMMITTED WIP
+  (tar-synced, FE rebuilt 14:19 JST). For the PM: the AppChrome NavIcon call site drops the
+  component's default `h-4 w-4` (nav icons render 191px). FE chrome audit paused until that
+  slice lands; memory saved (dual-agent-live-wip-trap).
 
 ## ✅ FULL RESET + GLASS + REAL-DATA LOOP (2026-06-12 mid-day — founder directive)
 - **Clean slate**: DB (chats/files/approvals) + GBrain ns dbs + blobs wiped (backup
