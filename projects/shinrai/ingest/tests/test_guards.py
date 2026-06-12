@@ -149,3 +149,24 @@ def test_pil_global_ceiling_is_set():
 def test_nul_scrub():
     assert scrub_nul("a\x00b\x00") == "ab"
     assert scrub_nul("清潔なテキスト") == "清潔なテキスト"
+
+
+# ── wrapped-image native-dpi lane (the NDL-eval 413 finding, 2026-06-12) ────
+def test_wrapped_image_parses_at_native_dpi_not_oversampled():
+    """A 1pt=1px wrapped image must be rasterized at native resolution: a
+    normal 12 MPix photo passes the budget at 72 dpi but would explode to
+    ~208 MPix re-rendered at 300 dpi (the old path 413'd every image > ~2.9MPix)."""
+    from shinrai_ingest.adapters.liteparse_text import LiteParseTextParser
+
+    check_pixel_budget(3000, 4000, 72.0)  # native: 12 MPix — allowed
+    with pytest.raises(GuardRejection):   # the old path's effective check
+        check_pixel_budget(3000, 4000, 300.0)
+
+    p = LiteParseTextParser("http://ocr.invalid", dpi=300.0)
+    native = p._native_image_parser()
+    assert native.dpi == 72.0
+    assert native.ocr_server_url == p.ocr_server_url
+    assert native.max_pages == p.max_pages
+    # identity at 72 — no extra instance churn
+    p72 = LiteParseTextParser("http://ocr.invalid", dpi=72.0)
+    assert p72._native_image_parser() is p72
