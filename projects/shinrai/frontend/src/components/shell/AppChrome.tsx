@@ -75,7 +75,7 @@ export function Sidebar({ open = false, onClose }: { open?: boolean; onClose?: (
                             onClick={onClose}
                             className={`shinrai-nav-link min-w-0 ${active ? "shinrai-nav-link-active" : "text-[var(--fg)]"}`}
                         >
-                            <NavIcon name={item.key} className="opacity-80" />
+                            <NavIcon name={item.key} className="h-4 w-4 shrink-0 opacity-80" />
                             <span className="min-w-0 truncate">{messages[item.key]}</span>
                         </Link>
                     );
