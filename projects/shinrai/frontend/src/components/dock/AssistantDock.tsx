@@ -24,6 +24,7 @@ import {
     type ChatRow,
 } from "@/lib/coreClient";
 import { reduceTurnEvent } from "@/lib/turnReducer";
+import { dockContextBanner } from "@/lib/dockContextBanner";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -318,8 +319,11 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
                 )}
             </header>
             {context && (
-                <p className="border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--color-gold)_8%,transparent)] px-4 py-2 text-xs text-[var(--color-muted)]">
-                    {messages.dockContextNote}
+                <p
+                    className="border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--color-gold)_8%,transparent)] px-4 py-2 text-xs leading-snug text-[var(--fg)]"
+                    title={context.split("\n")[0]}
+                >
+                    {dockContextBanner(context, page, messages)}
                 </p>
             )}
             <div className="min-h-0 flex-1 overflow-y-auto p-4" onClick={() => setMenuOpen(false)}>
