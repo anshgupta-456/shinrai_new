@@ -271,6 +271,17 @@ def build_app(
                         "score": score,
                     }
                 )
+
+            # evidence_types filter (additive for memory v2 + team facts).
+            # If caller passes evidence_types: ["memory"] we return only those.
+            # Default (no filter or normal RAG): exclude "memory" so facts never pollute doc search or the Brain console.
+            requested = body.get("evidence_types")
+            if isinstance(requested, list) and requested:
+                allowed = set(str(x) for x in requested)
+                results = [r for r in results if r.get("evidence_type") in allowed]
+            else:
+                results = [r for r in results if r.get("evidence_type") != "memory"]
+
             return {"results": results, "dense_used": dense_used, "rerank_used": rerank_used}
 
         return await run_in_threadpool(work)

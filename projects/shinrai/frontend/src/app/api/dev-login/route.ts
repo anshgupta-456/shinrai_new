@@ -19,9 +19,11 @@ export async function POST(req: Request) {
     if (!DEV_TENANTS.has(tenantId)) {
         return new NextResponse("forbidden", { status: 403 });
     }
-    const token = jwt.sign({ sub: tenantId, role: "authenticated" }, secret, {
+    // Mint a rich token (tid present) so the new requireAuth + tenantOf/principalOf treat it cleanly.
+    // Legacy consumers that only looked at sub still see the tenant id (compat).
+    const token = jwt.sign({ sub: tenantId, tid: tenantId, prd: body.product ?? "corporate", role: "authenticated" }, secret, {
         algorithm: "HS256",
         expiresIn: "12h",
     });
-    return NextResponse.json({ token, product: body.product ?? "corporate" });
+    return NextResponse.json({ token, product: body.product ?? "corporate", tenantId });
 }

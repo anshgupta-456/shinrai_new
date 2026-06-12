@@ -1,0 +1,196 @@
+/**
+ * routes/auth.ts — password login / signup for the default demo landing.
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ *
+ * This is Phase A of GA auth: a real email+password gate that replaces the
+ * tenant-only dev login for public/demo use. The moat, ns walls, and every
+ * store remain unchanged — the only thing that changed is *how* a principal
+ * proves they are allowed to act as a particular (tenant, product) pair.
+ *
+ * Sacred invariants preserved:
+ * - Tenant (ns) always comes from the verified JWT (tid claim or legacy sub),
+ *   never from the request body after login.
+ * - Product is still carried by the X-Shinrai-Product header on every call and
+ *   validated the same way.
+ * - Edu⟂Corp separation is structural in the Handle + user_tenants rows.
+ * - Fail-closed on every bad credential, missing membership, or bad product.
+ *
+ * Flow:
+ *   POST /auth/login  { email, password, product } → 200 { token, tenantId, product }
+ *   POST /auth/signup { email, password, product, displayName? } → same as login (creates + grants)
+ *
+ * The minted token is rich: { sub, tid, prd, role, exp, ... }
+ * Legacy dev-login tokens (sub=tenant only) continue to work for ops.
+ *
+ * After GA OIDC/SAML the same shape JWT will be issued by the IdP adapter.
+ */
+
+import { Router, type Request, type Response } from "express";
+import DatabaseMod from "better-sqlite3";
+import { getDb } from "../db/shinraiDb.ts";
+import { currentProduct, InvalidProductError, type Product } from "../lib/product.ts";
+import { mintAuthToken } from "../middleware/auth.ts";
+
+const DatabaseCtor: any = DatabaseMod;
+
+export function authRouter(): Router {
+    const router = Router();
+
+    /** Validate the product header/body choice and map to the canonical demo tenant. */
+    function resolveMembership(email: string, product: Product): { userId: string; tenantId: string; product: Product } | null {
+        const h = getDb();
+        const user = h.getUserByEmail(email);
+        if (!user) return null;
+        const memberships = h.listUserMemberships(user.user_id);
+        const match = memberships.find((m) => m.product === product);
+        if (!match) return null;
+        return { userId: user.user_id, tenantId: match.tenant_id, product };
+    }
+
+    // POST /auth/login — the primary path for the new landing page.
+    router.post("/login", (req, res) => {
+        const body = (req.body || {}) as { email?: string; password?: string; product?: string };
+        const email = (body.email || "").trim().toLowerCase();
+        const password = body.password || "";
+        if (!email || !password) {
+            res.status(400).json({ error: "bad_request", message: "email and password required" });
+            return;
+        }
+
+        let product: Product;
+        try {
+            // Accept product in body for the login form (the FE sends the chosen cockpit).
+            // We still require the X-Shinrai-Product on subsequent calls; this just selects the membership.
+            product = (body.product as Product) || currentProduct(req);
+        } catch (e) {
+            if (e instanceof InvalidProductError) {
+                res.status(400).json({ error: "invalid_product", message: e.message });
+                return;
+            }
+            throw e;
+        }
+
+        const db = getDb();
+        const user = db.verifyUserPassword(email, password);
+        if (!user) {
+            // Generic message — never distinguish "unknown user" from "wrong password".
+            res.status(401).json({ error: "invalid_credentials" });
+            return;
+        }
+
+        const mem = resolveMembership(email, product);
+        if (!mem) {
+            res.status(403).json({ error: "no_membership", message: "user has no access to the requested product" });
+            return;
+        }
+
+        const token = mintAuthToken({
+            sub: mem.userId,
+            tid: mem.tenantId,
+            prd: mem.product,
+            role: "authenticated",
+            email: user.email,
+        });
+
+        res.setHeader("Cache-Control", "no-store");
+        res.json({
+            ok: true,
+            token,
+            tenantId: mem.tenantId,
+            product: mem.product,
+            displayName: user.display_name || user.email,
+        });
+    });
+
+    // POST /auth/signup — demo self-serve. Creates the user if unknown and grants
+    // membership to the chosen product (both demo tenants for convenience).
+    // In real GA this will be invite + IdP; here it lets visitors use their own
+    // email+pass against the shared demo workspace.
+    router.post("/signup", (req, res) => {
+        const body = (req.body || {}) as { email?: string; password?: string; product?: string; displayName?: string };
+        const email = (body.email || "").trim().toLowerCase();
+        const password = body.password || "";
+        if (!email || !password || password.length < 6) {
+            res.status(400).json({ error: "bad_request", message: "valid email and password (>=6 chars) required" });
+            return;
+        }
+
+        let product: Product;
+        try {
+            product = (body.product as Product) || currentProduct(req);
+        } catch (e) {
+            if (e instanceof InvalidProductError) {
+                res.status(400).json({ error: "invalid_product", message: e.message });
+                return;
+            }
+            throw e;
+        }
+
+        const db = getDb();
+        let user = db.getUserByEmail(email);
+        const now = new Date().toISOString();
+
+        if (!user) {
+            // New principal. For the demo we accept any email; the workspace data is the seeded demo set.
+            // In production tenants this would be replaced by IdP provisioning.
+            const userId = email; // stable, unique, human-readable for demo
+            // eslint-disable-next-line @typescript-eslint/no-var-requires
+            const bcrypt = require("bcryptjs") as typeof import("bcryptjs");
+            const hash = bcrypt.hashSync(password, 10);
+            // Direct write to the global users table using a throwaway connection to the same SQLite file.
+            // This is the only write path for user creation in Phase A; the façade stays minimal.
+            const path = process.env.SHINRAI_DB_PATH || "./.dev-data/shinrai.db";
+            const raw = new DatabaseCtor(path);
+            try {
+                raw.prepare(
+                    `INSERT OR IGNORE INTO users (user_id, email, password_hash, display_name, created_at)
+                     VALUES (?, ?, ?, ?, ?)`,
+                ).run(userId, email, hash, body.displayName || email.split("@")[0], now);
+            } finally {
+                raw.close();
+            }
+            user = db.getUserByEmail(email);
+        }
+
+        if (!user) {
+            res.status(500).json({ error: "internal_error" });
+            return;
+        }
+
+        // Grant the requested membership (and the other for demo convenience).
+        const demoTenants: Array<[string, Product]> = [
+            ["tenant-corp-0001", "corporate"],
+            ["tenant-edu-0001", "education"],
+        ];
+        for (const [tid, prd] of demoTenants) {
+            db.addUserMembership(user.user_id, tid, prd);
+        }
+
+        // Auto-login on successful signup (the common happy path for a demo landing).
+        const mem = resolveMembership(email, product);
+        if (!mem) {
+            res.status(403).json({ error: "no_membership_after_signup" });
+            return;
+        }
+
+        const token = mintAuthToken({
+            sub: mem.userId,
+            tid: mem.tenantId,
+            prd: mem.product,
+            role: "authenticated",
+            email,
+        });
+
+        res.setHeader("Cache-Control", "no-store");
+        res.json({
+            ok: true,
+            token,
+            tenantId: mem.tenantId,
+            product: mem.product,
+            displayName: user.display_name || email,
+            created: true,
+        });
+    });
+
+    return router;
+}

@@ -24,18 +24,36 @@ export type AuthedRequest = Request;
 
 /** The shape `res.locals` carries once `requireAuth` has run. */
 export interface AuthedLocals {
-    /** The verified tenant id (JWT `sub`). Present iff requireAuth passed. */
+    /**
+     * The verified principal (JWT `sub`). For password auth this is the user id
+     * (e.g. "demo-user-0001" or the email). For legacy dev-login tokens this may
+     * still be the tenant id (compat path).
+     */
     userId: string;
+    /**
+     * The namespace tenant id for this session (JWT `tid` when present, else falls
+     * back to `sub` for old dev tokens). All stores open via this value.
+     */
+    tenantId: string;
 }
 
-/** Read the verified tenant from a Response set up by requireAuth. Throws if the
- *  route was wired without requireAuth (programmer error — fail loud, not leak). */
+/** Read the verified namespace tenant id (the value used for all Handle opens). */
 export function tenantOf(res: Response): string {
-    const userId = (res.locals as Partial<AuthedLocals>).userId;
-    if (typeof userId !== "string" || userId.length === 0) {
-        throw new Error("tenantOf called without requireAuth — res.locals.userId is unset");
+    const loc = res.locals as Partial<AuthedLocals>;
+    const tid = loc.tenantId || loc.userId;
+    if (typeof tid !== "string" || tid.length === 0) {
+        throw new Error("tenantOf called without requireAuth — no tenant id in locals");
     }
-    return userId;
+    return tid;
+}
+
+/** Read the verified principal (human user id) when you need the identity above ns. */
+export function principalOf(res: Response): string {
+    const uid = (res.locals as Partial<AuthedLocals>).userId;
+    if (typeof uid !== "string" || uid.length === 0) {
+        throw new Error("principalOf called without requireAuth — res.locals.userId is unset");
+    }
+    return uid;
 }
 
 /** Read + validate the product header, mapping the fail-closed error to a 400.
@@ -75,12 +93,12 @@ function bearer(req: Request): string | null {
 }
 
 /**
- * requireAuth — verify the HS256 JWT, set `res.locals.userId`, else 401.
+ * requireAuth — verify the HS256 JWT, set principal + ns tenant, else 401.
  *
- * Fail-closed at every branch: no Authorization header, wrong scheme, bad
- * signature, wrong alg, expired, or a token without a string `sub` all → 401
- * with no leak of which check failed. On success the handler can trust
- * `res.locals.userId` as the verified tenant.
+ * New shape (password auth): { sub: principal, tid: tenant, prd?: product, ... }
+ * Legacy shape (dev-login): { sub: tenantId, ... } — we treat sub as both for compat.
+ * The ns tenant (tid or sub) is what all data-plane Handles are opened with.
+ * The principal is the human identity for per-user memory / audit.
  */
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
     const token = bearer(req);
@@ -107,6 +125,15 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
         res.status(401).json({ error: "unauthorized", message: "token missing subject" });
         return;
     }
+    // tid takes precedence for the ns; fallback to sub keeps old dev tokens working.
+    const tid = (typeof payload.tid === "string" && payload.tid.length > 0 ? payload.tid : sub) as string;
     (res.locals as AuthedLocals).userId = sub;
+    (res.locals as AuthedLocals).tenantId = tid;
     next();
+}
+
+/** Mint a session JWT for either legacy (sub-only) or rich (sub+tid+prd) shapes. */
+export function mintAuthToken(claims: Record<string, unknown>): string {
+    const secret = jwtSecret();
+    return jwt.sign(claims, secret, { algorithm: "HS256", expiresIn: "12h" });
 }

@@ -50,6 +50,8 @@ import type {
     ShinraiHandle,
     TurnInsert,
     TurnRow,
+    UserRow,
+    UserTenantRow,
 } from "../types/shinraiDb.d.ts";
 
 const DEFAULT_DB_PATH = "./.dev-data/shinrai.db";
@@ -249,6 +251,65 @@ function ensureSchema(db: Database.Database): void {
             model_meta      TEXT NOT NULL DEFAULT '',
             updated_at      TEXT NOT NULL,
             PRIMARY KEY (tenant_id, product, message_id)
+        );
+    `);
+
+    // Global identity layer (users + cross-ns memberships). Not inside any Handle.
+    // Password hashes are bcryptjs cost-10 (demo). Real GA will layer OIDC/SAML on top.
+    db.exec(`
+        CREATE TABLE IF NOT EXISTS users (
+            user_id        TEXT PRIMARY KEY,
+            email          TEXT UNIQUE NOT NULL,
+            password_hash  TEXT NOT NULL,
+            display_name   TEXT NOT NULL DEFAULT '',
+            created_at     TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS user_tenants (
+            user_id    TEXT NOT NULL,
+            tenant_id  TEXT NOT NULL,
+            product    TEXT NOT NULL,
+            role       TEXT NOT NULL DEFAULT 'member',
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, tenant_id, product)
+        );
+
+        CREATE TABLE IF NOT EXISTS memory_facts (
+            user_id        TEXT NOT NULL,
+            fact_id        TEXT NOT NULL,
+            content        TEXT NOT NULL,
+            first_seen     TEXT NOT NULL,
+            last_seen      TEXT NOT NULL,
+            last_used      TEXT NOT NULL,
+            invalidated_at TEXT,
+            PRIMARY KEY (user_id, fact_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS agent_artifacts (
+            tenant_id    TEXT NOT NULL,
+            product      TEXT NOT NULL,
+            artifact_id  TEXT NOT NULL,
+            from_persona TEXT NOT NULL,
+            to_persona   TEXT NOT NULL,
+            kind         TEXT NOT NULL DEFAULT 'handover',
+            content      TEXT NOT NULL,
+            created_at   TEXT NOT NULL,
+            expires_at   TEXT,
+            strength     REAL NOT NULL DEFAULT 1.0,
+            PRIMARY KEY (tenant_id, product, artifact_id)
+        );
+        CREATE INDEX IF NOT EXISTS agent_artifacts_ns_recency
+            ON agent_artifacts (tenant_id, product, created_at DESC        );
+
+        CREATE TABLE IF NOT EXISTS workspace_facts (
+            tenant_id      TEXT NOT NULL,
+            product        TEXT NOT NULL,
+            fact_id        TEXT NOT NULL,
+            content        TEXT NOT NULL,
+            first_seen     TEXT NOT NULL,
+            last_seen      TEXT NOT NULL,
+            last_used      TEXT NOT NULL,
+            invalidated_at TEXT,
+            PRIMARY KEY (tenant_id, product, fact_id)
         );
     `);
 }
@@ -914,6 +975,53 @@ class Handle implements ShinraiHandle {
             .prepare(`SELECT * FROM email_ai_cache WHERE tenant_id = ? AND product = ? AND message_id = ?`)
             .get(...this.ns, messageId) ?? null) as EmailAiCacheRow | null;
     }
+
+    // ── agent team memory M1 (handover artifacts, ns-scoped) ───────────────────
+    upsertAgentArtifact(input: { artifact_id: string; from_persona: string; to_persona: string; kind?: string; content: string; expires_at?: string | null; strength?: number }): void {
+        const now = new Date().toISOString();
+        this.db
+            .prepare(
+                `INSERT INTO agent_artifacts (tenant_id, product, artifact_id, from_persona, to_persona, kind, content, created_at, expires_at, strength)
+                 VALUES (?, ?, @artifact_id, @from_persona, @to_persona, @kind, @content, @created_at, @expires_at, @strength)
+                 ON CONFLICT (tenant_id, product, artifact_id) DO UPDATE SET
+                     content = excluded.content,
+                     from_persona = excluded.from_persona,
+                     to_persona = excluded.to_persona,
+                     strength = excluded.strength,
+                     expires_at = excluded.expires_at`,
+            )
+            .run(...this.ns, {
+                artifact_id: input.artifact_id,
+                from_persona: input.from_persona,
+                to_persona: input.to_persona,
+                kind: input.kind ?? "handover",
+                content: input.content,
+                created_at: now,
+                expires_at: input.expires_at ?? null,
+                strength: input.strength ?? 1.0,
+            });
+    }
+
+    /** Recent handovers *to* this persona (for injection into its next turn). */
+    listRecentHandovers(toPersona: string, limit = 5): Array<{ from: string; reason: string; note: string; at: string }> {
+        const rows = this.db
+            .prepare(
+                `SELECT from_persona, content, created_at FROM agent_artifacts
+                 WHERE tenant_id = ? AND product = ? AND to_persona = ?
+                 ORDER BY created_at DESC LIMIT ?`,
+            )
+            .all(...this.ns, toPersona, limit) as Array<{ from_persona: string; content: string; created_at: string }>;
+        return rows.map((r) => {
+            // content was stored as the rendered note; for richer we could JSON it, but the appended turn already has it.
+            const m = /^⇄ Handover from ([^:]+): ([\s\S]*)$/.exec(r.content || "");
+            return {
+                from: r.from_persona,
+                reason: m ? m[2].split("\n\n")[0].slice(0, 300) : (r.content || "").slice(0, 300),
+                note: m && m[2].includes("\n\n") ? m[2].split("\n\n").slice(1).join("\n\n").slice(0, 1500) : "",
+                at: r.created_at,
+            };
+        });
+    }
 }
 
 /** The concrete DB façade. */
@@ -928,6 +1036,9 @@ class ShinraiDatabase implements ShinraiDB {
         this.db.pragma("journal_mode = WAL");
         this.db.pragma("foreign_keys = ON");
         ensureSchema(this.db);
+        // Always ensure the public demo user exists (idempotent). Real tenants get their
+        // own enterprise auth later; this makes password login the default landing.
+        this.ensureDemoUser();
     }
 
     listGoogleAccountNamespaces(): { tenant_id: string; product: Product }[] {
@@ -953,6 +1064,71 @@ class ShinraiDatabase implements ShinraiDB {
 
     close(): void {
         this.db.close();
+    }
+
+    // ── identity (global, above any ns) ────────────────────────────────────────
+    ensureDemoUser(): void {
+        const now = new Date().toISOString();
+        const demoUserId = "demo-user-0001";
+        const demoEmail = "user@shinrai.shristyverse.com";
+        // Precomputed bcryptjs cost-10 hash of "password123" (see ops or one-off compute).
+        const demoHash = "$2b$10$HHae6TtjH.cWfVDsTook/e4YDTpPtDjeM5L3ucCeIQmUpxc3G6nFy";
+        const demoName = "Demo User";
+
+        this.db
+            .prepare(
+                `INSERT OR IGNORE INTO users (user_id, email, password_hash, display_name, created_at)
+                 VALUES (?, ?, ?, ?, ?)`,
+            )
+            .run(demoUserId, demoEmail, demoHash, demoName, now);
+
+        // Grant membership to both demo tenants for the public demo experience.
+        const tenants: Array<[string, Product]> = [
+            ["tenant-corp-0001", "corporate"],
+            ["tenant-edu-0001", "education"],
+        ];
+        for (const [tid, prd] of tenants) {
+            this.db
+                .prepare(
+                    `INSERT OR IGNORE INTO user_tenants (user_id, tenant_id, product, role, created_at)
+                     VALUES (?, ?, ?, 'member', ?)`,
+                )
+                .run(demoUserId, tid, prd, now);
+        }
+    }
+
+    getUserByEmail(email: string): UserRow | null {
+        return (
+            (this.db
+                .prepare(`SELECT * FROM users WHERE email = ?`)
+                .get(email) as UserRow | undefined) ?? null
+        );
+    }
+
+    verifyUserPassword(email: string, password: string): UserRow | null {
+        const user = this.getUserByEmail(email);
+        if (!user) return null;
+        // Lazy import to avoid top-level cost if never used.
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const bcrypt = require("bcryptjs") as typeof import("bcryptjs");
+        const ok = bcrypt.compareSync(password, user.password_hash);
+        return ok ? user : null;
+    }
+
+    listUserMemberships(userId: string): UserTenantRow[] {
+        return this.db
+            .prepare(`SELECT * FROM user_tenants WHERE user_id = ?`)
+            .all(userId) as UserTenantRow[];
+    }
+
+    addUserMembership(userId: string, tenantId: string, product: Product, role = "member"): void {
+        const now = new Date().toISOString();
+        this.db
+            .prepare(
+                `INSERT OR IGNORE INTO user_tenants (user_id, tenant_id, product, role, created_at)
+                 VALUES (?, ?, ?, ?, ?)`,
+            )
+            .run(userId, tenantId, product, role, now);
     }
 }
 

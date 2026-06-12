@@ -23,7 +23,7 @@ import {
     runtimeFor,
 } from "../lib/agentRuntime.ts";
 import { groundInBrain } from "../lib/brainClient.ts";
-import { episodicBlock, maybeSummarize } from "../lib/memory.ts";
+import { episodicBlock, handoverBlock, maybeSummarize } from "../lib/memory.ts";
 
 export function chatsRouter(): Router {
     const router = Router();
@@ -158,13 +158,16 @@ export function chatsRouter(): Router {
         // the turn proceeds ungrounded; this await can never 500 the route.
         const grounding = await groundInBrain(tenantOf(res), product, message);
 
-        // P8·8 episodic memory: this chat's rolling summary rides into the
-        // instructions (UNTRUSTED data block) and is disclosed on-stream.
+        // P8·8 episodic memory + P9 team memory (handovers): both ride in as
+        // UNTRUSTED blocks. The model sees what teammates handed over.
         let episodic: ReturnType<typeof episodicBlock> = null;
+        let handovers: ReturnType<typeof handoverBlock> = null;
         try {
             episodic = episodicBlock(tenantOf(res), product, chatId);
+            handovers = handoverBlock(tenantOf(res), product, "assistant");
         } catch {
             episodic = null;
+            handovers = null;
         }
 
         // Transcript persistence (P8·7 slice 1): the user message lands before
@@ -202,7 +205,7 @@ export function chatsRouter(): Router {
                 personaKey: "assistant",
                 emitter,
                 grounding,
-                extraInstructions: episodic?.block ?? null,
+                extraInstructions: [episodic?.block, handovers?.block].filter(Boolean).join("\n\n") || null,
                 onAssistantFinal: (content) => {
                     try {
                         h.appendTurn(chatId, {
@@ -233,11 +236,14 @@ export function chatsRouter(): Router {
             emitter.close();
             return;
         }
-        if (episodic) {
+        const memItems: Array<{ kind: string; preview: string }> = [];
+        if (episodic) memItems.push({ kind: "episodic", preview: episodic.preview });
+        if (handovers) memItems.push({ kind: "handover", preview: handovers.preview });
+        if (memItems.length) {
             emitter.emit({
                 type: "memories_used",
-                count: episodic.count,
-                items: [{ kind: "episodic", preview: episodic.preview }],
+                count: memItems.length,
+                items: memItems,
             });
         }
         // Disconnect detection: res 'close' also fires on NORMAL end in modern

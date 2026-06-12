@@ -11,6 +11,7 @@
  */
 import express, { type NextFunction, type Request, type Response } from "express";
 import { approvalsRouter } from "./routes/approvals.ts";
+import { authRouter } from "./routes/auth.ts";
 import { clarifyRouter } from "./routes/clarify.ts";
 import { calendarRouter } from "./routes/calendar.ts";
 import { chatsRouter } from "./routes/chats.ts";
@@ -75,6 +76,9 @@ export function buildApp(): express.Express {
             ...(process.env.SHINRAI_GIT_COMMIT ? { commit: process.env.SHINRAI_GIT_COMMIT } : {}),
         });
     });
+
+    // Public auth (password login/signup for the default landing). No requireAuth here.
+    app.use("/auth", authRouter());
 
     // the ns-gated stores.
     app.use("/agent/chats", chatsRouter());

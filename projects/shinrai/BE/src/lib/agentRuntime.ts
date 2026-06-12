@@ -507,6 +507,15 @@ export function runChatTurn(opts: {
 ${note}` : ""),
                                     persona: persona.key,
                                 });
+                                // Persist as queryable team artifact (M1) so the target persona's *next*
+                                // turn receives structured context from teammates (the internal memory bus).
+                                h2.upsertAgentArtifact({
+                                    artifact_id: `h-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+                                    from_persona: persona.key,
+                                    to_persona: to,
+                                    kind: "handover",
+                                    content: `${reason}${note ? "\n\n" + note : ""}`,
+                                });
                             } catch (mirrorErr) {
                                 // eslint-disable-next-line no-console
                                 console.warn("[agent-runtime] handover mirror failed:", mirrorErr);

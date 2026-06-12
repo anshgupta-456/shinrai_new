@@ -76,6 +76,24 @@ export interface ChatSummaryUpsert {
     last_summarized_seq: number;
 }
 
+/** Global user identity (above ns). Password auth principal for GA login. */
+export interface UserRow {
+    user_id: string;
+    email: string;
+    password_hash: string;
+    display_name: string;
+    created_at: string;
+}
+
+/** Mapping: one user may have membership in one or more (tenant, product) workspaces. */
+export interface UserTenantRow {
+    user_id: string;
+    tenant_id: string;
+    product: Product;
+    role: string;
+    created_at: string;
+}
+
 export interface TurnInsert {
     role: "user" | "assistant";
     content: string;
@@ -383,6 +401,10 @@ export interface ShinraiHandle {
 
     upsertEmailAiCache(input: EmailAiCacheUpsert): EmailAiCacheRow;
     getEmailAiCache(messageId: string): EmailAiCacheRow | null;
+
+    // Agent team memory M1 artifacts (handover bus, ns-scoped)
+    upsertAgentArtifact(input: { artifact_id: string; from_persona: string; to_persona: string; kind?: string; content: string; expires_at?: string | null; strength?: number }): void;
+    listRecentHandovers(toPersona: string, limit?: number): Array<{ from: string; reason: string; note: string; at: string }>;
 }
 
 /** The DB façade: the only way to obtain a handle is `open(tenantId, product)`. */
@@ -394,4 +416,16 @@ export interface ShinraiDB {
     listGoogleAccountNamespaces(): { tenant_id: string; product: Product }[];
     /** Close the underlying database (tests/shutdown). */
     close(): void;
+
+    // ── global identity (auth, memory per-user) ───────────────────────────────
+    /** Ensure the demo user + memberships exist (idempotent). Used at boot for password demo. */
+    ensureDemoUser(): void;
+    /** Lookup by email (for login). */
+    getUserByEmail(email: string): UserRow | null;
+    /** Verify password for a user (returns the user row on success, null on bad creds or missing). */
+    verifyUserPassword(email: string, password: string): UserRow | null;
+    /** All (tenant,product,role) memberships for a principal. */
+    listUserMemberships(userId: string): UserTenantRow[];
+    /** Grant a membership (for signup / bootstrap). */
+    addUserMembership(userId: string, tenantId: string, product: Product, role?: string): void;
 }

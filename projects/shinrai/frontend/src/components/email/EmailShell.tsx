@@ -164,6 +164,28 @@ export function ThreadList({ threads, selectedId, onSelect, loading }: ThreadLis
                                 {preview && (
                                     <p className="email-thread-preview truncate">{preview}</p>
                                 )}
+
+                                {/* Triage rail (P9·4): urgency pill + genius summary (language of the mail).
+                                    Visual "what needs me" without claiming any action — still moat-gated for replies. */}
+                                {(t as any).triage && (
+                                    <div className="mt-1 flex items-center gap-2">
+                                        <span
+                                            className={`inline-block rounded px-1.5 py-px text-[10px] font-medium tracking-wide
+                                                ${(t as any).triage.urgency === "urgent"
+                                                    ? "bg-[var(--color-terracotta)]/15 text-[var(--color-terracotta)]"
+                                                    : (t as any).triage.urgency === "low"
+                                                    ? "bg-[color-mix(in_srgb,var(--color-ink)_8%,transparent)] text-[var(--color-muted)]"
+                                                    : "bg-[color-mix(in_srgb,var(--color-gold)_15%,transparent)] text-[var(--color-ink)]"}`}
+                                        >
+                                            {(t as any).triage.urgency}
+                                        </span>
+                                        {(t as any).triage.summary && (
+                                            <span className="email-thread-preview truncate text-[11px] opacity-80">
+                                                {(t as any).triage.summary}
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
                             </div>
                             {t.unread && (
                                 <span
