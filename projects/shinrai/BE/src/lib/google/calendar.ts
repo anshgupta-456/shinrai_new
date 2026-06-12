@@ -25,6 +25,9 @@ interface GoogleEvent {
     attendees?: { email?: string }[];
 }
 
+// Test seam: the smoke points this at a local fake (never set in production).
+const GCAL_BASE = process.env.SHINRAI_GCAL_API_BASE || "https://www.googleapis.com";
+
 function mapEvent(ev: GoogleEvent): CalendarEventSummary {
     return {
         event_id: ev.id,
@@ -44,7 +47,7 @@ export async function listEvents(
     to: string,
 ): Promise<CalendarEventSummary[]> {
     const url = new URL(
-        "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        `${GCAL_BASE}/calendar/v3/calendars/primary/events`,
     );
     url.searchParams.set("timeMin", from);
     url.searchParams.set("timeMax", to);
@@ -95,7 +98,7 @@ export async function createEvent(
         body.extendedProperties = { private: { shinrai_nonce: args.nonce } };
     }
     const res = await fetch(
-        "https://www.googleapis.com/calendar/v3/calendars/primary/events",
+        `${GCAL_BASE}/calendar/v3/calendars/primary/events`,
         {
             method: "POST",
             headers: {

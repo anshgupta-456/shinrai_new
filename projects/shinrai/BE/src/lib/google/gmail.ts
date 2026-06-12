@@ -28,6 +28,9 @@ export interface InboxThreadDetail {
     messages: InboxMessage[];
 }
 
+// Test seam: the smoke points this at a local fake (never set in production).
+const GMAIL_BASE = process.env.SHINRAI_GMAIL_API_BASE || "https://gmail.googleapis.com";
+
 function header(headers: { name: string; value: string }[], name: string): string {
     return headers.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? "";
 }
@@ -96,7 +99,7 @@ export async function listThreads(
     // thread fetches (1-2 quota units) — full bodies load only on thread open.
     // 50×full-format burned ~500 units per refresh and exhausted the
     // unverified-app Gmail quota; app verification is the GA-side fix.
-    const url = new URL("https://gmail.googleapis.com/gmail/v1/users/me/threads");
+    const url = new URL(`${GMAIL_BASE}/gmail/v1/users/me/threads`);
     url.searchParams.set("maxResults", String(Math.min(maxResults, 25)));
     url.searchParams.set("labelIds", "INBOX");
     const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
@@ -131,7 +134,7 @@ export async function listThreads(
 /** Metadata-only thread fetch — headers + snippet, ~1-2 quota units. */
 async function getThreadMeta(accessToken: string, threadId: string): Promise<InboxThreadDetail> {
     const url =
-        `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}` +
+        `${GMAIL_BASE}/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}` +
         `?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`;
     const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
     if (!res.ok) {
@@ -145,7 +148,7 @@ async function getThreadMeta(accessToken: string, threadId: string): Promise<Inb
 }
 
 export async function getThread(accessToken: string, threadId: string): Promise<InboxThreadDetail> {
-    const url = `https://gmail.googleapis.com/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}?format=full`;
+    const url = `${GMAIL_BASE}/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}?format=full`;
     const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
     if (!res.ok) throw new Error(`Gmail getThread failed: ${res.status}`);
     const data = (await res.json()) as GmailThread;
@@ -244,4 +247,41 @@ export async function sendReply(
     });
     const sent = await sendRaw(accessToken, raw, args.thread_id);
     return { message_id: sent.id };
+}
+
+/** users.getProfile — the current mailbox historyId (1 quota unit). */
+export async function getProfile(accessToken: string): Promise<{ history_id: string }> {
+    const res = await fetch(`${GMAIL_BASE}/gmail/v1/users/me/profile`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) throw new Error(`Gmail getProfile failed: ${res.status}`);
+    const data = (await res.json()) as { historyId?: string };
+    return { history_id: String(data.historyId ?? "") };
+}
+
+/** history.list delta — thread ids touched since startHistoryId (2 quota units).
+ *  A 404 means the cursor expired: the caller must full-resync. */
+export async function listHistory(
+    accessToken: string,
+    startHistoryId: string,
+): Promise<{ history_id: string; changed_thread_ids: string[] }> {
+    const url = new URL(`${GMAIL_BASE}/gmail/v1/users/me/history`);
+    url.searchParams.set("startHistoryId", startHistoryId);
+    url.searchParams.set("maxResults", "100");
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (res.status === 404) {
+        const err = new Error("history cursor expired") as Error & { code?: string };
+        err.code = "HISTORY_EXPIRED";
+        throw err;
+    }
+    if (!res.ok) throw new Error(`Gmail listHistory failed: ${res.status}`);
+    const data = (await res.json()) as {
+        historyId?: string;
+        history?: { messages?: { threadId?: string }[] }[];
+    };
+    const ids = new Set<string>();
+    for (const h of data.history ?? []) {
+        for (const m of h.messages ?? []) if (m.threadId) ids.add(m.threadId);
+    }
+    return { history_id: String(data.historyId ?? startHistoryId), changed_thread_ids: [...ids] };
 }

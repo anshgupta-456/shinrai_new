@@ -869,6 +869,14 @@ class ShinraiDatabase implements ShinraiDB {
         ensureSchema(this.db);
     }
 
+    listGoogleAccountNamespaces(): { tenant_id: string; product: Product }[] {
+        // BE-internal sync enumeration: ns KEYS only, never row data — the
+        // poller opens a proper ns handle per pair for everything else.
+        return this.db
+            .prepare(`SELECT tenant_id, product FROM google_accounts ORDER BY tenant_id, product`)
+            .all() as { tenant_id: string; product: Product }[];
+    }
+
     open(tenantId: string, product: Product): ShinraiHandle {
         // Defensive default-DENY: even though currentProduct() already validated
         // upstream, the store refuses to mint a handle for a non-product or empty

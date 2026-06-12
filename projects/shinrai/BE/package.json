@@ -12,7 +12,7 @@
         "seed": "node src/seed/seed-dev.mjs",
         "test:store": "node tests/store.smoke.mjs",
         "test:separation": "node tests/separation.smoke.mjs",
-        "test": "npm run typecheck && npm run test:store && npm run test:separation && npm run test:inbox-store && npm run test:internal-read && npm run test:turn && npm run test:moat-loop && npm run test:brain-grounding && npm run test:citation-ladder && npm run test:record-executors",
+        "test": "npm run typecheck && npm run test:store && npm run test:separation && npm run test:inbox-store && npm run test:internal-read && npm run test:sync && npm run test:turn && npm run test:moat-loop && npm run test:brain-grounding && npm run test:citation-ladder && npm run test:record-executors",
         "test:turn": "node --experimental-strip-types tests/turn.smoke.mjs",
         "test:moat-loop": "node --experimental-strip-types tests/moat-loop.smoke.mjs",
         "test:google-token": "node --experimental-strip-types tests/google-token.smoke.mjs",
@@ -21,7 +21,8 @@
         "test:p5-live-grounding": "node --experimental-strip-types tests/p5-live-grounding.mjs",
         "test:record-executors": "node --experimental-strip-types tests/record-executors.smoke.mjs",
         "test:inbox-store": "node --experimental-strip-types tests/inbox-store.smoke.mjs",
-        "test:internal-read": "node --experimental-strip-types tests/internal-read.smoke.mjs"
+        "test:internal-read": "node --experimental-strip-types tests/internal-read.smoke.mjs",
+        "test:sync": "node --experimental-strip-types tests/sync.smoke.mjs"
     },
     "dependencies": {
         "better-sqlite3": "^11.10.0",
