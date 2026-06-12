@@ -33,8 +33,8 @@
 
   /* glassmorphism (founder directive 2026-06-12) — frosted panels over an
      ambient warm gradient field; the washi grain reads THROUGH the glass */
-  --glass-bg: rgb(255 255 255 / 0.52);
-  --glass-bg-strong: rgb(255 255 255 / 0.72);
+  --glass-bg: rgb(255 255 255 / 0.42);
+  --glass-bg-strong: rgb(255 255 255 / 0.60);
   --glass-border: rgb(255 255 255 / 0.65);
   --glass-edge: rgb(28 25 23 / 0.07);
   --glass-blur: 18px;
@@ -69,11 +69,13 @@ body {
 }
 
 body {
-  /* the ambient field the glass blurs: warm terracotta + gold auras on cream */
+  /* the ambient field the glass blurs — must be STRONG enough to read through
+     the frost (founder: "make everything glassmorphic", 2026-06-12) */
   background:
-    radial-gradient(42rem 28rem at 12% -8%, rgb(196 92 62 / 0.10), transparent 60%),
-    radial-gradient(36rem 26rem at 88% 4%, rgb(184 134 11 / 0.09), transparent 60%),
-    radial-gradient(50rem 36rem at 50% 110%, rgb(196 92 62 / 0.06), transparent 65%),
+    radial-gradient(44rem 30rem at 10% -10%, rgb(196 92 62 / 0.22), transparent 62%),
+    radial-gradient(38rem 28rem at 92% 0%, rgb(184 134 11 / 0.20), transparent 62%),
+    radial-gradient(30rem 24rem at 70% 55%, rgb(45 106 79 / 0.10), transparent 65%),
+    radial-gradient(52rem 38rem at 35% 115%, rgb(196 92 62 / 0.16), transparent 65%),
     var(--bg);
   background-attachment: fixed;
   color: var(--fg);
@@ -82,9 +84,10 @@ body {
 
 [data-theme="dark"] body {
   background:
-    radial-gradient(42rem 28rem at 12% -8%, rgb(224 122 95 / 0.12), transparent 60%),
-    radial-gradient(36rem 26rem at 88% 4%, rgb(184 134 11 / 0.10), transparent 60%),
-    radial-gradient(50rem 36rem at 50% 110%, rgb(224 122 95 / 0.07), transparent 65%),
+    radial-gradient(44rem 30rem at 10% -10%, rgb(224 122 95 / 0.20), transparent 62%),
+    radial-gradient(38rem 28rem at 92% 0%, rgb(184 134 11 / 0.16), transparent 62%),
+    radial-gradient(30rem 24rem at 70% 55%, rgb(82 183 136 / 0.08), transparent 65%),
+    radial-gradient(52rem 38rem at 35% 115%, rgb(224 122 95 / 0.12), transparent 65%),
     var(--bg);
   background-attachment: fixed;
 }
@@ -147,6 +150,18 @@ body {
       var(--shadow-1),
       inset 0 1px 0 rgb(255 255 255 / 0.06),
       0 0 0 1px var(--glass-edge);
+  }
+
+  /* frosted inputs (composers, search pills) */
+  .glass-input {
+    background: rgb(255 255 255 / 0.45);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--glass-border);
+  }
+
+  [data-theme="dark"] .glass-input {
+    background: rgb(31 28 25 / 0.45);
   }
 
   /* structural chrome (sidebar · header · dock · sheets) — stronger frost */
