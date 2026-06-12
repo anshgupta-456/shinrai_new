@@ -5,7 +5,7 @@
  * chunks with document/page/score, bbox evidence, assistant deep-link.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
-import { BboxOverlay } from "@/components/sources/BboxOverlay";
+import { PageEvidence } from "@/components/sources/PageEvidence";
 import { useApp } from "@/lib/app-context";
 import { brainSearch, type BrainSearchResult } from "@/lib/coreClient";
 import { useRouter } from "next/navigation";
@@ -114,8 +114,7 @@ export function BrainSearch({
                                         </span>
                                         <span className="tabular shrink-0 text-xs text-[var(--color-muted)]">
                                             p.{r.page_start}
-                                            {r.page_end !== r.page_start ? `–${r.page_end}` : ""} ·{" "}
-                                            {messages.relevance} {r.score.toFixed(2)}
+                                            {r.page_end !== r.page_start ? `–${r.page_end}` : ""}
                                         </span>
                                     </div>
                                     <p className="line-clamp-3 text-[var(--color-muted)]">
@@ -124,7 +123,7 @@ export function BrainSearch({
                                     {isActive && (
                                         <div className="mt-3 space-y-3">
                                             {r.bbox && (
-                                                <BboxOverlay bbox={r.bbox} page={r.page_start} />
+                                                <PageEvidence documentId={r.document_id} page={r.page_start} bbox={r.bbox ?? null} />
                                             )}
                                             <span
                                                 role="button"

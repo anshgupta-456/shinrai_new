@@ -190,7 +190,7 @@ export function FilesView({
                                                     void remove(r.file_id);
                                                 }}
                                             >
-                                                🗑
+                                                ✕
                                             </button>
                                         </td>
                                     </tr>

@@ -39,7 +39,7 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
             </header>
             <div className="flex-1 overflow-y-auto p-4">
                 {thread.messages.map((m) => (
-                    <article key={m.message_id} className="mb-6 whitespace-pre-wrap text-sm leading-relaxed">
+                    <article key={m.message_id} className="mb-6 max-w-prose whitespace-pre-wrap text-sm leading-relaxed [overflow-wrap:anywhere]">
                         <p className="mb-1 text-xs font-medium text-[var(--color-muted)]">{m.from}</p>
                         <div>{m.body_text || m.subject}</div>
                     </article>

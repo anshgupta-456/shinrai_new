@@ -43,7 +43,7 @@ export default function LoginPage() {
 
     return (
         <main className="washi flex min-h-screen items-center justify-center p-6">
-            <form onSubmit={submit} className="shinrai-card page-enter w-full max-w-md p-8">
+            <form onSubmit={submit} className="shinrai-card page-enter w-full max-w-md p-8 shadow-[var(--shadow-3)]">
                 <div className="mb-4 flex justify-center">
                     <HankoSeal size={96} />
                 </div>
