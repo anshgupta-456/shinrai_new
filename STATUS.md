@@ -27,7 +27,11 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
   (transcript + minutes), files (19 rows, 52-page PDF viewer), brain (8 JA results via
   the header deep-link), approvals (audit trail shows the approved minutes), email
   (Gmail quota refilled — real threads + reading pane), edu grading/exams (seeded).
-  Diarization still honest-unavailable (pyannote staging pending — P9·1 leftover).
+  Diarization still honest-unavailable — ROOT-CAUSED: pyannote community-1 is
+  HF-GATED (anonymous clone hangs silently; hid since P9·1). 🔑 FOUNDER ITEM:
+  accept the model terms on hf.co/pyannote/speaker-diarization-community-1 and
+  place a read token at WS ~/.shinrai/hf.token, then run ops/ws-asr-stage.sh
+  + restart shinrai-asr.
 
 ## ✅ P9·3 LEG 1 + POLISH SHIPPED (2026-06-12 — self-consistency · stop · testdata)
 - **Grading self-consistency LIVE-PROVEN**: every grading_commit draft triggers 2
