@@ -128,11 +128,18 @@ def ingest_documents(doc_pages: dict[str, list[tuple[int, bytes]]]) -> None:
     """Each pdf_name's clue pages → ONE multi-page PDF → real sidecar → GBrain."""
     from PIL import Image
 
+    Image.MAX_IMAGE_PIXELS = None  # eval-side: we downscale below, the sidecar keeps ITS guard
+
     for n, (pdf_name, pages) in enumerate(sorted(doc_pages.items()), 1):
         ims = []
         for _, data in pages:
             im = Image.open(io.BytesIO(data))
-            ims.append(im.convert("RGB"))
+            im = im.convert("RGB")
+            # keep pages within the sidecar's per-page pixel budget; max side
+            # 2880 matches the OCR det ceiling, so nothing is lost for OCR
+            if max(im.size) > 2880:
+                im.thumbnail((2880, 2880))
+            ims.append(im)
         buf = io.BytesIO()
         ims[0].save(buf, format="PDF", save_all=True, append_images=ims[1:])
         buf.seek(0)

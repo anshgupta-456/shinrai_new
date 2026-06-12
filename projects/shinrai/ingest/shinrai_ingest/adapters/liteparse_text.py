@@ -245,6 +245,14 @@ class LiteParseTextParser:
                 path.write_bytes(data)
                 result = self._engine().parse(path)
         except Exception as exc:  # noqa: BLE001
+            if "ocr failed" in str(exc).lower():
+                # the OCR hop refused/failed the page (e.g. its transport cap)
+                # — an input-shaped failure, never a 500 traceback
+                raise GuardRejection(
+                    422,
+                    "OCR could not process this document's pages",
+                    "この文書のページをOCR処理できませんでした",
+                ) from exc
             if "unsupported file format" in str(exc).lower():
                 # fail HONEST, never 500: decodable text gets the plaintext
                 # lane (html additionally tag-stripped); binary gets a 415.

@@ -29,7 +29,11 @@ from formatting import format_paddle2_page, normalize_language
 logger = logging.getLogger("shinrai-ocr")
 
 DET_LIMIT_SIDE_LEN = int(os.environ.get("SHINRAI_OCR_DET_LIMIT", "2880"))
-MAX_IMAGE_BYTES = 20 * 1024 * 1024
+# Loopback-only hop fed by the sidecar's already-pixel-guarded renders. A
+# legitimate 50 MPix page can be a 20–60 MB PNG, so 20 MB starved real scans
+# (27/80 NDL pages 400'd → sidecar 500, 2026-06-12). Pixel budget stays the
+# memory guard; this cap is transport sanity only.
+MAX_IMAGE_BYTES = int(os.environ.get("SHINRAI_OCR_MAX_IMAGE_BYTES", str(64 * 1024 * 1024)))
 # mirror of the sidecar's pixel budget — this server renders nothing, but a
 # hostile/huge image must not OOM the decoder either
 PIL.Image.MAX_IMAGE_PIXELS = 50_000_000
