@@ -43,6 +43,14 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
   idle; a busy 26B starves the 4B on the shared GPU (saw 96–133s under contention). AGENTS.md §4 records the
   NO-TIERS reversal: one genius (correctness) + one fast-lane (low-stakes synthesis).
 - **Qwopus3.5-4B fast-lane eval** recorded (AGENTS.md §4): capable + fast, but adopting = reversing NO-TIERS (founder call).
+- **🌐 Web-access globe toggle — SHIPPED + chrome-verified live (on-prem-first opt-in).** A globe button in the
+  Assistant composer; web access is OFF by default and the user opts in per conversation (resets OFF on chat
+  switch). FE toggle → `body.web_enabled` → BE `webGate()` per-turn instruction (web_research preferred when ON;
+  hard refusal when OFF). Live-verified BOTH ways: web ON → agent calls web_research → cited answer (Sam Altman
+  [1,2,3]); web OFF + "search the web" → agent refuses with no web_research call, points to the 🌐 button. Two
+  fixes found via chrome: SSE keepalive (`: ping`/15s — a ~95s web_research under GPU contention tripped the
+  Cloudflare ~100s idle drop → FE "network error"; affects any long tool call) + parallelized web_research fetches.
+  Gate is INSTRUCTION-strength (founder-chosen); ironclad fail-closed (per-turn flag → tools refuse) is the noted fast-follow.
 
 ## ▶ 2026-06-13: M-A per-tenant semantic memory (memory v2) — BUILT on branch `worktree-m-a-memory-v2` (awaiting PM merge + WS deploy)
 - New GBrain `mem_facts` lane (own FTS5 + dense; no migration of the live `chunks` corpus) +
