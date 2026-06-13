@@ -65,6 +65,11 @@ if [[ -n "${SEARXNG_URL:-}" ]]; then
   # research toolset gate — the hermes web backend lights up only when set
   echo "SEARXNG_URL=${SEARXNG_URL}" >> "$HOME_DIR/.env"
 fi
+if [[ -n "${SHINRAI_FASTLANE_URL:-}" ]]; then
+  # fast-lane synthesis endpoint — persist so RESEARCH mode survives a standalone
+  # gateway restart (else web_research silently degrades to SEARCH mode).
+  echo "SHINRAI_FASTLANE_URL=${SHINRAI_FASTLANE_URL}" >> "$HOME_DIR/.env"
+fi
 if [[ -n "$MOAT_SECRET" ]]; then
   echo "MOAT_SECRET=${MOAT_SECRET}" >> "$HOME_DIR/.env"
 else

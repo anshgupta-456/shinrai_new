@@ -215,7 +215,12 @@ def build_research_context(query: str, extracts: list[tuple[dict, str]]) -> str:
     ]
     for i, (r, text) in enumerate(extracts, start=1):
         title = (r.get("title") or r.get("url") or "").strip()
-        lines.append(f"[{i}] {title} — {r.get('url', '')}\n{(text or '').strip()[:EXCERPT_MAX_CHARS]}")
+        # Neutralize forged source markers: a poisoned page body could embed a
+        # "[3]" that the synthesizer (and map_citations) would mis-resolve to a
+        # real, unrelated source. Only the numbered HEADERS the system controls
+        # may carry [n]; rewrite any [n] inside body text to a non-citation form.
+        body = _REF.sub(r"(ref \1)", (text or "").strip()[:EXCERPT_MAX_CHARS])
+        lines.append(f"[{i}] {title} — {r.get('url', '')}\n{body}")
         lines.append("")
     lines.append("<<<END SHINRAI_WEB_SOURCES>>>")
     return "\n".join(lines)

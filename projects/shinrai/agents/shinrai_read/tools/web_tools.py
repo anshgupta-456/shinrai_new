@@ -19,15 +19,17 @@ import json
 import os
 import re
 import socket
+import urllib.error
 import urllib.parse
 import urllib.request
 
-from shinrai_read.tools._read import fence
+from shinrai_read.tools._read import fence, scan_threats
 from tools.registry import registry, tool_error, tool_result
 
 _UA = {"User-Agent": "Mozilla/5.0 (SHINRAI on-prem research)"}
 _FETCH_TIMEOUT = 10
 _FETCH_CAP = 1_500_000
+_SYNTH_TIMEOUT = 25  # synth is ~2s co-resident; this is the hang ceiling, not a budget
 
 
 def _fastlane_url() -> str:
@@ -36,26 +38,55 @@ def _fastlane_url() -> str:
 
 def _ssrf_ok(url: str) -> bool:
     """Block loopback/private/link-local hosts (defense-in-depth — these URLs come
-    from public search engines, but a poisoned result must never hit internal svcs)."""
+    from public search engines, but a poisoned result must never hit internal svcs).
+    Fail-closed: a host that resolves to ANY internal address is rejected outright."""
     try:
-        host = urllib.parse.urlsplit(url).hostname or ""
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https"):
+            return False
+        host = parts.hostname or ""
         if not host:
             return False
-        # resolve + reject any private/loopback/link-local/reserved address
-        for fam, _, _, _, sa in socket.getaddrinfo(host, None):
+        # resolve + reject if ANY returned address is internal (defeats split-horizon
+        # tricks where one A record is public and another is loopback).
+        infos = socket.getaddrinfo(host, parts.port or None)
+        if not infos:
+            return False
+        for _, _, _, _, sa in infos:
             ip = ipaddress.ip_address(sa[0])
-            if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            if (
+                ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_reserved or ip.is_multicast or ip.is_unspecified
+            ):
                 return False
         return True
     except Exception:
         return False
 
 
+class _RevalidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """urllib auto-follows 3xx, but the original-URL SSRF check does NOT cover the
+    redirect TARGET — the bypass is a public page that 302s to http://127.0.0.1:8003.
+    Re-run _ssrf_ok on every hop and refuse any redirect to an internal host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _ssrf_ok(newurl):
+            raise urllib.error.HTTPError(newurl, code, "blocked redirect to internal host", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+# Opener that re-validates every redirect hop (the SSRF fix). A residual
+# DNS-rebinding TOCTOU between getaddrinfo and connect remains a stdlib
+# limitation; acceptable here (URLs originate from the loopback search engine,
+# not user input) and bounded — re-validation happens immediately before each hop.
+_OPENER = urllib.request.build_opener(_RevalidatingRedirectHandler)
+
+
 def _fetch_page(url: str) -> str:
     if not url.startswith(("http://", "https://")) or not _ssrf_ok(url):
         return ""
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=_UA), timeout=_FETCH_TIMEOUT) as r:
+        with _OPENER.open(urllib.request.Request(url, headers=_UA), timeout=_FETCH_TIMEOUT) as r:
             ct = r.headers.get("Content-Type", "")
             if "html" not in ct and "text" not in ct:
                 return ""
@@ -63,7 +94,15 @@ def _fetch_page(url: str) -> str:
     except Exception:
         return ""
     raw = re.sub(r"(?is)<(script|style|noscript|head)[^>]*>.*?</\1>", " ", raw)
-    return re.sub(r"\s+", " ", re.sub(r"(?s)<[^>]+>", " ", raw)).strip()[:2800]
+    text = re.sub(r"\s+", " ", re.sub(r"(?s)<[^>]+>", " ", raw)).strip()[:2800]
+    # Same vendored threat-pattern pre-scan every other read tool applies — a
+    # poisoned page is UNTRUSTED data; annotate (never silently drop) so the
+    # fast lane sees the warning inline with the excerpt.
+    if text:
+        threats = scan_threats(text)
+        if threats:
+            text += f" [⚠ threat-pattern pre-scan flagged: {'; '.join(threats[:3])}]"
+    return text
 
 
 def _fastlane_synth(prompt: str) -> str:
@@ -78,8 +117,14 @@ def _fastlane_synth(prompt: str) -> str:
         "messages": [{"role": "user", "content": prompt}],
     }).encode()
     req = urllib.request.Request(f"{base}/chat/completions", data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=90) as r:
-        return json.loads(r.read())["choices"][0]["message"].get("content") or ""
+    with urllib.request.urlopen(req, timeout=_SYNTH_TIMEOUT) as r:
+        data = json.loads(r.read() or b"{}")
+    # Defensive: a non-OpenAI / 200-with-error body returns "" → clean SEARCH
+    # fall-through (never surfaces a parse-error string to the agent).
+    choices = data.get("choices") or []
+    if not choices:
+        return ""
+    return (choices[0].get("message") or {}).get("content") or ""
 
 
 def _web_research(query: str, max_results: int = 12, **_kw) -> str:
