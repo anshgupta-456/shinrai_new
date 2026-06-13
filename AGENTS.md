@@ -249,16 +249,34 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
   call, valid JSON args, `finish=tool_calls` • `json_object` structured synth WORKS (valid JA triage
   classification) • **JA business email** = clean keigo (お世話になっております…何卒よろしく) • **RAG grounding** =
   correct answer + `[1]` citation in **23 tok / 0.3s** • **vision mmproj** reads real images (receipt line
-  items). 🔑 **MANDATORY OPERATIONAL RULE**: run with `chat_template_kwargs:{enable_thinking:false}` —
-  with thinking ON it spirals into `<think>` and returns EMPTY content even at 2048 tokens (`finish=length`,
-  the gemma-vision-assist failure class). **Verdict:** legitimately capable, fast, clean-license fast-lane
+  items). **Verdict:** legitimately capable, fast, clean-license fast-lane
   model — fits triage pre-pass · title-gen · `/suggest` · summaries · classification · kaizen/scout loops ·
   tool-routing. Does NOT replace the 26B genius for correctness-critical / deep-reasoning JA (grading
-  nuance, exam authoring, legal tone) — thinking-off is shallow by design, and a 4B's JA depth < 26B.
+  nuance, exam authoring, legal tone) — a 4B's JA depth < 26B.
   **BLOCKER: introducing it = reversing the NO-TIERS sacred invariant (DECISIONS #6)** — that is the
   founder's strategic call, not a build decision. If no-tiers is revisited, wire it as a switchable second
   endpoint (extend `ops/ws-llm-switch.sh`; runs in spare VRAM alongside genius, no downtime) with a
   Core-side "fast-lane" router for the low-stakes surfaces above. GGUF staged at WS `/mnt/d/models/qwopus`.
+  - **2026-06-14 FOLLOW-UP (thinking-ON fix + doc→HTML + bbox, founder explored "replace the doc pipeline").**
+    🔑 **THINKING-ON RESOLVED — earlier "empty content" was a config bug, NOT a model defect.** Fix:
+    launch with `--reasoning-format deepseek --reasoning-budget -1` (+ `--jinja`) and give an adequate
+    `max_tokens` budget — the server then splits `<think>` into `reasoning_content` and emits the answer as
+    `content`. Re-tested thinking-ON: JA email `finish=stop` reasoning=1417c + real content; RAG `毎月25日です。[1]`;
+    KV quantized `-ctk q8_0 -ctv q4_0` like the genius. So thinking STAYS ON in any adoption.
+    • **doc→HTML = a real strength**: fed a receipt image → faithful `<table>` with `<thead>/<tbody>`, colspan
+      subtotals, correct line-items + totals. Vision+coding genuinely reconstructs document STRUCTURE well.
+    • **bbox = FAILS the TRUST bar (upholds the sacred TRUST LAW).** Synthetic known-position IoU test
+      (3 words, 800×600): the model emits Qwen-native `bbox_2d` but every box scored **IoU≈0** (coarse
+      region only — systematically too low/narrow) under BOTH pixel and 0-1000-normalized interpretations.
+      Caveat: raw llama.cpp/mtmd does NOT apply Qwen's processor coordinate-rescale, so this is the
+      *deployment-relevant* result on OUR stack (llama.cpp), not a claim about Qwen-VL + HF transformers.
+    **DECISION on "replace the entire doc pipeline with this model":** NO for citations — a VLM owning
+    bboxes breaks the moat (click→highlight-rectangle TRUST). Deterministic extractors (LiteParse/ODL)
+    REMAIN the source of truth for text + bbox. Also a VLM can hallucinate text during transcription,
+    unlike deterministic OCR — it can't be the sole text source without a verbatim-fidelity eval. The VALID
+    capture of the founder's insight: ADD Qwopus doc→HTML as an OPTIONAL structural-enrichment layer
+    (tables-as-HTML in the grounding context to reduce structure hallucination by the genius), with
+    citations STILL resolving to the deterministic bboxes — augment, don't replace. Eval-gate any adoption.
 - **OSS = pattern-steal, never code-lift** (auth especially). Internal-RAG adoption: lift Protocols/prompts,
   rebuild adapters on our models; PyMuPDF(AGPL)/MinerU dropped; ODL pinned ==2.4.7 (license gate C1).
 - **Hybrid grounding** with explicit ACTION POLICY (prompt changes re-verified on knowledge AND action queries).
