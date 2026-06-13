@@ -482,6 +482,18 @@ class Handle implements ShinraiHandle {
         this.db
             .prepare(`DELETE FROM chat_turns WHERE tenant_id = ? AND product = ? AND chat_id = ?`)
             .run(...this.ns, chatId);
+        // DURABLE-RUN: cascade the chat's runs + their journaled events (no FK on
+        // run_events, so delete it explicitly first — same ns predicate). Without
+        // this, deleting a chat orphaned its runs/run_events forever (unbounded growth).
+        this.db
+            .prepare(
+                `DELETE FROM run_events WHERE tenant_id = ? AND product = ?
+                 AND run_id IN (SELECT run_id FROM runs WHERE tenant_id = ? AND product = ? AND chat_id = ?)`,
+            )
+            .run(...this.ns, ...this.ns, chatId);
+        this.db
+            .prepare(`DELETE FROM runs WHERE tenant_id = ? AND product = ? AND chat_id = ?`)
+            .run(...this.ns, chatId);
         const info = this.db
             .prepare(`DELETE FROM chats WHERE tenant_id = ? AND product = ? AND chat_id = ?`)
             .run(...this.ns, chatId);
@@ -1111,12 +1123,17 @@ class Handle implements ShinraiHandle {
             .get(...this.ns, runId) ?? null) as RunRow | null;
     }
 
-    /** The newest non-terminal run for a chat (for FE reconnect / active-run lookup). */
+    /** The newest non-terminal run for a chat (for FE reconnect / active-run lookup).
+     *  Age-bounded backstop: an 'active' run older than the max turn wall-clock can
+     *  only be a zombie (a real run terminates or is reaped); never offer it to a
+     *  reconnecting FE (which would arm a dead poll). The boot reaper is the primary
+     *  defense; this covers an orphan that somehow escaped a restart. */
     getActiveRunForChat(chatId: string): RunRow | null {
         return (this.db
             .prepare(
                 `SELECT * FROM runs
                  WHERE tenant_id = ? AND product = ? AND chat_id = ? AND status = 'active'
+                   AND started_at > datetime('now', '-20 minutes')
                  ORDER BY started_at DESC LIMIT 1`,
             )
             .get(...this.ns, chatId) ?? null) as RunRow | null;
@@ -1176,6 +1193,10 @@ class ShinraiDatabase implements ShinraiDB {
         this.db = new Database(path);
         this.db.pragma("journal_mode = WAL");
         this.db.pragma("foreign_keys = ON");
+        // A single synchronous better-sqlite3 connection per process is what makes
+        // the COALESCE(MAX(seq))+1 appends race-safe; busy_timeout is a cheap guard
+        // if a second reader/WAL checkpoint ever contends.
+        this.db.pragma("busy_timeout = 5000");
         ensureSchema(this.db);
         // Seed the public DEMO credential ONLY when dev-login is explicitly enabled
         // (SHINRAI_ALLOW_DEV_LOGIN=1 — set in the demo deploy, OFF in compose default
@@ -1185,6 +1206,54 @@ class ShinraiDatabase implements ShinraiDB {
         if (process.env.SHINRAI_ALLOW_DEV_LOGIN === "1") {
             this.ensureDemoUser();
         }
+        // DURABLE-RUN lifecycle hygiene at boot (the adversarial-review must-fixes):
+        // (1) reap orphaned 'active' runs — on a fresh boot the BE owns no in-process
+        //     run, so any 'active' row is a zombie from a prior crash/restart (the
+        //     deploy ritual pkills the gateway). Left alone it gets offered to every
+        //     reconnect and arms a dead poll. (2) prune old terminal runs+events to
+        //     bound the per-tenant SQLite (the in-memory row cap resets per process).
+        try {
+            this.reapOrphanedRuns();
+            this.pruneTerminalRuns(24);
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn("[shinrai-db] durable-run boot hygiene failed (non-fatal):", err);
+        }
+    }
+
+    /** Flip every still-'active' run to error/orphaned. Safe to call ONLY at boot
+     *  (when no run executes in-process). Global across ns — a BE-internal sweep,
+     *  no tenant data crosses. */
+    private reapOrphanedRuns(): void {
+        const n = this.db
+            .prepare(
+                `UPDATE runs SET status = 'error', terminal_code = 'runtime_orphaned', finished_at = ?
+                 WHERE status = 'active'`,
+            )
+            .run(new Date().toISOString()).changes;
+        if (n > 0) {
+            // eslint-disable-next-line no-console
+            console.log(`[shinrai-db] reaped ${n} orphaned run(s) at boot`);
+        }
+    }
+
+    /** Retention: drop terminal runs + their journaled events older than N hours
+     *  (bounds growth; archive-never-delete applies to source artifacts, not the
+     *  ephemeral reconnect journal). ns-keyed tuple match so run_id collisions
+     *  across products can never cross-delete. */
+    private pruneTerminalRuns(olderThanHours: number): void {
+        const cutoff = new Date(Date.now() - olderThanHours * 3600 * 1000).toISOString();
+        this.db
+            .prepare(
+                `DELETE FROM run_events WHERE (tenant_id, product, run_id) IN (
+                     SELECT tenant_id, product, run_id FROM runs
+                     WHERE status != 'active' AND finished_at IS NOT NULL AND finished_at < ?
+                 )`,
+            )
+            .run(cutoff);
+        this.db
+            .prepare(`DELETE FROM runs WHERE status != 'active' AND finished_at IS NOT NULL AND finished_at < ?`)
+            .run(cutoff);
     }
 
     listGoogleAccountNamespaces(): { tenant_id: string; product: Product }[] {

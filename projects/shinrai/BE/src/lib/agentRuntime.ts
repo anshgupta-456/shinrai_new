@@ -309,12 +309,20 @@ export function runChatTurn(opts: {
     let deltaType: string | null = null;
     let deltaBuf = "";
     function journalAppend(type: string, payload: unknown): void {
-        if (!runId || journalOverflow) return;
-        if (journalRows >= JOURNAL_ROW_CAP) {
-            journalOverflow = true;
-            // eslint-disable-next-line no-console
-            console.warn(`[agent-runtime] run ${runId} hit journal row cap (${JOURNAL_ROW_CAP}) — pausing persistence`);
-            return;
+        if (!runId) return;
+        // Terminal frames ALWAYS journal, even past the row cap — a reconnecting
+        // client replays from the journal and must see exactly one terminal frame,
+        // or it spins forever (adversarial-review must-fix). Only non-terminal
+        // frames are subject to the overflow short-circuit.
+        const terminal = type === "run_finished" || type === "run_error";
+        if (!terminal) {
+            if (journalOverflow) return;
+            if (journalRows >= JOURNAL_ROW_CAP) {
+                journalOverflow = true;
+                // eslint-disable-next-line no-console
+                console.warn(`[agent-runtime] run ${runId} hit journal row cap (${JOURNAL_ROW_CAP}) — pausing non-terminal persistence`);
+                return;
+            }
         }
         try {
             runDb.appendRunEvent(runId, type, JSON.stringify(payload));

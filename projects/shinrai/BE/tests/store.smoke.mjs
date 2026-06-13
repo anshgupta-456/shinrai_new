@@ -130,6 +130,30 @@ check("chat_turns: append/list ns-gated transcript; delete cascades", () => {
     assert.equal(h2.listTurns("ct1").length, 0);
 });
 
+check("durable-run: runs/events round-trip + deleteChat cascades them (no orphan growth)", () => {
+    const h3 = db.open("tenant-x", "corporate");
+    h3.upsertChat({ chat_id: "rc1", title: "run chat" });
+    h3.insertRun({ run_id: "run-A", chat_id: "rc1", persona: "assistant" });
+    const s1 = h3.appendRunEvent("run-A", "run_started", JSON.stringify({ type: "run_started" }));
+    const s2 = h3.appendRunEvent("run-A", "text_delta", JSON.stringify({ type: "text_delta", delta: "hi" }));
+    assert.equal(s1, 1);
+    assert.equal(s2, 2); // run-level seq monotonic
+    assert.equal(h3.getActiveRunForChat("rc1")?.run_id, "run-A");
+    assert.equal(h3.getRunEventsSince("run-A", 0).length, 2);
+    assert.equal(h3.getRunEventsSince("run-A", 1).length, 1); // after_seq cursor
+    // separation: foreign ns sees nothing
+    assert.equal(db.open("tenant-x", "education").getRun("run-A"), null);
+    assert.equal(db.open("tenant-y", "corporate").getRunEventsSince("run-A", 0).length, 0);
+    // terminal flip + active-run no longer returns it
+    h3.updateRunTerminal("run-A", "finished");
+    assert.equal(h3.getRun("run-A")?.status, "finished");
+    assert.equal(h3.getActiveRunForChat("rc1"), null);
+    // deleteChat CASCADES runs + run_events (the unbounded-growth must-fix)
+    assert.equal(h3.deleteChat("rc1"), 1);
+    assert.equal(h3.getRun("run-A"), null);
+    assert.equal(h3.getRunEventsSince("run-A", 0).length, 0);
+});
+
 db.close();
 rmSync(dir, { recursive: true, force: true });
 

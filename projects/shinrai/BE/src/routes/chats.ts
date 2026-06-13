@@ -438,6 +438,15 @@ export function chatsRouter(): Router {
                 const cur = h.getRun(runId);
                 if (cur === null || cur.status !== "active") done = true;
             }
+            // Reader deadline hit while the run is still 'active' → self-heal so the
+            // next reconnect doesn't re-arm a dead poll (the boot reaper is primary).
+            if (alive && !done && h.getRun(runId)?.status === "active") {
+                try {
+                    h.updateRunTerminal(runId, "error", "deadline", "resume reader deadline reached");
+                } catch {
+                    /* best-effort */
+                }
+            }
         } catch (err) {
             // eslint-disable-next-line no-console
             console.error("[chats] resume stream failed:", err);
