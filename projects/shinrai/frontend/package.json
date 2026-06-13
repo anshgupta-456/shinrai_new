@@ -6,7 +6,8 @@
     "dev": "next dev -p 3137",
     "build": "next build",
     "start": "next start -p 3137",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:unit": "node --experimental-strip-types --test tests/unit/*.test.mts"
   },
   "dependencies": {
     "@fontsource/zen-kaku-gothic-new": "^5.2.7",

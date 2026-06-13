@@ -10,6 +10,7 @@
         "dev": "tsx watch src/server.ts",
         "start": "tsx src/server.ts",
         "seed": "node src/seed/seed-dev.mjs",
+        "test:unit": "node --experimental-strip-types --test tests/unit/*.test.mts",
         "test:store": "node tests/store.smoke.mjs",
         "test:separation": "node tests/separation.smoke.mjs",
         "test": "npm run typecheck && npm run test:store && npm run test:separation && npm run test:inbox-store && npm run test:internal-read && npm run test:sync && npm run test:triage && npm run test:turn && npm run test:moat-loop && npm run test:brain-grounding && npm run test:memory-recall && npm run test:citation-ladder && npm run test:record-executors",
