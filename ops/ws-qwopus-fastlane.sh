@@ -20,10 +20,14 @@ NAME="${QWOPUS_CONTAINER:-llm-qwopus}"
 IMAGE="${QWOPUS_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:1c4ff61ab157cdaee20dcae39860394384e5e9703c8848a33d2e40d68b6df0fa}"
 MODEL="${QWOPUS_MODEL:-/models/qwopus/Qwopus-Q6_K.gguf}"
 PORT="${QWOPUS_PORT:-8004}"
-CTX="${QWOPUS_CTX:-65536}"          # 64k — generous thinking ceiling, never truncate
+CTX="${QWOPUS_CTX:-65536}"          # 64k default; genius-mode eval sets 131072/262144 (n_ctx_train=256k)
 KV_K="${QWOPUS_KV_K:-q8_0}"
 KV_V="${QWOPUS_KV_V:-q4_0}"
 MODELS_DIR="${QWOPUS_MODELS_DIR:-/mnt/d/models}"
+# Vision: load the mmproj so the model can READ doc images/scans (genius-mode). Set
+# QWOPUS_MMPROJ="" to run text-only. Bbox coords from a VLM still fail the TRUST bar —
+# deterministic extractors own coordinates; this is for doc-understanding/grounding only.
+MMPROJ="${QWOPUS_MMPROJ:-/models/qwopus/mmproj-F32.gguf}"
 
 log() { printf '[ws-qwopus] %s\n' "$*"; }
 die() { printf '[ws-qwopus] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -53,6 +57,9 @@ log "GPU before: $before — genius=$genius_before — launching $NAME with -c $
 
 # restart=on-failure:0 → a model-load OOM does NOT self-restart-loop against the genius;
 # ws-product-deploy owns respawn. Once healthy we flip it to unless-stopped (below).
+mmproj_args=()
+if [[ -n "$MMPROJ" ]]; then mmproj_args=(--mmproj "$MMPROJ"); log "vision: loading mmproj $MMPROJ"; fi
+
 docker run -d --name "$NAME" --gpus all \
   --restart on-failure:0 \
   --network llm-stack-net \
@@ -60,6 +67,7 @@ docker run -d --name "$NAME" --gpus all \
   -v "${MODELS_DIR}:/models:ro" \
   "$IMAGE" \
   -m "$MODEL" \
+  "${mmproj_args[@]}" \
   --alias qwopus-fast \
   -ngl 999 -fa on -c "$CTX" -np 1 \
   -ctk "$KV_K" -ctv "$KV_V" \
