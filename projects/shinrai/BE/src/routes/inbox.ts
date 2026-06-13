@@ -8,6 +8,18 @@ import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "../lib/google/client.ts";
 import * as gmail from "../lib/google/gmail.ts";
 
+/** Defensive JSON-array parse of a persisted TEXT column. A malformed value must
+ *  NEVER throw inside an async handler — an unhandled rejection kills the BE
+ *  process (the documented calendar-twin crash). Returns [] on any failure. */
+function jsonArr(s: string | null | undefined): unknown[] {
+    try {
+        const v = JSON.parse(s || "[]");
+        return Array.isArray(v) ? v : [];
+    } catch {
+        return [];
+    }
+}
+
 export function inboxRouter(): Router {
     const router = Router();
 
@@ -64,11 +76,11 @@ export function inboxRouter(): Router {
                 return {
                     thread_id: t.thread_id,
                     subject: t.subject,
-                    from: (JSON.parse(t.participants || "[]")[0] as string) ?? "",
+                    from: (jsonArr(t.participants)[0] as string) ?? "",
                     snippet: t.snippet,
                     date: t.last_message_at,
                     unread: t.unread > 0,
-                    label_ids: JSON.parse(t.labels || "[]"),
+                    label_ids: jsonArr(t.labels),
                     ...(cache
                         ? {
                               triage: {
@@ -101,7 +113,7 @@ export function inboxRouter(): Router {
                 messages: msgs.map((m) => ({
                     message_id: m.message_id,
                     from: m.from_addr,
-                    to: (JSON.parse(m.to_addrs || "[]")[0] as string) ?? "",
+                    to: (jsonArr(m.to_addrs)[0] as string) ?? "",
                     subject: t.subject,
                     date: m.sent_at,
                     body_text: m.body_text,

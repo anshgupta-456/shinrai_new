@@ -172,17 +172,23 @@ export function MessagePane({ thread, loading, onBack }: MessagePaneProps) {
                             {showRich ? (
                                 <iframe
                                     title={`email-${m.message_id}`}
-                                    sandbox="allow-same-origin allow-popups"
-                                    // Basic client-side stripping on top of the strong iframe sandbox.
-                                    // Removes <script> blocks and inline JS handlers. External images/links
-                                    // remain (user browser + corporate policy control them). For stronger
-                                    // guarantees we can add DOMPurify later (post-GA, zero-egress build).
+                                    // NO allow-same-origin: the frame is an opaque origin, so email HTML
+                                    // can never reach the parent's storage/DOM. allow-popups lets links open.
+                                    sandbox="allow-popups allow-popups-to-escape-sandbox"
+                                    // Zero-egress on tenant mail (sacred invariant #4): a CSP meta blocks
+                                    // ALL external resource loads — remote <img> tracking pixels, external
+                                    // CSS, fonts, beacons — so merely viewing a stored email leaks nothing
+                                    // to third parties. Inline (data:) images + inline styles still render.
+                                    // The sandbox already neutralizes scripts; the regexes are belt-and-suspenders.
                                     srcDoc={(() => {
+                                        const CSP =
+                                            "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:;";
                                         const raw = m.body_html || "";
-                                        return raw
+                                        const stripped = raw
                                             .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
                                             .replace(/\son\w+\s*=\s*["'][^"']*["']/gi, "")
                                             .replace(/\sjavascript:/gi, " ");
+                                        return `<meta http-equiv="Content-Security-Policy" content="${CSP}">${stripped}`;
                                     })()}
                                     className="email-html-frame w-full border-0"
                                     style={{

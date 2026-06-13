@@ -156,14 +156,15 @@ export function authRouter(): Router {
             return;
         }
 
-        // Grant the requested membership (and the other for demo convenience).
-        const demoTenants: Array<[string, Product]> = [
-            ["tenant-corp-0001", "corporate"],
-            ["tenant-edu-0001", "education"],
-        ];
-        for (const [tid, prd] of demoTenants) {
-            db.addUserMembership(user.user_id, tid, prd);
-        }
+        // Grant membership ONLY to the product the user signed up for — never
+        // both. A single principal holding corporate AND education membership
+        // weakens Edu⟂Corp separation (sacred invariant #3). Map to that
+        // product's demo tenant (Phase-A demo; real IdP provisioning later).
+        const demoTenantFor: Record<Product, string> = {
+            corporate: "tenant-corp-0001",
+            education: "tenant-edu-0001",
+        };
+        db.addUserMembership(user.user_id, demoTenantFor[product], product);
 
         // Auto-login on successful signup (the common happy path for a demo landing).
         const mem = resolveMembership(email, product);

@@ -1177,9 +1177,14 @@ class ShinraiDatabase implements ShinraiDB {
         this.db.pragma("journal_mode = WAL");
         this.db.pragma("foreign_keys = ON");
         ensureSchema(this.db);
-        // Always ensure the public demo user exists (idempotent). Real tenants get their
-        // own enterprise auth later; this makes password login the default landing.
-        this.ensureDemoUser();
+        // Seed the public DEMO credential ONLY when dev-login is explicitly enabled
+        // (SHINRAI_ALLOW_DEV_LOGIN=1 — set in the demo deploy, OFF in compose default
+        // and at GA). A committed password hash that authenticates against a prod DB
+        // and grants BOTH products from one login violates sacred invariants #3 + #5;
+        // gating the seed to dev means the credential simply never exists at GA.
+        if (process.env.SHINRAI_ALLOW_DEV_LOGIN === "1") {
+            this.ensureDemoUser();
+        }
     }
 
     listGoogleAccountNamespaces(): { tenant_id: string; product: Product }[] {
