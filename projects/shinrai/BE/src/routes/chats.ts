@@ -23,7 +23,7 @@ import {
     runtimeFor,
 } from "../lib/agentRuntime.ts";
 import { groundInBrain } from "../lib/brainClient.ts";
-import { episodicBlock, handoverBlock, workspaceBlock, maybeSummarize } from "../lib/memory.ts";
+import { episodicBlock, handoverBlock, workspaceBlock, maybeSummarize, recallSemantic } from "../lib/memory.ts";
 
 export function chatsRouter(): Router {
     const router = Router();
@@ -158,6 +158,11 @@ export function chatsRouter(): Router {
         // the turn proceeds ungrounded; this await can never 500 the route.
         const grounding = await groundInBrain(tenantOf(res), product, message);
 
+        // M-A semantic memory: durable per-(tenant×product) facts, recalled from
+        // the GBrain memory lane. Networked like grounding → awaited before the
+        // stream; honest-skip to null on any failure (never blocks the turn).
+        const semantic = await recallSemantic(tenantOf(res), product, message);
+
         // P8·8 episodic + P9 team (handovers + workspace facts M2 foundation).
         // All UNTRUSTED. The god-mode assistant benefits most from the cross-page workspace view.
         let episodic: ReturnType<typeof episodicBlock> = null;
@@ -208,7 +213,7 @@ export function chatsRouter(): Router {
                 personaKey: "assistant",
                 emitter,
                 grounding,
-                extraInstructions: [episodic?.block, handovers?.block, workspace?.block].filter(Boolean).join("\n\n") || null,
+                extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block].filter(Boolean).join("\n\n") || null,
                 onAssistantFinal: (content) => {
                     try {
                         h.appendTurn(chatId, {
@@ -240,6 +245,7 @@ export function chatsRouter(): Router {
             return;
         }
         const memItems: Array<{ kind: string; preview: string }> = [];
+        if (semantic) memItems.push({ kind: "semantic", preview: semantic.preview });
         if (episodic) memItems.push({ kind: "episodic", preview: episodic.preview });
         if (handovers) memItems.push({ kind: "handover", preview: handovers.preview });
         if (workspace) memItems.push({ kind: "workspace", preview: workspace.preview });

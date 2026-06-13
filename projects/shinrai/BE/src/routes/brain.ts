@@ -52,5 +52,36 @@ export function brainRouter(): Router {
         }
     });
 
+    // GET /brain/memory — the FE "what the agent remembers about me" panel
+    // (memory v2 / M-A). Read-only; tenant/product come from the verified
+    // principal — NEVER the body. ns-gated by construction in the GBrain lane.
+    router.get("/brain/memory", requireAuth, async (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        const base = process.env.SHINRAI_BRAIN_URL;
+        if (!base) {
+            res.status(503).json({ error: "brain_unavailable" });
+            return;
+        }
+        try {
+            const r = await fetch(`${base.replace(/\/+$/, "")}/memory/list`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                signal: AbortSignal.timeout(TIMEOUT_MS),
+                body: JSON.stringify({ tenant_id: tenantOf(res), product, limit: 100 }),
+            });
+            if (!r.ok) {
+                res.status(502).json({ error: "brain_upstream_failed", status: r.status });
+                return;
+            }
+            res.json(await r.json());
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[brain-proxy] memory list failed:", err);
+            res.status(502).json({ error: "brain_upstream_failed" });
+        }
+    });
+
     return router;
 }

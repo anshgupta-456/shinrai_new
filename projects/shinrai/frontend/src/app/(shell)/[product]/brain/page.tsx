@@ -3,6 +3,7 @@
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { BrainSearch } from "@/components/brain/BrainSearch";
+import { MemoryPanel } from "@/components/brain/MemoryPanel";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
 import type { BrainSearchResult } from "@/lib/coreClient";
@@ -37,8 +38,9 @@ function BrainPageInner() {
                     ]}
                 />
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto p-4 md:px-5">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 md:px-5">
                 <BrainSearch onSelect={setSelected} initialQuery={q} key={q ?? "_"} />
+                <MemoryPanel />
             </div>
             <AssistantDock
                 page="brain"

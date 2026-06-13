@@ -29,6 +29,7 @@ from shinrai_gbrain.guards import (
     clamp_title,
     clamp_top_k,
     require_doc_id,
+    require_facts,
     require_ns,
     require_query,
 )
@@ -283,6 +284,133 @@ def build_app(
                 results = [r for r in results if r.get("evidence_type") != "memory"]
 
             return {"results": results, "dense_used": dense_used, "rerank_used": rerank_used}
+
+        return await run_in_threadpool(work)
+
+    # ── memory v2 (M-A): the per-(tenant×product) semantic-memory lane ────────
+    @app.post("/memory/remember")
+    async def memory_remember(request: Request):
+        body = await _json_body(request)
+        tenant_id, product = require_ns(body.get("tenant_id"), body.get("product"))
+        facts = require_facts(body.get("facts"))
+
+        def work() -> dict:
+            try:
+                embs = embed.embed([f["content"] for f in facts])
+            except EmbedUnavailable as exc:
+                logger.warning("remember honest-fail (embed down): %s", exc)
+                raise GuardRejection(
+                    503,
+                    "embedding backend unavailable — facts not stored",
+                    "埋め込みバックエンドが利用できないため、記憶を保存していません",
+                ) from exc
+            store = NsStore(tenant_id, product, base_dir=data_dir)
+            try:
+                outcomes: dict[str, int] = {}
+                for i, f in enumerate(facts):
+                    res = store.remember_fact(
+                        f["fact_id"], f["content"], wakati_text(f["content"]),
+                        f["source_ref"], embs[i],
+                    )
+                    outcomes[res] = outcomes.get(res, 0) + 1
+                stats = store.mem_stats()
+            finally:
+                store.close()
+            return {"ok": True, "stored": len(facts), "outcomes": outcomes, **stats}
+
+        result = await run_in_threadpool(work)
+        logger.info(
+            "memory remember tenant=%s product=%s stored=%d facts_total=%d",
+            tenant_id, product, result["stored"], result["facts"],
+        )
+        return result
+
+    @app.post("/memory/recall")
+    async def memory_recall(request: Request):
+        body = await _json_body(request)
+        tenant_id, product = require_ns(body.get("tenant_id"), body.get("product"))
+        query = require_query(body.get("query"))
+        top_k = clamp_top_k(body.get("top_k"))
+
+        def work() -> dict:
+            store = NsStore(tenant_id, product, base_dir=data_dir)
+            try:
+                dense_used = True
+                dense_ids: list[int] = []
+                try:
+                    qvec = embed.embed([query])[0]
+                    dense_ids = [rid for rid, _ in store.mem_dense_top(qvec, CANDIDATE_POOL)]
+                except EmbedUnavailable as exc:
+                    dense_used = False
+                    logger.warning("recall degrade: dense lane skipped (embed down): %s", exc)
+                bm25_ids = [rid for rid, _ in store.mem_bm25_top(fts_match_query(query), CANDIDATE_POOL)]
+                fused = rrf_fuse(dense_ids, bm25_ids, RERANK_POOL)
+                facts = store.mem_fetch([rid for rid, _ in fused])
+
+                ordered = [(rid, score) for rid, score in fused if rid in facts]
+                rerank_used = False
+                final = ordered[:top_k]
+                if ordered:
+                    rr = rerank.rerank(query, [facts[rid].content for rid, _ in ordered], top_k)
+                    if rr is not None:
+                        final = [(ordered[i][0], score) for i, score in rr]
+                        rerank_used = True
+
+                results = []
+                for rid, score in final:
+                    m = facts[rid]
+                    results.append({
+                        "fact_id": m.fact_id,
+                        "content": m.content,
+                        "source_ref": m.source_ref,
+                        "first_seen": m.first_seen,
+                        "last_seen": m.last_seen,
+                        "score": score,
+                    })
+                store.touch_facts([r["fact_id"] for r in results])
+            finally:
+                store.close()
+            return {"results": results, "dense_used": dense_used, "rerank_used": rerank_used}
+
+        return await run_in_threadpool(work)
+
+    @app.post("/memory/list")
+    async def memory_list(request: Request):
+        body = await _json_body(request)
+        tenant_id, product = require_ns(body.get("tenant_id"), body.get("product"))
+        limit = clamp_top_k(body.get("limit")) if body.get("limit") is not None else 50
+
+        def work() -> dict:
+            store = NsStore(tenant_id, product, base_dir=data_dir)
+            try:
+                facts = store.list_facts(min(limit, 200))
+            finally:
+                store.close()
+            return {"facts": [
+                {
+                    "fact_id": m.fact_id, "content": m.content, "source_ref": m.source_ref,
+                    "first_seen": m.first_seen, "last_seen": m.last_seen, "last_used": m.last_used,
+                }
+                for m in facts
+            ]}
+
+        return await run_in_threadpool(work)
+
+    @app.post("/memory/forget")
+    async def memory_forget(request: Request):
+        body = await _json_body(request)
+        tenant_id, product = require_ns(body.get("tenant_id"), body.get("product"))
+        fact_id = body.get("fact_id")
+        if not isinstance(fact_id, str) or not fact_id.strip() or len(fact_id) > 256:
+            raise GuardRejection(422, "fact_id is required", "fact_id は必須です")
+
+        def work() -> dict:
+            store = NsStore(tenant_id, product, base_dir=data_dir)
+            try:
+                forgotten = store.forget_fact(fact_id)
+            finally:
+                store.close()
+            return {"ok": True, "forgotten": forgotten}
 
         return await run_in_threadpool(work)
 

@@ -10,6 +10,20 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
 **→ NEXT: rotate tunnel token + Google client secret · Google app verification (Gmail quota) · P9·5+ (deeper datasets, graph eval, product split).**
 
+## ▶ 2026-06-13: M-A per-tenant semantic memory (memory v2) — BUILT on branch `worktree-m-a-memory-v2` (awaiting PM merge + WS deploy)
+- New GBrain `mem_facts` lane (own FTS5 + dense; no migration of the live `chunks` corpus) +
+  `/memory/{remember,recall,list,forget}` — recall reuses the Sudachi-FTS5 + bge-m3 RRF → reranker stack.
+- Recall is **Core-side** (mirrors groundInBrain, NOT a per-product hermes provider → avoids the
+  shared-home tenancy trap): `recallSemantic` injects durable facts UNTRUSTED-fenced before the turn;
+  `memories_used` gains a `semantic` item. Write path: episodic `key_facts` promoted to semantic facts
+  (GBrain dedups by content). FE Brain page: read-only "what the assistant remembers about you" panel (EN/JA).
+- Separation by construction (ns-engraved per-(tenant×product) file). Gates GREEN: brain pytest **62/62**
+  (incl. ns-isolation RED-on-key-swap + memory-never-pollutes-doc-search), BE suite ALL GREEN incl. new
+  `memory-recall.smoke`, FE tsc clean. Eval `memory_recall_eval.py` (recall@4 ≥ 0.9 + isolation) **awaits a
+  WS run** for the headline number (needs bge-m3 + reranker — Mac is a thin terminal).
+- **PM TODO:** merge `worktree-m-a-memory-v2` → deploy (FE `--no-cache`) → run the eval on WS → chrome-verify
+  the panel (corp fact invisible from an edu session) → record recall@4 in testdata/evals/README.md.
+
 ## ✅ 2026-06-12: real auth landing + demo user + agent team memory bus + triage rail (shipped + pushed)
 - Password login/signup at /login with seeded `user@shinrai.shristyverse.com` / `password123` (and Create account path).
   Rich JWT {sub, tid, prd}; dev-login compat preserved; moat/separation/Edu⟂Corp untouched.

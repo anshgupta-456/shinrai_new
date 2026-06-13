@@ -76,6 +76,24 @@ class ChunkRow:
     bbox: list[float] | None
 
 
+@dataclass
+class MemFactRow:
+    """A durable per-(tenant×product) semantic memory fact (memory v2 / M-A).
+
+    Lives in its OWN lane (``mem_facts``) — never in ``chunks`` — so doc-RAG and
+    the Brain console can never surface a memory fact, and the live document
+    corpus needs no migration. Separation is still by construction: the row sits
+    in the ns-engraved file like everything else.
+    """
+    fact_id: str
+    content: str
+    source_ref: str
+    first_seen: str
+    last_seen: str
+    last_used: str
+    score: float | None = None
+
+
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
@@ -108,6 +126,33 @@ CREATE INDEX IF NOT EXISTS chunks_by_doc ON chunks (document_id, chunk_index);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
     wakati,
     content='chunks',
+    content_rowid='id'
+);
+"""
+
+# Memory v2 (M-A) — the semantic-memory lane. A standalone table (NOT a row in
+# ``chunks``, which is CHECK-constrained to ('chunk','table') and holds the live
+# doc corpus): durable tenant facts get their own FTS5 + dense vectors so recall
+# reuses the same Sudachi-FTS5 + bge-m3 RRF + reranker stack as doc retrieval,
+# while doc-RAG/Brain-console search can never see a fact. ``invalidated_at`` is a
+# soft tombstone — a forgotten fact is excluded from recall but kept for audit.
+_MEM_SCHEMA = """
+CREATE TABLE IF NOT EXISTS mem_facts (
+    id             INTEGER PRIMARY KEY,
+    fact_id        TEXT NOT NULL UNIQUE,
+    content        TEXT NOT NULL,
+    wakati         TEXT NOT NULL,
+    source_ref     TEXT NOT NULL DEFAULT '',
+    first_seen     TEXT NOT NULL,
+    last_seen      TEXT NOT NULL,
+    last_used      TEXT NOT NULL,
+    invalidated_at TEXT,
+    emb            BLOB
+);
+CREATE INDEX IF NOT EXISTS mem_facts_active ON mem_facts (invalidated_at, last_seen DESC);
+CREATE VIRTUAL TABLE IF NOT EXISTS mem_facts_fts USING fts5(
+    wakati,
+    content='mem_facts',
     content_rowid='id'
 );
 """
@@ -161,6 +206,7 @@ class NsStore:
         self._conn.execute("PRAGMA foreign_keys = ON")
         with self._lock, self._conn:
             self._conn.executescript(_SCHEMA)
+            self._conn.executescript(_MEM_SCHEMA)
             if graph_enabled():
                 self._conn.executescript(_GRAPH_SCHEMA)
             self._verify_engraving()
@@ -346,3 +392,151 @@ class NsStore:
                 (name,),
             ).fetchone()
         return row is not None
+
+    # ── memory v2 lane (M-A) ─────────────────────────────────────────────────
+    def remember_fact(
+        self, fact_id: str, content: str, wakati: str, source_ref: str, emb: np.ndarray
+    ) -> str:
+        """Upsert one semantic fact (idempotent by ``fact_id``). The caller picks
+        a stable content-derived ``fact_id`` so a re-summarized identical fact
+        collapses instead of accumulating. Returns 'inserted' | 'refreshed' |
+        'updated'. FTS sync (external content) is issued inline on every path."""
+        emb_blob = np.ascontiguousarray(emb, dtype=np.float32).tobytes()
+        now = _now()
+        with self._lock, self._conn:
+            existing = self._conn.execute(
+                "SELECT id, content FROM mem_facts WHERE fact_id = ?", (fact_id,)
+            ).fetchone()
+            if existing is None:
+                cur = self._conn.execute(
+                    "INSERT INTO mem_facts (fact_id, content, wakati, source_ref,"
+                    " first_seen, last_seen, last_used, invalidated_at, emb)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+                    (fact_id, content, wakati, source_ref, now, now, now, emb_blob),
+                )
+                self._conn.execute(
+                    "INSERT INTO mem_facts_fts (rowid, wakati) VALUES (?, ?)",
+                    (cur.lastrowid, wakati),
+                )
+                return "inserted"
+            rowid, old_content = int(existing[0]), existing[1]
+            if old_content == content:
+                # Seen again, unchanged: bump recency + reactivate if tombstoned.
+                self._conn.execute(
+                    "UPDATE mem_facts SET last_seen = ?, invalidated_at = NULL WHERE id = ?",
+                    (now, rowid),
+                )
+                return "refreshed"
+            # Content drift: re-embed + resync FTS (delete old shadow, insert new).
+            self._conn.execute(
+                "INSERT INTO mem_facts_fts (mem_facts_fts, rowid, wakati)"
+                " SELECT 'delete', id, wakati FROM mem_facts WHERE id = ?",
+                (rowid,),
+            )
+            self._conn.execute(
+                "UPDATE mem_facts SET content = ?, wakati = ?, source_ref = ?,"
+                " last_seen = ?, invalidated_at = NULL, emb = ? WHERE id = ?",
+                (content, wakati, source_ref, now, emb_blob, rowid),
+            )
+            self._conn.execute(
+                "INSERT INTO mem_facts_fts (rowid, wakati) VALUES (?, ?)", (rowid, wakati)
+            )
+            return "updated"
+
+    def mem_bm25_top(self, match_expr: str, limit: int) -> list[tuple[int, float]]:
+        """(rowid, bm25_rank) over ACTIVE facts only."""
+        if not match_expr:
+            return []
+        sql = (
+            "SELECT f.rowid, bm25(mem_facts_fts) AS r FROM mem_facts_fts f"
+            " JOIN mem_facts m ON m.id = f.rowid"
+            " WHERE mem_facts_fts MATCH ? AND m.invalidated_at IS NULL ORDER BY r LIMIT ?"
+        )
+        with self._lock:
+            return [(int(a), float(b)) for a, b in self._conn.execute(sql, (match_expr, limit)).fetchall()]
+
+    def mem_dense_top(self, query_vec: np.ndarray, limit: int) -> list[tuple[int, float]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT id, emb FROM mem_facts WHERE emb IS NOT NULL AND invalidated_at IS NULL"
+            ).fetchall()
+        if not rows:
+            return []
+        ids = np.array([r[0] for r in rows], dtype=np.int64)
+        mat = np.vstack([np.frombuffer(r[1], dtype=np.float32) for r in rows])
+        sims = mat @ query_vec.astype(np.float32)
+        order = np.argsort(-sims)[:limit]
+        return [(int(ids[i]), float(sims[i])) for i in order]
+
+    def mem_fetch(self, rowids: list[int]) -> dict[int, MemFactRow]:
+        if not rowids:
+            return {}
+        qmarks = ",".join("?" for _ in rowids)
+        with self._lock:
+            rows = self._conn.execute(
+                f"""SELECT id, fact_id, content, source_ref, first_seen, last_seen, last_used
+                    FROM mem_facts WHERE id IN ({qmarks}) AND invalidated_at IS NULL""",
+                rowids,
+            ).fetchall()
+        return {
+            int(r[0]): MemFactRow(
+                fact_id=r[1], content=r[2], source_ref=r[3],
+                first_seen=r[4], last_seen=r[5], last_used=r[6],
+            )
+            for r in rows
+        }
+
+    def touch_facts(self, fact_ids: list[str]) -> None:
+        """Bump last_used on recalled facts (recency signal; never blocks recall)."""
+        if not fact_ids:
+            return
+        now = _now()
+        qmarks = ",".join("?" for _ in fact_ids)
+        with self._lock, self._conn:
+            self._conn.execute(
+                f"UPDATE mem_facts SET last_used = ? WHERE fact_id IN ({qmarks})",
+                [now, *fact_ids],
+            )
+
+    def list_facts(self, limit: int) -> list[MemFactRow]:
+        """Active facts, most-recently-seen first (the FE 'what I remember' panel)."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT fact_id, content, source_ref, first_seen, last_seen, last_used"
+                " FROM mem_facts WHERE invalidated_at IS NULL ORDER BY last_seen DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [
+            MemFactRow(
+                fact_id=r[0], content=r[1], source_ref=r[2],
+                first_seen=r[3], last_seen=r[4], last_used=r[5],
+            )
+            for r in rows
+        ]
+
+    def forget_fact(self, fact_id: str) -> bool:
+        """Soft-delete (tombstone) + drop the FTS shadow so it leaves recall.
+        Returns True if an active fact was forgotten."""
+        with self._lock, self._conn:
+            row = self._conn.execute(
+                "SELECT id, wakati FROM mem_facts WHERE fact_id = ? AND invalidated_at IS NULL",
+                (fact_id,),
+            ).fetchone()
+            if row is None:
+                return False
+            rowid, wak = int(row[0]), row[1]
+            self._conn.execute(
+                "INSERT INTO mem_facts_fts (mem_facts_fts, rowid, wakati) VALUES ('delete', ?, ?)",
+                (rowid, wak),
+            )
+            self._conn.execute(
+                "UPDATE mem_facts SET invalidated_at = ? WHERE id = ?", (_now(), rowid)
+            )
+            return True
+
+    def mem_stats(self) -> dict:
+        with self._lock:
+            active = self._conn.execute(
+                "SELECT COUNT(*) FROM mem_facts WHERE invalidated_at IS NULL"
+            ).fetchone()[0]
+        return {"facts": int(active)}

@@ -13,6 +13,7 @@
 | JA ASR CER | in-house recording (zero license risk) | CER vs reference | char-perfect on the P9·1 sample | ✅ spot baseline |
 | grading self-consistency | JMMLU CC-BY-SA subset (verify first) | N-pass score agreement | — (live finding 2026-06-12: children grade leniently — watanabe 3/3, truth 1/3) | ▶ THE motivating case |
 | email triage precision | EnronSent (verify terms first) | urgent/normal/spam precision | — | P9·4 (ships with read tools) |
+| semantic memory recall (M-A) | 10 seeded JA+EN tenant facts, paraphrased questions (surface-token gap) | recall@k via GBrain /memory/recall (real Sudachi-FTS5 + bge-m3 RRF → reranker) + cross-ns isolation | **bar: recall@4 ≥ 0.9 + isolation** — wired + unit-proven (brain pytest 62/62); headline number pending WS run (needs bge-m3 + reranker) | ▶ awaiting WS bge-m3 run (memory_recall_eval.py) |
 
 ## Eval-REJECTED enhancements (measured, not opinions)
 - **26B vision-assist OCR correction (2026-06-12)**: paired NDL gate (image + OCR text →
@@ -27,6 +28,14 @@
   output length and may dodge the CoT spiral. Harness: ndl_ocr_eval.py --vision-assist.
 
 ## Run ledger
+- 2026-06-13 (M-A memory v2): semantic-memory recall lane built in GBrain
+  (`mem_facts` table + `/memory/{remember,recall,list,forget}`), recalled Core-side
+  and injected UNTRUSTED alongside brain grounding. Unit-proven: brain pytest
+  **62/62** (incl. ns-isolation RED-on-key-swap + memory-never-pollutes-doc-search),
+  BE suite ALL GREEN incl. new `memory-recall.smoke`. Quality eval
+  `memory_recall_eval.py` (10 JA+EN facts, paraphrased questions, recall@4 ≥ 0.9 bar
+  + cross-ns isolation) **awaits a WS run** for the headline number (needs bge-m3 +
+  reranker; Mac is a thin terminal). Result will land at WS `~/.shinrai/memory-recall-eval.json`.
 - 2026-06-12 (audit loop): **NDL OCR eval 80/80** (after 2 real product fixes the eval itself
   surfaced: wrapped images now rasterize at NATIVE dpi — the 300dpi re-render 413'd every
   image > ~2.9MP; OCR transport cap env-tunable 64MB — 20MB starved legit 50MPix renders).

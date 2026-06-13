@@ -17,6 +17,9 @@ MAX_TABLES_PER_DOC = 1000
 MAX_CHUNK_CHARS = 20000
 MAX_TOP_K = 50
 DEFAULT_TOP_K = 8
+# Memory v2 (M-A): facts are short, durable statements — not documents.
+MAX_FACT_CHARS = 2000
+MAX_FACTS_PER_CALL = 64
 
 
 class GuardRejection(Exception):
@@ -86,3 +89,38 @@ def clamp_top_k(top_k: object) -> int:
             422, f"top_k must be 1..{MAX_TOP_K}", f"top_k は 1〜{MAX_TOP_K} の範囲です"
         )
     return top_k
+
+
+def require_facts(facts: object) -> list[dict]:
+    """Validate + normalize the /memory/remember payload (M-A).
+
+    Each fact → {fact_id, content, source_ref}. ``fact_id`` is caller-supplied
+    (a stable content-derived id so re-summaries collapse); when absent we derive
+    a deterministic SHA-256 of the trimmed content so identical facts dedup either
+    way. Garbage → 422 (the producer is OUR BE; a malformed batch means a bug)."""
+    import hashlib
+
+    if not isinstance(facts, list) or not facts:
+        raise GuardRejection(422, "facts must be a non-empty list", "facts は空でないリストです")
+    if len(facts) > MAX_FACTS_PER_CALL:
+        raise GuardRejection(422, "too many facts in one call", "一度に送れる facts が多すぎます")
+    out: list[dict] = []
+    for f in facts:
+        if not isinstance(f, dict):
+            raise GuardRejection(422, "fact entries must be objects", "facts の要素が不正です")
+        content = f.get("content")
+        if not isinstance(content, str) or not content.strip():
+            raise GuardRejection(422, "fact.content must be non-empty", "fact.content が不正です")
+        if len(content) > MAX_FACT_CHARS:
+            raise GuardRejection(422, "fact.content is too long", "fact.content が長すぎます")
+        content = content.strip()
+        fact_id = f.get("fact_id")
+        if fact_id is not None and (not isinstance(fact_id, str) or len(fact_id) > 256 or _has_control_chars(fact_id)):
+            raise GuardRejection(422, "fact.fact_id is invalid", "fact.fact_id が不正です")
+        if not fact_id:
+            fact_id = "fact:" + hashlib.sha256(content.encode("utf-8")).hexdigest()[:32]
+        source_ref = f.get("source_ref")
+        if not isinstance(source_ref, str) or len(source_ref) > 512 or _has_control_chars(source_ref):
+            source_ref = ""
+        out.append({"fact_id": fact_id, "content": content, "source_ref": source_ref})
+    return out

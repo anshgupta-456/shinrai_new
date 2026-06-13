@@ -245,6 +245,24 @@ export async function brainSearch(opts: ApiOptions, query: string): Promise<Brai
     return data.results;
 }
 
+/** A durable semantic-memory fact (memory v2 / M-A) for the "what I remember" panel. */
+export interface MemoryFact {
+    fact_id: string;
+    content: string;
+    source_ref: string;
+    first_seen: string;
+    last_seen: string;
+    last_used: string;
+}
+
+/** List what the assistant durably remembers about this (tenant × product). */
+export async function listMemoryFacts(opts: ApiOptions): Promise<MemoryFact[]> {
+    const res = await fetch("/agent/brain/memory", { headers: headers(opts), cache: "no-store" });
+    if (!res.ok) throw new Error(`listMemoryFacts ${res.status}`);
+    const data = (await res.json()) as { facts: MemoryFact[] };
+    return data.facts;
+}
+
 
 export async function getSuggestions(
     opts: ApiOptions,
