@@ -32,7 +32,16 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
   ~100 engines (general/news/science/it), dedups + ranks by cross-engine agreement × source diversity; agent
   reads top sources via `web_extract` + writes `[n]`-cited answers. 100% on-prem (loopback SearXNG; no tenant
   egress). LIVE: the agent autonomously called web_research → cited answer in 65s. `agents/shinrai/web_research.py`
-  (16 unit tests). Remaining polish: query-expansion, FE "Research the web" surface, optional Qwopus fast-lane.
+  (16 unit tests). Now upgraded with a FAST-LANE research mode (below).
+- **Web-research FAST-LANE — WIRED + LIVE (founder-directed NO-TIERS reversal).** `web_research` now SYNTHESIZES
+  the cited answer itself on a co-resident Qwopus 4B (`llm-qwopus` :8004, thinking-OFF) instead of waiting on the
+  26B: deep_search (SearXNG ~100 engines) → SSRF-guarded fetch of the top 5 sources → Qwopus cited synthesis.
+  **Measured end-to-end 10.4s with 5 citations vs the 26B's ~142s** (same real TS-features query). Falls back to
+  search-mode (ranked sources for the agent) when `SHINRAI_FASTLANE_URL` is unset. Live gateway procs confirmed
+  carrying `SHINRAI_FASTLANE_URL` + `SEARXNG_URL`. Thinking MUST stay off for synthesis (thinking-on spirals to
+  empty: 4630-char reasoning, content empty, finish=length). **Caveat (co-residence):** ~10s when the genius is
+  idle; a busy 26B starves the 4B on the shared GPU (saw 96–133s under contention). AGENTS.md §4 records the
+  NO-TIERS reversal: one genius (correctness) + one fast-lane (low-stakes synthesis).
 - **Qwopus3.5-4B fast-lane eval** recorded (AGENTS.md §4): capable + fast, but adopting = reversing NO-TIERS (founder call).
 
 ## ▶ 2026-06-13: M-A per-tenant semantic memory (memory v2) — BUILT on branch `worktree-m-a-memory-v2` (awaiting PM merge + WS deploy)
