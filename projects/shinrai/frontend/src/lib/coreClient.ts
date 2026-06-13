@@ -464,21 +464,13 @@ export async function listCalendarEvents(
     return data.events;
 }
 
-export async function postTurn(
-    opts: ApiOptions,
-    chatId: string,
-    message: string,
+/** Drain an SSE response body, invoking onEvent per `data:` frame. Shared by the
+ *  live turn stream and the durable-run resume stream (one parser, no drift). */
+async function consumeSse(
+    res: Response,
     onEvent: (ev: Record<string, unknown>) => void,
 ): Promise<void> {
-    const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}/turns`, {
-        method: "POST",
-        headers: headers(opts),
-        body: JSON.stringify({ message }),
-        signal: opts.signal,
-    });
-    if (!res.ok || !res.body) {
-        throw new Error(`turn ${res.status}`);
-    }
+    if (!res.body) throw new Error("no response body");
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buf = "";
@@ -502,6 +494,76 @@ export async function postTurn(
             }
         }
     }
+}
+
+export async function postTurn(
+    opts: ApiOptions,
+    chatId: string,
+    message: string,
+    onEvent: (ev: Record<string, unknown>) => void,
+): Promise<void> {
+    const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}/turns`, {
+        method: "POST",
+        headers: headers(opts),
+        body: JSON.stringify({ message }),
+        signal: opts.signal,
+    });
+    if (!res.ok || !res.body) {
+        throw new Error(`turn ${res.status}`);
+    }
+    await consumeSse(res, onEvent);
+}
+
+/** A durable run the FE can reconnect to after a page change (DURABLE-RUN-PLAN §4). */
+export interface ActiveRun {
+    run_id: string;
+    status: string;
+    started_at: string;
+    persona?: string;
+}
+
+/** The newest active run for a chat, or null. Best-effort — never throws (a
+ *  failed lookup just means "no resume", the live path is unaffected). */
+export async function getActiveRun(opts: ApiOptions, chatId: string): Promise<ActiveRun | null> {
+    try {
+        const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}/active-run`, {
+            headers: headers(opts),
+            cache: "no-store",
+            signal: opts.signal,
+        });
+        if (!res.ok) return null;
+        return ((await res.json()) as { run: ActiveRun | null }).run;
+    } catch {
+        return null;
+    }
+}
+
+/** Replay (and poll-tail) a run's journaled events from after_seq — rebuilds an
+ *  in-flight turn after a reload/return. Pass after_seq=0 to fully rebuild (the
+ *  caller MUST reset that turn first; the reducer is additive). Same frame parser
+ *  as the live stream. */
+export async function resumeRun(
+    opts: ApiOptions,
+    chatId: string,
+    runId: string,
+    afterSeq: number,
+    onEvent: (ev: Record<string, unknown>) => void,
+): Promise<void> {
+    const q = new URLSearchParams({ after_seq: String(afterSeq) });
+    const res = await fetch(
+        `/agent/chats/${encodeURIComponent(chatId)}/runs/${encodeURIComponent(runId)}/events?${q}`,
+        { headers: headers(opts), cache: "no-store", signal: opts.signal },
+    );
+    if (!res.ok || !res.body) throw new Error(`resumeRun ${res.status}`);
+    await consumeSse(res, onEvent);
+}
+
+/** Explicit Stop — cancels the run server-side (durable-run). Best-effort. */
+export async function stopRun(opts: ApiOptions, chatId: string, runId: string): Promise<void> {
+    await fetch(`/agent/chats/${encodeURIComponent(chatId)}/runs/${encodeURIComponent(runId)}/stop`, {
+        method: "POST",
+        headers: headers(opts),
+    });
 }
 
 /* ── P9: original-file viewing (the bbox TRUST substrate) ──────────────── */

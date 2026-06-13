@@ -11,10 +11,13 @@ import {
 } from "@/lib/assistantSuggestions";
 import {
     getChatTurns,
+    getActiveRun,
     getSuggestions,
     ingestFile,
     listChats,
     postTurn,
+    resumeRun,
+    stopRun,
     upsertChat,
     type ChatRow,
 } from "@/lib/coreClient";
@@ -49,6 +52,10 @@ export default function AssistantPage() {
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
     const abortRef = useRef<AbortController | null>(null);
+    // DURABLE-RUN: the live run_id (from run_started) so Stop can cancel the run
+    // SERVER-side — since runs now survive disconnect, a local abort alone would
+    // leave the run executing (and it would reappear on the next reconnect).
+    const runIdRef = useRef<string | null>(null);
     const [railOpen, setRailOpen] = useState(false);
     const [activeSource, setActiveSource] = useState<{ turnId: string; ref: number } | null>(null);
     const [suggestions, setSuggestions] = useState<AssistantSuggestion[]>([]);
@@ -88,6 +95,36 @@ export default function AssistantPage() {
                 void getSuggestions(opts, id)
                     .then((rows) => setSuggestions(rows.length > 0 ? rows : starterSuggestions(product, messages)))
                     .catch(() => setSuggestions(starterSuggestions(product, messages)));
+            }
+            // DURABLE-RUN: if a run is still executing for this chat (we navigated
+            // away mid-turn or reloaded), reconnect and rebuild the in-flight turn
+            // from the journal. after_seq=0 into a FRESH turn → the additive reducer
+            // is idempotent (no doubling). Best-effort: failure just shows no resume.
+            try {
+                const active = await getActiveRun(opts, id);
+                if (active) {
+                    runIdRef.current = active.run_id;
+                    const rid = `resume_${active.run_id}`;
+                    setTurns((prev) => [
+                        ...prev,
+                        { ...emptyTurn(rid, "assistant"), persona: active.persona, streaming: true },
+                    ]);
+                    abortRef.current = new AbortController();
+                    void resumeRun(
+                        { token: opts.token, product, signal: abortRef.current.signal },
+                        id,
+                        active.run_id,
+                        0,
+                        (ev) => {
+                            if (uiControlOf(ev)) return;
+                            setTurns((prev) => prev.map((t) => (t.id === rid ? reduceTurnEvent(t, ev) : t)));
+                        },
+                    ).catch(() => {
+                        setTurns((prev) => prev.map((t) => (t.id === rid ? { ...t, streaming: false } : t)));
+                    });
+                }
+            } catch {
+                /* reconnect is best-effort — the live path is unaffected */
             }
         },
         [session, product], // eslint-disable-line react-hooks/exhaustive-deps
@@ -173,6 +210,9 @@ export default function AssistantPage() {
                 chatId,
                 text,
                 (ev) => {
+                    if (ev.type === "run_started" && typeof ev.run_id === "string") {
+                        runIdRef.current = ev.run_id; // for server-side Stop
+                    }
                     const ui = uiControlOf(ev);
                     if (ui) {
                         if (ui.action === "toast" && ui.target) toast(ui.target);
@@ -314,7 +354,14 @@ export default function AssistantPage() {
                         placeholder={messages.composerPlaceholder}
                         disabled={!chatId}
                         busy={busy}
-                        onStop={() => abortRef.current?.abort()}
+                        onStop={() => {
+                            // Cancel the run SERVER-side (it survives a mere disconnect now),
+                            // then drop the local stream. Both best-effort.
+                            if (opts && chatId && runIdRef.current) {
+                                void stopRun(opts, chatId, runIdRef.current);
+                            }
+                            abortRef.current?.abort();
+                        }}
                         api={opts}
                         onAttach={
                             session
