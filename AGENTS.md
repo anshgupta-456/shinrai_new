@@ -282,7 +282,7 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
 - Give Claude Code one bounded slice at a time with explicit PM go; do not dump bulk onboarding or multi-step playbooks in one message.
 - When `STATUS.md` and `ROADMAP.md` disagree on phase numbering, follow `STATUS.md`.
 - On WS, run only one GPU LLM at a time — switch models by name via `ops/ws-llm-switch.sh`, not by running both concurrently.
-- Do not commit or push unless the founder explicitly asks; when authorized to proceed, PM has full autonomy for merge, deploy, and MOAT_SECRET auto-provision (founder need not know the secret).
+- After verified product/deploy work, always commit and push to both remotes without asking; PM has full autonomy for merge, deploy, and MOAT_SECRET auto-provision (founder need not know the secret). Skip only hook-state/cursor cruft and secrets.
 - Compulsory workflows (greploop, claude-code-supervisor) run one-by-one in sequence, not batched.
 - Mac is a thin dev terminal only — live product, GPU stack, and OAuth run on WS; keep local MCP/Claude Code/Chrome load minimal; test at public domains, not local `npm run dev`/docker.
 
