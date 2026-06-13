@@ -40,6 +40,7 @@ logger = logging.getLogger("shinrai-gbrain")
 
 CANDIDATE_POOL = 40   # per lane (dense / bm25)
 RERANK_POOL = 50      # fused candidates handed to the reranker
+MAX_DOCUMENT_TEXT_CHARS = 200000  # /document/text cap (extracted-text preview path)
 
 
 def _chunk_rows_from_payload(
@@ -212,6 +213,39 @@ def build_app(
             tenant_id, product, document_id, result["chunks_indexed"],
         )
         return result
+
+    @app.post("/document/text")
+    async def document_text(request: Request):
+        """The extracted-text path for non-rendered docs (office formats etc.).
+
+        Returns the concatenated chunk text GBrain already holds for one
+        document so the FE can preview docx/xlsx/office files that render
+        blank. ns-gated EXACTLY like /index (defense-in-depth, fail-closed)."""
+        body = await _json_body(request)
+        tenant_id, product = require_ns(body.get("tenant_id"), body.get("product"))
+        document_id = require_doc_id(body.get("document_id"))
+
+        def work() -> dict:
+            store = NsStore(tenant_id, product, base_dir=data_dir)
+            try:
+                contents = store.chunks_for_document(document_id)
+            finally:
+                store.close()
+            if not contents:
+                return {"ok": True, "document_id": document_id, "text": "", "char_count": 0, "truncated": False}
+            text = "\n\n".join(contents)
+            truncated = len(text) > MAX_DOCUMENT_TEXT_CHARS
+            if truncated:
+                text = text[:MAX_DOCUMENT_TEXT_CHARS]
+            return {
+                "ok": True,
+                "document_id": document_id,
+                "text": text,
+                "char_count": len(text),
+                "truncated": truncated,
+            }
+
+        return await run_in_threadpool(work)
 
     @app.post("/search")
     async def search(request: Request):

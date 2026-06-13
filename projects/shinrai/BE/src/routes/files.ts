@@ -15,6 +15,7 @@ import type { FileRow } from "../types/shinraiDb.d.ts";
 import { blobInfo, blobStream, deleteBlob, MIME_BY_EXT } from "../lib/blobStore.ts";
 
 const RENDER_TIMEOUT_MS = 60_000;
+const TEXT_TIMEOUT_MS = 15_000;
 
 function blobExtOf(row: FileRow): string | null {
     try {
@@ -68,7 +69,21 @@ export function filesRouter(): Router {
         // Stored-XSS guard: ONLY render-safe types are served inline with a
         // real MIME; anything else (html/svg/xml/…) is a forced download as
         // octet-stream so uploaded markup can never execute on this origin.
-        const RENDER_INLINE = new Set([".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".tif", ".tiff"]);
+        const RENDER_INLINE = new Set([
+            ".pdf",
+            ".png",
+            ".jpg",
+            ".jpeg",
+            ".gif",
+            ".webp",
+            ".tif",
+            ".tiff",
+            ".csv",
+            ".txt",
+            ".md",
+            ".json",
+            ".log",
+        ]);
         const inline = RENDER_INLINE.has(ext);
         res.setHeader(
             "Content-Type",
@@ -82,6 +97,49 @@ export function filesRouter(): Router {
         res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
         res.setHeader("X-Content-Type-Options", "nosniff");
         blobStream(tenantOf(res), row.product, row.file_id, ext).pipe(res);
+    });
+
+    // GET /agent/files/:file_id/text — the extracted text for non-rendered docs
+    // (office formats etc.) reassembled from the GBrain chunks (ordered by
+    // char_start). The file's GBrain document_id IS row.file_id (see ingest.ts).
+    // Fail-soft: brain off / unreachable / non-200 → 200 { text: "" } (never 500).
+    router.get("/:file_id/text", requireAuth, async (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        const row = h.getFile(req.params.file_id);
+        if (row === null) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        const brainBase = process.env.SHINRAI_BRAIN_URL;
+        if (!brainBase) {
+            res.json({ text: "" });
+            return;
+        }
+        try {
+            const r = await fetch(`${brainBase.replace(/\/+$/, "")}/document/text`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                signal: AbortSignal.timeout(TEXT_TIMEOUT_MS),
+                body: JSON.stringify({
+                    tenant_id: tenantOf(res),
+                    product: row.product,
+                    document_id: row.file_id,
+                }),
+            });
+            if (!r.ok) {
+                // eslint-disable-next-line no-console
+                console.warn(`[files] brain /document/text HTTP ${r.status} — returning empty`);
+                res.json({ text: "" });
+                return;
+            }
+            const body = (await r.json()) as { text?: unknown };
+            res.json({ text: typeof body.text === "string" ? body.text : "" });
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn("[files] brain /document/text failed (returning empty):", err);
+            res.json({ text: "" });
+        }
     });
 
     // GET /agent/files/:file_id/pages/:n — page n rendered as PNG via the

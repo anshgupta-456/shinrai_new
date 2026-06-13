@@ -189,7 +189,14 @@ export function ingestRouter(): Router {
             form.set("tenant_id", tenant);
             form.set("product", product);
             form.set("file", new Blob([new Uint8Array(bytes)]), filename);
-            let parsed: { chunks?: unknown[]; tables?: unknown[]; regions?: unknown[] };
+            let parsed: {
+                chunks?: unknown[];
+                tables?: unknown[];
+                regions?: unknown[];
+                page_count?: unknown;
+                ocr_used?: unknown;
+                source_kind?: unknown;
+            };
             try {
                 const r = await fetch(`${sidecarUrl()}/ingest`, {
                     method: "POST",
@@ -204,7 +211,7 @@ export function ingestRouter(): Router {
                     });
                     return;
                 }
-                parsed = (await r.json()) as { chunks?: unknown[] };
+                parsed = (await r.json()) as typeof parsed;
             } catch (err) {
                 // eslint-disable-next-line no-console
                 console.error("[ingest-proxy] sidecar failed:", err);
@@ -329,6 +336,9 @@ export function ingestRouter(): Router {
                 meta: JSON.stringify({
                     ...(chunksIndexed > 0 ? { chunks_indexed: chunksIndexed } : {}),
                     ...(blobStored ? { blob_ext: ext } : {}),
+                    ...(typeof parsed.page_count === "number" ? { page_count: parsed.page_count } : {}),
+                    ...(typeof parsed.ocr_used === "boolean" ? { ocr_used: parsed.ocr_used } : {}),
+                    ...(typeof parsed.source_kind === "string" ? { source_kind: parsed.source_kind } : {}),
                 }),
             });
             res.status(201).json({ file, chunks_indexed: chunksIndexed });

@@ -16,6 +16,7 @@ import { productPath } from "@/lib/product-routes";
 import {
     getFileContent,
     getFilePage,
+    getFileText,
     type FileRow,
     type PageImage,
 } from "@/lib/coreClient";
@@ -46,6 +47,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
     const [page, setPage] = useState(1);
     const [img, setImg] = useState<PageImage | null>(null);
     const [text, setText] = useState<string | null>(null);
+    const [extracted, setExtracted] = useState<string | null>(null);
     const [unavailable, setUnavailable] = useState(false);
     const urlRef = useRef<string | null>(null);
     const meta = metaOf(row);
@@ -58,11 +60,19 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
             : typeof meta.feedback === "string"
               ? meta.feedback
               : null;
+    const chunksIndexed =
+        typeof meta.chunks_indexed === "number" ? meta.chunks_indexed : 0;
+    const pageCount = typeof meta.page_count === "number" ? meta.page_count : null;
+    /* Non-rendered, non-textual, non-record docs (docx/xlsx/etc.) that WERE
+     * ingested → fall back to the GBrain-extracted text instead of showing blank. */
+    const extractable =
+        !renderable && !textual && !recordMd && (chunksIndexed > 0 || hasBlob);
 
     useEffect(() => {
         setPage(1);
         setImg(null);
         setText(null);
+        setExtracted(null);
         setUnavailable(false);
     }, [row.file_id]);
 
@@ -90,12 +100,21 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                 }
                 setText((await b.text()).slice(0, 100_000));
             });
+        } else if (extractable) {
+            void getFileText(opts, row.file_id).then((t) => {
+                if (cancelled) return;
+                if (t === null || t === "") {
+                    setUnavailable(true);
+                    return;
+                }
+                setExtracted(t.slice(0, 100_000));
+            });
         }
         return () => {
             cancelled = true;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [row.file_id, page, renderable, textual, session?.token, product]);
+    }, [row.file_id, page, renderable, textual, extractable, session?.token, product]);
 
     useEffect(
         () => () => {
@@ -123,7 +142,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                                 ◀
                             </button>
                             <span className="tabular">
-                                {page} / {img.pageCount}
+                                {page} / {pageCount ?? img.pageCount}
                             </span>
                             <button
                                 type="button"
@@ -172,7 +191,25 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                         onCitationClick={() => undefined}
                     />
                 )}
-                {((!hasBlob && !recordMd) || unavailable) && (
+                {extractable && extracted !== null && (
+                    <div className="space-y-2">
+                        <p className="text-xs text-[var(--color-muted)]">
+                            {messages.extractedTextNote}
+                        </p>
+                        <pre className="text-xs leading-relaxed whitespace-pre-wrap">
+                            {extracted}
+                        </pre>
+                    </div>
+                )}
+                {extractable && extracted === null && !unavailable && (
+                    <div className="space-y-2" aria-hidden="true">
+                        <div className="shinrai-skeleton h-4 w-40" />
+                        <div className="shinrai-skeleton h-3 w-full" />
+                        <div className="shinrai-skeleton h-3 w-5/6" />
+                        <div className="shinrai-skeleton h-3 w-4/6" />
+                    </div>
+                )}
+                {((!hasBlob && !recordMd && !extractable) || unavailable) && (
                     <div className="space-y-3 text-sm">
                         <p className="text-[var(--color-muted)]">{messages.noPreview}</p>
                         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">

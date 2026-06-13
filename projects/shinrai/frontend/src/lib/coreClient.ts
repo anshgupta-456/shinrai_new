@@ -610,6 +610,22 @@ export async function getFileContent(opts: ApiOptions, fileId: string): Promise<
     return res.blob();
 }
 
+/** Fetch the GBrain-extracted text of an ingested doc (the docx/xlsx-blank fix:
+ *  formats that don't render get their concatenated chunk text). Fail-soft → null. */
+export async function getFileText(opts: ApiOptions, fileId: string): Promise<string | null> {
+    try {
+        const res = await fetch(`/agent/files/${encodeURIComponent(fileId)}/text`, {
+            headers: headers(opts),
+            cache: "no-store",
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { text?: string };
+        return typeof data.text === "string" ? data.text : null;
+    } catch {
+        return null;
+    }
+}
+
 
 /** P9·2: answer a pending mid-run clarify question (unblocks the agent). */
 export async function answerClarify(

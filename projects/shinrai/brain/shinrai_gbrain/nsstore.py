@@ -379,6 +379,20 @@ class NsStore:
             )
         return out
 
+    def chunks_for_document(self, document_id: str) -> list[str]:
+        """The extracted-text spine for one document — every chunk's ``content``
+        ordered by ``char_start`` (the source reading order). Used by the
+        extracted-text path so non-rendered docs (docx/xlsx/office) preview as
+        the text GBrain already holds, instead of showing blank. ns-confined by
+        construction: there is no other tenant's data in this file."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT content FROM chunks WHERE document_id = ?"
+                " ORDER BY char_start, chunk_index",
+                (document_id,),
+            ).fetchall()
+        return [r[0] for r in rows]
+
     def stats(self) -> dict:
         with self._lock:
             docs = self._conn.execute("SELECT COUNT(*) FROM documents").fetchone()[0]
