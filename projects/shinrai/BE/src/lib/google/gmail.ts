@@ -20,6 +20,8 @@ export interface InboxMessage {
     subject: string;
     date: string;
     body_text: string;
+    /** Rich HTML body when the original message provided a text/html part (preferred for display). */
+    body_html?: string;
 }
 
 export interface InboxThreadDetail {
@@ -35,13 +37,15 @@ function header(headers: { name: string; value: string }[], name: string): strin
     return headers.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? "";
 }
 
+/** Extract the best text/plain body (for snippets, search, plain fallback). */
 function decodeBody(part: GmailPart): string {
-    if (part.body?.data) {
+    if (part.body?.data && (part.mimeType || "").toLowerCase().includes("text/plain")) {
         return Buffer.from(part.body.data, "base64url").toString("utf8");
     }
     if (part.parts) {
+        // Prefer an explicit text/plain sibling first
         for (const p of part.parts) {
-            if (p.mimeType === "text/plain") {
+            if ((p.mimeType || "").toLowerCase() === "text/plain") {
                 const t = decodeBody(p);
                 if (t) return t;
             }
@@ -49,6 +53,40 @@ function decodeBody(part: GmailPart): string {
         for (const p of part.parts) {
             const t = decodeBody(p);
             if (t) return t;
+        }
+    }
+    if (part.body?.data) {
+        // last resort: whatever single-part body we got (may be html or other)
+        const mt = (part.mimeType || "").toLowerCase();
+        if (!mt || mt.includes("text")) {
+            return Buffer.from(part.body.data, "base64url").toString("utf8");
+        }
+    }
+    return "";
+}
+
+/** Extract text/html when present (for rich rendering in the reader).
+ *  This MIME multipart logic (prefer text/html over text/plain, recursive parts)
+ *  is directly reusable for the future Odysseus/IMAP lane (P9·8) — see
+ *  research/odysseus references in docs/ROADMAP-P9.md and docs/TOOL-GAPS-P9.md
+ *  for the email_thread_parser + email_helpers shapes we will lift.
+ */
+function decodeHtml(part: GmailPart): string {
+    const mt = (part.mimeType || "").toLowerCase();
+    if (mt === "text/html" && part.body?.data) {
+        return Buffer.from(part.body.data, "base64url").toString("utf8");
+    }
+    if (part.parts) {
+        for (const p of part.parts) {
+            if ((p.mimeType || "").toLowerCase() === "text/html") {
+                const h = decodeHtml(p);
+                if (h) return h;
+            }
+        }
+        // Some messages nest html deeper
+        for (const p of part.parts) {
+            const h = decodeHtml(p);
+            if (h) return h;
         }
     }
     return "";
@@ -81,13 +119,18 @@ interface GmailThread {
 
 function mapMessage(msg: GmailMessage): InboxMessage {
     const headers = msg.payload?.headers ?? [];
+    const payload = msg.payload ?? {};
+    const bodyText = decodeBody(payload);
+    const bodyHtml = decodeHtml(payload) || undefined;
+
     return {
         message_id: msg.id,
         from: header(headers, "From"),
         to: header(headers, "To"),
         subject: header(headers, "Subject"),
         date: new Date(Number(msg.internalDate ?? 0)).toISOString(),
-        body_text: decodeBody(msg.payload ?? {}),
+        body_text: bodyText,
+        ...(bodyHtml ? { body_html: bodyHtml } : {}),
     };
 }
 

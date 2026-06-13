@@ -205,6 +205,7 @@ function ensureSchema(db: Database.Database): void {
             sent_at    TEXT NOT NULL,
             snippet    TEXT NOT NULL DEFAULT '',
             body_text  TEXT NOT NULL DEFAULT '',
+            body_html  TEXT NOT NULL DEFAULT '',
             labels     TEXT NOT NULL DEFAULT '[]',
             PRIMARY KEY (tenant_id, product, message_id)
         );
@@ -253,6 +254,14 @@ function ensureSchema(db: Database.Database): void {
             PRIMARY KEY (tenant_id, product, message_id)
         );
     `);
+
+    // Additive: body_html for rich email rendering (HTML part from Gmail multipart or IMAP).
+    // Existing rows get '' (safe default); new fetches populate it.
+    try {
+        db.exec(`ALTER TABLE inbox_messages ADD COLUMN body_html TEXT NOT NULL DEFAULT ''`);
+    } catch {
+        /* column exists */
+    }
 
     // Global identity layer (users + cross-ns memberships). Not inside any Handle.
     // Password hashes are bcryptjs cost-10 (demo). Real GA will layer OIDC/SAML on top.
@@ -813,14 +822,15 @@ class Handle implements ShinraiHandle {
         this.db
             .prepare(
                 `INSERT INTO inbox_messages (tenant_id, product, message_id, thread_id, from_addr,
-                                             to_addrs, cc_addrs, sent_at, snippet, body_text, labels)
+                                             to_addrs, cc_addrs, sent_at, snippet, body_text, body_html, labels)
                  VALUES (?, ?, @message_id, @thread_id, @from_addr, @to_addrs, @cc_addrs,
-                         @sent_at, @snippet, @body_text, @labels)
+                         @sent_at, @snippet, @body_text, @body_html, @labels)
                  ON CONFLICT (tenant_id, product, message_id) DO UPDATE SET
                      thread_id = excluded.thread_id, from_addr = excluded.from_addr,
                      to_addrs = excluded.to_addrs, cc_addrs = excluded.cc_addrs,
                      sent_at = excluded.sent_at, snippet = excluded.snippet,
-                     body_text = excluded.body_text, labels = excluded.labels`,
+                     body_text = excluded.body_text, body_html = excluded.body_html,
+                     labels = excluded.labels`,
             )
             .run(...this.ns, {
                 message_id: input.message_id,
@@ -831,6 +841,7 @@ class Handle implements ShinraiHandle {
                 sent_at: input.sent_at,
                 snippet: input.snippet ?? "",
                 body_text: input.body_text ?? "",
+                body_html: input.body_html ?? "",
                 labels: input.labels ?? "[]",
             });
         const row = (this.db
@@ -857,10 +868,10 @@ class Handle implements ShinraiHandle {
         return this.db
             .prepare(
                 `SELECT * FROM inbox_messages WHERE tenant_id = ? AND product = ?
-                 AND (from_addr LIKE ? ESCAPE '\\' OR snippet LIKE ? ESCAPE '\\' OR body_text LIKE ? ESCAPE '\\')
+                 AND (from_addr LIKE ? ESCAPE '\\' OR snippet LIKE ? ESCAPE '\\' OR body_text LIKE ? ESCAPE '\\' OR body_html LIKE ? ESCAPE '\\')
                  ORDER BY sent_at DESC LIMIT ?`,
             )
-            .all(...this.ns, like, like, like, limit) as InboxMessageRow[];
+            .all(...this.ns, like, like, like, like, limit) as InboxMessageRow[];
     }
 
     upsertCalendarCal(input: CalendarCalUpsert): CalendarCalRow {

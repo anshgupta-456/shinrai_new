@@ -2,6 +2,14 @@
 > Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · vendored 2026-06-10
 
 **Pin:** `nousresearch/hermes-agent` @ `68a997fed4a1747f1e5d8973cc16859c10d849d5` (see `.VENDOR_COMMIT`).
+
+**Latest upstream evaluated (2026-06-13):** 
+- b4065af (gateway): soft-release evicted agent LLM client pools on RSS/memory pressure so sockets/buffers are freed promptly without tearing down sandboxes/browsers/bg processes. Relevant for long-lived gateway instances with frequent /new or handover churn — we can monitor our own runtime memory similarly.
+- 04a58a0 (gateway): bust agent cache on auxiliary/compression config edits so new models take effect.
+- Desktop perf, incremental markdown, workspace reordering, profile backfills.
+No changes requiring re-vendor in the areas we kept (api_server seam, tool discovery, etc.). The full deletion+overlay list in this file would have to be re-applied on any rebase. Email/MIME inspiration (multipart text/html vs text/plain preference, threaded rendering) was taken from patterns that existed in the (now-deleted for on-prem) upstream messaging platforms before the strip.
+
+SHINRAI continues to use the vendored runtime + our additive overlays (moat mint tools, read tools, persona mesh, etc.). Useful upstream fixes are tracked here for future consideration without pulling cloud surfaces.
 Upstream license: MIT. SHINRAI code lives ONLY in `../shinrai/` — never patch core here where a
 seam exists. Every deviation from upstream is listed below; keep this ledger exact when rebasing.
 

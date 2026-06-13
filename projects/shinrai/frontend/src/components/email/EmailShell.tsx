@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
 import { dockAsk } from "@/components/dock/AssistantDock";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -38,6 +39,34 @@ function MessageSkeleton() {
 
 export function MessagePane({ thread, loading, onBack }: MessagePaneProps) {
     const { messages, locale, product } = useApp();
+    // Per-message display mode for emails that have both plain and rich versions.
+    // "rich" (default when available) | "plain"
+    const [modeById, setModeById] = useState<Record<string, "rich" | "plain">>({});
+
+    const toggleMode = (id: string) => {
+        setModeById((prev: Record<string, "rich" | "plain">) => ({
+            ...prev,
+            [id]: (prev[id] ?? "rich") === "rich" ? "plain" : "rich",
+        }));
+    };
+
+    // Detect common "this email is HTML only, please visit the URL" boilerplate that many
+    // Japanese (and some EN) corporate senders include when the rich version is the real one.
+    // If we see it, we surface a friendly banner so the user knows the styled content below
+    // is the intended experience (matching what they see in Gmail etc.).
+    function isHtmlOnlyNotice(text: string): boolean {
+        if (!text) return false;
+        const t = text.toLowerCase();
+        return (
+            t.includes("html形式") ||
+            t.includes("html形式で配信") ||
+            t.includes("this email is in html format") ||
+            t.includes("this message is in html") ||
+            t.includes("こちらのメールはhtml形式") ||
+            /visit.*url|下記urlから.*ご覧|please visit the following url/i.test(text)
+        );
+    }
+
     if (loading) {
         return <MessageSkeleton />;
     }
@@ -79,21 +108,103 @@ export function MessagePane({ thread, loading, onBack }: MessagePaneProps) {
                 )}
             </header>
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-                {thread.messages.map((m, idx) => (
-                    <article
-                        key={m.message_id}
-                        className={`mb-5 max-w-prose rounded-xl px-4 py-3 text-sm leading-relaxed [overflow-wrap:anywhere] ${
-                            idx === thread.messages.length - 1
-                                ? "shinrai-email-message-latest"
-                                : "shinrai-email-message"
-                        }`}
-                    >
-                        <p className="mb-2 text-xs font-semibold text-[var(--color-muted)]">
-                            {parseSenderName(m.from)}
-                        </p>
-                        <div className="whitespace-pre-wrap">{m.body_text || m.subject}</div>
-                    </article>
-                ))}
+                {thread.messages.map((m, idx) => {
+                    const hasRich = !!m.body_html;
+                    const currentMode = modeById[m.message_id] ?? (hasRich ? "rich" : "plain");
+                    const showRich = hasRich && currentMode === "rich";
+                    const noticeInPlain = isHtmlOnlyNotice(m.body_text || "");
+                    const noticeInHtml = hasRich && isHtmlOnlyNotice(m.body_html || "");
+
+                    return (
+                        <article
+                            key={m.message_id}
+                            className={`mb-5 max-w-prose rounded-xl px-4 py-3 text-sm leading-relaxed [overflow-wrap:anywhere] ${
+                                idx === thread.messages.length - 1
+                                    ? "shinrai-email-message-latest"
+                                    : "shinrai-email-message"
+                            }`}
+                        >
+                            {/* Rich email header (From / To / Date) like real mailboxes + toggle */}
+                            <div className="mb-2 flex items-start justify-between border-b border-[color-mix(in_srgb,var(--color-ink)_10%,transparent)] pb-1.5 text-xs">
+                                <div>
+                                    <div className="font-semibold text-[var(--color-ink)]">
+                                        {parseSenderName(m.from)}
+                                    </div>
+                                    {m.to && (
+                                        <div className="text-[var(--color-muted)]">
+                                            to: {m.to}
+                                        </div>
+                                    )}
+                                    <div className="text-[var(--color-muted)]">
+                                        {new Date(m.date).toLocaleString(loc, {
+                                            dateStyle: "medium",
+                                            timeStyle: "short",
+                                        })}
+                                    </div>
+                                </div>
+
+                                {hasRich && (
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleMode(m.message_id)}
+                                        className="shinrai-btn shinrai-btn-ghost px-2 py-0.5 text-[10px] tracking-wide"
+                                        title="Toggle between plain text and the rich HTML version sent by the provider"
+                                    >
+                                        {currentMode === "rich" ? messages.plainText : messages.richHTML}
+                                    </button>
+                                )}
+                            </div>
+
+                            {/* Helpful banner for the very common "this is an HTML email, visit the URL" pattern
+                                that appears in many corporate (especially JP) messages like the Canon example.
+                                We still render the best content we have; the banner explains why it looks styled. */}
+                            {(noticeInPlain || noticeInHtml) && (
+                                <div className="mb-2 rounded border border-[color-mix(in_srgb,var(--color-gold)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-gold)_8%,transparent)] px-2 py-1 text-[10px] text-[var(--color-muted)]">
+                                    {messages.emailHtmlOnlyNotice}
+                                </div>
+                            )}
+
+                            {/* Body rendering.
+                                - Rich HTML from the provider is shown in a strongly sandboxed iframe (primary defense
+                                  against scripts/trackers in real marketing mail).
+                                - Toggle allows falling back to the plain text part.
+                                - When we only have plain (or the plain is the notice), we still show it cleanly. */}
+                            {showRich ? (
+                                <iframe
+                                    title={`email-${m.message_id}`}
+                                    sandbox="allow-same-origin allow-popups"
+                                    // Basic client-side stripping on top of the strong iframe sandbox.
+                                    // Removes <script> blocks and inline JS handlers. External images/links
+                                    // remain (user browser + corporate policy control them). For stronger
+                                    // guarantees we can add DOMPurify later (post-GA, zero-egress build).
+                                    srcDoc={(() => {
+                                        const raw = m.body_html || "";
+                                        return raw
+                                            .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
+                                            .replace(/\son\w+\s*=\s*["'][^"']*["']/gi, "")
+                                            .replace(/\sjavascript:/gi, " ");
+                                    })()}
+                                    className="email-html-frame w-full border-0"
+                                    style={{
+                                        minHeight: "480px",
+                                        background: "white",
+                                        color: "#111",
+                                    }}
+                                />
+                            ) : (
+                                <div className="whitespace-pre-wrap text-[var(--color-ink)]">
+                                    {m.body_text || m.subject}
+                                </div>
+                            )}
+
+                            {hasRich && (
+                                <div className="mt-1 text-right text-[10px] text-[var(--color-muted)]">
+                                    {messages.emailRichContent}
+                                </div>
+                            )}
+                        </article>
+                    );
+                })}
             </div>
             <footer className="shinrai-pane-header flex gap-2 px-4 py-3">
                 <button

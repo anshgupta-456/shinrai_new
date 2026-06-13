@@ -8,7 +8,18 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 
 **P4 build ladder steps 7–10 SHIPPED on main** (GBrain · FE shell · TRUST verifier · persona mesh skeleton).
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
-**→ NEXT: P9·4 email read+triage (w/ injection hardening, BE/runtime lane) · rotate tunnel token + Google client secret · Google app verification (Gmail quota).**
+**→ NEXT: rotate tunnel token + Google client secret · Google app verification (Gmail quota) · P9·5+ (deeper datasets, graph eval, product split).**
+
+## ✅ 2026-06-12: real auth landing + demo user + agent team memory bus + triage rail (shipped + pushed)
+- Password login/signup at /login with seeded `user@shinrai.shristyverse.com` / `password123` (and Create account path).
+  Rich JWT {sub, tid, prd}; dev-login compat preserved; moat/separation/Edu⟂Corp untouched.
+- FE: beautiful glass + 96px hanko landing per DESIGN-LANGUAGE; segmented product; EN/JA.
+- Email triage rail live in the thread list (urgency pills + genius summaries, language-of-mail).
+- Email reader upgraded to render real provider HTML (sandboxed iframe + per-message Plain/Rich toggle + detection for the common "this is an HTML email, visit URL" boilerplate that appears in corporate mail like Canon notices). Matches Gmail-style experience while staying on-prem and fail-closed. Plain-text fallback and all prior behavior preserved.
+- Internal agent memory bus (M1): agent_artifacts persisted on handover; injected as UNTRUSTED team context for the target persona's next turn; memories_used frame extended.
+- Memory v2 tables (memory_facts / workspace_facts / agent_artifacts) + GBrain evidence_types filter (default excludes memory from doc RAG).
+- All local gates green (moat 20/20, inbox/triage/turn/separation, FE tsc). Pushed to both remotes.
+- WS deploy (tar + ops/ws-product-deploy.sh with SKIP + FE --no-cache) + live chrome sweep on the public domains is the remaining mechanical step (ssh keys required on the calling shell).
 
 ## ✅ P9·4 COMPLETE (BE/runtime lane) — task 7 shipped (2026-06-12 night)
 - **Task 7 LIVE**: email→calendar extraction as SUGGESTION — triage's classify now returns

@@ -382,6 +382,8 @@ export interface InboxMessage {
     subject: string;
     date: string;
     body_text: string;
+    /** Present when the original email had a rich text/html part. */
+    body_html?: string;
 }
 
 export interface InboxThreadDetail {

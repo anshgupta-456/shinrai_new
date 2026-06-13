@@ -105,6 +105,7 @@ export function inboxRouter(): Router {
                     subject: t.subject,
                     date: m.sent_at,
                     body_text: m.body_text,
+                    body_html: m.body_html || undefined,
                 })),
             },
         });

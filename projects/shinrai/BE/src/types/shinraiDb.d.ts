@@ -226,6 +226,7 @@ export interface InboxMessageRow {
     sent_at: string;
     snippet: string;
     body_text: string;
+    body_html: string;
     labels: string; // JSON array
 }
 export interface InboxMessageUpsert {
@@ -237,6 +238,7 @@ export interface InboxMessageUpsert {
     sent_at: string;
     snippet?: string;
     body_text?: string;
+    body_html?: string;
     labels?: string;
 }
 
