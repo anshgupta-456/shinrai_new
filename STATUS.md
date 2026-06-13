@@ -10,6 +10,31 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
 **→ NEXT: rotate tunnel token + Google client secret · Google app verification (Gmail quota) · P9·5+ (deeper datasets, graph eval, product split).**
 
+## ✅ 2026-06-14 SESSION — major features shipped + LIVE-verified (branch `worktree-m-a-memory-v2`, all on 3 remotes)
+- **M-A semantic memory (memory v2) — LIVE.** GBrain `mem_facts` lane + `/memory/{remember,recall,list,forget}`,
+  Core-side recall (UNTRUSTED-fenced), FE "what I remember" panel. Eval recall@4=1.0; ns-isolation proven.
+  Deployed; the panel renders on the live Brain page (fixed the `limit>50` 502).
+- **Durable agent runs — LIVE + chrome-verified.** A run now survives a page change: `runs`/`run_events`
+  tables (DB-assigned seq cursor), abort decoupled from the socket, resume `/runs/:id/events?after_seq=N`
+  (replay+tail), stop/active-run, boot reaper + retention + deleteChat cascade. Adversarially reviewed
+  (moat-safe, ns-clean, seq-monotonic; 3 must-fixes closed). LIVE proof: a turn whose client disconnected
+  mid-stream finished server-side + journaled (no token leak); FE reconnect rebuilds it on reload/return.
+  Plan: `docs/DURABLE-RUN-PLAN.md`. Deferred: cross-page dock-follow.
+- **158-agent codebase audit + all 6 confirmed bugs FIXED + deployed.** Critical: demo `password123`
+  credential was seeded unconditionally (gated to dev + wired the dead `SHINRAI_ALLOW_DEV_LOGIN` flag into
+  core-be). High: inbox JSON.parse crash hazard; email HTML zero-egress (CSP + dropped allow-same-origin).
+  Medium: calendar `GCAL_BASE` seam, kaizen public auto-push (now `--push` opt-in), AssistantDock
+  stale-stream-on-switch. Full inventory + 126 cruft items: `docs/CODEBASE-AUDIT-2026-06-14.md`.
+- **~2,587 unit tests** across BE(1280)/FE(420)/brain(499)/ingest(388), authored by a 62-agent self-verifying
+  opus fleet, all green, zero new deps (node:test + pytest), `test:unit` gates wired. Surfaced real findings
+  (tokenize_ja TOCTOU, guards content not sanitized) instead of weakening assertions.
+- **Genius web search — LIVE + agent-verified.** `web_research` runtime tool fans a query across SearXNG's
+  ~100 engines (general/news/science/it), dedups + ranks by cross-engine agreement × source diversity; agent
+  reads top sources via `web_extract` + writes `[n]`-cited answers. 100% on-prem (loopback SearXNG; no tenant
+  egress). LIVE: the agent autonomously called web_research → cited answer in 65s. `agents/shinrai/web_research.py`
+  (16 unit tests). Remaining polish: query-expansion, FE "Research the web" surface, optional Qwopus fast-lane.
+- **Qwopus3.5-4B fast-lane eval** recorded (AGENTS.md §4): capable + fast, but adopting = reversing NO-TIERS (founder call).
+
 ## ▶ 2026-06-13: M-A per-tenant semantic memory (memory v2) — BUILT on branch `worktree-m-a-memory-v2` (awaiting PM merge + WS deploy)
 - New GBrain `mem_facts` lane (own FTS5 + dense; no migration of the live `chunks` corpus) +
   `/memory/{remember,recall,list,forget}` — recall reuses the Sudachi-FTS5 + bge-m3 RRF → reranker stack.
