@@ -19,6 +19,7 @@ import json
 import os
 import re
 import socket
+import sys
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -135,7 +136,18 @@ def _fastlane_synth(prompt: str) -> str:
     choices = data.get("choices") or []
     if not choices:
         return ""
-    return (choices[0].get("message") or {}).get("content") or ""
+    choice = choices[0]
+    content = (choice.get("message") or {}).get("content") or ""
+    # Observability: thinking-ON can exhaust max_tokens on reasoning and leave content
+    # empty (finish=length). Make that distinct from a genuine no-answer so a regression
+    # in the non-empty rate is visible (else it silently degrades to SEARCH mode).
+    if not content and choice.get("finish_reason") == "length":
+        sys.stderr.write(
+            f"[web_research] fastlane synth TRUNCATED: reasoning consumed the full "
+            f"max_tokens={_SYNTH_MAX_TOKENS} budget (finish=length) — empty content, "
+            f"falling back to SEARCH mode. Raise the budget or disable thinking.\n"
+        )
+    return content
 
 
 def _web_research(query: str, max_results: int = 12, **_kw) -> str:

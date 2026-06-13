@@ -52,9 +52,9 @@ export function fastlaneUrl(): string | null {
 }
 
 /**
- * One bounded chat completion. Returns the message content (never throws on a
- * well-formed non-200 — returns "" so callers degrade cleanly); throws only on a
- * network/abort error so fail-soft callers can catch and skip.
+ * One bounded chat completion. THROWS on any non-200 OR network/abort error —
+ * every caller MUST be fail-soft (try/catch → skip the enrichment). Returns the
+ * message content (or "" when the body has no choices) on success.
  */
 export async function llmComplete(messages: LlmMessage[], opts: LlmOpts = {}): Promise<string> {
     const useFast = opts.fast === true && fastlaneUrl() !== null;

@@ -282,11 +282,27 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
     correctness-critical brain) + ONE fast-lane (Qwopus 4B) for latency-sensitive, low-stakes synthesis ONLY.
     Wiring: `llm-qwopus` runs CO-RESIDENT on the GPU (:8004, ~4.2GB text-only, KV q8_0/q4_0, restart
     unless-stopped) alongside the genius (~28/49GB total; watch peak vs the 26B's 2×256K). `SHINRAI_FASTLANE_URL`
-    (=http://127.0.0.1:8004/v1) is exported to the runtime by ws-product-deploy. `web_research` synthesizes the
-    cited answer on the fast lane with **thinking OFF** (`chat_template_kwargs:{enable_thinking:false}`) — measured
-    **115 tok/s / ~1.6s** co-resident vs the 26B's ~140s; thinking-ON spirals to empty so it MUST be off for
-    synthesis (the doc-pipeline keeps thinking ON — different surface). The 26B stays the brain for grading/exams/
-    legal-JA. Future: a Core-side fast-lane router for triage/title-gen/suggestions can reuse the same endpoint.
+    (=http://127.0.0.1:8004/v1) is exported to the runtime by ws-product-deploy. The 26B stays the brain for
+    grading/exams/legal-JA.
+  - **2026-06-14 EXPANDED (founder: "connect the small model, superfast everything; qwopus thinking max for web
+    research, no hallucinations") — SHIPPED + live-verified.** TWO surfaces, TWO settings:
+    • **BE utility calls** (email triage · rolling summaries · `/suggest`) → fast lane **thinking-OFF** via the new
+      `BE/src/lib/llm.ts` (genius lane + qwopus lane, fail-soft fallback to genius). Sub-second (0.3s probe). The
+      BE reaches qwopus by the llm-stack-net SERVICE NAME `http://llm-qwopus:8080/v1` (compose var
+      `SHINRAI_BE_FASTLANE_URL` — NOT the host export `SHINRAI_FASTLANE_URL`=127.0.0.1:8004, which is the
+      RUNTIME's loopback and would be the container's own loopback if it leaked in). Also fixed: core-be wasn't
+      reachably on llm-stack-net → its direct genius calls had been silently degrading.
+    • **web_research synthesis** → fast lane **thinking-ON / MAX** (`enable_thinking:true`, 32k-token CEILING so
+      reasoning is never truncated, top_k 6 sources). 🔑 **The earlier "thinking-ON spirals to empty" was a
+      CONFIG bug, now RESOLVED**: the container's `--reasoning-format deepseek` + an adequate `max_tokens` budget
+      make it emit reasoning to reasoning_content and the answer to content. PROVEN LIVE (grounded + cited, no
+      hallucination): "Kubernetes 1.36.1 … User Namespaces GA [1][4]"; module e2e correctly distinguished a
+      nav-menu source from a content source and refused to invent absent features. Qwopus context bumped
+      16k→**64k** (`ops/ws-qwopus-fastlane.sh`, the now-as-code launcher; +1.5GB, genius safe) so the thinking
+      budget is never clipped. TRADEOFF: web synthesis ~84s (thinking + co-residence contention) vs 11s
+      thinking-off — founder chose depth-over-speed for web research; the keepalive holds the SSE; knobs:
+      `SHINRAI_FASTLANE_THINKING` (default 1), `SHINRAI_FASTLANE_SYNTH_MAX_TOKENS` (32768), top_k. `_fastlane_synth`
+      logs the finish=length truncation case so a non-empty-rate regression is observable.
 - **OSS = pattern-steal, never code-lift** (auth especially). Internal-RAG adoption: lift Protocols/prompts,
   rebuild adapters on our models; PyMuPDF(AGPL)/MinerU dropped; ODL pinned ==2.4.7 (license gate C1).
 - **Hybrid grounding** with explicit ACTION POLICY (prompt changes re-verified on knowledge AND action queries).

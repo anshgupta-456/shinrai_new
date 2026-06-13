@@ -32,22 +32,30 @@ command -v docker >/dev/null || die "docker missing"
 docker network inspect llm-stack-net >/dev/null 2>&1 || die "llm-stack-net missing — run ws-bootstrap/llm-stack first"
 
 # Already healthy on the desired context? Leave it (idempotent no-op).
+# Already RUNNING with the desired context + healthy? Leave it (idempotent no-op).
 if docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
   cur_ctx="$(docker inspect "$NAME" --format '{{join .Args " "}}' 2>/dev/null | grep -oE -- '-c [0-9]+' | awk '{print $2}' || true)"
   if [[ "$cur_ctx" == "$CTX" ]] && curl -fsS "http://127.0.0.1:${PORT}/v1/models" >/dev/null 2>&1; then
     log "already running with -c $CTX and healthy on :$PORT — nothing to do"
     exit 0
   fi
-  log "reconfiguring (-c $cur_ctx → $CTX); removing existing $NAME…"
-  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  log "reconfiguring (-c $cur_ctx → $CTX)…"
 fi
+# Always clear ANY existing container of this name — INCLUDING a stopped/exited/crash-
+# looping one that `docker ps` (running-only) misses, which would collide on `docker run`.
+docker rm -f "$NAME" >/dev/null 2>&1 || true
 
+# Baseline: is the genius healthy BEFORE we launch? (so a post-launch regression is
+# unambiguously attributable to the qwopus launch / VRAM pressure).
+genius_before=down; curl -fsS "http://127.0.0.1:8003/v1/models" >/dev/null 2>&1 && genius_before=up
 before="$(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null || echo '?')"
-log "GPU before: $before — launching $NAME with -c $CTX (KV ${KV_K}/${KV_V})…"
+log "GPU before: $before — genius=$genius_before — launching $NAME with -c $CTX (KV ${KV_K}/${KV_V})…"
 
+# restart=on-failure:0 → a model-load OOM does NOT self-restart-loop against the genius;
+# ws-product-deploy owns respawn. Once healthy we flip it to unless-stopped (below).
 docker run -d --name "$NAME" --gpus all \
+  --restart on-failure:0 \
   --network llm-stack-net \
-  --restart unless-stopped \
   -p "127.0.0.1:${PORT}:8080" \
   -v "${MODELS_DIR}:/models:ro" \
   "$IMAGE" \
@@ -60,8 +68,9 @@ docker run -d --name "$NAME" --gpus all \
 
 for _ in $(seq 1 40); do
   if curl -fsS "http://127.0.0.1:${PORT}/v1/models" >/dev/null 2>&1; then
+    # Healthy → now make it durable across reboots (it won't crash-loop from here).
+    docker update --restart unless-stopped "$NAME" >/dev/null 2>&1 || true
     log "healthy on :$PORT  GPU after: $(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null)"
-    # Re-assert the genius is still alive (a co-resident OOM would surface here).
     if ! curl -fsS "http://127.0.0.1:8003/v1/models" >/dev/null 2>&1; then
       log "WARN: genius :8003 not responding after qwopus launch — check VRAM/contention"
     fi
@@ -69,5 +78,11 @@ for _ in $(seq 1 40); do
   fi
   sleep 2
 done
+# Failure: capture logs, then REMOVE the container so it can't sit there (or restart-loop)
+# contending VRAM with the genius. Re-probe the genius on this path too (OOM can take both).
 docker logs "$NAME" --tail 30 >&2 || true
-die "$NAME failed health on :$PORT (likely VRAM — lower QWOPUS_CTX and retry)"
+docker rm -f "$NAME" >/dev/null 2>&1 || true
+if [[ "$genius_before" == up ]] && ! curl -fsS "http://127.0.0.1:8003/v1/models" >/dev/null 2>&1; then
+  die "$NAME failed health AND genius :8003 is now DOWN (co-resident OOM — free VRAM / restart genius). PRODUCT OUTAGE."
+fi
+die "$NAME failed health on :$PORT (likely VRAM — lower QWOPUS_CTX and retry); genius still up"
