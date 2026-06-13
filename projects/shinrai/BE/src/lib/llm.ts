@@ -1,0 +1,87 @@
+/**
+ * llm.ts — the single client for BE-side UTILITY LLM calls.
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ *
+ * NOT the agentic chat turn — that runs through the hermes runtime (agentRuntime.ts).
+ * This is for the BE's own bounded, non-agentic calls. Two lanes, ONE endpoint each:
+ *
+ *   GENIUS   — Gemma 4 26B (model "shinrai-genius", SHINRAI_GENIUS_URL). The
+ *              correctness-critical brain: grading self-consistency, anything where
+ *              a wrong answer has real cost.
+ *   FAST-LANE — Qwopus 4B (model "qwopus-fast", SHINRAI_FASTLANE_URL). Low-stakes,
+ *              latency-sensitive: email triage, rolling chat summaries, follow-up
+ *              suggestions. ~100 tok/s vs the 26B's ~12 — "superfast in everything".
+ *              Thinking OFF here (speed > deliberation for classification/summary);
+ *              the runtime's web_research keeps thinking ON (different surface).
+ *
+ * On-prem: both endpoints are loopback/compose-internal; no cloud, no tenant egress
+ * (invariant #4). Fast-lane FALLS BACK to genius when SHINRAI_FASTLANE_URL is unset
+ * (degrade, never break). All callers stay fail-soft — a thrown error means "skip
+ * this enrichment", never "break the request".
+ */
+
+export interface LlmMessage {
+    role: "system" | "user" | "assistant";
+    content: string;
+}
+
+export interface LlmOpts {
+    /** Prefer the Qwopus fast lane (low-stakes). Falls back to genius if unset. */
+    fast?: boolean;
+    /** Ask for `response_format: json_object` (load-bearing for the 26B; Qwopus honours it too). */
+    json?: boolean;
+    maxTokens?: number;
+    temperature?: number;
+    timeoutMs?: number;
+    /** Fast-lane only: enable Qwopus reasoning. Default OFF for utility calls. */
+    thinking?: boolean;
+}
+
+function trimSlash(u: string): string {
+    return u.replace(/\/+$/, "");
+}
+
+export function geniusUrl(): string {
+    return trimSlash(process.env.SHINRAI_GENIUS_URL || "http://llm-genius:8080/v1");
+}
+
+/** The fast lane, or null when not configured (→ caller uses genius). */
+export function fastlaneUrl(): string | null {
+    const u = process.env.SHINRAI_FASTLANE_URL;
+    return u && u.trim() ? trimSlash(u) : null;
+}
+
+/**
+ * One bounded chat completion. Returns the message content (never throws on a
+ * well-formed non-200 — returns "" so callers degrade cleanly); throws only on a
+ * network/abort error so fail-soft callers can catch and skip.
+ */
+export async function llmComplete(messages: LlmMessage[], opts: LlmOpts = {}): Promise<string> {
+    const useFast = opts.fast === true && fastlaneUrl() !== null;
+    const base = useFast ? (fastlaneUrl() as string) : geniusUrl();
+    const model = useFast ? "qwopus-fast" : "shinrai-genius";
+    const timeoutMs = opts.timeoutMs ?? (useFast ? 60_000 : 120_000);
+
+    const body: Record<string, unknown> = {
+        model,
+        max_tokens: opts.maxTokens ?? 1024,
+        temperature: opts.temperature ?? 0.3,
+        messages,
+    };
+    if (opts.json) body.response_format = { type: "json_object" };
+    if (useFast) {
+        // Qwopus: thinking OFF by default for utility calls (speed). On the runtime
+        // side web_research opts INTO thinking; here we want the fast, terse answer.
+        body.chat_template_kwargs = { enable_thinking: opts.thinking === true };
+    }
+
+    const res = await fetch(`${base}/chat/completions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`llm ${useFast ? "fastlane" : "genius"} ${res.status}`);
+    const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
+    return data.choices?.[0]?.message?.content ?? "";
+}

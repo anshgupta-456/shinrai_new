@@ -168,6 +168,16 @@ export default function AssistantPage() {
         })().catch(() => setChatId(newId()));
     }, [session, product]); // eslint-disable-line react-hooks/exhaustive-deps
 
+    // Follow an IN-PAGE ?chat= change (e.g. a dock deep-link) — the mount effect
+    // above only fires on session/product. Without this, the conversation would not
+    // switch AND webEnabled would leak across chats (openChat resets it to OFF).
+    const requestedChat = searchParams.get("chat");
+    useEffect(() => {
+        if (!session || !requestedChat || requestedChat === chatId) return;
+        if (!chats.some((c) => c.chat_id === requestedChat)) return;
+        void openChat(requestedChat);
+    }, [requestedChat, session, chats, chatId, openChat]);
+
     const onDraftResolved = useCallback((turnId: string, draftId: string) => {
         setTurns((prev) =>
             prev.map((t) =>

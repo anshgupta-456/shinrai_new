@@ -123,6 +123,12 @@ export SEARXNG_URL="${SHINRAI_SEARXNG_URL:-http://127.0.0.1:8230}"
 # falls back to returning sources for the agent to synthesize itself.
 export SHINRAI_FASTLANE_URL="${SHINRAI_FASTLANE_URL:-http://127.0.0.1:8004/v1}"
 
+# Ensure the Qwopus fast lane is up (co-resident, 64k thinking ctx). Best-effort:
+# if it can't start (VRAM), web_research + BE utility calls fall back to the genius.
+if [[ "${SHINRAI_SKIP_QWOPUS:-}" != "1" ]]; then
+  bash "$REPO/ops/ws-qwopus-fastlane.sh" || log "WARN: qwopus fast-lane not up — surfaces fall back to genius"
+fi
+
 # ── hermes runtime homes + api_server processes ─────────────────────────────
 mkdir -p "$RUNTIME_ROOT"/{corporate,education} "$LOG_DIR"
 MK_HOME="$REPO/projects/shinrai/agents/runtime/mk-home.sh"

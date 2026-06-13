@@ -21,16 +21,13 @@
  */
 import { getDb } from "../db/shinraiDb.ts";
 import type { Product } from "./product.ts";
+import { llmComplete } from "./llm.ts";
 
 const SUMMARIZE_EVERY_TURNS = 6;
 const MAX_TURN_CHARS = 700;
 const GENIUS_TIMEOUT_MS = 60_000;
 const BRAIN_TIMEOUT_MS = 5000;
 const SEMANTIC_RECALL_K = 5;
-
-function geniusUrl(): string {
-    return (process.env.SHINRAI_GENIUS_URL || "http://llm-genius:8080/v1").replace(/\/+$/, "");
-}
 
 function brainBase(): string | null {
     const url = process.env.SHINRAI_BRAIN_URL;
@@ -72,21 +69,15 @@ export function maybeSummarize(tenant: string, product: Product, chatId: string)
             "and extract up to 12 short key facts worth remembering. Respond ONLY " +
             '{"summary":"…","key_facts":["…"]}.';
 
-        const res = await fetch(`${geniusUrl()}/chat/completions`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(GENIUS_TIMEOUT_MS),
-            body: JSON.stringify({
-                model: "shinrai-genius",
-                max_tokens: 4096,
-                temperature: 0.2,
-                response_format: { type: "json_object" },
-                messages: [{ role: "user", content: prompt }],
-            }),
+        // FAST LANE: rolling summary is low-stakes background work — Qwopus, thinking
+        // OFF. json_object load-bearing; fail-soft (a throw just skips this refresh).
+        const content = await llmComplete([{ role: "user", content: prompt }], {
+            fast: true,
+            json: true,
+            maxTokens: 4096,
+            temperature: 0.2,
+            timeoutMs: GENIUS_TIMEOUT_MS,
         });
-        if (!res.ok) throw new Error(`genius ${res.status}`);
-        const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-        const content = body.choices?.[0]?.message?.content ?? "";
         const m = /\{[\s\S]*\}/.exec(content);
         if (!m) throw new Error("unparseable summary");
         const parsed = JSON.parse(m[0]) as { summary?: unknown; key_facts?: unknown };

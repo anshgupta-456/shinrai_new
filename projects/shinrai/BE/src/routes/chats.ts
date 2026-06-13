@@ -24,6 +24,7 @@ import {
 } from "../lib/agentRuntime.ts";
 import { groundInBrain } from "../lib/brainClient.ts";
 import { episodicBlock, handoverBlock, workspaceBlock, maybeSummarize, recallSemantic } from "../lib/memory.ts";
+import { llmComplete } from "../lib/llm.ts";
 
 /**
  * webGate — the per-turn web-access instruction (the 🌐 globe toggle's teeth).
@@ -336,40 +337,24 @@ export function chatsRouter(): Router {
             prod === "education"
                 ? "Product: Education (grading, exams, knowledge)."
                 : "Product: Corporate (email, calendar, meetings, files, knowledge).";
-        const geniusUrl = process.env.SHINRAI_GENIUS_URL || "http://host.docker.internal:8003/v1";
         try {
-            const r = await fetch(`${geniusUrl.replace(/\/+$/, "")}/chat/completions`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                signal: AbortSignal.timeout(25_000),
-                body: JSON.stringify({
-                    model: "shinrai-genius",
-                    max_tokens: 2048,
-                    temperature: 0.4,
-                    // json grammar — the 26B deliberation gotcha
-                    response_format: { type: "json_object" },
-                    messages: [
-                        {
-                            role: "user",
-                            content:
-                                `${productHint}\nGiven this assistant conversation, propose 3 SHORT follow-up ` +
-                                "suggestions the user would plausibly tap next. Same language as the conversation. " +
-                                "Each item: label (≤9 words, chip text) and prompt (1–2 actionable sentences " +
-                                "the user would send — include tool/moat hints when a write is implied). " +
-                                'Respond ONLY {"suggestions":[{"label":"…","prompt":"…"},…]}.\n\n' +
-                                transcript,
-                        },
-                    ],
-                }),
-            });
-            if (!r.ok) {
-                res.json({ suggestions: [] });
-                return;
-            }
-            const body = (await r.json()) as {
-                choices?: { message?: { content?: string } }[];
-            };
-            const content = body.choices?.[0]?.message?.content ?? "";
+            // FAST LANE: follow-up suggestions are low-stakes + user-visible after every
+            // turn — Qwopus (~100 tok/s) so chips appear in ~1-2s, not ~10s on the 26B.
+            const content = await llmComplete(
+                [
+                    {
+                        role: "user",
+                        content:
+                            `${productHint}\nGiven this assistant conversation, propose 3 SHORT follow-up ` +
+                            "suggestions the user would plausibly tap next. Same language as the conversation. " +
+                            "Each item: label (≤9 words, chip text) and prompt (1–2 actionable sentences " +
+                            "the user would send — include tool/moat hints when a write is implied). " +
+                            'Respond ONLY {"suggestions":[{"label":"…","prompt":"…"},…]}.\n\n' +
+                            transcript,
+                    },
+                ],
+                { fast: true, json: true, maxTokens: 2048, temperature: 0.4, timeoutMs: 25_000 },
+            );
             const m = /\{[\s\S]*\}/.exec(content);
             const parsed = m ? (JSON.parse(m[0]) as { suggestions?: unknown }) : null;
             const raw = parsed?.suggestions;

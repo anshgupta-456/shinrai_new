@@ -105,19 +105,30 @@ def _fetch_page(url: str) -> str:
     return text
 
 
+# Web synthesis runs Qwopus in THINKING mode (founder: "the thinking should be max
+# … so everything is thought in thinking and we get no hallucinations"). max_tokens
+# is a CEILING, not a target — the model thinks as much as it needs then stops; a
+# generous budget just guarantees it is never TRUNCATED mid-reasoning (truncation is
+# what yields half-baked/hallucinated answers). Bounded by the Qwopus context window.
+_SYNTH_THINKING = (os.environ.get("SHINRAI_FASTLANE_THINKING", "1") or "1") != "0"
+_SYNTH_MAX_TOKENS = int(os.environ.get("SHINRAI_FASTLANE_SYNTH_MAX_TOKENS") or "32768")
+_SYNTH_THINK_TIMEOUT = int(os.environ.get("SHINRAI_FASTLANE_SYNTH_TIMEOUT") or "240")
+
+
 def _fastlane_synth(prompt: str) -> str:
-    """Synthesis on the fast lane: Qwopus with thinking OFF (speed > deliberation
-    for grounding-into-a-cited-answer — fixes the 26B's ~140s)."""
+    """Synthesis on the fast lane: Qwopus in THINKING mode (reasons over every source
+    before answering → grounded, no hallucination). Requires the server's deepseek
+    reasoning-format so <think> goes to reasoning_content and the answer to content."""
     base = _fastlane_url()
     body = json.dumps({
         "model": "qwopus-fast",
         "temperature": 0.3,
-        "max_tokens": 1200,
-        "chat_template_kwargs": {"enable_thinking": False},  # off → fast + non-empty
+        "max_tokens": _SYNTH_MAX_TOKENS,  # ceiling, not target — never truncate the reasoning
+        "chat_template_kwargs": {"enable_thinking": _SYNTH_THINKING},
         "messages": [{"role": "user", "content": prompt}],
     }).encode()
     req = urllib.request.Request(f"{base}/chat/completions", data=body, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=_SYNTH_TIMEOUT) as r:
+    with urllib.request.urlopen(req, timeout=_SYNTH_THINK_TIMEOUT) as r:
         data = json.loads(r.read() or b"{}")
     # Defensive: a non-OpenAI / 200-with-error body returns "" → clean SEARCH
     # fall-through (never surfaces a parse-error string to the agent).
@@ -142,7 +153,7 @@ def _web_research(query: str, max_results: int = 12, **_kw) -> str:
     # FAST-LANE RESEARCH: synthesize a cited answer on Qwopus (~seconds).
     if _fastlane_url():
         try:
-            res = synthesize_research(q, ds, extract_fn=_fetch_page, llm_fn=_fastlane_synth, top_k=5)
+            res = synthesize_research(q, ds, extract_fn=_fetch_page, llm_fn=_fastlane_synth, top_k=6)
         except Exception as e:  # noqa: BLE001 — fall back to sources, never crash the turn
             res = {"ok": False, "error": str(e)}
         if res.get("ok") and (res.get("answer") or "").strip():
