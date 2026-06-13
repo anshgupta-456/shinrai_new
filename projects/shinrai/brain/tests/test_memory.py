@@ -116,3 +116,14 @@ def test_recall_and_list_reject_bad_ns(client):
     assert client.post("/memory/recall", json={"product": "corporate", "query": "x"}).status_code == 422
     assert client.post("/memory/recall", json={"tenant_id": "t", "product": "corp", "query": "x"}).status_code == 422
     assert client.post("/memory/list", json={"tenant_id": "t", "product": "bad"}).status_code == 422
+
+
+def test_list_limit_allows_panel_sized_requests(client):
+    """The FE panel asks for limit=100 — /memory/list must accept up to 200
+    (regression: it used clamp_top_k which capped at 50 → 422 → BE 502 on live)."""
+    assert remember(client, "上限テスト用の事実。").status_code == 200
+    assert client.post("/memory/list", json={"tenant_id": "tenant-a", "product": "corporate", "limit": 100}).status_code == 200
+    assert client.post("/memory/list", json={"tenant_id": "tenant-a", "product": "corporate", "limit": 200}).status_code == 200
+    # out of range still fails closed
+    assert client.post("/memory/list", json={"tenant_id": "tenant-a", "product": "corporate", "limit": 201}).status_code == 422
+    assert client.post("/memory/list", json={"tenant_id": "tenant-a", "product": "corporate", "limit": 0}).status_code == 422

@@ -378,12 +378,21 @@ def build_app(
     async def memory_list(request: Request):
         body = await _json_body(request)
         tenant_id, product = require_ns(body.get("tenant_id"), body.get("product"))
-        limit = clamp_top_k(body.get("limit")) if body.get("limit") is not None else 50
+        # The panel lists facts (NOT a top_k retrieval) — allow 1..200, default 50.
+        # NB: do NOT use clamp_top_k here (it caps at 50 and would 422 a larger
+        # list request — the bug the live panel surfaced: BE sent limit=100).
+        raw = body.get("limit")
+        if raw is None:
+            limit = 50
+        elif isinstance(raw, bool) or not isinstance(raw, int) or raw < 1 or raw > 200:
+            raise GuardRejection(422, "limit must be an integer 1..200", "limit は 1〜200 の整数です")
+        else:
+            limit = raw
 
         def work() -> dict:
             store = NsStore(tenant_id, product, base_dir=data_dir)
             try:
-                facts = store.list_facts(min(limit, 200))
+                facts = store.list_facts(limit)
             finally:
                 store.close()
             return {"facts": [
