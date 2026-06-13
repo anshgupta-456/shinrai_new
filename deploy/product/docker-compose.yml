@@ -59,9 +59,12 @@ services:
       SHINRAI_BRAIN_URL: http://gbrain:8210
       SHINRAI_INGEST_URL: http://ingest:8209
       SHINRAI_GENIUS_URL: http://llm-genius:8080/v1
-      # Fast lane (Qwopus 4B) for BE utility calls (triage · summaries · suggestions)
-      # — same llm-stack-net, service name. Unset → those calls fall back to genius.
-      SHINRAI_FASTLANE_URL: ${SHINRAI_FASTLANE_URL:-http://llm-qwopus:8080/v1}
+      # Fast lane (Qwopus 4B) for BE utility calls (triage · summaries · suggestions).
+      # MUST be the llm-stack-net service name — NOT ${SHINRAI_FASTLANE_URL}, which the
+      # deploy exports as the host loopback (127.0.0.1:8004) for the RUNTIME and would
+      # leak in here (= the container's own loopback → unreachable). Distinct override
+      # var keeps the two contexts separate; unset → fall back to genius.
+      SHINRAI_FASTLANE_URL: ${SHINRAI_BE_FASTLANE_URL:-http://llm-qwopus:8080/v1}
       SHINRAI_ASR_URL: http://asr:8211
       CORS_ORIGIN: https://shinrai.shristyverse.com
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET in deploy/product/.env}
