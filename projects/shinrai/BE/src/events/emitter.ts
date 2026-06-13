@@ -44,6 +44,14 @@ export class SseEmitter {
         res.writeHead(200, SSE_HEADERS);
         // flushHeaders exists on Node's ServerResponse; guard for non-Node test doubles.
         (res as unknown as { flushHeaders?: () => void }).flushHeaders?.();
+        // DURABLE-RUN-PLAN §2: when the SOCKET closes (the user navigated away /
+        // reloaded), mark this emitter closed so subsequent emit()s no-op instead
+        // of writing to a dead socket. Crucially this does NOT stop the run — the
+        // BE keeps consuming + journaling the hermes stream; a reconnecting client
+        // replays from run_events. Guarded for non-Node test doubles without .on.
+        (res as unknown as { on?: (e: string, cb: () => void) => void }).on?.("close", () => {
+            this.closed = true;
+        });
     }
 
     /**

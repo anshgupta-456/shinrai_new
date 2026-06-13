@@ -204,6 +204,55 @@ await check("durable-run journal: run persisted + frames replayable (DURABLE-RUN
     assert.equal(getDb().open("tenant-other", "corporate").getRunEventsSince("run_fake01", 0).length, 0);
 });
 
+await check("resume: replay a completed run from the journal over SSE (DURABLE-RUN-PLAN §4)", async () => {
+    const res = await fetch(`${BE}/agent/chats/chat-1/runs/run_fake01/events?after_seq=0`, {
+        headers: H("corporate"),
+    });
+    assert.equal(res.status, 200);
+    const events = await readSse(res); // terminal run → replay then close
+    const types = events.map((e) => e.type);
+    assert.ok(types.includes("run_started"), "replay includes run_started");
+    assert.ok(types.includes("run_finished"), "replay includes run_finished");
+    assert.ok(types.includes("text_delta"), "replay includes the coalesced text");
+    // each replayed frame carries the RUN-LEVEL seq (the durable reconnect cursor)
+    events.forEach((e) => assert.ok(typeof e.seq === "number" && e.seq >= 1));
+    const text = events.find((e) => e.type === "text_delta");
+    assert.equal(text.delta, "こんにちは、SHINRAIです。");
+});
+
+await check("resume + stop: ns-gated, foreign/unknown run → 404 (separation + fail-closed)", async () => {
+    // wrong product (run lives in corporate) → 404
+    assert.equal(
+        (await fetch(`${BE}/agent/chats/chat-1/runs/run_fake01/events?after_seq=0`, { headers: H("education") })).status,
+        404,
+    );
+    // unknown run id → 404
+    assert.equal(
+        (await fetch(`${BE}/agent/chats/chat-1/runs/nope/events?after_seq=0`, { headers: H("corporate") })).status,
+        404,
+    );
+    // wrong chat for a real run → 404 (run_id must belong to the chat in-ns)
+    assert.equal(
+        (await fetch(`${BE}/agent/chats/other-chat/runs/run_fake01/events?after_seq=0`, { headers: H("corporate") })).status,
+        404,
+    );
+    // stop: foreign ns → 404; valid → 200 (best-effort hermes /stop)
+    assert.equal(
+        (await fetch(`${BE}/agent/chats/chat-1/runs/run_fake01/stop`, { method: "POST", headers: H("education") })).status,
+        404,
+    );
+    assert.equal(
+        (await fetch(`${BE}/agent/chats/chat-1/runs/run_fake01/stop`, { method: "POST", headers: H("corporate") })).status,
+        200,
+    );
+});
+
+await check("active-run: returns null after the run finished (not active)", async () => {
+    const res = await fetch(`${BE}/agent/chats/chat-1/active-run`, { headers: H("corporate") });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).run, null);
+});
+
 await check("sessionKey is injective — no '--' delimiter collision", async () => {
     // The classic ambiguity: (t='a--b', c='c') vs (t='a', c='b--c') must NOT collide.
     assert.notEqual(sessionKey("a--b", "c"), sessionKey("a", "b--c"));

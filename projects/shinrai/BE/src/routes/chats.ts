@@ -203,9 +203,11 @@ export function chatsRouter(): Router {
             }
             return rawEmit(ev);
         };
-        let turn;
         try {
-            turn = runChatTurn({
+            // The run drives + journals in the background (its lifecycle is now
+            // decoupled from this socket — DURABLE-RUN-PLAN §2). We don't retain the
+            // handle: disconnect no longer aborts, and explicit Stop hits the run by id.
+            runChatTurn({
                 product,
                 tenant: tenantOf(res),
                 chatId,
@@ -256,12 +258,13 @@ export function chatsRouter(): Router {
                 items: memItems,
             });
         }
-        // Disconnect detection: res 'close' also fires on NORMAL end in modern
-        // Node, so gate on writableEnded — only a premature close aborts the
-        // turn (and stops the hermes run).
-        res.on("close", () => {
-            if (!res.writableEnded) turn.abort();
-        });
+        // DURABLE-RUN-PLAN §2: a premature socket close (the user navigated away
+        // or reloaded) NO LONGER aborts the run. The run keeps executing in hermes
+        // and the BE keeps consuming + journaling it into run_events; the emitter
+        // self-no-ops on socket close (see SseEmitter). A reconnecting client
+        // replays from the journal via GET …/runs/:run_id/events?after_seq=N. The
+        // run is still bounded by TURN_TIMEOUT_MS, and an explicit Stop hits
+        // POST …/runs/:run_id/stop. (Tab-close must NOT cancel — that is the point.)
     });
 
 
@@ -359,6 +362,115 @@ export function chatsRouter(): Router {
         } catch {
             res.json({ suggestions: [] });
         }
+    });
+
+    // ── durable runs (DURABLE-RUN-PLAN §4): survive a page change ──────────────
+    // The newest active run for a chat — the FE asks on mount to decide whether to
+    // resume. ns-gated via handleFor (a foreign chat's run is invisible).
+    router.get("/:chat_id/active-run", requireAuth, (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        const run = h.getActiveRunForChat(req.params.chat_id);
+        res.json({
+            run: run
+                ? { run_id: run.run_id, status: run.status, started_at: run.started_at, persona: run.persona }
+                : null,
+        });
+    });
+
+    // Resumable event stream: replay run_events since after_seq (the FE passes 0 to
+    // fully rebuild the turn — the reducer is additive), then poll-tail the journal
+    // until the run reaches a terminal status. The journal is the single source of
+    // truth, so this NEVER touches hermes and is safe to open from any page. Each
+    // replayed frame is re-stamped with its RUN-LEVEL seq (the durable cursor, not
+    // the per-connection emitter seq). ns-gated: unknown/foreign run_id → 404.
+    router.get("/:chat_id/runs/:run_id/events", requireAuth, async (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        const runId = req.params.run_id;
+        const run = h.getRun(runId);
+        if (run === null || run.chat_id !== req.params.chat_id) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        const afterRaw = Number(req.query.after_seq);
+        let after = Number.isFinite(afterRaw) && afterRaw >= 0 ? Math.floor(afterRaw) : 0;
+        sse(res); // SSE headers (no-store, keep-alive); we write frames directly below
+        let alive = true;
+        res.on("close", () => {
+            alive = false;
+        });
+        const TERMINAL = new Set(["run_finished", "run_error"]);
+        const POLL_MS = 500;
+        const deadline = Date.now() + 15 * 60 * 1000; // never tail forever (fail-closed)
+        const writeRows = (rows: Array<{ seq: number; payload_json: string; created_at: string }>): boolean => {
+            let sawTerminal = false;
+            for (const r of rows) {
+                if (!alive) break;
+                let frame: Record<string, unknown>;
+                try {
+                    frame = JSON.parse(r.payload_json) as Record<string, unknown>;
+                } catch {
+                    after = r.seq;
+                    continue;
+                }
+                frame.seq = r.seq; // the durable run-level cursor
+                frame.ts = r.created_at;
+                res.write(`data: ${JSON.stringify(frame)}\n\n`);
+                after = r.seq;
+                if (typeof frame.type === "string" && TERMINAL.has(frame.type)) sawTerminal = true;
+            }
+            return sawTerminal;
+        };
+        try {
+            let done = writeRows(h.getRunEventsSince(runId, after));
+            if (!done) {
+                const cur = h.getRun(runId);
+                done = cur === null || cur.status !== "active";
+            }
+            while (alive && !done && Date.now() < deadline) {
+                await new Promise((r) => setTimeout(r, POLL_MS));
+                if (!alive) break;
+                if (writeRows(h.getRunEventsSince(runId, after))) {
+                    done = true;
+                    break;
+                }
+                const cur = h.getRun(runId);
+                if (cur === null || cur.status !== "active") done = true;
+            }
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[chats] resume stream failed:", err);
+        } finally {
+            res.end();
+        }
+    });
+
+    // Explicit Stop: cancel the run in hermes (the BE's still-running consume loop
+    // then sees run.cancelled, journals it + flips runs.status). Tab-close does NOT
+    // reach here — only a deliberate Stop cancels. ns-gated: foreign run_id → 404.
+    router.post("/:chat_id/runs/:run_id/stop", requireAuth, async (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        const run = h.getRun(req.params.run_id);
+        if (run === null || run.chat_id !== req.params.chat_id) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        const product = productOf(req, res);
+        if (product === null) return;
+        try {
+            const target = runtimeFor(product);
+            await fetch(`${target.baseUrl}/v1/runs/${run.hermes_run_id || run.run_id}/stop`, {
+                method: "POST",
+                headers: { Authorization: `Bearer ${target.key}` },
+                signal: AbortSignal.timeout(10_000),
+            });
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn("[chats] stop run failed (best-effort):", err);
+        }
+        res.json({ ok: true });
     });
 
     return router;
