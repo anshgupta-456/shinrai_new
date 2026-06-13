@@ -47,6 +47,8 @@ import type {
     InboxMessageUpsert,
     InboxThreadRow,
     InboxThreadUpsert,
+    RunEventRow,
+    RunRow,
     ShinraiDB,
     ShinraiHandle,
     TurnInsert,
@@ -320,6 +322,39 @@ function ensureSchema(db: Database.Database): void {
             last_used      TEXT NOT NULL,
             invalidated_at TEXT,
             PRIMARY KEY (tenant_id, product, fact_id)
+        );
+
+        -- Durable agent runs (DURABLE-RUN-PLAN §1): a run is a first-class
+        -- ns-gated resource so it survives the browser connection — navigating
+        -- away no longer kills it. run_events is the buffered, replayable event
+        -- log (DB-assigned monotonic seq within (ns, run_id) — the appendTurn
+        -- cursor pattern, NOT the per-connection SseEmitter seq which resets).
+        CREATE TABLE IF NOT EXISTS runs (
+            tenant_id        TEXT NOT NULL,
+            product          TEXT NOT NULL,
+            run_id           TEXT NOT NULL,
+            chat_id          TEXT NOT NULL,
+            persona          TEXT NOT NULL DEFAULT '',
+            status           TEXT NOT NULL DEFAULT 'active'
+                                 CHECK (status IN ('active','finished','error','cancelled')),
+            hermes_run_id    TEXT NOT NULL DEFAULT '',
+            started_at       TEXT NOT NULL,
+            finished_at      TEXT,
+            terminal_code    TEXT,
+            terminal_message TEXT,
+            PRIMARY KEY (tenant_id, product, run_id)
+        );
+        CREATE INDEX IF NOT EXISTS runs_by_chat
+            ON runs (tenant_id, product, chat_id, started_at DESC);
+        CREATE TABLE IF NOT EXISTS run_events (
+            tenant_id   TEXT NOT NULL,
+            product     TEXT NOT NULL,
+            run_id      TEXT NOT NULL,
+            seq         INTEGER NOT NULL,
+            event_type  TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at  TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product, run_id, seq)
         );
     `);
 }
@@ -1033,6 +1068,100 @@ class Handle implements ShinraiHandle {
                 at: r.created_at,
             };
         });
+    }
+
+    // ── durable agent runs (DURABLE-RUN-PLAN §1) ───────────────────────────────
+    // Every statement binds ...this.ns first, so a foreign run_id is structurally
+    // invisible (returns null/[]) — 404-as-separation, sacred invariant #3.
+    insertRun(input: { run_id: string; chat_id: string; persona?: string; hermes_run_id?: string }): void {
+        this.db
+            .prepare(
+                `INSERT INTO runs (tenant_id, product, run_id, chat_id, persona, status, hermes_run_id, started_at)
+                 VALUES (?, ?, @run_id, @chat_id, @persona, 'active', @hermes_run_id, @started_at)
+                 ON CONFLICT (tenant_id, product, run_id) DO NOTHING`,
+            )
+            .run(...this.ns, {
+                run_id: input.run_id,
+                chat_id: input.chat_id,
+                persona: input.persona ?? "",
+                hermes_run_id: input.hermes_run_id ?? input.run_id,
+                started_at: new Date().toISOString(),
+            });
+    }
+
+    updateRunTerminal(runId: string, status: "finished" | "error" | "cancelled", code?: string, message?: string): void {
+        this.db
+            .prepare(
+                `UPDATE runs SET status = @status, finished_at = @finished_at,
+                        terminal_code = @code, terminal_message = @message
+                 WHERE tenant_id = ? AND product = ? AND run_id = @run_id AND status = 'active'`,
+            )
+            .run(...this.ns, {
+                run_id: runId,
+                status,
+                finished_at: new Date().toISOString(),
+                code: code ?? null,
+                message: message ? message.slice(0, 2000) : null,
+            });
+    }
+
+    getRun(runId: string): RunRow | null {
+        return (this.db
+            .prepare(`SELECT * FROM runs WHERE tenant_id = ? AND product = ? AND run_id = ?`)
+            .get(...this.ns, runId) ?? null) as RunRow | null;
+    }
+
+    /** The newest non-terminal run for a chat (for FE reconnect / active-run lookup). */
+    getActiveRunForChat(chatId: string): RunRow | null {
+        return (this.db
+            .prepare(
+                `SELECT * FROM runs
+                 WHERE tenant_id = ? AND product = ? AND chat_id = ? AND status = 'active'
+                 ORDER BY started_at DESC LIMIT 1`,
+            )
+            .get(...this.ns, chatId) ?? null) as RunRow | null;
+    }
+
+    /** Append one event with a DB-assigned run-level seq (race-safe single statement). */
+    appendRunEvent(runId: string, eventType: string, payloadJson: string): number {
+        const row = this.db
+            .prepare(
+                `INSERT INTO run_events (tenant_id, product, run_id, seq, event_type, payload_json, created_at)
+                 SELECT @tenant_id, @product, @run_id, COALESCE(MAX(seq), 0) + 1, @event_type, @payload_json, @created_at
+                 FROM run_events
+                 WHERE tenant_id = @tenant_id AND product = @product AND run_id = @run_id
+                 RETURNING seq`,
+            )
+            .get({
+                tenant_id: this.tenantId,
+                product: this.product,
+                run_id: runId,
+                event_type: eventType,
+                payload_json: payloadJson,
+                created_at: new Date().toISOString(),
+            }) as { seq: number } | undefined;
+        if (!row) throw new Error("appendRunEvent: row vanished after write");
+        return row.seq;
+    }
+
+    /** Replay buffer: events with seq > afterSeq, in order (the reconnect cursor). */
+    getRunEventsSince(runId: string, afterSeq: number): RunEventRow[] {
+        return this.db
+            .prepare(
+                `SELECT tenant_id, product, run_id, seq, event_type, payload_json, created_at
+                 FROM run_events
+                 WHERE tenant_id = ? AND product = ? AND run_id = ? AND seq > ?
+                 ORDER BY seq ASC`,
+            )
+            .all(...this.ns, runId, afterSeq) as RunEventRow[];
+    }
+
+    /** Count events for a run (per-run row-cap enforcement). */
+    countRunEvents(runId: string): number {
+        const row = this.db
+            .prepare(`SELECT COUNT(*) AS n FROM run_events WHERE tenant_id = ? AND product = ? AND run_id = ?`)
+            .get(...this.ns, runId) as { n: number };
+        return row.n;
     }
 }
 

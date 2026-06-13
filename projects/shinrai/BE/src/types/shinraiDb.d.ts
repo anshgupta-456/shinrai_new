@@ -407,6 +407,46 @@ export interface ShinraiHandle {
     // Agent team memory M1 artifacts (handover bus, ns-scoped)
     upsertAgentArtifact(input: { artifact_id: string; from_persona: string; to_persona: string; kind?: string; content: string; expires_at?: string | null; strength?: number }): void;
     listRecentHandovers(toPersona: string, limit?: number): Array<{ from: string; reason: string; note: string; at: string }>;
+
+    // ── durable agent runs (DURABLE-RUN-PLAN §1) ──────────────────────────────
+    /** Record a run as active IN THIS NS (idempotent on run_id). */
+    insertRun(input: { run_id: string; chat_id: string; persona?: string; hermes_run_id?: string }): void;
+    /** Flip an active run to a terminal status (no-op if not active / not in ns). */
+    updateRunTerminal(runId: string, status: "finished" | "error" | "cancelled", code?: string, message?: string): void;
+    /** The run by id IN THIS NS, or null (foreign id indistinguishable from missing). */
+    getRun(runId: string): RunRow | null;
+    /** Newest active run for a chat in this ns, or null. */
+    getActiveRunForChat(chatId: string): RunRow | null;
+    /** Append one event with a DB-assigned run-level seq; returns that seq. */
+    appendRunEvent(runId: string, eventType: string, payloadJson: string): number;
+    /** Replay buffer: events with seq > afterSeq, ascending (the reconnect cursor). */
+    getRunEventsSince(runId: string, afterSeq: number): RunEventRow[];
+    /** Count events for a run (per-run row-cap enforcement). */
+    countRunEvents(runId: string): number;
+}
+
+export interface RunRow {
+    tenant_id: string;
+    product: Product;
+    run_id: string;
+    chat_id: string;
+    persona: string;
+    status: "active" | "finished" | "error" | "cancelled";
+    hermes_run_id: string;
+    started_at: string;
+    finished_at: string | null;
+    terminal_code: string | null;
+    terminal_message: string | null;
+}
+
+export interface RunEventRow {
+    tenant_id: string;
+    product: Product;
+    run_id: string;
+    seq: number;
+    event_type: string;
+    payload_json: string;
+    created_at: string;
 }
 
 /** The DB façade: the only way to obtain a handle is `open(tenantId, product)`. */
