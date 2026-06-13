@@ -277,6 +277,16 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
     capture of the founder's insight: ADD Qwopus doc→HTML as an OPTIONAL structural-enrichment layer
     (tables-as-HTML in the grounding context to reduce structure hallucination by the genius), with
     citations STILL resolving to the deterministic bboxes — augment, don't replace. Eval-gate any adoption.
+  - **2026-06-14 ADOPTED as the FAST-LANE for web-research synthesis (founder DIRECTED — NO-TIERS #6 reversed
+    for low-stakes synthesis).** Sacred invariant #6 (one model, NO tiers) is now: ONE genius (26B, the
+    correctness-critical brain) + ONE fast-lane (Qwopus 4B) for latency-sensitive, low-stakes synthesis ONLY.
+    Wiring: `llm-qwopus` runs CO-RESIDENT on the GPU (:8004, ~4.2GB text-only, KV q8_0/q4_0, restart
+    unless-stopped) alongside the genius (~28/49GB total; watch peak vs the 26B's 2×256K). `SHINRAI_FASTLANE_URL`
+    (=http://127.0.0.1:8004/v1) is exported to the runtime by ws-product-deploy. `web_research` synthesizes the
+    cited answer on the fast lane with **thinking OFF** (`chat_template_kwargs:{enable_thinking:false}`) — measured
+    **115 tok/s / ~1.6s** co-resident vs the 26B's ~140s; thinking-ON spirals to empty so it MUST be off for
+    synthesis (the doc-pipeline keeps thinking ON — different surface). The 26B stays the brain for grading/exams/
+    legal-JA. Future: a Core-side fast-lane router for triage/title-gen/suggestions can reuse the same endpoint.
 - **OSS = pattern-steal, never code-lift** (auth especially). Internal-RAG adoption: lift Protocols/prompts,
   rebuild adapters on our models; PyMuPDF(AGPL)/MinerU dropped; ODL pinned ==2.4.7 (license gate C1).
 - **Hybrid grounding** with explicit ACTION POLICY (prompt changes re-verified on knowledge AND action queries).

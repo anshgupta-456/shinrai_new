@@ -118,6 +118,10 @@ fi
 export SHINRAI_HERMES_VENV="$HERMES_VENV"
 # research toolset backend (loopback searxng; deploy/searxng compose)
 export SEARXNG_URL="${SHINRAI_SEARXNG_URL:-http://127.0.0.1:8230}"
+# fast-lane synthesis endpoint (Qwopus :8004, co-resident; web_research synthesizes
+# cited answers here in seconds instead of the 26B's ~140s). Unset → web_research
+# falls back to returning sources for the agent to synthesize itself.
+export SHINRAI_FASTLANE_URL="${SHINRAI_FASTLANE_URL:-http://127.0.0.1:8004/v1}"
 
 # ── hermes runtime homes + api_server processes ─────────────────────────────
 mkdir -p "$RUNTIME_ROOT"/{corporate,education} "$LOG_DIR"
