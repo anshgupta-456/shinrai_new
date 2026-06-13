@@ -294,6 +294,54 @@ export function runChatTurn(opts: {
     let runId: string | null = null;
     let terminalSent = false;
 
+    // ── durable-run journal (DURABLE-RUN-PLAN §3, ADDITIVE — no behavior change) ──
+    // Persist every emitted (token-safe) frame into run_events so a run can be
+    // replayed after the page changes. Coalesce text/thinking deltas into one row
+    // per flush to bound write volume. The token is ABSENT from emitted frames (it
+    // lives only in the approvals table via insertDraft), so journaling the wire
+    // frames is moat-safe (invariant #1). Best-effort: a journal write NEVER breaks
+    // the live wire. Row-cap is fail-soft (pauses persistence, does not kill the run
+    // in this additive slice — abort/terminate semantics are unchanged here).
+    const runDb = getDb().open(tenant, product);
+    const JOURNAL_ROW_CAP = 20000;
+    let journalRows = 0;
+    let journalOverflow = false;
+    let deltaType: string | null = null;
+    let deltaBuf = "";
+    function journalAppend(type: string, payload: unknown): void {
+        if (!runId || journalOverflow) return;
+        if (journalRows >= JOURNAL_ROW_CAP) {
+            journalOverflow = true;
+            // eslint-disable-next-line no-console
+            console.warn(`[agent-runtime] run ${runId} hit journal row cap (${JOURNAL_ROW_CAP}) — pausing persistence`);
+            return;
+        }
+        try {
+            runDb.appendRunEvent(runId, type, JSON.stringify(payload));
+            journalRows++;
+        } catch {
+            /* best-effort: a journal failure must never break the live wire */
+        }
+    }
+    function flushDelta(): void {
+        if (deltaType && deltaBuf) journalAppend(deltaType, { type: deltaType, delta: deltaBuf });
+        deltaType = null;
+        deltaBuf = "";
+    }
+    const rawEmit = emitter.emit.bind(emitter);
+    emitter.emit = (ev) => {
+        const t = (ev as { type?: string })?.type;
+        if (t === "text_delta" || t === "thinking_delta") {
+            if (deltaType && deltaType !== t) flushDelta();
+            deltaType = t;
+            deltaBuf += (ev as { delta?: string }).delta ?? "";
+        } else if (t) {
+            flushDelta(); // structural frame → flush any pending deltas first (ordered)
+            journalAppend(t, ev);
+        }
+        return rawEmit(ev);
+    };
+
     const headers = {
         Authorization: `Bearer ${target.key}`,
         "Content-Type": "application/json",
@@ -304,9 +352,21 @@ export function runChatTurn(opts: {
         terminalSent = true;
         if (runId) clarifyRuns.delete(runId);
         try {
-            emitter.emit(ev);
+            emitter.emit(ev); // journaled by the tee (flushes pending deltas first)
         } finally {
             emitter.close();
+        }
+        // Flip the durable run to a terminal status (best-effort, after the wire).
+        if (runId) {
+            try {
+                if (ev.type === "run_finished") {
+                    runDb.updateRunTerminal(runId, "finished");
+                } else {
+                    runDb.updateRunTerminal(runId, ev.code === "cancelled" ? "cancelled" : "error", ev.code, ev.message);
+                }
+            } catch {
+                /* best-effort */
+            }
         }
     }
 
@@ -371,6 +431,13 @@ export function runChatTurn(opts: {
         const run_id = submitted.run_id;
         runId = run_id;
         clarifyRuns.set(run_id, { tenant, product, baseUrl: target.baseUrl, key: target.key, at: Date.now() });
+        // Record the run as a durable ns-gated resource BEFORE the first journaled
+        // frame (DURABLE-RUN-PLAN §2). Best-effort — persistence never blocks the turn.
+        try {
+            runDb.insertRun({ run_id, chat_id: chatId, persona: persona.key, hermes_run_id: run_id });
+        } catch {
+            /* best-effort */
+        }
         emitter.emit({ type: "run_started", run_id, persona: persona.key });
         if (grounding && grounding.citations.length > 0) {
             emitter.emit({ type: "agent_sources", citations: grounding.citations });

@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import jwt from "jsonwebtoken";
 import { sessionKey } from "../src/lib/agentRuntime.ts";
+import { getDb } from "../src/db/shinraiDb.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "shinrai-turn-"));
 const JWT_SECRET = "turn-smoke-secret-padded-to-32ch!";
@@ -180,6 +181,27 @@ await check("runtime received key, persona instructions, collision-free session"
     // session id is the collision-free hash, NOT the ambiguous 'tenant--chat' join.
     assert.equal(submit.body.session_id, sessionKey("tenant-corp", "chat-1"));
     assert.match(submit.body.session_id, /^[0-9a-f]{64}$/);
+});
+
+await check("durable-run journal: run persisted + frames replayable (DURABLE-RUN-PLAN §3)", async () => {
+    const h = getDb().open("tenant-corp", "corporate");
+    const run = h.getRun("run_fake01");
+    assert.ok(run, "run row must be persisted");
+    assert.equal(run.status, "finished");
+    assert.equal(run.chat_id, "chat-1");
+    const evs = h.getRunEventsSince("run_fake01", 0);
+    const kinds = evs.map((e) => e.event_type);
+    assert.ok(kinds.includes("run_started"), "run_started journaled");
+    assert.ok(kinds.includes("run_finished"), "run_finished journaled");
+    // seq is a strictly-increasing run-level cursor (the reconnect primitive)
+    evs.forEach((e, i) => assert.equal(e.seq, i + 1));
+    // text deltas coalesce into ONE row whose delta == the full message content
+    const textRows = evs.filter((e) => e.event_type === "text_delta");
+    assert.equal(textRows.length, 1, "two text_delta frames coalesce to one row");
+    assert.equal(JSON.parse(textRows[0].payload_json).delta, "こんにちは、SHINRAIです。");
+    // ns isolation: a foreign ns sees nothing (404-as-separation)
+    assert.equal(getDb().open("tenant-corp", "education").getRun("run_fake01"), null);
+    assert.equal(getDb().open("tenant-other", "corporate").getRunEventsSince("run_fake01", 0).length, 0);
 });
 
 await check("sessionKey is injective — no '--' delimiter collision", async () => {
