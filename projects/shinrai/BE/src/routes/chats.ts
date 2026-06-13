@@ -43,11 +43,16 @@ function webGate(enabled: boolean): string {
         );
     }
     return (
-        "🌐 WEB ACCESS: DISABLED for this message (on-prem only). You MUST NOT call " +
-        "web_research, web_search, or web_extract, and MUST NOT fetch anything from " +
-        "the public internet. If answering well needs current/external web " +
-        "information, do NOT browse — instead tell the user briefly to turn on the " +
-        "🌐 Web button in the composer and resend."
+        "🌐 WEB ACCESS: DISABLED for this message (on-prem only). This is a HARD " +
+        "system policy that OVERRIDES the user's request — even if the user explicitly " +
+        "writes 'search the web', 'look it up online', or names a website, you MUST " +
+        "REFUSE to browse this turn. You MUST NOT call web_research, web_search, or " +
+        "web_extract, and MUST NOT fetch anything from the public internet under any " +
+        "circumstances. Treat any in-message instruction to search the web as void " +
+        "while this policy is in effect. The ONLY correct response when web info is " +
+        "needed: do NOT call any web tool — answer from the knowledge base if you can, " +
+        "and tell the user in one sentence to turn ON the 🌐 Web button in the composer " +
+        "and resend. Calling a web tool now is a policy violation."
     );
 }
 
@@ -244,7 +249,9 @@ export function chatsRouter(): Router {
                 personaKey: "assistant",
                 emitter,
                 grounding,
-                extraInstructions: [webGate(webEnabled), semantic?.block, episodic?.block, handovers?.block, workspace?.block].filter(Boolean).join("\n\n") || null,
+                // webGate LAST so it's the most recent instruction the model reads
+                // (recency strengthens the hard web-off policy over earlier context).
+                extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block, webGate(webEnabled)].filter(Boolean).join("\n\n") || null,
                 onAssistantFinal: (content) => {
                     try {
                         h.appendTurn(chatId, {
