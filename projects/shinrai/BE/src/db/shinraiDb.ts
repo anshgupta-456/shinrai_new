@@ -20,6 +20,7 @@
  */
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import bcrypt from "bcryptjs";
 import Database from "better-sqlite3";
 import type { Product } from "../lib/product.ts";
 import type {
@@ -1119,9 +1120,6 @@ class ShinraiDatabase implements ShinraiDB {
     verifyUserPassword(email: string, password: string): UserRow | null {
         const user = this.getUserByEmail(email);
         if (!user) return null;
-        // Lazy import to avoid top-level cost if never used.
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const bcrypt = require("bcryptjs") as typeof import("bcryptjs");
         const ok = bcrypt.compareSync(password, user.password_hash);
         return ok ? user : null;
     }

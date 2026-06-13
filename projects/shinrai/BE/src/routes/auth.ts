@@ -26,6 +26,7 @@
  */
 
 import { Router, type Request, type Response } from "express";
+import bcrypt from "bcryptjs";
 import DatabaseMod from "better-sqlite3";
 import { getDb } from "../db/shinraiDb.ts";
 import { currentProduct, InvalidProductError, type Product } from "../lib/product.ts";
@@ -134,8 +135,6 @@ export function authRouter(): Router {
             // New principal. For the demo we accept any email; the workspace data is the seeded demo set.
             // In production tenants this would be replaced by IdP provisioning.
             const userId = email; // stable, unique, human-readable for demo
-            // eslint-disable-next-line @typescript-eslint/no-var-requires
-            const bcrypt = require("bcryptjs") as typeof import("bcryptjs");
             const hash = bcrypt.hashSync(password, 10);
             // Direct write to the global users table using a throwaway connection to the same SQLite file.
             // This is the only write path for user creation in Phase A; the façade stays minimal.
