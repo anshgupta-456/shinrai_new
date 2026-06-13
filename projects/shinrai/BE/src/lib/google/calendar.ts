@@ -138,7 +138,7 @@ export async function updateEvent(
         patch.extendedProperties = { private: { shinrai_nonce: args.nonce } };
     }
     const res = await fetch(
-        `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(args.event_id)}`,
+        `${GCAL_BASE}/calendar/v3/calendars/primary/events/${encodeURIComponent(args.event_id)}`,
         {
             method: "PATCH",
             headers: {

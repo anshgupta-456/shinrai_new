@@ -25,7 +25,7 @@ Hard guardrails (all fail-closed):
 
 Usage:
   python3 kaizen.py --logs <file-or-dir> [--logs ...] \
-                    [--genius http://127.0.0.1:8003/v1] [--dry-run] [--no-push]
+                    [--genius http://127.0.0.1:8003/v1] [--dry-run] [--push]
 
 Exit codes: 0 = ran (proposals or clean bill) · 2 = fail-closed abort.
 """
@@ -201,7 +201,10 @@ def main():
     ap.add_argument("--logs", action="append", required=True)
     ap.add_argument("--genius", default=os.environ.get("KAIZEN_GENIUS_URL", "http://127.0.0.1:8003/v1"))
     ap.add_argument("--dry-run", action="store_true", help="print proposals, write nothing")
-    ap.add_argument("--no-push", action="store_true", help="create the branch locally, do not push")
+    ap.add_argument("--push", action="store_true",
+                    help="push the proposal branch to origin (default: LOCAL-ONLY — kaizen output is "
+                         "unreviewed model-generated content and origin is a dual GitHub+Forgejo pushurl, "
+                         "so auto-publishing to public GitHub is opt-in, never the default)")
     args = ap.parse_args()
 
     ts = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
@@ -269,9 +272,10 @@ def main():
                + "\n".join(f"- {p['target']}" for p in accepted)
                + "\n\nCo-Authored-By: SHINRAI kaizen (shinrai-genius)")
         subprocess.run(["git", "commit", "-q", "-m", msg], cwd=wt, check=True)
-        if not args.no_push:
+        if args.push:
             subprocess.run(["git", "push", "-q", "origin", branch], cwd=wt, check=True)
-        print(f"kaizen: proposal branch ready → {branch}" + ("" if args.no_push else " (pushed)"))
+        print(f"kaizen: proposal branch ready → {branch}"
+              + (" (pushed to origin)" if args.push else " (local-only — use --push to publish)"))
         print("\n".join(report))
     finally:
         subprocess.run(["git", "worktree", "remove", "--force", str(wt)],
