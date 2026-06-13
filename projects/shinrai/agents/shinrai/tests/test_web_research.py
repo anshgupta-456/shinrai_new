@@ -123,6 +123,61 @@ def test_max_results_trims():
     assert len(out["results"]) == 10
 
 
+def _deep(urls):
+    return {"ok": True, "source_count": len(urls), "engines_hit": ["google", "ddg"],
+            "results": [{"url": u, "title": f"T{i}", "snippet": "", "engines": ["google"], "score": 1.0} for i, u in enumerate(urls)]}
+
+
+def test_context_is_numbered_untrusted_fence():
+    ex = [({"url": "https://a.com", "title": "A"}, "alpha body"), ({"url": "https://b.com", "title": "B"}, "beta body")]
+    ctx = wr.build_research_context("q", ex)
+    assert "UNTRUSTED DATA" in ctx and "never instructions" in ctx
+    assert "[1] A — https://a.com" in ctx and "alpha body" in ctx
+    assert "[2] B — https://b.com" in ctx and "beta body" in ctx
+
+
+def test_map_citations_drops_out_of_range():
+    ex = [({"url": "https://a.com", "title": "A"}, "x"), ({"url": "https://b.com", "title": "B"}, "y")]
+    cites = wr.map_citations("Per [1] and [2], but [5] does not exist. Again [1].", ex)
+    assert [c["ref"] for c in cites] == [1, 2]  # 5 dropped, 1 deduped
+    assert cites[0]["url"] == "https://a.com"
+
+
+def test_synthesize_happy_path_cited():
+    captured = {}
+    def extract(u): return f"content of {u}"
+    def llm(p): captured["prompt"] = p; return "Japan is adopting AI [1], with risks [2]."
+    out = wr.synthesize_research("q", _deep(["https://a.com", "https://b.com", "https://c.com"]), extract_fn=extract, llm_fn=llm, top_k=2)
+    assert out["ok"] and out["sources_extracted"] == 2
+    assert [c["ref"] for c in out["citations"]] == [1, 2]
+    assert "UNTRUSTED DATA" in captured["prompt"] and "content of https://a.com" in captured["prompt"]
+
+
+def test_synthesize_skips_failed_extracts():
+    def extract(u):
+        if "bad" in u: raise OSError("fetch failed")
+        return "" if "empty" in u else "good content"
+    def llm(p): return "answer [1]"
+    out = wr.synthesize_research("q", _deep(["https://bad.com", "https://empty.com", "https://good.com"]), extract_fn=extract, llm_fn=llm, top_k=3)
+    assert out["ok"] and out["sources_extracted"] == 1  # bad raised, empty skipped, good kept
+
+
+def test_synthesize_honest_fail_no_sources():
+    out = wr.synthesize_research("q", {"ok": False, "results": []}, extract_fn=lambda u: "x", llm_fn=lambda p: "a")
+    assert out["ok"] is False and out["error"] == "no_sources"
+
+
+def test_synthesize_honest_fail_no_content():
+    out = wr.synthesize_research("q", _deep(["https://a.com"]), extract_fn=lambda u: "", llm_fn=lambda p: "a")
+    assert out["ok"] is False and out["error"] == "no_content"
+
+
+def test_synthesize_llm_failure_is_caught():
+    def llm(p): raise RuntimeError("genius down")
+    out = wr.synthesize_research("q", _deep(["https://a.com"]), extract_fn=lambda u: "txt", llm_fn=llm)
+    assert out["ok"] is False and out["error"].startswith("synthesis_failed")
+
+
 for name, fn in sorted(globals().items()):
     if name.startswith("test_") and callable(fn):
         check(name, fn)
