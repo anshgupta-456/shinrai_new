@@ -142,9 +142,20 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
         }
     };
 
+    /** Detach the in-flight stream from THIS dock before leaving the chat. The run
+     *  itself keeps executing server-side (durable-run), so this is a clean local
+     *  detach — it stops stale frames landing in the wrong chat's turn and clears
+     *  the busy-lock (the audit's stale-stream-on-switch leak). */
+    const detachStream = () => {
+        abortRef.current?.abort();
+        abortRef.current = null;
+        setBusy(false);
+    };
+
     const switchChat = async (id: string) => {
         setMenuOpen(false);
         if (id === chatId) return;
+        detachStream();
         setChatId(id);
         chatReady.current = true;
         await hydrateTurns(id);
@@ -152,6 +163,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
 
     const newChat = () => {
         setMenuOpen(false);
+        detachStream();
         setChatId(newDockId(page));
         setTurns([]);
         chatReady.current = false;
