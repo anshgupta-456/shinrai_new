@@ -2,6 +2,18 @@
 > Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · drafted 2026-06-14
 > Source: workflow `wf_4cbcfe75-741` (map → 3 scored designs → synthesis), grounded in real file/line refs.
 
+## 🟢 SHIPPED + LIVE-VERIFIED 2026-06-14
+BE steps 1–4 + reaper/retention/cascade + FE reload/return reconnect — DEPLOYED to
+shinrai.shristyverse.com (ws-product-smoke ALL GREEN). Adversarially reviewed
+(`wf_4e84668c`: moat-safe, ns-clean, seq-monotonic; 3 must-fixes closed). **Live proof:**
+a turn fired then the client DISCONNECTED mid-stream → the run continued server-side to
+`status=finished`, fully journaled (6 events, run-level seq 1..6, run_started…run_finished),
+**TOKEN_LEAK=false**. Login intact (the audit demo-credential gate + the core-be flag wiring).
+The FE `/active-run` reconnect path fires on chat-open in production. Hermetic gates:
+turn.smoke (resume replays a completed run over SSE, ns-gated) + store.smoke (cascade).
+**Deferred:** cross-page dock-follow (lift AssistantDock into the shell layout) — reload/return
+survival ships now; the dock-relocation is a separate slice.
+
 ## The problem (root-caused)
 The hermes runtime **already** keeps a run executing server-side: `api_server` does
 `create_task(_run_and_close)`; closing the events GET only pops a queue — it does NOT stop the run.
