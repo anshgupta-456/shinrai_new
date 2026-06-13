@@ -51,6 +51,15 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
   fixes found via chrome: SSE keepalive (`: ping`/15s — a ~95s web_research under GPU contention tripped the
   Cloudflare ~100s idle drop → FE "network error"; affects any long tool call) + parallelized web_research fetches.
   Gate is INSTRUCTION-strength (founder-chosen); ironclad fail-closed (per-turn flag → tools refuse) is the noted fast-follow.
+- **🚀 Small-model FAST-LANE connected broadly + web research THINKING-MAX — SHIPPED + live-verified.** New
+  `BE/src/lib/llm.ts` (genius lane + qwopus fast lane, fail-soft); triage · rolling summaries · `/suggest`
+  now run on Qwopus (~0.3s probe) — also FIXED a real gap (core-be wasn't reachably attached to the LLM net,
+  so its direct genius calls were silently degrading). Web research → Qwopus **thinking mode** (`enable_thinking`,
+  32k-token ceiling so reasoning is never truncated, top_k 6); Qwopus context bumped 16k→64k (new as-code
+  `ops/ws-qwopus-fastlane.sh`, +1.5GB, genius safe). Live: "Kubernetes 1.36.1 … User Namespaces GA [1][4]" —
+  grounded, cited, no hallucination, delivered over the ~90s thinking synth (keepalive held). Tradeoff: web
+  synthesis ~84s (depth over speed, founder-chosen; tunable via `SHINRAI_FASTLANE_THINKING`/top_k). Also fixed
+  the verify-fleet HIGH (`?chat=` deep-link ignored → webEnabled leak). OPEN: hard web-off gate (MEDIUM, deferred).
 
 ## ▶ 2026-06-13: M-A per-tenant semantic memory (memory v2) — BUILT on branch `worktree-m-a-memory-v2` (awaiting PM merge + WS deploy)
 - New GBrain `mem_facts` lane (own FTS5 + dense; no migration of the live `chunks` corpus) +
