@@ -19,4 +19,9 @@ SHINRAI_READ_TOOLSETS: dict = {
         "tools": ["calendar_list", "calendar_propose"],
         "includes": [],
     },
+    "shinrai_web_read": {
+        "description": "SHINRAI genius web search (broad multi-engine SearXNG; read-only, on-prem; pair with web_extract + [n] citations)",
+        "tools": ["web_research"],
+        "includes": [],
+    },
 }
