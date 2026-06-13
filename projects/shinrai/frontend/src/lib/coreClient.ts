@@ -501,11 +501,14 @@ export async function postTurn(
     chatId: string,
     message: string,
     onEvent: (ev: Record<string, unknown>) => void,
+    webEnabled = false,
 ): Promise<void> {
     const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}/turns`, {
         method: "POST",
         headers: headers(opts),
-        body: JSON.stringify({ message }),
+        // web_enabled defaults OFF — outbound web access is opt-in per turn (the
+        // 🌐 globe toggle in the composer); the BE gates the agent's web tools on it.
+        body: JSON.stringify({ message, web_enabled: webEnabled }),
         signal: opts.signal,
     });
     if (!res.ok || !res.body) {

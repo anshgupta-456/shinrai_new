@@ -48,6 +48,15 @@ function IconSend({ className = "h-4 w-4" }: { className?: string }) {
     );
 }
 
+function IconGlobe({ className = "h-4 w-4" }: { className?: string }) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <circle cx="12" cy="12" r="9" />
+            <path d="M3 12h18M12 3c2.6 2.7 2.6 15.3 0 18M12 3c-2.6 2.7-2.6 15.3 0 18" strokeLinecap="round" />
+        </svg>
+    );
+}
+
 function IconStop({ className = "h-3.5 w-3.5" }: { className?: string }) {
     return (
         <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden>
@@ -66,6 +75,10 @@ export interface ChatComposerProps {
     onStop?: () => void;
     api?: ApiOptions | null;
     onAttach?: (file: File) => Promise<void>;
+    /** When provided, renders the 🌐 web toggle. Outbound web access is opt-in
+     *  per turn — on-prem-first; nothing leaves the box unless the user flips it. */
+    webEnabled?: boolean;
+    onToggleWeb?: () => void;
     name?: string;
     className?: string;
 }
@@ -80,6 +93,8 @@ export function ChatComposer({
     onStop,
     api,
     onAttach,
+    webEnabled,
+    onToggleWeb,
     name = "composer",
     className = "",
 }: ChatComposerProps) {
@@ -247,6 +262,19 @@ export function ChatComposer({
                     onKeyDown={handleKeyDown}
                 />
                 <div className="shinrai-composer-actions">
+                    {onToggleWeb && (
+                        <button
+                            type="button"
+                            className={`shinrai-composer-icon-btn ${webEnabled ? "shinrai-composer-icon-btn-active" : ""}`}
+                            aria-label={messages.webSearch}
+                            aria-pressed={Boolean(webEnabled)}
+                            title={webEnabled ? messages.webSearchOnHint : messages.webSearchOffHint}
+                            disabled={disabled || busy}
+                            onClick={onToggleWeb}
+                        >
+                            <IconGlobe />
+                        </button>
+                    )}
                     {onAttach && (
                         <button
                             type="button"

@@ -51,6 +51,9 @@ export default function AssistantPage() {
     const [turns, setTurns] = useState<TraceTurn[]>([]);
     const [input, setInput] = useState("");
     const [busy, setBusy] = useState(false);
+    // Web access is opt-in PER conversation (on-prem-first): the 🌐 globe toggle.
+    // Resets to OFF on every chat switch — nothing leaves the box unless flipped.
+    const [webEnabled, setWebEnabled] = useState(false);
     const abortRef = useRef<AbortController | null>(null);
     // DURABLE-RUN: the live run_id (from run_started) so Stop can cancel the run
     // SERVER-side — since runs now survive disconnect, a local abort alone would
@@ -79,6 +82,7 @@ export default function AssistantPage() {
             if (!opts) return;
             setChatId(id);
             setActiveSource(null);
+            setWebEnabled(false); // web is opt-in per conversation — start OFF
             try {
                 const rows = await getChatTurns(opts, id);
                 setTurns(
@@ -136,6 +140,7 @@ export default function AssistantPage() {
         await upsertChat(opts, { chat_id: id, title: "" }).catch(() => undefined);
         setTurns([]);
         setChatId(id);
+        setWebEnabled(false); // web is opt-in per conversation — start OFF
         setSuggestions(starterSuggestions(product, messages));
         void refreshChats();
     }, [refreshChats, session, product]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -224,6 +229,7 @@ export default function AssistantPage() {
                         prev.map((t) => (t.id === assistantId ? reduceTurnEvent(t, ev) : t)),
                     );
                 },
+                webEnabled,
             );
             void refreshChats();
             void getSuggestions({ token: session.token, product }, chatId)
@@ -354,6 +360,8 @@ export default function AssistantPage() {
                         placeholder={messages.composerPlaceholder}
                         disabled={!chatId}
                         busy={busy}
+                        webEnabled={webEnabled}
+                        onToggleWeb={() => setWebEnabled((v) => !v)}
                         onStop={() => {
                             // Cancel the run SERVER-side (it survives a mere disconnect now),
                             // then drop the local stream. Both best-effort.
