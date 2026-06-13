@@ -239,6 +239,26 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
   Re-evaluate when ALL of: PR #24423 merged WITH llama-server support · an mmproj ships ·
   tool-calling verified on a server runtime. Until then it may run as an eval-only side endpoint
   via `ops/ws-llm-switch.sh` (mutual exclusion), never as the product genius.
+- **Qwopus3.5-4B-Coder-MTP (Jackrong) — LIVE-TESTED 2026-06-13, strong FAST-LANE candidate; adoption gated on the NO-TIERS decision (founder).**
+  Founder raised it as a fast tier. Verified facts: base `Qwen/Qwen3.5-4B` (real, released 2026-03-02,
+  multimodal family) · **Apache-2.0** (clean) · ships GGUF quants + a real `mmproj-F32.gguf` (645M) ·
+  `ja` in language tags · self-reported "benchlocal" benchmarks = NOT credible (experimental community
+  release, not safety-eval'd — ignored, ran our own). **Live-tested on the WS** (Q6_K 3.4G + mmproj on a
+  temp llama-server :8004 in spare VRAM, genius untouched on :8003; ggml-org `LLAMACPP_IMAGE`, `--jinja`):
+  • speed **90–152 tok/s** (~4–5× the 26B) • **tool-calling excellent** — correct `shinrai_send_email`
+  call, valid JSON args, `finish=tool_calls` • `json_object` structured synth WORKS (valid JA triage
+  classification) • **JA business email** = clean keigo (お世話になっております…何卒よろしく) • **RAG grounding** =
+  correct answer + `[1]` citation in **23 tok / 0.3s** • **vision mmproj** reads real images (receipt line
+  items). 🔑 **MANDATORY OPERATIONAL RULE**: run with `chat_template_kwargs:{enable_thinking:false}` —
+  with thinking ON it spirals into `<think>` and returns EMPTY content even at 2048 tokens (`finish=length`,
+  the gemma-vision-assist failure class). **Verdict:** legitimately capable, fast, clean-license fast-lane
+  model — fits triage pre-pass · title-gen · `/suggest` · summaries · classification · kaizen/scout loops ·
+  tool-routing. Does NOT replace the 26B genius for correctness-critical / deep-reasoning JA (grading
+  nuance, exam authoring, legal tone) — thinking-off is shallow by design, and a 4B's JA depth < 26B.
+  **BLOCKER: introducing it = reversing the NO-TIERS sacred invariant (DECISIONS #6)** — that is the
+  founder's strategic call, not a build decision. If no-tiers is revisited, wire it as a switchable second
+  endpoint (extend `ops/ws-llm-switch.sh`; runs in spare VRAM alongside genius, no downtime) with a
+  Core-side "fast-lane" router for the low-stakes surfaces above. GGUF staged at WS `/mnt/d/models/qwopus`.
 - **OSS = pattern-steal, never code-lift** (auth especially). Internal-RAG adoption: lift Protocols/prompts,
   rebuild adapters on our models; PyMuPDF(AGPL)/MinerU dropped; ODL pinned ==2.4.7 (license gate C1).
 - **Hybrid grounding** with explicit ACTION POLICY (prompt changes re-verified on knowledge AND action queries).
