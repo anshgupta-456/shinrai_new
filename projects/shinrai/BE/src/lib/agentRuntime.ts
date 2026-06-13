@@ -54,6 +54,9 @@ import { verifyCitations } from "./citationLadder.ts";
 
 /** Wall-clock cap for one turn (the genius thinks unlimited; the HTTP turn must not). */
 const TURN_TIMEOUT_MS = Number(process.env.SHINRAI_TURN_TIMEOUT_MS) || 10 * 60 * 1000;
+// SSE comment-ping cadence — must stay well under the Cloudflare tunnel's ~100s
+// idle drop so a long, frame-silent tool call doesn't kill the stream.
+const KEEPALIVE_MS = Number(process.env.SHINRAI_SSE_KEEPALIVE_MS) || 15 * 1000;
 
 /** Hard cap on a single un-newlined SSE line. The runtime is an UNTRUSTED protocol
  *  peer (a buggy/compromised loopback hermes could stream bytes without a newline and
@@ -291,6 +294,19 @@ export function runChatTurn(opts: {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(new Error("turn timeout")), TURN_TIMEOUT_MS);
 
+    // SSE keepalive: a slow tool (e.g. web_research under GPU contention can run
+    // ~90s) produces NO frames while it executes, and the Cloudflare tunnel drops
+    // an idle stream at ~100s → the FE saw "network error" mid-run. A periodic
+    // comment ping keeps the proxy from idling. ping() self-no-ops once the socket
+    // closes (durable-run: the run keeps going regardless). Cleared in terminate().
+    const keepalive = setInterval(() => {
+        try {
+            emitter.ping();
+        } catch {
+            /* socket gone — the run still completes + journals */
+        }
+    }, KEEPALIVE_MS);
+
     let runId: string | null = null;
     let terminalSent = false;
 
@@ -358,6 +374,7 @@ export function runChatTurn(opts: {
     function terminate(ev: { type: "run_finished"; run_id: string } | { type: "run_error"; run_id?: string; code: string; message: string }): void {
         if (terminalSent) return;
         terminalSent = true;
+        clearInterval(keepalive);
         if (runId) clarifyRuns.delete(runId);
         try {
             emitter.emit(ev); // journaled by the tee (flushes pending deltas first)

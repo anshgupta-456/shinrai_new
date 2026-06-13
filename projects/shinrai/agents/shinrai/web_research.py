@@ -252,14 +252,24 @@ def synthesize_research(
     best-effort — a failed extract is skipped, never sinks the synthesis."""
     if not deep_result.get("ok") or not deep_result.get("results"):
         return {"ok": False, "error": "no_sources", "answer": "", "citations": []}
-    extracts: list[tuple[dict, str]] = []
-    for r in deep_result["results"][:top_k]:
-        try:
-            text = extract_fn(r["url"])
-        except Exception:  # noqa: BLE001 — one bad page never sinks the report
-            text = ""
-        if text and text.strip():
-            extracts.append((r, text))
+    # Fetch the top sources CONCURRENTLY (was sequential — N×timeout dominated the
+    # tool's wall-clock). Order is preserved so [n] stays stable; one slow/bad page
+    # never sinks the report (best-effort per source).
+    candidates = [r for r in deep_result["results"][:top_k] if r.get("url")]
+    texts: list[str] = [""] * len(candidates)
+    if candidates:
+        import concurrent.futures
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+            fut_to_i = {pool.submit(extract_fn, c["url"]): i for i, c in enumerate(candidates)}
+            for fut in concurrent.futures.as_completed(fut_to_i):
+                try:
+                    texts[fut_to_i[fut]] = fut.result() or ""
+                except Exception:  # noqa: BLE001 — one bad page never sinks the report
+                    texts[fut_to_i[fut]] = ""
+    extracts: list[tuple[dict, str]] = [
+        (candidates[i], texts[i]) for i in range(len(candidates)) if texts[i].strip()
+    ]
     if not extracts:
         return {"ok": False, "error": "no_content", "answer": "", "citations": []}
     context = build_research_context(query, extracts)

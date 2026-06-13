@@ -27,7 +27,7 @@ from shinrai_read.tools._read import fence, scan_threats
 from tools.registry import registry, tool_error, tool_result
 
 _UA = {"User-Agent": "Mozilla/5.0 (SHINRAI on-prem research)"}
-_FETCH_TIMEOUT = 10
+_FETCH_TIMEOUT = 7  # fetches run concurrently — bound the slowest single page
 _FETCH_CAP = 1_500_000
 _SYNTH_TIMEOUT = 25  # synth is ~2s co-resident; this is the hang ceiling, not a budget
 
