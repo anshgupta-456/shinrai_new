@@ -20,7 +20,7 @@ NAME="${QWOPUS_CONTAINER:-llm-qwopus}"
 IMAGE="${QWOPUS_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:1c4ff61ab157cdaee20dcae39860394384e5e9703c8848a33d2e40d68b6df0fa}"
 MODEL="${QWOPUS_MODEL:-/models/qwopus/Qwopus-Q6_K.gguf}"
 PORT="${QWOPUS_PORT:-8004}"
-CTX="${QWOPUS_CTX:-65536}"          # 64k default; genius-mode eval sets 131072/262144 (n_ctx_train=256k)
+CTX="${QWOPUS_CTX:-131072}"         # 128k — fast-lane web-research grounding window (n_ctx_train=256k); +vision below
 KV_K="${QWOPUS_KV_K:-q8_0}"
 KV_V="${QWOPUS_KV_V:-q4_0}"
 MODELS_DIR="${QWOPUS_MODELS_DIR:-/mnt/d/models}"

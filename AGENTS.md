@@ -303,6 +303,20 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
       thinking-off — founder chose depth-over-speed for web research; the keepalive holds the SSE; knobs:
       `SHINRAI_FASTLANE_THINKING` (default 1), `SHINRAI_FASTLANE_SYNTH_MAX_TOKENS` (32768), top_k. `_fastlane_synth`
       logs the finish=length truncation case so a non-empty-rate regression is observable.
+  - **2026-06-14 GENIUS-SWITCH EVAL (founder asked "switch the genius to Qwopus, test with all docs") → VERDICT: DO
+    NOT SWITCH. Keep the Gemma-26B as the genius; Qwopus stays the fast-lane.** Stood Qwopus up in genius-mode
+    (128k ctx + mmproj vision + thinking-ON), co-resident with the live 26B (reversible, product never disrupted),
+    and ran an 8-probe head-to-head judged by a 17-agent panel (2 judges/probe + synthesis). Result: **Qwopus won 0
+    probes outright; the 26B won the 4 JA-depth probes (keigo email, grounded JA contract Q&A ×2, JA summary); the
+    rest were TIES** — EN grounded reasoning (10/10), grading correctness, hallucination-guard (both refused to
+    invent), tool-routing. **ZERO hallucination from either model on any probe** — the founder's max-thinking+grounding
+    thesis HOLDS for grounding/safety/grading/routing, but a 4B's JA depth (keigo register, contract-nuance like
+    computing ¥300,000 / the 転貸 conditional) trails the 26B — exactly the JA-enterprise moat. Switching = silent JA
+    regression on grading/exams/legal tone (no alarm). So: 26B = brain; Qwopus = additive fast-lane (web research,
+    triage, summaries, /suggest) where it ties + is faster. Any future correctness-critical routing to Qwopus is
+    gated by a JA-depth eval on the P5/P6 real corpus (parity on keigo + grounded JA doc-QA required first). The
+    eval-mode config (128k + vision) was KEPT as the fast-lane default — a real web-research grounding/vision upgrade
+    (VRAM 30/49GB co-resident, safe). TRUST invariant unaffected: VLM bbox fails the bar in BOTH models regardless.
 - **OSS = pattern-steal, never code-lift** (auth especially). Internal-RAG adoption: lift Protocols/prompts,
   rebuild adapters on our models; PyMuPDF(AGPL)/MinerU dropped; ODL pinned ==2.4.7 (license gate C1).
 - **Hybrid grounding** with explicit ACTION POLICY (prompt changes re-verified on knowledge AND action queries).
