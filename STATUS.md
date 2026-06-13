@@ -35,6 +35,12 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 - All local gates green (moat 20/20, inbox/triage/turn/separation, FE tsc). Pushed to both remotes.
 - WS deploy (tar + ops/ws-product-deploy.sh with SKIP + FE --no-cache) + live chrome sweep on the public domains is the remaining mechanical step (ssh keys required on the calling shell).
 
+## ✅ TRIAGE PRECISION BASELINE RECORDED (2026-06-12 late night)
+- **The P9·4 quality gate, measured** (evals/triage_precision_eval.py, exact BE classify
+  shape): spam **P 0.929 / R 0.975 / F1 0.951** on labeled SpamAssassin (CC0 — license
+  verified; EnronSent retired: unlabeled) · urgency **91.7%** on the in-house bilingual
+  set (adjacent-class misses only, never urgent→low). 0 failed calls.
+
 ## ✅ P9·4 COMPLETE (BE/runtime lane) — task 7 shipped (2026-06-12 night)
 - **Task 7 LIVE**: email→calendar extraction as SUGGESTION — triage's classify now returns
   an optional event_candidate; deterministic validation (ISO times, ≤8h, plausible window)
