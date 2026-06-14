@@ -317,6 +317,20 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
     gated by a JA-depth eval on the P5/P6 real corpus (parity on keigo + grounded JA doc-QA required first). The
     eval-mode config (128k + vision) was KEPT as the fast-lane default — a real web-research grounding/vision upgrade
     (VRAM 30/49GB co-resident, safe). TRUST invariant unaffected: VLM bbox fails the bar in BOTH models regardless.
+  - **2026-06-14 SELF-CORRECTING (reflexion) TIER — EVALUATED, NOT ADOPTED as a default.** Founder idea: a
+    "genius self-correcting small model" (draft→self-critique→revise on Qwopus) as the default brain for "all other"
+    work, 26B reserved for super-genius/reports. Built `llmSelfCorrect` (BE/src/lib/llm.ts, fail-soft: empty/NO-FIXES
+    critique or empty revise → returns the draft) + a 3-way eval (plain vs reflexion vs 26B, 2 judges/probe).
+    **Verdict: reflexion does NOT pay off as a live tier** — slower than the 26B (18–87s vs 3–14s), FRAGILE (keigo
+    revise spiraled to EMPTY), and no net quality on hard tasks: matched the 26B on doc-QA/summary (where it beat
+    plain by adding the ¥300,000 computation), but a NO-OP on grading (critique empty, byte-identical to draft) and
+    REGRESSED on keigo (empty) + report-gen (thinner). In 3/5 probes the critique returned 修正不要/empty → the
+    "gains" are mostly the draft. **FINAL ROUTING (data-backed, = what's already wired): 26B = reports · grading ·
+    exams · free-form JA keigo · legal tone · external/high-stakes drafts · doc→HTML; PLAIN fast Qwopus (thinking-off,
+    3–14s) = triage · /suggest · summaries · web-research synth · tool-routing · internal doc-QA. NO reflexion tier
+    on any live/user-waiting surface.** `llmSelfCorrect` is kept ONLY for possible offline/background quality passes
+    (with a max-token + ~15–20s wall-clock cap so it can never exceed the genius's own latency). Founder's 26B-for-
+    deep / small-for-the-rest split is CONFIRMED — just with plain fast Qwopus, not reflexion.
 - **OSS = pattern-steal, never code-lift** (auth especially). Internal-RAG adoption: lift Protocols/prompts,
   rebuild adapters on our models; PyMuPDF(AGPL)/MinerU dropped; ODL pinned ==2.4.7 (license gate C1).
 - **Hybrid grounding** with explicit ACTION POLICY (prompt changes re-verified on knowledge AND action queries).
