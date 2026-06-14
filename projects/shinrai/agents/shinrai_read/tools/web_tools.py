@@ -32,6 +32,18 @@ _FETCH_TIMEOUT = 7  # fetches run concurrently — bound the slowest single page
 _FETCH_CAP = 1_500_000
 _SYNTH_TIMEOUT = 25  # synth is ~2s co-resident; this is the hang ceiling, not a budget
 
+# Local headless-chromium render lane (closes the JS-page gap). OFF by default;
+# enable on a box that has Playwright + chromium with SHINRAI_BROWSER_RENDER=1.
+# On-prem: chromium runs LOCALLY and the ONLY egress is the same public-web fetch
+# the static path already makes (invariant #4 holds). It is a render-to-TEXT
+# utility for the research extractor — NOT an agent-controllable browser (no
+# click/type/navigate is exposed to the model; distinct from the removed hermes
+# browser tool). SSRF-guarded on the main URL, every sub-request, and the final
+# (post-redirect) URL. Used only when the static fetch came back THIN (JS pages).
+_BROWSER_RENDER = (os.environ.get("SHINRAI_BROWSER_RENDER") or "") == "1"
+_THIN_CHARS = int(os.environ.get("SHINRAI_RENDER_THIN_CHARS") or "600")
+_RENDER_TIMEOUT_MS = int(os.environ.get("SHINRAI_RENDER_TIMEOUT_MS") or "12000")
+
 
 def _fastlane_url() -> str:
     return (os.environ.get("SHINRAI_FASTLANE_URL") or "").rstrip("/")
@@ -83,9 +95,14 @@ class _RevalidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
 _OPENER = urllib.request.build_opener(_RevalidatingRedirectHandler)
 
 
-def _fetch_page(url: str) -> str:
-    if not url.startswith(("http://", "https://")) or not _ssrf_ok(url):
-        return ""
+def _clean_html(raw: str) -> str:
+    """Strip script/style/markup → visible text (shared by the static + render lanes)."""
+    raw = re.sub(r"(?is)<(script|style|noscript|head)[^>]*>.*?</\1>", " ", raw)
+    return re.sub(r"\s+", " ", re.sub(r"(?s)<[^>]+>", " ", raw)).strip()
+
+
+def _fetch_static(url: str) -> str:
+    """The stdlib (urllib) fetch lane — fast, no JS. SSRF-guarded incl. redirects."""
     try:
         with _OPENER.open(urllib.request.Request(url, headers=_UA), timeout=_FETCH_TIMEOUT) as r:
             ct = r.headers.get("Content-Type", "")
@@ -94,8 +111,62 @@ def _fetch_page(url: str) -> str:
             raw = r.read(_FETCH_CAP).decode("utf-8", "ignore")
     except Exception:
         return ""
-    raw = re.sub(r"(?is)<(script|style|noscript|head)[^>]*>.*?</\1>", " ", raw)
-    text = re.sub(r"\s+", " ", re.sub(r"(?s)<[^>]+>", " ", raw)).strip()[:2800]
+    return _clean_html(raw)
+
+
+def _render_page(url: str) -> str:
+    """LOCAL headless-chromium render lane (the JS-page gap fix). Import-guarded:
+    no Playwright installed → "" (caller keeps the static text). Fully fail-soft.
+
+    SSRF defense-in-depth (browsers make the attack subtle — a page can fetch
+    internal sub-resources or redirect to them):
+      1. the caller already passed _ssrf_ok(url);
+      2. a request router ABORTS every request whose host fails _ssrf_ok (main
+         doc + sub-resources + redirects);
+      3. after load, the final page.url is re-checked — discard if it landed internal.
+    Only the same public-web fetch egresses; chromium is local (invariant #4)."""
+    try:
+        from playwright.sync_api import sync_playwright  # optional dep
+    except Exception:
+        return ""
+    if not _ssrf_ok(url):
+        return ""
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            try:
+                ctx = browser.new_context(user_agent=_UA["User-Agent"], java_script_enabled=True)
+                page = ctx.new_page()
+                # block any request (doc/sub-resource/redirect) to a non-public host
+                page.route("**/*", lambda route: (
+                    route.continue_() if _ssrf_ok(route.request.url) else route.abort()
+                ))
+                page.goto(url, timeout=_RENDER_TIMEOUT_MS, wait_until="domcontentloaded")
+                try:
+                    page.wait_for_load_state("networkidle", timeout=3000)
+                except Exception:
+                    pass  # networkidle is best-effort; domcontentloaded already fired
+                if not _ssrf_ok(page.url):  # redirected somewhere internal → discard
+                    return ""
+                html = page.content()[:_FETCH_CAP]
+            finally:
+                browser.close()
+    except Exception:
+        return ""
+    return _clean_html(html)
+
+
+def _fetch_page(url: str) -> str:
+    if not url.startswith(("http://", "https://")) or not _ssrf_ok(url):
+        return ""
+    text = _fetch_static(url)
+    # JS-page gap: when static came back THIN, try the local headless render
+    # (gated + only if it yields MORE text). Off unless SHINRAI_BROWSER_RENDER=1.
+    if _BROWSER_RENDER and len(text) < _THIN_CHARS:
+        rendered = _render_page(url)
+        if len(rendered) > len(text):
+            text = rendered
+    text = text[:2800]
     # Same vendored threat-pattern pre-scan every other read tool applies — a
     # poisoned page is UNTRUSTED data; annotate (never silently drop) so the
     # fast lane sees the warning inline with the excerpt.
