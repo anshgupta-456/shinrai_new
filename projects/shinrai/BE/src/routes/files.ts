@@ -13,9 +13,9 @@ import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import type { FileRow } from "../types/shinraiDb.d.ts";
 import { blobInfo, blobStream, deleteBlob, MIME_BY_EXT } from "../lib/blobStore.ts";
+import { deleteDocument, documentText } from "../lib/gbrainClient.ts";
 
 const RENDER_TIMEOUT_MS = 60_000;
-const TEXT_TIMEOUT_MS = 15_000;
 const PREVIEW_TIMEOUT_MS = 30_000;
 
 function blobExtOf(row: FileRow): string | null {
@@ -112,35 +112,10 @@ export function filesRouter(): Router {
             res.status(404).json({ error: "not_found" });
             return;
         }
-        const brainBase = process.env.SHINRAI_BRAIN_URL;
-        if (!brainBase) {
-            res.json({ text: "" });
-            return;
-        }
-        try {
-            const r = await fetch(`${brainBase.replace(/\/+$/, "")}/document/text`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                signal: AbortSignal.timeout(TEXT_TIMEOUT_MS),
-                body: JSON.stringify({
-                    tenant_id: tenantOf(res),
-                    product: row.product,
-                    document_id: row.file_id,
-                }),
-            });
-            if (!r.ok) {
-                // eslint-disable-next-line no-console
-                console.warn(`[files] brain /document/text HTTP ${r.status} — returning empty`);
-                res.json({ text: "" });
-                return;
-            }
-            const body = (await r.json()) as { text?: unknown };
-            res.json({ text: typeof body.text === "string" ? body.text : "" });
-        } catch (err) {
-            // eslint-disable-next-line no-console
-            console.warn("[files] brain /document/text failed (returning empty):", err);
-            res.json({ text: "" });
-        }
+        // Fail-soft: the client returns "" on brain-off / unreachable / non-200
+        // (and warns `[files] brain /document/text …`); the route always 200s.
+        const text = await documentText(tenantOf(res), row.product, row.file_id);
+        res.json({ text });
     });
 
     // GET /agent/files/:file_id/pages/:n — page n rendered as PNG via the
@@ -279,21 +254,11 @@ export function filesRouter(): Router {
         const ext = row ? blobExtOf(row) : null;
         if (row && ext !== null) deleteBlob(tenantOf(res), row.product, row.file_id, ext);
         // un-index from GBrain (best-effort) — deleted files must stop
-        // surfacing in brain search (the 2026-06-11 orphan-chunk finding)
-        const brainBase = process.env.SHINRAI_BRAIN_URL;
-        if (row && brainBase) {
-            void fetch(`${brainBase.replace(/\/+$/, "")}/documents/delete`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                signal: AbortSignal.timeout(15_000),
-                body: JSON.stringify({
-                    tenant_id: tenantOf(res),
-                    product: row.product,
-                    document_id: row.file_id,
-                }),
-                // eslint-disable-next-line no-console
-            }).catch((err) => console.warn("[files] brain un-index failed:", err));
-        }
+        // surfacing in brain search (the 2026-06-11 orphan-chunk finding).
+        // FIRE-AND-FORGET: deleteDocument returns void immediately (it owns the
+        // base-off no-op + the `[files] brain un-index failed:` warn), never
+        // blocking the 204.
+        if (row) deleteDocument(tenantOf(res), row.product, row.file_id);
         res.status(204).end();
     });
 

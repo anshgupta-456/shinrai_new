@@ -14,6 +14,8 @@ import { raw, Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import { extOf, putBlob } from "../lib/blobStore.ts";
+import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
+import type { Product } from "../lib/product.ts";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const SIDECAR_TIMEOUT_MS = 300_000;
@@ -88,8 +90,9 @@ async function audioIngestJob(opts: {
             speakers: out.speakers,
             segments: out.segments.slice(0, 500),
         });
-        const brainBase = process.env.SHINRAI_BRAIN_URL;
-        if (brainBase && out.text.trim()) {
+        // pre-flight gate: skip building chunks entirely when grounding is off
+        // (index() also no-ops, but this avoids the wasted work).
+        if (brainBaseUrl() !== null && out.text.trim()) {
             const chunks: { index: number; content: string }[] = [];
             let buf = "";
             for (const seg of out.segments) {
@@ -101,23 +104,19 @@ async function audioIngestJob(opts: {
                 buf += (buf ? "\n" : "") + line;
             }
             if (buf) chunks.push({ index: chunks.length, content: buf });
-            try {
-                await fetch(`${brainBase.replace(/\/+$/, "")}/index`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS),
-                    body: JSON.stringify({
-                        tenant_id: tenant,
-                        product,
-                        document_id: fileId,
-                        title: filename,
-                        chunks: chunks.slice(0, MAX_INDEX_CHUNKS),
-                    }),
-                });
-            } catch (err) {
-                // eslint-disable-next-line no-console
-                console.warn("[ingest-audio] brain index failed (transcript kept):", err);
-            }
+            // audio lane was SILENT on a non-200 (only the catch warned); the
+            // client's "ingest-audio" warnTag fires only in the catch path
+            // (warnOnNon200 omitted) — byte-for-behavior.
+            await index(
+                tenant,
+                product as Product,
+                {
+                    document_id: fileId,
+                    title: filename,
+                    chunks: chunks.slice(0, MAX_INDEX_CHUNKS),
+                },
+                { warnTag: "ingest-audio", keptNoun: "transcript kept", timeoutMs: BRAIN_TIMEOUT_MS },
+            );
         }
     } catch (err) {
         // eslint-disable-next-line no-console
@@ -256,8 +255,8 @@ export function ingestRouter(): Router {
             // 2. Node-owned brain indexing (honest-skip when grounding is off)
             const fileId = `file_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
             let chunksIndexed = 0;
-            const brainBase = process.env.SHINRAI_BRAIN_URL;
-            if (brainBase && chunks.length > 0) {
+            // pre-flight gate (index() also no-ops when grounding is off).
+            if (brainBaseUrl() !== null && chunks.length > 0) {
                 const idxChunks = chunks
                     .slice(0, MAX_INDEX_CHUNKS)
                     .map((c, i) => {
@@ -284,33 +283,17 @@ export function ingestRouter(): Router {
                     })
                     .filter((c) => c.content.trim().length > 0);
                 if (idxChunks.length > 0) {
-                    try {
-                        const r = await fetch(`${brainBase.replace(/\/+$/, "")}/index`, {
-                            method: "POST",
-                            headers: { "Content-Type": "application/json" },
-                            signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS),
-                            body: JSON.stringify({
-                                tenant_id: tenant,
-                                product,
-                                document_id: fileId,
-                                title: filename,
-                                chunks: idxChunks,
-                            }),
-                        });
-                        if (r.ok) {
-                            const body = (await r.json()) as { chunks_indexed?: number };
-                            chunksIndexed =
-                                typeof body.chunks_indexed === "number"
-                                    ? body.chunks_indexed
-                                    : idxChunks.length;
-                        } else {
-                            // eslint-disable-next-line no-console
-                            console.warn(`[ingest-proxy] brain /index HTTP ${r.status} — file kept, unindexed`);
-                        }
-                    } catch (err) {
-                        // eslint-disable-next-line no-console
-                        console.warn("[ingest-proxy] brain index failed (file kept):", err);
-                    }
+                    // warns on a non-200 (`[ingest-proxy] brain /index HTTP …`)
+                    // AND in the catch (`… index failed (file kept):`); on 200
+                    // takes the body's chunks_indexed, else falls back to the
+                    // sent chunk count — byte-for-behavior with the old fetch.
+                    const r = await index(
+                        tenant,
+                        product,
+                        { document_id: fileId, title: filename, chunks: idxChunks },
+                        { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
+                    );
+                    if (r) chunksIndexed = r.chunks_indexed;
                 }
             }
 

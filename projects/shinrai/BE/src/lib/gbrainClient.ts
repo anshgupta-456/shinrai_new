@@ -1,0 +1,453 @@
+/**
+ * gbrainClient.ts — THE single BE→GBrain HTTP seam (P9 consolidation).
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ *
+ * One client owns the whole contract with the loopback GBrain service:
+ *   - base-URL resolution (SHINRAI_BRAIN_URL, trailing-slash trimmed; null when
+ *     unset → every method treats grounding as OFF and fail-soft returns),
+ *   - per-endpoint async methods (search / index / documentText / deleteDocument
+ *     / remember / recall / listMemory),
+ *   - the shared FAIL-SOFT policy: timeout via AbortSignal.timeout, try/catch,
+ *     response validation, console.warn on non-200 with the SAME message
+ *     prefixes the call sites used before this consolidation. NO method ever
+ *     throws to the caller — each returns null / [] / "" / void on any failure.
+ *
+ * ns LAW: (tenant_id, product) is ALWAYS sent in the body exactly as the caller
+ * passes it — never dropped, never defaulted. Separation lives in the GBrain
+ * one-file-per-(tenant×product) store; the client just forwards the namespace.
+ *
+ * This is a PURE HTTP seam. The UNTRUSTED-fence + citation-shaping wrapper stays
+ * in brainClient.groundInBrain; the route-level 200/{text:""} + 502/503 + 400
+ * shaping stays in the routes. Sidecar calls (/render /preview /ingest
+ * /transcribe) are a DIFFERENT service and are NOT part of this client.
+ */
+import type { Product } from "./product.ts";
+
+/** One ns-scoped search hit row, as GBrain /search returns it. */
+export interface BrainResult {
+    chunk_id: string;
+    document_id: string;
+    title: string;
+    chunk_index: number;
+    content: string;
+    char_start: number;
+    char_end: number;
+    page_start: number;
+    page_end: number;
+    evidence_type: "chunk" | "table";
+    table_index: number | null;
+    bbox: [number, number, number, number] | null;
+    score: number;
+}
+
+/** One durable semantic fact, as GBrain /memory/recall returns it. */
+export interface RecalledFact {
+    fact_id: string;
+    content: string;
+    source_ref: string;
+}
+
+/** One index call's chunk payload (caller pre-shapes index/anchors). */
+type IndexChunk = Record<string, unknown>;
+
+export interface IndexArgs {
+    document_id: string;
+    title: string;
+    /** Optional — carried through only when present (audio lane omits it). */
+    source_kind?: string;
+    chunks: IndexChunk[];
+    /** Optional — table-lane payload; carried through only when present. */
+    tables?: unknown[];
+}
+
+/** Default per-endpoint timeouts (preserved per original call site). */
+const SEARCH_TIMEOUT_MS = 5000;
+const MEMORY_TIMEOUT_MS = 5000;
+const DOCUMENT_TEXT_TIMEOUT_MS = 15_000;
+const DELETE_TIMEOUT_MS = 15_000;
+const INDEX_TIMEOUT_MS = 120_000;
+const LIST_MEMORY_TIMEOUT_MS = 8000;
+/** Default retrieval breadth (search top_k, recall k). */
+export const TOP_K = 8;
+const DEFAULT_TOP_K = TOP_K;
+
+/** Resolve the GBrain base URL (trailing-slash trimmed) or null when OFF. */
+export function brainBaseUrl(): string | null {
+    const url = process.env.SHINRAI_BRAIN_URL;
+    return url ? url.replace(/\/+$/, "") : null;
+}
+
+/** Validate one /search result row (the brain is OURS, but fail-closed is the
+ *  house style — a malformed row drops the WHOLE grounding, never half). */
+function validResult(r: unknown): r is BrainResult {
+    if (typeof r !== "object" || r === null) return false;
+    const o = r as Record<string, unknown>;
+    return (
+        typeof o.chunk_id === "string" &&
+        typeof o.document_id === "string" &&
+        typeof o.title === "string" &&
+        typeof o.chunk_index === "number" &&
+        typeof o.content === "string" &&
+        typeof o.char_start === "number" &&
+        typeof o.char_end === "number" &&
+        typeof o.page_start === "number" &&
+        typeof o.page_end === "number" &&
+        (o.evidence_type === "chunk" || o.evidence_type === "table")
+    );
+}
+
+function validFact(r: unknown): r is RecalledFact {
+    return (
+        typeof r === "object" &&
+        r !== null &&
+        typeof (r as RecalledFact).fact_id === "string" &&
+        typeof (r as RecalledFact).content === "string"
+    );
+}
+
+/** Options that let each /search call site keep its exact byte-for-behavior. */
+export interface SearchOpts {
+    /** top_k sent to GBrain (default 8). */
+    topK?: number;
+    /** request timeout (default 5000ms — groundInBrain's value). */
+    timeoutMs?: number;
+    /**
+     * On a malformed-row body:
+     *   - "strict": drop the WHOLE result set + warn (groundInBrain semantics).
+     *   - "lenient": pass the raw rows straight through, no validation, no warn
+     *     (omnisearch + the /brain/search proxy never validated).
+     * Default "lenient".
+     */
+    validate?: "strict" | "lenient";
+    /**
+     * Warn-message prefix for a non-200. "brain" → groundInBrain's
+     * `[brain] /search HTTP …` line; null → silent (omnisearch + proxy were
+     * silent on non-200, the proxy/omnisearch shape their own response). Default null.
+     */
+    warnTag?: string | null;
+}
+
+/**
+ * search — ns-scoped retrieval. FAIL-SOFT: returns [] when grounding is off,
+ * GBrain is unreachable, the body is malformed under "strict", or nothing was
+ * found. The caller decides what an empty array means (ungrounded turn / empty
+ * knowledge panel / 502 proxy — the route keeps that shaping).
+ *
+ * Returns the raw result rows. Under validate:"strict" the rows are guaranteed
+ * to satisfy BrainResult; under "lenient" they are passed through untouched
+ * (typed BrainResult[] for the callers, exactly as the inline fetch did).
+ */
+export async function search(
+    tenant: string,
+    product: Product,
+    query: string,
+    opts: SearchOpts = {},
+): Promise<BrainResult[]> {
+    const base = brainBaseUrl();
+    if (base === null) return [];
+    const topK = opts.topK ?? DEFAULT_TOP_K;
+    const timeoutMs = opts.timeoutMs ?? SEARCH_TIMEOUT_MS;
+    const mode = opts.validate ?? "lenient";
+    const warnTag = opts.warnTag ?? null;
+    try {
+        const res = await fetch(`${base}/search`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(timeoutMs),
+            body: JSON.stringify({ tenant_id: tenant, product, query, top_k: topK }),
+        });
+        if (!res.ok) {
+            if (warnTag !== null) {
+                // eslint-disable-next-line no-console
+                console.warn(`[${warnTag}] /search HTTP ${res.status} — turn proceeds ungrounded`);
+            }
+            return [];
+        }
+        const body = (await res.json()) as { results?: unknown };
+        if (!Array.isArray(body.results)) return [];
+        if (mode === "strict") {
+            if (!body.results.every(validResult)) {
+                if (warnTag !== null) {
+                    // eslint-disable-next-line no-console
+                    console.warn(`[${warnTag}] malformed /search results — turn proceeds ungrounded`);
+                }
+                return [];
+            }
+            return body.results;
+        }
+        return body.results as BrainResult[];
+    } catch (err) {
+        if (warnTag !== null) {
+            // eslint-disable-next-line no-console
+            console.warn(
+                `[${warnTag}] unreachable (honest-skip): ${err instanceof Error ? err.message : String(err)}`,
+            );
+        }
+        return [];
+    }
+}
+
+/**
+ * index — Node-owned brain write. FAIL-SOFT: returns null when grounding is off,
+ * unreachable, or non-200 (file/transcript is kept regardless). On 200 returns
+ * { ok, chunks_indexed } — chunks_indexed falls back to the sent chunk count
+ * when the body omits it (the ingest call site relied on this fallback).
+ *
+ * warnTag picks the exact non-200 / catch message prefix the call site used;
+ * warnOnNon200 toggles the non-200 warn (the doc lane warned; the audio +
+ * meetings lanes were silent on non-200); keptNoun is the catch parenthetical
+ * ("file kept" for the doc lane, "transcript kept" for audio + meetings):
+ *   - "ingest-proxy" → `[ingest-proxy] brain /index HTTP …` + `… index failed (file kept)`
+ *   - "ingest-audio" → `[ingest-audio] brain index failed (transcript kept)` (silent on non-200)
+ *   - "meetings"     → `[meetings] brain index failed (transcript kept)` (silent on non-200)
+ */
+export async function index(
+    tenant: string,
+    product: Product,
+    args: IndexArgs,
+    opts: {
+        warnTag?: string;
+        warnOnNon200?: boolean;
+        timeoutMs?: number;
+        /** Catch-path parenthetical (preserves each call site's wording, e.g.
+         *  "file kept" vs "transcript kept"). Default "file kept". */
+        keptNoun?: string;
+    } = {},
+): Promise<{ ok: boolean; chunks_indexed: number } | null> {
+    const base = brainBaseUrl();
+    if (base === null) return null;
+    const warnTag = opts.warnTag ?? "gbrain";
+    const keptNoun = opts.keptNoun ?? "file kept";
+    const timeoutMs = opts.timeoutMs ?? INDEX_TIMEOUT_MS;
+    const payload: Record<string, unknown> = {
+        tenant_id: tenant,
+        product,
+        document_id: args.document_id,
+        title: args.title,
+        chunks: args.chunks,
+    };
+    if (args.source_kind !== undefined) payload.source_kind = args.source_kind;
+    if (args.tables !== undefined) payload.tables = args.tables;
+    try {
+        const res = await fetch(`${base}/index`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(timeoutMs),
+            body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+            if (opts.warnOnNon200) {
+                // eslint-disable-next-line no-console
+                console.warn(`[${warnTag}] brain /index HTTP ${res.status} — file kept, unindexed`);
+            }
+            return null;
+        }
+        const body = (await res.json()) as { chunks_indexed?: number };
+        return {
+            ok: true,
+            chunks_indexed:
+                typeof body.chunks_indexed === "number" ? body.chunks_indexed : args.chunks.length,
+        };
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(`[${warnTag}] brain index failed (${keptNoun}):`, err);
+        return null;
+    }
+}
+
+/**
+ * documentText — extracted text for a doc (reassembled GBrain chunks). FAIL-SOFT:
+ * returns "" when grounding is off, unreachable, non-200, or the body has no
+ * string text. Non-200 warns with the `[files] brain /document/text HTTP …`
+ * prefix; the catch warns `[files] brain /document/text failed …`.
+ */
+export async function documentText(
+    tenant: string,
+    product: Product,
+    documentId: string,
+): Promise<string> {
+    const base = brainBaseUrl();
+    if (base === null) return "";
+    try {
+        const res = await fetch(`${base}/document/text`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(DOCUMENT_TEXT_TIMEOUT_MS),
+            body: JSON.stringify({ tenant_id: tenant, product, document_id: documentId }),
+        });
+        if (!res.ok) {
+            // eslint-disable-next-line no-console
+            console.warn(`[files] brain /document/text HTTP ${res.status} — returning empty`);
+            return "";
+        }
+        const body = (await res.json()) as { text?: unknown };
+        return typeof body.text === "string" ? body.text : "";
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn("[files] brain /document/text failed (returning empty):", err);
+        return "";
+    }
+}
+
+/**
+ * deleteDocument — un-index a deleted file from GBrain. FIRE-AND-FORGET and
+ * NON-BLOCKING: returns void immediately, never awaited by the caller. A failure
+ * warns `[files] brain un-index failed:` exactly as before. No-op when grounding
+ * is off.
+ */
+export function deleteDocument(tenant: string, product: Product, documentId: string): void {
+    const base = brainBaseUrl();
+    if (base === null) return;
+    void fetch(`${base}/documents/delete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(DELETE_TIMEOUT_MS),
+        body: JSON.stringify({ tenant_id: tenant, product, document_id: documentId }),
+        // eslint-disable-next-line no-console
+    }).catch((err) => console.warn("[files] brain un-index failed:", err));
+}
+
+/**
+ * remember — persist durable semantic facts into the GBrain memory lane
+ * (memory v2 / M-A). FAIL-SOFT void: no-op when grounding is off; a non-200
+ * warns `[memory] /memory/remember HTTP …`, the catch warns
+ * `[memory] semantic remember unreachable …`. The caller pre-cleans/clamps the
+ * facts; the client forwards them verbatim under the ns.
+ */
+export async function remember(
+    tenant: string,
+    product: Product,
+    facts: Array<{ content: string; source_ref?: string; fact_id?: string }>,
+): Promise<void> {
+    const base = brainBaseUrl();
+    if (base === null) return;
+    try {
+        const res = await fetch(`${base}/memory/remember`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(MEMORY_TIMEOUT_MS),
+            body: JSON.stringify({ tenant_id: tenant, product, facts }),
+        });
+        if (!res.ok) {
+            // eslint-disable-next-line no-console
+            console.warn(`[memory] /memory/remember HTTP ${res.status} — facts not stored (isolated)`);
+        }
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(
+            `[memory] semantic remember unreachable (honest-skip): ${err instanceof Error ? err.message : String(err)}`,
+        );
+    }
+}
+
+/**
+ * recall — durable-fact recall for one user message (memory v2 / M-A). FAIL-SOFT:
+ * returns null when grounding is off, unreachable, non-200, the body is not an
+ * array, or nothing was found; otherwise the validated facts. A non-200 warns
+ * `[memory] /memory/recall HTTP …`, the catch warns
+ * `[memory] semantic recall unreachable …`.
+ */
+export async function recall(
+    tenant: string,
+    product: Product,
+    query: string,
+    k = DEFAULT_TOP_K,
+): Promise<RecalledFact[] | null> {
+    const base = brainBaseUrl();
+    if (base === null) return null;
+    try {
+        const res = await fetch(`${base}/memory/recall`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(MEMORY_TIMEOUT_MS),
+            body: JSON.stringify({ tenant_id: tenant, product, query, top_k: k }),
+        });
+        if (!res.ok) {
+            // eslint-disable-next-line no-console
+            console.warn(`[memory] /memory/recall HTTP ${res.status} — turn proceeds without semantic memory`);
+            return null;
+        }
+        const body = (await res.json()) as { results?: unknown };
+        if (!Array.isArray(body.results)) return null;
+        return body.results.filter(validFact);
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(
+            `[memory] semantic recall unreachable (honest-skip): ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return null;
+    }
+}
+
+/**
+ * A raw-passthrough proxy outcome (for the FE-facing routes that forward the
+ * upstream body verbatim AND distinguish a reachable non-200 from an exception):
+ *   - { ok: true, body }      → 200 upstream; forward `body` unchanged.
+ *   - { ok: false, status }   → reachable non-200; the route maps it (e.g. 502
+ *                               + the upstream status).
+ *   - { ok: false }           → exception/unreachable; the route maps it (502).
+ * The base-null (grounding OFF → 503) check stays in the route via brainBaseUrl().
+ */
+export type ProxyOutcome =
+    | { ok: true; body: unknown }
+    | { ok: false; status?: number };
+
+/**
+ * searchRaw — the FE /brain/search proxy seam. Forwards the VERBATIM upstream
+ * body (incl. dense_used / rerank_used) so the route can pass it straight to the
+ * client. Distinguishes reachable-non-200 (carries the status) from an exception
+ * (logs `[brain-proxy] search failed:`). top_k fixed at 8, 8000ms — the proxy's
+ * original values.
+ */
+export async function searchRaw(
+    tenant: string,
+    product: Product,
+    query: string,
+): Promise<ProxyOutcome> {
+    const base = brainBaseUrl();
+    if (base === null) return { ok: false };
+    try {
+        const res = await fetch(`${base}/search`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(LIST_MEMORY_TIMEOUT_MS),
+            body: JSON.stringify({ tenant_id: tenant, product, query, top_k: DEFAULT_TOP_K }),
+        });
+        if (!res.ok) return { ok: false, status: res.status };
+        return { ok: true, body: await res.json() };
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error("[brain-proxy] search failed:", err);
+        return { ok: false };
+    }
+}
+
+/**
+ * listMemory — the FE "what the agent remembers about me" panel read. Forwards
+ * the VERBATIM upstream body, distinguishing reachable-non-200 (carries status)
+ * from an exception (logs `[brain-proxy] memory list failed:`). 8000ms, limit
+ * default 100 — the proxy's original values. The route maps the outcome to its
+ * own 503/502/200.
+ */
+export async function listMemory(
+    tenant: string,
+    product: Product,
+    limit = 100,
+): Promise<ProxyOutcome> {
+    const base = brainBaseUrl();
+    if (base === null) return { ok: false };
+    try {
+        const res = await fetch(`${base}/memory/list`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(LIST_MEMORY_TIMEOUT_MS),
+            body: JSON.stringify({ tenant_id: tenant, product, limit }),
+        });
+        if (!res.ok) return { ok: false, status: res.status };
+        return { ok: true, body: await res.json() };
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error("[brain-proxy] memory list failed:", err);
+        return { ok: false };
+    }
+}

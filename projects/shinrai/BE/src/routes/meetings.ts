@@ -15,6 +15,7 @@ import { raw, Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import type { Product } from "../lib/product.ts";
+import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
 
 const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
 const ASR_TIMEOUT_MS = 30 * 60 * 1000;
@@ -104,9 +105,8 @@ async function transcribeJob(opts: {
             }),
         });
 
-        // Node-owned brain indexing (honest-skip)
-        const brainBase = process.env.SHINRAI_BRAIN_URL;
-        if (brainBase && out.text.trim()) {
+        // Node-owned brain indexing (honest-skip; index() owns the base-off no-op)
+        if (brainBaseUrl() !== null && out.text.trim()) {
             // group segments into ~900-char chunks with timestamps preserved
             const chunks: { index: number; content: string; page_start: number; page_end: number; char_start: number; char_end: number }[] = [];
             let buf = "";
@@ -121,23 +121,18 @@ async function transcribeJob(opts: {
                 charPos += line.length + 1;
             }
             if (buf) chunks.push({ index: chunks.length, content: buf, page_start: 1, page_end: 1, char_start: charPos - buf.length, char_end: charPos });
-            try {
-                await fetch(`${brainBase.replace(/\/+$/, "")}/index`, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS),
-                    body: JSON.stringify({
-                        tenant_id: tenant,
-                        product,
-                        document_id: transcriptId,
-                        title: `Meeting transcript ${meetingId}`,
-                        chunks: chunks.slice(0, 400),
-                    }),
-                });
-            } catch (err) {
-                // eslint-disable-next-line no-console
-                console.warn("[meetings] brain index failed (transcript kept):", err);
-            }
+            // meetings lane was SILENT on a non-200 (only the catch warned); the
+            // "meetings" warnTag fires only in the catch (warnOnNon200 omitted).
+            await index(
+                tenant,
+                product,
+                {
+                    document_id: transcriptId,
+                    title: `Meeting transcript ${meetingId}`,
+                    chunks: chunks.slice(0, 400),
+                },
+                { warnTag: "meetings", keptNoun: "transcript kept", timeoutMs: BRAIN_TIMEOUT_MS },
+            );
         }
         // eslint-disable-next-line no-console
         console.log(`[meetings] transcript ready (${tenant}/${product}/${meetingId}) lang=${out.language} dia=${out.diarization}`);

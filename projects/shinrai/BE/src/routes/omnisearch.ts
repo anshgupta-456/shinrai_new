@@ -6,6 +6,7 @@ import { Router, type Request, type Response } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import type { Product } from "../lib/product.ts";
+import { search } from "../lib/gbrainClient.ts";
 
 const MAX_QUERY_CHARS = 200;
 const DEFAULT_LIMIT = 5;
@@ -24,21 +25,16 @@ async function searchBrain(
     query: string,
     limit: number,
 ): Promise<Record<string, unknown>[]> {
-    const base = process.env.SHINRAI_BRAIN_URL;
-    if (!base) return [];
-    try {
-        const r = await fetch(`${base.replace(/\/+$/, "")}/search`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(BRAIN_TIMEOUT_MS),
-            body: JSON.stringify({ tenant_id: tenant, product, query, top_k: limit }),
-        });
-        if (!r.ok) return [];
-        const body = (await r.json()) as { results?: Record<string, unknown>[] };
-        return Array.isArray(body.results) ? body.results.slice(0, limit) : [];
-    } catch {
-        return [];
-    }
+    // Spotlight stays SILENT on a brain miss (no warn), uses the 8s proxy
+    // timeout, top_k = limit, and slices to limit — byte-for-behavior with the
+    // old inline fetch (lenient: no row validation, raw rows passed through).
+    const results = await search(tenant, product, query, {
+        topK: limit,
+        timeoutMs: BRAIN_TIMEOUT_MS,
+        validate: "lenient",
+        warnTag: null,
+    });
+    return (results as unknown as Record<string, unknown>[]).slice(0, limit);
 }
 
 export function omnisearchRouter(): Router {

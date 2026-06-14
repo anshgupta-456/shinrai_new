@@ -7,8 +7,8 @@
  */
 import { Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
+import { brainBaseUrl, listMemory, searchRaw } from "../lib/gbrainClient.ts";
 
-const TIMEOUT_MS = 8000;
 const MAX_QUERY_CHARS = 2000;
 
 export function brainRouter(): Router {
@@ -18,8 +18,7 @@ export function brainRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return;
         res.setHeader("Cache-Control", "no-store");
-        const base = process.env.SHINRAI_BRAIN_URL;
-        if (!base) {
+        if (brainBaseUrl() === null) {
             res.status(503).json({ error: "brain_unavailable" });
             return;
         }
@@ -28,28 +27,18 @@ export function brainRouter(): Router {
             res.status(400).json({ error: "bad_request", message: "query required (≤2000 chars)" });
             return;
         }
-        try {
-            const r = await fetch(`${base.replace(/\/+$/, "")}/search`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                signal: AbortSignal.timeout(TIMEOUT_MS),
-                body: JSON.stringify({
-                    tenant_id: tenantOf(res),
-                    product,
-                    query,
-                    top_k: 8,
-                }),
-            });
-            if (!r.ok) {
-                res.status(502).json({ error: "brain_upstream_failed", status: r.status });
-                return;
-            }
-            res.json(await r.json());
-        } catch (err) {
-            // eslint-disable-next-line no-console
-            console.error("[brain-proxy] search failed:", err);
-            res.status(502).json({ error: "brain_upstream_failed" });
+        const out = await searchRaw(tenantOf(res), product, query);
+        if (out.ok) {
+            res.json(out.body);
+            return;
         }
+        // reachable non-200 carries the upstream status; an exception does not
+        // (the client already logged `[brain-proxy] search failed:`).
+        res.status(502).json(
+            out.status !== undefined
+                ? { error: "brain_upstream_failed", status: out.status }
+                : { error: "brain_upstream_failed" },
+        );
     });
 
     // GET /brain/memory — the FE "what the agent remembers about me" panel
@@ -59,28 +48,20 @@ export function brainRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return;
         res.setHeader("Cache-Control", "no-store");
-        const base = process.env.SHINRAI_BRAIN_URL;
-        if (!base) {
+        if (brainBaseUrl() === null) {
             res.status(503).json({ error: "brain_unavailable" });
             return;
         }
-        try {
-            const r = await fetch(`${base.replace(/\/+$/, "")}/memory/list`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                signal: AbortSignal.timeout(TIMEOUT_MS),
-                body: JSON.stringify({ tenant_id: tenantOf(res), product, limit: 100 }),
-            });
-            if (!r.ok) {
-                res.status(502).json({ error: "brain_upstream_failed", status: r.status });
-                return;
-            }
-            res.json(await r.json());
-        } catch (err) {
-            // eslint-disable-next-line no-console
-            console.error("[brain-proxy] memory list failed:", err);
-            res.status(502).json({ error: "brain_upstream_failed" });
+        const out = await listMemory(tenantOf(res), product, 100);
+        if (out.ok) {
+            res.json(out.body);
+            return;
         }
+        res.status(502).json(
+            out.status !== undefined
+                ? { error: "brain_upstream_failed", status: out.status }
+                : { error: "brain_upstream_failed" },
+        );
     });
 
     return router;

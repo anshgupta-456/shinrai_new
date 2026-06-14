@@ -19,9 +19,8 @@
  */
 import type { AnswerCitation } from "../../../events/protocol.ts";
 import type { Product } from "./product.ts";
+import { search, TOP_K } from "./gbrainClient.ts";
 
-const TIMEOUT_MS = 5000;
-const TOP_K = 8;
 /** Per-excerpt clip inside the prompt block (the model sees enough to ground,
  *  the prompt stays bounded even at top_k=8 × table chunks). */
 const EXCERPT_MAX_CHARS = 1200;
@@ -32,90 +31,27 @@ export interface BrainGrounding {
     contextBlock: string;
 }
 
-interface BrainResult {
-    chunk_id: string;
-    document_id: string;
-    title: string;
-    chunk_index: number;
-    content: string;
-    char_start: number;
-    char_end: number;
-    page_start: number;
-    page_end: number;
-    evidence_type: "chunk" | "table";
-    table_index: number | null;
-    bbox: [number, number, number, number] | null;
-    score: number;
-}
-
-function brainUrl(): string | null {
-    const url = process.env.SHINRAI_BRAIN_URL;
-    return url ? url.replace(/\/+$/, "") : null;
-}
-
-/** Validate one brain result row (the brain is OURS, but fail-closed is the
- *  house style — a malformed row drops the WHOLE grounding, never half). */
-function validResult(r: unknown): r is BrainResult {
-    if (typeof r !== "object" || r === null) return false;
-    const o = r as Record<string, unknown>;
-    return (
-        typeof o.chunk_id === "string" &&
-        typeof o.document_id === "string" &&
-        typeof o.title === "string" &&
-        typeof o.chunk_index === "number" &&
-        typeof o.content === "string" &&
-        typeof o.char_start === "number" &&
-        typeof o.char_end === "number" &&
-        typeof o.page_start === "number" &&
-        typeof o.page_end === "number" &&
-        (o.evidence_type === "chunk" || o.evidence_type === "table")
-    );
-}
-
 /**
  * groundInBrain — ns-scoped retrieval for one user message. Returns null when
  * grounding is off, the brain is unreachable, or nothing relevant was found.
+ *
+ * The HTTP seam (base-URL, timeout, fail-soft, validation, the
+ * `[brain] /search …` warns) lives in gbrainClient.search; this function keeps
+ * ONLY the TRUST work: the UNTRUSTED fence + the citation/excerpt shaping.
  */
 export async function groundInBrain(
     tenant: string,
     product: Product,
     query: string,
 ): Promise<BrainGrounding | null> {
-    const base = brainUrl();
-    if (base === null) return null;
-    let results: BrainResult[];
-    try {
-        const res = await fetch(`${base}/search`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(TIMEOUT_MS),
-            body: JSON.stringify({
-                tenant_id: tenant,
-                product,
-                query,
-                top_k: TOP_K,
-            }),
-        });
-        if (!res.ok) {
-            // eslint-disable-next-line no-console
-            console.warn(`[brain] /search HTTP ${res.status} — turn proceeds ungrounded`);
-            return null;
-        }
-        const body = (await res.json()) as { results?: unknown };
-        if (!Array.isArray(body.results)) return null;
-        if (!body.results.every(validResult)) {
-            // eslint-disable-next-line no-console
-            console.warn("[brain] malformed /search results — turn proceeds ungrounded");
-            return null;
-        }
-        results = body.results;
-    } catch (err) {
-        // eslint-disable-next-line no-console
-        console.warn(
-            `[brain] unreachable (honest-skip): ${err instanceof Error ? err.message : String(err)}`,
-        );
-        return null;
-    }
+    // strict validation (a malformed row drops the WHOLE grounding) + the
+    // `[brain] …` warn prefix — byte-for-behavior with the old inline fetch.
+    const results = await search(tenant, product, query, {
+        topK: TOP_K,
+        timeoutMs: 5000,
+        validate: "strict",
+        warnTag: "brain",
+    });
     if (results.length === 0) return null;
 
     const citations: AnswerCitation[] = results.map((r, i) => ({
