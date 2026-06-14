@@ -163,6 +163,30 @@ def build_app(
             },
         )
 
+    @app.post("/preview")
+    async def preview(request: Request):
+        """ORIGINAL-file preview: office/text bytes → structured blocks
+        (paragraphs + REAL tables), the faithful "original" view alongside
+        the extracted-text path. Multipart ``file`` like /render.
+
+        No ns fields: the BE only ever sends bytes it already authorized from
+        its own blob store, and nothing here persists or egresses. Office/text
+        family → blocks; anything else (pdf/images/binary) → unsupported, [].
+        """
+        from shinrai_ingest.office_preview import generate_preview
+
+        form = await request.form()
+        upload = form.get("file")
+        if upload is None or isinstance(upload, str):
+            raise GuardRejection(422, "file is required", "file は必須です")
+        filename = upload.filename or "upload.bin"
+        data = await upload.read()
+        check_upload_size(data)
+        preview_kind, blocks = await run_in_threadpool(
+            generate_preview, data, filename
+        )
+        return {"ok": True, "preview_kind": preview_kind, "blocks": blocks}
+
     @app.get("/health")
     def health():
         # trivial by design — never awaits parsing (C3); the wedge test holds this

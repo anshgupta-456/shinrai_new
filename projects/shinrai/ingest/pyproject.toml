@@ -41,6 +41,11 @@ dependencies = [
   # ghostscript=AGPL are BANNED — enforced by tests/test_banned_deps.py).
   "pypdfium2==5.9.0",
   "pillow==12.2.0",
+  # ORIGINAL-preview lane (POST /preview): faithful structured preview of
+  # office/text docs (paragraphs + real tables), python-docx/openpyxl direct
+  # — NO LibreOffice (mirrors internal-rag's office_preview, MIT-clean deps).
+  "python-docx==1.2.0",
+  "openpyxl==3.1.5",
 ]
 
 [dependency-groups]

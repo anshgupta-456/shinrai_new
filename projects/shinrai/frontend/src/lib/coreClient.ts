@@ -626,6 +626,41 @@ export async function getFileText(opts: ApiOptions, fileId: string): Promise<str
     }
 }
 
+/** A structured "original" preview block (the faithful office-doc render): a
+ *  paragraph (text), a table (rows of cells), or a sheet heading (xlsx tab). */
+export interface FilePreviewBlock {
+    kind: string;
+    text?: string;
+    rows?: string[][];
+}
+
+export interface FilePreview {
+    preview_kind: string;
+    blocks: FilePreviewBlock[];
+}
+
+/** Fetch a faithful structured "original" preview of an office/text doc
+ *  (docx paragraphs+tables, xlsx sheets, csv, plain text) — modeled on the
+ *  deterministic python-docx/openpyxl render, NOT flat extracted text.
+ *  Fail-soft → null (the BE itself fails soft to {unsupported, []}). */
+export async function getFilePreview(
+    opts: ApiOptions,
+    fileId: string,
+): Promise<FilePreview | null> {
+    try {
+        const res = await fetch(`/agent/files/${encodeURIComponent(fileId)}/preview`, {
+            headers: headers(opts),
+            cache: "no-store",
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as Partial<FilePreview>;
+        if (typeof data.preview_kind !== "string" || !Array.isArray(data.blocks)) return null;
+        return { preview_kind: data.preview_kind, blocks: data.blocks as FilePreviewBlock[] };
+    } catch {
+        return null;
+    }
+}
+
 
 /** P9·2: answer a pending mid-run clarify question (unblocks the agent). */
 export async function answerClarify(

@@ -16,6 +16,7 @@ import { blobInfo, blobStream, deleteBlob, MIME_BY_EXT } from "../lib/blobStore.
 
 const RENDER_TIMEOUT_MS = 60_000;
 const TEXT_TIMEOUT_MS = 15_000;
+const PREVIEW_TIMEOUT_MS = 30_000;
 
 function blobExtOf(row: FileRow): string | null {
     try {
@@ -186,6 +187,57 @@ export function filesRouter(): Router {
             // eslint-disable-next-line no-console
             console.error("[files] render failed:", err);
             res.status(502).json({ error: "render_failed" });
+        }
+    });
+
+    // GET /agent/files/:file_id/preview — a FAITHFUL structured "original"
+    // preview of an office/text doc (docx/xlsx/csv/txt/md): paragraphs + real
+    // tables, not just flat text. Streams the stored ORIGINAL bytes into a
+    // multipart POST to the ingest sidecar's /preview (python-docx/openpyxl/
+    // csv/plain; NO LibreOffice). Mirrors the /pages multipart pattern.
+    // Fail-soft: no blob / non-office / sidecar down → 200
+    // { preview_kind: "unsupported", blocks: [] } (never 500).
+    router.get("/:file_id/preview", requireAuth, async (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        const row = h.getFile(req.params.file_id);
+        if (row === null) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        const ext = blobExtOf(row);
+        const info = ext !== null ? blobInfo(tenantOf(res), row.product, row.file_id, ext) : null;
+        if (ext === null || !info) {
+            // no original bytes on disk → nothing to preview (fail-soft)
+            res.json({ preview_kind: "unsupported", blocks: [] });
+            return;
+        }
+        try {
+            const { readFileSync } = await import("node:fs");
+            const bytes = readFileSync(info.path);
+            const form = new FormData();
+            form.set("file", new Blob([new Uint8Array(bytes)]), row.name);
+            const base = (process.env.SHINRAI_INGEST_URL || "http://127.0.0.1:8209").replace(/\/+$/, "");
+            const r = await fetch(`${base}/preview`, {
+                method: "POST",
+                body: form,
+                signal: AbortSignal.timeout(PREVIEW_TIMEOUT_MS),
+            });
+            if (!r.ok) {
+                // eslint-disable-next-line no-console
+                console.warn(`[files] sidecar /preview HTTP ${r.status} — returning unsupported`);
+                res.json({ preview_kind: "unsupported", blocks: [] });
+                return;
+            }
+            const body = (await r.json()) as { preview_kind?: unknown; blocks?: unknown };
+            res.json({
+                preview_kind: typeof body.preview_kind === "string" ? body.preview_kind : "unsupported",
+                blocks: Array.isArray(body.blocks) ? body.blocks : [],
+            });
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.warn("[files] sidecar /preview failed (returning unsupported):", err);
+            res.json({ preview_kind: "unsupported", blocks: [] });
         }
     });
 
