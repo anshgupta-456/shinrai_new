@@ -11,40 +11,29 @@
  */
 import { getDb } from "../db/shinraiDb.ts";
 import type { Product } from "./product.ts";
+import { llmComplete } from "./llm.ts";
 
 const GENIUS_TIMEOUT_MS = 120_000;
 const PASS_TEMPS = [0.3, 0.9];
 
-function geniusUrl(): string {
-    return (process.env.SHINRAI_GENIUS_URL || "http://llm-genius:8080/v1").replace(/\/+$/, "");
-}
-
 async function regrade(material: string, student: string, temperature: number): Promise<number | null> {
     try {
-        const res = await fetch(`${geniusUrl()}/chat/completions`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(GENIUS_TIMEOUT_MS),
-            body: JSON.stringify({
-                model: "shinrai-genius",
-                max_tokens: 4096,
-                temperature,
-                response_format: { type: "json_object" },
-                messages: [
-                    {
-                        role: "user",
-                        content:
-                            `Grade the submission of student "${student}" STRICTLY against the ` +
-                            `answer key in the material below. Award points ONLY for exactly ` +
-                            `correct answers. Respond ONLY {"student":"…","score":<int>,"max":<int>}.` +
-                            `\n\n----- MATERIAL -----\n${material.slice(0, 8000)}`,
-                    },
-                ],
-            }),
-        });
-        if (!res.ok) return null;
-        const body = (await res.json()) as { choices?: { message?: { content?: string } }[] };
-        const m = /\{[\s\S]*\}/.exec(body.choices?.[0]?.message?.content ?? "");
+        // Grading is correctness-critical → the GENIUS lane (fast:false), not the fast-lane.
+        // Routes through the shared LLM client so the transport/policy lives in one place.
+        const content = await llmComplete(
+            [
+                {
+                    role: "user",
+                    content:
+                        `Grade the submission of student "${student}" STRICTLY against the ` +
+                        `answer key in the material below. Award points ONLY for exactly ` +
+                        `correct answers. Respond ONLY {"student":"…","score":<int>,"max":<int>}.` +
+                        `\n\n----- MATERIAL -----\n${material.slice(0, 8000)}`,
+                },
+            ],
+            { fast: false, json: true, maxTokens: 4096, temperature, timeoutMs: GENIUS_TIMEOUT_MS },
+        );
+        const m = /\{[\s\S]*\}/.exec(content);
         if (!m) return null;
         const parsed = JSON.parse(m[0]) as { score?: unknown };
         return typeof parsed.score === "number" ? parsed.score : null;

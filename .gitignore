@@ -19,3 +19,6 @@ projects/shinrai/asr/.venv/
 projects/shinrai/agents/hermes/.venv
 projects/shinrai/agents/hermes/build/
 projects/shinrai/agents/hermes/uv.lock
+
+# agent hook machine-state (not source)
+.cursor/hooks/state/
