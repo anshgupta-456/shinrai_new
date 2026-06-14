@@ -285,6 +285,12 @@ export function runChatTurn(opts: {
     grounding?: BrainGrounding | null;
     /** Additional UNTRUSTED context block (episodic memory — P8·8). */
     extraInstructions?: string | null;
+    /** Per-turn 🌐 web access (the globe toggle). Rides the run body as
+     *  `web_enabled` → an additive runtime overlay binds it to a ContextVar that
+     *  web_research checks fail-closed (ironclad gate, not just the instruction).
+     *  Omitted → the runtime defaults to enabled (backward-compatible for
+     *  non-chat runs like extraction/cron that never call web tools). */
+    webEnabled?: boolean;
 }): TurnHandle {
     const { product, tenant, chatId, message, personaKey, emitter, onAssistantFinal, grounding, extraInstructions } =
         opts;
@@ -440,6 +446,12 @@ export function runChatTurn(opts: {
                 // The TENANT identity for the run (key-gated body — the model
                 // never controls it). Mint tools fail closed without it.
                 user_id: tenant,
+                // Per-turn web gate (the 🌐 toggle's TEETH): the additive runtime
+                // overlay reads this into a ContextVar so web_research refuses
+                // fail-closed when off — defeating a prompt-injected "call
+                // web_research" that the instruction gate alone can't stop. Sent
+                // only when explicit; absent → runtime defaults to enabled.
+                ...(opts.webEnabled === undefined ? {} : { web_enabled: opts.webEnabled }),
             }),
         });
         if (res.status !== 202) {

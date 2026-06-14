@@ -151,6 +151,22 @@ def _fastlane_synth(prompt: str) -> str:
 
 
 def _web_research(query: str, max_results: int = 12, **_kw) -> str:
+    # IRONCLAD per-turn web gate (the 🌐 toggle's teeth): refuse fail-closed when
+    # web is OFF for this run — BEFORE any SearXNG/network touch. This defeats a
+    # prompt-injected "call web_research" from untrusted email/file/web content
+    # that the persona instruction gate alone can't reliably stop. The flag is
+    # bound per-run from the key-gated /v1/runs body (the model never controls
+    # it). Overlay import is isolated → if absent, behaves as enabled (vanilla).
+    try:
+        from shinrai.runtime_hooks import web_disabled
+        if web_disabled():
+            return tool_error(
+                "web access is OFF for this turn. Ask the user to enable the 🌐 Web "
+                "toggle and resend — do not retry. / 今回のターンはWeb接続がオフです。"
+                "🌐 Webボタンを有効にして再送するようユーザーに依頼してください。"
+            )
+    except Exception:
+        pass
     q = str(query or "").strip()
     if not q:
         return tool_error("query is required")

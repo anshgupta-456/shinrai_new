@@ -255,6 +255,10 @@ export function chatsRouter(): Router {
                 // webGate LAST so it's the most recent instruction the model reads
                 // (recency strengthens the hard web-off policy over earlier context).
                 extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block, webGate(webEnabled)].filter(Boolean).join("\n\n") || null,
+                // The IRONCLAD half of the gate: ride web_enabled into the run body
+                // so the runtime overlay refuses web tools fail-closed when off
+                // (the instruction gate above is probabilistic; this is the wall).
+                webEnabled,
                 onAssistantFinal: (content) => {
                     try {
                         h.appendTurn(chatId, {

@@ -103,6 +103,15 @@ security property may depend on hermes internals.
     sync sprayed 32k `._*.py` resource-fork files over the WS tree and discovery died on the
     first one, failing EVERY turn. Deploy hygiene fix is separate (COPYFILE_DISABLE=1); this
     makes discovery robust regardless.
+11d. (hard-web-gate) `gateway/platforms/api_server.py` — `_run_sync`, ONE ADDITIVE try-import seam
+    right after `set_session_vars(...)`: `from shinrai.runtime_hooks import
+    configure_session_from_run_body; configure_session_from_run_body(body)`. Binds the BE-supplied
+    `web_enabled` body field (key-gated; model never controls it) into an OVERLAY ContextVar set
+    EVERY run (no cross-run leak on reused worker threads). `web_research` checks `web_disabled()`
+    fail-closed → a prompt-injected "call web_research" from untrusted content reaches NO network.
+    A SEPARATE overlay ContextVar (not hermes `_VAR_MAP`) keeps it fully additive. Same fail-closed
+    shape as #10/#11: ImportError or ANY throw → vanilla (web enabled, identical to upstream).
+    Absent body field → enabled (backward-compatible for cron/kaizen/extraction runs).
 12. `pyproject.toml` — cloud extras removed (anthropic/exa/firecrawl/parallel-web/fal/edge-tts/
     bedrock/azure-identity/acp/computer-use/messaging-SDKs/…); `messaging` extra = aiohttp only
     (api_server's HTTP server); `hermes-acp` script dropped; py-modules/packages.find pruned.

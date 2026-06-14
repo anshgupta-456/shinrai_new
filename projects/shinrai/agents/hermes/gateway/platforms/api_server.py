@@ -3902,6 +3902,17 @@ class APIServerAdapter(BasePlatformAdapter):
                             session_key=approval_session_key,
                             user_id=run_user_id,
                         )
+                        # SHINRAI (VENDORED ADDITION — see VENDOR.md): bind the
+                        # per-run 🌐 web gate from the key-gated body into an
+                        # overlay ContextVar (set EVERY run → no cross-run leak on
+                        # a reused worker thread). web_research checks web_disabled()
+                        # fail-closed. Fully isolated: ImportError or ANY throw →
+                        # vanilla (web stays enabled, identical to upstream).
+                        try:
+                            from shinrai.runtime_hooks import configure_session_from_run_body
+                            configure_session_from_run_body(body)
+                        except Exception:
+                            pass
                         register_gateway_notify(approval_session_key, _approval_notify)
                         r = agent.run_conversation(
                             user_message=user_message,
