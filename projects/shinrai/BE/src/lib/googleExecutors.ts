@@ -48,7 +48,7 @@ async function withGoogle(
     fn: (accessToken: string, body: Record<string, string>, nonce: string) => Promise<void>,
 ): Promise<void> {
     const { tenantId, product, nonce } = ctx(payload);
-    assertOutboundAllowed(tenantId);
+    assertOutboundAllowed(tenantId, product);
     const body = parseBody(payload);
     let accessToken: string;
     try {

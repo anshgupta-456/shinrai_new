@@ -30,6 +30,7 @@ import bcrypt from "bcryptjs";
 import DatabaseMod from "better-sqlite3";
 import { getDb } from "../db/shinraiDb.ts";
 import { currentProduct, InvalidProductError, type Product } from "../lib/product.ts";
+import { perUserTenant } from "../lib/tenancy.ts";
 import { mintAuthToken } from "../middleware/auth.ts";
 
 const DatabaseCtor: any = DatabaseMod;
@@ -158,13 +159,15 @@ export function authRouter(): Router {
 
         // Grant membership ONLY to the product the user signed up for — never
         // both. A single principal holding corporate AND education membership
-        // weakens Edu⟂Corp separation (sacred invariant #3). Map to that
-        // product's demo tenant (Phase-A demo; real IdP provisioning later).
-        const demoTenantFor: Record<Product, string> = {
-            corporate: "tenant-corp-0001",
-            education: "tenant-edu-0001",
-        };
-        db.addUserMembership(user.user_id, demoTenantFor[product], product);
+        // weakens Edu⟂Corp separation (sacred invariant #3).
+        //
+        // SECURITY: each principal gets its OWN per-user tenant (NOT the shared
+        // demo tenant) so its connected Google mailbox/calendar is private to it
+        // and never visible to another login. resolveMembership() resolves this
+        // tenant for subsequent logins automatically (it reads the user's real
+        // memberships).
+        const tenantId = perUserTenant(email, product);
+        db.addUserMembership(user.user_id, tenantId, product);
 
         // Auto-login on successful signup (the common happy path for a demo landing).
         const mem = resolveMembership(email, product);

@@ -15,6 +15,18 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// IMPORTANT: assertOutboundAllowed() reads the getDb() process-wide singleton,
+// which resolves SHINRAI_DB_PATH at first construction. Point it at a private
+// temp DB BEFORE any import that could touch getDb(). node:test runs each test
+// file in its own process, so this is hermetic to this file.
+process.env.SHINRAI_DB_PATH = join(
+    mkdtempSync(join(tmpdir(), "shinrai-gconfig-")),
+    "shinrai.db",
+);
 
 import {
     GOOGLE_SCOPES,
@@ -24,9 +36,18 @@ import {
     feOrigin,
     recommendedRedirectUris,
     googleOAuthSetupHint,
-    DEMO_OUTBOUND_TENANTS,
     assertOutboundAllowed,
 } from "../../src/lib/google/config.ts";
+import { getDb } from "../../src/db/shinraiDb.ts";
+
+/** Connect a fake Google account into the (tenant, product) namespace. */
+function connectGoogle(tenantId: string, product: "corporate" | "education"): void {
+    getDb().open(tenantId, product).upsertGoogleAccount({
+        email: `${tenantId}@example.com`,
+        encrypted_refresh: "enc::fake-refresh-token",
+        scopes: GOOGLE_SCOPES,
+    });
+}
 
 // ---------------------------------------------------------------------------
 // Hermetic env management
@@ -504,47 +525,59 @@ test("googleOAuthSetupHint returns all expected keys with correct shape", () => 
 });
 
 // ===========================================================================
-// DEMO_OUTBOUND_TENANTS + assertOutboundAllowed (Edu⟂Corp demo gating)
+// assertOutboundAllowed — NAMESPACE-CORRECT per-account gating
+// (founder directive 2026-06-14: outbound permitted iff THIS (tenant,product)
+//  has its own connected Google account — NOT a hardcoded demo allow-list).
 // ===========================================================================
 
-test("DEMO_OUTBOUND_TENANTS contains exactly the two demo tenants", () => {
-    assert.equal(DEMO_OUTBOUND_TENANTS.size, 2);
-    assert.ok(DEMO_OUTBOUND_TENANTS.has("tenant-corp-0001"));
-    assert.ok(DEMO_OUTBOUND_TENANTS.has("tenant-edu-0001"));
-});
-
-test("assertOutboundAllowed permits the corp demo tenant (no throw)", () => {
-    assert.doesNotThrow(() => assertOutboundAllowed("tenant-corp-0001"));
-});
-
-test("assertOutboundAllowed permits the edu demo tenant (no throw)", () => {
-    assert.doesNotThrow(() => assertOutboundAllowed("tenant-edu-0001"));
-});
-
-test("assertOutboundAllowed throws for an unknown tenant (fail-closed)", () => {
-    assert.throws(
-        () => assertOutboundAllowed("tenant-corp-9999"),
-        /outbound not enabled for tenant tenant-corp-9999/,
-    );
-});
-
 test("assertOutboundAllowed throws for empty-string tenant (fail-closed)", () => {
-    assert.throws(() => assertOutboundAllowed(""), /outbound not enabled for tenant/);
+    assert.throws(() => assertOutboundAllowed("", "corporate"), /empty tenant/);
 });
 
-test("assertOutboundAllowed is case-sensitive (TENANT-CORP-0001 is denied)", () => {
+test("assertOutboundAllowed throws when the namespace has NO connected account (fail-closed)", () => {
     assert.throws(
-        () => assertOutboundAllowed("TENANT-CORP-0001"),
-        /outbound not enabled/,
+        () => assertOutboundAllowed("tenant-corp-no-account", "corporate"),
+        /no connected Google account for tenant-corp-no-account\/corporate/,
     );
 });
 
-test("assertOutboundAllowed rejects a tenant with surrounding whitespace (exact match only)", () => {
-    assert.throws(() => assertOutboundAllowed(" tenant-corp-0001 "), /outbound not enabled/);
+test("assertOutboundAllowed permits a namespace that connected an account (no throw)", () => {
+    connectGoogle("tenant-corp-has-account", "corporate");
+    assert.doesNotThrow(() => assertOutboundAllowed("tenant-corp-has-account", "corporate"));
 });
 
 test("assertOutboundAllowed returns undefined (void) on success", () => {
-    assert.equal(assertOutboundAllowed("tenant-corp-0001"), undefined);
+    connectGoogle("tenant-corp-void", "corporate");
+    assert.equal(assertOutboundAllowed("tenant-corp-void", "corporate"), undefined);
+});
+
+test("assertOutboundAllowed is product-scoped: a corp-connected account does NOT allow education outbound (Edu⟂Corp)", () => {
+    connectGoogle("tenant-shared-id", "corporate");
+    assert.doesNotThrow(() => assertOutboundAllowed("tenant-shared-id", "corporate"));
+    // SAME tenant id, OTHER product = a DIFFERENT namespace with no account → denied.
+    assert.throws(
+        () => assertOutboundAllowed("tenant-shared-id", "education"),
+        /no connected Google account/,
+    );
+});
+
+test("assertOutboundAllowed cross-account isolation: A's account never enables B's outbound", () => {
+    connectGoogle("tenant-corp-u-aaaa", "corporate");
+    // B has no account of its own → denied even though A (a different per-user
+    // tenant) is connected. This is the founder's "accessible by all" fix.
+    assert.throws(
+        () => assertOutboundAllowed("tenant-corp-u-bbbb", "corporate"),
+        /no connected Google account/,
+    );
+});
+
+test("assertOutboundAllowed denies a per-user tenant until IT connects (then permits only IT)", () => {
+    assert.throws(
+        () => assertOutboundAllowed("tenant-corp-u-cccc", "corporate"),
+        /no connected Google account/,
+    );
+    connectGoogle("tenant-corp-u-cccc", "corporate");
+    assert.doesNotThrow(() => assertOutboundAllowed("tenant-corp-u-cccc", "corporate"));
 });
 
 // ===========================================================================
@@ -801,31 +834,16 @@ test("googleOAuthSetupHint never serializes the secret even when configured=fals
 
 // --- assertOutboundAllowed: bilingual / unicode fail-closed ----------------
 
-test("assertOutboundAllowed denies a JA-named tenant (bilingual fail-closed, exact-match only)", () => {
+test("assertOutboundAllowed denies a JA-named tenant with no connected account (bilingual fail-closed)", () => {
     assert.throws(
-        () => assertOutboundAllowed("テナント-corp-0001"),
-        /outbound not enabled for tenant/,
+        () => assertOutboundAllowed("テナント-corp-0001", "corporate"),
+        /no connected Google account/,
     );
 });
 
-test("assertOutboundAllowed denies a substring/prefix of a real tenant (no fuzzy match)", () => {
-    assert.throws(() => assertOutboundAllowed("tenant-corp-000"), /outbound not enabled/);
+test("assertOutboundAllowed error message echoes the rejected namespace (for audit) but is fail-closed", () => {
     assert.throws(
-        () => assertOutboundAllowed("tenant-corp-00011"),
-        /outbound not enabled/,
+        () => assertOutboundAllowed("evil-tenant-xyz", "education"),
+        /no connected Google account for evil-tenant-xyz\/education/,
     );
-});
-
-test("assertOutboundAllowed error message echoes the rejected tenant id (for audit) but is fail-closed", () => {
-    assert.throws(
-        () => assertOutboundAllowed("evil-tenant-xyz"),
-        /outbound not enabled for tenant evil-tenant-xyz/,
-    );
-});
-
-test("DEMO_OUTBOUND_TENANTS contains NO foreign/other-product tenant (Edu⟂Corp demo gate is closed)", () => {
-    assert.ok(!DEMO_OUTBOUND_TENANTS.has("tenant-corp-9999"));
-    assert.ok(!DEMO_OUTBOUND_TENANTS.has("tenant-edu-9999"));
-    assert.ok(!DEMO_OUTBOUND_TENANTS.has(""));
-    assert.ok(!DEMO_OUTBOUND_TENANTS.has("テナント"));
 });

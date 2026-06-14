@@ -3,6 +3,9 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 
+import { getDb } from "../../db/shinraiDb.ts";
+import type { Product } from "../product.ts";
+
 export const GOOGLE_SCOPES = [
     "https://www.googleapis.com/auth/gmail.modify",
     "https://www.googleapis.com/auth/calendar.events",
@@ -83,11 +86,26 @@ export function googleOAuthSetupHint(): {
     };
 }
 
-/** Demo tenants may execute outbound Gmail/Calendar writes after moat approval. */
-export const DEMO_OUTBOUND_TENANTS = new Set(["tenant-corp-0001", "tenant-edu-0001"]);
-
-export function assertOutboundAllowed(tenantId: string): void {
-    if (!DEMO_OUTBOUND_TENANTS.has(tenantId)) {
-        throw new Error(`outbound not enabled for tenant ${tenantId}`);
+/**
+ * assertOutboundAllowed — gate Gmail/Calendar writes to namespaces that have
+ * actually connected a Google account.
+ *
+ * SECURITY (founder directive 2026-06-14): outbound is permitted iff THIS exact
+ * (tenant, product) namespace owns a connected google_account. Previously this
+ * was a hardcoded demo allow-list of two shared tenants — which (a) blocked the
+ * new per-user tenants from ever sending and (b) coupled "who can send" to a
+ * static list instead of "who connected an account." Now it is namespace-correct
+ * and fail-closed: empty tenant or no connected account → throw. The per-ns
+ * token load already fail-closes; this is an explicit, named, per-account gate.
+ * The HMAC approve-then-send moat still gates every individual send on top.
+ */
+export function assertOutboundAllowed(tenantId: string, product: Product): void {
+    if (!tenantId) {
+        throw new Error("outbound not enabled: empty tenant (fail-closed)");
+    }
+    if (!getDb().open(tenantId, product).getGoogleAccount()) {
+        throw new Error(
+            `outbound not enabled: no connected Google account for ${tenantId}/${product}`,
+        );
     }
 }
