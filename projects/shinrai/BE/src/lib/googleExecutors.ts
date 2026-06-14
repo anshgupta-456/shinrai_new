@@ -9,7 +9,7 @@ import { getGoogleAccessToken, GoogleNotConnectedError } from "./google/client.t
 import * as gmail from "./google/gmail.ts";
 import * as calendar from "./google/calendar.ts";
 
-function parseBody(payload: VerifiedApprovalPayload): Record<string, string> {
+export function parseBody(payload: VerifiedApprovalPayload): Record<string, string> {
     const raw = payload.body;
     if (typeof raw !== "string" || raw.length === 0) {
         throw new Error("executor payload missing body");
@@ -22,7 +22,7 @@ function parseBody(payload: VerifiedApprovalPayload): Record<string, string> {
     return out;
 }
 
-function ctx(payload: VerifiedApprovalPayload): {
+export function ctx(payload: VerifiedApprovalPayload): {
     tenantId: string;
     product: Product;
     nonce: string;

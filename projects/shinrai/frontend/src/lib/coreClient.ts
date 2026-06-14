@@ -384,6 +384,65 @@ export async function disconnectGoogle(opts: ApiOptions): Promise<void> {
     if (!res.ok) throw new Error(`googleDisconnect ${res.status}`);
 }
 
+// ── IMAP / SMTP (on-prem mail) ──────────────────────────────────────────────
+
+export interface ImapStatus {
+    connected: boolean;
+    address?: string;
+    imap_host?: string;
+    imap_port?: number;
+    smtp_host?: string;
+    smtp_port?: number;
+    connected_at?: string;
+}
+
+export interface ImapConnectInput {
+    address: string;
+    password: string;
+    username?: string;
+    imapHost?: string;
+    imapPort?: number;
+    imapSecurity?: "tls" | "starttls" | "plain";
+    smtpHost?: string;
+    smtpPort?: number;
+    smtpSecurity?: "tls" | "starttls" | "plain";
+}
+
+export async function getImapStatus(opts: ApiOptions): Promise<ImapStatus> {
+    const res = await fetch("/agent/imap/status", {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`imapStatus ${res.status}`);
+    return (await res.json()) as ImapStatus;
+}
+
+export async function connectImap(
+    opts: ApiOptions,
+    input: ImapConnectInput,
+): Promise<{ connected: boolean; address: string; synced: number }> {
+    const res = await fetch("/agent/imap/connect", {
+        method: "POST",
+        headers: { ...headers(opts), "Content-Type": "application/json" },
+        body: JSON.stringify(input),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) {
+        throw new Error(
+            (data.message as string) || (data.error as string) || `imapConnect ${res.status}`,
+        );
+    }
+    return data as { connected: boolean; address: string; synced: number };
+}
+
+export async function disconnectImap(opts: ApiOptions): Promise<void> {
+    const res = await fetch("/agent/imap", {
+        method: "DELETE",
+        headers: headers(opts),
+    });
+    if (!res.ok) throw new Error(`imapDisconnect ${res.status}`);
+}
+
 export interface InboxThreadSummary {
     thread_id: string;
     subject: string;

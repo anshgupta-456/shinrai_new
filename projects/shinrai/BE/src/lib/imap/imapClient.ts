@@ -1,0 +1,193 @@
+/**
+ * imapClient.ts — IMAP read/sync for the on-prem mail path (imapflow + mailparser).
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ *
+ * The IMAP twin of google/sync.ts syncInboxOnce. It reads a namespace's own
+ * IMAP mailbox and lands threads/messages into the SAME ns-gated inbox tables
+ * the Gmail sync writes — so the inbox UI, triage cache, and read tools are
+ * provider-agnostic downstream.
+ *
+ * On-prem + fail-closed:
+ *   - credentials decrypted from the AES-256-GCM vault per ns (never the agent's).
+ *   - bodies are stored verbatim; they are third-party bytes and are UNTRUSTED-
+ *     fenced at the read-tool layer (same as Gmail bodies), never trusted here.
+ *   - delta via the highest-seen UID cursor (UIDVALIDITY-guarded → full resync on
+ *     mailbox reset). Bounded fetch per tick (quota/latency safety).
+ */
+import { ImapFlow } from "imapflow";
+import { simpleParser } from "mailparser";
+import type { Product } from "../product.ts";
+import type { ImapAccountConfig } from "./imapConfig.ts";
+import type { ImapAccountRow } from "../../types/shinraiDb.d.ts";
+import { getDb } from "../../db/shinraiDb.ts";
+import { decryptSecret } from "../google/tokenStore.ts";
+
+/** Newest messages fetched per sync tick (bounds latency + memory). */
+const MAX_FETCH = 40;
+
+function log(msg: string): void {
+    // eslint-disable-next-line no-console
+    console.log(`[imap] ${msg}`);
+}
+
+function clientFor(opts: {
+    host: string;
+    port: number;
+    secure: boolean;
+    user: string;
+    pass: string;
+}): ImapFlow {
+    return new ImapFlow({
+        host: opts.host,
+        port: opts.port,
+        secure: opts.secure,
+        auth: { user: opts.user, pass: opts.pass },
+        logger: false,
+        // STARTTLS upgrade is required when not implicit-TLS (never plaintext auth).
+        ...(opts.secure ? {} : { requireTLS: true }),
+    });
+}
+
+/**
+ * testImapConnection — validate IMAP creds by connecting + opening INBOX.
+ * Throws on any failure (the connect route surfaces a clean error). Used BEFORE
+ * the account is stored, so we never persist creds that don't work.
+ */
+export async function testImapConnection(config: ImapAccountConfig): Promise<void> {
+    const client = clientFor({
+        host: config.imapHost,
+        port: config.imapPort,
+        secure: config.imapSecure === 1,
+        user: config.username,
+        pass: config.password,
+    });
+    try {
+        await client.connect();
+        const lock = await client.getMailboxLock("INBOX");
+        lock.release();
+    } finally {
+        await client.logout().catch(() => undefined);
+    }
+}
+
+function addrList(list: { address?: string }[] | undefined): string[] {
+    return (list || []).map((a) => a.address || "").filter(Boolean);
+}
+
+/** Strip Re:/Fwd: (EN+JA) for subject-based v1 threading. */
+function threadKey(subject: string): string {
+    const norm = subject
+        .replace(/^((re|fwd|fw)\s*:\s*|返信\s*:\s*|転送\s*:\s*)+/i, "")
+        .trim()
+        .toLowerCase();
+    return norm.length > 0 ? `imap-subj:${norm}` : "";
+}
+
+/**
+ * syncImapInboxOnce — one IMAP read cycle for a namespace. Opens the ns handle,
+ * decrypts the vault password, fetches the newest messages since the last-seen
+ * UID, and upserts threads + messages. Returns the count synced.
+ */
+export async function syncImapInboxOnce(
+    tenantId: string,
+    product: Product,
+): Promise<{ mode: "bootstrap" | "delta"; messages_synced: number }> {
+    const h = getDb().open(tenantId, product);
+    const account: ImapAccountRow | null = h.getImapAccount();
+    if (!account) return { mode: "bootstrap", messages_synced: 0 };
+
+    const state = (() => {
+        try {
+            return JSON.parse(account.sync_state || "{}") as {
+                uid_validity?: number;
+                last_uid?: number;
+            };
+        } catch {
+            return {};
+        }
+    })();
+
+    const client = clientFor({
+        host: account.imap_host,
+        port: account.imap_port,
+        secure: account.imap_secure === 1,
+        user: account.username,
+        pass: decryptSecret(account.encrypted_password),
+    });
+
+    let synced = 0;
+    let mode: "bootstrap" | "delta" = "bootstrap";
+    let maxUid = state.last_uid ?? 0;
+
+    await client.connect();
+    try {
+        const mailbox = await client.mailboxOpen("INBOX");
+        const uidValidity = Number(mailbox.uidValidity);
+        // UIDVALIDITY change (mailbox reset/migrated) invalidates the cursor.
+        const cursorValid = state.uid_validity === uidValidity && (state.last_uid ?? 0) > 0;
+        mode = cursorValid ? "delta" : "bootstrap";
+
+        // Delta: messages with UID strictly greater than the cursor. Bootstrap:
+        // the newest MAX_FETCH by sequence. Both bounded.
+        const range = cursorValid ? `${(state.last_uid ?? 0) + 1}:*` : undefined;
+        const seqRange = cursorValid
+            ? undefined
+            : `${Math.max(1, mailbox.exists - MAX_FETCH + 1)}:*`;
+
+        const iterator = cursorValid
+            ? client.fetch({ uid: range! }, { uid: true, source: true }, { uid: true })
+            : client.fetch(seqRange!, { uid: true, source: true });
+
+        let count = 0;
+        for await (const msg of iterator) {
+            if (count >= MAX_FETCH) break;
+            count += 1;
+            const uid = Number(msg.uid);
+            if (uid > maxUid) maxUid = uid;
+            if (!msg.source) continue;
+            const parsed = await simpleParser(msg.source);
+            const messageId = parsed.messageId || `imap-uid:${uidValidity}:${uid}`;
+            const subject = parsed.subject || "(no subject)";
+            const fromAddr = parsed.from?.value?.[0]?.address || "";
+            const to = addrList(parsed.to && "value" in parsed.to ? parsed.to.value : undefined);
+            const cc = addrList(parsed.cc && "value" in parsed.cc ? parsed.cc.value : undefined);
+            const sentAt = (parsed.date ?? new Date()).toISOString();
+            const bodyText = parsed.text || "";
+            const bodyHtml = typeof parsed.html === "string" ? parsed.html : "";
+            const snippet = bodyText.replace(/\s+/g, " ").trim().slice(0, 120);
+            const tid = threadKey(subject) || messageId;
+
+            h.upsertInboxThread({
+                thread_id: tid,
+                account_id: account.address,
+                subject,
+                snippet,
+                participants: JSON.stringify([fromAddr, ...to].filter(Boolean)),
+                labels: JSON.stringify([]),
+                last_message_at: sentAt,
+            });
+            h.upsertInboxMessage({
+                message_id: messageId,
+                thread_id: tid,
+                from_addr: fromAddr,
+                to_addrs: JSON.stringify(to),
+                cc_addrs: JSON.stringify(cc),
+                sent_at: sentAt,
+                snippet,
+                body_text: bodyText,
+                body_html: bodyHtml,
+                labels: JSON.stringify([]),
+            });
+            synced += 1;
+        }
+
+        h.setImapSyncState(
+            JSON.stringify({ uid_validity: uidValidity, last_uid: maxUid, synced_at: new Date().toISOString() }),
+        );
+    } finally {
+        await client.logout().catch(() => undefined);
+    }
+
+    log(`${tenantId}/${product}: ${mode} ${synced} messages (last_uid ${maxUid})`);
+    return { mode, messages_synced: synced };
+}

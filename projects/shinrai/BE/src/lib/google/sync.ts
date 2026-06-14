@@ -16,6 +16,7 @@ import { getGoogleAccessToken, GoogleNotConnectedError } from "./client.ts";
 import * as gmail from "./gmail.ts";
 import * as gcal from "./calendar.ts";
 import { triageInboxOnce } from "./triage.ts";
+import { syncImapInboxOnce } from "../imap/imapClient.ts";
 
 const ACCOUNT_ID = "google-primary";
 const CAL_ID = "google-primary";
@@ -178,6 +179,21 @@ export function startSyncLoop(): void {
                 if (err instanceof GoogleNotConnectedError) continue;
                 // fail-soft + quota-aware: 429s just wait for the next jittered tick
                 log(`${ns.tenant_id}/${ns.product}: sync failed (isolated): ${(err as Error).message?.slice(0, 200)}`);
+            }
+        }
+        // On-prem IMAP namespaces (separate vault); fail-soft + triage like Gmail.
+        for (const ns of getDb().listImapAccountNamespaces()) {
+            try {
+                const r = await syncImapInboxOnce(ns.tenant_id, ns.product);
+                let tri = "";
+                if (process.env.SHINRAI_TRIAGE_ENABLED !== "0") {
+                    const tr = await triageInboxOnce(ns.tenant_id, ns.product);
+                    if (tr.triaged > 0) tri = ` · triaged ${tr.triaged}`;
+                    if (tr.suggested > 0) tri += ` · suggested ${tr.suggested}`;
+                }
+                log(`${ns.tenant_id}/${ns.product}: imap ${r.mode} ${r.messages_synced} messages${tri}`);
+            } catch (err) {
+                log(`${ns.tenant_id}/${ns.product}: imap sync failed (isolated): ${(err as Error).message?.slice(0, 200)}`);
             }
         }
         const jitter = baseS * (0.8 + Math.random() * 0.4);

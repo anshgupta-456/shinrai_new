@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
+import { ImapConnectPanel } from "@/components/imap/ImapConnectPanel";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
@@ -99,6 +100,9 @@ export default function SettingsPage() {
                         variant="card"
                     />
                 )}
+                <div className="rounded-lg border border-[var(--line)] p-4">
+                    <ImapConnectPanel variant="card" />
+                </div>
             </div>
             <div className="shinrai-card space-y-4 p-6">
                 <label className="block text-sm">

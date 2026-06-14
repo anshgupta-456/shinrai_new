@@ -24,6 +24,7 @@ import { meetingsRouter } from "./routes/meetings.ts";
 import { transcribeRouter } from "./routes/transcribe.ts";
 import { omnisearchRouter } from "./routes/omnisearch.ts";
 import { oauthRouter } from "./routes/oauth.ts";
+import { imapRouter } from "./routes/imap.ts";
 import { PRODUCT_HEADER } from "./lib/product.ts";
 import { createRequire } from "node:module";
 
@@ -84,6 +85,7 @@ export function buildApp(): express.Express {
     app.use("/agent/chats", chatsRouter());
     app.use("/agent/files", filesRouter());
     app.use("/agent", oauthRouter());
+    app.use("/agent", imapRouter());
     app.use("/agent", inboxRouter());
     app.use("/agent", brainRouter());
     app.use("/agent", ingestRouter());
