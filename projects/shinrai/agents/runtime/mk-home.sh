@@ -52,6 +52,15 @@ while IFS= read -r line; do
 done < "$HERE/home-template/config.yaml"
 cp "$SHINRAI_DIR/soul/SOUL.md" "$HOME_DIR/SOUL.md"
 
+# Curated product-agent skills (define-goal, create-plan, …): copied per-home so
+# the vendored hermes `skills` toolset (skills_list/skill_view) discovers them.
+# Per-home → namespace-isolated by construction (Edu⟂Corp safe). On-prem, license-
+# clean, no egress. See shinrai/skills/README.md.
+if [[ -d "$SHINRAI_DIR/skills" ]]; then
+  mkdir -p "$HOME_DIR/skills"
+  cp -R "$SHINRAI_DIR/skills/." "$HOME_DIR/skills/"
+fi
+
 # .env is loaded into the process env by hermes (override=true). Loopback bind:
 # the runtime is reachable ONLY by the Core BE on the same host/compose net.
 cat > "$HOME_DIR/.env" <<EOF
