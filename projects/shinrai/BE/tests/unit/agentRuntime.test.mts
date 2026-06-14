@@ -78,12 +78,24 @@ const { sessionKey, runtimeFor, loadPersona, runChatTurn, answerClarify, AgentRu
 
 // ── test doubles ──────────────────────────────────────────────────────────────
 
-/** A minimal SseEmitter double. The SUT monkeypatches `.emit` (journal tee). */
+/** A minimal SseEmitter double. The SUT registers a journal-tee + thinking tap via
+ *  `onEmit` (was a monkeypatch of `.emit`); emit() fires the taps then records the frame. */
 class FakeEmitter {
     events: any[] = [];
     closed = false;
+    taps: Array<(ev: any) => void> = [];
     emit(ev: any): void {
+        for (const tap of this.taps) {
+            try {
+                tap(ev);
+            } catch {
+                /* isolated — matches the real emitter */
+            }
+        }
         this.events.push(ev);
+    }
+    onEmit(cb: (ev: any) => void): void {
+        this.taps.push(cb);
     }
     close(): void {
         this.closed = true;

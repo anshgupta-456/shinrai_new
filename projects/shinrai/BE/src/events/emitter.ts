@@ -36,6 +36,11 @@ export class SseEmitter {
     private readonly res: Response;
     private seq = 0;
     private closed = false;
+    /** Observers notified of EVERY emitted frame (raw, pre-stamp) — used by the
+     *  durable-run journal tee + the thinking accumulator instead of monkey-patching
+     *  emit(). Taps fire even after the socket closes (journaling must survive a
+     *  disconnect, DURABLE-RUN-PLAN §2); only the socket WRITE is gated on `closed`. */
+    private readonly taps: Array<(ev: ShinraiEvent) => void> = [];
 
     constructor(res: Response) {
         this.res = res;
@@ -60,6 +65,16 @@ export class SseEmitter {
      * frame can never be serialized to the FE. After `close()` it is a no-op.
      */
     emit(ev: ShinraiEvent): void {
+        // Notify taps FIRST with the RAW frame — journaling/accumulation must run for
+        // EVERY frame, including after the socket closed (the run keeps journaling so a
+        // reconnecting client can replay). A tap must never break the wire.
+        for (const tap of this.taps) {
+            try {
+                tap(ev);
+            } catch {
+                /* a tap failure is isolated — never abort the emit */
+            }
+        }
         if (this.closed) return;
         // Stamp the envelope. We assign onto a copy so the caller's object is not
         // mutated (the producer may emit the same template twice).
@@ -68,6 +83,11 @@ export class SseEmitter {
         assertShinraiEvent(stamped);
         this.res.write(`data: ${JSON.stringify(stamped)}\n\n`);
         this.seq += 1;
+    }
+
+    /** Register an observer for every emitted frame (raw, pre-stamp). See `taps`. */
+    onEmit(cb: (ev: ShinraiEvent) => void): void {
+        this.taps.push(cb);
     }
 
     /** Emit a comment heartbeat (keeps proxies from idling the connection). */

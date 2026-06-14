@@ -225,9 +225,9 @@ export function chatsRouter(): Router {
 
         const emitter = sse(res);
         // Capture the reasoning stream for storage (labelled, never shown raw).
+        // A first-class emitter tap (was a monkey-patch of emit) — accumulate thinking_delta.
         let thinkingAcc = "";
-        const rawEmit = emitter.emit.bind(emitter);
-        emitter.emit = (ev) => {
+        emitter.onEmit((ev) => {
             if (
                 ev &&
                 (ev as { type?: string }).type === "thinking_delta" &&
@@ -236,8 +236,7 @@ export function chatsRouter(): Router {
             ) {
                 thinkingAcc += (ev as { delta: string }).delta;
             }
-            return rawEmit(ev);
-        };
+        });
         try {
             // The run drives + journals in the background (its lifecycle is now
             // decoupled from this socket — DURABLE-RUN-PLAN §2). We don't retain the

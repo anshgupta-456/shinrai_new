@@ -352,8 +352,9 @@ export function runChatTurn(opts: {
         deltaType = null;
         deltaBuf = "";
     }
-    const rawEmit = emitter.emit.bind(emitter);
-    emitter.emit = (ev) => {
+    // Journal tee — a first-class emitter tap (was a monkey-patch of emit). Observes
+    // every frame: coalesce text/thinking deltas, flush+journal on structural frames.
+    emitter.onEmit((ev) => {
         const t = (ev as { type?: string })?.type;
         if (t === "text_delta" || t === "thinking_delta") {
             if (deltaType && deltaType !== t) flushDelta();
@@ -363,8 +364,7 @@ export function runChatTurn(opts: {
             flushDelta(); // structural frame → flush any pending deltas first (ordered)
             journalAppend(t, ev);
         }
-        return rawEmit(ev);
-    };
+    });
 
     const headers = {
         Authorization: `Bearer ${target.key}`,
