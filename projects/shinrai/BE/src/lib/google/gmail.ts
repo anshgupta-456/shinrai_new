@@ -200,7 +200,7 @@ export async function getThread(accessToken: string, threadId: string): Promise<
     return { thread_id: data.id, subject, messages };
 }
 
-function buildRawMessage(opts: {
+export function buildRawMessage(opts: {
     to: string;
     cc?: string;
     subject: string;
@@ -209,7 +209,25 @@ function buildRawMessage(opts: {
     references?: string;
     messageId?: string;
 }): string {
-    const lines = [
+    // SECURITY (header/CRLF injection): every header-bound field is interpolated into a
+    // \r\n-joined header block. A CR/LF in any of them would let a draft smuggle extra
+    // headers (a hidden Bcc, a split message) PAST what the human approved — defeating the
+    // approve-then-send moat's intent. A legitimate recipient/subject never contains a line
+    // break, so reject fail-closed. (The body, after the blank-line separator, is exempt.)
+    const headerFields: Record<string, string | undefined> = {
+        To: opts.to, Cc: opts.cc, Subject: opts.subject,
+        "In-Reply-To": opts.inReplyTo, References: opts.references, "Message-ID": opts.messageId,
+    };
+    for (const [name, val] of Object.entries(headerFields)) {
+        if (val && /[\r\n]/.test(val)) {
+            throw new Error(`invalid ${name} header: line break not allowed (CRLF injection blocked)`);
+        }
+    }
+    // Filter ONLY the optional header lines (absent cc/threading → null). The blank-line
+    // separator + body are appended AFTER the filter — the previous `.filter(Boolean)` over
+    // the whole array silently dropped the "" separator, producing a malformed message with
+    // NO blank line between headers and body (the body ran into the header block).
+    const headerLines = [
         `To: ${opts.to}`,
         opts.cc ? `Cc: ${opts.cc}` : null,
         `Subject: ${opts.subject}`,
@@ -218,10 +236,8 @@ function buildRawMessage(opts: {
         opts.messageId ? `Message-ID: ${opts.messageId}` : null,
         "MIME-Version: 1.0",
         'Content-Type: text/plain; charset="UTF-8"',
-        "",
-        opts.body,
     ].filter(Boolean) as string[];
-    return lines.join("\r\n");
+    return [...headerLines, "", opts.body].join("\r\n");
 }
 
 async function sendRaw(accessToken: string, raw: string, threadId?: string): Promise<{ id: string }> {
