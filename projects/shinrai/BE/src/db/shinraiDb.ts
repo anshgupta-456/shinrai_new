@@ -285,17 +285,6 @@ function ensureSchema(db: Database.Database): void {
             PRIMARY KEY (user_id, tenant_id, product)
         );
 
-        CREATE TABLE IF NOT EXISTS memory_facts (
-            user_id        TEXT NOT NULL,
-            fact_id        TEXT NOT NULL,
-            content        TEXT NOT NULL,
-            first_seen     TEXT NOT NULL,
-            last_seen      TEXT NOT NULL,
-            last_used      TEXT NOT NULL,
-            invalidated_at TEXT,
-            PRIMARY KEY (user_id, fact_id)
-        );
-
         CREATE TABLE IF NOT EXISTS agent_artifacts (
             tenant_id    TEXT NOT NULL,
             product      TEXT NOT NULL,
@@ -311,18 +300,6 @@ function ensureSchema(db: Database.Database): void {
         );
         CREATE INDEX IF NOT EXISTS agent_artifacts_ns_recency
             ON agent_artifacts (tenant_id, product, created_at DESC        );
-
-        CREATE TABLE IF NOT EXISTS workspace_facts (
-            tenant_id      TEXT NOT NULL,
-            product        TEXT NOT NULL,
-            fact_id        TEXT NOT NULL,
-            content        TEXT NOT NULL,
-            first_seen     TEXT NOT NULL,
-            last_seen      TEXT NOT NULL,
-            last_used      TEXT NOT NULL,
-            invalidated_at TEXT,
-            PRIMARY KEY (tenant_id, product, fact_id)
-        );
 
         -- Durable agent runs (DURABLE-RUN-PLAN §1): a run is a first-class
         -- ns-gated resource so it survives the browser connection — navigating
