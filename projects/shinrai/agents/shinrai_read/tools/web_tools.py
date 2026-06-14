@@ -150,7 +150,124 @@ def _fastlane_synth(prompt: str) -> str:
     return content
 
 
-def _web_research(query: str, max_results: int = 12, **_kw) -> str:
+# ── DEEP research backends (the multi-hop reflect loop) ──────────────────────
+# Quick mode synthesizes on the fast lane (Qwopus, seconds). DEEP mode runs the
+# plan→search→read→reflect→re-search loop and synthesizes the FINAL answer on the
+# GENIUS endpoint (SHINRAI_GENIUS_URL — the 26B when it's the loaded genius), with
+# max thinking. plan/reflect are cheap structured calls → kept on the fast lane.
+_GENIUS_SYNTH_MAX_TOKENS = int(os.environ.get("SHINRAI_DEEP_SYNTH_MAX_TOKENS") or "32768")
+_GENIUS_SYNTH_TIMEOUT = int(os.environ.get("SHINRAI_DEEP_SYNTH_TIMEOUT") or "300")
+_DEEP_MAX_HOPS = int(os.environ.get("SHINRAI_DEEP_MAX_HOPS") or "2")
+
+
+def _genius_url() -> str:
+    return (os.environ.get("SHINRAI_GENIUS_URL") or "").rstrip("/")
+
+
+def _chat(base: str, model: str, prompt: str, *, thinking: bool, max_tokens: int,
+          timeout: int, json_object: bool = False) -> str:
+    """One OpenAI-shape /chat/completions call. Returns content or "" (fail-soft)."""
+    payload = {
+        "model": model,
+        "temperature": 0.3,
+        "max_tokens": max_tokens,
+        "chat_template_kwargs": {"enable_thinking": thinking},
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    if json_object:
+        payload["response_format"] = {"type": "json_object"}
+    req = urllib.request.Request(
+        f"{base}/chat/completions", data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        data = json.loads(r.read() or b"{}")
+    choices = data.get("choices") or []
+    if not choices:
+        return ""
+    return (choices[0].get("message") or {}).get("content") or ""
+
+
+def _genius_synth(prompt: str) -> str:
+    """DEEP synthesis on the genius (max thinking). Falls back to the fast lane if
+    the genius endpoint is unset (deep still produces a cited answer)."""
+    base = _genius_url()
+    if not base:
+        return _fastlane_synth(prompt)
+    try:
+        return _chat(base, "shinrai-genius", prompt, thinking=True,
+                     max_tokens=_GENIUS_SYNTH_MAX_TOKENS, timeout=_GENIUS_SYNTH_TIMEOUT)
+    except Exception:  # noqa: BLE001 — never sink the loop on a synth error
+        return _fastlane_synth(prompt)
+
+
+def _fastlane_json(prompt: str):
+    """A cheap structured call on the fast lane (thinking OFF, JSON). Returns the
+    parsed object or None (fail-soft → the loop degrades, never crashes)."""
+    base = _fastlane_url()
+    if not base:
+        return None
+    try:
+        out = _chat(base, "qwopus-fast", prompt, thinking=False, max_tokens=1024,
+                    timeout=40, json_object=True)
+        return json.loads(out) if out.strip() else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _plan(query: str) -> list:
+    """Decompose the question into 2-4 focused sub-questions (fast lane)."""
+    obj = _fastlane_json(
+        "Break this research question into 2-4 focused sub-questions that, answered "
+        "together, fully cover it. Reply ONLY as JSON {\"subquestions\": [\"...\"]}.\n\n"
+        f"QUESTION: {query[:500]}"
+    )
+    subs = (obj or {}).get("subquestions") if isinstance(obj, dict) else None
+    return [s for s in (subs or []) if isinstance(s, str) and s.strip()][:4]
+
+
+def _reflect(query: str, summaries: list) -> list:
+    """Given the question + sources gathered so far, return gap queries to search
+    next, or [] when coverage is sufficient (fast lane)."""
+    src = "\n".join(f"- {s.get('title','')}: {s.get('excerpt','')[:160]}" for s in summaries[:10])
+    obj = _fastlane_json(
+        "You are reviewing research coverage. Given the QUESTION and the SOURCES gathered "
+        "so far, decide if they sufficiently answer it. If NOT, list 1-3 specific follow-up "
+        "search queries to fill the gaps or resolve conflicts. Reply ONLY as JSON "
+        "{\"done\": true|false, \"gaps\": [\"query\"]}.\n\n"
+        f"QUESTION: {query[:500]}\n\nSOURCES:\n{src[:3000]}"
+    )
+    if not isinstance(obj, dict) or obj.get("done") is True:
+        return []
+    return [g for g in (obj.get("gaps") or []) if isinstance(g, str) and g.strip()][:3]
+
+
+def _rerank(query: str, evidence: list) -> list:
+    """Optional on-prem rerank of fetched (source, text) evidence by relevance to
+    the query (bge-reranker-v2-m3). No RERANK_URL → identity (fail-soft)."""
+    base = (os.environ.get("SHINRAI_RERANK_URL") or "").rstrip("/")
+    if not base or len(evidence) <= 1:
+        return evidence
+    try:
+        docs = [(t or s.get("title", ""))[:2000] for s, t in evidence]
+        body = json.dumps({"query": query[:500], "documents": docs}).encode()
+        req = urllib.request.Request(f"{base}/rerank", data=body, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = json.loads(r.read() or b"{}")
+        results = data.get("results") or []
+        order = [int(x["index"]) for x in results if isinstance(x.get("index"), int) and 0 <= x["index"] < len(evidence)]
+        if not order:
+            return evidence
+        ranked = [evidence[i] for i in order]
+        # append any not returned (defensive), preserving them
+        seen = set(order)
+        ranked.extend(evidence[i] for i in range(len(evidence)) if i not in seen)
+        return ranked
+    except Exception:  # noqa: BLE001
+        return evidence
+
+
+def _web_research(query: str, max_results: int = 12, depth: str = "quick", **_kw) -> str:
     # IRONCLAD per-turn web gate (the 🌐 toggle's teeth): refuse fail-closed when
     # web is OFF for this run — BEFORE any SearXNG/network touch. This defeats a
     # prompt-injected "call web_research" from untrusted email/file/web content
@@ -170,6 +287,36 @@ def _web_research(query: str, max_results: int = 12, **_kw) -> str:
     q = str(query or "").strip()
     if not q:
         return tool_error("query is required")
+
+    # DEEP RESEARCH: multi-hop plan→search→read→reflect→re-search → genius synth.
+    # Slower (~1-2min) but far more thorough; the agent/user opts in per query.
+    if str(depth).lower() == "deep":
+        try:
+            from shinrai.web_research import deep_search as _ds, deep_research
+            res = deep_research(
+                q[:500],
+                deep_search_fn=_ds,
+                extract_fn=_fetch_page,
+                synth_fn=_genius_synth,       # final answer on the genius (max thinking)
+                plan_fn=_plan,                # sub-question planning (fast lane)
+                reflect_fn=_reflect,          # gap reflection (fast lane)
+                rerank_fn=_rerank,            # on-prem rerank if SHINRAI_RERANK_URL set
+                max_hops=_DEEP_MAX_HOPS,
+            )
+        except Exception as e:  # noqa: BLE001 — fall back to quick below, never crash the turn
+            res = {"ok": False, "error": str(e)}
+        if res.get("ok") and (res.get("answer") or "").strip():
+            return tool_result({
+                "mode": "deep_research",
+                "answer": fence(res["answer"], cap=9000),
+                "citations": res.get("citations", []),
+                "hops": res.get("hops", 0),
+                "sources_extracted": res.get("sources_extracted", 0),
+                "source_count": res.get("source_count", 0),
+                "note": "Deep multi-hop research answer (genius-synthesized). Present it; [n] map to citations[].",
+            })
+        # deep failed/empty → fall through to the quick single-pass path
+
     try:
         from shinrai.web_research import deep_search, synthesize_research
         ds = deep_search(q[:500], max_results=max(3, min(int(max_results or 12), 30)))
@@ -227,17 +374,29 @@ registry.register(
             "in seconds). Use for current events, external facts, or anything the "
             "knowledge base can't answer. If it returns mode=search instead of an "
             "answer, web_extract the top URLs and cite [n] yourself. 100% on-prem.\n"
-            "Web全体（〜100エンジン）を横断し、出典付き[n]の回答を高速生成します。"
+            "Set depth='deep' for THOROUGH research (broad/multi-faceted questions, or "
+            "when quick mode was thin): it plans sub-questions, reads sources, REFLECTS on "
+            "gaps, re-searches, and synthesizes on the genius (~1-2 min). depth='quick' "
+            "(default) is the fast factual path (~seconds).\n"
+            "Web全体（〜100エンジン）を横断し、出典付き[n]の回答を生成します。"
+            "深い調査は depth='deep'（多段で漏れを補完し、26Bで総合）。"
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "The research query (natural language)."},
                 "max_results": {"type": "integer", "description": "Sources to consider (default 12, max 30)."},
+                "depth": {
+                    "type": "string",
+                    "enum": ["quick", "deep"],
+                    "description": "'quick' (default, ~seconds) or 'deep' (~1-2 min, multi-hop reflect loop synthesized on the genius). Use 'deep' for broad/important questions.",
+                },
             },
             "required": ["query"],
         },
     },
-    handler=lambda args, **kw: _web_research(args.get("query", ""), args.get("max_results", 12)),
+    handler=lambda args, **kw: _web_research(
+        args.get("query", ""), args.get("max_results", 12), args.get("depth", "quick")
+    ),
     emoji="🔎",
 )

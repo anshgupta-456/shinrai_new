@@ -289,3 +289,134 @@ def synthesize_research(
         "source_count": deep_result.get("source_count", 0),
         "engines_hit": deep_result.get("engines_hit", []),
     }
+
+
+# ── slice 3: DEEP research — the multi-hop reflect loop (the "genius" lever) ───
+# Single-pass synthesis (above) answers from one search round. Deep research adds
+# what makes a research agent feel genius: PLAN sub-questions → search → read →
+# REFLECT on what's still unknown/conflicting → re-search the GAPS → synthesize.
+# 100% on-prem (same SearXNG + guarded fetch + on-prem rerank/genius); the only
+# egress is the same public-web fetch the single-pass path already makes.
+#
+# Every LLM/IO dependency is INJECTED so the loop logic is unit-testable with zero
+# deps and the runtime supplies the real backends:
+#   plan_fn(query)              -> list[str]   sub-questions (fail-soft → [query])
+#   reflect_fn(query, evidence) -> list[str]   gap queries; [] == "enough, stop"
+#   synth_fn(prompt)            -> str         the FINAL answer (deep model: genius)
+#   extract_fn(url)             -> str         guarded page fetch
+#   rerank_fn(query, evidence)  -> evidence    optional on-prem rerank (bge-reranker)
+MAX_EVIDENCE = 10
+_PER_HOP_QUERIES = 3
+
+
+def _fetch_concurrent(candidates: list[dict], extract_fn: Callable[[str], str]) -> list[tuple[dict, str]]:
+    """Fetch each candidate's page concurrently (order preserved); a bad/slow page
+    is skipped, never sinks the batch. Returns (source, text) for non-empty texts."""
+    if not candidates:
+        return []
+    import concurrent.futures
+
+    texts: list[str] = [""] * len(candidates)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+        fut_to_i = {pool.submit(extract_fn, c["url"]): i for i, c in enumerate(candidates)}
+        for fut in concurrent.futures.as_completed(fut_to_i):
+            try:
+                texts[fut_to_i[fut]] = fut.result() or ""
+            except Exception:  # noqa: BLE001 — one bad page never sinks the hop
+                texts[fut_to_i[fut]] = ""
+    return [(candidates[i], texts[i]) for i in range(len(candidates)) if texts[i].strip()]
+
+
+def deep_research(
+    query: str,
+    *,
+    deep_search_fn: Callable[..., dict],
+    extract_fn: Callable[[str], str],
+    synth_fn: Callable[[str], str],
+    plan_fn: Optional[Callable[[str], list]] = None,
+    reflect_fn: Optional[Callable[[str, list], list]] = None,
+    rerank_fn: Optional[Callable[[str, list], list]] = None,
+    max_hops: int = 2,
+    top_k_per_hop: int = 6,
+    per_hop_results: int = 12,
+) -> dict:
+    """Multi-hop research loop → a single cited answer synthesized by the DEEP model.
+
+    Honest/fail-soft throughout: a failed plan → [query]; a failed hop search →
+    that hop is skipped; reflect failure → stop; everything that was gathered is
+    still synthesized. Returns {ok, answer, citations, hops, queries, source_count}.
+    """
+    # 1) PLAN — decompose into sub-questions (best-effort; always include the original).
+    try:
+        planned = list(plan_fn(query)) if plan_fn else []
+    except Exception:  # noqa: BLE001
+        planned = []
+    pending = ([query] + [q for q in planned if isinstance(q, str) and q.strip() and q != query])[: _PER_HOP_QUERIES + 1]
+
+    evidence: list[tuple[dict, str]] = []
+    seen_urls: set[str] = set()
+    queries_run: list[str] = []
+    hops = 0
+
+    # 2) LOOP — search the pending queries, read new sources, reflect on gaps, repeat.
+    while pending and hops < max_hops:
+        hops += 1
+        head, subs = pending[0], pending[1:]
+        try:
+            ds = deep_search_fn(head, sub_queries=subs, max_results=per_hop_results)
+        except Exception:  # noqa: BLE001
+            ds = {"ok": False, "results": []}
+        queries_run.extend(pending)
+        if ds.get("ok") and ds.get("results"):
+            fresh = []
+            for r in ds["results"]:
+                u = (r.get("url") or "").strip()
+                if u and u not in seen_urls:
+                    seen_urls.add(u)
+                    fresh.append(r)
+                if len(fresh) >= top_k_per_hop:
+                    break
+            evidence.extend(_fetch_concurrent(fresh, extract_fn))
+        # optional on-prem rerank → keep the most relevant evidence bounded
+        if rerank_fn and evidence:
+            try:
+                evidence = list(rerank_fn(query, evidence))[:MAX_EVIDENCE]
+            except Exception:  # noqa: BLE001
+                evidence = evidence[:MAX_EVIDENCE]
+        else:
+            evidence = evidence[:MAX_EVIDENCE]
+        # 3) REFLECT — what's still missing/conflicting? new gap queries, or stop.
+        if not reflect_fn or hops >= max_hops:
+            break
+        try:
+            summaries = [{"title": s.get("title", ""), "url": s.get("url", ""), "excerpt": (t or "")[:300]} for s, t in evidence]
+            gaps = reflect_fn(query, summaries)
+        except Exception:  # noqa: BLE001
+            gaps = []
+        pending = [g for g in (gaps or []) if isinstance(g, str) and g.strip()][: _PER_HOP_QUERIES]
+
+    if not evidence:
+        return {"ok": False, "error": "no_content", "answer": "", "citations": [], "hops": hops}
+
+    # 4) SYNTHESIZE — the deep model writes the cited answer over ALL evidence.
+    context = build_research_context(query, evidence)
+    prompt = (
+        "You are doing DEEP research. Using ONLY the numbered web sources below, write a "
+        "thorough, well-structured answer to the question, citing each claim inline as [n]. "
+        "Synthesize across sources, note agreements and conflicts, and state explicitly what "
+        "the sources do NOT cover. Do not invent.\n\n"
+        f"QUESTION: {query}\n{context}"
+    )
+    try:
+        answer = synth_fn(prompt) or ""
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": f"synthesis_failed: {exc}", "answer": "", "citations": [], "hops": hops}
+    return {
+        "ok": True,
+        "answer": answer,
+        "citations": map_citations(answer, evidence),
+        "hops": hops,
+        "queries": queries_run,
+        "sources_extracted": len(evidence),
+        "source_count": len(seen_urls),
+    }
