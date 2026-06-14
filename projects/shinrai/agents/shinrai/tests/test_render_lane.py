@@ -98,6 +98,35 @@ def test_fetch_page_skips_render_when_static_is_rich():
     assert out.startswith("y"), out
 
 
+def test_vetted_ip_pins_only_all_public_hosts():
+    wt = _import_web_tools()
+    import socket as _s
+
+    def fake_gai(host, port):
+        table = {
+            "pub.example.com": [(_s.AF_INET, 0, 0, "", ("93.184.216.34", port or 0))],
+            "internal.example.com": [(_s.AF_INET, 0, 0, "", ("127.0.0.1", port or 0))],
+            # split-horizon: one public + one loopback → must be refused entirely
+            "rebind.example.com": [
+                (_s.AF_INET, 0, 0, "", ("93.184.216.34", port or 0)),
+                (_s.AF_INET, 0, 0, "", ("169.254.169.254", port or 0)),
+            ],
+        }
+        if host not in table:
+            raise OSError("nxdomain")
+        return table[host]
+
+    orig = wt.socket.getaddrinfo
+    wt.socket.getaddrinfo = fake_gai
+    try:
+        assert wt._vetted_ip("pub.example.com", 443) == "93.184.216.34"
+        assert wt._vetted_ip("internal.example.com", 80) is None
+        assert wt._vetted_ip("rebind.example.com", 443) is None, "any internal addr → refuse the host"
+        assert wt._vetted_ip("nope.example.com", 80) is None
+    finally:
+        wt.socket.getaddrinfo = orig
+
+
 def test_fetch_page_keeps_static_if_render_shorter():
     wt = _import_web_tools()
     wt._BROWSER_RENDER = True
@@ -121,6 +150,7 @@ if __name__ == "__main__":
     check("static-only when render disabled", test_fetch_page_static_only_when_render_disabled)
     check("renders when static thin + render longer", test_fetch_page_renders_when_static_thin_and_render_longer)
     check("skips render when static is rich", test_fetch_page_skips_render_when_static_is_rich)
+    check("vetted_ip pins only all-public hosts (anti-rebind)", test_vetted_ip_pins_only_all_public_hosts)
     check("keeps static if render shorter", test_fetch_page_keeps_static_if_render_shorter)
     print("FAILED" if _fails else "ALL PASS")
     raise SystemExit(1 if _fails else 0)

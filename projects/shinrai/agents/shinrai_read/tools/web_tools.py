@@ -114,41 +114,102 @@ def _fetch_static(url: str) -> str:
     return _clean_html(raw)
 
 
+def _vetted_ip(host: str, port=None):
+    """Resolve host ONCE and return a single IP iff EVERY resolved address is
+    public (else None). chromium is then PINNED to this exact IP so it cannot
+    re-resolve to an internal address (defeats DNS-rebinding TOCTOU)."""
+    try:
+        infos = socket.getaddrinfo(host, port or None)
+    except Exception:
+        return None
+    if not infos:
+        return None
+    first = None
+    for *_x, sa in infos:
+        try:
+            ip = ipaddress.ip_address(sa[0])
+        except Exception:
+            return None
+        if (ip.is_private or ip.is_loopback or ip.is_link_local
+                or ip.is_reserved or ip.is_multicast or ip.is_unspecified):
+            return None  # ANY internal addr → refuse the whole host
+        if first is None:
+            first = sa[0]
+    return first
+
+
 def _render_page(url: str) -> str:
     """LOCAL headless-chromium render lane (the JS-page gap fix). Import-guarded:
     no Playwright installed → "" (caller keeps the static text). Fully fail-soft.
 
-    SSRF defense-in-depth (browsers make the attack subtle — a page can fetch
-    internal sub-resources or redirect to them):
-      1. the caller already passed _ssrf_ok(url);
-      2. a request router ABORTS every request whose host fails _ssrf_ok (main
-         doc + sub-resources + redirects);
-      3. after load, the final page.url is re-checked — discard if it landed internal.
-    Only the same public-web fetch egresses; chromium is local (invariant #4)."""
+    SSRF hardening (browser SSRF is subtle — adversarial-verified, 5 findings fixed):
+      1. _vetted_ip resolves the target host ONCE; chromium is PINNED to that exact
+         public IP via --host-resolver-rules MAP — chromium cannot re-resolve to an
+         internal address (kills the DNS-rebinding TOCTOU). ALL OTHER hostnames are
+         forced to ~NOTFOUND, so sub-resources/redirects to other domains can't even
+         resolve.
+      2. a route handler aborts any INITIAL request to a non-public host; AND a
+         page.on('request') listener fires for EVERY request incl. chromium-followed
+         redirect hops + literal-IP targets (which route does NOT re-fire on) → if
+         ANY request URL is internal, the whole render is DISCARDED.
+      3. post-load page.url is re-checked.
+      4. the DOM is length-capped IN-PAGE (not materialized whole then sliced).
+      5. launch + every op carry a wall-clock timeout (no hung-browser pool stall).
+    Only the same public-web fetch egresses; chromium is local (invariant #4).
+    Residual (documented): a redirect to a literal internal IP issues one blind GET
+    before discard — low impact on this on-prem box (read endpoints; no cloud
+    metadata). OFF unless SHINRAI_BROWSER_RENDER=1 + chromium installed."""
     try:
         from playwright.sync_api import sync_playwright  # optional dep
     except Exception:
         return ""
     if not _ssrf_ok(url):
         return ""
+    parts = urllib.parse.urlsplit(url)
+    host = parts.hostname or ""
+    vip = _vetted_ip(host, parts.port)
+    if not vip:
+        return ""
+    # pin the target host to its vetted IP; NXDOMAIN every other hostname.
+    resolver_rules = f"MAP {host} {vip},MAP * ~NOTFOUND"
+    internal_hit = {"v": False}
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            browser = p.chromium.launch(
+                headless=True,
+                timeout=_RENDER_TIMEOUT_MS,
+                args=[
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                    f"--host-resolver-rules={resolver_rules}",
+                ],
+            )
             try:
                 ctx = browser.new_context(user_agent=_UA["User-Agent"], java_script_enabled=True)
+                ctx.set_default_timeout(_RENDER_TIMEOUT_MS)
                 page = ctx.new_page()
-                # block any request (doc/sub-resource/redirect) to a non-public host
+                # belt: abort any INITIAL request to a non-public host
                 page.route("**/*", lambda route: (
                     route.continue_() if _ssrf_ok(route.request.url) else route.abort()
+                ))
+                # suspenders: fires for EVERY request incl. redirect hops + literal
+                # IPs (route does not re-fire on 3xx) → flag any internal request.
+                page.on("request", lambda req: (
+                    internal_hit.__setitem__("v", True) if not _ssrf_ok(req.url) else None
                 ))
                 page.goto(url, timeout=_RENDER_TIMEOUT_MS, wait_until="domcontentloaded")
                 try:
                     page.wait_for_load_state("networkidle", timeout=3000)
                 except Exception:
                     pass  # networkidle is best-effort; domcontentloaded already fired
-                if not _ssrf_ok(page.url):  # redirected somewhere internal → discard
-                    return ""
-                html = page.content()[:_FETCH_CAP]
+                if internal_hit["v"] or not _ssrf_ok(page.url):
+                    return ""  # any internal request seen, or landed internal → discard
+                # cap IN-PAGE (don't build the whole DOM string then slice — memory).
+                html = page.evaluate(
+                    "(n) => { const h = document.documentElement; "
+                    "return h ? h.outerHTML.slice(0, n) : ''; }",
+                    _FETCH_CAP,
+                ) or ""
             finally:
                 browser.close()
     except Exception:
