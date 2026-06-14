@@ -256,12 +256,15 @@ test("already-cached newest message → skipped_cached, no fetch, no overwrite",
 
 // ── classify failure / honest-skip paths ─────────────────────────────────────
 
-test("classify non-200 propagates (genius triage failed: <status>)", async () => {
+test("classify non-200 propagates (llm <lane> <status>)", async () => {
     const t = freshTenant();
     seedThread(t, "corporate", "th-1", "Hi", [{ message_id: "m-1", from_addr: "a@x.com" }]);
     const f = installFetch(async () => fakeResponse({ ok: false, status: 503 }));
     try {
-        await assert.rejects(triageInboxOnce(t, "corporate"), /genius triage failed: 503/);
+        // triage now routes through the shared llmComplete (fast-lane → genius fallback);
+        // a non-200 throws `llm <lane> <status>` (lane = fastlane when SHINRAI_FASTLANE_URL
+        // is set, else genius — unset in unit tests). The fail path is what matters here.
+        await assert.rejects(triageInboxOnce(t, "corporate"), /llm (fastlane|genius) 503/);
         assert.equal(getDb().open(t, "corporate").getEmailAiCache("m-1"), null, "no cache on failure");
     } finally {
         f.restore();
