@@ -188,15 +188,18 @@ export function chatsRouter(): Router {
             return;
         }
 
-        // P4·7 groundInBrain — BEFORE the SSE stream opens (the brain answer
-        // shapes the instructions). Honest-skip: any brain failure → null and
-        // the turn proceeds ungrounded; this await can never 500 the route.
-        const grounding = await groundInBrain(tenantOf(res), product, message);
-
-        // M-A semantic memory: durable per-(tenant×product) facts, recalled from
-        // the GBrain memory lane. Networked like grounding → awaited before the
-        // stream; honest-skip to null on any failure (never blocks the turn).
-        const semantic = await recallSemantic(tenantOf(res), product, message);
+        // P4·7 groundInBrain + M-A semantic recall — BEFORE the SSE stream opens
+        // (both shape the instructions). These are TWO independent GBrain network
+        // round-trips (each: embed + FTS5 + dense RRF + rerank). They share no
+        // state, so we issue them CONCURRENTLY instead of serially — halving the
+        // pre-stream grounding latency (founder directive 2026-06-14: "optimize
+        // the grounding latency"). Both are internally fail-soft (→ null on any
+        // brain failure: unreachable, timeout, malformed, empty) so Promise.all
+        // never rejects and the turn always proceeds, grounded or not.
+        const [grounding, semantic] = await Promise.all([
+            groundInBrain(tenantOf(res), product, message),
+            recallSemantic(tenantOf(res), product, message),
+        ]);
 
         // P8·8 episodic + P9 team (handovers + workspace facts M2 foundation).
         // All UNTRUSTED. The god-mode assistant benefits most from the cross-page workspace view.
