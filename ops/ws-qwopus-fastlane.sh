@@ -20,10 +20,20 @@ NAME="${QWOPUS_CONTAINER:-llm-qwopus}"
 IMAGE="${QWOPUS_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:1c4ff61ab157cdaee20dcae39860394384e5e9703c8848a33d2e40d68b6df0fa}"
 MODEL="${QWOPUS_MODEL:-/models/qwopus/Qwopus-Q6_K.gguf}"
 PORT="${QWOPUS_PORT:-8004}"
-CTX="${QWOPUS_CTX:-131072}"         # 128k — fast-lane web-research grounding window (n_ctx_train=256k); +vision below
-KV_K="${QWOPUS_KV_K:-q8_0}"
-KV_V="${QWOPUS_KV_V:-q4_0}"
+# GENIUS-MODE defaults (Qwopus is now the product genius — founder switch 2026-06-14).
+# 🔑 KV is f16 (NOT quantized): quantized KV (q8_0/q4_0) + flash-attn made PREFILL of the
+# large agentic prompt catastrophically slow (~122 tok/s → ~100s); f16 prefills 16k tokens
+# in ~1.9s (8780 tok/s). 128k ctx (512k spilled KV → 0.7 tok/s). np 2 = concurrent turns.
+CTX="${QWOPUS_CTX:-131072}"
+NP="${QWOPUS_NP:-2}"
+KV_K="${QWOPUS_KV_K:-f16}"
+KV_V="${QWOPUS_KV_V:-f16}"
 MODELS_DIR="${QWOPUS_MODELS_DIR:-/mnt/d/models}"
+RBUDGET="${QWOPUS_REASONING_BUDGET:--1}"   # token budget when thinking IS on (-1 unrestricted)
+# Server-default chat-template kwargs. Genius-mode defaults {"enable_thinking":false} so the
+# agentic turn (no per-request flag) runs thinking-OFF = FAST (unbounded thinking over-reasons
+# the agentic prompt 60-80s); web_research overrides enable_thinking:true per request for deep synth.
+TEMPLATE_KWARGS="${QWOPUS_CHAT_TEMPLATE_KWARGS:-{\"enable_thinking\":false}}"
 # Vision: load the mmproj so the model can READ doc images/scans (genius-mode). Set
 # QWOPUS_MMPROJ="" to run text-only. Bbox coords from a VLM still fail the TRUST bar —
 # deterministic extractors own coordinates; this is for doc-understanding/grounding only.
@@ -59,6 +69,8 @@ log "GPU before: $before — genius=$genius_before — launching $NAME with -c $
 # ws-product-deploy owns respawn. Once healthy we flip it to unless-stopped (below).
 mmproj_args=()
 if [[ -n "$MMPROJ" ]]; then mmproj_args=(--mmproj "$MMPROJ"); log "vision: loading mmproj $MMPROJ"; fi
+tmpl_args=()
+if [[ -n "$TEMPLATE_KWARGS" ]]; then tmpl_args=(--chat-template-kwargs "$TEMPLATE_KWARGS"); log "chat-template-kwargs: $TEMPLATE_KWARGS"; fi
 
 docker run -d --name "$NAME" --gpus all \
   --restart on-failure:0 \
@@ -68,10 +80,11 @@ docker run -d --name "$NAME" --gpus all \
   "$IMAGE" \
   -m "$MODEL" \
   "${mmproj_args[@]}" \
+  "${tmpl_args[@]}" \
   --alias qwopus-fast \
-  -ngl 999 -fa on -c "$CTX" -np 1 \
+  -ngl 999 -fa on -c "$CTX" -np "$NP" \
   -ctk "$KV_K" -ctv "$KV_V" \
-  --jinja --reasoning-format deepseek --reasoning-budget -1 \
+  --jinja --reasoning-format deepseek --reasoning-budget "$RBUDGET" \
   -t 6 --host 0.0.0.0 --port 8080
 
 for _ in $(seq 1 40); do

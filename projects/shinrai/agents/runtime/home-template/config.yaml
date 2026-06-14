@@ -11,8 +11,14 @@ model:
   provider: custom            # the OpenAI-compatible profile — the only one in the artifact
   default: shinrai-genius     # verified live: GET /v1/models on the genius
   base_url: __GENIUS_BASE_URL__
-  context_length: 262144      # n_ctx_train of the 26B-A4B QAT (server runs -c 524288 -np 2)
+  context_length: 131072      # match the genius server -c (Qwopus -c 131072 -np 2, f16 KV)
   max_tokens: 65536
+  # SPEED: disable per-turn reasoning on the agentic genius call. The agentic prompt
+  # is large; the model is fast (1.4s prefill / ~110 tok/s) — unbounded thinking
+  # over-reasons it (60-80s). web_research opts back INTO thinking per request.
+  extra_body:
+    chat_template_kwargs:
+      enable_thinking: false
 
 agent:
   clarify_timeout: 240
