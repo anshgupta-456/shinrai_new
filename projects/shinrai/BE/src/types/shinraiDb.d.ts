@@ -173,6 +173,44 @@ export interface GoogleAccountUpsert {
     connected_at?: string;
 }
 
+/**
+ * IMAP/SMTP account vault — the on-prem alternative to Google OAuth.
+ * One connected mailbox per ns (a JP enterprise running its own mail server).
+ * The SMTP password is stored AES-256-GCM encrypted (encrypted_password),
+ * exactly like google_accounts.encrypted_refresh. Sends still route through the
+ * HMAC approve-then-send moat (the SMTP executor), never directly.
+ */
+export interface ImapAccountRow {
+    tenant_id: string;
+    product: Product;
+    address: string; // the mailbox email address (also the SMTP From)
+    imap_host: string;
+    imap_port: number;
+    imap_secure: number; // 1 = implicit TLS (993), 0 = STARTTLS/plain
+    smtp_host: string;
+    smtp_port: number;
+    smtp_secure: number; // 1 = implicit TLS (465), 0 = STARTTLS (587)
+    username: string; // login user (often == address)
+    encrypted_password: string; // AES-256-GCM, key = SHINRAI_MOAT_SECRET
+    sync_state: string; // provider cursor JSON (last-seen UID per folder)
+    connected_at: string;
+}
+
+/** Upsert an IMAP account (ns columns fixed by the handle). */
+export interface ImapAccountUpsert {
+    address: string;
+    imap_host: string;
+    imap_port: number;
+    imap_secure: number;
+    smtp_host: string;
+    smtp_port: number;
+    smtp_secure: number;
+    username: string;
+    encrypted_password: string;
+    sync_state?: string;
+    connected_at?: string;
+}
+
 // ── P9·4 task 1: email/calendar read plane (sync target + triage cache) ─────
 export interface EmailAccountRow {
     tenant_id: string;
@@ -376,6 +414,16 @@ export interface ShinraiHandle {
     /** Remove Google connection; rows removed (0 if none). */
     deleteGoogleAccount(): number;
 
+    // ── imap_accounts (on-prem IMAP/SMTP vault, ns-gated) ────────────────────
+    /** Connected IMAP account in this ns, or null. */
+    getImapAccount(): ImapAccountRow | null;
+    /** Insert-or-update IMAP/SMTP credentials in this ns. */
+    upsertImapAccount(input: ImapAccountUpsert): ImapAccountRow;
+    /** Persist the sync cursor JSON for the IMAP account in this ns. */
+    setImapSyncState(syncState: string): void;
+    /** Remove the IMAP connection; rows removed (0 if none). */
+    deleteImapAccount(): number;
+
     // ── P9·4 email/calendar read plane (all IN THIS NS) ─────────────────────
     upsertEmailAccount(input: EmailAccountUpsert): EmailAccountRow;
     listEmailAccounts(): EmailAccountRow[];
@@ -456,6 +504,8 @@ export interface ShinraiDB {
     open(tenantId: string, product: Product): ShinraiHandle;
     /** ns KEYS of every connected Google account (BE-internal sync poller). */
     listGoogleAccountNamespaces(): { tenant_id: string; product: Product }[];
+    /** ns KEYS of every connected IMAP account (BE-internal sync poller). */
+    listImapAccountNamespaces(): { tenant_id: string; product: Product }[];
     /** Close the underlying database (tests/shutdown). */
     close(): void;
 

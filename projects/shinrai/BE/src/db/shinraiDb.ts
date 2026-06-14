@@ -43,6 +43,8 @@ import type {
     FileRow,
     GoogleAccountRow,
     GoogleAccountUpsert,
+    ImapAccountRow,
+    ImapAccountUpsert,
     InboxMessageRow,
     InboxMessageUpsert,
     InboxThreadRow,
@@ -178,6 +180,23 @@ function ensureSchema(db: Database.Database): void {
             sync_state  TEXT NOT NULL DEFAULT '',
             created_at  TEXT NOT NULL,
             PRIMARY KEY (tenant_id, product, account_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS imap_accounts (
+            tenant_id          TEXT NOT NULL,
+            product            TEXT NOT NULL,
+            address            TEXT NOT NULL,
+            imap_host          TEXT NOT NULL,
+            imap_port          INTEGER NOT NULL,
+            imap_secure        INTEGER NOT NULL DEFAULT 1,
+            smtp_host          TEXT NOT NULL,
+            smtp_port          INTEGER NOT NULL,
+            smtp_secure        INTEGER NOT NULL DEFAULT 1,
+            username           TEXT NOT NULL,
+            encrypted_password TEXT NOT NULL,
+            sync_state         TEXT NOT NULL DEFAULT '',
+            connected_at       TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product)
         );
 
         CREATE TABLE IF NOT EXISTS inbox_threads (
@@ -765,6 +784,78 @@ class Handle implements ShinraiHandle {
         return info.changes;
     }
 
+    // ── imap_accounts (on-prem IMAP/SMTP vault, ns-gated) ────────────────────
+    getImapAccount(): ImapAccountRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT tenant_id, product, address, imap_host, imap_port, imap_secure,
+                        smtp_host, smtp_port, smtp_secure, username, encrypted_password,
+                        sync_state, connected_at
+                 FROM imap_accounts
+                 WHERE tenant_id = ? AND product = ?`,
+            )
+            .get(...this.ns) as ImapAccountRow | undefined;
+        return row ?? null;
+    }
+
+    upsertImapAccount(input: ImapAccountUpsert): ImapAccountRow {
+        const now = new Date().toISOString();
+        this.db
+            .prepare(
+                `INSERT INTO imap_accounts (tenant_id, product, address, imap_host, imap_port,
+                     imap_secure, smtp_host, smtp_port, smtp_secure, username,
+                     encrypted_password, sync_state, connected_at)
+                 VALUES (@tenant_id, @product, @address, @imap_host, @imap_port,
+                     @imap_secure, @smtp_host, @smtp_port, @smtp_secure, @username,
+                     @encrypted_password, @sync_state, @connected_at)
+                 ON CONFLICT (tenant_id, product) DO UPDATE SET
+                     address = excluded.address,
+                     imap_host = excluded.imap_host,
+                     imap_port = excluded.imap_port,
+                     imap_secure = excluded.imap_secure,
+                     smtp_host = excluded.smtp_host,
+                     smtp_port = excluded.smtp_port,
+                     smtp_secure = excluded.smtp_secure,
+                     username = excluded.username,
+                     encrypted_password = excluded.encrypted_password,
+                     sync_state = excluded.sync_state,
+                     connected_at = excluded.connected_at`,
+            )
+            .run({
+                tenant_id: this.tenantId,
+                product: this.product,
+                address: input.address,
+                imap_host: input.imap_host,
+                imap_port: input.imap_port,
+                imap_secure: input.imap_secure,
+                smtp_host: input.smtp_host,
+                smtp_port: input.smtp_port,
+                smtp_secure: input.smtp_secure,
+                username: input.username,
+                encrypted_password: input.encrypted_password,
+                sync_state: input.sync_state ?? "",
+                connected_at: input.connected_at ?? now,
+            });
+        const row = this.getImapAccount();
+        if (row === null) throw new Error("upsertImapAccount: row vanished after write");
+        return row;
+    }
+
+    setImapSyncState(syncState: string): void {
+        this.db
+            .prepare(
+                `UPDATE imap_accounts SET sync_state = ? WHERE tenant_id = ? AND product = ?`,
+            )
+            .run(syncState, ...this.ns);
+    }
+
+    deleteImapAccount(): number {
+        const info = this.db
+            .prepare(`DELETE FROM imap_accounts WHERE tenant_id = ? AND product = ?`)
+            .run(...this.ns);
+        return info.changes;
+    }
+
     // ── P9·4 email/calendar read plane ───────────────────────────────────────
     upsertEmailAccount(input: EmailAccountUpsert): EmailAccountRow {
         this.db
@@ -1238,6 +1329,14 @@ class ShinraiDatabase implements ShinraiDB {
         // poller opens a proper ns handle per pair for everything else.
         return this.db
             .prepare(`SELECT tenant_id, product FROM google_accounts ORDER BY tenant_id, product`)
+            .all() as { tenant_id: string; product: Product }[];
+    }
+
+    listImapAccountNamespaces(): { tenant_id: string; product: Product }[] {
+        // BE-internal sync enumeration: ns KEYS only, never row data — the
+        // poller opens a proper ns handle per pair for everything else.
+        return this.db
+            .prepare(`SELECT tenant_id, product FROM imap_accounts ORDER BY tenant_id, product`)
             .all() as { tenant_id: string; product: Product }[];
     }
 
