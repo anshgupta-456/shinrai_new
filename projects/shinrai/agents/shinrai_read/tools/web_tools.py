@@ -287,10 +287,13 @@ def _fastlane_synth(prompt: str) -> str:
 # plan→search→read→reflect→re-search loop and synthesizes the FINAL answer on the
 # GENIUS endpoint (SHINRAI_GENIUS_URL — the 26B when it's the loaded genius), with
 # max thinking. plan/reflect are cheap structured calls → kept on the fast lane.
-# Synth reasons concisely even over a full 10-source context (~6-7s, ~2.5k reasoning
-# tokens — profiled 2026-06-15); 32768 was a runaway ceiling rarely approached. 12288
-# bounds the pathological case without truncating real answers (env-tunable).
-_GENIUS_SYNTH_MAX_TOKENS = int(os.environ.get("SHINRAI_DEEP_SYNTH_MAX_TOKENS") or "12288")
+# Stage-profiled the REAL deep path (2026-06-15): synth = 83s — the rich
+# deep-research prompt over real sources drives the model toward the token ceiling
+# (a synthetic test under-reasons + misled an earlier estimate). Grounding (cite-only
+# over UNTRUSTED sources), NOT thinking LENGTH, is what prevents hallucination, so we
+# cap the budget: 6000 tokens ≈ a thorough cited answer + bounded reasoning (~40-60s
+# vs 83s), env-tunable for the founder's depth/speed dial.
+_GENIUS_SYNTH_MAX_TOKENS = int(os.environ.get("SHINRAI_DEEP_SYNTH_MAX_TOKENS") or "6000")
 _GENIUS_SYNTH_TIMEOUT = int(os.environ.get("SHINRAI_DEEP_SYNTH_TIMEOUT") or "300")
 _DEEP_MAX_HOPS = int(os.environ.get("SHINRAI_DEEP_MAX_HOPS") or "2")
 # Hard wall-clock budget for deep research: external web latency (cold SearXNG +

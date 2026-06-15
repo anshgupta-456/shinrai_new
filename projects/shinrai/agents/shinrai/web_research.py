@@ -209,7 +209,7 @@ def deep_search(
 # ── slice 2: cited synthesis — turn breadth into a genius, grounded answer ────
 import re as _re  # noqa: E402
 
-EXCERPT_MAX_CHARS = 2400
+EXCERPT_MAX_CHARS = 1600  # was 2400 — trimmer per-source excerpts shrink the synth context (faster reasoning) while keeping the citable substance
 _REF = _re.compile(r"\[(\d{1,2})\]")
 
 
@@ -319,7 +319,7 @@ def synthesize_research(
 #   synth_fn(prompt)            -> str         the FINAL answer (deep model: genius)
 #   extract_fn(url)             -> str         guarded page fetch
 #   rerank_fn(query, evidence)  -> evidence    optional on-prem rerank (bge-reranker)
-MAX_EVIDENCE = 10
+MAX_EVIDENCE = 6  # was 10 — synth time scales with context; 6 reranked sources keep coverage while ~halving the reasoning load (profiled 2026-06-15)
 _PER_HOP_QUERIES = 3
 import time as _time  # noqa: E402 — monotonic clock for the deep-research time budget
 
