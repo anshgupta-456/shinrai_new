@@ -10,6 +10,32 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
 **→ NEXT: rotate tunnel token + Google client secret · Google app verification (Gmail quota) · P9·5+ (deeper datasets, graph eval, product split).**
 
+## ✅ 2026-06-15 (PM, cont.) — deep-research SPEEDUP + hermes-pattern adoption + render lane ON
+Founder directive: "make deep research faster · check latest hermes-agent web search · implement all."
+- **Deep research 3-4× faster.** Stage-profiled the live path: the cost was NOT the LLM-decision but
+  `_genius_synth` (83s — the rich deep prompt drives the model to its token ceiling) + real-page fetches
+  + SERIAL SearXNG fan-out. Fixes (commits `61cf94d`→`13ee96b`): concurrent SearXNG queries · `top_k_per_hop`
+  6→4 · fetch timeout 7→5 · **synth budget 32768→6000** (grounding, not thinking-length, prevents
+  hallucination) · `MAX_EVIDENCE` 10→6 · excerpts 2400→1600 · a hard **time-budget (75s) with
+  partial-results synthesis** (the hermes pattern). **Result: standalone deep tool 144.7s→44.6s
+  (synth 83s→13s); live tool 120-218s→50-66s.** 42 web unit tests green.
+- **`web_research` was DEAD in prod — fixed.** The deploy left a stale Jun14 gateway without `SEARXNG_URL`
+  (`searxng_unconfigured`); restarted runtimes + patched `ws-product-deploy.sh` to always restart gateways
+  with full product.env exported (`8cf8b4b`). Live web ON now returns cited answers via the real path.
+- **hermes-agent (NousResearch, MIT, v0.16.0) evaluated** (AGENTS.md §4 to record): its core has NO
+  deep-research/multi-hop/citation engine — **our reflect-loop + genius-synth + bbox citations exceed it**.
+  Adopted patterns: time-budget/partial-results (shipped), "call-once" anti-redundancy nudge in the deep
+  tool result (`0b00a9c`). Deferred: size-tiered extract, raw-accessibility snapshot, 3-chokepoint
+  injection scan, tool-output delimiter markers (all MIT, on-prem-safe — future).
+- **JS render lane ENABLED on WS** (`SHINRAI_BROWSER_RENDER=1`): provisioned Playwright 1.60 + chromium
+  via `uv pip` (the hermes venv has no pip — deploy fixed `304e813`); `_render_page(react.dev)` → 8281
+  chars JS-rendered in 5.9s. Deploy auto-reprovisions (survives uv-sync prune). Strict SSRF IP-pinning
+  blocks cross-origin CDN assets (documented tradeoff; lane only fires when it beats static).
+- **⚠️ Remaining latency lever = FOUNDER decision:** end-to-end web turns are now gated by the **26B
+  genius's unlimited-thinking orchestration** (~60-70s, seen even on a 90s *quick* turn) — that's the
+  sacred `--reasoning-budget -1` config. Options (not taken unilaterally): cap the 26B's thinking on
+  web-research turns, or route those turns to the qwopus fast-lane. Tool-level work is done.
+
 ## ✅ 2026-06-15 — WS DEPLOY + LIVE-VERIFY of the `e726e15` batch (PM session)
 Synced all four (Mac = GitHub = Forgejo = WS checkout @ `e726e15`; WS working tree was 58-commit-stale
 tar-sync residue → backed up to `/mnt/e/archive` then reset). Deployed via `ws-product-deploy.sh`
