@@ -456,7 +456,7 @@ def _web_research(query: str, max_results: int = 12, depth: str = "quick", **_kw
                 "hops": res.get("hops", 0),
                 "sources_extracted": res.get("sources_extracted", 0),
                 "source_count": res.get("source_count", 0),
-                "note": "Deep multi-hop research answer (genius-synthesized). Present it; [n] map to citations[].",
+                "note": "COMPLETE deep multi-hop research answer (genius-synthesized over multiple sources). Present THIS answer directly to the user now; [n] map to citations[]. The research is finished — do NOT call web_research again for this question.",
             })
         # deep failed/empty → fall through to the quick single-pass path
 

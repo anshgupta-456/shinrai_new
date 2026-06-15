@@ -116,6 +116,26 @@ if [[ "$need_hermes_sync" == true ]]; then
   cd "$REPO"
 fi
 export SHINRAI_HERMES_VENV="$HERMES_VENV"
+
+# ── JS render lane (optional, on-prem headless chromium) ────────────────────
+# OFF by default. When SHINRAI_BROWSER_RENDER=1, ensure Playwright + chromium are
+# present in the hermes venv. Idempotent + run EVERY deploy so a `uv sync` prune
+# (which only keeps locked deps) can't silently disable the lane. The render lane
+# itself is SSRF-hardened + only fires when a static fetch came back thin.
+if [[ "${SHINRAI_BROWSER_RENDER:-}" == "1" ]]; then
+  if ! "$HERMES_VENV/bin/python" -c "import playwright" 2>/dev/null; then
+    log "installing Playwright into the hermes venv (render lane)…"
+    "$HERMES_VENV/bin/pip" install --quiet playwright || log "WARN: playwright install failed — render lane stays off"
+  fi
+  if "$HERMES_VENV/bin/python" -c "import playwright" 2>/dev/null; then
+    # chromium browser binary (idempotent; ~150MB first time). PLAYWRIGHT_BROWSERS_PATH
+    # defaults to ~/.cache/ms-playwright — persisted on the ext4 home.
+    "$HERMES_VENV/bin/python" -m playwright install chromium >/dev/null 2>&1 \
+      && log "render lane ready (Playwright + chromium)" \
+      || log "WARN: 'playwright install chromium' failed — render lane stays off"
+  fi
+fi
+
 # research toolset backend (loopback searxng; deploy/searxng compose)
 export SEARXNG_URL="${SHINRAI_SEARXNG_URL:-http://127.0.0.1:8230}"
 # fast-lane synthesis endpoint (Qwopus :8004, co-resident; web_research synthesizes
