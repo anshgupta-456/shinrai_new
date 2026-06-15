@@ -204,6 +204,17 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
   (NO LLM, bbox TRUST intact) + path signal in GBrain retrieval fusion + optional offline 26B section
   summaries. Recorded as a POST-GA eval-gated GBrain enhancement (same gate as graph: only if eval shows
   recall/accuracy lift on the P5/P6 real-corpus baseline). Do NOT adopt the stack.
+- **microsoft/FastContext-1.0-4B-SFT — evaluated 2026-06-15; NOT a product model; optional kaizen/forge dev-loop accelerator.**
+  Founder raised it. Facts (HF card): a CODE-REPOSITORY exploration subagent — parallel read-only READ/GLOB/GREP
+  over a source tree → compact file-paths + line-ranges to a main coding agent; base Qwen3-4B-Instruct, 262K ctx,
+  **MIT, NON-gated**; in Mini-SWE-Agent +5.5% SWE-bench resolution, −60% main-agent tokens. VERDICT: **no product
+  fit** — SHINRAI is a JA+EN workspace, users never explore code; and our retrieval is bbox-anchored DOCUMENT RAG
+  (GBrain), not code line-ranges. **Real fit = the internal dev loops** (kaizen reads the repo+logs to propose
+  improvements; forge codes backlog tasks) — FastContext is purpose-built for exactly that and could make them
+  faster/cheaper; 4B + MIT + non-gated → clean to run WS-side alongside the stack. But that's WORKSTATION dev tooling,
+  NOT shipped to client boxes → niche, eval-gated, optional. The transferable PATTERN (cheap explorer subagent →
+  compact citations → saves the expensive model's tokens) SHINRAI ALREADY runs (GBrain RAG + qwopus fast-lane +
+  shinrai_read tools + C1 query-rewrite), so it validates the architecture more than it adds. Source: huggingface.co/microsoft/FastContext-1.0-4B-SFT.
 - **DB ARCHITECTURE — STAY ON SQLITE (deep-research-verified 2026-06-15; do NOT migrate to Postgres).**
   Founder asked whether to move to Postgres+pgvector(+AGE) like the IDEABOX siblings. `/deep-research`
   (109 agents, 26 sources, 25 claims adversarially verified) returned a high-confidence STAY: at SHINRAI's
