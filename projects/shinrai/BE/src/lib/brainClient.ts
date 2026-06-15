@@ -19,7 +19,8 @@
  */
 import type { AnswerCitation } from "../../../events/protocol.ts";
 import type { Product } from "./product.ts";
-import { search, TOP_K } from "./gbrainClient.ts";
+import { search, TOP_K, type BrainResult } from "./gbrainClient.ts";
+import { llmComplete } from "./llm.ts";
 
 /** Per-excerpt clip inside the prompt block (the model sees enough to ground,
  *  the prompt stays bounded even at top_k=8 × table chunks). */
@@ -29,6 +30,78 @@ export interface BrainGrounding {
     citations: AnswerCitation[];
     /** The fenced UNTRUSTED context block, appended to persona instructions. */
     contextBlock: string;
+}
+
+// ── C1: multi-query expansion (the recall lever, P10·C1) ──────────────────────
+// One query hits one surface form; a JA+EN corpus indexes the same fact under
+// paraphrases / synonyms / the other language. We expand the query into a few
+// variants on the fast lane (cheap, on-prem Qwopus), retrieve each ns-scoped, and
+// RRF-merge — measurably higher recall WITHOUT a second text lane (the founder's
+// recall-gate constraint: this is retrieval-side, the ingest lane is untouched).
+// Fail-soft end to end: rewrite/variant failure → the original single-query path.
+// Edu⟂Corp safe: every search() is ns-gated; the rewrite sees only the user's query.
+const MULTIQUERY_ON = (process.env.SHINRAI_MULTIQUERY ?? "1") !== "0";
+const MAX_VARIANTS = 3;
+
+async function rewriteQueries(query: string): Promise<string[]> {
+    const q = query.trim();
+    if (!MULTIQUERY_ON || !q) return q ? [q] : [];
+    try {
+        const out = await llmComplete(
+            [{
+                role: "user",
+                content:
+                    "Rewrite this knowledge-base search query into up to 3 ALTERNATIVE forms that retrieve " +
+                    "the SAME information from a bilingual Japanese+English corpus: (1) a paraphrase, " +
+                    "(2) a synonym/keyword variant, (3) a cross-lingual variant (JA↔EN). Keep each short and " +
+                    "faithful — never add new topics. Reply ONLY as JSON {\"variants\":[\"...\"]}.\n\nQUERY: " +
+                    q.slice(0, 500),
+            }],
+            { fast: true, json: true, maxTokens: 300, timeoutMs: 8000 },
+        );
+        const parsed = JSON.parse(out) as { variants?: unknown };
+        const variants = Array.isArray(parsed.variants)
+            ? parsed.variants
+                  .filter((v): v is string => typeof v === "string" && v.trim().length > 0)
+                  .slice(0, MAX_VARIANTS)
+            : [];
+        const seen = new Set<string>();
+        return [q, ...variants].filter((v) => {
+            const k = v.trim().toLowerCase();
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+        });
+    } catch {
+        return [q]; // fast lane down / bad JSON → single query (byte-for-behavior with v1)
+    }
+}
+
+/** Reciprocal-rank fusion across the per-variant result lists; dedup by chunk_id.
+ *  Exported for unit testing the fusion math. */
+export function rrfMerge(lists: BrainResult[][], topK: number, k = 60): BrainResult[] {
+    const score = new Map<string, number>();
+    const best = new Map<string, BrainResult>();
+    for (const list of lists) {
+        list.forEach((r, rank) => {
+            score.set(r.chunk_id, (score.get(r.chunk_id) ?? 0) + 1 / (k + rank + 1));
+            if (!best.has(r.chunk_id)) best.set(r.chunk_id, r);
+        });
+    }
+    return [...best.values()]
+        .sort((a, b) => (score.get(b.chunk_id) ?? 0) - (score.get(a.chunk_id) ?? 0))
+        .slice(0, topK);
+}
+
+async function retrieveMerged(tenant: string, product: Product, query: string): Promise<BrainResult[]> {
+    const opts = { topK: TOP_K, timeoutMs: 5000, validate: "strict" as const, warnTag: "brain" };
+    const queries = await rewriteQueries(query);
+    if (queries.length <= 1) return search(tenant, product, query, opts);
+    const lists = await Promise.all(
+        queries.map((q) => search(tenant, product, q, opts).catch(() => [] as BrainResult[])),
+    );
+    const merged = rrfMerge(lists, TOP_K);
+    return merged.length > 0 ? merged : (lists[0] ?? []); // lists[0] = the original query
 }
 
 /**
@@ -44,14 +117,10 @@ export async function groundInBrain(
     product: Product,
     query: string,
 ): Promise<BrainGrounding | null> {
-    // strict validation (a malformed row drops the WHOLE grounding) + the
-    // `[brain] …` warn prefix — byte-for-behavior with the old inline fetch.
-    const results = await search(tenant, product, query, {
-        topK: TOP_K,
-        timeoutMs: 5000,
-        validate: "strict",
-        warnTag: "brain",
-    });
+    // C1: multi-query expansion + RRF merge (fail-soft to single-query). strict
+    // validation (a malformed row drops the WHOLE grounding) + the `[brain] …` warn
+    // prefix are preserved inside retrieveMerged → search().
+    const results = await retrieveMerged(tenant, product, query);
     if (results.length === 0) return null;
 
     const citations: AnswerCitation[] = results.map((r, i) => ({
