@@ -15,8 +15,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# diarization "if possible" — pulls torch CPU; image stays usable without it.
-diarize = ["pyannote.audio==4.0.1"]
+# diarization "if possible" — sherpa-onnx (Apache-2.0) runs the pyannote-segmentation-3.0
+# (MIT) + 3D-Speaker (Apache-2.0) ONNX pipeline on CPU via onnxruntime. NON-GATED (no HF
+# token) + no torch/CUDA (was pyannote.audio==4.0.1, HF-gated + torch). Image stays usable
+# without it (graceful single-speaker). ~tens of MB vs multi-GB torch.
+diarize = ["sherpa-onnx>=1.10.0"]
 test = ["pytest==8.4.2", "httpx==0.28.1"]
 
 [build-system]

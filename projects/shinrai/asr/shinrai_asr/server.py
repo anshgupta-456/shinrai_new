@@ -60,20 +60,47 @@ def _get_model(name: str):
         return _models[name]
 
 
+# Diarization = sherpa-onnx offline pipeline: pyannote-segmentation-3.0 ONNX (MIT) +
+# 3D-Speaker ERes2Net embedding ONNX (Apache-2.0). NON-GATED (plain GitHub-release
+# tarballs, no HF token), CPU-only (onnxruntime — leaves the GPU for the LLM stack),
+# ~35MB. Replaces the HF-gated pyannote.audio community-1 pipeline, which could never
+# deploy on-prem without a founder HF token. Language-agnostic (acoustic) → JA+EN.
+_DIAR_THRESHOLD = float(os.environ.get("SHINRAI_DIAR_THRESHOLD") or "0.5")
+_DIAR_THREADS = int(os.environ.get("SHINRAI_DIAR_THREADS") or "2")
+
+
 def _get_diarizer():
-    """pyannote community-1 if staged + importable; else None (graceful)."""
+    """sherpa-onnx offline diarizer if its ONNX models are staged + importable; else
+    None (graceful single-speaker degrade). Non-gated, CPU-only, dynamic speaker count."""
     global _diarizer, _diarizer_state
     if _diarizer_state != "unloaded":
         return _diarizer
-    path = os.path.join(MODELS_DIR, "pyannote-community-1")
+    base = os.path.join(MODELS_DIR, "sherpa-diarization")
+    seg = os.path.join(base, "segmentation.onnx")
+    emb = os.path.join(base, "embedding.onnx")
     try:
-        if not os.path.isdir(path):
-            raise FileNotFoundError(path)
-        from pyannote.audio import Pipeline  # type: ignore
+        if not (os.path.isfile(seg) and os.path.isfile(emb)):
+            raise FileNotFoundError(base)
+        import sherpa_onnx  # type: ignore
 
-        _diarizer = Pipeline.from_pretrained(os.path.join(path, "config.yaml"))
+        cfg = sherpa_onnx.OfflineSpeakerDiarizationConfig(
+            segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
+                pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(model=seg),
+                num_threads=_DIAR_THREADS,
+                provider="cpu",
+            ),
+            embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+                model=emb, num_threads=_DIAR_THREADS, provider="cpu"
+            ),
+            # num_clusters=-1 → speaker count inferred from the embedding clustering
+            # threshold (no fixed cap, unlike Sortformer's 4). Tune via env on real audio.
+            clustering=sherpa_onnx.FastClusteringConfig(num_clusters=-1, threshold=_DIAR_THRESHOLD),
+            min_duration_on=0.3,
+            min_duration_off=0.5,
+        )
+        _diarizer = sherpa_onnx.OfflineSpeakerDiarization(cfg)
         _diarizer_state = "ready"
-        logger.info("diarizer ready (pyannote community-1)")
+        logger.info("diarizer ready (sherpa-onnx: pyannote-seg-3.0 + 3D-Speaker, CPU)")
     except Exception as err:  # noqa: BLE001 — any failure → honest degrade
         logger.warning("diarization unavailable: %s", err)
         _diarizer = None
@@ -94,17 +121,19 @@ def _probe_duration(path: str) -> float:
 
 
 def _assign_speakers(segments: list[dict], turns: list[tuple[float, float, str]]) -> list[str]:
-    """Segment-midpoint → diarization turn (the kotoba v2.2 pipeline shape)."""
+    """Assign each ASR segment the diarization turn with MAX temporal overlap — robust
+    at turn boundaries (vs midpoint, which mislabels a segment straddling a speaker
+    change). Falls back to S1 when no turn overlaps (silence/music edges)."""
     speakers: set[str] = set()
     for seg in segments:
-        mid = (seg["start"] + seg["end"]) / 2
-        label = "S1"
+        s0, s1 = seg["start"], seg["end"]
+        best_label, best_overlap = "S1", 0.0
         for t0, t1, spk in turns:
-            if t0 <= mid <= t1:
-                label = spk
-                break
-        seg["speaker"] = label
-        speakers.add(label)
+            overlap = min(s1, t1) - max(s0, t0)
+            if overlap > best_overlap:
+                best_overlap, best_label = overlap, spk
+        seg["speaker"] = best_label
+        speakers.add(best_label)
     return sorted(speakers)
 
 
@@ -191,13 +220,15 @@ def build_app() -> FastAPI:
                     if dia is None:
                         diarization = "unavailable"
                     else:
-                        ann = dia(tmp.name)  # type: ignore[operator]
-                        turns = [
-                            (turn.start, turn.end, f"S{int(label.split('_')[-1]) + 1 if '_' in label else label}")
-                            for turn, _, label in ann.itertracks(yield_label=True)  # type: ignore[attr-defined]
-                        ]
+                        # sherpa-onnx wants 16 kHz mono float32; faster-whisper's decoder
+                        # gives exactly that for any input container (mp3/m4a/wav/…).
+                        from faster_whisper.audio import decode_audio
+
+                        samples = decode_audio(tmp.name, sampling_rate=dia.sample_rate)  # type: ignore[attr-defined]
+                        result = dia.process(samples).sort_by_start_time()  # type: ignore[attr-defined]
+                        turns = [(s.start, s.end, f"S{s.speaker + 1}") for s in result]
                         speakers = _assign_speakers(segments, turns)
-                        diarization = "on"
+                        diarization = "on" if turns else "off"
 
                 return {
                     "language": detected,
