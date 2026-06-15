@@ -28,7 +28,7 @@ from shinrai_read.tools._read import fence, scan_threats
 from tools.registry import registry, tool_error, tool_result
 
 _UA = {"User-Agent": "Mozilla/5.0 (SHINRAI on-prem research)"}
-_FETCH_TIMEOUT = 7  # fetches run concurrently — bound the slowest single page
+_FETCH_TIMEOUT = int(os.environ.get("SHINRAI_FETCH_TIMEOUT") or "5")  # fetches run concurrently — bound the slowest single page (was 7; real pages dominate deep-research wall-clock)
 _FETCH_CAP = 1_500_000
 _SYNTH_TIMEOUT = 25  # synth is ~2s co-resident; this is the hang ceiling, not a budget
 
@@ -287,7 +287,10 @@ def _fastlane_synth(prompt: str) -> str:
 # plan→search→read→reflect→re-search loop and synthesizes the FINAL answer on the
 # GENIUS endpoint (SHINRAI_GENIUS_URL — the 26B when it's the loaded genius), with
 # max thinking. plan/reflect are cheap structured calls → kept on the fast lane.
-_GENIUS_SYNTH_MAX_TOKENS = int(os.environ.get("SHINRAI_DEEP_SYNTH_MAX_TOKENS") or "32768")
+# Synth reasons concisely even over a full 10-source context (~6-7s, ~2.5k reasoning
+# tokens — profiled 2026-06-15); 32768 was a runaway ceiling rarely approached. 12288
+# bounds the pathological case without truncating real answers (env-tunable).
+_GENIUS_SYNTH_MAX_TOKENS = int(os.environ.get("SHINRAI_DEEP_SYNTH_MAX_TOKENS") or "12288")
 _GENIUS_SYNTH_TIMEOUT = int(os.environ.get("SHINRAI_DEEP_SYNTH_TIMEOUT") or "300")
 _DEEP_MAX_HOPS = int(os.environ.get("SHINRAI_DEEP_MAX_HOPS") or "2")
 

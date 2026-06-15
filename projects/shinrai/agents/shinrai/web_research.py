@@ -170,13 +170,27 @@ def deep_search(
     cat = ",".join(categories)
     all_results: list[WebResult] = []
     hit_any = False
-    for q in queries:
+    # Run the sub-queries CONCURRENTLY — each SearXNG call fans ~100 engines and
+    # waits out the slow ones (cold ≈10s, warm ≈1.5s); serial fan-out was a
+    # dominant deep-research cost (profiled 2026-06-15). Independent HTTP calls;
+    # results are merged + deduped + re-ranked after, so order does not matter.
+    if len(queries) > 1:
+        import concurrent.futures
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(queries))) as pool:
+            futs = [pool.submit(fetch, base, {"q": q, "format": "json", "categories": cat}) for q in queries]
+            for fu in concurrent.futures.as_completed(futs):
+                try:
+                    all_results.extend(_norm_results(fu.result()))
+                    hit_any = True
+                except Exception:  # noqa: BLE001 — one failed sub-query never sinks the search
+                    continue
+    else:
         try:
-            data = fetch(base, {"q": q, "format": "json", "categories": cat})
+            all_results.extend(_norm_results(fetch(base, {"q": queries[0], "format": "json", "categories": cat})))
             hit_any = True
-            all_results.extend(_norm_results(data))
-        except Exception:  # noqa: BLE001 — one failed sub-query never sinks the search
-            continue
+        except Exception:  # noqa: BLE001
+            pass
     if not hit_any:
         return {"ok": False, "error": "searxng_unreachable", "results": []}
     ranked = _dedup_and_rank(all_results, max_results)
@@ -337,7 +351,7 @@ def deep_research(
     reflect_fn: Optional[Callable[[str, list], list]] = None,
     rerank_fn: Optional[Callable[[str, list], list]] = None,
     max_hops: int = 2,
-    top_k_per_hop: int = 6,
+    top_k_per_hop: int = 4,  # was 6 — real-page fetches dominate wall-clock (profiled 2026-06-15); 4 good sources/hop × 2 hops + rerank keeps depth, ~halves fetch time
     per_hop_results: int = 12,
 ) -> dict:
     """Multi-hop research loop → a single cited answer synthesized by the DEEP model.
