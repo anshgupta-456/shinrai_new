@@ -204,6 +204,22 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
   (NO LLM, bbox TRUST intact) + path signal in GBrain retrieval fusion + optional offline 26B section
   summaries. Recorded as a POST-GA eval-gated GBrain enhancement (same gate as graph: only if eval shows
   recall/accuracy lift on the P5/P6 real-corpus baseline). Do NOT adopt the stack.
+- **DB ARCHITECTURE — STAY ON SQLITE (deep-research-verified 2026-06-15; do NOT migrate to Postgres).**
+  Founder asked whether to move to Postgres+pgvector(+AGE) like the IDEABOX siblings. `/deep-research`
+  (109 agents, 26 sources, 25 claims adversarially verified) returned a high-confidence STAY: at SHINRAI's
+  scale (~thousands of vectors/ns) SQLite brute-force vector search = EXACT recall (Recall@20 1.0, no ANN
+  tuning); file-per-(tenant×product) is the strongest Edu⟂Corp isolation primitive + the simplest restic
+  backup unit; embedded/serverless = zero daemon/port for air-gapped per-client boxes (pgvector's OWN
+  decision rule cedes "edge/local-first" to embedded SQLite); JA-FTS already solved (Sudachi mode-C +
+  FTS5 BM25; sqlite-vaporetto exists as a drop-in). The verifier KILLED the main pro-Postgres claims 0-3
+  (in-HNSW tenant filtering without a join; pgvector ANN-flexibility superiority; horizontal-scaling-as-
+  decisive-reason; the Qdrant-vs-pgvector QPS figures). The ONE real SQLite limit = single-writer (even in
+  WAL) → mitigated by WAL + busy_timeout + short write txns (Core BE already had it; GBrain nsstore now does
+  too). OPEN empirical gate: write-contention at ~100 users was not benchmarked → extend ws-load-verify
+  before declaring safe at the top of the range. ESCAPE HATCH (per-deployment only, if a client outgrows
+  single-writer): consolidated Postgres + pgvector + pg_search(BM25) + PGroonga/Lindera(CJK), **schema-per-ns**
+  (NOT row-level tenant_id — refuted), bge-m3 already self-hosted so no re-embed. Full report + findings:
+  memory `db-architecture-decision-2026-06-15`. Roadmap: P10·E.
 - **hermes-agent web search — re-evaluated 2026-06-15 (latest upstream); pattern-adopted, OURS exceeds core.**
   Founder: "check latest hermes agent updates · how well it does web search · implement all." Upstream =
   `github.com/NousResearch/hermes-agent` (MIT, v0.16.0 2026-06-06; our pin 68a997f is contemporary). FINDING:

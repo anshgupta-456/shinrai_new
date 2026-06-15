@@ -204,6 +204,11 @@ class NsStore:
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
         self._conn.execute("PRAGMA journal_mode = WAL")
         self._conn.execute("PRAGMA foreign_keys = ON")
+        # Single-writer is SQLite's one real ceiling (DB deep-research 2026-06-15
+        # confirmed STAY-ON-SQLITE for SHINRAI's air-gapped per-ns profile). busy_timeout
+        # makes a reader/WAL-checkpoint contend-then-wait instead of raising SQLITE_BUSY —
+        # matches the Core BE (shinraiDb.ts). Read-dominant RAG load covers the per-ns write mix.
+        self._conn.execute("PRAGMA busy_timeout = 5000")
         with self._lock, self._conn:
             self._conn.executescript(_SCHEMA)
             self._conn.executescript(_MEM_SCHEMA)

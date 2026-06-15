@@ -172,17 +172,21 @@ deep-research 3-4× speedup, full IMAP verify. Live on the public domains.
 - [ ] **D7 ASR eval baseline:** a small JA meeting corpus + CER gate (regression detection).
 - [ ] **D8 Meeting templates/masters** (reusable meeting types + default attendees) — KPImindMAP's masters pattern.
 
-### P10·E — DATA LAYER / DB ARCHITECTURE (deep-research-gated decision, founder 2026-06-15)
-- [ ] **E1 Decide the DB.** `/deep-research` (running 2026-06-15) on: stay SQLite-everywhere
-      (better-sqlite3 Core BE + one-SQLite-per-(tenant×product) GBrain) vs migrate to PostgreSQL
-      (+pgvector +pg_search/ParadeDB +Apache AGE) vs alternatives (DuckDB / LanceDB / Qdrant / Milvus).
-      Criteria: on-prem/air-gapped deploy simplicity (embedded vs a server to operate), the ns-isolation
-      model (file-per-tenant vs schema/RLS), vector quality+scale at ~30–100 users/box, JA full-text,
-      graph-RAG, backup (restic) + ops burden, write-contention, and MIGRATION cost from today's SQLite.
-- [ ] **E2 Implement the chosen path** (phased, low-risk): if "stay SQLite" → harden (WAL, sqlite-vec,
-      per-ns backup) + record why; if "migrate" → the deep-research's phased plan (e.g. GBrain vectors
-      first, then relational), keeping Edu⟂Corp isolation + the moat byte-parity intact at every step.
-      Report lands in memory; decision recorded in docs/DECISIONS + AGENTS.md §4.
+### P10·E — DATA LAYER / DB ARCHITECTURE  ✅ DECIDED: STAY SQLITE (deep-research 2026-06-15)
+- [x] **E1 DECIDED — STAY ON SQLITE** (Core BE better-sqlite3 + GBrain one-SQLite-per-(tenant×product)).
+      `/deep-research` (109 agents, 26 sources, 25 claims adversarially verified — it KILLED the main
+      pro-Postgres claims 0-3): at our scale (~thousands of vectors/ns) SQLite brute-force = exact recall;
+      file-per-ns = the strongest Edu⟂Corp primitive + simplest restic unit; embedded = zero daemon for
+      air-gapped boxes (pgvector's own rule cedes "edge" to embedded SQLite); JA-FTS already solved
+      (Sudachi+FTS5). NO migration. Memory: `db-architecture-decision-2026-06-15`.
+- [x] **E2a Hardening** — GBrain nsstore gains `busy_timeout=5000` (Core BE already had WAL+busy_timeout);
+      single-writer is the one real ceiling, made contend-then-wait. WAL + foreign_keys on both.
+- [ ] **E2b Empirical gate (the open question)** — write-contention at the ~100-user upper end was NOT
+      benchmarked; extend `ops/ws-load-verify.sh` to measure SQLite write latency / SQLITE_BUSY under a
+      realistic write mix (emails/approvals/agent-run inserts) before declaring safe at the top of the range.
+- [ ] **E2c Escape hatch (per-deployment, only if a client outgrows single-writer)** — consolidated Postgres
+      + pgvector + pg_search(BM25) + PGroonga/Lindera(CJK), **schema-per-ns** (NOT row-level tenant_id — that
+      pgvector-HNSW-filter claim was refuted 0-3). bge-m3 already self-hosted → no re-embed. Documented, not built.
 
 ### P11 — DEFERRED / EVAL-GATED
 - [ ] Graph-RAG / entity-relation + `section_path` hierarchy (only if it lifts the P10·C baseline).
