@@ -155,6 +155,48 @@ def test_synth_failure_returns_error_not_crash():
     assert res["ok"] is False and "synthesis_failed" in res["error"], res
 
 
+def test_time_budget_cuts_hops_but_synthesizes_partial():
+    """A hard wall-clock budget must stop opening new hops once out of time, yet
+    still synthesize whatever evidence was gathered (partial-results, never a stall)."""
+    search, calls = _fake_search_factory()
+    ticks = {"n": 0}
+
+    def clock():  # first call = loop start (t0); every later call = past the budget
+        ticks["n"] += 1
+        return 0.0 if ticks["n"] == 1 else 100.0
+
+    res = wr.deep_research(
+        "q",
+        deep_search_fn=search,
+        extract_fn=lambda url: f"text {url}",
+        synth_fn=lambda p: "partial answer [1]",
+        plan_fn=lambda q: ["sub"],
+        reflect_fn=lambda q, s: ["gap"],  # WOULD trigger a 2nd hop — the budget cuts it
+        max_hops=3,
+        budget_s=30.0,
+        _clock=clock,
+    )
+    assert res["ok"] is True, res
+    assert res["hops"] == 1, f"budget should cut to 1 hop, got {res['hops']}"
+    assert calls["n"] == 1, f"only 1 search under budget, got {calls['n']}"
+    assert res["citations"], "partial evidence must still be synthesized + cited"
+
+
+def test_no_budget_is_backward_compatible():
+    """budget_s=None (the default) must preserve the original multi-hop behavior."""
+    search, calls = _fake_search_factory()
+    res = wr.deep_research(
+        "q",
+        deep_search_fn=search,
+        extract_fn=lambda url: "t",
+        synth_fn=lambda p: "ans [1]",
+        plan_fn=lambda q: [],
+        reflect_fn=lambda q, s: ["gap"],
+        max_hops=2,
+    )
+    assert res["hops"] == 2 and calls["n"] == 2, res
+
+
 if __name__ == "__main__":
     print("test_deep_research:")
     check("two-hop loop reflects + researches gaps", test_two_hop_loop_reflects_and_researches_gaps)
@@ -163,5 +205,7 @@ if __name__ == "__main__":
     check("no content → fails soft", test_no_content_fails_soft)
     check("plan/reflect failures don't crash", test_plan_and_reflect_failures_dont_crash)
     check("synth failure → error, not crash", test_synth_failure_returns_error_not_crash)
+    check("time budget cuts hops + synthesizes partial", test_time_budget_cuts_hops_but_synthesizes_partial)
+    check("no budget = backward compatible", test_no_budget_is_backward_compatible)
     print("FAILED" if _fails else "ALL PASS")
     raise SystemExit(1 if _fails else 0)

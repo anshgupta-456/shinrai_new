@@ -293,6 +293,10 @@ def _fastlane_synth(prompt: str) -> str:
 _GENIUS_SYNTH_MAX_TOKENS = int(os.environ.get("SHINRAI_DEEP_SYNTH_MAX_TOKENS") or "12288")
 _GENIUS_SYNTH_TIMEOUT = int(os.environ.get("SHINRAI_DEEP_SYNTH_TIMEOUT") or "300")
 _DEEP_MAX_HOPS = int(os.environ.get("SHINRAI_DEEP_MAX_HOPS") or "2")
+# Hard wall-clock budget for deep research: external web latency (cold SearXNG +
+# slow pages) is the variable cost, so we bound total time and synthesize whatever
+# evidence was gathered when the budget is hit (partial-results, never a stall).
+_DEEP_BUDGET_S = float(os.environ.get("SHINRAI_DEEP_BUDGET_S") or "75")
 
 
 def _genius_url() -> str:
@@ -437,6 +441,7 @@ def _web_research(query: str, max_results: int = 12, depth: str = "quick", **_kw
                 reflect_fn=_reflect,          # gap reflection (fast lane)
                 rerank_fn=_rerank,            # on-prem rerank if SHINRAI_RERANK_URL set
                 max_hops=_DEEP_MAX_HOPS,
+                budget_s=_DEEP_BUDGET_S,       # hard wall-clock ceiling (partial-results on timeout)
             )
         except Exception as e:  # noqa: BLE001 — fall back to quick below, never crash the turn
             res = {"ok": False, "error": str(e)}

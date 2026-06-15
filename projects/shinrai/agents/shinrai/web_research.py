@@ -321,23 +321,40 @@ def synthesize_research(
 #   rerank_fn(query, evidence)  -> evidence    optional on-prem rerank (bge-reranker)
 MAX_EVIDENCE = 10
 _PER_HOP_QUERIES = 3
+import time as _time  # noqa: E402 — monotonic clock for the deep-research time budget
 
 
-def _fetch_concurrent(candidates: list[dict], extract_fn: Callable[[str], str]) -> list[tuple[dict, str]]:
+def _fetch_concurrent(
+    candidates: list[dict],
+    extract_fn: Callable[[str], str],
+    deadline: Optional[float] = None,
+) -> list[tuple[dict, str]]:
     """Fetch each candidate's page concurrently (order preserved); a bad/slow page
-    is skipped, never sinks the batch. Returns (source, text) for non-empty texts."""
+    is skipped, never sinks the batch. Returns (source, text) for non-empty texts.
+
+    deadline (monotonic ts): if set, stop COLLECTING at the deadline and abandon
+    still-running fetches (shutdown wait=False) — a slow-streaming page that defeats
+    the per-socket timeout cannot blow the overall deep-research budget."""
     if not candidates:
         return []
     import concurrent.futures
 
     texts: list[str] = [""] * len(candidates)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(candidates))) as pool:
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(candidates)))
+    try:
         fut_to_i = {pool.submit(extract_fn, c["url"]): i for i, c in enumerate(candidates)}
-        for fut in concurrent.futures.as_completed(fut_to_i):
-            try:
-                texts[fut_to_i[fut]] = fut.result() or ""
-            except Exception:  # noqa: BLE001 — one bad page never sinks the hop
-                texts[fut_to_i[fut]] = ""
+        timeout = None if deadline is None else max(0.1, deadline - _time.monotonic())
+        try:
+            for fut in concurrent.futures.as_completed(fut_to_i, timeout=timeout):
+                try:
+                    texts[fut_to_i[fut]] = fut.result() or ""
+                except Exception:  # noqa: BLE001 — one bad page never sinks the hop
+                    texts[fut_to_i[fut]] = ""
+        except concurrent.futures.TimeoutError:
+            pass  # budget hit — keep whatever finished, drop the slow pages
+    finally:
+        # don't block on abandoned slow fetches; they die on their own socket timeout
+        pool.shutdown(wait=False, cancel_futures=True)
     return [(candidates[i], texts[i]) for i in range(len(candidates)) if texts[i].strip()]
 
 
@@ -353,6 +370,8 @@ def deep_research(
     max_hops: int = 2,
     top_k_per_hop: int = 4,  # was 6 — real-page fetches dominate wall-clock (profiled 2026-06-15); 4 good sources/hop × 2 hops + rerank keeps depth, ~halves fetch time
     per_hop_results: int = 12,
+    budget_s: Optional[float] = None,
+    _clock: Callable[[], float] = _time.monotonic,
 ) -> dict:
     """Multi-hop research loop → a single cited answer synthesized by the DEEP model.
 
@@ -371,9 +390,21 @@ def deep_research(
     seen_urls: set[str] = set()
     queries_run: list[str] = []
     hops = 0
+    # TIME BUDGET (the hermes "time-budgeted research, keep partial results" pattern):
+    # deep research wall-clock is dominated by EXTERNAL web latency (cold SearXNG
+    # engine timeouts + slow-streaming pages) which varies ±100s run-to-run, so the
+    # honest fix for "sometimes slow" is a HARD ceiling, not average-shaving. We stop
+    # opening new hops once we're within _SYNTH_RESERVE of the budget and synthesize
+    # whatever evidence we gathered; fetches inside a hop carry the same deadline.
+    _SYNTH_RESERVE = 18.0  # leave room for the final synth + map_citations
+    start = _clock()
+    fetch_deadline = (start + budget_s - _SYNTH_RESERVE) if budget_s is not None else None
 
     # 2) LOOP — search the pending queries, read new sources, reflect on gaps, repeat.
     while pending and hops < max_hops:
+        # budget gate: always run hop 1; skip further hops once out of time.
+        if budget_s is not None and hops >= 1 and _clock() >= fetch_deadline:
+            break
         hops += 1
         head, subs = pending[0], pending[1:]
         try:
@@ -390,7 +421,7 @@ def deep_research(
                     fresh.append(r)
                 if len(fresh) >= top_k_per_hop:
                     break
-            evidence.extend(_fetch_concurrent(fresh, extract_fn))
+            evidence.extend(_fetch_concurrent(fresh, extract_fn, deadline=fetch_deadline))
         # optional on-prem rerank → keep the most relevant evidence bounded
         if rerank_fn and evidence:
             try:
