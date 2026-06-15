@@ -27,11 +27,6 @@ export function registerActionExecutor(kind: ApprovalActionKind, fn: ActionExecu
     executors.set(kind, fn);
 }
 
-/** Remove an executor (tests). */
-export function unregisterActionExecutor(kind: ApprovalActionKind): void {
-    executors.delete(kind);
-}
-
 /** Kinds with an installed executor (completeness gates / diagnostics). */
 export function registeredActionKinds(): readonly ApprovalActionKind[] {
     return [...executors.keys()];

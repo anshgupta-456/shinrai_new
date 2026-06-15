@@ -29,7 +29,7 @@ import { PRODUCT_HEADER } from "./lib/product.ts";
 import { createRequire } from "node:module";
 
 const DEFAULT_CORS_ORIGIN = "http://localhost:3137";
-const BOOT_MARKER = "shinrai-be-skeleton-p4s3";
+const BOOT_MARKER = "shinrai-be-p9";
 const require_ = createRequire(import.meta.url);
 const pkg = require_("../package.json");
 const VERSION = pkg.version;
