@@ -26,7 +26,11 @@ export function calendarRouter(): Router {
             res.json({ events });
         } catch (err) {
             if (err instanceof GoogleNotConnectedError) {
-                res.status(502).json({ error: "google_not_connected" });
+                // NOT an error — a tenant without Google simply has no calendar to
+                // read. Honest-empty (200 []) like the inbox store routes, so the
+                // calendar/meetings pages render an empty week instead of logging a
+                // 502 (UI audit 2026-06-15). `connected:false` is additive for the FE.
+                res.json({ events: [], connected: false });
                 return;
             }
             // An upstream Google failure (403 scope/API-disabled, 5xx, network)
