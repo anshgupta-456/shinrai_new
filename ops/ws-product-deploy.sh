@@ -180,7 +180,23 @@ start_runtime() {
 }
 
 # shellcheck disable=SC1090
-source "$ENV_FILE"
+# Export ALL product.env vars to the runtime children (SHINRAI_GENIUS_URL, etc.).
+# The gateways inherit the deploy shell's env, so SEARXNG_URL / SHINRAI_FASTLANE_URL
+# / SHINRAI_GENIUS_URL (the web_research lane) reach the runtime — matching the
+# manual restart path in ops/ws-runtime-restart.sh.
+set -a; source "$ENV_FILE"; set +a
+
+# ROOT-CAUSED 2026-06-15: start_runtime() has an "already healthy → return"
+# shortcut. On a code-only redeploy that left a STALE gateway alive running
+# pre-deploy runtime code WITHOUT the current env — web_research was dead because
+# the surviving Jun14 gateway never received SEARXNG_URL ("searxng_unconfigured").
+# Always restart the gateways on deploy so they pick up the latest CODE + env.
+log "restarting hermes gateways (fresh code+env)…"
+pkill -f "hermes_cli.main gateway" 2>/dev/null || true
+sleep 3
+rm -f "$RUNTIME_ROOT"/corporate/gateway.pid "$RUNTIME_ROOT"/corporate/gateway.lock \
+      "$RUNTIME_ROOT"/education/gateway.pid "$RUNTIME_ROOT"/education/gateway.lock 2>/dev/null || true
+
 start_runtime corporate "$RUNTIME_PORT_CORPORATE"
 start_runtime education "$RUNTIME_PORT_EDUCATION"
 

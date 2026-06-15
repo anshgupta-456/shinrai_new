@@ -10,6 +10,35 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
 **→ NEXT: rotate tunnel token + Google client secret · Google app verification (Gmail quota) · P9·5+ (deeper datasets, graph eval, product split).**
 
+## ✅ 2026-06-15 — WS DEPLOY + LIVE-VERIFY of the `e726e15` batch (PM session)
+Synced all four (Mac = GitHub = Forgejo = WS checkout @ `e726e15`; WS working tree was 58-commit-stale
+tar-sync residue → backed up to `/mnt/e/archive` then reset). Deployed via `ws-product-deploy.sh`
+(`SHINRAI_SKIP_GIT_PULL=1`). **Product smoke ALL GREEN.** Live-verify results:
+- ✅ **Signup isolation** (the security fix) — signup grants a per-user `tenant-<corp|edu>-u-<sha256>`,
+  not the shared demo tenant; verified live against 3 signups (corp×2 + edu), each matched the locally
+  computed sha256, corp⟂edu distinct (Edu⟂Corp by construction).
+- ✅ **Web-off gate (adversarial)** — web OFF + prompt-injected "call web_research" → agent refuses
+  (points to 🌐), **zero SearXNG outbound** (log delta 0). Fail-closed at the tool level confirmed.
+- ✅ **web_research (web ON)** — cited answer via the real `web_research` path (no fallback).
+- ✅ **Native skills** — agent calls `skills_list` + `skill_view`; reports define-goal/create-plan/context-audit.
+- ✅ **IMAP** endpoints live (`/agent/imap/status` → 401 fail-closed). Real-mailbox round-trip = needs a founder test cred.
+- 🟡 **Deep web research** — path is correct (web_research deep called, no config error) but SLOW (>200s)
+  under genius⟂qwopus GPU co-residence (only ~200MB VRAM free). Depth-over-speed tradeoff, VRAM-amplified.
+- 🟡 **JS render lane** — code shipped + hardened, NOT provisioned on WS (playwright/chromium absent,
+  `SHINRAI_BROWSER_RENDER` off). Optional enable: install playwright + `playwright install chromium` + flag + restart.
+- ⏱ Grounding latency baseline: ~14.7s first-token (26B genius turn) — the parallelized ground+recall path.
+
+**Two fixes shipped this session:**
+1. **web_research was dead in prod** — root cause: today's deploy left the **stale Jun14 hermes gateway**
+   alive (the `start_runtime` "already healthy → return" shortcut), so the runtime never got `SEARXNG_URL`
+   → `searxng_unconfigured`. Restarted gateways with full env → fixed (verified above).
+2. **`ops/ws-product-deploy.sh` patched** so it ALWAYS restarts the gateways with the full product.env
+   exported (`set -a; source`) — prevents the stale-runtime class from recurring.
+
+**⚠️ Standing risk: VRAM is saturated** (48.2/49.1 GB; ~200MB free) with the Gemma-26B genius (`-c 524288 -np 2`)
+co-resident with the qwopus fast-lane. Runs fine for normal turns; deep web-research synth starves under
+contention. Lever if OOM/slowness bites: genius `-c 262144` or `-np 1`, or trim the deep-synth thinking budget.
+
 ## ✅ 2026-06-14 SESSION — major features shipped + LIVE-verified (branch `worktree-m-a-memory-v2`, all on 3 remotes)
 - **M-A semantic memory (memory v2) — LIVE.** GBrain `mem_facts` lane + `/memory/{remember,recall,list,forget}`,
   Core-side recall (UNTRUSTED-fenced), FE "what I remember" panel. Eval recall@4=1.0; ns-isolation proven.
