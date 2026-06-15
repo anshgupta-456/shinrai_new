@@ -204,6 +204,20 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
   (NO LLM, bbox TRUST intact) + path signal in GBrain retrieval fusion + optional offline 26B section
   summaries. Recorded as a POST-GA eval-gated GBrain enhancement (same gate as graph: only if eval shows
   recall/accuracy lift on the P5/P6 real-corpus baseline). Do NOT adopt the stack.
+- **hermes-agent web search — re-evaluated 2026-06-15 (latest upstream); pattern-adopted, OURS exceeds core.**
+  Founder: "check latest hermes agent updates · how well it does web search · implement all." Upstream =
+  `github.com/NousResearch/hermes-agent` (MIT, v0.16.0 2026-06-06; our pin 68a997f is contemporary). FINDING:
+  hermes CORE has **no** deep-research / multi-hop / reflection / planning / citation engine — research is
+  emergent (web_search→web_extract chaining) or in a 3rd-party plugin (`hermes-web-search-plus`, multi-CLOUD,
+  steal patterns only). **Our `web_research` (reflect-loop + genius-synth + bbox/[n] citations + on-prem
+  SearXNG + per-turn web gate) EXCEEDS hermes core on depth + TRUST.** ADOPTED (MIT, on-prem-safe): the
+  time-budgeted-research / keep-partial-results pattern (shipped: deep_research budget_s=75 + fetch deadline);
+  the "call once, present" anti-redundancy nudge (deep tool-result note). DEFERRED (future, low marginal value
+  vs what we have): size-tiered extract (we already cap text+bytes), raw-accessibility snapshot, the
+  3-chokepoint injection scan + tool-output delimiter markers (we already UNTRUSTED-fence + scan_threats).
+  REJECT: all cloud search/extract backends (Tavily/Exa/Firecrawl-cloud/xAI/Brave/DDGS) — invariant #4.
+  Hermes real weakness (avoided here): the model browsing instead of searching → hallucinating (we route
+  through web_research, gated). Sources: github.com/NousResearch/hermes-agent + /docs/.../web-search.
 - **deepagents (langchain-ai) — evaluated 2026-06-12, NOT adopted as harness; pattern reference for P9·2+.**
   Founder raised github.com/langchain-ai/deepagents (MIT, 15k★, actively maintained — license CLEAN).
   It is a LangGraph-based agent RUNTIME (create_deep_agent → CompiledStateGraph) with middleware
