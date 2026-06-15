@@ -1338,6 +1338,216 @@ body {
 .stagger-in > *:nth-child(7) { animation-delay: 180ms; }
 .stagger-in > *:nth-child(8) { animation-delay: 210ms; }
 
+  .approval-card {
+    position: relative;
+    overflow: hidden;
+    border-left: 3px solid var(--accent);
+    padding: 1rem 1.125rem;
+  }
+
+  .approval-card-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.625rem;
+  }
+
+  .approval-action-kind {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    padding: 0.2rem 0.55rem 0.2rem 0.4rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    color: var(--accent);
+  }
+
+  .approval-action-kind svg {
+    flex-shrink: 0;
+    opacity: 0.9;
+  }
+
+  .approval-expires {
+    flex-shrink: 0;
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-muted);
+  }
+
+  .approval-card-title {
+    font-size: 1.0625rem;
+    line-height: 1.35;
+  }
+
+  .approval-card-summary {
+    margin-top: 0.5rem;
+    font-size: 0.875rem;
+    line-height: 1.6;
+    color: color-mix(in srgb, var(--fg) 88%, var(--color-muted));
+  }
+
+  .approval-card-summary details summary {
+    cursor: pointer;
+    color: var(--color-muted);
+  }
+
+  .approval-card-summary details summary:hover {
+    color: var(--fg);
+  }
+
+  :lang(ja) .approval-card-summary {
+    line-height: 1.7;
+  }
+
+  .approval-stamp-mount {
+    position: absolute;
+    top: 0.75rem;
+    right: 0.75rem;
+    pointer-events: none;
+  }
+
+  .approval-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 1rem;
+  }
+
+  .approval-approve-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    min-width: 8.5rem;
+    box-shadow: var(--shadow-1);
+    transition:
+      box-shadow var(--duration-fast) var(--ease-out-soft),
+      transform var(--duration-fast) var(--ease-out-soft);
+  }
+
+  .approval-approve-btn:hover:not(:disabled) {
+    box-shadow: var(--shadow-2);
+  }
+
+  .approval-approve-btn:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+
+  .approval-approve-btn:disabled {
+    cursor: not-allowed;
+  }
+
+  .approvals-tabs {
+    display: flex;
+    gap: 0.25rem;
+    border-radius: 0.625rem;
+    border: 1px solid var(--line);
+    background: var(--glass-bg);
+    padding: 0.25rem;
+    font-size: 0.875rem;
+  }
+
+  .approvals-tab {
+    flex: 1;
+    border-radius: 0.4375rem;
+    padding: 0.4rem 0.75rem;
+    color: var(--color-muted);
+    transition:
+      background var(--duration-fast) var(--ease-out-soft),
+      color var(--duration-fast) var(--ease-out-soft);
+  }
+
+  .approvals-tab:hover:not(.approvals-tab-active) {
+    background: color-mix(in srgb, var(--line) 40%, transparent);
+    color: var(--fg);
+  }
+
+  .approvals-tab-active {
+    background: var(--accent);
+    font-weight: 500;
+    color: white;
+  }
+
+  .approvals-tab:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+
+  .approvals-consistency-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    margin-bottom: 0.25rem;
+    border-radius: 9999px;
+    background: color-mix(in srgb, var(--color-gold) 14%, transparent);
+    padding: 0.125rem 0.5rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--color-gold);
+  }
+
+  .approvals-audit-item {
+    padding: 1rem 1.125rem;
+    font-size: 0.875rem;
+    line-height: 1.5;
+  }
+
+  .approvals-audit-header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.375rem;
+  }
+
+  .approvals-audit-kind {
+    font-size: 0.6875rem;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .approvals-status-chip {
+    margin-left: auto;
+    border-radius: 9999px;
+    padding: 0.125rem 0.5rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+  }
+
+  .approvals-status-chip--approved {
+    color: var(--color-success);
+    background: color-mix(in srgb, var(--color-success) 12%, transparent);
+  }
+
+  .approvals-status-chip--rejected {
+    color: var(--color-danger);
+    background: color-mix(in srgb, var(--color-danger) 12%, transparent);
+  }
+
+  .approvals-audit-title {
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  .approvals-audit-summary {
+    margin-top: 0.35rem;
+    font-size: 0.8125rem;
+    line-height: 1.55;
+    color: var(--color-muted);
+    white-space: pre-wrap;
+  }
+
+  .approvals-audit-date {
+    margin-top: 0.5rem;
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-muted);
+  }
+
 /* the hanko is PRESSED, not dropped — one decisive thump, no bounce */
 @keyframes hanko-stamp {
   0% {
@@ -1356,6 +1566,14 @@ body {
 
 .approval-stamp {
   animation: hanko-stamp var(--duration-slow) var(--ease-out-soft) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .approval-stamp {
+    animation: none;
+    opacity: 1;
+    transform: scale(1) rotate(-3deg);
+  }
 }
 
 @keyframes caret-blink {
