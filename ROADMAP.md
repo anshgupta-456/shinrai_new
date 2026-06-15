@@ -172,6 +172,18 @@ deep-research 3-4× speedup, full IMAP verify. Live on the public domains.
 - [ ] **D7 ASR eval baseline:** a small JA meeting corpus + CER gate (regression detection).
 - [ ] **D8 Meeting templates/masters** (reusable meeting types + default attendees) — KPImindMAP's masters pattern.
 
+### P10·E — DATA LAYER / DB ARCHITECTURE (deep-research-gated decision, founder 2026-06-15)
+- [ ] **E1 Decide the DB.** `/deep-research` (running 2026-06-15) on: stay SQLite-everywhere
+      (better-sqlite3 Core BE + one-SQLite-per-(tenant×product) GBrain) vs migrate to PostgreSQL
+      (+pgvector +pg_search/ParadeDB +Apache AGE) vs alternatives (DuckDB / LanceDB / Qdrant / Milvus).
+      Criteria: on-prem/air-gapped deploy simplicity (embedded vs a server to operate), the ns-isolation
+      model (file-per-tenant vs schema/RLS), vector quality+scale at ~30–100 users/box, JA full-text,
+      graph-RAG, backup (restic) + ops burden, write-contention, and MIGRATION cost from today's SQLite.
+- [ ] **E2 Implement the chosen path** (phased, low-risk): if "stay SQLite" → harden (WAL, sqlite-vec,
+      per-ns backup) + record why; if "migrate" → the deep-research's phased plan (e.g. GBrain vectors
+      first, then relational), keeping Edu⟂Corp isolation + the moat byte-parity intact at every step.
+      Report lands in memory; decision recorded in docs/DECISIONS + AGENTS.md §4.
+
 ### P11 — DEFERRED / EVAL-GATED
 - [ ] Graph-RAG / entity-relation + `section_path` hierarchy (only if it lifts the P10·C baseline).
 - [ ] Vision-assist OCR (await upstream per-request thinking budget).
