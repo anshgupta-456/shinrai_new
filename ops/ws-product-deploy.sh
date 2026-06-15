@@ -245,6 +245,27 @@ else
   log "qwopus fast-lane ($FASTLANE_CHAT_URL) not reachable — skipping fast runtimes (web turns fall back to the genius)"
 fi
 
+# ── container→runtime bridges ───────────────────────────────────────────────
+# Runtimes bind 127.0.0.1 only (never the LAN/tailnet). core-be (container) reaches
+# them via host.docker.internal → the docker-bridge gateway, so we bridge gateway:PORT
+# → loopback with socat (runtimes stay key-gated; the bridge is docker-internal, not
+# LAN-exposed). ROOT-CAUSED 2026-06-15: these were UN-SCRIPTED manual procs (genius
+# ports only) — the Option B fast lane had no bridge → core-be got "fetch failed" on
+# web turns, and a reboot would have silently broken even the genius runtimes. Now
+# scripted + idempotent for every runtime port.
+HOST_GW="${SHINRAI_DOCKER_HOST_GATEWAY:-172.17.0.1}"
+ensure_bridge() {
+  local port="$1"
+  if ss -tlnp 2>/dev/null | grep -q "${HOST_GW}:${port} "; then return; fi
+  if ! command -v socat >/dev/null; then log "WARN: socat missing — cannot bridge :$port to the container (install socat)"; return; fi
+  setsid nohup socat "TCP-LISTEN:${port},bind=${HOST_GW},fork,reuseaddr" "TCP:127.0.0.1:${port}" >/dev/null 2>&1 < /dev/null &
+  log "bridged ${HOST_GW}:${port} → 127.0.0.1:${port} (container reachability)"
+}
+ensure_bridge "$RUNTIME_PORT_CORPORATE"
+ensure_bridge "$RUNTIME_PORT_EDUCATION"
+ensure_bridge "$RUNTIME_PORT_CORPORATE_FAST"
+ensure_bridge "$RUNTIME_PORT_EDUCATION_FAST"
+
 # ── docker product stack ────────────────────────────────────────────────────
 log "building + starting product compose (gbrain, core-be, core-fe)…"
 docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" build
