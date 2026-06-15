@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
 import { dockAsk } from "@/components/dock/AssistantDock";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -11,6 +11,49 @@ import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
 import { formatInboxDate, parseSenderName, senderInitial } from "@/lib/emailFormat";
 import type { InboxThreadDetail, InboxThreadSummary } from "@/lib/coreClient";
+
+type TriageUrgency = "urgent" | "normal" | "low";
+
+type InboxThreadWithTriage = InboxThreadSummary & {
+    triage?: { urgency: TriageUrgency; summary?: string };
+};
+
+function isTypingTarget(el: Element | null): boolean {
+    if (!el) return false;
+    const tag = el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    return (el as HTMLElement).isContentEditable;
+}
+
+function isDialogOpen(): boolean {
+    return document.querySelector('[role="dialog"]:not([hidden])') !== null;
+}
+
+function threadSearchHaystack(t: InboxThreadSummary): string {
+    return [t.from, t.subject, t.snippet].filter(Boolean).join("\n");
+}
+
+function threadMatchesQuery(t: InboxThreadSummary, query: string, locale: string): boolean {
+    const q = query.trim();
+    if (!q) return true;
+    const loc = locale === "ja" ? "ja" : "en";
+    const needle = q.toLocaleLowerCase(loc);
+    const hay = threadSearchHaystack(t).toLocaleLowerCase(loc);
+    return hay.includes(needle);
+}
+
+function triageUrgencyLabel(urgency: TriageUrgency, locale: string): string {
+    const labels: Record<TriageUrgency, { en: string; ja: string }> = {
+        urgent: { en: "Urgent", ja: "緊急" },
+        normal: { en: "Normal", ja: "通常" },
+        low: { en: "Low", ja: "低" },
+    };
+    return locale === "ja" ? labels[urgency].ja : labels[urgency].en;
+}
+
+function scrollThreadIntoView(threadId: string) {
+    document.getElementById(`email-thread-${threadId}`)?.scrollIntoView({ block: "nearest" });
+}
 
 interface MessagePaneProps {
     thread: InboxThreadDetail | null;
@@ -95,7 +138,7 @@ export function MessagePane({ thread, loading, onBack }: MessagePaneProps) {
                     </button>
                 </div>
             )}
-            <header className="shinrai-pane-header px-5 py-4">
+            <header className="shinrai-email-reader-header shinrai-pane-header px-5 py-4">
                 <h2 className="font-display text-lg font-semibold leading-snug">{thread.subject}</h2>
                 {last && (
                     <p className="mt-1.5 text-xs text-[var(--color-muted)]">
@@ -107,7 +150,7 @@ export function MessagePane({ thread, loading, onBack }: MessagePaneProps) {
                     </p>
                 )}
             </header>
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+            <div className="shinrai-email-reader-body min-h-0 flex-1 overflow-y-auto px-5 py-4">
                 {thread.messages.map((m, idx) => {
                     const hasRich = !!m.body_html;
                     const currentMode = modeById[m.message_id] ?? (hasRich ? "rich" : "plain");
@@ -198,7 +241,7 @@ export function MessagePane({ thread, loading, onBack }: MessagePaneProps) {
                                     }}
                                 />
                             ) : (
-                                <div className="whitespace-pre-wrap text-[var(--color-ink)]">
+                                <div className="shinrai-email-message-plain whitespace-pre-wrap text-[var(--color-ink)]">
                                     {m.body_text || m.subject}
                                 </div>
                             )}
@@ -233,10 +276,88 @@ interface ThreadListProps {
     selectedId: string | null;
     onSelect: (id: string | null) => void;
     loading: boolean;
+    composeOpen?: boolean;
 }
 
-export function ThreadList({ threads, selectedId, onSelect, loading }: ThreadListProps) {
+export function ThreadList({ threads, selectedId, onSelect, loading, composeOpen = false }: ThreadListProps) {
     const { messages, locale } = useApp();
+    const [query, setQuery] = useState("");
+    const searchRef = useRef<HTMLInputElement>(null);
+    const listRef = useRef<HTMLUListElement>(null);
+
+    const searchPlaceholder = locale === "ja" ? "受信トレイを検索…" : "Search inbox…";
+    const searchLabel = locale === "ja" ? "受信トレイを検索" : "Search inbox";
+
+    const filtered = useMemo(
+        () => threads.filter((t) => threadMatchesQuery(t, query, locale)),
+        [threads, query, locale],
+    );
+
+    const activeDescendantId = selectedId ? `email-thread-${selectedId}` : undefined;
+
+    const moveSelection = useCallback(
+        (delta: number) => {
+            if (filtered.length === 0) return;
+            const idx = filtered.findIndex((t) => t.thread_id === selectedId);
+            const nextIdx =
+                idx < 0
+                    ? delta > 0
+                        ? 0
+                        : filtered.length - 1
+                    : Math.max(0, Math.min(filtered.length - 1, idx + delta));
+            const nextId = filtered[nextIdx].thread_id;
+            onSelect(nextId);
+            scrollThreadIntoView(nextId);
+        },
+        [filtered, selectedId, onSelect],
+    );
+
+    useEffect(() => {
+        if (selectedId) scrollThreadIntoView(selectedId);
+    }, [selectedId]);
+
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (composeOpen || isDialogOpen()) return;
+            if (isTypingTarget(document.activeElement)) return;
+
+            if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+                e.preventDefault();
+                searchRef.current?.focus();
+                return;
+            }
+
+            if (e.key === "Escape" && selectedId) {
+                e.preventDefault();
+                onSelect(null);
+                listRef.current?.focus();
+                return;
+            }
+
+            if (e.key === "j" || e.key === "ArrowDown") {
+                e.preventDefault();
+                moveSelection(1);
+                return;
+            }
+
+            if (e.key === "k" || e.key === "ArrowUp") {
+                e.preventDefault();
+                moveSelection(-1);
+                return;
+            }
+
+            if (e.key === "Enter" && !selectedId && filtered.length > 0) {
+                e.preventDefault();
+                const id = filtered[0].thread_id;
+                onSelect(id);
+                scrollThreadIntoView(id);
+            }
+        };
+
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [composeOpen, selectedId, filtered, onSelect, moveSelection]);
+
     if (loading) {
         return <SkeletonThreadList />;
     }
@@ -249,72 +370,122 @@ export function ThreadList({ threads, selectedId, onSelect, loading }: ThreadLis
             />
         );
     }
-    return (
-        <ul className="min-h-0 flex-1 overflow-y-auto" role="list">
-            {threads.map((t) => {
-                const selected = selectedId === t.thread_id;
-                const sender = parseSenderName(t.from);
-                const subject = t.subject?.trim() || "—";
-                const preview = t.snippet?.trim();
-                return (
-                    <li key={t.thread_id} role="listitem">
-                        <button
-                            type="button"
-                            onClick={() => onSelect(t.thread_id)}
-                            aria-current={selected ? "true" : undefined}
-                            className={`email-thread-row ${selected ? "email-thread-row-selected" : ""} ${t.unread ? "email-thread-row-unread" : ""}`}
-                        >
-                            <span className="email-thread-avatar" aria-hidden="true">
-                                {senderInitial(t.from)}
-                            </span>
-                            <div className="min-w-0 flex-1">
-                                <div className="flex items-baseline justify-between gap-2">
-                                    <span className="email-thread-sender truncate">{sender}</span>
-                                    <time
-                                        className="email-thread-date shrink-0"
-                                        dateTime={t.date}
-                                    >
-                                        {formatInboxDate(t.date, locale)}
-                                    </time>
-                                </div>
-                                <p className="email-thread-subject truncate">{subject}</p>
-                                {preview && (
-                                    <p className="email-thread-preview truncate">{preview}</p>
-                                )}
 
-                                {/* Triage rail (P9·4): urgency pill + genius summary (language of the mail).
-                                    Visual "what needs me" without claiming any action — still moat-gated for replies. */}
-                                {(t as any).triage && (
-                                    <div className="mt-1 flex items-center gap-2">
-                                        <span
-                                            className={`inline-block rounded px-1.5 py-px text-[10px] font-medium tracking-wide
-                                                ${(t as any).triage.urgency === "urgent"
-                                                    ? "bg-[var(--color-terracotta)]/15 text-[var(--color-terracotta)]"
-                                                    : (t as any).triage.urgency === "low"
-                                                    ? "bg-[color-mix(in_srgb,var(--color-ink)_8%,transparent)] text-[var(--color-muted)]"
-                                                    : "bg-[color-mix(in_srgb,var(--color-gold)_15%,transparent)] text-[var(--color-ink)]"}`}
-                                        >
-                                            {(t as any).triage.urgency}
-                                        </span>
-                                        {(t as any).triage.summary && (
-                                            <span className="email-thread-preview truncate text-[11px] opacity-80">
-                                                {(t as any).triage.summary}
-                                            </span>
+    return (
+        <div className="flex min-h-0 flex-1 flex-col">
+            <div className="email-inbox-search-row">
+                <input
+                    ref={searchRef}
+                    type="search"
+                    className="email-inbox-search"
+                    placeholder={searchPlaceholder}
+                    aria-label={searchLabel}
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                            e.preventDefault();
+                            setQuery("");
+                            (e.target as HTMLInputElement).blur();
+                        }
+                        if (e.key === "ArrowDown" && filtered.length > 0) {
+                            e.preventDefault();
+                            const id = selectedId ?? filtered[0].thread_id;
+                            if (!selectedId) onSelect(id);
+                            scrollThreadIntoView(id);
+                            listRef.current?.focus();
+                        }
+                    }}
+                />
+                {query.trim() && (
+                    <span className="email-inbox-search-count" aria-live="polite">
+                        {filtered.length}/{threads.length}
+                    </span>
+                )}
+            </div>
+            {filtered.length === 0 ? (
+                <p className="email-inbox-search-empty" role="status">
+                    {messages.searchNoResults}
+                </p>
+            ) : (
+                <ul
+                    ref={listRef}
+                    className="email-thread-listbox"
+                    role="listbox"
+                    aria-label={messages.inboxFolder}
+                    aria-activedescendant={activeDescendantId}
+                    tabIndex={0}
+                >
+                    {filtered.map((t) => {
+                        const row = t as InboxThreadWithTriage;
+                        const selected = selectedId === t.thread_id;
+                        const sender = parseSenderName(t.from);
+                        const subject = t.subject?.trim() || "—";
+                        const preview = t.snippet?.trim();
+                        const urgency: TriageUrgency =
+                            row.triage?.urgency === "urgent" || row.triage?.urgency === "low"
+                                ? row.triage.urgency
+                                : "normal";
+                        const pillClass =
+                            urgency === "urgent"
+                                ? "email-triage-pill--urgent"
+                                : urgency === "low"
+                                  ? "email-triage-pill--low"
+                                  : "email-triage-pill--normal";
+                        return (
+                            <li key={t.thread_id} role="presentation">
+                                <button
+                                    id={`email-thread-${t.thread_id}`}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={selected}
+                                    tabIndex={selected ? 0 : -1}
+                                    onClick={() => onSelect(t.thread_id)}
+                                    className={`email-thread-row ${selected ? "email-thread-row-selected" : ""} ${t.unread ? "email-thread-row-unread" : ""}`}
+                                >
+                                    <span className="email-thread-avatar" aria-hidden="true">
+                                        {senderInitial(t.from)}
+                                    </span>
+                                    <div className="min-w-0 flex-1">
+                                        <div className="flex items-baseline justify-between gap-2">
+                                            <span className="email-thread-sender truncate">{sender}</span>
+                                            <time
+                                                className="email-thread-date shrink-0"
+                                                dateTime={t.date}
+                                            >
+                                                {formatInboxDate(t.date, locale)}
+                                            </time>
+                                        </div>
+                                        <p className="email-thread-subject truncate">{subject}</p>
+                                        {preview && (
+                                            <p className="email-thread-preview truncate">{preview}</p>
+                                        )}
+                                        {row.triage && (
+                                            <div className="email-thread-triage">
+                                                <span className={`email-triage-pill ${pillClass}`}>
+                                                    {triageUrgencyLabel(urgency, locale)}
+                                                </span>
+                                                {row.triage.summary && (
+                                                    <span className="email-thread-preview truncate text-[11px] opacity-80">
+                                                        {row.triage.summary}
+                                                    </span>
+                                                )}
+                                            </div>
                                         )}
                                     </div>
-                                )}
-                            </div>
-                            {t.unread && (
-                                <span
-                                    className="email-thread-unread-dot"
-                                    aria-label={messages.needsYou}
-                                />
-                            )}
-                        </button>
-                    </li>
-                );
-            })}
-        </ul>
+                                    {t.unread && (
+                                        <span
+                                            className="email-thread-unread-dot"
+                                            aria-label={messages.needsYou}
+                                        />
+                                    )}
+                                </button>
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+        </div>
     );
 }
 
@@ -328,6 +499,7 @@ interface EmailShellProps {
     loading: boolean;
     detailLoading: boolean;
     connected: boolean;
+    composeOpen?: boolean;
 }
 
 export function EmailShell({
@@ -340,6 +512,7 @@ export function EmailShell({
     loading,
     detailLoading,
     connected,
+    composeOpen = false,
 }: EmailShellProps) {
     const { messages, product } = useApp();
 
@@ -381,6 +554,7 @@ export function EmailShell({
                     selectedId={selectedId}
                     onSelect={onSelect}
                     loading={loading}
+                    composeOpen={composeOpen}
                 />
             </section>
             <section

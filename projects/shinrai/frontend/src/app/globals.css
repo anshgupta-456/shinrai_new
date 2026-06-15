@@ -770,14 +770,72 @@ body {
   }
 
   /* inbox thread rows — Apple Mail / Outlook density */
+  .email-inbox-search-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    border-bottom: 1px solid var(--line);
+    padding: 0.5rem 0.75rem;
+  }
+
+  .email-inbox-search {
+    min-width: 0;
+    flex: 1;
+    border-radius: 0.5rem;
+    border: 1px solid var(--glass-border);
+    background: color-mix(in srgb, var(--line) 18%, transparent);
+    padding: 0.35rem 0.625rem;
+    font-size: 0.75rem;
+    color: var(--fg);
+    transition:
+      border-color var(--duration-fast) var(--ease-out-soft),
+      box-shadow var(--duration-fast) var(--ease-out-soft);
+  }
+
+  .email-inbox-search::placeholder {
+    color: var(--color-muted);
+  }
+
+  .email-inbox-search:focus-visible {
+    outline: none;
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+
+  .email-inbox-search-count {
+    flex-shrink: 0;
+    font-size: 0.625rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-muted);
+  }
+
+  .email-inbox-search-empty {
+    padding: 1.5rem 0.75rem;
+    text-align: center;
+    font-size: 0.8125rem;
+    color: var(--color-muted);
+  }
+
+  .email-thread-listbox {
+    min-height: 0;
+    flex: 1;
+    overflow-y: auto;
+    outline: none;
+  }
+
   .email-thread-row {
     display: flex;
     width: 100%;
-    gap: 0.75rem;
+    gap: 0.625rem;
     border-bottom: 1px solid var(--line);
-    padding: 0.625rem 0.75rem;
+    padding: 0.55rem 0.75rem;
     text-align: left;
-    transition: background var(--duration-fast) ease;
+    transition: background var(--duration-fast) var(--ease-out-soft);
+  }
+
+  .email-thread-row:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
   }
 
   .email-thread-row:hover {
@@ -789,41 +847,90 @@ body {
     box-shadow: inset 3px 0 0 var(--accent);
   }
 
+  .email-thread-row-unread {
+    background: color-mix(in srgb, var(--accent) 5%, transparent);
+    box-shadow: inset 2px 0 0 color-mix(in srgb, var(--accent) 50%, transparent);
+  }
+
+  .email-thread-row-unread.email-thread-row-selected {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
   .email-thread-avatar {
     display: flex;
-    height: 2.25rem;
-    width: 2.25rem;
+    height: 2.125rem;
+    width: 2.125rem;
     shrink: 0;
     align-items: center;
     justify-content: center;
     border-radius: 9999px;
     background: color-mix(in srgb, var(--accent) 14%, var(--line));
-    font-size: 0.75rem;
+    font-size: 0.6875rem;
     font-weight: 600;
     color: var(--accent);
   }
 
-  .email-thread-row-unread .email-thread-subject,
+  .email-thread-row-unread .email-thread-subject {
+    font-weight: 650;
+    color: var(--fg);
+  }
+
   .email-thread-row-unread .email-thread-sender {
     font-weight: 600;
     color: var(--fg);
   }
 
   .email-thread-sender {
-    font-size: 0.875rem;
+    font-size: 0.8125rem;
     color: color-mix(in srgb, var(--fg) 88%, var(--color-muted));
   }
 
   .email-thread-subject {
+    margin-top: 0.05rem;
     font-size: 0.8125rem;
-    line-height: 1.35;
+    line-height: 1.3;
     color: var(--fg);
   }
 
   .email-thread-preview {
+    margin-top: 0.1rem;
     font-size: 0.75rem;
-    line-height: 1.35;
+    line-height: 1.3;
     color: var(--color-muted);
+  }
+
+  .email-thread-triage {
+    margin-top: 0.2rem;
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+  }
+
+  .email-triage-pill {
+    display: inline-block;
+    flex-shrink: 0;
+    border-radius: 0.25rem;
+    padding: 0.0625rem 0.375rem;
+    font-size: 0.625rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .email-triage-pill--urgent {
+    color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+
+  .email-triage-pill--normal {
+    color: var(--color-gold);
+    background: color-mix(in srgb, var(--color-gold) 14%, transparent);
+  }
+
+  .email-triage-pill--low {
+    color: var(--color-muted);
+    background: color-mix(in srgb, var(--line) 45%, transparent);
   }
 
   .email-thread-date {
@@ -833,12 +940,13 @@ body {
   }
 
   .email-thread-unread-dot {
-    margin-top: 0.375rem;
-    height: 0.5rem;
-    width: 0.5rem;
+    margin-top: 0.3rem;
+    height: 0.4375rem;
+    width: 0.4375rem;
     shrink: 0;
     border-radius: 9999px;
     background: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
   }
 
   /* sidebar nav — active rail + icon alignment */
@@ -943,8 +1051,11 @@ body {
   }
 
   .shinrai-email-message {
+    max-width: 42rem;
     border: 1px solid var(--line);
     background: color-mix(in srgb, var(--surface) 80%, var(--glass-bg));
+    font-size: 0.9375rem;
+    line-height: 1.65;
   }
 
   [data-theme="dark"] .shinrai-email-message {
@@ -958,6 +1069,25 @@ body {
 
   [data-theme="dark"] .shinrai-email-message-latest {
     background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  }
+
+  .shinrai-email-reader-header h2 {
+    max-width: 42rem;
+    line-height: 1.35;
+  }
+
+  .shinrai-email-reader-body {
+    max-width: 44rem;
+  }
+
+  .shinrai-email-message-plain {
+    line-height: 1.7;
+    letter-spacing: 0.01em;
+  }
+
+  :lang(ja) .shinrai-email-message,
+  :lang(ja) .shinrai-email-message-plain {
+    line-height: 1.75;
   }
 
   /* Rich email HTML rendering inside the reader pane.

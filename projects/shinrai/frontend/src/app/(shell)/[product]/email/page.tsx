@@ -237,6 +237,7 @@ function EmailPageInner() {
                     loading={loading}
                     detailLoading={detailLoading}
                     connected={connected}
+                    composeOpen={composeOpen}
                 />
             </div>
             <ComposeModal open={composeOpen} onClose={() => setComposeOpen(false)} />
