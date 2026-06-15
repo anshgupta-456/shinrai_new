@@ -18,8 +18,14 @@ memory `p10-elevation-plan-2026-06-15`). 4 tracks: **A** UI/UX · **B** bbox-eve
   (96.3% land correctly), hit@0.9 0.36 / hit@0.5 0.465; median 0.157 is a region-vs-cell granularity artifact (we extract finer
   than GT). Reusable regression gate. (`5058ffc`)
 - 🔑 **HF token** saved on WS (`~/.shinrai/hf.token` 0600 + product.env; never in git) — dev@shristyverse.com, verified.
-**→ NEXT (recommended order):** **C1** query-rewrite recall lever → **A2/A3** states+a11y → **B2** office-format rectangles →
-**D2–D4** meeting action-engine (structured minutes + action_items→task_create) → C2–C5 → D5–D8 → P11.
+- ✅ **P10·E DB DECISION: STAY SQLITE** (deep-research-verified, 109 agents; killed the pro-Postgres claims) +
+  GBrain `busy_timeout` hardening. Recorded in AGENTS §4 + memory `db-architecture-decision-2026-06-15`. (`ae357c0`)
+- ✅ **A2 + UI/UX live-audit fixes — all 7 chrome-VERIFIED on the live app** (`d276d2a`+`d23b255`): brain EmptyState ·
+  OAuth setup-dump collapsed off end-user pages (HIGH) · Meetings un-gated from Google (HIGH) · dup-label · JA nav メール ·
+  "1 chunk" plural · stray Settings link removed. (Deferred UI: dark-mode header gradient · JA `/suggest` chips locale — BE.)
+**→ NEXT (recommended order):** **C1** query-rewrite recall lever (designed; multi-query @ groundInBrain) → **A3** a11y +
+dark-header + JA-suggest-locale → **B2** office-format rectangles → **D2–D4** meeting action-engine → C2–C5 → D5–D8 → P11.
+Minor follow-up: `/agent/calendar/events` should honest-empty (not 502) when Google disconnected.
 (Carried: rotate tunnel token + Google secret · Google app verification · brand engraving.)
 
 ## ✅ 2026-06-15 (PM, final) — Option B fast-lane LIVE + IMAP fully verified
