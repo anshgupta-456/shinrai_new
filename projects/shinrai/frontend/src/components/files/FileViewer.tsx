@@ -15,6 +15,7 @@
  * Everything else → a general facts card + "ask SHINRAI about it" deep link.
  */
 import { Markdown } from "@/components/trace/Markdown";
+import { SkeletonFilePage } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
 import {
@@ -27,7 +28,7 @@ import {
     type PageImage,
 } from "@/lib/coreClient";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 const RENDERABLE = /\.(pdf|png|jpe?g|gif|webp|tiff?)$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|tiff?)$/i;
@@ -56,47 +57,31 @@ export function displayName(row: FileRow): string {
  *  table → <table> with a header row, sheet_heading → a bold sheet label. */
 function OfficePreview({ preview }: { preview: FilePreview }) {
     return (
-        <div className="space-y-3">
+        <div className="files-office-preview">
             {preview.blocks.map((block, i) => {
                 if (block.kind === "sheet_heading") {
                     return (
-                        <h3
-                            key={i}
-                            className="pt-2 text-xs font-semibold tracking-wide text-[var(--color-muted)] uppercase"
-                        >
+                        <h3 key={i} className="files-sheet-heading">
                             {block.text}
                         </h3>
                     );
                 }
                 if (block.kind === "table" && block.rows) {
                     return (
-                        <div
-                            key={i}
-                            className="overflow-x-auto rounded-md border border-[var(--line)]"
-                        >
-                            <table className="min-w-full text-xs">
+                        <div key={i} className="files-preview-table-wrap">
+                            <table className="files-preview-table">
                                 <thead>
-                                    <tr className="bg-[var(--surface-2,var(--surface))] font-medium">
+                                    <tr>
                                         {(block.rows[0] ?? []).map((cell, ci) => (
-                                            <th
-                                                key={ci}
-                                                className="px-2 py-1.5 text-left break-words whitespace-pre-wrap"
-                                            >
-                                                {cell}
-                                            </th>
+                                            <th key={ci}>{cell}</th>
                                         ))}
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {block.rows.slice(1).map((r, ri) => (
-                                        <tr key={ri} className="border-t border-[var(--line)]">
+                                        <tr key={ri}>
                                             {r.map((cell, ci) => (
-                                                <td
-                                                    key={ci}
-                                                    className="px-2 py-1.5 text-left break-words whitespace-pre-wrap"
-                                                >
-                                                    {cell}
-                                                </td>
+                                                <td key={ci}>{cell}</td>
                                             ))}
                                         </tr>
                                     ))}
@@ -108,16 +93,13 @@ function OfficePreview({ preview }: { preview: FilePreview }) {
                 if (block.kind === "paragraph" && block.text) {
                     if (preview.preview_kind === "text") {
                         return (
-                            <pre
-                                key={i}
-                                className="rounded-md border border-[var(--line)] p-3 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap"
-                            >
+                            <pre key={i} className="files-text-block">
                                 {block.text}
                             </pre>
                         );
                     }
                     return (
-                        <p key={i} className="text-sm leading-relaxed">
+                        <p key={i} className="files-paragraph">
                             {block.text}
                         </p>
                     );
@@ -129,7 +111,7 @@ function OfficePreview({ preview }: { preview: FilePreview }) {
 }
 
 export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void }) {
-    const { session, product, messages } = useApp();
+    const { session, product, messages, locale } = useApp();
     const [page, setPage] = useState(1);
     const [img, setImg] = useState<PageImage | null>(null);
     const [text, setText] = useState<string | null>(null);
@@ -153,18 +135,36 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
     const chunksIndexed =
         typeof meta.chunks_indexed === "number" ? meta.chunks_indexed : 0;
     const pageCount = typeof meta.page_count === "number" ? meta.page_count : null;
-    /* Non-rendered, non-textual, non-record docs (docx/xlsx/etc.) that WERE
-     * ingested → faithful original preview (and extracted-text fallback). */
     const extractable =
         !renderable && !textual && !recordMd && (chunksIndexed > 0 || hasBlob);
-    /* Office/text docs get a structured "original" preview via /preview. */
     const previewable = (textual || extractable) && !recordMd;
-    /* Extracted-text view is plausible for anything ingested or with a blob
-     * that's not a pure image (images have no meaningful text extraction). */
     const hasExtractedView = !recordMd && !isImage && (chunksIndexed > 0 || textual || extractable);
-    /* The toggle shows only when BOTH an original AND an extracted view exist:
-     * an ingested office/text doc, or a renderable PDF. Pure images → original only. */
     const showToggle = hasExtractedView && (renderable || previewable);
+
+    const copy = useMemo(
+        () => ({
+            viewMode: locale === "ja" ? "表示モード" : "View mode",
+            prevPage: locale === "ja" ? "前のページ" : "Previous page",
+            nextPage: locale === "ja" ? "次のページ" : "Next page",
+            pageOf: (p: number, total: number) =>
+                locale === "ja" ? `${p} / ${total} ページ` : `Page ${p} of ${total}`,
+            loadingOriginal: locale === "ja" ? "原本を読み込み中…" : "Loading original…",
+            loadingExtracted: locale === "ja" ? "抽出テキストを読み込み中…" : "Loading extracted text…",
+            noExtracted:
+                locale === "ja"
+                    ? "抽出テキストはまだありません。"
+                    : "No extracted text is available yet.",
+            noPreview:
+                locale === "ja"
+                    ? "このファイルのプレビューは利用できません。"
+                    : "Preview is not available for this file.",
+            indexedNote: (n: number) =>
+                locale === "ja"
+                    ? `${n}チャンクがナレッジベースに索引されています。`
+                    : `${n} chunk${n === 1 ? "" : "s"} indexed in the knowledge base.`,
+        }),
+        [locale],
+    );
 
     useEffect(() => {
         setPage(1);
@@ -195,7 +195,6 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
             };
         }
 
-        // Original mode.
         if (renderable) {
             void getFilePage(opts, row.file_id, page).then((r) => {
                 if (cancelled || !r) {
@@ -211,8 +210,6 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
             void getFilePreview(opts, row.file_id).then((p) => {
                 if (cancelled) return;
                 if (!p || p.preview_kind === "unsupported" || p.blocks.length === 0) {
-                    /* No structured original — fall back to the inline raw text for
-                     * textual formats, else mark unavailable (extracted-text tab still works). */
                     if (textual) {
                         void getFileContent(opts, row.file_id).then(async (b) => {
                             if (cancelled) return;
@@ -246,27 +243,32 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
     const loadingOriginal =
         mode === "original" &&
         !unavailable &&
+        !recordMd &&
         ((renderable && !img) || (previewable && preview === null && text === null));
     const loadingExtracted = mode === "extracted" && extracted === null && !unavailable;
+    const totalPages = pageCount ?? img?.pageCount ?? 1;
 
     return (
-        <div className="shinrai-card flex h-full min-h-0 flex-col">
-            <header className="flex items-center justify-between gap-2 border-b border-[var(--line)] px-4 py-3">
-                <h2 className="font-display min-w-0 truncate text-base font-semibold">
-                    {displayName(row)}
-                </h2>
-                <div className="flex shrink-0 items-center gap-1">
+        <div className="files-viewer shinrai-card flex h-full min-h-0 flex-col">
+            <header className="files-viewer-header">
+                <div className="files-viewer-title-wrap">
+                    <h2 className="files-viewer-title">{displayName(row)}</h2>
+                    {chunksIndexed > 0 && (
+                        <p className="files-viewer-indexed">{copy.indexedNote(chunksIndexed)}</p>
+                    )}
+                </div>
+                <div className="files-viewer-controls">
                     {showToggle && (
                         <div
                             role="tablist"
-                            aria-label="view mode"
-                            className="mr-1 flex items-center gap-0.5 rounded-md border border-[var(--line)] p-0.5"
+                            aria-label={copy.viewMode}
+                            className="files-view-toggle"
                         >
                             <button
                                 type="button"
                                 role="tab"
                                 aria-selected={mode === "original"}
-                                className={`shinrai-btn px-2 text-xs ${mode === "original" ? "shinrai-btn-primary" : "shinrai-btn-ghost"}`}
+                                className={`files-view-tab ${mode === "original" ? "files-view-tab-active" : ""}`}
                                 onClick={() => {
                                     setUnavailable(false);
                                     setMode("original");
@@ -278,7 +280,7 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                                 type="button"
                                 role="tab"
                                 aria-selected={mode === "extracted"}
-                                className={`shinrai-btn px-2 text-xs ${mode === "extracted" ? "shinrai-btn-primary" : "shinrai-btn-ghost"}`}
+                                className={`files-view-tab ${mode === "extracted" ? "files-view-tab-active" : ""}`}
                                 onClick={() => {
                                     setUnavailable(false);
                                     setMode("extracted");
@@ -288,107 +290,113 @@ export function FileViewer({ row, onClose }: { row: FileRow; onClose: () => void
                             </button>
                         </div>
                     )}
-                    {mode === "original" && img && img.pageCount > 1 && (
-                        <span className="mr-1 flex items-center gap-1 text-xs text-[var(--color-muted)]">
+                    {mode === "original" && img && totalPages > 1 && (
+                        <nav className="files-page-nav" aria-label={copy.viewMode}>
                             <button
                                 type="button"
-                                className="shinrai-btn shinrai-btn-ghost px-2"
+                                className="files-page-nav-btn"
                                 disabled={page <= 1}
-                                aria-label="previous page"
+                                aria-label={copy.prevPage}
                                 onClick={() => setPage((p) => p - 1)}
                             >
-                                ◀
+                                ‹
                             </button>
-                            <span className="tabular">
-                                {page} / {pageCount ?? img.pageCount}
+                            <span className="files-page-nav-label tabular">
+                                {copy.pageOf(page, totalPages)}
                             </span>
                             <button
                                 type="button"
-                                className="shinrai-btn shinrai-btn-ghost px-2"
-                                disabled={page >= img.pageCount}
-                                aria-label="next page"
+                                className="files-page-nav-btn"
+                                disabled={page >= totalPages}
+                                aria-label={copy.nextPage}
                                 onClick={() => setPage((p) => p + 1)}
                             >
-                                ▶
+                                ›
                             </button>
-                        </span>
+                        </nav>
                     )}
                     <button
                         type="button"
                         aria-label={messages.close}
-                        className="shinrai-btn shinrai-btn-ghost px-2 text-xs"
+                        className="files-viewer-close shinrai-btn shinrai-btn-ghost"
                         onClick={onClose}
                     >
                         ×
                     </button>
                 </div>
             </header>
-            <div className="min-h-0 flex-1 overflow-y-auto p-4">
+            <div className="files-viewer-body min-h-0 flex-1 overflow-y-auto">
                 {mode === "original" && renderable && img && (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <img
                         src={img.url}
                         alt={displayName(row)}
-                        className="block w-full rounded border border-[var(--line)]"
+                        className="files-page-image"
                     />
                 )}
                 {mode === "original" && previewable && preview && (
                     <OfficePreview preview={preview} />
                 )}
                 {mode === "original" && previewable && !preview && text !== null && (
-                    <pre className="text-xs leading-relaxed whitespace-pre-wrap">{text}</pre>
+                    <pre className="files-text-block">{text}</pre>
                 )}
                 {loadingOriginal && (
-                    <div className="space-y-2" aria-hidden="true">
-                        <div className="shinrai-skeleton h-4 w-32" />
-                        <div className="shinrai-skeleton aspect-[4/3] w-full rounded-lg" />
+                    <div role="status" aria-live="polite" aria-label={copy.loadingOriginal}>
+                        <SkeletonFilePage pdf={renderable && !isImage} />
                     </div>
                 )}
                 {mode === "extracted" && extracted !== null && (
-                    <div className="space-y-2">
-                        <p className="text-xs text-[var(--color-muted)]">
-                            {messages.extractedTextNote}
-                        </p>
-                        <pre className="text-xs leading-relaxed whitespace-pre-wrap">
-                            {extracted}
-                        </pre>
+                    <div className="files-extracted-wrap">
+                        <p className="files-extracted-note">{messages.extractedTextNote}</p>
+                        <pre className="files-extracted-text">{extracted}</pre>
                     </div>
                 )}
                 {loadingExtracted && (
-                    <div className="space-y-2" aria-hidden="true">
-                        <div className="shinrai-skeleton h-4 w-40" />
-                        <div className="shinrai-skeleton h-3 w-full" />
-                        <div className="shinrai-skeleton h-3 w-5/6" />
-                        <div className="shinrai-skeleton h-3 w-4/6" />
+                    <div role="status" aria-live="polite" aria-label={copy.loadingExtracted}>
+                        <SkeletonFilePage pdf={false} />
                     </div>
                 )}
                 {recordMd && !renderable && !textual && (
-                    <Markdown
-                        content={recordMd}
-                        citations={[]}
-                        activeRef={null}
-                        onCitationClick={() => undefined}
-                    />
-                )}
-                {((!hasBlob && !recordMd && !extractable) || unavailable) && (
-                    <div className="space-y-3 text-sm">
-                        <p className="text-[var(--color-muted)]">{messages.noPreview}</p>
-                        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs">
-                            <dt className="text-[var(--color-muted)]">{messages.fileKind}</dt>
-                            <dd>{row.kind}</dd>
-                            <dt className="text-[var(--color-muted)]">{messages.fileSize}</dt>
-                            <dd className="tabular">{row.size_bytes} B</dd>
-                            <dt className="text-[var(--color-muted)]">{messages.fileDate}</dt>
-                            <dd className="tabular">{row.created_at}</dd>
-                        </dl>
-                        <Link
-                            className="shinrai-btn shinrai-btn-ghost text-xs"
-                            href={`${productPath(product, "assistant")}?prefill=${encodeURIComponent(`${displayName(row)}: `)}`}
-                        >
-                            {messages.askAboutFile}
-                        </Link>
+                    <div className="files-record-md">
+                        <Markdown
+                            content={recordMd}
+                            citations={[]}
+                            activeRef={null}
+                            onCitationClick={() => undefined}
+                        />
                     </div>
                 )}
+                {mode === "extracted" && unavailable && (
+                    <div className="files-viewer-empty">
+                        <p>{copy.noExtracted}</p>
+                    </div>
+                )}
+                {mode === "original" &&
+                    ((!hasBlob && !recordMd && !extractable) || unavailable) &&
+                    !loadingOriginal &&
+                    !recordMd && (
+                        <div className="files-viewer-empty">
+                            <p>{copy.noPreview}</p>
+                            <dl className="files-viewer-facts">
+                                <dt>{messages.fileKind}</dt>
+                                <dd>{row.kind}</dd>
+                                <dt>{messages.fileSize}</dt>
+                                <dd className="tabular">{row.size_bytes} B</dd>
+                                <dt>{messages.fileDate}</dt>
+                                <dd className="tabular">
+                                    {new Date(row.created_at).toLocaleDateString(
+                                        locale === "ja" ? "ja-JP" : "en-US",
+                                    )}
+                                </dd>
+                            </dl>
+                            <Link
+                                className="shinrai-btn shinrai-btn-ghost files-ask-link"
+                                href={`${productPath(product, "assistant")}?prefill=${encodeURIComponent(`${displayName(row)}: `)}`}
+                            >
+                                {messages.askAboutFile}
+                            </Link>
+                        </div>
+                    )}
             </div>
         </div>
     );

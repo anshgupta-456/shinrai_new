@@ -60,14 +60,20 @@ function FilesPageInner() {
                     ]}
                 />
             </div>
-            <div className="flex min-h-0 flex-1 gap-4 p-4 md:px-5">
+            <div className="files-page-layout flex min-h-0 flex-1 gap-4 p-4 md:px-5">
                 <div
-                    className={`min-h-0 overflow-y-auto ${selected ? "hidden lg:block lg:w-1/2" : "flex-1"}`}
+                    className={`files-page-list min-h-0 overflow-y-auto ${
+                        selected ? "hidden lg:block lg:w-1/2" : "flex-1"
+                    }`}
                 >
-                    <FilesView onSelect={setSelected} initialFileId={fileParam} />
+                    <FilesView
+                        onSelect={setSelected}
+                        initialFileId={fileParam}
+                        viewerOpen={selected !== null}
+                    />
                 </div>
                 {selected && (
-                    <div className="min-h-0 flex-1">
+                    <div className="files-page-viewer min-h-0 flex-1">
                         <FileViewer row={selected} onClose={() => setSelected(null)} />
                     </div>
                 )}
