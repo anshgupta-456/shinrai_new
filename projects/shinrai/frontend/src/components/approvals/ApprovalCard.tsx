@@ -3,7 +3,10 @@
 import type { ApprovalActionKind } from "@core-events";
 import { HankoSeal } from "@/components/brand/HankoSeal";
 import { useApp } from "@/lib/app-context";
+import type { Messages } from "@/lib/i18n";
+import { productPath } from "@/lib/product-routes";
 import { approveDraft, rejectDraft } from "@/lib/coreClient";
+import Link from "next/link";
 import { useState, type ReactNode } from "react";
 
 export interface ApprovalDraftView {
@@ -31,6 +34,65 @@ const ACTION_KIND_LABELS: Record<ApprovalActionKind, { en: string; ja: string }>
     grading_commit: { en: "Commit grade", ja: "採点確定" },
     exam_publish: { en: "Publish exam", ja: "試験公開" },
 };
+
+type ApprovalErrorView =
+    | { kind: "text"; message: string }
+    | { kind: "no_email"; message: string };
+
+const BODY_TRUNCATE = 140;
+
+function extractErrorBody(raw: string): string {
+    const match = /^(?:approve|reject)\s+\d+:\s*/i.exec(raw);
+    return (match ? raw.slice(match[0].length) : raw).trim();
+}
+
+function parseApprovalErrorPayload(raw: string): { error?: string; reason?: string } | null {
+    const body = extractErrorBody(raw);
+    if (!body.startsWith("{")) return null;
+    try {
+        const parsed = JSON.parse(body) as { error?: string; reason?: string };
+        if (typeof parsed !== "object" || parsed === null) return null;
+        return parsed;
+    } catch {
+        return null;
+    }
+}
+
+/** Map BE JSON reason codes to calm copy — never surface raw HTML/long bodies. */
+function resolveApprovalError(raw: string, messages: Messages): ApprovalErrorView {
+    if (raw.includes("not_pending")) {
+        return { kind: "text", message: messages.draftNotPending };
+    }
+
+    const payload = parseApprovalErrorPayload(raw);
+    if (payload) {
+        if (payload.error === "executor_failed") {
+            return { kind: "text", message: messages.executorFailed };
+        }
+        if (payload.error === "executor_unavailable") {
+            return { kind: "text", message: messages.approvalExecutorUnavailable };
+        }
+        if (
+            payload.reason === "no_email_account" ||
+            (payload.error === "executor_precondition" && payload.reason === "no_email_account")
+        ) {
+            return { kind: "no_email", message: messages.approvalNoEmailAccount };
+        }
+    }
+
+    const scan = extractErrorBody(raw).slice(0, BODY_TRUNCATE);
+    if (scan.includes("executor_failed")) {
+        return { kind: "text", message: messages.executorFailed };
+    }
+    if (scan.includes("executor_unavailable")) {
+        return { kind: "text", message: messages.approvalExecutorUnavailable };
+    }
+    if (scan.includes("no_email_account")) {
+        return { kind: "no_email", message: messages.approvalNoEmailAccount };
+    }
+
+    return { kind: "text", message: messages.approvalGenericFailed };
+}
 
 function actionKindLabel(kind: ApprovalActionKind, locale: string): string {
     const row = ACTION_KIND_LABELS[kind];
@@ -124,7 +186,7 @@ export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
     const { session, product, messages, locale } = useApp();
     const [busy, setBusy] = useState<"approve" | "reject" | null>(null);
     const [stamped, setStamped] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const [error, setError] = useState<ApprovalErrorView | null>(null);
 
     if (!session) return null;
 
@@ -149,13 +211,7 @@ export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
             setBusy(null);
         } catch (e) {
             const raw = e instanceof Error ? e.message : "";
-            setError(
-                raw.includes("executor_failed")
-                    ? messages.executorFailed
-                    : raw.includes("not_pending")
-                      ? messages.draftNotPending
-                      : raw || "failed",
-            );
+            setError(resolveApprovalError(raw, messages));
             setBusy(null);
         }
     };
@@ -194,7 +250,19 @@ export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
                     <p className="whitespace-pre-wrap">{draft.summary}</p>
                 )}
             </div>
-            {error && <p className="mt-2 text-sm text-[var(--color-danger)]">{error}</p>}
+            {error && (
+                <div className="approval-error" role="alert">
+                    <p>{error.message}</p>
+                    {error.kind === "no_email" && (
+                        <Link
+                            href={productPath(product, "email")}
+                            className="approval-error-link"
+                        >
+                            {messages.approvalConnectEmailLink} →
+                        </Link>
+                    )}
+                </div>
+            )}
             <div className="approval-card-actions">
                 <button
                     type="button"
