@@ -1763,6 +1763,383 @@ body {
     margin-top: 0;
   }
 
+  /* Brain knowledge console — ranked chunks + bbox evidence */
+  .brain-search-form {
+    display: flex;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  .brain-search-field-wrap {
+    position: relative;
+    min-width: 0;
+    flex: 1;
+  }
+
+  .brain-search-field {
+    width: 100%;
+    border-radius: 0.75rem;
+    border: 1px solid var(--glass-border);
+    background: color-mix(in srgb, var(--line) 14%, transparent);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.2);
+    backdrop-filter: blur(var(--glass-blur)) saturate(1.2);
+    padding: 0.75rem 2.25rem 0.75rem 1rem;
+    font-size: 0.875rem;
+    color: var(--fg);
+    transition:
+      border-color var(--duration-fast) var(--ease-out-soft),
+      box-shadow var(--duration-fast) var(--ease-out-soft);
+  }
+
+  .brain-search-field::placeholder {
+    color: var(--color-muted);
+  }
+
+  .brain-search-field:focus-visible {
+    outline: none;
+    border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+
+  .brain-search-clear {
+    position: absolute;
+    top: 50%;
+    right: 0.5rem;
+    display: flex;
+    height: 1.5rem;
+    width: 1.5rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 0.375rem;
+    border: none;
+    background: transparent;
+    font-size: 1.125rem;
+    line-height: 1;
+    color: var(--color-muted);
+    transform: translateY(-50%);
+    cursor: pointer;
+    transition: color var(--duration-fast) var(--ease-out-soft);
+  }
+
+  .brain-search-clear:hover {
+    color: var(--fg);
+  }
+
+  .brain-search-clear:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 18%, transparent);
+  }
+
+  .brain-search-submit {
+    flex-shrink: 0;
+    padding-inline: 1.25rem;
+  }
+
+  .brain-search-hint {
+    margin-top: 0.375rem;
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+  }
+
+  .brain-error {
+    margin-top: 0.75rem;
+    font-size: 0.875rem;
+    color: var(--color-danger);
+  }
+
+  .brain-empty-presearch {
+    padding-block: 2.5rem;
+  }
+
+  .brain-results-wrap {
+    margin-top: 0.25rem;
+  }
+
+  .brain-results-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    margin-bottom: 0.75rem;
+  }
+
+  .brain-results-count {
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-muted);
+  }
+
+  .brain-degrade-note {
+    margin: 0;
+    max-width: 36rem;
+    font-size: 0.6875rem;
+    line-height: 1.45;
+    color: var(--color-muted);
+  }
+
+  .brain-results-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.625rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .brain-result-row {
+    border-radius: 0.875rem;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    padding: 0.875rem 1rem;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      border-color var(--duration-fast) var(--ease-out-soft),
+      box-shadow var(--duration-fast) var(--ease-out-soft);
+  }
+
+  .brain-result-row:hover {
+    border-color: color-mix(in srgb, var(--accent) 22%, var(--line));
+  }
+
+  .brain-result-row:focus-visible {
+    outline: none;
+    border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+
+  .brain-result-row-focused {
+    border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+  }
+
+  .brain-result-row-expanded {
+    border-color: color-mix(in srgb, var(--accent) 48%, var(--line));
+    box-shadow: 0 1px 0 color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+
+  .brain-result-header {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+  }
+
+  .brain-result-meta {
+    display: flex;
+    min-width: 0;
+    align-items: baseline;
+    gap: 0.5rem;
+  }
+
+  .brain-result-rank {
+    flex-shrink: 0;
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: var(--accent);
+  }
+
+  .brain-result-title {
+    min-width: 0;
+    flex: 1;
+    font-family: var(--font-display);
+    font-size: 0.875rem;
+    font-weight: 600;
+    line-height: 1.35;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .brain-result-page {
+    flex-shrink: 0;
+    font-size: 0.6875rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-muted);
+  }
+
+  .brain-relevance {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .brain-relevance-label {
+    flex-shrink: 0;
+    font-size: 0.625rem;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .brain-relevance-track {
+    min-width: 0;
+    flex: 1;
+    max-width: 8rem;
+    height: 0.25rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--line) 55%, transparent);
+    overflow: hidden;
+  }
+
+  .brain-relevance-fill {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--accent) 72%, var(--fg));
+    transition: width var(--duration-normal) var(--ease-out-soft);
+  }
+
+  .brain-chunk-text {
+    margin: 0.625rem 0 0;
+    font-size: 0.8125rem;
+    line-height: 1.55;
+    color: var(--color-muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .brain-result-row-expanded .brain-chunk-text {
+    display: block;
+    -webkit-line-clamp: unset;
+    color: var(--fg);
+  }
+
+  :lang(ja) .brain-chunk-text {
+    line-height: 1.7;
+  }
+
+  .brain-evidence-panel {
+    margin-top: 0.875rem;
+    padding-top: 0.875rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .brain-ask-btn {
+    margin-top: 0.75rem;
+    font-size: 0.75rem;
+  }
+
+  .brain-result-skeleton-card {
+    border-radius: 0.875rem;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    padding: 0.875rem 1rem;
+  }
+
+  .brain-memory-panel {
+    border-radius: 1rem;
+    border: 1px solid var(--glass-border);
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.3);
+    backdrop-filter: blur(var(--glass-blur)) saturate(1.3);
+    padding: 1rem 1.125rem;
+  }
+
+  @media (min-width: 768px) {
+    .brain-memory-panel {
+      padding: 1.125rem 1.25rem;
+    }
+  }
+
+  .brain-memory-header {
+    margin-bottom: 0.75rem;
+  }
+
+  .brain-memory-title-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .brain-memory-icon {
+    display: flex;
+    color: var(--accent);
+  }
+
+  .brain-memory-title {
+    font-family: var(--font-display);
+    font-size: 0.875rem;
+    font-weight: 600;
+  }
+
+  .brain-memory-count {
+    margin-left: auto;
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+  }
+
+  .brain-memory-hint {
+    margin: 0.375rem 0 0;
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: var(--color-muted);
+  }
+
+  .brain-memory-readonly {
+    margin: 0.375rem 0 0;
+    font-size: 0.6875rem;
+    color: color-mix(in srgb, var(--color-muted) 88%, transparent);
+  }
+
+  .brain-memory-empty {
+    margin: 0;
+    padding: 0.5rem 0;
+    font-size: 0.8125rem;
+    color: var(--color-muted);
+  }
+
+  .brain-memory-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .brain-memory-card {
+    border-radius: 0.75rem;
+    border: 1px solid var(--line);
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    padding: 0.75rem 0.875rem;
+  }
+
+  .brain-memory-content {
+    margin: 0;
+    font-size: 0.8125rem;
+    line-height: 1.55;
+    color: var(--fg);
+  }
+
+  :lang(ja) .brain-memory-content {
+    line-height: 1.7;
+  }
+
+  .brain-memory-meta {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    margin: 0.5rem 0 0;
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+  }
+
+  .brain-memory-meta-dot {
+    width: 0.25rem;
+    height: 0.25rem;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .brain-relevance-fill {
+      transition: none;
+    }
+  }
+
 /* the hanko is PRESSED, not dropped — one decisive thump, no bounce */
 @keyframes hanko-stamp {
   0% {

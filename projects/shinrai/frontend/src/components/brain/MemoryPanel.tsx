@@ -10,12 +10,47 @@
  * an edu session. Best-effort: any failure collapses the panel silently — it is
  * additive context, never load-bearing.
  */
+import { NavIconBrain } from "@/components/ui/NavIcons";
 import { useApp } from "@/lib/app-context";
 import { listMemoryFacts, type MemoryFact } from "@/lib/coreClient";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+
+function formatRelative(iso: string, locale: string): string {
+    const then = new Date(iso).getTime();
+    if (Number.isNaN(then)) return "";
+    const diffMs = Date.now() - then;
+    const days = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+    if (locale === "ja") {
+        if (days < 1) return "今日";
+        if (days === 1) return "昨日";
+        if (days < 30) return `${days}日前`;
+        return new Date(iso).toLocaleDateString("ja-JP", { month: "short", day: "numeric" });
+    }
+    if (days < 1) return "today";
+    if (days === 1) return "yesterday";
+    if (days < 30) return `${days}d ago`;
+    return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+function MemoryFactCard({ fact, locale }: { fact: MemoryFact; locale: string }) {
+    const seen = formatRelative(fact.last_seen || fact.first_seen, locale);
+    const seenLabel = locale === "ja" ? `最終更新 ${seen}` : `Updated ${seen}`;
+
+    return (
+        <li className="brain-memory-card">
+            <p className="brain-memory-content">{fact.content}</p>
+            {seen && (
+                <p className="brain-memory-meta">
+                    <span className="brain-memory-meta-dot" aria-hidden="true" />
+                    <span>{seenLabel}</span>
+                </p>
+            )}
+        </li>
+    );
+}
 
 export function MemoryPanel() {
-    const { session, product, messages } = useApp();
+    const { session, product, messages, locale } = useApp();
     const [facts, setFacts] = useState<MemoryFact[] | null>(null);
 
     useEffect(() => {
@@ -31,34 +66,41 @@ export function MemoryPanel() {
         return () => {
             cancelled = true;
         };
-        // token + product are the only inputs (both primitives — no render loop).
     }, [session, product]);
 
-    // Collapse entirely when memory is unavailable (grounding off / brain down).
+    const readOnlyNote = useMemo(
+        () =>
+            locale === "ja"
+                ? "読み取り専用 — 事実は会話から自動的に学習されます。"
+                : "Read-only — facts are learned automatically from your conversations.",
+        [locale],
+    );
+
     if (facts === null) return null;
 
     return (
-        <section className="glass-panel rounded-2xl p-4 md:p-5">
-            <div className="mb-1 flex items-center gap-2">
-                <span aria-hidden className="text-base">🧠</span>
-                <h2 className="font-display text-sm font-semibold">{messages.memoryPanelTitle}</h2>
-                {facts.length > 0 && (
-                    <span className="tabular ml-auto text-xs text-[var(--color-muted)]">{facts.length}</span>
-                )}
-            </div>
-            <p className="mb-3 text-xs text-[var(--color-muted)]">{messages.memoryPanelHint}</p>
+        <section className="brain-memory-panel" aria-labelledby="brain-memory-heading">
+            <header className="brain-memory-header">
+                <div className="brain-memory-title-row">
+                    <span className="brain-memory-icon" aria-hidden="true">
+                        <NavIconBrain className="h-4 w-4" />
+                    </span>
+                    <h2 id="brain-memory-heading" className="brain-memory-title">
+                        {messages.memoryPanelTitle}
+                    </h2>
+                    {facts.length > 0 && (
+                        <span className="brain-memory-count tabular">{facts.length}</span>
+                    )}
+                </div>
+                <p className="brain-memory-hint">{messages.memoryPanelHint}</p>
+                <p className="brain-memory-readonly">{readOnlyNote}</p>
+            </header>
             {facts.length === 0 ? (
-                <p className="py-2 text-sm text-[var(--color-muted)]">{messages.memoryPanelEmpty}</p>
+                <p className="brain-memory-empty">{messages.memoryPanelEmpty}</p>
             ) : (
-                <ul className="space-y-2">
+                <ul className="brain-memory-list">
                     {facts.map((f) => (
-                        <li
-                            key={f.fact_id}
-                            className="shinrai-card flex items-start gap-2 p-3 text-sm"
-                        >
-                            <span aria-hidden className="mt-0.5 text-[var(--accent)]">•</span>
-                            <span className="min-w-0 flex-1">{f.content}</span>
-                        </li>
+                        <MemoryFactCard key={f.fact_id} fact={f} locale={locale} />
                     ))}
                 </ul>
             )}

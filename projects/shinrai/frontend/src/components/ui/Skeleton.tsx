@@ -85,6 +85,31 @@ export function SkeletonCalendarGrid() {
     );
 }
 
+/** Ranked knowledge hits while GBrain search runs. */
+export function SkeletonBrainResults({ count = 5 }: { count?: number }) {
+    return (
+        <ul className="brain-results-skeleton space-y-3" aria-hidden="true">
+            {Array.from({ length: count }, (_, i) => (
+                <li key={i} className="brain-result-skeleton-card">
+                    <div className="flex items-center justify-between gap-3">
+                        <div className="flex min-w-0 flex-1 items-center gap-2">
+                            <Skeleton className="h-4 w-6 shrink-0 rounded" />
+                            <Skeleton className="h-4 w-2/5" />
+                        </div>
+                        <Skeleton className="h-3 w-12 shrink-0" />
+                    </div>
+                    <Skeleton className="mt-2 h-2 w-24" />
+                    <div className="mt-3 space-y-2">
+                        <Skeleton className="h-3 w-full" />
+                        <Skeleton className="h-3 w-[92%]" />
+                        <Skeleton className="h-3 w-4/5" />
+                    </div>
+                </li>
+            ))}
+        </ul>
+    );
+}
+
 export function LoadingPane({ label }: { label: string }) {
     return (
         <div

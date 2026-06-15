@@ -38,7 +38,10 @@ function BrainPageInner() {
                     ]}
                 />
             </div>
-            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4 md:px-5">
+            <div
+                className="brain-page-scroll min-h-0 flex-1 space-y-5 overflow-y-auto p-4 md:px-5"
+                aria-label={messages.brain}
+            >
                 <BrainSearch onSelect={setSelected} initialQuery={q} key={q ?? "_"} />
                 <MemoryPanel />
             </div>
