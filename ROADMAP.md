@@ -188,6 +188,24 @@ deep-research 3-4× speedup, full IMAP verify. Live on the public domains.
       + pgvector + pg_search(BM25) + PGroonga/Lindera(CJK), **schema-per-ns** (NOT row-level tenant_id — that
       pgvector-HNSW-filter claim was refuted 0-3). bge-m3 already self-hosted → no re-embed. Documented, not built.
 
+### P10·F — SURVIVABILITY + MEMORY + SELF-LEARNING (deep-research 2026-06-15; memory `survivability-memory-learning-2026-06-15`)
+- [ ] **F1 (CRITICAL) crash-consistent SQLite backup.** Naive restic-snapshot of a LIVE WAL `.db` is NOT
+      crash-consistent (a commit can live only in `-wal` → torn/corrupt restore). Fix: WAL-checkpoint + online
+      `.backup`/`sqlite3_rsync` before the restic snapshot, OR **Litestream** continuous replication to a LOCAL
+      separate volume (file/sftp/NAS — ZERO cloud) for point-in-time recovery between daily snapshots. Per Core-BE
+      DB + per-(tenant×product) GBrain DB. (VACUUM INTO as crash-consistent was REFUTED — don't rely on it.)
+- [ ] **F2 ransomware/accidental-delete defense at the filesystem layer** (air-gapped = no cloud object-lock):
+      append-only/immutable `chattr +a/+i` / ZFS read-only snapshots / WORM-or-removable for one restic copy +
+      AUTOMATE the monthly restore-drill. (The direct 2026-06-10-wipe lesson.)
+- [ ] **F3 memory SOTA patterns** (in the ns-gated SQLite, same backup unit): importance-weighted adaptive
+      forgetting/decay (FadeMem) · LLM-guided conflict resolution (compatible/contradictory/subsumes + temporal
+      suppression) when facts change · append-only bitemporal audit trail (TOKI — preserve superseded facts) ·
+      pre-consolidation write-validation gate (SSGM — never commit memory passively). Edu⟂Corp zero-leak preserved.
+- [ ] **F4 safe self-learning** (research VALIDATED the propose-only kaizen doctrine; autonomous self-evolution =
+      "misevolution" → weight/scaffolding self-rewrite stays REJECTED): add memory-resident, no-weight, human-gated
+      techniques — Reflexion-style verbal self-reflection stored in memory + an OFFLINE distilled experience/skill
+      library (RAG-over-past-approved-solutions); every change a kaizen branch a human merges.
+
 ### P11 — DEFERRED / EVAL-GATED
 - [ ] Graph-RAG / entity-relation + `section_path` hierarchy (only if it lifts the P10·C baseline).
 - [ ] Vision-assist OCR (await upstream per-request thinking budget).
