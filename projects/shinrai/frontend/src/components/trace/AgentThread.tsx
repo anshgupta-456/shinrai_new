@@ -28,6 +28,8 @@ export interface TraceTurn {
      *  labelled in the BE; founder UX directive 2026-06-11). */
     thinking?: string;
     thinkingMs?: number;
+    /** Client-only: when the assistant turn began streaming (for thinking duration). */
+    thinkingStartedAt?: number;
     drafts: ApprovalDraftView[];
     citations: AnswerCitation[];
     verifications: Record<number, CitationVerification>;
@@ -198,7 +200,7 @@ export function AgentThread({
                                 {messages.thinkingNow}
                             </p>
                         )}
-                        {!turn.streaming && (turn.thinking || turn.thinkingMs) && (
+                        {!turn.streaming && (typeof turn.thinkingMs === "number" || turn.thinking) && (
                             <p className="thought-duration">
                                 <ClockGlyph />
                                 {typeof turn.thinkingMs === "number" ? (

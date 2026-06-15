@@ -4,6 +4,28 @@ export function Skeleton({ className = "" }: { className?: string }) {
     return <div className={`shinrai-skeleton ${className}`.trim()} aria-hidden="true" />;
 }
 
+/** Staggered turn placeholders while an existing chat hydrates. */
+export function SkeletonChatTurns() {
+    return (
+        <div className="flex flex-col gap-6 skeleton-chat-turns" aria-hidden="true">
+            <div className="flex justify-end">
+                <Skeleton className="h-14 w-[min(100%,14rem)] rounded-xl" />
+            </div>
+            <div className="space-y-2.5">
+                <Skeleton className="h-28 w-[min(100%,28rem)] rounded-xl" />
+                <Skeleton className="h-3 w-20" />
+            </div>
+            <div className="flex justify-end">
+                <Skeleton className="h-10 w-[min(100%,10rem)] rounded-xl" />
+            </div>
+            <div className="space-y-2.5">
+                <Skeleton className="h-20 w-[min(100%,22rem)] rounded-xl" />
+                <Skeleton className="h-3 w-16" />
+            </div>
+        </div>
+    );
+}
+
 export function SkeletonText({ lines = 3 }: { lines?: number }) {
     return (
         <div className="space-y-2.5" aria-hidden="true">

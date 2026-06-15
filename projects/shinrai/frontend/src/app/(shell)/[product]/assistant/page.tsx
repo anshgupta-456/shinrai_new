@@ -4,6 +4,7 @@ import { AgentThread, type TraceTurn } from "@/components/trace/AgentThread";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { ChatHistoryRail } from "@/components/chat/ChatHistoryRail";
 import { toast } from "@/components/shell/Toast";
+import { SkeletonChatTurns } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import {
     starterSuggestions,
@@ -13,18 +14,20 @@ import {
     getChatTurns,
     getActiveRun,
     getSuggestions,
-    ingestFile,
     listChats,
     postTurn,
     resumeRun,
     stopRun,
     upsertChat,
     type ChatRow,
+    type FileRow,
 } from "@/lib/coreClient";
 import { reduceTurnEvent, uiControlOf } from "@/lib/turnReducer";
 import { NavIconAssistant } from "@/components/ui/NavIcons";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+const PRODUCT_HEADER = "x-shinrai-product";
 
 function newId() {
     return `chat_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
@@ -40,6 +43,75 @@ function emptyTurn(id: string, role: "user" | "assistant", content = ""): TraceT
         verifications: {},
         planSteps: [],
     };
+}
+
+function streamingAssistantTurn(id: string, extra?: Partial<TraceTurn>): TraceTurn {
+    return {
+        ...emptyTurn(id, "assistant"),
+        streaming: true,
+        thinkingStartedAt: Date.now(),
+        ...extra,
+    };
+}
+
+/** Client-side thinking duration when thinking_summary never arrives from SSE. */
+function applyClientThinkingTiming(prev: TraceTurn, next: TraceTurn): TraceTurn {
+    if (next.role !== "assistant") return next;
+    if (typeof next.thinkingMs === "number") return next;
+    const started = next.thinkingStartedAt ?? prev.thinkingStartedAt;
+    if (!started) return next;
+    const firstContent = !prev.content && Boolean(next.content);
+    const streamEnded = prev.streaming && !next.streaming;
+    if (!firstContent && !streamEnded) {
+        return started !== next.thinkingStartedAt ? { ...next, thinkingStartedAt: started } : next;
+    }
+    return {
+        ...next,
+        thinkingStartedAt: started,
+        thinkingMs: Math.max(0, Date.now() - started),
+    };
+}
+
+function mapTurnEvent(prev: TraceTurn, ev: Record<string, unknown>): TraceTurn {
+    return applyClientThinkingTiming(prev, reduceTurnEvent(prev, ev));
+}
+
+/** Upload with XHR progress — same endpoint as ingestFile; presentation-only timing. */
+function ingestFileWithProgress(
+    token: string,
+    product: string,
+    file: File,
+    onProgress: (pct: number) => void,
+): Promise<{ file: FileRow; chunks_indexed: number }> {
+    return new Promise((resolve, reject) => {
+        const q = new URLSearchParams({ filename: file.name });
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `/agent/ingest?${q}`);
+        xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+        xhr.setRequestHeader(PRODUCT_HEADER, product);
+        xhr.upload.addEventListener("progress", (e) => {
+            if (e.lengthComputable && e.total > 0) {
+                onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+            } else if (e.loaded > 0) {
+                onProgress(50);
+            }
+        });
+        xhr.addEventListener("load", () => {
+            if (xhr.status >= 200 && xhr.status < 300) {
+                try {
+                    onProgress(100);
+                    resolve(JSON.parse(xhr.responseText) as { file: FileRow; chunks_indexed: number });
+                } catch {
+                    reject(new Error("ingest parse error"));
+                }
+                return;
+            }
+            reject(new Error(`ingest ${xhr.status}: ${String(xhr.responseText).slice(0, 160)}`));
+        });
+        xhr.addEventListener("error", () => reject(new Error("ingest network error")));
+        xhr.addEventListener("abort", () => reject(new Error("ingest aborted")));
+        xhr.send(file);
+    });
 }
 
 // A resumed run whose runtime died never emits run_finished — resumeRun would tail
@@ -69,6 +141,7 @@ export default function AssistantPage() {
     const [railOpen, setRailOpen] = useState(false);
     const [activeSource, setActiveSource] = useState<{ turnId: string; ref: number } | null>(null);
     const [suggestions, setSuggestions] = useState<AssistantSuggestion[]>([]);
+    const [hydrating, setHydrating] = useState(false);
 
     const opts = session ? { token: session.token, product } : null;
     const heroSuggestions = useMemo(
@@ -87,7 +160,9 @@ export default function AssistantPage() {
     const openChat = useCallback(
         async (id: string) => {
             if (!opts) return;
+            setHydrating(true);
             setChatId(id);
+            setTurns([]);
             setActiveSource(null);
             setWebEnabled(false); // web is opt-in per conversation — start OFF
             try {
@@ -100,6 +175,8 @@ export default function AssistantPage() {
                 );
             } catch {
                 setTurns([]);
+            } finally {
+                setHydrating(false);
             }
             setSuggestions([]);
             if (opts) {
@@ -118,7 +195,7 @@ export default function AssistantPage() {
                     const rid = `resume_${active.run_id}`;
                     setTurns((prev) => [
                         ...prev,
-                        { ...emptyTurn(rid, "assistant"), persona: active.persona, streaming: true },
+                        streamingAssistantTurn(rid, { persona: active.persona }),
                     ]);
                     abortRef.current = new AbortController();
                     const ac = abortRef.current;
@@ -130,7 +207,13 @@ export default function AssistantPage() {
                         idle = setTimeout(() => {
                             ac.abort();
                             runIdRef.current = null;
-                            setTurns((prev) => prev.map((t) => (t.id === rid ? { ...t, streaming: false } : t)));
+                            setTurns((prev) =>
+                                prev.map((t) => {
+                                    if (t.id !== rid) return t;
+                                    const ended = applyClientThinkingTiming(t, { ...t, streaming: false });
+                                    return { ...ended, streaming: false };
+                                }),
+                            );
                         }, RESUME_IDLE_MS);
                     };
                     armIdle();
@@ -142,11 +225,19 @@ export default function AssistantPage() {
                         (ev) => {
                             armIdle(); // progress → reset the idle guard
                             if (uiControlOf(ev)) return;
-                            setTurns((prev) => prev.map((t) => (t.id === rid ? reduceTurnEvent(t, ev) : t)));
+                            setTurns((prev) =>
+                                prev.map((t) => (t.id === rid ? mapTurnEvent(t, ev) : t)),
+                            );
                         },
                     )
                         .catch(() => {
-                            setTurns((prev) => prev.map((t) => (t.id === rid ? { ...t, streaming: false } : t)));
+                            setTurns((prev) =>
+                                prev.map((t) => {
+                                    if (t.id !== rid) return t;
+                                    const ended = applyClientThinkingTiming(t, { ...t, streaming: false });
+                                    return { ...ended, streaming: false };
+                                }),
+                            );
                         })
                         .finally(() => clearTimeout(idle));
                 }
@@ -161,6 +252,7 @@ export default function AssistantPage() {
         if (!opts) return;
         const id = newId();
         await upsertChat(opts, { chat_id: id, title: "" }).catch(() => undefined);
+        setHydrating(false);
         setTurns([]);
         setChatId(id);
         setWebEnabled(false); // web is opt-in per conversation — start OFF
@@ -226,7 +318,7 @@ export default function AssistantPage() {
             return [
                 ...base,
                 emptyTurn(`u_${Date.now()}`, "user", text),
-                { ...emptyTurn(assistantId, "assistant"), streaming: true },
+                streamingAssistantTurn(assistantId),
             ];
         });
         setActiveSource(null);
@@ -259,7 +351,7 @@ export default function AssistantPage() {
                         return;
                     }
                     setTurns((prev) =>
-                        prev.map((t) => (t.id === assistantId ? reduceTurnEvent(t, ev) : t)),
+                        prev.map((t) => (t.id === assistantId ? mapTurnEvent(t, ev) : t)),
                     );
                 },
                 webEnabled,
@@ -271,24 +363,29 @@ export default function AssistantPage() {
         } catch (err) {
             if (err instanceof DOMException && err.name === "AbortError") {
                 setTurns((prev) =>
-                    prev.map((t) =>
-                        t.id === assistantId ? { ...t, streaming: false } : t,
-                    ),
+                    prev.map((t) => {
+                        if (t.id !== assistantId) return t;
+                        const ended = applyClientThinkingTiming(t, { ...t, streaming: false });
+                        return { ...ended, streaming: false };
+                    }),
                 );
                 setBusy(false);
                 return;
             }
             setTurns((prev) =>
-                prev.map((t) =>
-                    t.id === assistantId
-                        ? {
-                              ...t,
-                              error:
-                                  err instanceof Error ? err.message : messages.runtimeUnavailable,
-                              streaming: false,
-                          }
-                        : t,
-                ),
+                prev.map((t) => {
+                    if (t.id !== assistantId) return t;
+                    const ended = applyClientThinkingTiming(t, {
+                        ...t,
+                        error: err instanceof Error ? err.message : messages.runtimeUnavailable,
+                        streaming: false,
+                    });
+                    return {
+                        ...ended,
+                        error: err instanceof Error ? err.message : messages.runtimeUnavailable,
+                        streaming: false,
+                    };
+                }),
             );
         } finally {
             setBusy(false);
@@ -324,21 +421,22 @@ export default function AssistantPage() {
                     </button>
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
-                    {turns.length === 0 && !busy && (
-                        <div className="flex h-full flex-col items-center justify-center gap-6 px-4">
+                    {hydrating && <SkeletonChatTurns />}
+                    {!hydrating && turns.length === 0 && !busy && (
+                        <div className="assistant-hero">
                             <div className="rounded-full bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-4 text-[var(--accent)]">
                                 <NavIconAssistant className="h-14 w-14" />
                             </div>
-                            <div className="text-center">
-                                <p className="font-display text-2xl font-semibold tracking-tight">{messages.heroPrompt}</p>
-                                <p className="mt-2 max-w-md text-sm text-[var(--color-muted)]">{messages.heroSubline}</p>
+                            <div className="assistant-hero__copy">
+                                <p className="assistant-hero__title">{messages.heroPrompt}</p>
+                                <p className="assistant-hero__subline">{messages.heroSubline}</p>
                             </div>
-                            <div className="flex max-w-2xl flex-wrap justify-center gap-2 stagger-in">
+                            <div className="assistant-hero__suggestions stagger-in">
                                 {heroSuggestions.map((s) => (
                                     <button
                                         key={s.label}
                                         type="button"
-                                        className="shinrai-btn shinrai-btn-ghost shinrai-card-interactive text-sm"
+                                        className="shinrai-btn shinrai-btn-ghost assistant-suggestion-chip text-sm"
                                         disabled={busy}
                                         onClick={() => void dispatchMessage(s.prompt)}
                                     >
@@ -348,6 +446,7 @@ export default function AssistantPage() {
                             </div>
                         </div>
                     )}
+                    {!hydrating && (
                     <AgentThread
                         turns={turns}
                         activeSource={activeSource}
@@ -369,6 +468,7 @@ export default function AssistantPage() {
                         }}
                         interactionDisabled={busy}
                     />
+                    )}
                 </div>
                 <div className="glass-panel shrink-0 border-t border-[var(--glass-border)] px-4 py-4 md:px-8">
                     {turns.length > 0 && suggestions.length > 0 && (
@@ -377,7 +477,7 @@ export default function AssistantPage() {
                                 <button
                                     key={s.label}
                                     type="button"
-                                    className="shinrai-btn shinrai-btn-ghost px-2.5 py-1 text-xs"
+                                    className="shinrai-btn shinrai-btn-ghost assistant-suggestion-chip px-2.5 py-1 text-xs"
                                     disabled={busy}
                                     onClick={() => void dispatchMessage(s.prompt)}
                                 >
@@ -406,8 +506,13 @@ export default function AssistantPage() {
                         api={opts}
                         onAttach={
                             session
-                                ? async (file) => {
-                                      const r = await ingestFile({ token: session.token, product }, file);
+                                ? async (file, onProgress) => {
+                                      const r = await ingestFileWithProgress(
+                                          session.token,
+                                          product,
+                                          file,
+                                          onProgress ?? (() => undefined),
+                                      );
                                       setInput(
                                           (prev) =>
                                               `${prev}${prev ? " " : ""}[${messages.attached}: ${file.name} — ${r.chunks_indexed} ${messages.chunks}] `,

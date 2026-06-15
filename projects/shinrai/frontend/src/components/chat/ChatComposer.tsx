@@ -14,7 +14,12 @@ const MAX_LINES = 7;
 const ATTACH_ACCEPT =
     ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.png,.jpg,.jpeg,.webp,.gif,.heic,image/*";
 
-type AttachmentChip = { name: string; kind: "doc" | "image" | "other"; uploading: boolean };
+type AttachmentChip = {
+    name: string;
+    kind: "doc" | "image" | "other";
+    uploading: boolean;
+    progress: number;
+};
 
 function attachmentKind(file: File): AttachmentChip["kind"] {
     if (file.type.startsWith("image/")) return "image";
@@ -74,7 +79,7 @@ export interface ChatComposerProps {
     busy?: boolean;
     onStop?: () => void;
     api?: ApiOptions | null;
-    onAttach?: (file: File) => Promise<void>;
+    onAttach?: (file: File, onProgress?: (pct: number) => void) => Promise<void>;
     /** When provided, renders the 🌐 web toggle. Outbound web access is opt-in
      *  per turn — on-prem-first; nothing leaves the box unless the user flips it. */
     webEnabled?: boolean;
@@ -98,13 +103,15 @@ export function ChatComposer({
     name = "composer",
     className = "",
 }: ChatComposerProps) {
-    const { messages } = useApp();
+    const { locale, messages } = useApp();
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const fileRef = useRef<HTMLInputElement>(null);
     const recorderRef = useRef<MediaRecorder | null>(null);
     const chunksRef = useRef<Blob[]>([]);
     const [attachment, setAttachment] = useState<AttachmentChip | null>(null);
     const [voiceState, setVoiceState] = useState<"idle" | "recording" | "transcribing">("idle");
+
+    const keyboardHint = locale === "ja" ? "↵ 送信 · ⇧↵ 改行" : "↵ send · ⇧↵ newline";
 
     const resizeTextarea = useCallback(() => {
         const el = textareaRef.current;
@@ -147,15 +154,17 @@ export function ChatComposer({
         const file = e.target.files?.[0];
         e.target.value = "";
         if (!file || !onAttach) return;
-        const chip: AttachmentChip = { name: file.name, kind: attachmentKind(file), uploading: true };
+        const chip: AttachmentChip = { name: file.name, kind: attachmentKind(file), uploading: true, progress: 0 };
         setAttachment(chip);
         try {
-            await onAttach(file);
+            await onAttach(file, (pct) => {
+                setAttachment((prev) => (prev ? { ...prev, progress: pct } : null));
+            });
+            setAttachment((prev) => (prev ? { ...prev, uploading: false, progress: 100 } : null));
         } catch {
             toast(messages.ingestFailed);
             setAttachment(null);
         } finally {
-            setAttachment((prev) => (prev ? { ...prev, uploading: false } : null));
             window.setTimeout(() => setAttachment(null), 2400);
         }
     };
@@ -219,6 +228,7 @@ export function ChatComposer({
     };
 
     const canSend = !disabled && !busy && Boolean(value.trim()) && !attachment?.uploading;
+    const inputLocked = disabled || busy;
 
     return (
         <form className={`shinrai-composer ${className}`.trim()} onSubmit={handleSubmit}>
@@ -228,15 +238,13 @@ export function ChatComposer({
                 name={`${name}-attachment`}
                 hidden
                 accept={ATTACH_ACCEPT}
-                disabled={disabled || busy || attachment?.uploading}
+                disabled={inputLocked || attachment?.uploading}
                 onChange={(e) => void onFileChange(e)}
             />
             {attachment && (
                 <div className="shinrai-composer-attach-row">
                     <span className="shinrai-composer-attach-chip">
-                        {attachment.uploading ? (
-                            <span className="shinrai-spinner shrink-0" aria-hidden />
-                        ) : (
+                        {!attachment.uploading && (
                             <span
                                 className="flex h-4 w-4 shrink-0 items-center justify-center rounded bg-[color-mix(in_srgb,var(--line)_35%,transparent)] text-[0.625rem] font-semibold uppercase text-[var(--color-muted)]"
                                 aria-hidden
@@ -244,7 +252,21 @@ export function ChatComposer({
                                 {attachment.kind === "image" ? "img" : attachment.kind === "doc" ? "doc" : "file"}
                             </span>
                         )}
-                        <span className="max-w-[12rem] truncate">{attachment.name}</span>
+                        <span className="shinrai-composer-attach-chip-inner">
+                            <span className="max-w-[12rem] truncate">{attachment.name}</span>
+                            {attachment.uploading && (
+                                <span
+                                    className="shinrai-composer-upload-progress"
+                                    role="progressbar"
+                                    aria-valuemin={0}
+                                    aria-valuemax={100}
+                                    aria-valuenow={attachment.progress}
+                                    aria-label={attachment.name}
+                                >
+                                    <span style={{ width: `${attachment.progress}%` }} />
+                                </span>
+                            )}
+                        </span>
                     </span>
                 </div>
             )}
@@ -257,7 +279,7 @@ export function ChatComposer({
                     placeholder={placeholder}
                     aria-label={placeholder}
                     value={value}
-                    disabled={disabled || busy}
+                    disabled={inputLocked}
                     onChange={(e) => onChange(e.target.value)}
                     onKeyDown={handleKeyDown}
                 />
@@ -269,7 +291,7 @@ export function ChatComposer({
                             aria-label={messages.webSearch}
                             aria-pressed={Boolean(webEnabled)}
                             title={webEnabled ? messages.webSearchOnHint : messages.webSearchOffHint}
-                            disabled={disabled || busy}
+                            disabled={inputLocked}
                             onClick={onToggleWeb}
                         >
                             <IconGlobe />
@@ -281,7 +303,7 @@ export function ChatComposer({
                             className="shinrai-composer-icon-btn"
                             aria-label={messages.attachFile}
                             title={messages.attachFile}
-                            disabled={disabled || busy || attachment?.uploading}
+                            disabled={inputLocked || attachment?.uploading}
                             onClick={pickFile}
                         >
                             <IconPlus />
@@ -290,14 +312,24 @@ export function ChatComposer({
                     {api && (
                         <button
                             type="button"
-                            className={`shinrai-composer-icon-btn ${voiceState === "recording" ? "shinrai-composer-icon-btn-active" : ""}`}
+                            className={`shinrai-composer-icon-btn ${
+                                voiceState === "recording"
+                                    ? "shinrai-composer-icon-btn-recording"
+                                    : voiceState === "transcribing"
+                                      ? "shinrai-composer-icon-btn-transcribing"
+                                      : ""
+                            }`}
                             aria-label={
-                                voiceState === "recording" ? messages.stopRecording : messages.voiceInput
+                                voiceState === "recording"
+                                    ? messages.stopRecording
+                                    : voiceState === "transcribing"
+                                      ? messages.thinkingNow
+                                      : messages.voiceInput
                             }
                             title={
                                 voiceState === "recording" ? messages.stopRecording : messages.voiceInput
                             }
-                            disabled={disabled || busy || voiceState === "transcribing"}
+                            disabled={inputLocked || voiceState === "transcribing"}
                             onClick={() => void toggleVoice()}
                         >
                             {voiceState === "transcribing" ? (
@@ -328,6 +360,9 @@ export function ChatComposer({
                     )}
                 </div>
             </div>
+            <p className="shinrai-composer-hint" aria-hidden="true">
+                {keyboardHint}
+            </p>
         </form>
     );
 }
