@@ -42,6 +42,13 @@ function emptyTurn(id: string, role: "user" | "assistant", content = ""): TraceT
     };
 }
 
+// A resumed run whose runtime died never emits run_finished — resumeRun would tail
+// it forever, leaving the turn streaming:true and the composer locked (UI audit
+// 2026-06-15). If no event arrives for this long, treat the run as orphaned, stop
+// streaming + unlock. A live, progressing resume resets the timer on every event, so
+// it is never cut short (a turn caps at ~10min server-side anyway).
+const RESUME_IDLE_MS = 30_000;
+
 export default function AssistantPage() {
     const { session, product, messages } = useApp();
     const router = useRouter();
@@ -114,18 +121,34 @@ export default function AssistantPage() {
                         { ...emptyTurn(rid, "assistant"), persona: active.persona, streaming: true },
                     ]);
                     abortRef.current = new AbortController();
+                    const ac = abortRef.current;
+                    // zombie-run guard: unlock if the resume goes idle (no events) —
+                    // re-armed on every event so a live resume is never cut short.
+                    let idle: ReturnType<typeof setTimeout>;
+                    const armIdle = () => {
+                        clearTimeout(idle);
+                        idle = setTimeout(() => {
+                            ac.abort();
+                            runIdRef.current = null;
+                            setTurns((prev) => prev.map((t) => (t.id === rid ? { ...t, streaming: false } : t)));
+                        }, RESUME_IDLE_MS);
+                    };
+                    armIdle();
                     void resumeRun(
-                        { token: opts.token, product, signal: abortRef.current.signal },
+                        { token: opts.token, product, signal: ac.signal },
                         id,
                         active.run_id,
                         0,
                         (ev) => {
+                            armIdle(); // progress → reset the idle guard
                             if (uiControlOf(ev)) return;
                             setTurns((prev) => prev.map((t) => (t.id === rid ? reduceTurnEvent(t, ev) : t)));
                         },
-                    ).catch(() => {
-                        setTurns((prev) => prev.map((t) => (t.id === rid ? { ...t, streaming: false } : t)));
-                    });
+                    )
+                        .catch(() => {
+                            setTurns((prev) => prev.map((t) => (t.id === rid ? { ...t, streaming: false } : t)));
+                        })
+                        .finally(() => clearTimeout(idle));
                 }
             } catch {
                 /* reconnect is best-effort — the live path is unaffected */
