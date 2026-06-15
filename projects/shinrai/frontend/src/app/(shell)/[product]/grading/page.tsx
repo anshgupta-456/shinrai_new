@@ -3,15 +3,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { AssistantDock } from "@/components/dock/AssistantDock";
-import { GradingCockpit } from "@/components/education/GradingCockpit";
+import { GradingCockpit, SubmissionList } from "@/components/education/GradingCockpit";
 import { FileViewer } from "@/components/files/FileViewer";
-import { FilesView } from "@/components/files/FilesView";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import { listApprovals, listFiles, type FileRow } from "@/lib/coreClient";
-
-const SUBMISSION_KINDS = ["submission"];
 
 export default function GradingPage() {
     useProductSegmentGuard("education");
@@ -30,7 +27,7 @@ export default function GradingPage() {
                 listFiles(opts),
                 listApprovals(opts, "pending"),
             ]);
-            setSubmissionCount(files.filter((f) => SUBMISSION_KINDS.includes(f.kind)).length);
+            setSubmissionCount(files.filter((f) => f.kind === "submission").length);
             setPendingGrades(approvals.filter((a) => a.action_kind === "grading_commit").length);
         } catch {
             setSubmissionCount(0);
@@ -96,7 +93,10 @@ export default function GradingPage() {
                     }`}
                 >
                     <p className="mb-4 text-sm text-[var(--color-muted)]">{messages.submissionsHint}</p>
-                    <FilesView onSelect={setSelected} kindFilter={SUBMISSION_KINDS} />
+                    <SubmissionList
+                        selectedId={selected?.file_id ?? null}
+                        onSelect={setSelected}
+                    />
                 </section>
                 {selected && (
                     <section className="flex min-h-0 min-w-0 flex-1 flex-col lg:w-[34%]">

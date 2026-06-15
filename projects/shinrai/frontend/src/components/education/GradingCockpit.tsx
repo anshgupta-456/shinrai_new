@@ -4,48 +4,212 @@
  * GradingCockpit — submissions → AI grade draft (via the dock) → moat commit →
  * grade records (P8·7 slice 3).
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
- *
- * The agent grades CONVERSATIONALLY (dock chip → grading_commit mint); this
- * cockpit is the review surface: pending grading_commit approvals land here as
- * ApprovalCards (hanko stamp on approve) and committed grades read back from
- * the ns-gated files store (kind:"grade").
  */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
+import { displayName } from "@/components/files/FileViewer";
 import { Markdown } from "@/components/trace/Markdown";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { SkeletonSubmissionList } from "@/components/ui/Skeleton";
+import { NavIconGrading } from "@/components/ui/NavIcons";
 import { useApp } from "@/lib/app-context";
-import { listApprovals, listFiles, type ApprovalRow, type FileRow } from "@/lib/coreClient";
-import { useCallback, useEffect, useState } from "react";
+import { ingestFile, listApprovals, listFiles, type ApprovalRow, type FileRow } from "@/lib/coreClient";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-function gradeMeta(row: FileRow): { score?: string; feedback?: string; submission?: string } {
+type SubmissionStatus = "ungraded" | "pending" | "graded";
+
+type GradeMeta = {
+    submission_id?: string;
+    score?: string;
+    grade?: string;
+    grades_json?: string;
+    feedback_md?: string;
+    rubric_notes?: string;
+    rubric?: Record<string, string>;
+};
+
+const COPY = {
+    awaitingSeal: { en: "Awaiting your seal", ja: "印鑑をお待ちしています" },
+    noSubmissions: { en: "No submissions yet", ja: "提出物はまだありません" },
+    noSubmissionsHint: {
+        en: "Upload answer sheets, then grade with the assistant.",
+        ja: "答案をアップロードし、アシスタントで採点してください。",
+    },
+    statusUngraded: { en: "Ungraded", ja: "未採点" },
+    statusPending: { en: "Pending approval", ja: "承認待ち" },
+    statusGraded: { en: "Graded", ja: "採点済み" },
+    feedback: { en: "Feedback", ja: "フィードバック" },
+    rubric: { en: "Rubric breakdown", ja: "ルーブリック" },
+    submissions: { en: "Submissions", ja: "提出物" },
+} as const;
+
+function t<K extends keyof typeof COPY>(key: K, locale: string): string {
+    return locale === "ja" ? COPY[key].ja : COPY[key].en;
+}
+
+function parseGradeMeta(row: FileRow): GradeMeta {
+    if (!row.meta) return {};
     try {
-        const m = JSON.parse(row.meta) as Record<string, string>;
-        return {
-            score: m.grades_json,
-            feedback: m.feedback_md,
-            submission: m.submission_id,
-        };
+        return JSON.parse(row.meta) as GradeMeta;
     } catch {
         return {};
     }
 }
 
-export function GradingCockpit({ selected }: { selected: FileRow | null }) {
-    const { session, product, messages } = useApp();
-    const [pending, setPending] = useState<ApprovalRow[]>([]);
+function submissionIdFromApproval(d: ApprovalRow): string | null {
+    try {
+        const m = JSON.parse(d.meta || "{}") as { submission_id?: string };
+        if (typeof m.submission_id === "string") return m.submission_id;
+    } catch {
+        /* display-only */
+    }
+    const match = /\bfor\s+(\S+)\s*$/i.exec(d.title);
+    return match?.[1] ?? null;
+}
+
+function submissionStatus(
+    fileId: string,
+    grades: FileRow[],
+    pending: ApprovalRow[],
+): SubmissionStatus {
+    if (grades.some((g) => parseGradeMeta(g).submission_id === fileId)) return "graded";
+    if (pending.some((p) => submissionIdFromApproval(p) === fileId)) return "pending";
+    return "ungraded";
+}
+
+function parseRubricCriteria(meta: GradeMeta): { criterion: string; points: string }[] {
+    if (meta.rubric && typeof meta.rubric === "object") {
+        return Object.entries(meta.rubric)
+            .filter(([k]) => k !== "comment")
+            .map(([criterion, points]) => ({ criterion, points: String(points) }));
+    }
+    if (meta.grades_json) {
+        try {
+            const parsed = JSON.parse(meta.grades_json) as unknown;
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                return Object.entries(parsed as Record<string, unknown>).map(([criterion, points]) => ({
+                    criterion,
+                    points: String(points),
+                }));
+            }
+        } catch {
+            return [{ criterion: "score", points: meta.grades_json }];
+        }
+    }
+    if (meta.rubric_notes) {
+        return [{ criterion: "notes", points: meta.rubric_notes }];
+    }
+    return [];
+}
+
+function displayScore(meta: GradeMeta): string | null {
+    if (meta.score) return meta.score;
+    if (meta.grade) return meta.grade;
+    const rubric = parseRubricCriteria(meta);
+    if (rubric.length === 1 && rubric[0].criterion === "score") return rubric[0].points;
+    return null;
+}
+
+function GradeRecordCard({
+    row,
+    locale,
+    messages,
+}: {
+    row: FileRow;
+    locale: string;
+    messages: { score: string };
+}) {
+    const meta = parseGradeMeta(row);
+    const score = displayScore(meta);
+    const rubric = parseRubricCriteria(meta);
+    const loc = locale === "ja" ? "ja-JP" : "en-US";
+
+    return (
+        <article className="grading-grade-record shinrai-card">
+            <header className="grading-grade-record-header">
+                <div className="min-w-0 flex-1">
+                    <h3 className="grading-grade-record-title">{row.name}</h3>
+                    {meta.submission_id && (
+                        <p className="grading-grade-record-id tabular">{meta.submission_id}</p>
+                    )}
+                </div>
+                {score && (
+                    <p className="grading-grade-score tabular" aria-label={messages.score}>
+                        {score}
+                    </p>
+                )}
+            </header>
+            {rubric.length > 0 && (
+                <div className="grading-rubric-block">
+                    <h4 className="grading-rubric-heading">{t("rubric", locale)}</h4>
+                    <ul className="grading-rubric-list">
+                        {rubric.map((item) => (
+                            <li key={item.criterion} className="grading-rubric-row">
+                                <span className="grading-rubric-criterion">{item.criterion}</span>
+                                <span className="grading-rubric-points tabular">{item.points}</span>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+            {meta.feedback_md && (
+                <div className="grading-grade-feedback">
+                    <h4 className="grading-feedback-heading">{t("feedback", locale)}</h4>
+                    <Markdown
+                        content={meta.feedback_md}
+                        citations={[]}
+                        activeRef={null}
+                        onCitationClick={() => undefined}
+                    />
+                </div>
+            )}
+            <footer className="grading-grade-record-date tabular">
+                {new Date(row.created_at).toLocaleString(loc, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                })}
+            </footer>
+        </article>
+    );
+}
+
+export function SubmissionList({
+    selectedId,
+    onSelect,
+}: {
+    selectedId: string | null;
+    onSelect: (row: FileRow | null) => void;
+}) {
+    const { session, product, locale, messages } = useApp();
+    const [rows, setRows] = useState<FileRow[]>([]);
     const [grades, setGrades] = useState<FileRow[]>([]);
+    const [pending, setPending] = useState<ApprovalRow[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [uploading, setUploading] = useState<string | null>(null);
+    const [dragOver, setDragOver] = useState(false);
+    const fileInput = useRef<HTMLInputElement>(null);
+    const listRef = useRef<HTMLUListElement>(null);
 
     const refresh = useCallback(async () => {
         if (!session) return;
         const opts = { token: session.token, product };
+        setLoading(true);
         try {
-            const [approvals, files] = await Promise.all([
-                listApprovals(opts, "pending"),
+            const [files, approvals] = await Promise.all([
                 listFiles(opts),
+                listApprovals(opts, "pending"),
             ]);
-            setPending(approvals.filter((a) => a.action_kind === "grading_commit"));
-            setGrades(files.filter((f) => f.kind === "grade"));
+            const submissions = files.filter((f) => f.kind === "submission");
+            const gradeRows = files.filter((f) => f.kind === "grade");
+            const pendingGrades = approvals.filter((a) => a.action_kind === "grading_commit");
+            setRows(submissions);
+            setGrades(gradeRows);
+            setPending(pendingGrades);
         } catch {
-            /* refresh again on next action */
+            setRows([]);
+            setGrades([]);
+            setPending([]);
+        } finally {
+            setLoading(false);
         }
     }, [session, product]);
 
@@ -55,83 +219,217 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
         return () => clearInterval(t);
     }, [refresh]);
 
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+            const tag = document.activeElement?.tagName;
+            if (tag === "INPUT" || tag === "TEXTAREA") return;
+            const items = listRef.current?.querySelectorAll<HTMLButtonElement>(".grading-submission-row");
+            if (!items?.length) return;
+            const idx = Array.from(items).findIndex((el) => el === document.activeElement);
+            if (idx < 0) return;
+            e.preventDefault();
+            const next = e.key === "ArrowDown" ? Math.min(items.length - 1, idx + 1) : Math.max(0, idx - 1);
+            items[next]?.focus();
+            items[next]?.scrollIntoView({ block: "nearest" });
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [rows.length]);
+
+    const upload = async (files: FileList | File[]) => {
+        if (!session) return;
+        const opts = { token: session.token, product };
+        for (const f of Array.from(files)) {
+            setUploading(f.name);
+            try {
+                await ingestFile(opts, f, "submission");
+            } catch {
+                /* upload row stays; user can retry */
+            }
+        }
+        setUploading(null);
+        void refresh();
+    };
+
+    const statusLabel = (status: SubmissionStatus) => {
+        if (status === "graded") return t("statusGraded", locale);
+        if (status === "pending") return t("statusPending", locale);
+        return t("statusUngraded", locale);
+    };
+
     return (
-        <div className="space-y-6">
-            <section id="grading-pending-approvals">
-                <h2 className="font-display mb-2 text-lg font-semibold">
-                    {messages.pendingGrades}
-                </h2>
-                {pending.length === 0 ? (
-                    <p className="text-sm text-[var(--color-muted)]">{messages.noPendingGrades}</p>
+        <div className="grading-submissions-pane space-y-4">
+            <h2 className="grading-section-title font-display">{t("submissions", locale)}</h2>
+            <button
+                type="button"
+                className={`grading-upload-zone shinrai-card w-full border-2 border-dashed p-5 text-center text-sm transition ${
+                    dragOver
+                        ? "grading-upload-zone-active"
+                        : "border-[var(--line)] text-[var(--color-muted)]"
+                }`}
+                onClick={() => fileInput.current?.click()}
+                onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => {
+                    e.preventDefault();
+                    setDragOver(false);
+                    void upload(e.dataTransfer.files);
+                }}
+            >
+                {uploading ? `${messages.ingesting} ${uploading}…` : messages.dropFilesHint}
+                <input
+                    ref={fileInput}
+                    type="file"
+                    multiple
+                    hidden
+                    aria-label={messages.uploadFiles}
+                    onChange={(e) => {
+                        if (e.target.files) void upload(e.target.files);
+                        e.target.value = "";
+                    }}
+                />
+            </button>
+            {loading ? (
+                <SkeletonSubmissionList />
+            ) : rows.length === 0 ? (
+                <EmptyState
+                    icon={<NavIconGrading className="h-7 w-7" />}
+                    title={t("noSubmissions", locale)}
+                    description={t("noSubmissionsHint", locale)}
+                />
+            ) : (
+                <ul ref={listRef} className="grading-submission-list shinrai-card divide-y divide-[var(--line)]" role="list">
+                    {rows.map((r) => {
+                        const status = submissionStatus(r.file_id, grades, pending);
+                        const selected = selectedId === r.file_id;
+                        return (
+                            <li key={r.file_id} role="listitem">
+                                <button
+                                    type="button"
+                                    aria-selected={selected}
+                                    className={`grading-submission-row w-full text-left ${selected ? "grading-submission-row-selected" : ""}`}
+                                    onClick={() => onSelect(selected ? null : r)}
+                                >
+                                    <div className="min-w-0 flex-1">
+                                        <p className="grading-submission-name truncate">{displayName(r)}</p>
+                                        <p className="grading-submission-id tabular truncate">{r.file_id}</p>
+                                    </div>
+                                    <span
+                                        className={`grading-status-chip grading-status-chip--${status}`}
+                                    >
+                                        {statusLabel(status)}
+                                    </span>
+                                </button>
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+        </div>
+    );
+}
+
+export function GradingCockpit({ selected }: { selected: FileRow | null }) {
+    const { session, product, messages, locale } = useApp();
+    const [pending, setPending] = useState<ApprovalRow[]>([]);
+    const [grades, setGrades] = useState<FileRow[]>([]);
+    const [loading, setLoading] = useState(true);
+
+    const refresh = useCallback(async () => {
+        if (!session) return;
+        const opts = { token: session.token, product };
+        setLoading(true);
+        try {
+            const [approvals, files] = await Promise.all([
+                listApprovals(opts, "pending"),
+                listFiles(opts),
+            ]);
+            setPending(approvals.filter((a) => a.action_kind === "grading_commit"));
+            setGrades(files.filter((f) => f.kind === "grade"));
+        } catch {
+            setPending([]);
+            setGrades([]);
+        } finally {
+            setLoading(false);
+        }
+    }, [session, product]);
+
+    useEffect(() => {
+        void refresh();
+        const t = setInterval(() => void refresh(), 8000);
+        return () => clearInterval(t);
+    }, [refresh]);
+
+    const filteredGrades = grades.filter((g) => {
+        if (!selected) return true;
+        const m = parseGradeMeta(g);
+        return (
+            m.submission_id === selected.file_id ||
+            g.name.includes(selected.name) ||
+            g.name.includes(selected.file_id)
+        );
+    });
+
+    return (
+        <div className="grading-cockpit space-y-8">
+            <section id="grading-pending-approvals" className="grading-cockpit-section">
+                <h2 className="grading-section-title font-display">{t("awaitingSeal", locale)}</h2>
+                <p className="grading-section-subline">{messages.pendingGrades}</p>
+                {loading ? (
+                    <SkeletonSubmissionList count={2} />
+                ) : pending.length === 0 ? (
+                    <p className="grading-empty-line">{messages.noPendingGrades}</p>
                 ) : (
-                    <div className="stagger-in space-y-3">
-                        {pending.map((d) => (
-                            <ApprovalCard
-                                key={d.draft_id}
-                                draft={{
-                                    draft_id: d.draft_id,
-                                    action_kind: d.action_kind as never,
-                                    title: d.title,
-                                    summary: d.summary,
-                                    expires_at: d.expires_at,
-                                }}
-                                onResolved={() => void refresh()}
-                            />
-                        ))}
+                    <div className="stagger-in space-y-4">
+                        {pending.map((d) => {
+                            let advisory: { consistency?: string; recheck_scores?: number[] } = {};
+                            try {
+                                advisory = JSON.parse(d.meta || "{}");
+                            } catch {
+                                /* display-only */
+                            }
+                            return (
+                                <div key={d.draft_id} className="grading-pending-wrap">
+                                    {advisory.consistency === "disagree" && (
+                                        <p className="approvals-consistency-badge">
+                                            ⚠ {messages.consistencyReview}
+                                            {Array.isArray(advisory.recheck_scores) &&
+                                                ` (${messages.consistencyRecheck}: ${advisory.recheck_scores.join("/")})`}
+                                        </p>
+                                    )}
+                                    <ApprovalCard
+                                        draft={{
+                                            draft_id: d.draft_id,
+                                            action_kind: d.action_kind as never,
+                                            title: d.title,
+                                            summary: d.summary,
+                                            expires_at: d.expires_at,
+                                        }}
+                                        onResolved={() => void refresh()}
+                                    />
+                                </div>
+                            );
+                        })}
                     </div>
                 )}
             </section>
-            <section>
-                <h2 className="font-display mb-2 text-lg font-semibold">
-                    {messages.committedGrades}
-                </h2>
-                {grades.length === 0 ? (
-                    <p className="text-sm text-[var(--color-muted)]">{messages.noGrades}</p>
+            <section className="grading-cockpit-section">
+                <h2 className="grading-section-title font-display">{messages.committedGrades}</h2>
+                {loading ? (
+                    <SkeletonSubmissionList count={2} />
+                ) : filteredGrades.length === 0 ? (
+                    <p className="grading-empty-line">{messages.noGrades}</p>
                 ) : (
-                    <ul className="stagger-in space-y-2">
-                        {grades
-                            .filter(
-                                (g) =>
-                                    !selected ||
-                                    gradeMeta(g).submission === selected.file_id ||
-                                    g.name.includes(selected.name) ||
-                                    true,
-                            )
-                            .map((g) => {
-                                const m = gradeMeta(g);
-                                return (
-                                    <li key={g.file_id} className="shinrai-card p-3 text-sm">
-                                        <details>
-                                            <summary className="flex cursor-pointer items-center justify-between gap-2">
-                                                <span className="font-medium">{g.name}</span>
-                                                <span className="tabular shrink-0 text-xs text-[var(--color-muted)]">
-                                                    {new Date(g.created_at).toLocaleString()}
-                                                </span>
-                                            </summary>
-                                            <div className="mt-2 border-t border-[var(--line)] pt-2">
-                                                {m.score && (
-                                                    <p className="text-xs">
-                                                        <span className="text-[var(--color-muted)]">
-                                                            {messages.score}:
-                                                        </span>{" "}
-                                                        <span className="tabular">{m.score}</span>
-                                                    </p>
-                                                )}
-                                                {m.feedback && (
-                                                    <div className="mt-1 text-xs text-[var(--color-muted)]">
-                                                        <Markdown
-                                                            content={m.feedback.slice(0, 800)}
-                                                            citations={[]}
-                                                            activeRef={null}
-                                                            onCitationClick={() => undefined}
-                                                        />
-                                                    </div>
-                                                )}
-                                            </div>
-                                        </details>
-                                    </li>
-                                );
-                            })}
+                    <ul className="stagger-in space-y-3">
+                        {filteredGrades.map((g) => (
+                            <li key={g.file_id}>
+                                <GradeRecordCard row={g} locale={locale} messages={messages} />
+                            </li>
+                        ))}
                     </ul>
                 )}
             </section>

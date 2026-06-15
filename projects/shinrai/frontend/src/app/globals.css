@@ -1580,6 +1580,189 @@ body {
     color: var(--color-muted);
   }
 
+  /* education grading cockpit */
+  .grading-cockpit-section + .grading-cockpit-section {
+    padding-top: 0.25rem;
+  }
+
+  .grading-section-title {
+    margin-bottom: 0.25rem;
+    font-size: 1.0625rem;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  .grading-section-subline {
+    margin-bottom: 0.75rem;
+    font-size: 0.8125rem;
+    color: var(--color-muted);
+  }
+
+  .grading-empty-line {
+    font-size: 0.875rem;
+    color: var(--color-muted);
+  }
+
+  .grading-upload-zone-active {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
+  }
+
+  .grading-submission-list {
+    overflow: hidden;
+  }
+
+  .grading-submission-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.625rem 0.75rem;
+    transition: background var(--duration-fast) var(--ease-out-soft);
+  }
+
+  .grading-submission-row:hover {
+    background: color-mix(in srgb, var(--line) 28%, transparent);
+  }
+
+  .grading-submission-row:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  .grading-submission-row-selected {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  .grading-submission-name {
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .grading-submission-id {
+    margin-top: 0.1rem;
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+  }
+
+  .grading-status-chip {
+    flex-shrink: 0;
+    border-radius: 9999px;
+    padding: 0.125rem 0.5rem;
+    font-size: 0.625rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+  }
+
+  .grading-status-chip--ungraded {
+    color: var(--color-muted);
+    background: color-mix(in srgb, var(--line) 45%, transparent);
+  }
+
+  .grading-status-chip--pending {
+    color: var(--color-gold);
+    background: color-mix(in srgb, var(--color-gold) 14%, transparent);
+  }
+
+  .grading-status-chip--graded {
+    color: var(--color-success);
+    background: color-mix(in srgb, var(--color-success) 12%, transparent);
+  }
+
+  .grading-grade-record {
+    padding: 1rem 1.125rem;
+  }
+
+  .grading-grade-record-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .grading-grade-record-title {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.35;
+  }
+
+  .grading-grade-record-id {
+    margin-top: 0.15rem;
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+  }
+
+  .grading-grade-score {
+    flex-shrink: 0;
+    font-size: 1.75rem;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--accent);
+  }
+
+  .grading-rubric-block {
+    margin-top: 0.875rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--line);
+  }
+
+  .grading-rubric-heading,
+  .grading-feedback-heading {
+    margin-bottom: 0.4rem;
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+  }
+
+  .grading-rubric-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+  }
+
+  .grading-rubric-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem;
+    font-size: 0.8125rem;
+  }
+
+  .grading-rubric-criterion {
+    color: var(--fg);
+  }
+
+  .grading-rubric-points {
+    flex-shrink: 0;
+    font-weight: 600;
+    color: var(--accent);
+  }
+
+  .grading-grade-feedback {
+    margin-top: 0.875rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--line);
+    font-size: 0.875rem;
+    line-height: 1.65;
+  }
+
+  :lang(ja) .grading-grade-feedback {
+    line-height: 1.75;
+  }
+
+  .grading-grade-record-date {
+    margin-top: 0.75rem;
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+  }
+
+  .grading-pending-wrap + .grading-pending-wrap {
+    margin-top: 0;
+  }
+
 /* the hanko is PRESSED, not dropped — one decisive thump, no bounce */
 @keyframes hanko-stamp {
   0% {
