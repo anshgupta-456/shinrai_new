@@ -1,12 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
 import { ImapConnectPanel } from "@/components/imap/ImapConnectPanel";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
-import { productPath } from "@/lib/product-routes";
 import type { ThemeMode } from "@/lib/app-context";
 import type { Locale } from "@/lib/i18n";
 import { disconnectGoogle, getGoogleStatus, type GoogleStatus } from "@/lib/coreClient";
@@ -129,9 +127,6 @@ export default function SettingsPage() {
                     </select>
                 </label>
             </div>
-            <p className="mt-4 text-center text-xs text-[var(--color-muted)]">
-                <Link href={productPath(product, "assistant")}>{messages.assistant}</Link>
-            </p>
         </div>
         </div>
         </div>

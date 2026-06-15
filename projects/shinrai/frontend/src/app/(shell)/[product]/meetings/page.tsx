@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { AssistantDock } from "@/components/dock/AssistantDock";
-import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
 import { MeetingsView } from "@/components/meetings/MeetingsView";
 import { LoadingPane } from "@/components/ui/Skeleton";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -74,16 +73,13 @@ export default function MeetingsPage() {
         [events],
     );
 
+    // Meetings is record → transcribe → approve minutes — it does NOT require Google.
+    // Calendar sync is an ENHANCEMENT (shows scheduled meetings when connected); the
+    // audio/transcript/minutes core works fully without it. (UI audit 2026-06-15 HIGH:
+    // was wrongly full-page-gated on "Connect Google to read your mail".) Connect Google
+    // lives in Settings; here we just render and let the calendar list fill in if present.
     if (connected === null) {
         return <LoadingPane label={messages.meetings} />;
-    }
-    if (!connected) {
-        return (
-            <div className="flex h-full flex-col">
-                <PageHeader title={messages.meetings} subtitle={messages.meetingsSubtitle} />
-                <GoogleConnectPanel description={messages.connectGoogleCta} variant="page" />
-            </div>
-        );
     }
 
     const statusLine = messages.agentMeetingsStatus

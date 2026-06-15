@@ -124,42 +124,47 @@ export function GoogleConnectPanel({
                     {error}
                 </p>
             )}
-            <div className="mt-6 space-y-3 text-left">
-                <p className="text-xs text-[var(--color-muted)]">{messages.googleOAuthClientType}</p>
-                <p className="text-xs font-medium">{messages.googleOAuthRedirectHint}</p>
-                {hint?.redirect_uri && (
-                    <CopyRow
-                        label={messages.googleOAuthActiveUri}
-                        value={hint.redirect_uri}
-                        copyLabel={messages.copy}
-                    />
-                )}
-                {hint?.redirect_uris_recommended
-                    ?.filter((u) => u !== hint.redirect_uri)
-                    .map((u) => (
+            {/* The GCP/OAuth setup detail is ADMIN config, not day-to-day end-user
+                content — collapse it behind a disclosure so the empty state stays
+                clean (UI audit 2026-06-15 HIGH). One click for whoever sets up OAuth. */}
+            <details className="mt-6 text-left">
+                <summary className="cursor-pointer select-none text-xs text-[var(--color-muted)]">
+                    {messages.googleOAuthSetupHelp}
+                </summary>
+                <div className="mt-3 space-y-3">
+                    <p className="text-xs text-[var(--color-muted)]">{messages.googleOAuthClientType}</p>
+                    <p className="text-xs font-medium">{messages.googleOAuthRedirectHint}</p>
+                    {hint?.redirect_uri && (
                         <CopyRow
-                            key={u}
-                            label={messages.googleOAuthAltUri}
-                            value={u}
+                            label={messages.googleOAuthActiveUri}
+                            value={hint.redirect_uri}
                             copyLabel={messages.copy}
                         />
-                    ))}
-                {hint?.javascript_origin && (
-                    <>
-                        <p className="text-xs font-medium">{messages.googleOAuthOriginHint}</p>
+                    )}
+                    {hint?.redirect_uris_recommended
+                        ?.filter((u) => u !== hint.redirect_uri)
+                        .map((u) => (
+                            <CopyRow
+                                key={u}
+                                label={messages.googleOAuthAltUri}
+                                value={u}
+                                copyLabel={messages.copy}
+                            />
+                        ))}
+                    {hint?.javascript_origin && (
                         <CopyRow
                             label={messages.googleOAuthOriginHint}
                             value={hint.javascript_origin}
                             copyLabel={messages.copy}
                         />
-                    </>
-                )}
-                {hint?.client_id_prefix && (
-                    <p className="text-xs text-[var(--color-muted)]">
-                        Client ID prefix: {hint.client_id_prefix}…
-                    </p>
-                )}
-            </div>
+                    )}
+                    {hint?.client_id_prefix && (
+                        <p className="text-xs text-[var(--color-muted)]">
+                            {messages.googleOAuthClientIdPrefix}: {hint.client_id_prefix}…
+                        </p>
+                    )}
+                </div>
+            </details>
         </div>
     );
 }

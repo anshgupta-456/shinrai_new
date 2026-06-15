@@ -183,7 +183,8 @@ export function FilesView({
                                             <span className="font-medium">{displayName(r)}</span>
                                             {chunks !== null && (
                                                 <span className="ml-2 rounded-full bg-[color-mix(in_srgb,var(--color-success)_12%,transparent)] px-2 py-0.5 text-xs text-[var(--color-success)]">
-                                                    {messages.ingested} · {chunks} {messages.chunks}
+                                                    {messages.ingested} · {chunks}{" "}
+                                                    {chunks === 1 ? messages.chunk : messages.chunks}
                                                 </span>
                                             )}
                                         </td>
