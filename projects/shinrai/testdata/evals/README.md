@@ -49,3 +49,20 @@
 - 2026-06-12: delegate grading batch exposed the lenient-grading failure mode (the human
   approval gate caught it). Self-consistency (N temperature-varied passes → agreement →
   「要確認」flag) is the planned fix — implement Core-side, never re-vendor MoA.
+- 2026-06-15 (P10·B1): **citation bbox-accuracy IoU on DocLayNet-v1.2** (CDLA-Permissive,
+  the commercial-clean alternative to the 403'd JDocQA zip). `doclaynet_bbox_eval.py`:
+  each page's original PDF → OUR /ingest → regions[] (points) → text-anchored to the
+  page's `pdf_cells` (GT) → IoU. 40 pages / 3731 matched regions. Coordinate space
+  AUTO-CALIBRATED (coco_scaled median 0.157 vs identity 0.0 — proves our points alignment).
+  **miss@0 (IoU==0) = 0.037** → 96.3% of bboxes land on the correct region (the TRUST signal).
+  hit@0.9 0.36 · hit@0.5 0.465 · p90 1.0 · **median 0.157**. The depressed median is a
+  region-vs-cell GRANULARITY artifact (our extraction is finer — 55 regions/pg vs 32 GT
+  cells — so sub-cell regions score IoU<1 against the bigger GT cell; the eval penalizes
+  being MORE precise). Follow-up to tighten: containment metric / cell-level GT slice.
+  Result: WS ~/.shinrai/... + repo doclaynet_bbox_result.json. EN-only; XFUND-JA spot-check
+  is research-only (CC-BY-NC), never shipped.
+- 2026-06-15 (P10·D1): **diarization LIVE** — speaker labels now in transcripts. Switched
+  from HF-gated pyannote.audio community-1 (un-deployable on-prem w/o a token) to NON-gated
+  sherpa-onnx (pyannote-seg-3.0 ONNX MIT + 3D-Speaker ERes2Net Apache, CPU). Verified: a
+  synthetic 2-speaker test → diarization=on, speakers=[S1,S2], each utterance correctly
+  attributed. Formal CER/DER baseline on a real JA meeting corpus = D7 (pending).

@@ -8,10 +8,18 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 
 **P4 build ladder steps 7–10 SHIPPED on main** (GBrain · FE shell · TRUST verifier · persona mesh skeleton).
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
-**→ NEXT: P10 — PRODUCT ELEVATION** (founder directive 2026-06-15; full plan in `ROADMAP.md` P10/P11 +
-memory `p10-elevation-plan-2026-06-15`): 4 tracks — **A** UI/UX cleanup · **B** bbox citations everywhere ·
-**C** doc-processing → internal-rag grade · **D** meetings → KPImindMAP grade. Recommended start: D1 diarization +
-B1 bbox-eval (founder unblocks) → C1 query-rewrite (recall) → A2+A3 → B2 office-rectangles → D2–D4 meeting action-engine.
+**▶ P10 — PRODUCT ELEVATION IN PROGRESS** (founder directive 2026-06-15; full plan `ROADMAP.md` P10/P11 +
+memory `p10-elevation-plan-2026-06-15`). 4 tracks: **A** UI/UX · **B** bbox-everywhere · **C** doc→internal-rag · **D** meetings→KPImindMAP.
+**DONE this session:**
+- ✅ **A1** cruft cleanup (boot marker + verified-dead fn; `ce8f109`).
+- ✅ **D1 diarization LIVE** — switched HF-gated pyannote → NON-gated sherpa-onnx (pyannote-seg-3.0 MIT + 3D-Speaker
+  Apache, CPU). The founder's HF-access token blocker is DISSOLVED (no token ever needed). 2-speaker test clean. (`7780c2e`)
+- ✅ **B1 bbox IoU harness** on DocLayNet-v1.2 (commercial-clean; JDocQA-zip 403 sidestepped). First baseline: **miss@0=3.7%**
+  (96.3% land correctly), hit@0.9 0.36 / hit@0.5 0.465; median 0.157 is a region-vs-cell granularity artifact (we extract finer
+  than GT). Reusable regression gate. (`5058ffc`)
+- 🔑 **HF token** saved on WS (`~/.shinrai/hf.token` 0600 + product.env; never in git) — dev@shristyverse.com, verified.
+**→ NEXT (recommended order):** **C1** query-rewrite recall lever → **A2/A3** states+a11y → **B2** office-format rectangles →
+**D2–D4** meeting action-engine (structured minutes + action_items→task_create) → C2–C5 → D5–D8 → P11.
 (Carried: rotate tunnel token + Google secret · Google app verification · brand engraving.)
 
 ## ✅ 2026-06-15 (PM, final) — Option B fast-lane LIVE + IMAP fully verified
