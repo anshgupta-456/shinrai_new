@@ -39,6 +39,21 @@ export class ExecutorUnavailable extends Error {
     }
 }
 
+/**
+ * A DETERMINISTIC precondition failed BEFORE any side effect fired (e.g. no
+ * connected email account). Nothing happened, so the landing is safe to return to
+ * 'pending' for retry once the user fixes the cause — unlike an indeterminate
+ * mid-flight failure. Carries a short, user-facing `reason` (already safe to show).
+ */
+export class ExecutorPrecondition extends Error {
+    readonly reason: string;
+    constructor(reason: string) {
+        super(`executor precondition not met: ${reason}`);
+        this.name = "ExecutorPrecondition";
+        this.reason = reason;
+    }
+}
+
 /** Run the landed action. Throws ExecutorUnavailable when none is installed. */
 export async function dispatchAction(
     kind: ApprovalActionKind,

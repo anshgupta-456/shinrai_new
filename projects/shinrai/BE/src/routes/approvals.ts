@@ -31,6 +31,7 @@ import { moatSecret, verifyApprovalToken } from "../lib/moat.ts";
 import {
     dispatchAction,
     ExecutorUnavailable,
+    ExecutorPrecondition,
 } from "../lib/actionExecutors.ts";
 import type { ApprovalActionKind } from "../../../moat/hmac/agentApprovals.types.ts";
 import type { ApprovalDraftStatus } from "../types/shinraiDb.d.ts";
@@ -127,11 +128,23 @@ export function approvalsRouter(): Router {
                 res.status(501).json({ error: "executor_unavailable" });
                 return;
             }
+            if (err instanceof ExecutorPrecondition) {
+                // A DETERMINISTIC precondition failed BEFORE any side effect (e.g. no
+                // connected mailbox). Nothing fired → inverse CAS back to 'pending' so
+                // the user can fix the cause and re-approve. 422 (not 502): a gateway
+                // 502 gets masked by Cloudflare's error page, so the real, fixable
+                // reason never reaches the FE. Carry the reason code in the body.
+                h.releaseClaim(draftId);
+                res.status(422).json({ error: "executor_precondition", reason: err.reason });
+                return;
+            }
             // Indeterminate (the executor may have partially fired). Leave
-            // 'approving' — un-landable, operator-visible. Fail-closed.
+            // 'approving' — un-landable, operator-visible. Fail-closed. 500 (not 502):
+            // a gateway 502 is replaced by Cloudflare's branded error page, hiding the
+            // JSON; 500 passes the body through so the surface can report it.
             // eslint-disable-next-line no-console
             console.error(`[approvals] executor failed for ${draftId}:`, err);
-            res.status(502).json({ error: "executor_failed" });
+            res.status(500).json({ error: "executor_failed" });
             return;
         }
 

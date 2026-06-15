@@ -29,6 +29,7 @@ import {
 import { getDb } from "../db/shinraiDb.ts";
 import { decryptSecret } from "./google/tokenStore.ts";
 import { smtpSendNew, smtpSendReply } from "./imap/smtpSend.ts";
+import { ExecutorPrecondition } from "./actionExecutors.ts";
 
 type Provider = "google" | "imap";
 
@@ -60,7 +61,10 @@ export async function executeEmailSendNew(payload: VerifiedApprovalPayload): Pro
         });
         return;
     }
-    throw new Error(`no connected email account for ${tenantId}/${product} (fail-closed)`);
+    // Clean precondition: no provider resolved, so NOTHING was sent. Surface a
+    // user-fixable reason code and let the route return the draft to 'pending' for
+    // retry (the file header's documented intent) — never a stuck 'approving' / 502.
+    throw new ExecutorPrecondition("no_email_account");
 }
 
 export async function executeEmailSendReply(payload: VerifiedApprovalPayload): Promise<void> {
@@ -85,5 +89,8 @@ export async function executeEmailSendReply(payload: VerifiedApprovalPayload): P
         });
         return;
     }
-    throw new Error(`no connected email account for ${tenantId}/${product} (fail-closed)`);
+    // Clean precondition: no provider resolved, so NOTHING was sent. Surface a
+    // user-fixable reason code and let the route return the draft to 'pending' for
+    // retry (the file header's documented intent) — never a stuck 'approving' / 502.
+    throw new ExecutorPrecondition("no_email_account");
 }
