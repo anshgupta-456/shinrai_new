@@ -10,6 +10,22 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
 **→ NEXT: rotate tunnel token + Google client secret · Google app verification (Gmail quota) · P9·5+ (deeper datasets, graph eval, product split).**
 
+## ✅ 2026-06-15 (PM, final) — Option B fast-lane LIVE + IMAP fully verified
+- **Option B SHIPPED + LIVE (founder-chosen): web-research turns orchestrate on the qwopus fast lane.**
+  `runtimeFor(product,{fast})` routes `web_enabled` turns to qwopus runtimes (corp :8803 / edu :8804),
+  non-web stays on the 26B genius (grading/exams/legal-JA). Graceful fallback if fast lane down. Deploy
+  starts the fast runtimes (same homes/toolsets/moat, model=qwopus; qwopus -c 131072 = home ctx).
+  **LIVE: web turn routed to corporate-fast, 60s (was ~120-201s on the 26B), cited answer.** Commits
+  `940ee25` (feature) + `60f1a32` (the bridge fix below). 4 fast-routing unit tests.
+- **🐛 Root-caused + fixed a latent infra fragility:** container→runtime reachability relies on socat
+  bridges (`172.17.0.1:PORT`→loopback; runtimes bind 127.0.0.1 only, never LAN). Those were UN-SCRIPTED
+  manual procs (genius ports only, from Jun11) → the fast lane had no bridge (`fetch failed`), and a reboot
+  would've broken even the genius runtimes. Now `ensure_bridge()` scripts all ports in the deploy (`60f1a32`).
+- **IMAP FULLY VERIFIED (founder gave a Gmail app-password):** connect→**synced 40 real messages** from
+  imap.gmail.com; **send round-trip** = agent minted `email_send_new_draft` → `/agent/approve` →
+  provider-aware executor (no Google acct → IMAP SMTP via smtp.gmail.com) → `{outcome:"approved"}`. Both
+  halves of the on-prem IMAP/SMTP lane proven live. (Test cred connected to a throwaway tenant; cleaned up.)
+
 ## ✅ 2026-06-15 (PM, cont.) — deep-research SPEEDUP + hermes-pattern adoption + render lane ON
 Founder directive: "make deep research faster · check latest hermes-agent web search · implement all."
 - **Deep research 3-4× faster.** Stage-profiled the live path: the cost was NOT the LLM-decision but
