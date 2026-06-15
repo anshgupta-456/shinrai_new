@@ -6,6 +6,7 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { PageEvidence } from "@/components/sources/PageEvidence";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { useApp } from "@/lib/app-context";
 import { brainSearch, type BrainSearchResult } from "@/lib/coreClient";
 import { productPath } from "@/lib/product-routes";
@@ -88,9 +89,16 @@ export function BrainSearch({
             </form>
             {error && <p className="text-sm text-[var(--color-danger)]">{error}</p>}
             {results !== null && results.length === 0 && (
-                <p className="py-6 text-center text-sm text-[var(--color-muted)]">
-                    {messages.noResults}
-                </p>
+                <EmptyState
+                    icon={
+                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                            <circle cx="11" cy="11" r="7" />
+                            <path d="m21 21-4.3-4.3" />
+                        </svg>
+                    }
+                    title={messages.noResults}
+                    description={messages.brainHint}
+                />
             )}
             {results !== null && results.length > 0 && (
                 <ul className="stagger-in space-y-3">
