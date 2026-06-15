@@ -25,14 +25,19 @@ memory `p10-elevation-plan-2026-06-15`). 4 tracks: **A** UI/UX · **B** bbox-eve
   "1 chunk" plural · stray Settings link removed. (Deferred UI: dark-mode header gradient · JA `/suggest` chips locale — BE.)
 - ✅ **Functional UI walkthrough (both products) — app SOLID** (everything works, Edu⟂Corp zero-leak, moat lifecycle).
   Fixed: calendar 502→honest-empty (`ecd6e31`, verified live) · assistant orphaned-run "Thinking…" idle-guard (`78e5ceb`).
-- ✅ **C1 query-rewrite recall lever** (`79cfabc`) — multi-query @ groundInBrain → fast-lane rewrite → RRF-merge,
-  fail-soft, `SHINRAI_MULTIQUERY=0` off. Code-complete + unit-tested; **needs WS deploy + live recall-lift eval.**
+- ✅/❌ **C1 query-rewrite recall lever — DEPLOYED + MEASURED → NO LIFT, default OFF** (`79cfabc` built; eval 2026-06-15).
+  Multi-query @ groundInBrain → qwopus rewrite → RRF-merge, fail-soft. Deployed live (core-be @ `44348f9`), then ran
+  `evals/c1_recall_eval.py` on JDocQA: baseline hit@1 0.70/@4 0.70/@8 0.75 → multi-query 0.65/0.667/0.733 (**regressed**,
+  Δ −0.05/−0.033/−0.017; ≈neutral even w/ original×3 weighted RRF) for **~8× latency** (169s vs 22s/60q). On a
+  monolingual-JA reranker-strong corpus the variants only dilute the strong original signal. **→ flipped default OFF
+  (opt-in `SHINRAI_MULTIQUERY=1`); code kept fail-soft for a future genuinely-cross-lingual corpus.** Recorded in
+  testdata/evals/README.md + AGENTS §4.
 - ✅ **FastContext-1.0-4B-SFT evaluated** (`e88cb64`, AGENTS §4) — no product fit; optional kaizen/forge dev-loop.
 - ✅ **P10·F survivability deep-research** (`7ca01e2`, memory `survivability-memory-learning-2026-06-15`): 🚨 F1 CRITICAL —
   restic-of-live-WAL-SQLite NOT crash-consistent → add Litestream(local) / checkpoint+`.backup`; F2 fs-immutability;
   F3 memory (FadeMem/conflict-res/TOKI/SSGM); F4 self-learning VALIDATED propose-only kaizen (autonomous = "misevolution").
-**→ NEXT:** ⚠️ **re-pull WS + deploy** (WS still @ `78e5ceb`; C1 + later commits not yet shipped) + run C1 recall-eval →
-**P10·F1 crash-consistent SQLite backup (CRITICAL)** → A3 a11y/dark-header/JA-`/suggest`-locale → B2 office-rectangles →
+**→ NEXT:** ✅ WS now deployed @ `44348f9` (C1 shipped + measured → default OFF, above). **P10·F1 crash-consistent
+SQLite backup (CRITICAL)** → A3 a11y/dark-header/JA-`/suggest`-locale → B2 office-rectangles →
 D2–D4 meeting action-engine → C2–C5 · D5–D8 · F2–F4 · E2b SQLite write-contention load-test.
 (Carried: rotate tunnel token + Google secret · Google app verification · brand engraving.)
 

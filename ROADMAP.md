@@ -148,8 +148,11 @@ deep-research 3-4× speedup, full IMAP verify. Live on the public domains.
 - [ ] **B5 (stretch) reverse highlight:** click a rectangle → highlight the matching citation in the answer.
 
 ### P10·C — Doc processing → internal-RAG grade (on-prem)
-- [ ] **C1 Query rewriting / multi-query expansion** on the fast lane (JA paraphrase + synonym + EN cross-lingual)
-      BEFORE retrieval — the recall lever that does NOT add a second text lane (honors the founder recall-gate constraint).
+- [x] **C1 Query rewriting / multi-query expansion** on the fast lane (JA paraphrase + synonym + EN cross-lingual)
+      BEFORE retrieval — built + deployed + **measured 2026-06-15 → NO recall lift on JDocQA (slight regression, ~8×
+      latency); DEFAULT OFF** (opt-in `SHINRAI_MULTIQUERY=1`). The reranker already does the semantic matching on our
+      reranker-strong JA corpus, so equal-weight RRF dilutes the strong original. Revisit only on a genuinely
+      cross-lingual / lexical-gap corpus + with variant-tail-only augmentation. (evals/c1_recall_eval.py, AGENTS §0.)
 - [ ] **C2 Retrieval explainability + title-dedup:** reasoning trace (dense/BM25/rerank applied) on GBrain results;
       collapse multilingual title variants before top-K.
 - [ ] **C3 Knowledge-approval gate:** ingested docs land PENDING; a human approves before they enter retrieval

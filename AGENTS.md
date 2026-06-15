@@ -8,6 +8,16 @@
 
 ## 0. RESUME — where things stand
 
+> ❌ **2026-06-15 P10·C1 DEPLOYED + MEASURED → NO RECALL LIFT; DEFAULT OFF.** WS synced `78e5ceb→44348f9`
+> (Forgejo-pull hangs → thin git bundle ff-merge), core-be rebuilt via compose (fastlane env preserved),
+> C1 multi-query+RRF measured on JDocQA (`evals/c1_recall_eval.py`): baseline hit@1 0.70/@4 0.70/@8 0.75 vs
+> multi-query 0.65/0.667/0.733 — **regressed** (Δ −0.05/−0.033/−0.017; ≈neutral even with original×3 weighted
+> RRF) for **~8× latency** (169s vs 22s/60q). Root cause: monolingual-JA + strong bge-reranker → equal-weight RRF
+> discards rerank order, variants dilute the good original signal, cross-lingual variant = noise. **Flipped
+> `MULTIQUERY_ON` to opt-in (`SHINRAI_MULTIQUERY=1`); code kept fail-soft.** Revisit only on a genuinely
+> cross-lingual / lexical-gap corpus + with variant-tail-only augmentation (recall-only, can't regress hit@1).
+> Recorded: testdata/evals/README.md. **NEXT = P10·F1 crash-consistent SQLite backup (CRITICAL).**
+
 > 🟢 **2026-06-11 P6/P7 LIVE on public domains.** `shinrai.shristyverse.com` + `shinrai-api.shristyverse.com`
 > serve 200 via containerized cloudflared on `shinrai-net`. CF dashboard Public Hostnames fixed
 > (`core-fe:3137` / `core-be:3001`); **ingress-shim removed.** ⏳ Rotate tunnel token (transited chat).

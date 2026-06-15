@@ -14,8 +14,22 @@
 | grading self-consistency | JMMLU CC-BY-SA subset (verify first) | N-pass score agreement | — (live finding 2026-06-12: children grade leniently — watanabe 3/3, truth 1/3) | ▶ THE motivating case |
 | email triage precision | **SpamAssassin** (CC0, labeled) + in-house bilingual urgency set | spam P/R/F1 · urgency accuracy | **spam P 0.929 · R 0.975 · F1 0.951 (40+40) · urgency 91.7% (24 JA+EN, adjacent-class misses only)** (2026-06-12, evals/triage_precision_eval.py) | ✅ recorded |
 | semantic memory recall (M-A) | 10 seeded JA+EN tenant facts, paraphrased questions (surface-token gap) | recall@k via GBrain /memory/recall (real Sudachi-FTS5 + bge-m3 RRF → reranker) + cross-ns isolation | **bar: recall@4 ≥ 0.9 + isolation** — wired + unit-proven (brain pytest 62/62); headline number pending WS run (needs bge-m3 + reranker) | ▶ awaiting WS bge-m3 run (memory_recall_eval.py) |
+| **C1 multi-query recall lift** (P10·C1) | **JDocQA** (same 30-doc/60-q ground truth, real GBrain chain) | hit@k: single-query vs qwopus-rewrite multi-query + RRF | **NO LIFT — regressed.** baseline hit@1 0.70/@4 0.70/@8 0.75 → multi-query 0.65/0.667/0.733 (Δ −0.05/−0.033/−0.017); ≈neutral within noise even w/ original×3 weighted RRF; **~8× latency** (169s vs 22s/60q). (2026-06-15, evals/c1_recall_eval.py; 25/30 docs indexed this run → both modes depressed equally, delta valid) | ❌ default OFF (opt-in `SHINRAI_MULTIQUERY=1`) |
 
 ## Eval-REJECTED enhancements (measured, not opinions)
+- **C1 multi-query expansion as a default (2026-06-15)**: `groundInBrain` expands the query
+  into ≤3 qwopus variants (paraphrase / synonym / cross-lingual JA↔EN) → per-variant
+  ns-scoped GBrain /search → RRF-merge. REJECTED as default-on: on JDocQA it did NOT lift
+  recall — it slightly REGRESSED it (Δ hit@1 −0.05 plain RRF; ≈neutral even with the
+  original query weighted ×3 in RRF) for ~8× the latency. Root cause: on a monolingual-JA,
+  bge-reranker-strong corpus the reranker already does the semantic matching, so equal-weight
+  RRF discards its ordering and the noisier paraphrase/cross-lingual variants dilute the
+  strong original signal (the cross-lingual variant is pure noise here). Code KEPT (fail-soft,
+  rrfMerge unit-tested) but DEFAULT OFF. RE-EVALUATE only on a corpus that genuinely exercises
+  cross-lingual / lexical-gap recall, AND after a cheaper rewrite + a variant-tail-only
+  augmentation (append variant-unique docs after the original's reranked order — recall-only,
+  cannot regress hit@1) replaces equal-weight RRF. Harness: c1_recall_eval.py (C1_ORIG_WEIGHT knob).
+
 - **26B vision-assist OCR correction (2026-06-12)**: paired NDL gate (image + OCR text →
   genius corrects text-only, coords untouched). REJECTED on the current stack: verbatim
   transcription of dense scans triggers unbounded CoT — `finish_reason: length` with ALL
@@ -28,6 +42,13 @@
   output length and may dodge the CoT spiral. Harness: ndl_ocr_eval.py --vision-assist.
 
 ## Run ledger
+- 2026-06-15 (P10·C1 deploy + recall-eval): C1 multi-query expansion deployed live
+  (core-be @ 44348f9, qwopus fast lane), then measured against the JDocQA ground truth.
+  **Verdict: NO recall lift — slight regression + ~8× latency** → flipped to DEFAULT OFF
+  (opt-in `SHINRAI_MULTIQUERY=1`). baseline hit@1 0.70/@4 0.70/@8 0.75 vs multi-query
+  0.65/0.667/0.733 (plain RRF); original×3 weighted RRF only reached ≈neutral. 25/30 docs
+  indexed (one PDF 422'd the sidecar mid-ingest; both modes scored on the same ns so the
+  delta holds). Result: WS `~/.shinrai/c1-recall-eval{,-w3}.json`. Harness: evals/c1_recall_eval.py.
 - 2026-06-13 (M-A memory v2): semantic-memory recall lane built in GBrain
   (`mem_facts` table + `/memory/{remember,recall,list,forget}`), recalled Core-side
   and injected UNTRUSTED alongside brain grounding. Unit-proven: brain pytest

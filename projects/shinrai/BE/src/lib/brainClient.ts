@@ -32,15 +32,23 @@ export interface BrainGrounding {
     contextBlock: string;
 }
 
-// ── C1: multi-query expansion (the recall lever, P10·C1) ──────────────────────
-// One query hits one surface form; a JA+EN corpus indexes the same fact under
-// paraphrases / synonyms / the other language. We expand the query into a few
+// ── C1: multi-query expansion (P10·C1) — OPT-IN (default OFF, see eval below) ──
+// One query hits one surface form; a JA+EN corpus may index the same fact under
+// paraphrases / synonyms / the other language. We can expand the query into a few
 // variants on the fast lane (cheap, on-prem Qwopus), retrieve each ns-scoped, and
-// RRF-merge — measurably higher recall WITHOUT a second text lane (the founder's
-// recall-gate constraint: this is retrieval-side, the ingest lane is untouched).
-// Fail-soft end to end: rewrite/variant failure → the original single-query path.
-// Edu⟂Corp safe: every search() is ns-gated; the rewrite sees only the user's query.
-const MULTIQUERY_ON = (process.env.SHINRAI_MULTIQUERY ?? "1") !== "0";
+// RRF-merge. Fail-soft end to end: rewrite/variant failure → the original single-query
+// path. Edu⟂Corp safe: every search() is ns-gated; the rewrite sees only the user's query.
+//
+// ⚠ MEASURED 2026-06-15 (testdata/evals/c1_recall_eval.py, JDocQA 30-doc/60-q, real
+// GBrain chain): multi-query+RRF did NOT lift recall — it REGRESSED it (Δ hit@1 −0.05 /
+// hit@4 −0.033 / hit@8 −0.017 plain; ≈neutral within noise even with original×3 weighted
+// RRF) while costing ~8× the latency (169s vs 22s for 60 q). On a monolingual-JA,
+// reranker-strong corpus the bge-reranker already does the semantic matching, so the
+// variants only dilute the strong original signal (equal-weight RRF discards the rerank
+// order) and the cross-lingual variant is pure noise. → DEFAULT OFF; opt-in only.
+// Revisit (with a cheaper rewrite + variant-tail-only augmentation) ONLY on a corpus that
+// genuinely exercises cross-lingual / lexical-gap recall. SHINRAI_MULTIQUERY=1 to enable.
+const MULTIQUERY_ON = process.env.SHINRAI_MULTIQUERY === "1";
 const MAX_VARIANTS = 3;
 
 async function rewriteQueries(query: string): Promise<string[]> {
