@@ -104,9 +104,24 @@ interface RuntimeTarget {
     key: string;
 }
 
-/** Resolve the runtime for a product from env. FAIL-CLOSED: missing → throw. */
-export function runtimeFor(product: Product): RuntimeTarget {
+/** Resolve the runtime for a product from env. FAIL-CLOSED: missing → throw.
+ *
+ * `fast` (founder Option B, 2026-06-15): web-research turns are orchestrated on
+ * the qwopus fast-lane runtime (8803/8804 → llm-qwopus :8004) instead of the 26B
+ * genius (8801/8802 → :8003) — the agentic loop + final compose dominate web-turn
+ * latency, and the genius stays full-depth for grading/exams/legal-JA (non-web).
+ * GRACEFUL: if the fast runtime isn't configured, fall back to the genius runtime
+ * (web turns still work, just slower) — the fast lane is additive, never required. */
+export function runtimeFor(product: Product, opts?: { fast?: boolean }): RuntimeTarget {
     const suffix = product.toUpperCase();
+    if (opts?.fast) {
+        const fastUrl = process.env[`SHINRAI_AGENT_RUNTIME_URL_${suffix}_FAST`];
+        const fastKey = process.env[`SHINRAI_AGENT_RUNTIME_KEY_${suffix}_FAST`];
+        if (fastUrl && fastKey) {
+            return { baseUrl: fastUrl.replace(/\/+$/, ""), key: fastKey };
+        }
+        // fast lane not deployed → fall through to the genius runtime (graceful).
+    }
     const baseUrl = process.env[`SHINRAI_AGENT_RUNTIME_URL_${suffix}`];
     const key = process.env[`SHINRAI_AGENT_RUNTIME_KEY_${suffix}`];
     if (!baseUrl || !key) {
@@ -294,7 +309,10 @@ export function runChatTurn(opts: {
 }): TurnHandle {
     const { product, tenant, chatId, message, personaKey, emitter, onAssistantFinal, grounding, extraInstructions } =
         opts;
-    const target = runtimeFor(product); // throws AgentRuntimeUnavailable pre-stream
+    // Option B: orchestrate web-research turns on the qwopus fast lane (falls back
+    // to the genius runtime if the fast lane isn't deployed). Non-web turns
+    // (grading/exams/legal-JA) stay on the 26B genius for full-depth reasoning.
+    const target = runtimeFor(product, { fast: opts.webEnabled === true }); // throws AgentRuntimeUnavailable pre-stream
     const persona = loadPersona(personaKey);
 
     const controller = new AbortController();

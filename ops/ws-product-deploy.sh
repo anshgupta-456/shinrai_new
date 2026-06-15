@@ -71,6 +71,9 @@ fi
 
 RUNTIME_PORT_CORPORATE="${RUNTIME_PORT_CORPORATE:-8801}"
 RUNTIME_PORT_EDUCATION="${RUNTIME_PORT_EDUCATION:-8802}"
+# Option B fast-lane runtimes (qwopus-orchestrated web-research turns).
+RUNTIME_PORT_CORPORATE_FAST="${RUNTIME_PORT_CORPORATE_FAST:-8803}"
+RUNTIME_PORT_EDUCATION_FAST="${RUNTIME_PORT_EDUCATION_FAST:-8804}"
 
 # ── hermes venv bootstrap ───────────────────────────────────────────────────
 # /mnt/d is drvfs — setuptools cannot write egg-info there. Mirror hermes to
@@ -156,49 +159,57 @@ mkdir -p "$RUNTIME_ROOT"/{corporate,education} "$LOG_DIR"
 MK_HOME="$REPO/projects/shinrai/agents/runtime/mk-home.sh"
 RUN_API="$REPO/projects/shinrai/agents/runtime/run-api-server.sh"
 
+# start_runtime <product> <port> [label] [model_url]
+#   product   = corporate|education (drives mk-home toolsets + Edu⟂Corp separation)
+#   label     = home/key/pid/log identity (default=product; fast lane = <product>-fast)
+#   model_url = the agentic model endpoint (default=$GENIUS_URL 26B; fast lane = qwopus :8004)
+# Defaults preserve the original genius-runtime behavior exactly.
 start_runtime() {
   local product="${1:?product required}"
   local port="${2:?port required}"
-  local home="$RUNTIME_ROOT/$product"
-  local key_var="RUNTIME_KEY_$(printf '%s' "$product" | tr '[:lower:]' '[:upper:]')"
+  local label="${3:-$product}"
+  local model_url="${4:-$GENIUS_URL}"
+  local home="$RUNTIME_ROOT/$label"
+  local key_var="RUNTIME_KEY_$(printf '%s' "$label" | tr '[:lower:]-' '[:upper:]_')"
   local key="${!key_var:-}"
+  mkdir -p "$home"
 
   if [[ -z "$key" ]]; then
-    key="$(bash "$MK_HOME" "$home" "$product" "$GENIUS_URL" "$port" "" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY")"
+    key="$(bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY")"
     if grep -q "^${key_var}=" "$ENV_FILE"; then
       sed -i "s|^${key_var}=.*|${key_var}=${key}|" "$ENV_FILE"
     else
       echo "${key_var}=${key}" >> "$ENV_FILE"
     fi
-    log "minted runtime key for $product → $key_var"
+    log "minted runtime key for $label → $key_var"
   else
-    bash "$MK_HOME" "$home" "$product" "$GENIUS_URL" "$port" "$key" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" >/dev/null
+    bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$key" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" >/dev/null
   fi
 
   if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
-    log "runtime $product already healthy on :$port"
+    log "runtime $label already healthy on :$port"
     return
   fi
 
   # Stale gateway from a prior failed deploy (broken venv, drvfs lock files).
-  if [[ -f "$RUNTIME_ROOT/${product}.pid" ]]; then
-    old_pid="$(cat "$RUNTIME_ROOT/${product}.pid" 2>/dev/null || true)"
+  if [[ -f "$RUNTIME_ROOT/${label}.pid" ]]; then
+    old_pid="$(cat "$RUNTIME_ROOT/${label}.pid" 2>/dev/null || true)"
     [[ -n "$old_pid" ]] && kill "$old_pid" 2>/dev/null || true
-    rm -f "$RUNTIME_ROOT/${product}.pid"
+    rm -f "$RUNTIME_ROOT/${label}.pid"
   fi
   rm -f "$home/gateway.pid" "$home/gateway.lock"
 
-  log "starting hermes api_server ($product) on :$port…"
-  nohup env SHINRAI_HERMES_VENV="$HERMES_VENV" bash "$RUN_API" "$home" >>"$LOG_DIR/${product}.log" 2>&1 &
-  echo $! > "$RUNTIME_ROOT/${product}.pid"
+  log "starting hermes api_server ($label) on :$port (model=$model_url)…"
+  nohup env SHINRAI_HERMES_VENV="$HERMES_VENV" bash "$RUN_API" "$home" >>"$LOG_DIR/${label}.log" 2>&1 &
+  echo $! > "$RUNTIME_ROOT/${label}.pid"
   for _ in $(seq 1 60); do
     if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
-      log "runtime $product healthy"
+      log "runtime $label healthy"
       return
     fi
     sleep 2
   done
-  die "runtime $product failed to become healthy — see $LOG_DIR/${product}.log"
+  die "runtime $label failed to become healthy — see $LOG_DIR/${label}.log"
 }
 
 # shellcheck disable=SC1090
@@ -221,6 +232,18 @@ rm -f "$RUNTIME_ROOT"/corporate/gateway.pid "$RUNTIME_ROOT"/corporate/gateway.lo
 
 start_runtime corporate "$RUNTIME_PORT_CORPORATE"
 start_runtime education "$RUNTIME_PORT_EDUCATION"
+
+# Option B (founder 2026-06-15): qwopus fast-lane runtimes orchestrate web-research
+# turns (the BE routes web_enabled→fast; non-web stays on the 26B genius). Same homes
+# (toolsets/moat/separation) but model=qwopus :8004. Skip gracefully if qwopus is down
+# (the BE's runtimeFor falls back to the genius runtime → web turns still work).
+FASTLANE_CHAT_URL="${SHINRAI_FASTLANE_URL:-http://127.0.0.1:8004/v1}"
+if curl -fsS "${FASTLANE_CHAT_URL%/}/models" >/dev/null 2>&1; then
+  start_runtime corporate "$RUNTIME_PORT_CORPORATE_FAST" corporate-fast "$FASTLANE_CHAT_URL"
+  start_runtime education "$RUNTIME_PORT_EDUCATION_FAST" education-fast "$FASTLANE_CHAT_URL"
+else
+  log "qwopus fast-lane ($FASTLANE_CHAT_URL) not reachable — skipping fast runtimes (web turns fall back to the genius)"
+fi
 
 # ── docker product stack ────────────────────────────────────────────────────
 log "building + starting product compose (gbrain, core-be, core-fe)…"
