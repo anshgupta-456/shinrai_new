@@ -23,9 +23,17 @@ memory `p10-elevation-plan-2026-06-15`). 4 tracks: **A** UI/UX · **B** bbox-eve
 - ✅ **A2 + UI/UX live-audit fixes — all 7 chrome-VERIFIED on the live app** (`d276d2a`+`d23b255`): brain EmptyState ·
   OAuth setup-dump collapsed off end-user pages (HIGH) · Meetings un-gated from Google (HIGH) · dup-label · JA nav メール ·
   "1 chunk" plural · stray Settings link removed. (Deferred UI: dark-mode header gradient · JA `/suggest` chips locale — BE.)
-**→ NEXT (recommended order):** **C1** query-rewrite recall lever (designed; multi-query @ groundInBrain) → **A3** a11y +
-dark-header + JA-suggest-locale → **B2** office-format rectangles → **D2–D4** meeting action-engine → C2–C5 → D5–D8 → P11.
-Minor follow-up: `/agent/calendar/events` should honest-empty (not 502) when Google disconnected.
+- ✅ **Functional UI walkthrough (both products) — app SOLID** (everything works, Edu⟂Corp zero-leak, moat lifecycle).
+  Fixed: calendar 502→honest-empty (`ecd6e31`, verified live) · assistant orphaned-run "Thinking…" idle-guard (`78e5ceb`).
+- ✅ **C1 query-rewrite recall lever** (`79cfabc`) — multi-query @ groundInBrain → fast-lane rewrite → RRF-merge,
+  fail-soft, `SHINRAI_MULTIQUERY=0` off. Code-complete + unit-tested; **needs WS deploy + live recall-lift eval.**
+- ✅ **FastContext-1.0-4B-SFT evaluated** (`e88cb64`, AGENTS §4) — no product fit; optional kaizen/forge dev-loop.
+- ✅ **P10·F survivability deep-research** (`7ca01e2`, memory `survivability-memory-learning-2026-06-15`): 🚨 F1 CRITICAL —
+  restic-of-live-WAL-SQLite NOT crash-consistent → add Litestream(local) / checkpoint+`.backup`; F2 fs-immutability;
+  F3 memory (FadeMem/conflict-res/TOKI/SSGM); F4 self-learning VALIDATED propose-only kaizen (autonomous = "misevolution").
+**→ NEXT:** ⚠️ **re-pull WS + deploy** (WS still @ `78e5ceb`; C1 + later commits not yet shipped) + run C1 recall-eval →
+**P10·F1 crash-consistent SQLite backup (CRITICAL)** → A3 a11y/dark-header/JA-`/suggest`-locale → B2 office-rectangles →
+D2–D4 meeting action-engine → C2–C5 · D5–D8 · F2–F4 · E2b SQLite write-contention load-test.
 (Carried: rotate tunnel token + Google secret · Google app verification · brand engraving.)
 
 ## ✅ 2026-06-15 (PM, final) — Option B fast-lane LIVE + IMAP fully verified
