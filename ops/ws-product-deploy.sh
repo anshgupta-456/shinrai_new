@@ -125,7 +125,9 @@ export SHINRAI_HERMES_VENV="$HERMES_VENV"
 if [[ "${SHINRAI_BROWSER_RENDER:-}" == "1" ]]; then
   if ! "$HERMES_VENV/bin/python" -c "import playwright" 2>/dev/null; then
     log "installing Playwright into the hermes venv (render lane)…"
-    "$HERMES_VENV/bin/pip" install --quiet playwright || log "WARN: playwright install failed — render lane stays off"
+    # the hermes venv is a `uv venv` — it has NO pip; install via uv pip.
+    export PATH="$HOME/.local/bin:$PATH"; export UV_LINK_MODE=copy
+    uv pip install --python "$HERMES_VENV/bin/python" playwright || log "WARN: playwright install failed — render lane stays off"
   fi
   if "$HERMES_VENV/bin/python" -c "import playwright" 2>/dev/null; then
     # chromium browser binary (idempotent; ~150MB first time). PLAYWRIGHT_BROWSERS_PATH
