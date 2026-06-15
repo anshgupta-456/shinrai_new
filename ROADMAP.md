@@ -112,4 +112,72 @@ Founder mandate: treat everything previously built as an OUTLINE. Keep what was 
 - [ ] Rotate Cloudflare tunnel token + Google OAuth client secret (both transited chat — see STATUS).
 - [ ] FOUNDER: GCP redirect URIs + Connect Google → live mint→approve→Gmail/Calendar smoke (P8·4).
 
+## P9 — AGENTIC DEPTH  ✅ SHIPPED (detail in STATUS.md)
+Voice-meetings (ASR→transcript→minutes via moat) · page-agent mesh (clarify · handover-mirror · delegate) ·
+memory v2 (semantic) · durable agent runs · genius web research + qwopus fast lane + 🌐 gate · per-user account
+isolation · IMAP/SMTP connectivity · headless render lane. Plus (2026-06-15) Option B web-turn fast-lane routing,
+deep-research 3-4× speedup, full IMAP verify. Live on the public domains.
+
+## P10 — PRODUCT ELEVATION  ▶ NEXT (founder directive 2026-06-15)
+> **Doctrine.** The IDEABOX references the founder named — `RAG/internal-rag` (doc processing) and `KPImindMAP`
+> (meetings) — are both **cloud-Gemini** products. SHINRAI is already AHEAD on the axes that matter: 100% on-prem,
+> the HMAC approve-then-send moat, bbox-anchored TRUST citations, Sudachi-JA + hybrid RRF + reranker. So we
+> **pattern-steal, never lift**, and implement on our on-prem stack — with the **moat as the human-in-the-loop
+> substrate** (stronger than their ad-hoc review gates). HARD CONSTRAINTS: no new `ApprovalActionKind` (union frozen
+> at 10); every write moat-gated; Edu⟂Corp + on-prem + bilingual preserved; deterministic extractors own bbox (TRUST law).
+
+### P10·A — UI/UX cleanup & elevation
+- [ ] **A1 Cruft + consistency:** fix the stale boot marker (`BE/src/app.ts` P4s3→P9); drop dead symbols
+      (`unregisterActionExecutor`, `BrainResult.score`, the `CitationVerificationEvent` re-export); module-CSS audit;
+      component inventory + a design-token usage lint (the render-loop/`apiOpts` class needs a guard too).
+- [ ] **A2 States everywhere:** shared `<EmptyState>`/`<ErrorState>`/`<Skeleton>`; wire grading (no submissions),
+      exams (no sources), brain (no results), meetings (transcribing/failed).
+- [ ] **A3 Accessibility (WCAG AA):** visible focus rings on glass (incl. dark), fix `--color-muted` contrast,
+      full ARIA (email back/hamburger, dock launcher, approval cards), keyboard nav.
+- [ ] **A4 Mobile/responsive:** verify+fix grading/exams/files collapse; composer `scrollIntoView` on soft-keyboard; sm/md/lg sweep on all 10 pages.
+- [ ] **A5 JA/EN polish:** CJK fallback font stack; Zen glyph-coverage check; i18n hardcoded-string audit; dark-mode sweep on all 10 pages post-recent-changes.
+- [ ] **A6 Explainability UX** (internal-rag pattern): "why was this surfaced" reasoning trace in the sources/trace panel.
+
+### P10·B — Citations bounding boxes (the TRUST moat)
+- [ ] **B1 Accuracy eval:** IoU harness vs annotated originals + render-verified golden overlays per parser as the
+      regression gate. (FOUNDER: unblock the JDocQA PDF zip, or approve an alternative annotated set.)
+- [ ] **B2 Office-format rectangles** (the real gap): bbox against the CONVERTED PDF (LO→PDF is already what we render)
+      instead of dropping coords — so DOCX/XLSX/PPTX citations get real highlight rectangles, not page-number-only.
+- [ ] **B3 Evidence everywhere:** a shared `<EvidencePanel>`; add to email/calendar/meetings/grading docks (today only assistant+brain).
+- [ ] **B4 Edge cases:** hallucinated-ref + duplicate-ref UI signals; multi-page navigation polish.
+- [ ] **B5 (stretch) reverse highlight:** click a rectangle → highlight the matching citation in the answer.
+
+### P10·C — Doc processing → internal-RAG grade (on-prem)
+- [ ] **C1 Query rewriting / multi-query expansion** on the fast lane (JA paraphrase + synonym + EN cross-lingual)
+      BEFORE retrieval — the recall lever that does NOT add a second text lane (honors the founder recall-gate constraint).
+- [ ] **C2 Retrieval explainability + title-dedup:** reasoning trace (dense/BM25/rerank applied) on GBrain results;
+      collapse multilingual title variants before top-K.
+- [ ] **C3 Knowledge-approval gate:** ingested docs land PENDING; a human approves before they enter retrieval
+      (a governance flag on the document — NOT a frozen-union mint kind).
+- [ ] **C4 Structured per-doctype metadata extraction** (proposal/contract/invoice/lease → typed fields, offline) → files + search.
+- [ ] **C5 Eval harness elevation:** multi-axis quality (recall@k · citation IoU · hallucination · latency) over the
+      real corpus + recorded baselines + regression gate; makes the recall-threshold recalibration data-driven (founder-gated decision).
+
+### P10·D — Meetings → KPImindMAP grade (on-prem + moat)
+- [ ] **D1 Diarization unblock** (FOUNDER: hf.token at WS `~/.shinrai/hf.token`) → speaker labels in transcript + minutes.
+- [ ] **D2 Multi-stage moat workflow:** transcript-review → minutes-review → action proposals, EACH mint→approve
+      (KPImindMAP's review gates, on our stronger moat).
+- [ ] **D3 Structured minutes schema:** summary + sections[] + decisions[] + action_items[] (JSON) with confidence +
+      evidence-quote (the transcript span) per extracted item.
+- [ ] **D4 Meetings as an action engine:** action_items → mint `task_create`; decisions → records; follow-ups →
+      `calendar_create_event` — ALL EXISTING frozen kinds (no widening). Meetings stop being a dead-end transcript.
+- [ ] **D5 Meeting context:** surface attendees + location (from the calendar event); pre-meeting brief (genius
+      searches brain/email for prior context); agenda.
+- [ ] **D6 UX:** transcribing/failed states, upload progress + cancel, format guidance + clear error feedback, workspace timeline.
+- [ ] **D7 ASR eval baseline:** a small JA meeting corpus + CER gate (regression detection).
+- [ ] **D8 Meeting templates/masters** (reusable meeting types + default attendees) — KPImindMAP's masters pattern.
+
+### P11 — DEFERRED / EVAL-GATED
+- [ ] Graph-RAG / entity-relation + `section_path` hierarchy (only if it lifts the P10·C baseline).
+- [ ] Vision-assist OCR (await upstream per-request thinking budget).
+- [ ] PII-masking defense-in-depth on web egress (internal-rag pattern; tenant data never hits cloud, so this is hardening not a gap).
+
+**Recommended order** (quick wins + founder-unblocks first): D1 + B1 (founder) → C1 (recall lever) → A2 + A3
+(states + a11y) → B2 (office rectangles) → D2–D4 (meeting action-engine) → C2–C5 → D5–D8 → A4–A6 → P11.
+
 **Cadence:** each phase = goals executed via /loop until chrome-verified; commit + PUSH TO FORGEJO at every green step.

@@ -8,7 +8,11 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 
 **P4 build ladder steps 7–10 SHIPPED on main** (GBrain · FE shell · TRUST verifier · persona mesh skeleton).
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
-**→ NEXT: rotate tunnel token + Google client secret · Google app verification (Gmail quota) · P9·5+ (deeper datasets, graph eval, product split).**
+**→ NEXT: P10 — PRODUCT ELEVATION** (founder directive 2026-06-15; full plan in `ROADMAP.md` P10/P11 +
+memory `p10-elevation-plan-2026-06-15`): 4 tracks — **A** UI/UX cleanup · **B** bbox citations everywhere ·
+**C** doc-processing → internal-rag grade · **D** meetings → KPImindMAP grade. Recommended start: D1 diarization +
+B1 bbox-eval (founder unblocks) → C1 query-rewrite (recall) → A2+A3 → B2 office-rectangles → D2–D4 meeting action-engine.
+(Carried: rotate tunnel token + Google secret · Google app verification · brand engraving.)
 
 ## ✅ 2026-06-15 (PM, final) — Option B fast-lane LIVE + IMAP fully verified
 - **Option B SHIPPED + LIVE (founder-chosen): web-research turns orchestrate on the qwopus fast lane.**
