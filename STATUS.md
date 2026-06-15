@@ -10,7 +10,20 @@ survivability-first, one max-squeezed model, adversarially-verified at every lay
 **P5 MERGED to `main` @ `75c08ae`. P6 LIVE · P7 VERIFIED on public domains (2026-06-11).**
 **▶ P10 — PRODUCT ELEVATION IN PROGRESS** (founder directive 2026-06-15; full plan `ROADMAP.md` P10/P11 +
 memory `p10-elevation-plan-2026-06-15`). 4 tracks: **A** UI/UX · **B** bbox-everywhere · **C** doc→internal-rag · **D** meetings→KPImindMAP.
-**DONE this session:**
+
+**▶ 2026-06-16 — P10·A UI/UX ELEVATION (dual-agent: Cursor=FE, Claude=BE+verify; @ `c01b756`).** Founder-directed
+"make the UI a genius 100B product, you verify + drive Cursor." Shipped + chrome-verified LIVE on the public domain,
+each slice = static-review → deploy-as-patch → live-verify → commit → push → align WS:
+- ✅ **Slice 1** Assistant conversation surface (stream caret · thinking shimmer · [n] citation chips w/ focus+press+trust-hover · class-driven trust badge · inline-retry error · page-shaped evidence skeleton · md typography). `440e79e`
+- ✅ **Slice 2** Composer + first-contact + **client-side thinking duration** ("Thought for **Ns**" — was never populated; now timed FE-side). `449459b`
+- ✅ **Slice 3** Email cockpit (keyboard j/k/↑↓/Enter/Esc nav · client-side in-list search · token triage pills · reader typography; sandbox/CSP UNTOUCHED). `98d5a76` — ⚠ interactions static+build-verified only (demo tenant has no mailbox).
+- ✅ **Slice 4 + 4.5** Approvals **hanko trust moment** (real 信 seal · per-action-kind consequence clarity · relative expiry · focus-only keyboard) + error-display (maps reason codes → "Connect a mailbox" + link, never dumps raw body). `f6e1def`+`9aa33a2`
+- ✅ **Slice 5** Education grading cockpit (submissions list+status · grade-record card w/ score+rubric+feedback · "Awaiting your seal"). **Full moat loop verified LIVE e2e for the first time**: grade draft → seal-approve → committed record. `c01b756`
+- ✅ **BE moat-UX fix** (`c5897dc`, my lane): approve precondition failures (no mailbox) → **422+reason + release-to-pending**, not a Cloudflare-masked 502. Live-caught during Slice-4 verify; live-re-verified. Gates green (moat 204/204 · byte-parity 20/20 · record-exec 10/10). Memory: `moat-approve-error-semantics-2026-06-16`.
+- 🔎 **FOUNDER DECISIONS open:** (a) moat-loop `Mutant D/D'` RED = web-research/render lane imports `urllib`/`socket` in the agent process vs the I/O-sink AST guard (recommend: sanction as a documented egress exception + exclude test files — see chat); (b) Email/Calendar live-pass needs a throwaway IMAP app-password; (c) Slice-2 thinking-duration + all interactions verified, but Email-interactions await a mailbox.
+**NEXT FE: Slice 6 = Brain knowledge console** (verifiable w/ corp corpus). **NEXT non-FE: P10·F1 crash-consistent SQLite backup (CRITICAL).**
+
+**DONE prior session (C1):**
 - ✅ **A1** cruft cleanup (boot marker + verified-dead fn; `ce8f109`).
 - ✅ **D1 diarization LIVE** — switched HF-gated pyannote → NON-gated sherpa-onnx (pyannote-seg-3.0 MIT + 3D-Speaker
   Apache, CPU). The founder's HF-access token blocker is DISSOLVED (no token ever needed). 2-speaker test clean. (`7780c2e`)
