@@ -56,9 +56,8 @@ export function PageEvidence({ documentId, page, bbox }: PageEvidenceProps) {
     }
     if (!img) {
         return (
-            <div className="space-y-2 py-2" aria-hidden="true">
-                <div className="shinrai-skeleton h-3 w-24" />
-                <div className="shinrai-skeleton aspect-[3/4] w-full rounded-lg" />
+            <div className="page-evidence-skeleton" aria-hidden="true">
+                <div className="page-evidence-skeleton__frame" />
             </div>
         );
     }

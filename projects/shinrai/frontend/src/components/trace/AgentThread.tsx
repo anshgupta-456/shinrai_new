@@ -157,10 +157,12 @@ export function AgentThread({
                                 {personaLabel(locale, turn.persona)}
                             </p>
                         )}
-                        <div className="prose-assistant">
+                        <div className={`prose-assistant ${turn.streaming ? "stream-caret" : ""}`}>
                             <Markdown
                                 content={turn.content}
                                 citations={turn.citations}
+                                verifications={turn.verifications}
+                                trustScores={turn.trustScores}
                                 activeRef={activeRef}
                                 onCitationClick={(ref) => onCitationClick(turn.id, ref)}
                             />
@@ -197,17 +199,29 @@ export function AgentThread({
                             </p>
                         )}
                         {!turn.streaming && (turn.thinking || turn.thinkingMs) && (
-                            <p className="text-xs text-[var(--color-muted)]">
-                                {typeof turn.thinkingMs === "number"
-                                    ? messages.thoughtFor.replace("{s}", (turn.thinkingMs / 1000).toFixed(0))
-                                    : messages.thought}
+                            <p className="thought-duration">
+                                <ClockGlyph />
+                                {typeof turn.thinkingMs === "number" ? (
+                                    <ThoughtDurationLabel seconds={(turn.thinkingMs / 1000).toFixed(0)} template={messages.thoughtFor} />
+                                ) : (
+                                    messages.thought
+                                )}
                             </p>
                         )}
-                        {turn.streaming && (
-                            <span className="mt-2 inline-block h-4 w-1 animate-pulse bg-[var(--accent)]" />
-                        )}
                         {turn.error && (
-                            <p className="mt-2 text-sm text-[var(--color-danger)]">{turn.error}</p>
+                            <div className="turn-error" role="alert">
+                                <span className="turn-error__message">{turn.error}</span>
+                                {onRetry && (
+                                    <button
+                                        type="button"
+                                        className="turn-error__retry"
+                                        aria-label={messages.retryAnswer}
+                                        onClick={() => onRetry(turn.id)}
+                                    >
+                                        ↻ {messages.retryAnswer}
+                                    </button>
+                                )}
+                            </div>
                         )}
                     </div>
                     )}
@@ -274,6 +288,35 @@ export function parseApprovalDraft(raw: Record<string, unknown>): ApprovalDraftV
     };
 }
 
+
+function ClockGlyph() {
+    return (
+        <svg
+            className="thought-duration__icon"
+            width="12"
+            height="12"
+            viewBox="0 0 24 24"
+            fill="none"
+            aria-hidden
+        >
+            <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="1.75" />
+            <path d="M12 7v5l3 2" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+        </svg>
+    );
+}
+
+/** Renders thoughtFor with the seconds in tabular-nums without breaking EN/JA templates. */
+function ThoughtDurationLabel({ template, seconds }: { template: string; seconds: string }) {
+    const parts = template.split("{s}");
+    if (parts.length === 1) return <>{template}</>;
+    return (
+        <>
+            {parts[0]}
+            <span className="tabular">{seconds}</span>
+            {parts.slice(1).join("{s}")}
+        </>
+    );
+}
 
 function BubbleIconButton({
     label,

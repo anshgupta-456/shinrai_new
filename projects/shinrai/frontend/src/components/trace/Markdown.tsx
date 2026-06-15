@@ -6,22 +6,105 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  * react-markdown (MIT) + remark-gfm; renders nothing dangerous (no raw HTML).
  */
-import type { AnswerCitation } from "@core-events";
+import { TrustScoreBadge } from "@/components/chat/TrustScoreBadge";
+import type { AnswerCitation, CitationVerification } from "@core-events";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useCallback, useRef, type ReactNode } from "react";
 
 interface MarkdownProps {
     content: string;
     citations: AnswerCitation[];
+    verifications?: Record<number, CitationVerification>;
+    trustScores?: Record<number, number>;
     activeRef: number | null;
     onCitationClick: (ref: number) => void;
+}
+
+function CitationRef({
+    refNum,
+    known,
+    active,
+    verification,
+    trustScore,
+    onCitationClick,
+}: {
+    refNum: number;
+    known: boolean;
+    active: boolean;
+    verification?: CitationVerification;
+    trustScore?: number;
+    onCitationClick: (ref: number) => void;
+}) {
+    const hintId = `citation-trust-${refNum}`;
+    const showTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const hintRef = useRef<HTMLSpanElement>(null);
+    const btnRef = useRef<HTMLButtonElement>(null);
+
+    const setHintVisible = useCallback((visible: boolean) => {
+        if (!hintRef.current) return;
+        hintRef.current.classList.toggle("is-visible", visible);
+        hintRef.current.setAttribute("aria-hidden", visible ? "false" : "true");
+        btnRef.current?.setAttribute(
+            "aria-describedby",
+            visible && verification ? hintId : "",
+        );
+    }, [hintId, verification]);
+
+    const reveal = () => {
+        if (!verification) return;
+        if (showTimer.current) clearTimeout(showTimer.current);
+        showTimer.current = setTimeout(() => setHintVisible(true), 200);
+    };
+
+    const hide = () => {
+        if (showTimer.current) clearTimeout(showTimer.current);
+        setHintVisible(false);
+    };
+
+    return (
+        <span className="citation-ref-wrap">
+            <button
+                ref={btnRef}
+                type="button"
+                className={`citation-ref ${active ? "citation-ref--active" : ""}`}
+                aria-label={`Citation ${refNum}`}
+                disabled={!known}
+                onClick={() => known && onCitationClick(refNum)}
+                onMouseEnter={reveal}
+                onMouseLeave={hide}
+                onFocus={reveal}
+                onBlur={hide}
+                onKeyDown={(e) => {
+                    if ((e.key === "Enter" || e.key === " ") && known) {
+                        e.preventDefault();
+                        onCitationClick(refNum);
+                    }
+                }}
+            >
+                [{refNum}]
+            </button>
+            {verification && (
+                <span
+                    ref={hintRef}
+                    id={hintId}
+                    className="citation-trust-hint"
+                    role="tooltip"
+                    aria-hidden="true"
+                >
+                    <TrustScoreBadge verdict={verification} score={trustScore} />
+                </span>
+            )}
+        </span>
+    );
 }
 
 /** Split any rendered text node on [n] markers → clickable citation chips. */
 function withCitations(
     node: ReactNode,
     citations: AnswerCitation[],
+    verifications: Record<number, CitationVerification> | undefined,
+    trustScores: Record<number, number> | undefined,
     activeRef: number | null,
     onCitationClick: (ref: number) => void,
 ): ReactNode {
@@ -34,29 +117,38 @@ function withCitations(
             const ref = Number(m[1]);
             const known = citations.some((c) => c.ref === ref);
             return (
-                <button
+                <CitationRef
                     key={i}
-                    type="button"
-                    className={`citation-ref ${activeRef === ref ? "underline" : ""}`}
-                    onClick={() => known && onCitationClick(ref)}
-                    disabled={!known}
-                >
-                    [{ref}]
-                </button>
+                    refNum={ref}
+                    known={known}
+                    active={activeRef === ref}
+                    verification={verifications?.[ref]}
+                    trustScore={trustScores?.[ref]}
+                    onCitationClick={onCitationClick}
+                />
             );
         });
     }
     if (Array.isArray(node)) {
         return node.map((n, i) => (
-            <Fragment key={i}>{withCitations(n, citations, activeRef, onCitationClick)}</Fragment>
+            <Fragment key={i}>
+                {withCitations(n, citations, verifications, trustScores, activeRef, onCitationClick)}
+            </Fragment>
         ));
     }
     return node;
 }
 
-export function Markdown({ content, citations, activeRef, onCitationClick }: MarkdownProps) {
+export function Markdown({
+    content,
+    citations,
+    verifications,
+    trustScores,
+    activeRef,
+    onCitationClick,
+}: MarkdownProps) {
     const cite = (children: ReactNode) =>
-        withCitations(children, citations, activeRef, onCitationClick);
+        withCitations(children, citations, verifications, trustScores, activeRef, onCitationClick);
     return (
         <div className="md-answer">
             <ReactMarkdown
