@@ -127,10 +127,14 @@ start_north() {
 start_coder() {
   [[ -f "$MODELS_DIR/$CODER_GGUF" ]] || die "coder GGUF missing at $MODELS_DIR/$CODER_GGUF (still downloading?)"
   ensure_retrieval_stack
-  # text-only gemma-4 12B coder; jinja for the chat template; modest ctx for a fast eval.
+  # text-only gemma-4 12B coder. KV QUANTIZED q8_0/q4_0 (genius-style, -fa on required). This model
+  # REASONS-then-answers, so --reasoning-format deepseek routes the CoT to reasoning_content and the
+  # answer to content (without it, short prompts return EMPTY content — the qwopus thinking-on bug).
   run_gguf "$CODER_CONTAINER" "$LLAMACPP_IMAGE" "$MODELS_DIR:/models:ro" \
     "/models/$CODER_GGUF" "gemma4-coder" "$CHAT_PORT" \
-    -fa on -c "$CODER_CTX" -np 1 --jinja --temp 0.6 --top-p 0.95
+    -fa on -ctk "${CODER_KV_K:-q8_0}" -ctv "${CODER_KV_V:-q4_0}" \
+    -c "$CODER_CTX" -np 1 --jinja --reasoning-format deepseek \
+    --reasoning-budget "${CODER_REASONING_BUDGET:--1}" --temp 0.6 --top-p 0.95
 }
 
 record() { mkdir -p "$(dirname "$ACTIVE_FILE")"; echo "$1" >"$ACTIVE_FILE"; }

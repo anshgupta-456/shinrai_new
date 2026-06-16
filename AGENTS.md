@@ -232,12 +232,19 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
   Founder: "get this model in the WS, test it, + a system to easily switch models such that others stop." Facts (HF card): base
   google/gemma-4-12B-it; a **Python-coding distill** (Composer-2.5 + Fable-5 CoT); **Gemma Terms** (hobby, as-is); GGUF Q2_K/Q4_K_M/
   Q6_K/Q8_0, **no mmproj (text-only)**, 131K ctx; no benchmarks; **English-only (no JA)**; **NOT safety-aligned, reduced refusals.**
-  Downloaded Q6_K (9.79GB) → `/mnt/d/models/gemma4-coder/`. **Live-tested on the WS** (switched to it via the switcher, product down
-  ~2min, restored): **Python coding EXCELLENT** (clean `is_palindrome` w/ docstring+doctests, idiomatic, **67 tok/s**); **JA business
-  email = EMPTY response** (confirms the card). **VERDICT: a DEV/EVAL coding alternate** (kaizen/forge dev loops + coding evals) —
-  **never the product genius** (no JA = fails the JA-depth moat; not safety-aligned = a moat regression on tenant surfaces) and never
-  wired to tenant/product surfaces. Registered in the switcher as `coder`. The PATTERN it slots into is the same FastContext/north
-  dev-loop accelerator niche (below). Source: huggingface.co/yuxinlu1/gemma-4-12B-coder-fable5-composer2.5-v1-GGUF.
+  Downloaded Q6_K (9.79GB) → `/mnt/d/models/gemma4-coder/`. **Live-tested on the WS (2 rounds, product down ~2min each, restored).**
+  🔑 **CORRECTION (round 2, founder-prompted): the model DOES have Japanese.** Round-1's "JA empty" was a CONFIG BUG (no
+  `--reasoning-format` + tiny max_tokens → this model reasons-first, so the answer went to reasoning / never emitted) — the SAME
+  qwopus thinking-empty bug. With **KV-quant q8_0/q4_0 + `--reasoning-format deepseek` + generous max_tokens**: JA keigo business
+  email = STRONG (お世話になっております…誠に勝手なお願いで恐縮ですが), grounded JA contract Q&A = PERFECT (「賃料の支払期限は毎月25日です」),
+  coding excellent. **JA caveats:** drifts to EN on some JA prompts (1/3); KV-quant HALVED speed (~30 tok/s q8_0/q4_0 vs 67 tok/s f16).
+  **A/B as a FAST-LANE alt vs qwopus** (same cited web-synthesis task, both grounded+cited+bilingual, comparable quality): qwopus
+  **156 tok/s** vs coder **32 tok/s** → qwopus STAYS the fast-lane (5× faster at equal quality; the fast-lane is about speed).
+  **VERDICT (corrected, data-backed): still NOT the product genius** — not for "no JA" (it has JA) but for **(a) no vision/mmproj**
+  (the genius reads doc images/scans), **(b) not safety-aligned** (tenant/student drafting), (c) JA language-follow drift + a 12B's
+  JA-depth < the 26B-A4B on the hardest enterprise reasoning. **And NOT a fast-lane win** (5× slower than qwopus). **Best home = the
+  kaizen/forge DEV-LOOP coder** (EN coding excellent @ 67 tok/s f16) — its real strength. Registered as `coder` in the switcher (config:
+  KV q8_0/q4_0 + reasoning-format deepseek). Source: huggingface.co/yuxinlu1/gemma-4-12B-coder-fable5-composer2.5-v1-GGUF.
   - **`ops/ws-llm-switch.sh` generalized 2026-06-16 → a MODEL REGISTRY w/ true mutual exclusion.** Every `switch` STOPS ALL GPU chat
     models first, then starts one (embed :8220 + rerank :8221 always up). Targets: `product` (genius+qwopus, the live default) · `genius`
     · `qwopus` · `north` · `coder` · `status` · `list`; generic `run_gguf()` so a new model = one case. ⚠ switching to an eval model
