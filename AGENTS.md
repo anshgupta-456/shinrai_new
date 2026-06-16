@@ -228,6 +228,21 @@ bge-m3 embed, bge-reranker-v2-m3, faster-whisper ASR (CPU utility). **NO TIERS**
   (NO LLM, bbox TRUST intact) + path signal in GBrain retrieval fusion + optional offline 26B section
   summaries. Recorded as a POST-GA eval-gated GBrain enhancement (same gate as graph: only if eval shows
   recall/accuracy lift on the P5/P6 real-corpus baseline). Do NOT adopt the stack.
+- **yuxinlu1/gemma-4-12B-coder-fable5-composer2.5 — downloaded + LIVE-TESTED 2026-06-16; DEV/EVAL coding model only, NEVER product.**
+  Founder: "get this model in the WS, test it, + a system to easily switch models such that others stop." Facts (HF card): base
+  google/gemma-4-12B-it; a **Python-coding distill** (Composer-2.5 + Fable-5 CoT); **Gemma Terms** (hobby, as-is); GGUF Q2_K/Q4_K_M/
+  Q6_K/Q8_0, **no mmproj (text-only)**, 131K ctx; no benchmarks; **English-only (no JA)**; **NOT safety-aligned, reduced refusals.**
+  Downloaded Q6_K (9.79GB) → `/mnt/d/models/gemma4-coder/`. **Live-tested on the WS** (switched to it via the switcher, product down
+  ~2min, restored): **Python coding EXCELLENT** (clean `is_palindrome` w/ docstring+doctests, idiomatic, **67 tok/s**); **JA business
+  email = EMPTY response** (confirms the card). **VERDICT: a DEV/EVAL coding alternate** (kaizen/forge dev loops + coding evals) —
+  **never the product genius** (no JA = fails the JA-depth moat; not safety-aligned = a moat regression on tenant surfaces) and never
+  wired to tenant/product surfaces. Registered in the switcher as `coder`. The PATTERN it slots into is the same FastContext/north
+  dev-loop accelerator niche (below). Source: huggingface.co/yuxinlu1/gemma-4-12B-coder-fable5-composer2.5-v1-GGUF.
+  - **`ops/ws-llm-switch.sh` generalized 2026-06-16 → a MODEL REGISTRY w/ true mutual exclusion.** Every `switch` STOPS ALL GPU chat
+    models first, then starts one (embed :8220 + rerank :8221 always up). Targets: `product` (genius+qwopus, the live default) · `genius`
+    · `qwopus` · `north` · `coder` · `status` · `list`; generic `run_gguf()` so a new model = one case. ⚠ switching to an eval model
+    (north/coder) takes the PRODUCT DOWN (GPU is full at ~48/49GB) — restore with `ws-llm-switch.sh product`. Bug fixed during the test:
+    the qwopus restore required `-x` but ws-qwopus-fastlane.sh is committed 644 → now `-f` + `bash`.
 - **microsoft/FastContext-1.0-4B-SFT — evaluated 2026-06-15; NOT a product model; optional kaizen/forge dev-loop accelerator.**
   Founder raised it. Facts (HF card): a CODE-REPOSITORY exploration subagent — parallel read-only READ/GLOB/GREP
   over a source tree → compact file-paths + line-ranges to a main coding agent; base Qwen3-4B-Instruct, 262K ctx,
@@ -450,7 +465,7 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
 ## Learned Workspace Facts
 
 - WS canonical repo checkout: `/home/dev/projects/shinrai-ws` — use for ops scripts and `.env`; avoid relying on `/mnt/d` paths alone in deploy/smoke scripts.
-- Two switchable GPU chat LLMs on WS (mutually exclusive, tracked in `~/.shinrai/active-llm`): Gemma 4 26B-A4B QAT + mmproj (`genius`, :8003, product default) and Cohere North-Mini-Code (`north`, eval alternate); switch with `bash ops/ws-llm-switch.sh {genius|north|status}`. Always-on utilities (not switched): bge-m3 embed :8220, bge-reranker-v2-m3 :8221, kotoba-whisper + faster-whisper-large-v3-turbo ASR :8211.
+- **`ops/ws-llm-switch.sh` = the model REGISTRY** (mutually exclusive, tracked in `~/.shinrai/active-llm`; every switch STOPS ALL GPU chat models first). Targets: `product` (genius :8003 + qwopus :8004 = the live default) · `genius` (Gemma 4 26B-A4B QAT+mmproj, the JA-深 brain) · `qwopus` (4B fast-lane) · `north` (Cohere North-Mini-Code, coding eval) · `coder` (gemma-4-12B-coder Q6_K @ `/mnt/d/models/gemma4-coder/`, DEV/EVAL coding ONLY — English, not safety-aligned, never product) · `status` · `list`. ⚠ switching to north/coder takes the PRODUCT DOWN (GPU full ~48/49GB) — restore with `ws-llm-switch.sh product`. Always-on utilities (not switched): bge-m3 embed :8220, bge-reranker-v2-m3 :8221, kotoba-whisper + faster-whisper-large-v3-turbo ASR :8211.
 - `ops/ws-full-verify.sh` is the end-to-end WS harness; 19/19 green (2026-06-11) includes genius, embed, rerank, North mutual-exclusion, and product stack on loopback.
 - P6/P7 live on public domains (`shinrai.shristyverse.com`, `shinrai-api.shristyverse.com`) via containerized cloudflared on `shinrai-net`; FE product-scoped routes `/corporate/*` and `/education/*` (legacy flat paths redirect; login → `/{product}/assistant`); federated Spotlight omnisearch (`GET /agent/search`, header pill / ⌘K, portaled overlay); BE `CORS_ORIGIN=https://shinrai.shristyverse.com`; CF Public Hostnames → `http://core-fe:3137` (FE) and `http://core-be:3001` (BE) on `shinrai-net` — not `host.docker.internal`.
 - Production login is email+password via `POST /auth/login` (+ `/auth/signup`); demo user boot-seeded at first BE boot; legacy tenant-only dev login kept as ops escape when `SHINRAI_ALLOW_DEV_LOGIN=1` (`ws-product-deploy.sh` sets for demo until GA).
