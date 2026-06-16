@@ -26,6 +26,12 @@ LPORT="${CODER_LOCAL_PORT:-8005}"          # Mac-side port open-codex talks to (
 RPORT="${CODER_WS_PORT:-8003}"             # WS chat slot the coder runs on (resolved per mode below)
 MODEL="${CODER_MODEL:-gemma4-coder}"
 ENDPOINT="http://localhost:${LPORT}/v1"
+# SOLO mode = the whole 48GB card → run the coder at MAX: full 131K context + f16 KV (fastest
+# decode, ~2× quantized) + unlimited thinking (the switch already passes --reasoning-budget -1).
+# Override any of these via env if a run needs to be leaner.
+SOLO_CTX="${CODER_CTX:-131072}"
+SOLO_KV_K="${CODER_KV_K:-f16}"
+SOLO_KV_V="${CODER_KV_V:-f16}"
 
 ws()         { ssh -o BatchMode=yes -o ConnectTimeout=15 "$WS" "$WSL \"$1\""; }
 # NB: `~` does NOT expand to /home/dev in the ssh→wsl→bash-lc context (the WSL default user
@@ -59,10 +65,10 @@ coder_dev() {  # co-resident: 26B off, SHINRAI on the 4B, 12B coder on :8005
               || echo "[coder] coder NOT ready — see \`coder status\`"
 }
 
-coder_on() {   # solo: SHINRAI down, full GPU to the coder on :8003
+coder_on() {   # solo: SHINRAI down, full GPU to the coder on :8003 — MAX ctx + f16 KV + unlimited thinking
   RPORT=8003
-  echo "[coder] WS → coder SOLO (SHINRAI DOWN · full GPU to the 12B on :$RPORT)…"
-  ws "bash $SWITCH coder" 2>&1 | tail -8
+  echo "[coder] WS -> coder SOLO MAX (SHINRAI DOWN; full GPU; ctx ${SOLO_CTX}; KV ${SOLO_KV_K}/${SOLO_KV_V}; thinking unlimited) on :${RPORT}"
+  ws "CODER_CTX=$SOLO_CTX CODER_KV_K=$SOLO_KV_K CODER_KV_V=$SOLO_KV_V bash $SWITCH coder" 2>&1 | tail -10
   open_tunnel
   coder_ready && echo "[coder] READY → $ENDPOINT (model $MODEL). Use: coder run \"…\"" \
               || echo "[coder] coder NOT ready — see \`coder status\`"
