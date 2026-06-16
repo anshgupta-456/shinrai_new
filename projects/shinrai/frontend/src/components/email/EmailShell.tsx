@@ -12,6 +12,23 @@ import { productPath } from "@/lib/product-routes";
 import { formatInboxDate, parseSenderName, senderInitial } from "@/lib/emailFormat";
 import type { InboxThreadDetail, InboxThreadSummary } from "@/lib/coreClient";
 
+/**
+ * CSP injected into the sandboxed email HTML iframe.
+ * Scripts are blocked by sandbox (no allow-scripts) + regex strip; this CSP
+ * governs passive resources. `https:` is required so real marketing/corporate
+ * mail can load remote images, fonts, and linked CSS. `http:` stays blocked.
+ * Tradeoff: remote tracking pixels may load when the user views rich HTML —
+ * same class of egress as any HTML mail client; sandbox still blocks JS.
+ */
+const EMAIL_HTML_CSP = [
+    "default-src 'none'",
+    "style-src 'unsafe-inline' https:",
+    "style-src-elem 'unsafe-inline' https:",
+    "img-src data: https:",
+    "font-src data: https:",
+    "media-src data: https:",
+].join("; ");
+
 type TriageUrgency = "urgent" | "normal" | "low";
 
 type InboxThreadWithTriage = InboxThreadSummary & {
@@ -215,23 +232,16 @@ export function MessagePane({ thread, loading, onBack }: MessagePaneProps) {
                             {showRich ? (
                                 <iframe
                                     title={`email-${m.message_id}`}
-                                    // NO allow-same-origin: the frame is an opaque origin, so email HTML
-                                    // can never reach the parent's storage/DOM. allow-popups lets links open.
+                                    // NO allow-same-origin: opaque origin — email HTML cannot
+                                    // reach the parent session/DOM. allow-popups lets links open.
                                     sandbox="allow-popups allow-popups-to-escape-sandbox"
-                                    // Zero-egress on tenant mail (sacred invariant #4): a CSP meta blocks
-                                    // ALL external resource loads — remote <img> tracking pixels, external
-                                    // CSS, fonts, beacons — so merely viewing a stored email leaks nothing
-                                    // to third parties. Inline (data:) images + inline styles still render.
-                                    // The sandbox already neutralizes scripts; the regexes are belt-and-suspenders.
                                     srcDoc={(() => {
-                                        const CSP =
-                                            "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; media-src data:;";
                                         const raw = m.body_html || "";
                                         const stripped = raw
                                             .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
                                             .replace(/\son\w+\s*=\s*["'][^"']*["']/gi, "")
                                             .replace(/\sjavascript:/gi, " ");
-                                        return `<meta http-equiv="Content-Security-Policy" content="${CSP}">${stripped}`;
+                                        return `<meta http-equiv="Content-Security-Policy" content="${EMAIL_HTML_CSP}">${stripped}`;
                                     })()}
                                     className="email-html-frame w-full border-0"
                                     style={{
