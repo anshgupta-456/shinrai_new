@@ -21,7 +21,14 @@ each slice = static-review → deploy-as-patch → live-verify → commit → pu
 - ✅ **Slice 5** Education grading cockpit (submissions list+status · grade-record card w/ score+rubric+feedback · "Awaiting your seal"). **Full moat loop verified LIVE e2e for the first time**: grade draft → seal-approve → committed record. `c01b756`
 - ✅ **BE moat-UX fix** (`c5897dc`, my lane): approve precondition failures (no mailbox) → **422+reason + release-to-pending**, not a Cloudflare-masked 502. Live-caught during Slice-4 verify; live-re-verified. Gates green (moat 204/204 · byte-parity 20/20 · record-exec 10/10). Memory: `moat-approve-error-semantics-2026-06-16`.
 - 🔎 **FOUNDER DECISIONS open:** (a) moat-loop `Mutant D/D'` RED = web-research/render lane imports `urllib`/`socket` in the agent process vs the I/O-sink AST guard (recommend: sanction as a documented egress exception + exclude test files — see chat); (b) Email/Calendar live-pass needs a throwaway IMAP app-password; (c) Slice-2 thinking-duration + all interactions verified, but Email-interactions await a mailbox.
-**NEXT FE: Slice 6 = Brain knowledge console** (verifiable w/ corp corpus). **NEXT non-FE: P10·F1 crash-consistent SQLite backup (CRITICAL).**
+**SLICES 1–8 SHIPPED + LIVE-VERIFIED** (Assistant · Email[static] · Approvals+4.5 · Grading · Brain · Files · Exams[structure]) @ thru `14df062`.
+- ✅ **P10·F1 crash-consistent SQLite backup SHIPPED + restore-verified e2e** (`30eb181`, CRITICAL). `ops/ws-sqlite-consistent-backup.sh`:
+  online `.backup` of every live DB (Core-BE + 18 GBrain ns + Forgejo) → integrity-verified staging → restic. Closed TWO gaps:
+  (1) WAL crash-consistency (a 4.2MB -wal would've restored corrupt); (2) the **product DBs were in NO backup at all** (docker
+  volumes weren't in campus-backup paths). Wired into `campus-backup.sh` (daily 03:30). **PROVEN: restore core-be → integrity=ok,
+  chat_turns=77.** Memory `moat-approve-error-semantics-2026-06-16` + survivability memory.
+**NEXT non-FE:** P10·F1b Litestream (continuous, seconds-RPO) · F2 fs-immutability + automated restore-drills · **Mutant D/D' web-lane
+doctrine call** (RED gate). **NEXT FE (gated):** Email/Calendar interactions need a mailbox cred set in WS `~/.shinrai/product.env`.
 
 **DONE prior session (C1):**
 - ✅ **A1** cruft cleanup (boot marker + verified-dead fn; `ce8f109`).
