@@ -149,6 +149,23 @@ export function SkeletonFilePage({ pdf = true }: { pdf?: boolean }) {
     );
 }
 
+/** Exam source rows while the source list hydrates. */
+export function SkeletonExamSourceList({ count = 5 }: { count?: number }) {
+    return (
+        <ul className="divide-y divide-[var(--line)]" aria-hidden="true">
+            {Array.from({ length: count }, (_, i) => (
+                <li key={i} className="flex items-center gap-3 px-3 py-3">
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                        <Skeleton className="h-3.5 w-3/5" />
+                        <Skeleton className="h-2.5 w-2/5" />
+                    </div>
+                    <Skeleton className="h-5 w-16 rounded-full" />
+                </li>
+            ))}
+        </ul>
+    );
+}
+
 export function LoadingPane({ label }: { label: string }) {
     return (
         <div

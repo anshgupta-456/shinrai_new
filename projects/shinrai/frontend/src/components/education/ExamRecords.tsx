@@ -1,58 +1,245 @@
 "use client";
 
 /**
- * ExamRecords — pending exam_publish approvals + published exam records
- * (P8·7 slice 4). Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ * ExamRecords — exam sources, pending exam_publish approvals, published exams
+ * (P8·7 slice 4 · Slice 8 elevation).
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
+import { displayName } from "@/components/files/FileViewer";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { NavIconExams } from "@/components/ui/NavIcons";
+import { SkeletonExamSourceList } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
-import { listApprovals, listFiles, type ApprovalRow, type FileRow } from "@/lib/coreClient";
-import { useCallback, useEffect, useState } from "react";
+import { ingestFile, listApprovals, listFiles, type ApprovalRow, type FileRow } from "@/lib/coreClient";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-interface ExamQuestion {
+const SOURCE_KIND = "exam_source";
+
+const COPY = {
+    awaitingSeal: { en: "Awaiting your seal", ja: "印鑑をお待ちしています" },
+    sources: { en: "Source materials", ja: "教材" },
+    noSources: { en: "No sources yet", ja: "教材がありません" },
+    noSourcesHint: {
+        en: "Upload course materials, then draft questions with the assistant.",
+        ja: "教材をアップロードし、アシスタントで設問を作成してください。",
+    },
+    statusIndexed: { en: "Indexed", ja: "索引済み" },
+    statusUploaded: { en: "Uploaded", ja: "アップロード済み" },
+    noPending: { en: "No exam drafts awaiting your seal", ja: "承認待ちの試験はありません" },
+    noPublished: { en: "No exams published yet", ja: "公開済みの試験はありません" },
+    published: { en: "Published exams", ja: "公開済みの試験" },
+    question: { en: "Question", ja: "設問" },
+    correctAnswer: { en: "Correct answer", ja: "正解" },
+    points: { en: "pts", ja: "点" },
+    questionsHeader: { en: "questions", ja: "問" },
+} as const;
+
+function t<K extends keyof typeof COPY>(key: K, locale: string): string {
+    return locale === "ja" ? COPY[key].ja : COPY[key].en;
+}
+
+export interface ExamQuestion {
     stem?: string;
     question?: string;
     choices?: string[];
+    options?: string[];
     answer?: string;
+    correct?: string;
     points?: number;
 }
 
-function questionsOf(row: FileRow): ExamQuestion[] {
+function metaOf(row: FileRow): Record<string, unknown> {
     try {
-        const m = JSON.parse(row.meta) as Record<string, unknown>;
+        return JSON.parse(row.meta || "{}") as Record<string, unknown>;
+    } catch {
+        return {};
+    }
+}
+
+export function questionsOf(row: FileRow): ExamQuestion[] {
+    try {
+        const m = metaOf(row);
         let raw = m.questions_json ?? m.questions ?? "[]";
         if (typeof raw === "string") raw = JSON.parse(raw);
-        // tolerate object wrappers like {questions:[...]}
         if (raw && !Array.isArray(raw) && typeof raw === "object") {
             const o = raw as Record<string, unknown>;
             raw = o.questions ?? o.items ?? [];
         }
         if (!Array.isArray(raw)) return [];
-        return raw.map((q) =>
-            typeof q === "string" ? { stem: q } : (q as ExamQuestion),
-        );
+        return raw.map((q) => (typeof q === "string" ? { stem: q } : (q as ExamQuestion)));
     } catch {
         return [];
     }
 }
 
-export function ExamRecords() {
-    const { session, product, messages } = useApp();
-    const [pending, setPending] = useState<ApprovalRow[]>([]);
-    const [exams, setExams] = useState<FileRow[]>([]);
+function choicesOf(q: ExamQuestion): string[] {
+    if (Array.isArray(q.choices) && q.choices.length > 0) return q.choices;
+    if (Array.isArray(q.options) && q.options.length > 0) return q.options;
+    return [];
+}
+
+function answerOf(q: ExamQuestion): string | undefined {
+    return q.answer ?? q.correct;
+}
+
+function isCorrectOption(choice: string, index: number, q: ExamQuestion): boolean {
+    const ans = answerOf(q)?.trim();
+    if (!ans) return false;
+    const letter = String.fromCharCode(65 + index);
+    if (ans.toUpperCase() === letter) return true;
+    if (ans === String(index)) return true;
+    if (ans === choice.trim()) return true;
+    const prefixed = `${letter}. ${choice}`.trim();
+    if (ans === prefixed || ans.startsWith(`${letter}.`)) return true;
+    return false;
+}
+
+function sourceStatus(row: FileRow): "indexed" | "uploaded" {
+    const m = metaOf(row);
+    const chunks =
+        typeof m.chunks_indexed === "number"
+            ? m.chunks_indexed
+            : typeof m.chunks === "number"
+              ? m.chunks
+              : 0;
+    return chunks > 0 ? "indexed" : "uploaded";
+}
+
+function examTitle(row: FileRow): string {
+    const m = metaOf(row);
+    if (typeof m.title === "string" && m.title) return m.title;
+    return row.name;
+}
+
+function PublishedExamCard({
+    row,
+    locale,
+    messages,
+}: {
+    row: FileRow;
+    locale: string;
+    messages: { questionsCount: string; points: string };
+}) {
+    const qs = questionsOf(row);
+    const loc = locale === "ja" ? "ja-JP" : "en-US";
+    const countLabel = `${qs.length} ${messages.questionsCount}`;
+
+    return (
+        <article className="exams-record-card shinrai-card">
+            <header className="exams-record-header">
+                <div className="min-w-0 flex-1">
+                    <h3 className="exams-record-title">{examTitle(row)}</h3>
+                    <p className="exams-record-meta tabular">
+                        {countLabel}
+                        <span className="exams-record-meta-sep" aria-hidden="true">
+                            ·
+                        </span>
+                        {new Date(row.created_at).toLocaleString(loc, {
+                            dateStyle: "medium",
+                            timeStyle: "short",
+                        })}
+                    </p>
+                </div>
+                <span className="exams-record-count tabular" aria-label={countLabel}>
+                    {qs.length}
+                    <span className="exams-record-count-unit">{t("questionsHeader", locale)}</span>
+                </span>
+            </header>
+            {qs.length === 0 ? (
+                <p className="exams-empty-line">{t("noPublished", locale)}</p>
+            ) : (
+                <ol className="exams-question-list">
+                    {qs.map((q, i) => {
+                        const choices = choicesOf(q);
+                        const stem = q.stem ?? q.question ?? "";
+
+                        return (
+                            <li key={i} className="exams-question-item">
+                                <div className="exams-question-stem-wrap">
+                                    <span className="exams-question-num tabular" aria-hidden="true">
+                                        {i + 1}
+                                    </span>
+                                    <p className="exams-question-stem">
+                                        <span className="sr-only">
+                                            {t("question", locale)} {i + 1}.{" "}
+                                        </span>
+                                        {stem}
+                                    </p>
+                                </div>
+                                {choices.length > 0 && (
+                                    <ul className="exams-option-list" role="list">
+                                        {choices.map((choice, j) => {
+                                            const letter = String.fromCharCode(65 + j);
+                                            const correct = isCorrectOption(choice, j, q);
+                                            return (
+                                                <li
+                                                    key={j}
+                                                    className={`exams-option-row ${
+                                                        correct ? "exams-option-row-correct" : ""
+                                                    }`}
+                                                    aria-current={correct ? "true" : undefined}
+                                                >
+                                                    <span className="exams-option-letter tabular" aria-hidden="true">
+                                                        {letter}
+                                                    </span>
+                                                    <span className="exams-option-text">{choice}</span>
+                                                    {correct && (
+                                                        <span className="exams-option-correct">
+                                                            {t("correctAnswer", locale)}
+                                                        </span>
+                                                    )}
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                )}
+                                {choices.length === 0 && answerOf(q) && (
+                                    <p className="exams-answer-inline">
+                                        <span className="exams-answer-label">{t("correctAnswer", locale)}:</span>{" "}
+                                        {answerOf(q)}
+                                    </p>
+                                )}
+                                {typeof q.points === "number" && (
+                                    <p className="exams-question-points tabular">
+                                        {q.points} {messages.points}
+                                    </p>
+                                )}
+                            </li>
+                        );
+                    })}
+                </ol>
+            )}
+        </article>
+    );
+}
+
+export function ExamSourceList({
+    selectedId,
+    onSelect,
+}: {
+    selectedId: string | null;
+    onSelect: (row: FileRow | null) => void;
+}) {
+    const { session, product, locale, messages } = useApp();
+    const [rows, setRows] = useState<FileRow[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [uploading, setUploading] = useState<string | null>(null);
+    const [dragOver, setDragOver] = useState(false);
+    const fileInput = useRef<HTMLInputElement>(null);
+    const listRef = useRef<HTMLUListElement>(null);
 
     const refresh = useCallback(async () => {
         if (!session) return;
         const opts = { token: session.token, product };
+        setLoading(true);
         try {
-            const [approvals, files] = await Promise.all([
-                listApprovals(opts, "pending"),
-                listFiles(opts),
-            ]);
-            setPending(approvals.filter((a) => a.action_kind === "exam_publish"));
-            setExams(files.filter((f) => f.kind === "exam"));
+            const files = await listFiles(opts);
+            setRows(files.filter((f) => f.kind === SOURCE_KIND));
         } catch {
-            /* next poll */
+            setRows([]);
+        } finally {
+            setLoading(false);
         }
     }, [session, product]);
 
@@ -62,71 +249,214 @@ export function ExamRecords() {
         return () => clearInterval(t);
     }, [refresh]);
 
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key !== "ArrowUp" && e.key !== "ArrowDown" && e.key !== "Enter") return;
+            const tag = document.activeElement?.tagName;
+            if (tag === "INPUT" || tag === "TEXTAREA") return;
+            const items = listRef.current?.querySelectorAll<HTMLButtonElement>(".exams-source-row");
+            if (!items?.length) return;
+            const idx = Array.from(items).findIndex((el) => el === document.activeElement);
+            if (e.key === "Enter" && idx >= 0) {
+                e.preventDefault();
+                const row = rows[idx];
+                if (row) onSelect(selectedId === row.file_id ? null : row);
+                return;
+            }
+            if (idx < 0) return;
+            e.preventDefault();
+            const next =
+                e.key === "ArrowDown"
+                    ? Math.min(items.length - 1, idx + 1)
+                    : Math.max(0, idx - 1);
+            items[next]?.focus();
+            items[next]?.scrollIntoView({ block: "nearest" });
+        };
+        window.addEventListener("keydown", onKeyDown);
+        return () => window.removeEventListener("keydown", onKeyDown);
+    }, [rows, selectedId, onSelect]);
+
+    const upload = async (files: FileList | File[]) => {
+        if (!session) return;
+        const opts = { token: session.token, product };
+        for (const f of Array.from(files)) {
+            setUploading(f.name);
+            try {
+                await ingestFile(opts, f, SOURCE_KIND);
+            } catch {
+                /* row stays; user can retry */
+            }
+        }
+        setUploading(null);
+        void refresh();
+    };
+
+    const statusLabel = (status: "indexed" | "uploaded") =>
+        status === "indexed" ? t("statusIndexed", locale) : t("statusUploaded", locale);
+
     return (
-        <div className="space-y-6">
-            <section id="exams-pending-approvals">
-                <h2 className="font-display mb-2 text-lg font-semibold">{messages.pendingExams}</h2>
-                {pending.length === 0 ? (
-                    <p className="text-sm text-[var(--color-muted)]">{messages.noPendingExams}</p>
+        <div className="exams-sources-pane space-y-4">
+            <h2 className="exams-section-title font-display">{t("sources", locale)}</h2>
+            <p className="exams-section-subline">{messages.examSourcesHint}</p>
+            <button
+                type="button"
+                className={`exams-upload-zone shinrai-card w-full border-2 border-dashed p-5 text-center text-sm transition ${
+                    dragOver
+                        ? "exams-upload-zone-active"
+                        : "border-[var(--line)] text-[var(--color-muted)]"
+                }`}
+                onClick={() => fileInput.current?.click()}
+                onDragOver={(e) => {
+                    e.preventDefault();
+                    setDragOver(true);
+                }}
+                onDragLeave={() => setDragOver(false)}
+                onDrop={(e) => {
+                    e.preventDefault();
+                    setDragOver(false);
+                    void upload(e.dataTransfer.files);
+                }}
+            >
+                {uploading ? `${messages.ingesting} ${uploading}…` : messages.dropFilesHint}
+                <input
+                    ref={fileInput}
+                    type="file"
+                    multiple
+                    hidden
+                    aria-label={messages.uploadFiles}
+                    onChange={(e) => {
+                        if (e.target.files) void upload(e.target.files);
+                        e.target.value = "";
+                    }}
+                />
+            </button>
+            {loading ? (
+                <SkeletonExamSourceList />
+            ) : rows.length === 0 ? (
+                <EmptyState
+                    icon={<NavIconExams className="h-7 w-7" />}
+                    title={t("noSources", locale)}
+                    description={t("noSourcesHint", locale)}
+                />
+            ) : (
+                <ul
+                    ref={listRef}
+                    className="exams-source-list shinrai-card divide-y divide-[var(--line)]"
+                    role="listbox"
+                    aria-label={t("sources", locale)}
+                >
+                    {rows.map((r) => {
+                        const status = sourceStatus(r);
+                        const selected = selectedId === r.file_id;
+                        return (
+                            <li key={r.file_id} role="presentation">
+                                <button
+                                    type="button"
+                                    role="option"
+                                    aria-selected={selected}
+                                    className={`exams-source-row w-full text-left ${
+                                        selected ? "exams-source-row-selected" : ""
+                                    }`}
+                                    onClick={() => onSelect(selected ? null : r)}
+                                >
+                                    <div className="min-w-0 flex-1">
+                                        <p className="exams-source-name truncate">{displayName(r)}</p>
+                                        <p className="exams-source-id tabular truncate">{r.file_id}</p>
+                                    </div>
+                                    <span className={`exams-status-chip exams-status-chip--${status}`}>
+                                        {statusLabel(status)}
+                                    </span>
+                                </button>
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+        </div>
+    );
+}
+
+export function ExamRecords({ selected }: { selected: FileRow | null }) {
+    const { session, product, messages, locale } = useApp();
+    const [pending, setPending] = useState<ApprovalRow[]>([]);
+    const [exams, setExams] = useState<FileRow[]>([]);
+    const [loading, setLoading] = useState(true);
+
+    const refresh = useCallback(async () => {
+        if (!session) return;
+        const opts = { token: session.token, product };
+        setLoading(true);
+        try {
+            const [approvals, files] = await Promise.all([
+                listApprovals(opts, "pending"),
+                listFiles(opts),
+            ]);
+            setPending(approvals.filter((a) => a.action_kind === "exam_publish"));
+            setExams(files.filter((f) => f.kind === "exam"));
+        } catch {
+            setPending([]);
+            setExams([]);
+        } finally {
+            setLoading(false);
+        }
+    }, [session, product]);
+
+    useEffect(() => {
+        void refresh();
+        const t = setInterval(() => void refresh(), 8000);
+        return () => clearInterval(t);
+    }, [refresh]);
+
+    const filteredExams = exams.filter((e) => {
+        if (!selected) return true;
+        const title = examTitle(e).toLowerCase();
+        const sourceName = displayName(selected).toLowerCase();
+        return title.includes(sourceName) || e.name.includes(selected.file_id);
+    });
+
+    return (
+        <div className="exams-cockpit space-y-8">
+            <section id="exams-pending-approvals" className="exams-cockpit-section">
+                <h2 className="exams-section-title font-display">{t("awaitingSeal", locale)}</h2>
+                <p className="exams-section-subline">{messages.pendingExams}</p>
+                {loading ? (
+                    <SkeletonExamSourceList count={2} />
+                ) : pending.length === 0 ? (
+                    <p className="exams-empty-line">{t("noPending", locale)}</p>
                 ) : (
-                    <div className="stagger-in space-y-3">
+                    <div className="stagger-in space-y-4">
                         {pending.map((d) => (
-                            <ApprovalCard
-                                key={d.draft_id}
-                                draft={{
-                                    draft_id: d.draft_id,
-                                    action_kind: d.action_kind as never,
-                                    title: d.title,
-                                    summary: d.summary,
-                                    expires_at: d.expires_at,
-                                }}
-                                onResolved={() => void refresh()}
-                            />
+                            <div key={d.draft_id} className="exams-pending-wrap">
+                                <ApprovalCard
+                                    draft={{
+                                        draft_id: d.draft_id,
+                                        action_kind: d.action_kind as never,
+                                        title: d.title,
+                                        summary: d.summary,
+                                        expires_at: d.expires_at,
+                                    }}
+                                    onResolved={() => void refresh()}
+                                />
+                            </div>
                         ))}
                     </div>
                 )}
             </section>
-            <section>
-                <h2 className="font-display mb-2 text-lg font-semibold">{messages.publishedExams}</h2>
-                {exams.length === 0 ? (
-                    <p className="text-sm text-[var(--color-muted)]">{messages.noExams}</p>
+            <section className="exams-cockpit-section">
+                <h2 className="exams-section-title font-display">{t("published", locale)}</h2>
+                {loading ? (
+                    <div className="space-y-3" aria-hidden="true">
+                        <SkeletonExamSourceList count={2} />
+                    </div>
+                ) : filteredExams.length === 0 ? (
+                    <p className="exams-empty-line">{messages.noExams}</p>
                 ) : (
-                    <ul className="stagger-in space-y-2">
-                        {exams.map((e) => {
-                            const qs = questionsOf(e);
-                            return (
-                                <li key={e.file_id} className="shinrai-card p-3 text-sm">
-                                    <details>
-                                        <summary className="cursor-pointer">
-                                            <span className="font-display font-semibold">{e.name}</span>
-                                            <span className="ml-2 text-xs text-[var(--color-muted)]">
-                                                {qs.length} {messages.questionsCount} ·{" "}
-                                                {new Date(e.created_at).toLocaleDateString()}
-                                            </span>
-                                        </summary>
-                                        <ol className="mt-2 list-decimal space-y-2 pl-5">
-                                            {qs.map((q, i) => (
-                                                <li key={i}>
-                                                    <p>{q.stem ?? q.question ?? ""}</p>
-                                                    {q.choices && (
-                                                        <ul className="mt-1 list-disc pl-4 text-xs text-[var(--color-muted)]">
-                                                            {q.choices.map((c, j) => (
-                                                                <li key={j}>{c}</li>
-                                                            ))}
-                                                        </ul>
-                                                    )}
-                                                    {typeof q.points === "number" && (
-                                                        <p className="tabular mt-0.5 text-xs text-[var(--color-muted)]">
-                                                            {q.points} {messages.points}
-                                                        </p>
-                                                    )}
-                                                </li>
-                                            ))}
-                                        </ol>
-                                    </details>
-                                </li>
-                            );
-                        })}
+                    <ul className="exams-record-list stagger-in">
+                        {filteredExams.map((e) => (
+                            <li key={e.file_id}>
+                                <PublishedExamCard row={e} locale={locale} messages={messages} />
+                            </li>
+                        ))}
                     </ul>
                 )}
             </section>

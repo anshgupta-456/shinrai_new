@@ -3,15 +3,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { AssistantDock } from "@/components/dock/AssistantDock";
-import { ExamRecords } from "@/components/education/ExamRecords";
+import { ExamRecords, ExamSourceList } from "@/components/education/ExamRecords";
 import { FileViewer } from "@/components/files/FileViewer";
-import { FilesView } from "@/components/files/FilesView";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import { listApprovals, listFiles, type FileRow } from "@/lib/coreClient";
-
-const SOURCE_KINDS = ["exam_source"];
 
 export default function ExamsPage() {
     useProductSegmentGuard("education");
@@ -31,7 +28,7 @@ export default function ExamsPage() {
                 listFiles(opts),
                 listApprovals(opts, "pending"),
             ]);
-            setSourceCount(files.filter((f) => SOURCE_KINDS.includes(f.kind)).length);
+            setSourceCount(files.filter((f) => f.kind === "exam_source").length);
             setExamCount(files.filter((f) => f.kind === "exam").length);
             setPendingExams(approvals.filter((a) => a.action_kind === "exam_publish").length);
         } catch {
@@ -82,22 +79,24 @@ export default function ExamsPage() {
                     ]}
                 />
             </div>
-            <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:px-5 lg:flex-row lg:gap-4 lg:overflow-hidden">
+            <div className="exams-page-layout flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 md:px-5 lg:flex-row lg:gap-4 lg:overflow-hidden">
                 <section
-                    className={`min-h-0 lg:flex lg:min-w-0 lg:flex-col lg:overflow-y-auto ${
+                    className={`exams-page-sources min-h-0 lg:flex lg:min-w-0 lg:flex-col lg:overflow-y-auto ${
                         selected ? "hidden lg:flex lg:w-[30%]" : "lg:w-[44%]"
                     }`}
                 >
-                    <p className="mb-4 text-sm text-[var(--color-muted)]">{messages.examSourcesHint}</p>
-                    <FilesView onSelect={setSelected} kindFilter={SOURCE_KINDS} />
+                    <ExamSourceList
+                        selectedId={selected?.file_id ?? null}
+                        onSelect={setSelected}
+                    />
                 </section>
                 {selected && (
-                    <section className="flex min-h-0 min-w-0 flex-1 flex-col lg:w-[34%]">
+                    <section className="exams-page-viewer flex min-h-0 min-w-0 flex-1 flex-col lg:w-[34%]">
                         <FileViewer row={selected} onClose={() => setSelected(null)} />
                     </section>
                 )}
-                <section className="min-h-0 min-w-0 flex-1 overflow-y-auto">
-                    <ExamRecords />
+                <section className="exams-page-records min-h-0 min-w-0 flex-1 overflow-y-auto lg:overflow-y-auto">
+                    <ExamRecords selected={selected} />
                 </section>
             </div>
             <AssistantDock
