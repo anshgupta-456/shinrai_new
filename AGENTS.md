@@ -8,6 +8,20 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-06-16 P10·A UI ELEVATION (Slices 1–8) + P10·F1 BACKUP — Mac=GitHub=Forgejo @ `edcba34`; WS product @ `14df062`(FE)+`30eb181`(F1).**
+> Dual-agent mode (founder directive): **Cursor=FE implementation, Claude=BE+chrome-verify+plan; founder relays Cursor output.** Per slice:
+> static-review diff → deploy-as-patch to WS (ssh STDIN for >600-line diffs) → **chrome-verify LIVE on shinrai.shristyverse.com** → commit
+> → push both → ff-merge WS git. **Slices 1–8 shipped+verified:** Assistant (conversation·"Thought for Ns"·composer·hero) · Email (kbd/search/
+> triage, STATIC — no mailbox) · **Approvals+4.5 (real 信 hanko seal · consequence clarity · 422-error mapping)** · **Grading (full moat loop
+> e2e: draft→seal→committed record)** · **Brain (search · bbox-TRUST rectangle on source)** · Files (upload→ingest·per-format viewer·
+> delete-confirm) · Exams (structure). **BE moat-UX fix `c5897dc`:** approve precondition (no mailbox) → **422+reason+release-to-pending**, NOT a
+> Cloudflare-masked 502 (live-caught during S4 verify). **P10·F1 `30eb181` (CRITICAL, restore-verified e2e):** `ops/ws-sqlite-consistent-backup.sh`
+> — online `.backup` of all 20 live DBs (Core-BE+18 GBrain+Forgejo)→integrity-staging→restic, wired into campus-backup (daily 03:30); closed WAL
+> crash-consistency AND the product-DBs-were-in-no-backup gap (restore core-be → integrity=ok, chat_turns=77). **Both moats — hanko seal +
+> bbox citation — PROVEN LIVE.** OPEN (founder): Mutant D/D' web-lane doctrine (recommend sanction-as-exception) · Email/Calendar mailbox cred
+> (set in WS `~/.shinrai/product.env`) · next = F1b Litestream / F2 fs-immutability+restore-drills / cross-page shell polish. Details: STATUS.md +
+> memory `state-2026-06-16` + `moat-approve-error-semantics-2026-06-16`.
+
 > ❌ **2026-06-15 P10·C1 DEPLOYED + MEASURED → NO RECALL LIFT; DEFAULT OFF.** WS synced `78e5ceb→44348f9`
 > (Forgejo-pull hangs → thin git bundle ff-merge), core-be rebuilt via compose (fastlane env preserved),
 > C1 multi-query+RRF measured on JDocQA (`evals/c1_recall_eval.py`): baseline hit@1 0.70/@4 0.70/@8 0.75 vs
@@ -431,15 +445,16 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
 - UI/FE work is not done until committed, pushed to origin main, WS-deployed, and visible on live product-scoped URLs; founder repeatedly expects this when changes are not visible on `shinrai.shristyverse.com`.
 - Frontend UI sign-off requires WS deploy + live browser verify; `docs/DESIGN-LANGUAGE.md` is the binding craft contract — redesign pages one-by-one as agent cockpits (§1: what is mine · what needs me · one-tap genius actions).
 - Corporate and Education SKUs must keep shell/agent UI parity (dock expand/close, briefing, nav patterns); separate products, shared chrome patterns.
+- Never paste credentials or app passwords in chat or git; tenant-private secrets (IMAP, OAuth, demo auth overrides) belong in WS `~/.shinrai/product.env` only.
 
 ## Learned Workspace Facts
 
 - WS canonical repo checkout: `/home/dev/projects/shinrai-ws` — use for ops scripts and `.env`; avoid relying on `/mnt/d` paths alone in deploy/smoke scripts.
 - Two switchable GPU chat LLMs on WS (mutually exclusive, tracked in `~/.shinrai/active-llm`): Gemma 4 26B-A4B QAT + mmproj (`genius`, :8003, product default) and Cohere North-Mini-Code (`north`, eval alternate); switch with `bash ops/ws-llm-switch.sh {genius|north|status}`. Always-on utilities (not switched): bge-m3 embed :8220, bge-reranker-v2-m3 :8221, kotoba-whisper + faster-whisper-large-v3-turbo ASR :8211.
 - `ops/ws-full-verify.sh` is the end-to-end WS harness; 19/19 green (2026-06-11) includes genius, embed, rerank, North mutual-exclusion, and product stack on loopback.
-- P6/P7 live on public domains (`shinrai.shristyverse.com`, `shinrai-api.shristyverse.com`) via containerized cloudflared on `shinrai-net`; FE product-scoped routes `/corporate/*` and `/education/*` (legacy flat paths redirect; login → `/{product}/assistant`); BE `CORS_ORIGIN=https://shinrai.shristyverse.com`; CF Public Hostnames → `http://core-fe:3137` (FE) and `http://core-be:3001` (BE) on `shinrai-net` — not `host.docker.internal`.
-- Login is tenant ID + product only (no password); dev-login allowlist: `tenant-corp-0001`/Corporate, `tenant-edu-0001`/Education.
-- `SHINRAI_ALLOW_DEV_LOGIN` defaults OFF in compose; `ws-product-deploy.sh` sets `=1` for demo until GA auth.
+- P6/P7 live on public domains (`shinrai.shristyverse.com`, `shinrai-api.shristyverse.com`) via containerized cloudflared on `shinrai-net`; FE product-scoped routes `/corporate/*` and `/education/*` (legacy flat paths redirect; login → `/{product}/assistant`); federated Spotlight omnisearch (`GET /agent/search`, header pill / ⌘K, portaled overlay); BE `CORS_ORIGIN=https://shinrai.shristyverse.com`; CF Public Hostnames → `http://core-fe:3137` (FE) and `http://core-be:3001` (BE) on `shinrai-net` — not `host.docker.internal`.
+- Production login is email+password via `POST /auth/login` (+ `/auth/signup`); demo user boot-seeded at first BE boot; legacy tenant-only dev login kept as ops escape when `SHINRAI_ALLOW_DEV_LOGIN=1` (`ws-product-deploy.sh` sets for demo until GA).
+- P10·F1 crash-consistent SQLite backup: `ops/ws-sqlite-consistent-backup.sh` (online `.backup` API) stages clean copies to `~/.shinrai/db-snapshots` for restic; wired into campus-backup.
 - Production FE `Dockerfile.fe` bakes `CORE_API_PROXY_TARGET=http://core-be:3001` at build (Next rewrites; loopback breaks in compose).
 - Moat approval tokens omitted from `approval_draft` SSE; FE approves by `draft_id` only (token persisted in DB).
 - WS `git pull` via Forgejo localhost hangs; deploy via Mac→WS tar sync + `SHINRAI_SKIP_GIT_PULL=1 bash ops/ws-product-deploy.sh`; FE source changes need `docker compose ... build --no-cache core-fe`.
