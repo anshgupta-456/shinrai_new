@@ -44,7 +44,6 @@ function EmailPageInner() {
     const [detailLoading, setDetailLoading] = useState(false);
     const [composeOpen, setComposeOpen] = useState(false);
     const [pending, setPending] = useState<ApprovalRow[]>([]);
-    const [autoSelected, setAutoSelected] = useState(false);
 
     // render-loop CLASS guard (2026-06-11/12 gotcha): apiOpts must be
     // referentially stable or every effect depending on it refetches forever
@@ -82,11 +81,6 @@ function EmailPageInner() {
                 try {
                     const list = await listInboxThreads(apiOpts);
                     setThreads(list);
-                    if (!autoSelected && list.length > 0) {
-                        const firstUnread = list.find((t) => t.unread);
-                        setSelectedId((firstUnread ?? list[0]).thread_id);
-                        setAutoSelected(true);
-                    }
                 } catch (err) {
                     if (err instanceof RateLimitedError) {
                         setRateLimited(true);
@@ -105,7 +99,7 @@ function EmailPageInner() {
         } finally {
             setLoading(false);
         }
-    }, [apiOpts, autoSelected, refreshPending]);
+    }, [apiOpts, refreshPending]);
 
     useEffect(() => {
         void refresh();
@@ -115,7 +109,6 @@ function EmailPageInner() {
         const thread = params.get("thread");
         if (thread) {
             setSelectedId(thread);
-            setAutoSelected(true);
         }
     }, [params]);
 

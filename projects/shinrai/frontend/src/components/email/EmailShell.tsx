@@ -178,7 +178,7 @@ export function MessagePane({ thread, loading, onBack }: MessagePaneProps) {
     return (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {onBack && (
-                <div className="shinrai-pane-header flex items-center gap-2 px-3 py-2 md:hidden">
+                <div className="shinrai-pane-header flex items-center gap-2 px-3 py-2">
                     <button
                         type="button"
                         className="shinrai-btn shinrai-btn-ghost px-2.5 py-1 text-sm"
@@ -213,7 +213,7 @@ export function MessagePane({ thread, loading, onBack }: MessagePaneProps) {
                     return (
                         <article
                             key={m.message_id}
-                            className={`mb-5 max-w-prose rounded-xl px-4 py-3 text-sm leading-relaxed [overflow-wrap:anywhere] ${
+                            className={`email-message-card mb-5 rounded-xl px-4 py-3 text-sm leading-relaxed [overflow-wrap:anywhere] ${
                                 idx === thread.messages.length - 1
                                     ? "shinrai-email-message-latest"
                                     : "shinrai-email-message"
@@ -311,9 +311,17 @@ interface ThreadListProps {
     onSelect: (id: string | null) => void;
     loading: boolean;
     composeOpen?: boolean;
+    variant?: "compact" | "gmail";
 }
 
-export function ThreadList({ threads, selectedId, onSelect, loading, composeOpen = false }: ThreadListProps) {
+export function ThreadList({
+    threads,
+    selectedId,
+    onSelect,
+    loading,
+    composeOpen = false,
+    variant = "compact",
+}: ThreadListProps) {
     const { messages, locale } = useApp();
     const [query, setQuery] = useState("");
     const searchRef = useRef<HTMLInputElement>(null);
@@ -475,38 +483,68 @@ export function ThreadList({ threads, selectedId, onSelect, loading, composeOpen
                                     aria-selected={selected}
                                     tabIndex={selected ? 0 : -1}
                                     onClick={() => onSelect(t.thread_id)}
-                                    className={`email-thread-row ${selected ? "email-thread-row-selected" : ""} ${t.unread ? "email-thread-row-unread" : ""}`}
+                                    className={`email-thread-row ${variant === "gmail" ? "email-thread-row-gmail" : ""} ${selected ? "email-thread-row-selected" : ""} ${t.unread ? "email-thread-row-unread" : ""}`}
                                 >
+                                    {variant === "gmail" && (
+                                        <span className="email-thread-checkbox" aria-hidden="true" />
+                                    )}
                                     <span className="email-thread-avatar" aria-hidden="true">
                                         {senderInitial(t.from)}
                                     </span>
-                                    <div className="min-w-0 flex-1">
-                                        <div className="flex items-baseline justify-between gap-2">
+                                    {variant === "gmail" ? (
+                                        <>
                                             <span className="email-thread-sender truncate">{sender}</span>
+                                            <span className="email-thread-gmail-main truncate">
+                                                <span className="email-thread-subject">{subject}</span>
+                                                {preview && (
+                                                    <span className="email-thread-preview">
+                                                        {" "}
+                                                        — {preview}
+                                                    </span>
+                                                )}
+                                                {row.triage?.summary && (
+                                                    <span className="email-thread-preview">
+                                                        {" "}
+                                                        · {row.triage.summary}
+                                                    </span>
+                                                )}
+                                            </span>
                                             <time
                                                 className="email-thread-date shrink-0"
                                                 dateTime={t.date}
                                             >
                                                 {formatInboxDate(t.date, locale)}
                                             </time>
-                                        </div>
-                                        <p className="email-thread-subject truncate">{subject}</p>
-                                        {preview && (
-                                            <p className="email-thread-preview truncate">{preview}</p>
-                                        )}
-                                        {row.triage && (
-                                            <div className="email-thread-triage">
-                                                <span className={`email-triage-pill ${pillClass}`}>
-                                                    {triageUrgencyLabel(urgency, locale)}
-                                                </span>
-                                                {row.triage.summary && (
-                                                    <span className="email-thread-preview truncate text-[11px] opacity-80">
-                                                        {row.triage.summary}
-                                                    </span>
-                                                )}
+                                        </>
+                                    ) : (
+                                        <div className="min-w-0 flex-1">
+                                            <div className="flex items-baseline justify-between gap-2">
+                                                <span className="email-thread-sender truncate">{sender}</span>
+                                                <time
+                                                    className="email-thread-date shrink-0"
+                                                    dateTime={t.date}
+                                                >
+                                                    {formatInboxDate(t.date, locale)}
+                                                </time>
                                             </div>
-                                        )}
-                                    </div>
+                                            <p className="email-thread-subject truncate">{subject}</p>
+                                            {preview && (
+                                                <p className="email-thread-preview truncate">{preview}</p>
+                                            )}
+                                            {row.triage && (
+                                                <div className="email-thread-triage">
+                                                    <span className={`email-triage-pill ${pillClass}`}>
+                                                        {triageUrgencyLabel(urgency, locale)}
+                                                    </span>
+                                                    {row.triage.summary && (
+                                                        <span className="email-thread-preview truncate text-[11px] opacity-80">
+                                                            {row.triage.summary}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
                                     {t.unread && (
                                         <span
                                             className="email-thread-unread-dot"
@@ -520,6 +558,74 @@ export function ThreadList({ threads, selectedId, onSelect, loading, composeOpen
                 </ul>
             )}
         </div>
+    );
+}
+
+function EmailAgentRail({
+    thread,
+    threads,
+}: {
+    thread: InboxThreadDetail | null;
+    threads: InboxThreadSummary[];
+}) {
+    const { messages } = useApp();
+    const sender = thread?.messages.at(-1)?.from;
+    const subject = thread?.subject?.trim();
+    return (
+        <aside className="email-agent-rail shinrai-pane" aria-label="SHINRAI email agent">
+            <div className="email-agent-rail-header">
+                <div>
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
+                        SHINRAI
+                    </p>
+                    <h2 className="font-display text-base font-semibold">
+                        {messages.agentEmailTriage}
+                    </h2>
+                </div>
+                <span className="email-agent-orb" aria-hidden="true">
+                    信
+                </span>
+            </div>
+            <div className="email-agent-rail-body">
+                {thread ? (
+                    <div className="rounded-xl border border-[var(--line)] p-3 text-xs">
+                        <p className="mb-1 font-semibold">{subject || messages.selectThread}</p>
+                        {sender && (
+                            <p className="truncate text-[var(--color-muted)]">
+                                {parseSenderName(sender)}
+                            </p>
+                        )}
+                    </div>
+                ) : (
+                    <p className="text-sm text-[var(--color-muted)]">
+                        {threads.length} {messages.inboxFolder.toLocaleLowerCase()} · {messages.agentEmailStatus
+                            .replace("{total}", String(threads.length))
+                            .replace("{unread}", String(threads.filter((t) => t.unread).length))}
+                    </p>
+                )}
+                <button
+                    type="button"
+                    className="shinrai-btn shinrai-btn-primary w-full justify-center text-sm"
+                    onClick={() => dockAsk("email", messages.agentEmailCatchUpPrompt)}
+                >
+                    ✦ {messages.agentEmailCatchUp}
+                </button>
+                <button
+                    type="button"
+                    className="shinrai-btn w-full justify-center text-sm"
+                    onClick={() => dockAsk("email", messages.agentEmailTriagePrompt)}
+                >
+                    ✦ {messages.agentEmailTriage}
+                </button>
+                <button
+                    type="button"
+                    className="shinrai-btn w-full justify-center text-sm"
+                    onClick={() => dockAsk("email", messages.dockDraftReplyPrompt)}
+                >
+                    ✦ {messages.replyWithAI}
+                </button>
+            </div>
+        </aside>
     );
 }
 
@@ -548,7 +654,7 @@ export function EmailShell({
     connected,
     composeOpen = false,
 }: EmailShellProps) {
-    const { messages, product } = useApp();
+    const { messages } = useApp();
 
     if (!connected) {
         return (
@@ -559,19 +665,19 @@ export function EmailShell({
         );
     }
 
-    return (
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-            <section
-                className={`flex w-full min-w-0 flex-col border-r border-[var(--glass-border)] shinrai-pane md:w-80 lg:w-96 ${
-                    selectedId ? "hidden md:flex" : "flex"
-                }`}
-            >
+    if (!selectedId) {
+        return (
+            <section className="email-gmail-inbox shinrai-pane">
                 <div className="shinrai-pane-header flex items-center justify-between px-3 py-2.5">
                     <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
                         {messages.inboxFolder}
                     </span>
                     <div className="flex gap-2">
-                        <button type="button" className="shinrai-btn shinrai-btn-ghost px-2.5 py-1 text-xs" onClick={onRefresh}>
+                        <button
+                            type="button"
+                            className="shinrai-btn shinrai-btn-ghost px-2.5 py-1 text-xs"
+                            onClick={onRefresh}
+                        >
                             {messages.refresh}
                         </button>
                         <button
@@ -589,17 +695,22 @@ export function EmailShell({
                     onSelect={onSelect}
                     loading={loading}
                     composeOpen={composeOpen}
+                    variant="gmail"
                 />
             </section>
-            <section
-                className={`min-w-0 flex-1 shinrai-pane ${selectedId ? "flex" : "hidden md:flex"}`}
-            >
+        );
+    }
+
+    return (
+        <div className="email-gmail-reader-shell">
+            <section className="email-gmail-reader-main shinrai-pane">
                 <MessagePane
                     thread={thread}
                     loading={detailLoading}
-                    onBack={selectedId ? () => onSelect(null) : undefined}
+                    onBack={() => onSelect(null)}
                 />
             </section>
+            <EmailAgentRail thread={thread} threads={threads} />
         </div>
     );
 }

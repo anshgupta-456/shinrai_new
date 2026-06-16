@@ -873,7 +873,78 @@ body {
     background: color-mix(in srgb, var(--glass-bg-strong) 80%, transparent);
   }
 
-  /* inbox thread rows — Apple Mail / Outlook density */
+  /* Gmail-style email cockpit */
+  .email-gmail-inbox {
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .email-gmail-reader-shell {
+    display: grid;
+    min-height: 0;
+    flex: 1;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+
+  .email-gmail-reader-main {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .email-agent-rail {
+    display: none;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .email-agent-rail-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    border-bottom: 1px solid var(--glass-border);
+    padding: 1rem;
+  }
+
+  .email-agent-orb {
+    display: flex;
+    height: 2rem;
+    width: 2rem;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    border-radius: 9999px;
+    border: 1px solid color-mix(in srgb, var(--accent) 36%, transparent);
+    color: var(--accent);
+    font-family: var(--font-display);
+    font-weight: 700;
+  }
+
+  .email-agent-rail-body {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1rem;
+  }
+
+  @media (min-width: 1280px) {
+    .email-gmail-reader-shell {
+      grid-template-columns: minmax(0, 1fr) minmax(18rem, 22rem);
+    }
+
+    .email-agent-rail {
+      display: flex;
+      flex-direction: column;
+    }
+  }
+
+  /* inbox thread rows — Gmail density */
   .email-inbox-search-row {
     display: flex;
     align-items: center;
@@ -935,6 +1006,44 @@ body {
     padding: 0.55rem 0.75rem;
     text-align: left;
     transition: background var(--duration-fast) var(--ease-out-soft);
+  }
+
+  .email-thread-row-gmail {
+    display: grid;
+    grid-template-columns: 1.1rem 2rem minmax(8rem, 13rem) minmax(0, 1fr) max-content;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 2.5rem;
+    padding-block: 0.42rem;
+  }
+
+  .email-thread-checkbox {
+    width: 0.85rem;
+    height: 0.85rem;
+    border: 1px solid color-mix(in srgb, var(--color-muted) 55%, transparent);
+    border-radius: 0.15rem;
+    opacity: 0.65;
+  }
+
+  .email-thread-row-gmail .email-thread-avatar {
+    height: 1.65rem;
+    width: 1.65rem;
+    font-size: 0.625rem;
+  }
+
+  .email-thread-gmail-main {
+    min-width: 0;
+    font-size: 0.8125rem;
+    color: var(--fg);
+  }
+
+  .email-thread-row-gmail .email-thread-subject {
+    margin: 0;
+    font-weight: 560;
+  }
+
+  .email-thread-row-gmail .email-thread-preview {
+    margin: 0;
   }
 
   .email-thread-row:focus-visible {
@@ -1155,7 +1264,8 @@ body {
   }
 
   .shinrai-email-message {
-    max-width: 42rem;
+    width: 100%;
+    max-width: none;
     border: 1px solid var(--line);
     background: color-mix(in srgb, var(--surface) 80%, var(--glass-bg));
     font-size: 0.9375rem;
@@ -1176,12 +1286,19 @@ body {
   }
 
   .shinrai-email-reader-header h2 {
-    max-width: 42rem;
+    max-width: none;
     line-height: 1.35;
   }
 
   .shinrai-email-reader-body {
-    max-width: 44rem;
+    width: 100%;
+    max-width: none;
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
+  }
+
+  .email-message-card {
+    width: 100%;
   }
 
   .shinrai-email-message-plain {
