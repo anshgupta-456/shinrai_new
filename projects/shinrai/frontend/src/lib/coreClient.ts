@@ -283,8 +283,10 @@ export async function uploadMeetingAudio(
     meetingId: string,
     audio: Blob,
     filename: string,
+    language?: "ja" | "en",
 ): Promise<void> {
     const q = new URLSearchParams({ filename });
+    if (language) q.set("lang", language);
     const res = await fetch(
         `/agent/meetings/${encodeURIComponent(meetingId)}/audio?${q}`,
         {

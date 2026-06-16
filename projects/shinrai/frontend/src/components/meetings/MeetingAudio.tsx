@@ -46,7 +46,7 @@ export function MeetingAudio({
     files: FileRow[];
     onChanged: () => void;
 }) {
-    const { session, product, messages } = useApp();
+    const { session, product, locale, messages } = useApp();
     const [recording, setRecording] = useState(false);
     const [elapsed, setElapsed] = useState(0);
     const [uploading, setUploading] = useState(false);
@@ -74,7 +74,7 @@ export function MeetingAudio({
     const upload = async (blob: Blob, filename: string) => {
         setUploading(true);
         try {
-            await uploadMeetingAudio(opts, meetingId, blob, filename);
+            await uploadMeetingAudio(opts, meetingId, blob, filename, locale);
             onChanged();
         } finally {
             setUploading(false);
@@ -119,11 +119,15 @@ export function MeetingAudio({
             await upsertChat(opts, { chat_id: chatId, title: `✦ minutes ${meetingTitle}` }).catch(
                 () => undefined,
             );
+            const minutesLang =
+                locale === "ja"
+                    ? "Japanese (日本語). Match the transcript language when it is Japanese."
+                    : "English. Match the transcript language when it is English.";
             await postTurn(
                 opts,
                 chatId,
-                `Generate concise meeting minutes (same language as the transcript: summary, ` +
-                    `decisions, action items with owners) for the meeting "${meetingTitle}" from ` +
+                `Generate concise corporate meeting minutes in ${minutesLang} ` +
+                    `(summary, decisions, action items with owners) for the meeting "${meetingTitle}" from ` +
                     `this diarized transcript, then commit them with your meeting minutes tool ` +
                     `using meeting_id ${meetingId}.\n\n----- TRANSCRIPT -----\n${text}`,
                 () => undefined,

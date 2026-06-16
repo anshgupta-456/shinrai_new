@@ -33,6 +33,11 @@ interface AsrSegment {
     speaker: string;
 }
 
+function asrLanguageParam(raw: unknown): "ja" | "en" | undefined {
+    if (raw === "ja" || raw === "en") return raw;
+    return undefined; // auto-detect on the ASR sidecar
+}
+
 async function transcribeJob(opts: {
     tenant: string;
     product: Product;
@@ -40,8 +45,9 @@ async function transcribeJob(opts: {
     recordingId: string;
     filename: string;
     bytes: Buffer;
+    language?: "ja" | "en";
 }): Promise<void> {
-    const { tenant, product, meetingId, recordingId, filename, bytes } = opts;
+    const { tenant, product, meetingId, recordingId, filename, bytes, language } = opts;
     const h = getDb().open(tenant, product);
     const fail = (reason: string) => {
         try {
@@ -58,7 +64,7 @@ async function transcribeJob(opts: {
         const form = new FormData();
         form.set("tenant_id", tenant);
         form.set("product", product);
-        form.set("language", "auto" as never);
+        if (language) form.set("language", language);
         form.set("diarize", "1");
         form.set("file", new Blob([new Uint8Array(bytes)]), filename);
         const r = await fetch(`${asrUrl()}/transcribe`, {
@@ -160,6 +166,7 @@ export function meetingsRouter(): Router {
                 typeof req.query.filename === "string" && req.query.filename.trim()
                     ? req.query.filename.trim().slice(0, 200)
                     : "recording.webm";
+            const language = asrLanguageParam(req.query.lang);
             const bytes = req.body as Buffer;
             if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
                 res.status(400).json({ error: "bad_request", message: "audio bytes required" });
@@ -176,7 +183,7 @@ export function meetingsRouter(): Router {
                 meta: JSON.stringify({ meeting_id: meetingId, status: "transcribing" }),
             });
             // fire-and-forget; the 8s poll watches meta.status
-            void transcribeJob({ tenant, product, meetingId, recordingId, filename, bytes });
+            void transcribeJob({ tenant, product, meetingId, recordingId, filename, bytes, language });
             res.status(202).json({ recording: row });
         },
     );
