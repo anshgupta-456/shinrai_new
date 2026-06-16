@@ -20,7 +20,8 @@ export default function GradingPage() {
 
     const refreshPulse = useCallback(async () => {
         if (!session) return;
-        setLoading(true);
+        // no setLoading(true) on (re)fetch — the 8s poll refetches SILENTLY (useState(true)
+        // covers first paint); re-showing the skeleton every cycle = flicker.
         const opts = { token: session.token, product };
         try {
             const [files, approvals] = await Promise.all([
@@ -35,7 +36,7 @@ export default function GradingPage() {
         } finally {
             setLoading(false);
         }
-    }, [session, product]);
+    }, [session?.token, product]); // eslint-disable-line react-hooks/exhaustive-deps -- primitive deps: stable refresh identity
 
     useEffect(() => {
         void refreshPulse();

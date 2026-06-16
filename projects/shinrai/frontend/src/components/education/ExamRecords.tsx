@@ -232,7 +232,8 @@ export function ExamSourceList({
     const refresh = useCallback(async () => {
         if (!session) return;
         const opts = { token: session.token, product };
-        setLoading(true);
+        // no setLoading(true) on (re)fetch — initial useState(true) covers first paint; the
+        // 8s poll refetches SILENTLY (re-showing the skeleton every cycle = the flicker).
         try {
             const files = await listFiles(opts);
             setRows(files.filter((f) => f.kind === SOURCE_KIND));
@@ -241,7 +242,7 @@ export function ExamSourceList({
         } finally {
             setLoading(false);
         }
-    }, [session, product]);
+    }, [session?.token, product]); // eslint-disable-line react-hooks/exhaustive-deps -- primitive deps: stable refresh identity
 
     useEffect(() => {
         void refresh();
@@ -385,7 +386,8 @@ export function ExamRecords({ selected }: { selected: FileRow | null }) {
     const refresh = useCallback(async () => {
         if (!session) return;
         const opts = { token: session.token, product };
-        setLoading(true);
+        // no setLoading(true) on (re)fetch — initial useState(true) covers first paint; the
+        // 8s poll refetches SILENTLY (re-showing the skeleton every cycle = the flicker).
         try {
             const [approvals, files] = await Promise.all([
                 listApprovals(opts, "pending"),
@@ -399,7 +401,7 @@ export function ExamRecords({ selected }: { selected: FileRow | null }) {
         } finally {
             setLoading(false);
         }
-    }, [session, product]);
+    }, [session?.token, product]); // eslint-disable-line react-hooks/exhaustive-deps -- primitive deps: stable refresh identity
 
     useEffect(() => {
         void refresh();

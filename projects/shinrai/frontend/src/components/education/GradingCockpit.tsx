@@ -192,7 +192,8 @@ export function SubmissionList({
     const refresh = useCallback(async () => {
         if (!session) return;
         const opts = { token: session.token, product };
-        setLoading(true);
+        // no setLoading(true) on (re)fetch — the 8s poll must refetch SILENTLY; useState(true)
+        // covers first paint. (re-showing the skeleton every poll cycle = flicker.)
         try {
             const [files, approvals] = await Promise.all([
                 listFiles(opts),
@@ -211,7 +212,7 @@ export function SubmissionList({
         } finally {
             setLoading(false);
         }
-    }, [session, product]);
+    }, [session?.token, product]); // eslint-disable-line react-hooks/exhaustive-deps -- primitive deps: stable refresh identity
 
     useEffect(() => {
         void refresh();
@@ -342,7 +343,8 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
     const refresh = useCallback(async () => {
         if (!session) return;
         const opts = { token: session.token, product };
-        setLoading(true);
+        // no setLoading(true) on (re)fetch — the 8s poll must refetch SILENTLY; useState(true)
+        // covers first paint. (re-showing the skeleton every poll cycle = flicker.)
         try {
             const [approvals, files] = await Promise.all([
                 listApprovals(opts, "pending"),
@@ -356,7 +358,7 @@ export function GradingCockpit({ selected }: { selected: FileRow | null }) {
         } finally {
             setLoading(false);
         }
-    }, [session, product]);
+    }, [session?.token, product]); // eslint-disable-line react-hooks/exhaustive-deps -- primitive deps: stable refresh identity
 
     useEffect(() => {
         void refresh();

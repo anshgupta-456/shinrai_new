@@ -21,7 +21,8 @@ export default function ExamsPage() {
 
     const refreshPulse = useCallback(async () => {
         if (!session) return;
-        setLoading(true);
+        // NO setLoading(true) on (re)fetch: the useState(true) initial shows the skeleton once;
+        // the 8s poll must refetch SILENTLY or it re-shows the skeleton every cycle = flicker.
         const opts = { token: session.token, product };
         try {
             const [files, approvals] = await Promise.all([
@@ -38,7 +39,7 @@ export default function ExamsPage() {
         } finally {
             setLoading(false);
         }
-    }, [session, product]);
+    }, [session?.token, product]); // eslint-disable-line react-hooks/exhaustive-deps -- primitive deps: stable refresh identity
 
     useEffect(() => {
         void refreshPulse();
