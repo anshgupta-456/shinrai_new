@@ -158,8 +158,19 @@ cat > /usr/local/bin/campus-backup.sh <<'BK'
 # Run before ANY destructive op, plus the daily timer.
 set -euo pipefail
 PASS=/home/dev/.config/restic/password
-PATHS=(/mnt/d/projects /mnt/d/secrets /mnt/d/docs /var/lib/forgejo /etc/forgejo /home/dev/.config)
-EXCL=(--exclude node_modules --exclude .venv --exclude __pycache__ --exclude .next --exclude '*.gguf' --exclude '*.safetensors')
+# P10·F1: db-snapshots holds CRASH-CONSISTENT copies of the live product+forgejo SQLite DBs.
+PATHS=(/mnt/d/projects /mnt/d/secrets /mnt/d/docs /var/lib/forgejo /etc/forgejo /home/dev/.config /home/dev/.shinrai/db-snapshots)
+# -wal/-shm are useless without a quiesced .db and only add inconsistent bytes — the staged copies are authoritative.
+EXCL=(--exclude node_modules --exclude .venv --exclude __pycache__ --exclude .next --exclude '*.gguf' --exclude '*.safetensors' --exclude '*.db-wal' --exclude '*.db-shm')
+# P10·F1 (CRITICAL survivability): stage crash-consistent SQLite snapshots (online .backup API) of
+# the live Core-BE + GBrain + Forgejo DBs BEFORE restic. A naive restic of a live WAL-mode .db can
+# restore corrupt/stale; and the product DBs (docker volumes) were not in the backup paths at all.
+SNAP=/home/dev/projects/shinrai-ws/ops/ws-sqlite-consistent-backup.sh
+if [ -x "$SNAP" ]; then
+  ( [ "$(id -u)" = 0 ] && "$SNAP" || sudo -n "$SNAP" ) || echo "[campus-backup] WARN: sqlite snapshot failed — backing up files only"
+else
+  echo "[campus-backup] WARN: $SNAP absent — SQLite DBs may be backed up non-crash-consistently"
+fi
 for REPO in /mnt/e/shristyverse/backup-repo /mnt/f/restic-snapshots-v2; do
   restic -r "$REPO" --password-file "$PASS" snapshots >/dev/null 2>&1 || restic -r "$REPO" --password-file "$PASS" init
   restic -r "$REPO" --password-file "$PASS" backup "${PATHS[@]}" "${EXCL[@]}" --tag campus
