@@ -51,7 +51,8 @@ function buildEmailSrcDoc(rawHtml: string, isDark: boolean): string {
     const stripped = rawHtml
         .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
         .replace(/\son\w+\s*=\s*["'][^"']*["']/gi, "")
-        .replace(/\sjavascript:/gi, " ");
+        .replace(/\sjavascript:/gi, " ")
+        .replace(/\bhttp:\/\//gi, "https://");
     return `<meta http-equiv="Content-Security-Policy" content="${EMAIL_HTML_CSP}"><style>${skin} img{max-width:100%;height:auto;}</style>${stripped}`;
 }
 
