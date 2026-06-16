@@ -1,132 +1,165 @@
 #!/usr/bin/env bash
-# ws-llm-switch.sh — ONE chat model on :8003 at a time (48 GB card).
+# ws-llm-switch.sh — the ONE place to switch which GPU chat model serves :8003 (the 48GB card).
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 #
-# Hermes runtimes + product stack expect the chat LLM at http://127.0.0.1:8003/v1.
-# embed (:8220) + rerank (:8221) ALWAYS stay up — GBrain needs them regardless of chat model.
+# WS LAW: run ONE primary GPU chat model at a time (the genius + the qwopus fast-lane are the only
+# sanctioned CO-RESIDENT pair — the live product). embed (:8220) + rerank (:8221) ALWAYS stay up.
+# Every `switch` STOPS ALL chat models first (true mutual exclusion), then starts the chosen one.
+#
+# MODEL REGISTRY (add a model = add one case below + one line in `list`):
+#   product   Gemma-4 26B-A4B QAT genius (:8003) + Qwopus 4B fast-lane (:8004) — THE LIVE PRODUCT.
+#   genius    Gemma-4 26B-A4B QAT genius only (:8003). The correctness brain (text+vision+voice, JA-深).
+#   qwopus    Qwopus 4B fast-lane only (:8004). Low-stakes synthesis / web-research / triage.
+#   north     Cohere North-Mini-Code (:8003). Eval alternate (coding).
+#   coder     gemma-4-12B-coder (fable5/composer2.5) (:8003). DEV/EVAL coding alternate.
+#             ⚠ NOT a product genius: English-only (no JA → fails the moat) + NOT safety-aligned.
+#             Use for kaizen/forge dev loops + coding evals ONLY — never wired to tenant surfaces.
 #
 # Usage (on WS as dev):
-#   bash ops/ws-llm-switch.sh genius          # Gemma 4 26B-A4B QAT + mmproj (SHINRAI default)
-#   bash ops/ws-llm-switch.sh north           # Cohere North-Mini-Code-1.0 (coding)
-#   bash ops/ws-llm-switch.sh status
-#
-# North GGUF must exist — run ops/ws-north-mini-code.sh download first.
+#   bash ops/ws-llm-switch.sh product     # restore the live product (genius + qwopus)
+#   bash ops/ws-llm-switch.sh coder       # eval the 12B coder (STOPS the product — genius+qwopus down)
+#   bash ops/ws-llm-switch.sh status | list
+#   ⚠ Switching to an eval model takes the PRODUCT DOWN. Switch back with `product` when done.
 set -euo pipefail
 
-REPO="${SHINRAI_WS_ROOT:-/mnt/d/projects/shinrai-ws}"
-# WSL non-login shells often run as root with HOME=/root — real llm-stack .env lives under dev.
+REPO="${SHINRAI_WS_ROOT:-/home/dev/projects/shinrai-ws}"
 WS_DEV_HOME="/home/dev"
+CHAT_PORT="${SHINRAI_CHAT_PORT:-8003}"
+ACTIVE_FILE="${SHINRAI_ACTIVE_LLM:-${WS_DEV_HOME}/.shinrai/active-llm}"
+MODELS_DIR="${SHINRAI_MODELS_DIR:-/mnt/d/models}"
+LLAMACPP_IMAGE="${SHINRAI_LLAMACPP_IMAGE:-ghcr.io/ggml-org/llama.cpp@sha256:1c4ff61ab157cdaee20dcae39860394384e5e9703c8848a33d2e40d68b6df0fa}"
+
+# llm-stack (compose) — for the genius + embed/rerank.
 LLM_STACK_DIR=""
 LLM_ENV_FILE=""
-for candidate in \
-  "${LLM_STACK_DIR:-}" \
-  "$WS_DEV_HOME/projects/shinrai-ws/deploy/llm-stack" \
-  "${HOME:-/home/dev}/projects/shinrai-ws/deploy/llm-stack" \
-  "$REPO/deploy/llm-stack"; do
-  [[ -n "$candidate" && -f "$candidate/docker-compose.yml" ]] || continue
-  if [[ -f "$candidate/.env" ]]; then
-    LLM_STACK_DIR="$candidate"
-    LLM_ENV_FILE="$candidate/.env"
-    break
-  fi
-  [[ -z "$LLM_STACK_DIR" ]] && LLM_STACK_DIR="$candidate"
+for c in "$WS_DEV_HOME/projects/shinrai-ws/deploy/llm-stack" "$REPO/deploy/llm-stack"; do
+  [[ -f "$c/docker-compose.yml" ]] || continue
+  LLM_STACK_DIR="$c"; [[ -f "$c/.env" ]] && LLM_ENV_FILE="$c/.env"; break
 done
 LLM_STACK_DIR="${LLM_STACK_DIR:-$WS_DEV_HOME/projects/shinrai-ws/deploy/llm-stack}"
 LLM_ENV_FILE="${LLM_ENV_FILE:-$LLM_STACK_DIR/.env}"
-ACTIVE_FILE="${SHINRAI_ACTIVE_LLM:-${WS_DEV_HOME}/.shinrai/active-llm}"
-CHAT_PORT="${SHINRAI_CHAT_PORT:-8003}"
 
-GENIUS_CONTAINER="${GENIUS_CONTAINER:-llm-genius}"
-NORTH_CONTAINER="${NORTH_CONTAINER:-llm-north-code}"
+GENIUS_CONTAINER=llm-genius
+QWOPUS_CONTAINER=llm-qwopus
+NORTH_CONTAINER=llm-north-code
+CODER_CONTAINER=llm-coder
+# every GPU chat container the switcher owns (mutual exclusion stops them all):
+CHAT_CONTAINERS=("$GENIUS_CONTAINER" "$QWOPUS_CONTAINER" "$NORTH_CONTAINER" "$CODER_CONTAINER")
+
+# north (eval alternate) specifics
 NORTH_ARCHIVE="${NORTH_ARCHIVE_DIR:-/mnt/e/ai/models/north-mini-code-gguf}"
 NORTH_GGUF="${NORTH_GGUF_FILE:-north-mini-code-Q4_K_M.gguf}"
 NORTH_IMAGE="${NORTH_LLAMACPP_IMAGE:-llama-cpp-cohere2:cuda}"
+# coder (12B gemma-4 coder) specifics
+CODER_GGUF="${CODER_GGUF_FILE:-gemma4-coder/gemma4-coding-Q6_K.gguf}"
+CODER_CTX="${CODER_CTX:-32768}"
 
 log() { printf '[ws-llm-switch] %s\n' "$*"; }
 die() { printf '[ws-llm-switch] ERROR: %s\n' "$*" >&2; exit 1; }
+command -v docker >/dev/null || die "docker missing"
 
 ensure_retrieval_stack() {
-  if curl -fsS http://127.0.0.1:8220/health >/dev/null 2>&1 \
-    && curl -fsS http://127.0.0.1:8221/health >/dev/null 2>&1; then
-    return
-  fi
-  [[ -f "$LLM_ENV_FILE" ]] || die "embed/rerank down and $LLM_ENV_FILE missing — copy .env.example → .env in llm-stack"
+  curl -fsS http://127.0.0.1:8220/health >/dev/null 2>&1 && curl -fsS http://127.0.0.1:8221/health >/dev/null 2>&1 && return
+  [[ -f "$LLM_ENV_FILE" ]] || die "embed/rerank down and $LLM_ENV_FILE missing"
   docker compose --env-file "$LLM_ENV_FILE" -f "$LLM_STACK_DIR/docker-compose.yml" up -d embed rerank >/dev/null
 }
 
-stop_chat_models() {
-  docker rm -f "$NORTH_CONTAINER" >/dev/null 2>&1 || true
-  if docker ps --format '{{.Names}}' | grep -qx "$GENIUS_CONTAINER"; then
-    log "stopping $GENIUS_CONTAINER…"
-    docker stop "$GENIUS_CONTAINER" >/dev/null
-  fi
+# mutual exclusion: stop EVERY GPU chat model (compose-managed genius via `stop`, others via `rm -f`).
+stop_all_chat() {
+  log "stopping all chat models (mutual exclusion)…"
+  docker stop "$GENIUS_CONTAINER" >/dev/null 2>&1 || true
+  for c in "$QWOPUS_CONTAINER" "$NORTH_CONTAINER" "$CODER_CONTAINER"; do
+    docker rm -f "$c" >/dev/null 2>&1 || true
+  done
 }
 
-wait_health() {
-  local url="http://127.0.0.1:${CHAT_PORT}/health"
-  for _ in $(seq 1 90); do
-    if curl -fsS "$url" >/dev/null 2>&1; then
-      return 0
-    fi
-    sleep 3
-  done
+wait_health() {  # $1 = port
+  local url="http://127.0.0.1:${1}/health"
+  for _ in $(seq 1 120); do curl -fsS "$url" >/dev/null 2>&1 && return 0; sleep 3; done
+  return 1
+}
+wait_models() {  # $1 = port (some llama.cpp builds expose /v1/models before /health)
+  for _ in $(seq 1 120); do curl -fsS "http://127.0.0.1:${1}/v1/models" >/dev/null 2>&1 && return 0; sleep 3; done
   return 1
 }
 
 start_genius() {
   ensure_retrieval_stack
-  stop_chat_models
   log "starting Gemma genius ($GENIUS_CONTAINER) on :$CHAT_PORT…"
   local compose=(docker compose -f "$LLM_STACK_DIR/docker-compose.yml")
   [[ -f "$LLM_ENV_FILE" ]] && compose+=(--env-file "$LLM_ENV_FILE")
-  # Force-recreate so KV cache flags / compose env changes apply (docker start is stale).
   "${compose[@]}" up -d --force-recreate llm-genius
-  wait_health || die "$GENIUS_CONTAINER failed health on :$CHAT_PORT"
-  mkdir -p "$(dirname "$ACTIVE_FILE")"
-  echo "genius" >"$ACTIVE_FILE"
-  local kv_k kv_v
-  kv_k="$(grep -E '^GENIUS_CACHE_TYPE_K=' "$LLM_ENV_FILE" 2>/dev/null | cut -d= -f2- || echo q8_0)"
-  kv_v="$(grep -E '^GENIUS_CACHE_TYPE_V=' "$LLM_ENV_FILE" 2>/dev/null | cut -d= -f2- || echo q4_0)"
-  log "active=genius  endpoint=http://127.0.0.1:${CHAT_PORT}/v1  alias=shinrai-genius  KV=${kv_k}/${kv_v}"
+  wait_health "$CHAT_PORT" || die "$GENIUS_CONTAINER failed health on :$CHAT_PORT"
+  log "genius up — http://127.0.0.1:${CHAT_PORT}/v1 (alias shinrai-genius)"
+}
+
+start_qwopus() {
+  local snap="$REPO/ops/ws-qwopus-fastlane.sh"
+  # run via `bash` (it is committed 644, not +x) — require EXISTENCE, not the exec bit.
+  [[ -f "$snap" ]] || die "ws-qwopus-fastlane.sh missing at $snap"
+  log "starting Qwopus fast-lane (:8004) via ws-qwopus-fastlane.sh…"
+  bash "$snap"
+}
+
+# generic GGUF chat-server launcher (north/coder/any future single-file GGUF).
+# run_gguf <container> <image> <mount-spec> <model-path> <alias> <port> <extra args...>
+run_gguf() {
+  local name="$1" image="$2" mount="$3" model="$4" alias="$5" port="$6"; shift 6
+  docker image inspect "$image" >/dev/null 2>&1 || die "image $image missing"
+  docker rm -f "$name" >/dev/null 2>&1 || true
+  log "starting $name ($alias) on :$port…"
+  docker run -d --name "$name" --gpus all --network llm-stack-net --restart on-failure:0 \
+    -p "127.0.0.1:${port}:8080" -v "$mount" "$image" \
+    -m "$model" --alias "$alias" -ngl 999 --host 0.0.0.0 --port 8080 "$@"
+  wait_models "$port" || { docker logs "$name" --tail 40 >&2; die "$name failed to come up on :$port"; }
+  docker update --restart unless-stopped "$name" >/dev/null 2>&1 || true
+  log "$name up — http://127.0.0.1:${port}/v1 (alias $alias)"
 }
 
 start_north() {
-  [[ -f "$NORTH_ARCHIVE/$NORTH_GGUF" ]] || die "North GGUF missing — run: bash $REPO/ops/ws-north-mini-code.sh download"
-  docker image inspect "$NORTH_IMAGE" >/dev/null 2>&1 || die "image $NORTH_IMAGE missing — build deploy/llm-stack/Dockerfile.cohere2-llama"
+  [[ -f "$NORTH_ARCHIVE/$NORTH_GGUF" ]] || die "North GGUF missing — run ops/ws-north-mini-code.sh download"
   ensure_retrieval_stack
-  stop_chat_models
-  log "starting North-Mini-Code ($NORTH_CONTAINER) on :$CHAT_PORT…"
-  docker run -d --name "$NORTH_CONTAINER" --gpus all \
-    --network llm-stack-net \
-    --restart unless-stopped \
-    -p "127.0.0.1:${CHAT_PORT}:8080" \
-    -v "$NORTH_ARCHIVE:/north-archive:ro" \
-    "$NORTH_IMAGE" \
-    -m "/north-archive/$NORTH_GGUF" \
-    --alias north-mini-code \
-    -ngl 999 -fa on -c 16384 -np 1 \
-    --jinja --temp 1.0 --top-p 0.95 \
-    -t 6 --host 0.0.0.0 --port 8080
-  wait_health || { docker logs "$NORTH_CONTAINER" --tail 30 >&2; die "$NORTH_CONTAINER failed health on :$CHAT_PORT"; }
-  mkdir -p "$(dirname "$ACTIVE_FILE")"
-  echo "north" >"$ACTIVE_FILE"
-  log "active=north  endpoint=http://127.0.0.1:${CHAT_PORT}/v1  alias=north-mini-code"
+  run_gguf "$NORTH_CONTAINER" "$NORTH_IMAGE" "$NORTH_ARCHIVE:/north-archive:ro" \
+    "/north-archive/$NORTH_GGUF" "north-mini-code" "$CHAT_PORT" \
+    -fa on -c 16384 -np 1 --jinja --temp 1.0 --top-p 0.95 -t 6
 }
 
+start_coder() {
+  [[ -f "$MODELS_DIR/$CODER_GGUF" ]] || die "coder GGUF missing at $MODELS_DIR/$CODER_GGUF (still downloading?)"
+  ensure_retrieval_stack
+  # text-only gemma-4 12B coder; jinja for the chat template; modest ctx for a fast eval.
+  run_gguf "$CODER_CONTAINER" "$LLAMACPP_IMAGE" "$MODELS_DIR:/models:ro" \
+    "/models/$CODER_GGUF" "gemma4-coder" "$CHAT_PORT" \
+    -fa on -c "$CODER_CTX" -np 1 --jinja --temp 0.6 --top-p 0.95
+}
+
+record() { mkdir -p "$(dirname "$ACTIVE_FILE")"; echo "$1" >"$ACTIVE_FILE"; }
+
 show_status() {
-  local active="unknown"
-  [[ -f "$ACTIVE_FILE" ]] && active="$(cat "$ACTIVE_FILE")"
-  echo "active (recorded): $active"
+  echo "active (recorded): $( [[ -f "$ACTIVE_FILE" ]] && cat "$ACTIVE_FILE" || echo unknown )"
   echo "chat endpoint:     http://127.0.0.1:${CHAT_PORT}/v1"
-  docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' | grep -E 'NAMES|llm-genius|llm-north|llm-embed|llm-rerank' || true
+  docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' | grep -E "NAMES|${GENIUS_CONTAINER}|${QWOPUS_CONTAINER}|${NORTH_CONTAINER}|${CODER_CONTAINER}|llm-embed|llm-rerank" || true
   nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null || true
 }
 
+list_models() {
+  cat <<'L'
+registered models (ws-llm-switch.sh <name>):
+  product   genius (:8003) + qwopus (:8004)            THE LIVE PRODUCT (default)
+  genius    Gemma-4 26B-A4B QAT genius (:8003)         correctness brain, JA-深, vision
+  qwopus    Qwopus 4B fast-lane (:8004)                low-stakes synthesis / web-research
+  north     Cohere North-Mini-Code (:8003)             eval alternate (coding)
+  coder     gemma-4-12B-coder (:8003)                  DEV/EVAL coding only — English, NOT safety-aligned, never product
+L
+}
+
 case "${1:-status}" in
-  genius|gemma|shinrai-genius) start_genius; show_status ;;
-  north|north-mini-code|code)  start_north; show_status ;;
-  status)                      show_status ;;
-  *)
-    die "usage: $0 {genius|north|status}"
-    ;;
+  product)            stop_all_chat; start_genius; start_qwopus; record product;  show_status ;;
+  genius|gemma|shinrai-genius) stop_all_chat; start_genius; record genius;        show_status ;;
+  qwopus|fastlane|fast)        stop_all_chat; start_qwopus; record qwopus;        show_status ;;
+  north|north-mini-code)       stop_all_chat; start_north;  record north;         show_status ;;
+  coder|gemma-coder|gemma4-coder) stop_all_chat; start_coder; record coder;       show_status ;;
+  status)             show_status ;;
+  list)               list_models ;;
+  *) die "usage: $0 {product|genius|qwopus|north|coder|status|list}" ;;
 esac
