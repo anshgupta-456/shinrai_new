@@ -590,6 +590,110 @@ body {
     padding: 0.1rem 0.3rem;
     font-size: 0.85em;
   }
+
+  /* ── tables (GFM) + presentation viz blocks ───────────────────────────── */
+  .md-table-wrap {
+    margin: 0.75rem 0;
+    overflow-x: auto;
+    border: 1px solid var(--line);
+    border-radius: 0.6rem;
+  }
+  .md-answer table,
+  .md-table-wrap table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88em;
+    font-variant-numeric: tabular-nums;
+  }
+  .md-answer th,
+  .md-answer td {
+    text-align: left;
+    padding: 0.5rem 0.7rem;
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+    vertical-align: top;
+  }
+  .md-answer thead th {
+    background: color-mix(in srgb, var(--line) 40%, transparent);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .md-answer tbody tr:last-child td { border-bottom: none; }
+  .md-answer tbody tr:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
+
+  .viz-block {
+    margin: 0.85rem 0;
+    padding: 0.85rem 0.95rem 0.7rem;
+    border: 1px solid var(--line);
+    border-radius: 0.8rem;
+    background: color-mix(in srgb, var(--line) 14%, transparent);
+  }
+  .viz-title {
+    font-weight: 600;
+    font-size: 0.92em;
+    margin: 0 0 0.55rem;
+    color: var(--fg);
+  }
+  .viz-canvas--loading { height: 260px; }
+  .viz-fallback {
+    white-space: pre-wrap;
+    font-size: 0.82em;
+    opacity: 0.75;
+  }
+  .viz-sources {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.3rem;
+    margin-top: 0.55rem;
+  }
+  .viz-sources-label {
+    font-size: 0.72em;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--color-muted);
+    margin-right: 0.15rem;
+  }
+  .viz-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+    gap: 0.6rem;
+  }
+  .viz-kpi {
+    padding: 0.7rem 0.8rem;
+    border: 1px solid var(--line);
+    border-radius: 0.65rem;
+    background: var(--bg, transparent);
+  }
+  .viz-kpi-value {
+    font-size: 1.45rem;
+    font-weight: 700;
+    line-height: 1.1;
+    color: var(--fg);
+    font-variant-numeric: tabular-nums;
+  }
+  .viz-kpi-unit { font-size: 0.75rem; font-weight: 600; margin-left: 0.15rem; color: var(--color-muted); }
+  .viz-kpi-label { font-size: 0.8rem; color: var(--color-muted); margin-top: 0.2rem; }
+  .viz-kpi-delta { font-size: 0.78rem; font-weight: 600; margin-top: 0.25rem; color: var(--accent); }
+  .viz-timeline {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 0 0.4rem;
+    border-left: 2px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+  }
+  .viz-timeline-item { position: relative; padding: 0 0 0.7rem 0.9rem; }
+  .viz-timeline-item::before {
+    content: "";
+    position: absolute;
+    left: -0.35rem;
+    top: 0.35rem;
+    width: 0.5rem;
+    height: 0.5rem;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .viz-timeline-when { display: block; font-size: 0.74rem; color: var(--color-muted); font-variant-numeric: tabular-nums; }
+  .viz-timeline-title { font-weight: 600; }
+  .viz-timeline-detail { display: block; font-size: 0.85em; color: var(--color-muted); margin-top: 0.1rem; }
   .md-answer pre {
     background: color-mix(in srgb, var(--line) 35%, transparent);
     border: 1px solid var(--line);

@@ -7,10 +7,28 @@
  * react-markdown (MIT) + remark-gfm; renders nothing dangerous (no raw HTML).
  */
 import { TrustScoreBadge } from "@/components/chat/TrustScoreBadge";
+import { VizBlock } from "@/components/trace/VizBlock";
 import type { AnswerCitation, CitationVerification } from "@core-events";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { Fragment, useCallback, useRef, type ReactNode } from "react";
+import {
+    Fragment,
+    isValidElement,
+    useCallback,
+    useRef,
+    type ReactElement,
+    type ReactNode,
+} from "react";
+
+/** A fenced ```shinrai-viz block reaches `pre` as a <code className="language-shinrai-viz">.
+ *  Pull out its raw JSON text so we can render a chart/table/kpi/timeline instead. */
+function vizRawFromPre(children: ReactNode): string | null {
+    const child = Array.isArray(children) ? children[0] : children;
+    if (!isValidElement(child)) return null;
+    const props = (child as ReactElement<{ className?: string; children?: ReactNode }>).props;
+    if (!props?.className?.includes("language-shinrai-viz")) return null;
+    return String(props.children ?? "");
+}
 
 interface MarkdownProps {
     content: string;
@@ -167,6 +185,21 @@ export function Markdown({
                             {children}
                         </a>
                     ),
+                    // GFM tables get a horizontal-scroll wrapper so wide tables never overflow the bubble.
+                    table: ({ children }) => (
+                        <div className="md-table-wrap">
+                            <table>{children}</table>
+                        </div>
+                    ),
+                    // A ```shinrai-viz fence → render the chart/kpi/timeline inline; any other code block is left alone.
+                    pre: ({ children }) => {
+                        const raw = vizRawFromPre(children);
+                        return raw !== null ? (
+                            <VizBlock raw={raw} onCitationClick={onCitationClick} />
+                        ) : (
+                            <pre>{children}</pre>
+                        );
+                    },
                 }}
             >
                 {content}
