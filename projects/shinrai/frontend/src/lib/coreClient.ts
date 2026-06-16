@@ -1,5 +1,6 @@
 import { normalizeSuggestions, type AssistantSuggestion } from "./assistantSuggestions";
 import type { Product } from "./i18n";
+import { isJwtExpired } from "./sessionAuth";
 
 export type { AssistantSuggestion };
 
@@ -9,6 +10,53 @@ export interface ApiOptions {
     token: string;
     product: Product;
     signal?: AbortSignal;
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+let authBlocked = false;
+
+/** Register a fail-closed handler for expired/invalid sessions (clear + redirect). */
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+    unauthorizedHandler = handler;
+}
+
+/** Call after a fresh login so API calls resume. */
+export function resetAuthBlock(): void {
+    authBlocked = false;
+}
+
+/** True after the first 401 — further agent calls are suppressed client-side. */
+export function isAuthBlocked(): boolean {
+    return authBlocked;
+}
+
+function notifyUnauthorized(): void {
+    if (authBlocked) return;
+    authBlocked = true;
+    unauthorizedHandler?.();
+}
+
+async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    if (authBlocked) {
+        return new Response(JSON.stringify({ error: "unauthorized" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+        });
+    }
+    const authHeader = init?.headers
+        ? new Headers(init.headers).get("authorization")
+        : null;
+    const token = authHeader?.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+    if (token && isJwtExpired(token)) {
+        notifyUnauthorized();
+        return new Response(JSON.stringify({ error: "unauthorized", message: "expired token" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+        });
+    }
+    const res = await fetch(input, init);
+    if (res.status === 401) notifyUnauthorized();
+    return res;
 }
 
 function headers(opts: ApiOptions): HeadersInit {
@@ -39,7 +87,7 @@ export interface ApprovalRow {
 }
 
 export async function listChats(opts: ApiOptions): Promise<ChatRow[]> {
-    const res = await fetch("/agent/chats", { headers: headers(opts), cache: "no-store" });
+    const res = await apiFetch("/agent/chats", { headers: headers(opts), cache: "no-store" });
     if (!res.ok) throw new Error(`listChats ${res.status}`);
     const data = (await res.json()) as { chats: ChatRow[] };
     return data.chats;
@@ -49,7 +97,7 @@ export async function upsertChat(
     opts: ApiOptions,
     chat: { chat_id: string; title: string },
 ): Promise<ChatRow> {
-    const res = await fetch("/agent/chats", {
+    const res = await apiFetch("/agent/chats", {
         method: "POST",
         headers: headers(opts),
         body: JSON.stringify(chat),
@@ -69,7 +117,7 @@ export interface TurnRow {
 }
 
 export async function getChatTurns(opts: ApiOptions, chatId: string): Promise<TurnRow[]> {
-    const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}/turns`, {
+    const res = await apiFetch(`/agent/chats/${encodeURIComponent(chatId)}/turns`, {
         headers: headers(opts),
         cache: "no-store",
     });
@@ -79,7 +127,7 @@ export async function getChatTurns(opts: ApiOptions, chatId: string): Promise<Tu
 }
 
 export async function renameChat(opts: ApiOptions, chatId: string, title: string): Promise<void> {
-    const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}`, {
+    const res = await apiFetch(`/agent/chats/${encodeURIComponent(chatId)}`, {
         method: "PATCH",
         headers: headers(opts),
         body: JSON.stringify({ title }),
@@ -88,7 +136,7 @@ export async function renameChat(opts: ApiOptions, chatId: string, title: string
 }
 
 export async function deleteChat(opts: ApiOptions, chatId: string): Promise<void> {
-    const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}`, {
+    const res = await apiFetch(`/agent/chats/${encodeURIComponent(chatId)}`, {
         method: "DELETE",
         headers: headers(opts),
     });
@@ -107,14 +155,14 @@ export interface FileRow {
 }
 
 export async function listFiles(opts: ApiOptions): Promise<FileRow[]> {
-    const res = await fetch("/agent/files", { headers: headers(opts), cache: "no-store" });
+    const res = await apiFetch("/agent/files", { headers: headers(opts), cache: "no-store" });
     if (!res.ok) throw new Error(`listFiles ${res.status}`);
     const data = (await res.json()) as { files: FileRow[] };
     return data.files;
 }
 
 export async function deleteFile(opts: ApiOptions, fileId: string): Promise<void> {
-    const res = await fetch(`/agent/files/${encodeURIComponent(fileId)}`, {
+    const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}`, {
         method: "DELETE",
         headers: headers(opts),
     });
@@ -129,7 +177,7 @@ export async function ingestFile(
 ): Promise<{ file: FileRow; chunks_indexed: number }> {
     const q = new URLSearchParams({ filename: file.name });
     if (kind) q.set("kind", kind);
-    const res = await fetch(`/agent/ingest?${q}`, {
+    const res = await apiFetch(`/agent/ingest?${q}`, {
         method: "POST",
         headers: {
             Authorization: `Bearer ${opts.token}`,
@@ -152,7 +200,7 @@ export async function transcribeAudio(
     filename = "dictation.webm",
 ): Promise<{ text: string; language: string }> {
     const q = new URLSearchParams({ filename });
-    const res = await fetch(`/agent/transcribe?${q}`, {
+    const res = await apiFetch(`/agent/transcribe?${q}`, {
         method: "POST",
         headers: {
             Authorization: `Bearer ${opts.token}`,
@@ -188,7 +236,7 @@ export async function omnisearch(
     signal?: AbortSignal,
 ): Promise<OmnisearchResponse> {
     const q = new URLSearchParams({ q: query, limit: "5" });
-    const res = await fetch(`/agent/search?${q}`, {
+    const res = await apiFetch(`/agent/search?${q}`, {
         headers: headers(opts),
         cache: "no-store",
         signal,
@@ -235,7 +283,7 @@ export interface OmnisearchResponse {
 }
 
 export async function brainSearch(opts: ApiOptions, query: string): Promise<BrainSearchResult[]> {
-    const res = await fetch("/agent/brain/search", {
+    const res = await apiFetch("/agent/brain/search", {
         method: "POST",
         headers: headers(opts),
         body: JSON.stringify({ query }),
@@ -257,7 +305,7 @@ export interface MemoryFact {
 
 /** List what the assistant durably remembers about this (tenant × product). */
 export async function listMemoryFacts(opts: ApiOptions): Promise<MemoryFact[]> {
-    const res = await fetch("/agent/brain/memory", { headers: headers(opts), cache: "no-store" });
+    const res = await apiFetch("/agent/brain/memory", { headers: headers(opts), cache: "no-store" });
     if (!res.ok) throw new Error(`listMemoryFacts ${res.status}`);
     const data = (await res.json()) as { facts: MemoryFact[] };
     return data.facts;
@@ -268,7 +316,7 @@ export async function getSuggestions(
     opts: ApiOptions,
     chatId: string,
 ): Promise<AssistantSuggestion[]> {
-    const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}/suggest`, {
+    const res = await apiFetch(`/agent/chats/${encodeURIComponent(chatId)}/suggest`, {
         method: "POST",
         headers: headers(opts),
     });
@@ -287,7 +335,7 @@ export async function uploadMeetingAudio(
 ): Promise<void> {
     const q = new URLSearchParams({ filename });
     if (language) q.set("lang", language);
-    const res = await fetch(
+    const res = await apiFetch(
         `/agent/meetings/${encodeURIComponent(meetingId)}/audio?${q}`,
         {
             method: "POST",
@@ -303,7 +351,7 @@ export async function uploadMeetingAudio(
 }
 
 export async function listApprovals(opts: ApiOptions, status = "pending"): Promise<ApprovalRow[]> {
-    const res = await fetch(`/agent/approvals?status=${encodeURIComponent(status)}`, {
+    const res = await apiFetch(`/agent/approvals?status=${encodeURIComponent(status)}`, {
         headers: headers(opts),
         cache: "no-store",
     });
@@ -313,7 +361,7 @@ export async function listApprovals(opts: ApiOptions, status = "pending"): Promi
 }
 
 export async function approveDraft(opts: ApiOptions, draftId: string): Promise<void> {
-    const res = await fetch("/agent/approve", {
+    const res = await apiFetch("/agent/approve", {
         method: "POST",
         headers: headers(opts),
         body: JSON.stringify({ draft_id: draftId }),
@@ -325,7 +373,7 @@ export async function approveDraft(opts: ApiOptions, draftId: string): Promise<v
 }
 
 export async function rejectDraft(opts: ApiOptions, draftId: string): Promise<void> {
-    const res = await fetch("/agent/reject", {
+    const res = await apiFetch("/agent/reject", {
         method: "POST",
         headers: headers(opts),
         body: JSON.stringify({ draft_id: draftId }),
@@ -340,7 +388,7 @@ export interface GoogleStatus {
 }
 
 export async function getGoogleStatus(opts: ApiOptions): Promise<GoogleStatus> {
-    const res = await fetch("/agent/oauth/google/status", {
+    const res = await apiFetch("/agent/oauth/google/status", {
         headers: headers(opts),
         cache: "no-store",
     });
@@ -360,7 +408,7 @@ export interface GoogleOAuthSetupHint {
 export async function getGoogleOAuthSetupHint(
     opts: ApiOptions,
 ): Promise<GoogleOAuthSetupHint> {
-    const res = await fetch("/agent/oauth/google/setup-hint", {
+    const res = await apiFetch("/agent/oauth/google/setup-hint", {
         headers: headers(opts),
         cache: "no-store",
     });
@@ -369,7 +417,7 @@ export async function getGoogleOAuthSetupHint(
 }
 
 export async function getGoogleOAuthStartUrl(opts: ApiOptions): Promise<string> {
-    const res = await fetch("/agent/oauth/google/start", {
+    const res = await apiFetch("/agent/oauth/google/start", {
         headers: headers(opts),
         cache: "no-store",
     });
@@ -379,7 +427,7 @@ export async function getGoogleOAuthStartUrl(opts: ApiOptions): Promise<string> 
 }
 
 export async function disconnectGoogle(opts: ApiOptions): Promise<void> {
-    const res = await fetch("/agent/oauth/google", {
+    const res = await apiFetch("/agent/oauth/google", {
         method: "DELETE",
         headers: headers(opts),
     });
@@ -411,7 +459,7 @@ export interface ImapConnectInput {
 }
 
 export async function getImapStatus(opts: ApiOptions): Promise<ImapStatus> {
-    const res = await fetch("/agent/imap/status", {
+    const res = await apiFetch("/agent/imap/status", {
         headers: headers(opts),
         cache: "no-store",
     });
@@ -423,7 +471,7 @@ export async function connectImap(
     opts: ApiOptions,
     input: ImapConnectInput,
 ): Promise<{ connected: boolean; address: string; synced: number }> {
-    const res = await fetch("/agent/imap/connect", {
+    const res = await apiFetch("/agent/imap/connect", {
         method: "POST",
         headers: { ...headers(opts), "Content-Type": "application/json" },
         body: JSON.stringify(input),
@@ -438,7 +486,7 @@ export async function connectImap(
 }
 
 export async function disconnectImap(opts: ApiOptions): Promise<void> {
-    const res = await fetch("/agent/imap", {
+    const res = await apiFetch("/agent/imap", {
         method: "DELETE",
         headers: headers(opts),
     });
@@ -474,7 +522,7 @@ export interface InboxThreadDetail {
 export class RateLimitedError extends Error {}
 
 export async function listInboxThreads(opts: ApiOptions, limit = 15): Promise<InboxThreadSummary[]> {
-    const res = await fetch(`/agent/inbox/threads?limit=${limit}`, {
+    const res = await apiFetch(`/agent/inbox/threads?limit=${limit}`, {
         headers: headers(opts),
         cache: "no-store",
     });
@@ -489,7 +537,7 @@ export async function getInboxThread(
     opts: ApiOptions,
     threadId: string,
 ): Promise<InboxThreadDetail> {
-    const res = await fetch(`/agent/inbox/threads/${encodeURIComponent(threadId)}`, {
+    const res = await apiFetch(`/agent/inbox/threads/${encodeURIComponent(threadId)}`, {
         headers: headers(opts),
         cache: "no-store",
     });
@@ -515,7 +563,7 @@ export async function listCalendarEvents(
     to: string,
 ): Promise<CalendarEventSummary[]> {
     const q = new URLSearchParams({ from, to });
-    const res = await fetch(`/agent/calendar/events?${q}`, {
+    const res = await apiFetch(`/agent/calendar/events?${q}`, {
         headers: headers(opts),
         cache: "no-store",
     });
@@ -564,7 +612,7 @@ export async function postTurn(
     onEvent: (ev: Record<string, unknown>) => void,
     webEnabled = false,
 ): Promise<void> {
-    const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}/turns`, {
+    const res = await apiFetch(`/agent/chats/${encodeURIComponent(chatId)}/turns`, {
         method: "POST",
         headers: headers(opts),
         // web_enabled defaults OFF — outbound web access is opt-in per turn (the
@@ -590,7 +638,7 @@ export interface ActiveRun {
  *  failed lookup just means "no resume", the live path is unaffected). */
 export async function getActiveRun(opts: ApiOptions, chatId: string): Promise<ActiveRun | null> {
     try {
-        const res = await fetch(`/agent/chats/${encodeURIComponent(chatId)}/active-run`, {
+        const res = await apiFetch(`/agent/chats/${encodeURIComponent(chatId)}/active-run`, {
             headers: headers(opts),
             cache: "no-store",
             signal: opts.signal,
@@ -614,7 +662,7 @@ export async function resumeRun(
     onEvent: (ev: Record<string, unknown>) => void,
 ): Promise<void> {
     const q = new URLSearchParams({ after_seq: String(afterSeq) });
-    const res = await fetch(
+    const res = await apiFetch(
         `/agent/chats/${encodeURIComponent(chatId)}/runs/${encodeURIComponent(runId)}/events?${q}`,
         { headers: headers(opts), cache: "no-store", signal: opts.signal },
     );
@@ -624,7 +672,7 @@ export async function resumeRun(
 
 /** Explicit Stop — cancels the run server-side (durable-run). Best-effort. */
 export async function stopRun(opts: ApiOptions, chatId: string, runId: string): Promise<void> {
-    await fetch(`/agent/chats/${encodeURIComponent(chatId)}/runs/${encodeURIComponent(runId)}/stop`, {
+    await apiFetch(`/agent/chats/${encodeURIComponent(chatId)}/runs/${encodeURIComponent(runId)}/stop`, {
         method: "POST",
         headers: headers(opts),
     });
@@ -647,7 +695,7 @@ export async function getFilePage(
     fileId: string,
     page: number,
 ): Promise<PageImage | null> {
-    const res = await fetch(`/agent/files/${encodeURIComponent(fileId)}/pages/${page}`, {
+    const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/pages/${page}`, {
         headers: headers(opts),
         cache: "no-store",
     });
@@ -663,7 +711,7 @@ export async function getFilePage(
 
 /** Fetch the stored original bytes (download / inline text preview). */
 export async function getFileContent(opts: ApiOptions, fileId: string): Promise<Blob | null> {
-    const res = await fetch(`/agent/files/${encodeURIComponent(fileId)}/content`, {
+    const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/content`, {
         headers: headers(opts),
         cache: "no-store",
     });
@@ -675,7 +723,7 @@ export async function getFileContent(opts: ApiOptions, fileId: string): Promise<
  *  formats that don't render get their concatenated chunk text). Fail-soft → null. */
 export async function getFileText(opts: ApiOptions, fileId: string): Promise<string | null> {
     try {
-        const res = await fetch(`/agent/files/${encodeURIComponent(fileId)}/text`, {
+        const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/text`, {
             headers: headers(opts),
             cache: "no-store",
         });
@@ -709,7 +757,7 @@ export async function getFilePreview(
     fileId: string,
 ): Promise<FilePreview | null> {
     try {
-        const res = await fetch(`/agent/files/${encodeURIComponent(fileId)}/preview`, {
+        const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/preview`, {
             headers: headers(opts),
             cache: "no-store",
         });
@@ -730,7 +778,7 @@ export async function answerClarify(
     clarifyId: string,
     response: string,
 ): Promise<void> {
-    const res = await fetch("/agent/clarify", {
+    const res = await apiFetch("/agent/clarify", {
         method: "POST",
         headers: { ...headers(opts), "Content-Type": "application/json" },
         body: JSON.stringify({ run_id: runId, clarify_id: clarifyId, response }),

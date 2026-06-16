@@ -1,7 +1,9 @@
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { resetAuthBlock, setUnauthorizedHandler } from "./coreClient";
 import { catalogs, type Locale, type Messages, type Product } from "./i18n";
+import { isJwtExpired } from "./sessionAuth";
 
 export type ThemeMode = "light" | "dark" | "system";
 
@@ -36,6 +38,10 @@ function readSession(): SessionState | null {
         if (!raw) return null;
         const parsed = JSON.parse(raw) as SessionState;
         if (!parsed.token || !parsed.tenantId || !parsed.product) return null;
+        if (isJwtExpired(parsed.token)) {
+            localStorage.removeItem(STORAGE_KEY);
+            return null;
+        }
         return parsed;
     } catch {
         return null;
@@ -62,8 +68,25 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setSessionState(s);
         if (s) {
             applyTheme(s.theme ?? "system");
+            resetAuthBlock();
         }
         setHydrated(true);
+    }, []);
+
+    useEffect(() => {
+        setUnauthorizedHandler(() => {
+            setSessionState(null);
+            try {
+                localStorage.removeItem(STORAGE_KEY);
+            } catch {
+                /* ignore */
+            }
+            const path = window.location.pathname;
+            if (!path.startsWith("/login")) {
+                window.location.replace("/login?reason=session_expired");
+            }
+        });
+        return () => setUnauthorizedHandler(null);
     }, []);
 
     const setSession = (s: SessionState | null) => {
@@ -71,6 +94,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (s) {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
             applyTheme(s.theme ?? "system");
+            resetAuthBlock();
         } else {
             localStorage.removeItem(STORAGE_KEY);
         }

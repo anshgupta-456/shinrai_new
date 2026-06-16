@@ -8,7 +8,8 @@
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
 import { NavIconBell } from "@/components/ui/NavIcons";
-import { listApprovals } from "@/lib/coreClient";
+import { isAuthBlocked, listApprovals } from "@/lib/coreClient";
+import { isJwtExpired } from "@/lib/sessionAuth";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
@@ -17,7 +18,7 @@ export function ApprovalsBell() {
     const [count, setCount] = useState(0);
 
     const refresh = useCallback(async () => {
-        if (!session) return;
+        if (!session || isAuthBlocked() || isJwtExpired(session.token)) return;
         try {
             setCount((await listApprovals({ token: session.token, product }, "pending")).length);
         } catch {
@@ -26,10 +27,17 @@ export function ApprovalsBell() {
     }, [session, product]);
 
     useEffect(() => {
+        if (!session || isJwtExpired(session.token)) return;
         void refresh();
-        const t = setInterval(() => void refresh(), 30_000);
+        const t = setInterval(() => {
+            if (isAuthBlocked() || isJwtExpired(session.token)) {
+                clearInterval(t);
+                return;
+            }
+            void refresh();
+        }, 30_000);
         return () => clearInterval(t);
-    }, [refresh]);
+    }, [refresh, session]);
 
     return (
         <Link
