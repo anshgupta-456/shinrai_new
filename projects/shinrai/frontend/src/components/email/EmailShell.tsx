@@ -570,61 +570,96 @@ function EmailAgentRail({
     threads: InboxThreadSummary[];
 }) {
     const { messages } = useApp();
-    const sender = thread?.messages.at(-1)?.from;
-    const subject = thread?.subject?.trim();
+    const [input, setInput] = useState("");
+    const latestMsg = thread?.messages.at(-1);
+
+    const submit = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!input.trim()) return;
+        dockAsk("email", input.trim());
+        setInput("");
+    };
+
     return (
-        <aside className="email-agent-rail shinrai-pane" aria-label="SHINRAI email agent">
-            <div className="email-agent-rail-header">
-                <div>
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--accent)]">
-                        SHINRAI
-                    </p>
-                    <h2 className="font-display text-base font-semibold">
-                        {messages.agentEmailTriage}
-                    </h2>
+        <aside className="email-gmail-agent-rail" aria-label="SHINRAI email agent">
+            <div className="email-gmail-agent-rail-header">
+                <div className="flex items-center gap-2">
+                    <svg className="h-5 w-5 text-[var(--accent)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                    </svg>
+                    <span className="font-display text-sm font-semibold">SHINRAI</span>
                 </div>
-                <span className="email-agent-orb" aria-hidden="true">
-                    信
-                </span>
+                <button type="button" className="email-gmail-action-btn" aria-label="Close panel">
+                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <line x1="18" y1="6" x2="6" y2="18" />
+                        <line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
+                </button>
             </div>
-            <div className="email-agent-rail-body">
-                {thread ? (
-                    <div className="rounded-xl border border-[var(--line)] p-3 text-xs">
-                        <p className="mb-1 font-semibold">{subject || messages.selectThread}</p>
-                        {sender && (
-                            <p className="truncate text-[var(--color-muted)]">
-                                {parseSenderName(sender)}
+            <div className="email-gmail-agent-rail-body">
+                <div className="email-gmail-agent-rail-content">
+                    {thread ? (
+                        <div className="space-y-4">
+                            <h3 className="text-sm font-semibold text-[var(--fg)]">Find information</h3>
+                            <p className="text-xs text-[var(--color-muted)] leading-relaxed">
+                                Ask SHINRAI to summarize the thread, draft a response, or extract key action items from this conversation.
                             </p>
-                        )}
+                            {latestMsg?.body_text && (
+                                <div className="rounded-xl border border-[var(--line)] bg-white/40 p-3 text-xs leading-relaxed">
+                                    <p className="font-semibold mb-1">Recent Message Summary</p>
+                                    <p className="line-clamp-4 text-[var(--color-muted)]">{latestMsg.body_text}</p>
+                                </div>
+                            )}
+                        </div>
+                    ) : (
+                        <div className="space-y-3">
+                            <h3 className="text-sm font-semibold text-[var(--fg)]">Inbox Overview</h3>
+                            <p className="text-xs text-[var(--color-muted)] leading-relaxed">
+                                You have {threads.length} messages in your inbox.
+                            </p>
+                        </div>
+                    )}
+                </div>
+                <div className="email-gmail-agent-rail-footer">
+                    <div className="email-gmail-agent-chips">
+                        <button
+                            type="button"
+                            className="email-gmail-agent-chip"
+                            onClick={() => dockAsk("email", messages.agentEmailCatchUpPrompt)}
+                        >
+                            Summarize this email
+                        </button>
+                        <button
+                            type="button"
+                            className="email-gmail-agent-chip"
+                            onClick={() => dockAsk("email", messages.dockDraftReplyPrompt)}
+                        >
+                            Draft a reply
+                        </button>
+                        <button
+                            type="button"
+                            className="email-gmail-agent-chip"
+                            onClick={() => dockAsk("email", "List all action items from this email thread.")}
+                        >
+                            List action items
+                        </button>
                     </div>
-                ) : (
-                    <p className="text-sm text-[var(--color-muted)]">
-                        {threads.length} {messages.inboxFolder.toLocaleLowerCase()} · {messages.agentEmailStatus
-                            .replace("{total}", String(threads.length))
-                            .replace("{unread}", String(threads.filter((t) => t.unread).length))}
-                    </p>
-                )}
-                <button
-                    type="button"
-                    className="shinrai-btn shinrai-btn-primary w-full justify-center text-sm"
-                    onClick={() => dockAsk("email", messages.agentEmailCatchUpPrompt)}
-                >
-                    ✦ {messages.agentEmailCatchUp}
-                </button>
-                <button
-                    type="button"
-                    className="shinrai-btn w-full justify-center text-sm"
-                    onClick={() => dockAsk("email", messages.agentEmailTriagePrompt)}
-                >
-                    ✦ {messages.agentEmailTriage}
-                </button>
-                <button
-                    type="button"
-                    className="shinrai-btn w-full justify-center text-sm"
-                    onClick={() => dockAsk("email", messages.dockDraftReplyPrompt)}
-                >
-                    ✦ {messages.replyWithAI}
-                </button>
+                    <form onSubmit={submit} className="email-gmail-agent-input-container">
+                        <input
+                            type="text"
+                            className="email-gmail-agent-input"
+                            placeholder="Ask SHINRAI..."
+                            value={input}
+                            onChange={(e) => setInput(e.target.value)}
+                        />
+                        <button type="submit" className="email-gmail-action-btn" disabled={!input.trim()}>
+                            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <line x1="22" y1="2" x2="11" y2="13" />
+                                <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                            </svg>
+                        </button>
+                    </form>
+                </div>
             </div>
         </aside>
     );
@@ -656,6 +691,7 @@ export function EmailShell({
     composeOpen = false,
 }: EmailShellProps) {
     const { messages } = useApp();
+    const [activeFolder, setActiveFolder] = useState("inbox");
 
     if (!connected) {
         return (
@@ -666,52 +702,255 @@ export function EmailShell({
         );
     }
 
-    if (!selectedId) {
-        return (
-            <section className="email-gmail-inbox shinrai-pane">
-                <div className="shinrai-pane-header flex items-center justify-between px-3 py-2.5">
-                    <span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
-                        {messages.inboxFolder}
-                    </span>
-                    <div className="flex gap-2">
-                        <button
-                            type="button"
-                            className="shinrai-btn shinrai-btn-ghost px-2.5 py-1 text-xs"
-                            onClick={onRefresh}
-                        >
-                            {messages.refresh}
-                        </button>
-                        <button
-                            type="button"
-                            className="shinrai-btn shinrai-btn-primary px-2.5 py-1 text-xs"
-                            onClick={onCompose}
-                        >
-                            {messages.compose}
-                        </button>
-                    </div>
-                </div>
-                <ThreadList
-                    threads={threads}
-                    selectedId={selectedId}
-                    onSelect={onSelect}
-                    loading={loading}
-                    composeOpen={composeOpen}
-                    variant="gmail"
-                />
-            </section>
-        );
-    }
-
     return (
-        <div className="email-gmail-reader-shell">
-            <section className="email-gmail-reader-main shinrai-pane">
-                <MessagePane
-                    thread={thread}
-                    loading={detailLoading}
-                    onBack={() => onSelect(null)}
-                />
-            </section>
-            <EmailAgentRail thread={thread} threads={threads} />
+        <div className="email-gmail-shell">
+            {/* Folder Sidebar */}
+            <aside className="email-gmail-sidebar">
+                <button
+                    type="button"
+                    className="email-gmail-compose-btn"
+                    onClick={onCompose}
+                >
+                    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M12 20h9M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                    </svg>
+                    <span>{messages.compose}</span>
+                </button>
+                <nav className="email-gmail-folder-list">
+                    <button
+                        type="button"
+                        className={`email-gmail-folder-item ${activeFolder === "inbox" ? "email-gmail-folder-item-active" : ""}`}
+                        onClick={() => {
+                            setActiveFolder("inbox");
+                            onSelect(null);
+                        }}
+                    >
+                        <div className="flex items-center gap-3">
+                            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <rect x="3" y="4" width="18" height="16" rx="2" />
+                                <path d="m3 8 9 6 9-6" />
+                            </svg>
+                            <span>{messages.inboxFolder}</span>
+                        </div>
+                        {threads.filter(t => t.unread).length > 0 && (
+                            <span className="text-xs font-semibold">{threads.filter(t => t.unread).length}</span>
+                        )}
+                    </button>
+                    <button
+                        type="button"
+                        className={`email-gmail-folder-item ${activeFolder === "starred" ? "email-gmail-folder-item-active" : ""}`}
+                        onClick={() => setActiveFolder("starred")}
+                    >
+                        <div className="flex items-center gap-3">
+                            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                            </svg>
+                            <span>Starred</span>
+                        </div>
+                    </button>
+                    <button
+                        type="button"
+                        className={`email-gmail-folder-item ${activeFolder === "sent" ? "email-gmail-folder-item-active" : ""}`}
+                        onClick={() => setActiveFolder("sent")}
+                    >
+                        <div className="flex items-center gap-3">
+                            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <line x1="22" y1="2" x2="11" y2="13" />
+                                <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                            </svg>
+                            <span>Sent</span>
+                        </div>
+                    </button>
+                    <button
+                        type="button"
+                        className={`email-gmail-folder-item ${activeFolder === "drafts" ? "email-gmail-folder-item-active" : ""}`}
+                        onClick={() => setActiveFolder("drafts")}
+                    >
+                        <div className="flex items-center gap-3">
+                            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                <polyline points="14 2 14 8 20 8" />
+                                <line x1="16" y1="13" x2="8" y2="13" />
+                                <line x1="16" y1="17" x2="8" y2="17" />
+                                <polyline points="10 9 9 9 8 9" />
+                            </svg>
+                            <span>Drafts</span>
+                        </div>
+                    </button>
+                </nav>
+            </aside>
+
+            {/* Main Area */}
+            <main className="email-gmail-main">
+                {!selectedId ? (
+                    <>
+                        {/* Inbox Top Bar */}
+                        <div className="email-gmail-topbar">
+                            <div className="email-gmail-actions-left">
+                                <button type="button" className="email-gmail-checkbox" aria-label="Select all">
+                                    <div className="w-2 h-2 rounded-sm bg-transparent" />
+                                </button>
+                                <button
+                                    type="button"
+                                    className="email-gmail-action-btn"
+                                    onClick={onRefresh}
+                                    title={messages.refresh}
+                                >
+                                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
+                                    </svg>
+                                </button>
+                                <button type="button" className="email-gmail-action-btn" title="Mark all read">
+                                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <polyline points="20 6 9 17 4 12" />
+                                    </svg>
+                                </button>
+                                <button type="button" className="email-gmail-action-btn" title="More">
+                                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <circle cx="12" cy="12" r="1" />
+                                        <circle cx="12" cy="5" r="1" />
+                                        <circle cx="12" cy="19" r="1" />
+                                    </svg>
+                                </button>
+                            </div>
+                            <div className="email-gmail-actions-right">
+                                <span>1-{threads.length} of {threads.length}</span>
+                                <div className="flex gap-1">
+                                    <button type="button" className="email-gmail-action-btn" disabled title="Newer">
+                                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <polyline points="15 18 9 12 15 6" />
+                                        </svg>
+                                    </button>
+                                    <button type="button" className="email-gmail-action-btn" disabled title="Older">
+                                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <polyline points="9 18 15 12 9 6" />
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Thread List */}
+                        <div className="email-gmail-list">
+                            <ThreadList
+                                threads={threads}
+                                selectedId={selectedId}
+                                onSelect={onSelect}
+                                loading={loading}
+                                composeOpen={composeOpen}
+                                variant="gmail"
+                            />
+                        </div>
+                    </>
+                ) : (
+                    <div className="email-gmail-reader-shell">
+                        <div className="flex flex-col min-h-0 flex-1">
+                            {/* Reader Top Bar */}
+                            <div className="email-gmail-topbar">
+                                <div className="email-gmail-actions-left">
+                                    <button
+                                        type="button"
+                                        className="email-gmail-action-btn"
+                                        onClick={() => onSelect(null)}
+                                        title="Back to Inbox"
+                                    >
+                                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <line x1="19" y1="12" x2="5" y2="12" />
+                                            <polyline points="12 19 5 12 12 5" />
+                                        </svg>
+                                    </button>
+                                    <button type="button" className="email-gmail-action-btn" title="Archive">
+                                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <polyline points="21 8 21 21 3 21 3 8" />
+                                            <rect x="1" y="3" width="22" height="5" />
+                                            <line x1="10" y1="12" x2="14" y2="12" />
+                                        </svg>
+                                    </button>
+                                    <button type="button" className="email-gmail-action-btn" title="Delete">
+                                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <polyline points="3 6 5 6 21 6" />
+                                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                                            <line x1="10" y1="11" x2="10" y2="17" />
+                                            <line x1="14" y1="11" x2="14" y2="17" />
+                                        </svg>
+                                    </button>
+                                    <button type="button" className="email-gmail-action-btn" title="Mark unread">
+                                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z" />
+                                            <polyline points="22,6 12,13 2,6" />
+                                        </svg>
+                                    </button>
+                                </div>
+                                <div className="email-gmail-actions-right">
+                                    <span>1 of 1</span>
+                                    <div className="flex gap-1">
+                                        <button type="button" className="email-gmail-action-btn" disabled title="Newer">
+                                            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                                <polyline points="15 18 9 12 15 6" />
+                                            </svg>
+                                        </button>
+                                        <button type="button" className="email-gmail-action-btn" disabled title="Older">
+                                            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                                <polyline points="9 18 15 12 9 6" />
+                                            </svg>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Reader Main Pane */}
+                            <div className="email-gmail-reader">
+                                <div className="email-gmail-subject-header">
+                                    <h2 className="email-gmail-subject-title">{thread?.subject || ""}</h2>
+                                    <button
+                                        type="button"
+                                        className="email-gmail-summarize-btn"
+                                        onClick={() => dockAsk("email", messages.agentEmailTriagePrompt)}
+                                    >
+                                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                                        </svg>
+                                        <span>Summarize this email</span>
+                                    </button>
+                                </div>
+
+                                <MessagePane
+                                    thread={thread}
+                                    loading={detailLoading}
+                                />
+
+                                {/* Bottom reply buttons */}
+                                <div className="email-gmail-bottom-actions">
+                                    <button
+                                        type="button"
+                                        className="email-gmail-bottom-btn"
+                                        onClick={() => dockAsk("email", messages.dockDraftReplyPrompt)}
+                                    >
+                                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <polyline points="9 17 4 12 9 7" />
+                                            <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+                                        </svg>
+                                        <span>Reply</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        className="email-gmail-bottom-btn"
+                                        onClick={() => dockAsk("email", messages.dockDraftReplyPrompt)}
+                                    >
+                                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                            <polyline points="17 17 22 12 17 7" />
+                                            <path d="M4 18v-2a4 4 0 0 1 4-4h14" />
+                                        </svg>
+                                        <span>Forward</span>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                        {/* Right Gemini-style Agent Rail */}
+                        <EmailAgentRail thread={thread} threads={threads} />
+                    </div>
+                )}
+            </main>
         </div>
     );
 }

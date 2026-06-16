@@ -139,98 +139,116 @@ function CalendarPageInner() {
     const statusLine = messages.agentCalendarStatus.replace("{n}", String(weekEvents.length));
 
     return (
-        <div className="flex h-full min-h-0 flex-col">
-            <PageHeader
-                title={messages.calendar}
-                subtitle={messages.calendarSubtitle}
-                actions={
-                    <button
-                        type="button"
-                        className="shinrai-btn shinrai-btn-primary text-sm"
-                        onClick={() => setEventModalOpen(true)}
-                    >
-                        ＋ {messages.newEvent}
-                    </button>
-                }
-            />
-            <div className="shrink-0 px-4 pt-3 md:px-5">
-                <AgentBriefing
-                    page="calendar"
-                    status={statusLine}
-                    loading={loading}
-                    signals={
-                        pending.length > 0
-                            ? [
-                                  {
-                                      count: pending.length,
-                                      label: messages.pendingApproval,
-                                      onClick: () =>
-                                          document
-                                              .getElementById("calendar-pending-approvals")
-                                              ?.scrollIntoView({ behavior: "smooth" }),
-                                  },
-                              ]
-                            : []
-                    }
-                    actions={[
-                        { label: messages.agentCalendarPrepWeek, prompt: messages.agentCalendarPrepWeekPrompt },
-                        { label: messages.agentCalendarSchedule, prompt: messages.dockFindSlotPrompt },
-                        { label: messages.dockWeekSummary, prompt: messages.dockWeekSummaryPrompt },
-                    ]}
-                />
-            </div>
-            {pending.length > 0 && (
-                <div
-                    id="calendar-pending-approvals"
-                    className="stagger-in shrink-0 space-y-2 border-b border-[var(--line)] px-4 py-3 md:px-5"
+        <div className="calendar-google-shell">
+            {/* Left Sidebar */}
+            <aside className="calendar-google-sidebar">
+                <button
+                    type="button"
+                    className="calendar-google-create-btn"
+                    onClick={() => setEventModalOpen(true)}
                 >
-                    {pending.map((d) => (
-                        <ApprovalCard
-                            key={d.draft_id}
-                            draft={{
-                                draft_id: d.draft_id,
-                                action_kind: d.action_kind as never,
-                                title: d.title,
-                                summary: d.summary,
-                                expires_at: d.expires_at,
-                            }}
-                            onResolved={() => void refreshPending()}
-                        />
-                    ))}
+                    <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <line x1="12" y1="5" x2="12" y2="19" />
+                        <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                    <span>Create</span>
+                </button>
+
+                {/* Simplified Mini Calendar Picker */}
+                <div className="rounded-xl border border-[var(--line)] bg-white/40 p-3 text-xs">
+                    <p className="font-semibold text-center mb-2">{monthLabel}</p>
+                    <div className="grid grid-cols-7 gap-1 text-center font-medium opacity-80 mb-1">
+                        <span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span>
+                    </div>
+                    <div className="grid grid-cols-7 gap-1 text-center">
+                        {Array.from({ length: 28 }, (_, i) => {
+                            const d = i + 1;
+                            const isToday = d === new Date().getDate() && weekStart.getMonth() === new Date().getMonth();
+                            return (
+                                <span
+                                    key={i}
+                                    className={`p-1 rounded-full ${isToday ? "bg-[var(--accent)] text-white font-semibold" : ""}`}
+                                >
+                                    {d}
+                                </span>
+                            );
+                        })}
+                    </div>
                 </div>
-            )}
-            <div className="flex min-h-0 flex-1 flex-col p-4 md:p-5">
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
+
+                {/* My Calendars list */}
+                <div className="space-y-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--color-muted)]">My Calendars</p>
+                    <label className="flex items-center gap-2 text-xs text-[var(--fg)] cursor-pointer">
+                        <input type="checkbox" defaultChecked className="rounded border-[var(--glass-border)] text-[var(--accent)] focus:ring-[var(--accent)]" />
+                        <span>{messages.calendar}</span>
+                    </label>
+                    <label className="flex items-center gap-2 text-xs text-[var(--fg)] cursor-pointer">
+                        <input type="checkbox" defaultChecked className="rounded border-[var(--glass-border)] text-[var(--accent)] focus:ring-[var(--accent)]" />
+                        <span>Holidays</span>
+                    </label>
+                </div>
+            </aside>
+
+            {/* Main Calendar Area */}
+            <main className="calendar-google-main">
+                {/* Top Action Bar */}
+                <div className="calendar-google-topbar">
+                    <div className="calendar-google-nav">
                         <button
                             type="button"
-                            className="shinrai-btn shinrai-btn-ghost px-2.5 py-1.5 text-sm tabular"
+                            className="shinrai-btn shinrai-btn-ghost px-3 py-1.5 text-xs"
+                            onClick={() => setWeekStart(startOfWeek(new Date()))}
+                        >
+                            Today
+                        </button>
+                        <button
+                            type="button"
+                            className="email-gmail-action-btn"
                             onClick={() => setWeekStart((w) => addDays(w, -7))}
                             aria-label="Previous week"
                         >
-                            ←
+                            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <polyline points="15 18 9 12 15 6" />
+                            </svg>
                         </button>
-                        <h2 className="font-display min-w-[10rem] text-center text-lg font-semibold tracking-tight">
-                            {monthLabel}
-                        </h2>
                         <button
                             type="button"
-                            className="shinrai-btn shinrai-btn-ghost px-2.5 py-1.5 text-sm tabular"
+                            className="email-gmail-action-btn"
                             onClick={() => setWeekStart((w) => addDays(w, 7))}
                             aria-label="Next week"
                         >
-                            →
+                            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                <polyline points="9 18 15 12 9 6" />
+                            </svg>
                         </button>
-                        <button
-                            type="button"
-                            className="shinrai-btn shinrai-btn-ghost px-2.5 py-1 text-xs"
-                            onClick={() => setWeekStart(startOfWeek(new Date()))}
-                        >
-                            {messages.jumpToToday}
-                        </button>
+                        <h2 className="calendar-google-title">{monthLabel}</h2>
                     </div>
-                    <span className="shinrai-badge shinrai-badge-muted">{messages.weekView}</span>
+                    <div className="flex items-center gap-3">
+                        <span className="shinrai-badge shinrai-badge-muted">{messages.weekView}</span>
+                    </div>
                 </div>
+
+                {/* Agent Briefing */}
+                {pending.length > 0 && (
+                    <div className="stagger-in mb-4 space-y-2 rounded-xl border border-[var(--line)] bg-white/40 p-3">
+                        {pending.map((d) => (
+                            <ApprovalCard
+                                key={d.draft_id}
+                                draft={{
+                                    draft_id: d.draft_id,
+                                    action_kind: d.action_kind as never,
+                                    title: d.title,
+                                    summary: d.summary,
+                                    expires_at: d.expires_at,
+                                }}
+                                onResolved={() => void refreshPending()}
+                            />
+                        ))}
+                    </div>
+                )}
+
+                {/* Week Grid */}
                 <div className="flex min-h-0 flex-1 gap-0">
                     {loading ? (
                         <LoadingPane label={messages.weekView} />
@@ -246,7 +264,8 @@ function CalendarPageInner() {
                     )}
                     <EventDrawer event={selected} onClose={() => setSelected(null)} />
                 </div>
-            </div>
+            </main>
+
             <EventModal open={eventModalOpen} onClose={() => setEventModalOpen(false)} />
             <AssistantDock
                 page="calendar"

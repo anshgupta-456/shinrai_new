@@ -164,27 +164,29 @@ function EmailPageInner() {
 
     return (
         <div className="flex h-full min-h-0 flex-col">
-            <PageHeader
-                title={messages.email}
-                subtitle={messages.emailSubtitle}
-                actions={
-                    connected ? (
-                        <button
-                            type="button"
-                            className="shinrai-btn shinrai-btn-primary text-sm"
-                            onClick={() => setComposeOpen(true)}
-                        >
-                            {messages.compose}
-                        </button>
-                    ) : undefined
-                }
-            />
+            {!selectedId && (
+                <PageHeader
+                    title={messages.email}
+                    subtitle={messages.emailSubtitle}
+                    actions={
+                        connected ? (
+                            <button
+                                type="button"
+                                className="shinrai-btn shinrai-btn-primary text-sm"
+                                onClick={() => setComposeOpen(true)}
+                            >
+                                {messages.compose}
+                            </button>
+                        ) : undefined
+                    }
+                />
+            )}
             {rateLimited && (
                 <p className="shrink-0 border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--color-gold)_10%,transparent)] px-4 py-2 text-sm">
                     {messages.gmailRateLimited}
                 </p>
             )}
-            {connected && (
+            {connected && !selectedId && (
                 <div className="shrink-0 px-4 pt-3 md:px-5">
                     <AgentBriefing
                         page="email"
