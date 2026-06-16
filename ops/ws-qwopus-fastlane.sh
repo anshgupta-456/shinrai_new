@@ -38,6 +38,10 @@ TEMPLATE_KWARGS="${QWOPUS_CHAT_TEMPLATE_KWARGS:-{\"enable_thinking\":false}}"
 # QWOPUS_MMPROJ="" to run text-only. Bbox coords from a VLM still fail the TRUST bar —
 # deterministic extractors own coordinates; this is for doc-understanding/grounding only.
 MMPROJ="${QWOPUS_MMPROJ:-/models/qwopus/mmproj-F32.gguf}"
+# Optional extra DNS alias on llm-stack-net. The `dev` co-resident mode (ws-llm-switch.sh dev)
+# runs a SECOND qwopus in the GENIUS slot and sets QWOPUS_NET_ALIAS=llm-genius so the BE's
+# `http://llm-genius:8080` (service-name path) transparently lands on the 4B while the 26B is off.
+NET_ALIAS="${QWOPUS_NET_ALIAS:-}"
 
 log() { printf '[ws-qwopus] %s\n' "$*"; }
 die() { printf '[ws-qwopus] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -71,10 +75,13 @@ mmproj_args=()
 if [[ -n "$MMPROJ" ]]; then mmproj_args=(--mmproj "$MMPROJ"); log "vision: loading mmproj $MMPROJ"; fi
 tmpl_args=()
 if [[ -n "$TEMPLATE_KWARGS" ]]; then tmpl_args=(--chat-template-kwargs "$TEMPLATE_KWARGS"); log "chat-template-kwargs: $TEMPLATE_KWARGS"; fi
+alias_args=()
+if [[ -n "$NET_ALIAS" ]]; then alias_args=(--network-alias "$NET_ALIAS"); log "extra net-alias: $NET_ALIAS"; fi
 
 docker run -d --name "$NAME" --gpus all \
   --restart on-failure:0 \
   --network llm-stack-net \
+  "${alias_args[@]}" \
   -p "127.0.0.1:${PORT}:8080" \
   -v "${MODELS_DIR}:/models:ro" \
   "$IMAGE" \

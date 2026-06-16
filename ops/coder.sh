@@ -1,61 +1,88 @@
 #!/usr/bin/env bash
-# coder.sh — RUN ON THE MAC. Toggle the WS GPU between SHINRAI (product) and the gemma4-12B coder,
-# and drive open-codex (agentic local coding) against the WS model. Producer: SHRISTYVERSE G.K (JAPAN).
+# coder.sh — RUN ON THE MAC. Drive open-codex (agentic local coding) against the WS gemma4-12B coder,
+# switching the WS GPU into the right mode first. Producer: SHRISTYVERSE G.K (JAPAN).
 #
-# The 48GB GPU runs ONE chat model at a time, so the coder and SHINRAI are MUTUALLY EXCLUSIVE:
-# turning the coder ON takes the live product DOWN (intended — code with the genius coder, then restore).
-# open-codex (Apache-2.0) is the agent because Cursor's agent can't use a local model; this can.
+# TWO ways to run the coder (both free, fully local, no API key — open-codex's ollama provider talks
+# to the WS model over an SSH tunnel):
 #
-#   coder on        WS → coder (SHINRAI DOWN) · open the SSH tunnel · verify the endpoint
-#   coder run [...]  ensure on, then run open-codex pointed at the WS 12B (reads/writes files, sandboxed)
-#   coder off       close the tunnel · WS → product (SHINRAI restored)
-#   coder status    show WS active model · tunnel · endpoint health
+#   coder dev        CO-RESIDENT — the 26B genius goes OFF and SHINRAI keeps running on the qwopus 4B
+#                    (degraded JA-depth, still live), freeing GPU for the 12B coder on :8005.
+#                    → you can code AND the demo stays up. The friendly default.
+#   coder on         SOLO — SHINRAI goes fully DOWN, the whole 48GB card serves the 12B coder on :8003.
+#                    → use when nobody needs the live product and you want max headroom.
+#   coder run [...]   ensure a coder is up (re-uses dev/solo if already running, else brings up `dev`),
+#                    then run open-codex pointed at the WS 12B in the current repo (reads/writes files).
+#   coder off        close the tunnel · WS → product (full 26B genius + qwopus restored).
+#   coder status     WS active mode · tunnel · endpoint health.
 #
-# Install: `ln -sf "$PWD/ops/coder.sh" ~/.local/bin/coder` (then just `coder on` / `coder run`).
+# Install: `ln -sf "$PWD/ops/coder.sh" ~/.local/bin/coder` (then just `coder dev` / `coder run`).
 # Speed: ~30 tok/s (KV-quant, the registered config) — set CODER_KV_K=f16 CODER_KV_V=f16 on the WS for ~67.
 set -uo pipefail
 
 WS="${SHINRAI_WS_HOST:-shristyverse-win}"
 WSL="wsl.exe -d Ubuntu-24.04 -- bash -lc"
 SWITCH="/home/dev/projects/shinrai-ws/ops/ws-llm-switch.sh"
-LPORT="${CODER_LOCAL_PORT:-8005}"     # Mac-side port open-codex talks to
-RPORT="${CODER_WS_PORT:-8003}"        # WS chat slot the coder runs on
-ENDPOINT="http://localhost:${LPORT}/v1"
+LPORT="${CODER_LOCAL_PORT:-8005}"          # Mac-side port open-codex talks to (constant)
+RPORT="${CODER_WS_PORT:-8003}"             # WS chat slot the coder runs on (resolved per mode below)
 MODEL="${CODER_MODEL:-gemma4-coder}"
+ENDPOINT="http://localhost:${LPORT}/v1"
 
 ws()         { ssh -o BatchMode=yes -o ConnectTimeout=15 "$WS" "$WSL \"$1\""; }
-tunnel_pid() { pgrep -f "ssh.*-L ${LPORT}:.*:${RPORT} ${WS}" | head -1; }
+ws_active()  { ws 'cat ~/.shinrai/active-llm 2>/dev/null' 2>/dev/null | tr -d '[:space:]'; }
+any_tunnel() { pgrep -f "ssh.*-L ${LPORT}:" | head -1; }                       # any forward on our Mac port
 endpoint_up(){ curl -fsS "${ENDPOINT}/models" >/dev/null 2>&1; }
-# the CODER is reachable (not just any model — guards against the tunnel being up while the WS
-# is back in product mode, where :8003 would serve the genius, not the coder).
+# the CODER is reachable (not just any model — guards against the tunnel being up while the WS is
+# back in product mode, where :8003 would serve the genius/4B, not the coder).
 coder_ready(){ curl -fsS "${ENDPOINT}/models" 2>/dev/null | grep -q "$MODEL"; }
+close_tunnel(){ local p; p="$(any_tunnel)"; [ -n "$p" ] && { kill "$p" 2>/dev/null && echo "[coder] tunnel closed"; }; return 0; }
 
-open_tunnel() { # try host-loopback first, then the docker-bridge IP (WSL/socat reachability varies)
-  [ -n "$(tunnel_pid)" ] && return 0
-  for TARGET in 127.0.0.1 172.17.0.1; do
+open_tunnel() { # forward LPORT → WS :$RPORT (kill any stale forward on LPORT first — RPORT may have changed)
+  coder_ready && return 0
+  close_tunnel
+  for TARGET in 127.0.0.1 172.17.0.1; do   # host-loopback first, then the docker-bridge IP
     ssh -o BatchMode=yes -fN -L "${LPORT}:${TARGET}:${RPORT}" "$WS"; sleep 2
-    if endpoint_up; then echo "[coder] tunnel up → ${TARGET}:${RPORT}"; return 0; fi
-    kill "$(tunnel_pid)" 2>/dev/null
+    if coder_ready; then echo "[coder] tunnel up → ${TARGET}:${RPORT}"; return 0; fi
+    close_tunnel
   done
-  echo "[coder] WARN: tunnel opened but endpoint unreachable — check the WS coder (\`coder status\`)"; return 1
+  echo "[coder] WARN: tunnel up but coder not reachable on :$RPORT — check the WS (\`coder status\`)"; return 1
 }
 
-coder_on() {
-  echo "[coder] WS → coder (SHINRAI goes DOWN; one GPU, mutually exclusive)…"
-  ws "bash $SWITCH coder" 2>&1 | tail -5
+coder_dev() {  # co-resident: 26B off, SHINRAI on the 4B, 12B coder on :8005
+  RPORT=8005
+  echo "[coder] WS → dev co-resident (26B OFF · SHINRAI stays UP on the 4B · 12B coder on :$RPORT)…"
+  ws "bash $SWITCH dev" 2>&1 | tail -8
   open_tunnel
-  endpoint_up && echo "[coder] READY → $ENDPOINT (model $MODEL). Use: coder run \"refactor X\"" \
-              || echo "[coder] endpoint NOT ready — see \`coder status\`"
+  coder_ready && echo "[coder] READY → $ENDPOINT (model $MODEL) · SHINRAI still live. Use: coder run \"…\"" \
+              || echo "[coder] coder NOT ready — see \`coder status\`"
+}
+
+coder_on() {   # solo: SHINRAI down, full GPU to the coder on :8003
+  RPORT=8003
+  echo "[coder] WS → coder SOLO (SHINRAI DOWN · full GPU to the 12B on :$RPORT)…"
+  ws "bash $SWITCH coder" 2>&1 | tail -8
+  open_tunnel
+  coder_ready && echo "[coder] READY → $ENDPOINT (model $MODEL). Use: coder run \"…\"" \
+              || echo "[coder] coder NOT ready — see \`coder status\`"
 }
 
 coder_off() {
-  [ -n "$(tunnel_pid)" ] && { kill "$(tunnel_pid)" && echo "[coder] tunnel closed"; }
-  echo "[coder] restoring SHINRAI (WS → product: genius + qwopus)…"
-  ws "bash $SWITCH product" 2>&1 | tail -5
+  close_tunnel
+  echo "[coder] restoring SHINRAI (WS → product: 26B genius + qwopus)…"
+  ws "bash $SWITCH product" 2>&1 | tail -6
+}
+
+# re-use a coder that's already running (dev:8005 / solo:8003) by reading the WS mode; return 1 if none.
+resolve_running() {
+  case "$(ws_active)" in
+    dev)   RPORT=8005 ;;
+    coder) RPORT=8003 ;;
+    *) return 1 ;;
+  esac
+  open_tunnel
 }
 
 coder_run() {
-  coder_ready || coder_on
+  resolve_running || coder_dev          # default to dev (keeps SHINRAI up) when nothing is running
   coder_ready || { echo "[coder] coder not reachable — aborting (try \`coder status\`)"; exit 1; }
   echo "[coder] open-codex → WS $MODEL  (cwd: $PWD)"
   # open-codex's `openai` provider hard-codes api.openai.com; its `ollama` provider reads
@@ -65,15 +92,18 @@ coder_run() {
 }
 
 coder_status() {
-  echo "WS active model : $(ws 'cat ~/.shinrai/active-llm 2>/dev/null' 2>/dev/null || echo '?')"
-  echo "tunnel          : $([ -n "$(tunnel_pid)" ] && echo "up (localhost:${LPORT} → ${RPORT})" || echo down)"
-  echo "endpoint        : $(curl -fsS -o /dev/null -w '%{http_code}' "${ENDPOINT}/models" 2>/dev/null || echo unreachable) ($ENDPOINT)"
+  local m; m="$(ws_active)"
+  case "$m" in dev) RPORT=8005 ;; coder) RPORT=8003 ;; esac
+  echo "WS active mode  : ${m:-?}  $( [ "$m" = dev ] && echo '(SHINRAI live on the 4B + coder co-resident)' || { [ "$m" = coder ] && echo '(SHINRAI DOWN — coder solo)' || echo '(no coder running)'; } )"
+  echo "tunnel          : $([ -n "$(any_tunnel)" ] && echo "up (localhost:${LPORT} → WS:${RPORT})" || echo down)"
+  echo "endpoint        : $(curl -fsS -o /dev/null -w '%{http_code}' "${ENDPOINT}/models" 2>/dev/null || echo unreachable) ($ENDPOINT)  coder-ready=$(coder_ready && echo yes || echo no)"
 }
 
 case "${1:-status}" in
+  dev)    coder_dev ;;
   on)     coder_on ;;
   off)    coder_off ;;
   run)    shift; coder_run "$@" ;;
   status) coder_status ;;
-  *) echo "usage: coder {on|off|run [open-codex args]|status}"; exit 1 ;;
+  *) echo "usage: coder {dev|on|off|run [open-codex args]|status}"; exit 1 ;;
 esac

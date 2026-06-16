@@ -14,6 +14,10 @@
 #   coder     gemma-4-12B-coder (fable5/composer2.5) (:8003). DEV/EVAL coding alternate.
 #             ⚠ NOT a product genius: English-only (no JA → fails the moat) + NOT safety-aligned.
 #             Use for kaizen/forge dev loops + coding evals ONLY — never wired to tenant surfaces.
+#   dev       CO-RESIDENT: qwopus 4B in the genius slot (:8003 + alias llm-genius) + qwopus fast-lane
+#             (:8004) + the 12B coder (:8005). The 26B is OFF, so the live product keeps running on the
+#             4B (degraded JA-depth — see §4 genius-switch eval) while the coder serves open-codex on the
+#             Mac. The one mode where two GPU chat models co-reside by design; `product` restores the 26B.
 #
 # Usage (on WS as dev):
 #   bash ops/ws-llm-switch.sh product     # restore the live product (genius + qwopus)
@@ -41,10 +45,12 @@ LLM_ENV_FILE="${LLM_ENV_FILE:-$LLM_STACK_DIR/.env}"
 
 GENIUS_CONTAINER=llm-genius
 QWOPUS_CONTAINER=llm-qwopus
+QWOPUS_GENIUS_CONTAINER=llm-qwopus-genius   # `dev` mode: qwopus serving the GENIUS slot (:8003 + alias llm-genius)
 NORTH_CONTAINER=llm-north-code
 CODER_CONTAINER=llm-coder
+CODER_DEV_PORT="${CODER_DEV_PORT:-8005}"     # `dev` mode runs the coder here (co-resident; product owns :8003/:8004)
 # every GPU chat container the switcher owns (mutual exclusion stops them all):
-CHAT_CONTAINERS=("$GENIUS_CONTAINER" "$QWOPUS_CONTAINER" "$NORTH_CONTAINER" "$CODER_CONTAINER")
+CHAT_CONTAINERS=("$GENIUS_CONTAINER" "$QWOPUS_CONTAINER" "$QWOPUS_GENIUS_CONTAINER" "$NORTH_CONTAINER" "$CODER_CONTAINER")
 
 # north (eval alternate) specifics
 NORTH_ARCHIVE="${NORTH_ARCHIVE_DIR:-/mnt/e/ai/models/north-mini-code-gguf}"
@@ -67,8 +73,8 @@ ensure_retrieval_stack() {
 # mutual exclusion: stop EVERY GPU chat model (compose-managed genius via `stop`, others via `rm -f`).
 stop_all_chat() {
   log "stopping all chat models (mutual exclusion)…"
-  docker stop "$GENIUS_CONTAINER" >/dev/null 2>&1 || true
-  for c in "$QWOPUS_CONTAINER" "$NORTH_CONTAINER" "$CODER_CONTAINER"; do
+  docker stop "$GENIUS_CONTAINER" >/dev/null 2>&1 || true   # compose-managed 26B → stop (not rm)
+  for c in "$QWOPUS_CONTAINER" "$QWOPUS_GENIUS_CONTAINER" "$NORTH_CONTAINER" "$CODER_CONTAINER"; do
     docker rm -f "$c" >/dev/null 2>&1 || true
   done
 }
@@ -124,17 +130,40 @@ start_north() {
     -fa on -c 16384 -np 1 --jinja --temp 1.0 --top-p 0.95 -t 6
 }
 
-start_coder() {
+start_coder() {  # $1 = port (default :8003 chat slot; `dev` mode passes :8005 to co-reside with the product)
+  local port="${1:-$CHAT_PORT}"
   [[ -f "$MODELS_DIR/$CODER_GGUF" ]] || die "coder GGUF missing at $MODELS_DIR/$CODER_GGUF (still downloading?)"
   ensure_retrieval_stack
   # text-only gemma-4 12B coder. KV QUANTIZED q8_0/q4_0 (genius-style, -fa on required). This model
   # REASONS-then-answers, so --reasoning-format deepseek routes the CoT to reasoning_content and the
   # answer to content (without it, short prompts return EMPTY content — the qwopus thinking-on bug).
   run_gguf "$CODER_CONTAINER" "$LLAMACPP_IMAGE" "$MODELS_DIR:/models:ro" \
-    "/models/$CODER_GGUF" "gemma4-coder" "$CHAT_PORT" \
+    "/models/$CODER_GGUF" "gemma4-coder" "$port" \
     -fa on -ctk "${CODER_KV_K:-q8_0}" -ctv "${CODER_KV_V:-q4_0}" \
     -c "$CODER_CTX" -np 1 --jinja --reasoning-format deepseek \
     --reasoning-budget "${CODER_REASONING_BUDGET:--1}" --temp 0.6 --top-p 0.95
+}
+
+# `dev` mode: run the PRODUCT on the qwopus 4B (26B OFF) so the 12B coder can co-reside.
+# A SECOND qwopus takes the genius slot — host :8003 (runtime path) + net-alias llm-genius
+# (the BE's service-name path) → the live product transparently runs on the 4B, degraded but
+# functional. np 1 (vs the product's np 2) halves KV so all three models fit on the 48GB card.
+# dev ctx is trimmed 128k→64k np1: a degraded dev brain doesn't need 128k, and the trim keeps
+# all THREE models (2×qwopus + 12B coder) on the 48GB card with real headroom (~25GB used, was 47).
+start_qwopus_genius() {
+  local snap="$REPO/ops/ws-qwopus-fastlane.sh"
+  [[ -f "$snap" ]] || die "ws-qwopus-fastlane.sh missing at $snap"
+  log "starting Qwopus in the GENIUS slot (:$CHAT_PORT + alias llm-genius) — 26B OFF, product on 4B…"
+  QWOPUS_CONTAINER="$QWOPUS_GENIUS_CONTAINER" QWOPUS_PORT="$CHAT_PORT" \
+    QWOPUS_NET_ALIAS=llm-genius QWOPUS_NP="${DEV_GENIUS_NP:-1}" QWOPUS_CTX="${DEV_GENIUS_CTX:-65536}" \
+    bash "$snap"
+}
+
+start_dev() {
+  ensure_retrieval_stack
+  start_qwopus_genius                                                  # :8003 + alias llm-genius → product brain (4B)
+  QWOPUS_CTX="${DEV_FASTLANE_CTX:-65536}" QWOPUS_NP="${DEV_FASTLANE_NP:-1}" start_qwopus  # :8004 → fast lane (trimmed)
+  start_coder "$CODER_DEV_PORT"                                        # :8005 → the 12B coder for open-codex
 }
 
 record() { mkdir -p "$(dirname "$ACTIVE_FILE")"; echo "$1" >"$ACTIVE_FILE"; }
@@ -142,7 +171,7 @@ record() { mkdir -p "$(dirname "$ACTIVE_FILE")"; echo "$1" >"$ACTIVE_FILE"; }
 show_status() {
   echo "active (recorded): $( [[ -f "$ACTIVE_FILE" ]] && cat "$ACTIVE_FILE" || echo unknown )"
   echo "chat endpoint:     http://127.0.0.1:${CHAT_PORT}/v1"
-  docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' | grep -E "NAMES|${GENIUS_CONTAINER}|${QWOPUS_CONTAINER}|${NORTH_CONTAINER}|${CODER_CONTAINER}|llm-embed|llm-rerank" || true
+  docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' | grep -E "NAMES|${GENIUS_CONTAINER}|${QWOPUS_CONTAINER}|${QWOPUS_GENIUS_CONTAINER}|${NORTH_CONTAINER}|${CODER_CONTAINER}|llm-embed|llm-rerank" || true
   nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null || true
 }
 
@@ -154,6 +183,8 @@ registered models (ws-llm-switch.sh <name>):
   qwopus    Qwopus 4B fast-lane (:8004)                low-stakes synthesis / web-research
   north     Cohere North-Mini-Code (:8003)             eval alternate (coding)
   coder     gemma-4-12B-coder (:8003)                  DEV/EVAL coding only — English, NOT safety-aligned, never product
+  dev       qwopus-as-genius (:8003) + qwopus (:8004)
+            + 12B coder (:8005)                        CO-RESIDENT: product on the 4B (26B OFF) + coder for open-codex
 L
 }
 
@@ -163,7 +194,8 @@ case "${1:-status}" in
   qwopus|fastlane|fast)        stop_all_chat; start_qwopus; record qwopus;        show_status ;;
   north|north-mini-code)       stop_all_chat; start_north;  record north;         show_status ;;
   coder|gemma-coder|gemma4-coder) stop_all_chat; start_coder; record coder;       show_status ;;
+  dev|coresident|coder-live)      stop_all_chat; start_dev;   record dev;          show_status ;;
   status)             show_status ;;
   list)               list_models ;;
-  *) die "usage: $0 {product|genius|qwopus|north|coder|status|list}" ;;
+  *) die "usage: $0 {product|genius|qwopus|north|coder|dev|status|list}" ;;
 esac
