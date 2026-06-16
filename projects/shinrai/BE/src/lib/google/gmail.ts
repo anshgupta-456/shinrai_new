@@ -37,15 +37,21 @@ function header(headers: { name: string; value: string }[], name: string): strin
     return headers.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? "";
 }
 
+/** Gmail returns `text/html; charset=UTF-8` — compare the base MIME only. */
+function mimeBase(mime?: string): string {
+    return (mime || "").split(";")[0].trim().toLowerCase();
+}
+
 /** Extract the best text/plain body (for snippets, search, plain fallback). */
 function decodeBody(part: GmailPart): string {
-    if (part.body?.data && (part.mimeType || "").toLowerCase().includes("text/plain")) {
+    const mt = mimeBase(part.mimeType);
+    if (part.body?.data && mt === "text/plain") {
         return Buffer.from(part.body.data, "base64url").toString("utf8");
     }
     if (part.parts) {
         // Prefer an explicit text/plain sibling first
         for (const p of part.parts) {
-            if ((p.mimeType || "").toLowerCase() === "text/plain") {
+            if (mimeBase(p.mimeType) === "text/plain") {
                 const t = decodeBody(p);
                 if (t) return t;
             }
@@ -57,33 +63,27 @@ function decodeBody(part: GmailPart): string {
     }
     if (part.body?.data) {
         // last resort: whatever single-part body we got (may be html or other)
-        const mt = (part.mimeType || "").toLowerCase();
-        if (!mt || mt.includes("text")) {
+        const mt = mimeBase(part.mimeType);
+        if (!mt || mt.startsWith("text")) {
             return Buffer.from(part.body.data, "base64url").toString("utf8");
         }
     }
     return "";
 }
 
-/** Extract text/html when present (for rich rendering in the reader).
- *  This MIME multipart logic (prefer text/html over text/plain, recursive parts)
- *  is directly reusable for the future Odysseus/IMAP lane (P9·8) — see
- *  research/odysseus references in docs/ROADMAP-P9.md and docs/TOOL-GAPS-P9.md
- *  for the email_thread_parser + email_helpers shapes we will lift.
- */
+/** Extract text/html when present (for rich rendering in the reader). */
 function decodeHtml(part: GmailPart): string {
-    const mt = (part.mimeType || "").toLowerCase();
+    const mt = mimeBase(part.mimeType);
     if (mt === "text/html" && part.body?.data) {
         return Buffer.from(part.body.data, "base64url").toString("utf8");
     }
     if (part.parts) {
         for (const p of part.parts) {
-            if ((p.mimeType || "").toLowerCase() === "text/html") {
+            if (mimeBase(p.mimeType) === "text/html") {
                 const h = decodeHtml(p);
                 if (h) return h;
             }
         }
-        // Some messages nest html deeper
         for (const p of part.parts) {
             const h = decodeHtml(p);
             if (h) return h;

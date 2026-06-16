@@ -105,6 +105,10 @@ export function inboxRouter(): Router {
         if (t === null) return false;
         const msgs = h.listThreadMessages(threadId);
         if (msgs.length === 0) return false; // metadata-only row → live fetch
+        // Stale store rows may lack body_html (e.g. pre-fix MIME charset parsing) —
+        // one live Gmail fetch repopulates HTML for rich marketing mail.
+        const staleHtml = msgs.some((m) => !m.body_html && m.body_text.length > 80);
+        if (staleHtml) return false;
         res.setHeader("Cache-Control", "no-store");
         res.json({
             thread: {

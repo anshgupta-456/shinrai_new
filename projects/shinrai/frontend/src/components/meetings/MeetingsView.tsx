@@ -20,9 +20,11 @@ import {
     type CalendarEventSummary,
     type FileRow,
 } from "@/lib/coreClient";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 type Group = "today" | "upcoming" | "past";
+
+const ADHOC_MEETING_ID = "adhoc-workspace";
 
 function groupOf(ev: CalendarEventSummary, now: Date): Group {
     const start = new Date(ev.starts_at);
@@ -57,6 +59,22 @@ export function MeetingsView({
     const [allFiles, setAllFiles] = useState<FileRow[]>([]);
     const [pending, setPending] = useState<ApprovalRow[]>([]);
     const [loading, setLoading] = useState(true);
+
+    const adhocEvent = useMemo((): CalendarEventSummary => {
+        const now = new Date();
+        const end = new Date(now);
+        end.setHours(end.getHours() + 1);
+        return {
+            event_id: ADHOC_MEETING_ID,
+            title: messages.adhocMeetingTitle,
+            starts_at: now.toISOString(),
+            ends_at: end.toISOString(),
+            location: "",
+            attendees: [],
+            description: messages.adhocMeetingHint,
+            status: "confirmed",
+        };
+    }, [messages.adhocMeetingTitle, messages.adhocMeetingHint]);
 
     const refresh = useCallback(async () => {
         if (!session) return;
@@ -114,6 +132,13 @@ export function MeetingsView({
         };
     }, [refresh, refreshLocal]);
 
+    useEffect(() => {
+        if (!loading && events.length === 0 && !selected) {
+            setSelected(adhocEvent);
+            onSelect?.(adhocEvent);
+        }
+    }, [loading, events.length, selected, adhocEvent, onSelect]);
+
     const now = new Date();
     const groups: { key: Group; label: string }[] = [
         { key: "today", label: messages.todayMeetings },
@@ -134,7 +159,19 @@ export function MeetingsView({
                 {loading ? (
                     <SkeletonThreadList count={4} />
                 ) : events.length === 0 ? (
-                    <p className="text-sm text-[var(--color-muted)]">{messages.noMeetings}</p>
+                    <div className="shinrai-card space-y-3 p-4">
+                        <p className="text-sm text-[var(--color-muted)]">{messages.noMeetings}</p>
+                        <button
+                            type="button"
+                            className="shinrai-btn shinrai-btn-primary text-sm"
+                            onClick={() => {
+                                setSelected(adhocEvent);
+                                onSelect?.(adhocEvent);
+                            }}
+                        >
+                            {messages.openAdhocMeeting}
+                        </button>
+                    </div>
                 ) : (
                     groups.map(({ key, label }) => {
                         const list = events.filter((e) => groupOf(e, now) === key);

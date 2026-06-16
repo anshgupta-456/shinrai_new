@@ -29,6 +29,38 @@ const EMAIL_HTML_CSP = [
     "media-src data: https:",
 ].join("; ");
 
+/** Plain body that is really HTML (or HTML-only marketing mail) without a separate html part. */
+function looksLikeHtmlBody(text: string): boolean {
+    const t = text.trim();
+    if (!t) return false;
+    if (/<html[\s>]/i.test(t) || /<(table|div|style|body|center)[\s>]/i.test(t)) return true;
+    return (t.match(/&#\d+;/g)?.length ?? 0) >= 8;
+}
+
+function decodeHtmlEntities(text: string): string {
+    if (typeof document === "undefined") return text;
+    const ta = document.createElement("textarea");
+    ta.innerHTML = text;
+    return ta.value;
+}
+
+function buildEmailSrcDoc(rawHtml: string, isDark: boolean): string {
+    const skin = isDark
+        ? "body{margin:0;padding:12px;font-family:system-ui,sans-serif;line-height:1.5;background:#1f1c19;color:#e6e1d9;} a{color:#e8a878;}"
+        : "body{margin:0;padding:12px;font-family:system-ui,sans-serif;line-height:1.5;background:#fff;color:#111;} a{color:#c45c3e;}";
+    const stripped = rawHtml
+        .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
+        .replace(/\son\w+\s*=\s*["'][^"']*["']/gi, "")
+        .replace(/\sjavascript:/gi, " ");
+    return `<meta http-equiv="Content-Security-Policy" content="${EMAIL_HTML_CSP}"><style>${skin} img{max-width:100%;height:auto;}</style>${stripped}`;
+}
+
+function resolvedThemeDark(theme: string): boolean {
+    if (theme === "dark") return true;
+    if (theme === "light") return false;
+    return typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+}
+
 type TriageUrgency = "urgent" | "normal" | "low";
 
 type InboxThreadWithTriage = InboxThreadSummary & {
@@ -98,7 +130,7 @@ function MessageSkeleton() {
 }
 
 export function MessagePane({ thread, loading, onBack }: MessagePaneProps) {
-    const { messages, locale, product } = useApp();
+    const { messages, locale, product, theme } = useApp();
     // Per-message display mode for emails that have both plain and rich versions.
     // "rich" (default when available) | "plain"
     const [modeById, setModeById] = useState<Record<string, "rich" | "plain">>({});
@@ -142,6 +174,7 @@ export function MessagePane({ thread, loading, onBack }: MessagePaneProps) {
     }
     const last = thread.messages.at(-1);
     const loc = locale === "ja" ? "ja-JP" : "en-US";
+    const isDark = resolvedThemeDark(theme);
     return (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {onBack && (
@@ -169,7 +202,9 @@ export function MessagePane({ thread, loading, onBack }: MessagePaneProps) {
             </header>
             <div className="shinrai-email-reader-body min-h-0 flex-1 overflow-y-auto px-5 py-4">
                 {thread.messages.map((m, idx) => {
-                    const hasRich = !!m.body_html;
+                    const htmlSource =
+                        m.body_html || (looksLikeHtmlBody(m.body_text || "") ? m.body_text : "");
+                    const hasRich = !!htmlSource;
                     const currentMode = modeById[m.message_id] ?? (hasRich ? "rich" : "plain");
                     const showRich = hasRich && currentMode === "rich";
                     const noticeInPlain = isHtmlOnlyNotice(m.body_text || "");
@@ -235,24 +270,13 @@ export function MessagePane({ thread, loading, onBack }: MessagePaneProps) {
                                     // NO allow-same-origin: opaque origin — email HTML cannot
                                     // reach the parent session/DOM. allow-popups lets links open.
                                     sandbox="allow-popups allow-popups-to-escape-sandbox"
-                                    srcDoc={(() => {
-                                        const raw = m.body_html || "";
-                                        const stripped = raw
-                                            .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
-                                            .replace(/\son\w+\s*=\s*["'][^"']*["']/gi, "")
-                                            .replace(/\sjavascript:/gi, " ");
-                                        return `<meta http-equiv="Content-Security-Policy" content="${EMAIL_HTML_CSP}">${stripped}`;
-                                    })()}
+                                    srcDoc={buildEmailSrcDoc(htmlSource, isDark)}
                                     className="email-html-frame w-full border-0"
-                                    style={{
-                                        minHeight: "480px",
-                                        background: "white",
-                                        color: "#111",
-                                    }}
+                                    style={{ minHeight: "480px" }}
                                 />
                             ) : (
                                 <div className="shinrai-email-message-plain whitespace-pre-wrap text-[var(--color-ink)]">
-                                    {m.body_text || m.subject}
+                                    {decodeHtmlEntities(m.body_text || m.subject)}
                                 </div>
                             )}
 
