@@ -28,7 +28,10 @@ MODEL="${CODER_MODEL:-gemma4-coder}"
 ENDPOINT="http://localhost:${LPORT}/v1"
 
 ws()         { ssh -o BatchMode=yes -o ConnectTimeout=15 "$WS" "$WSL \"$1\""; }
-ws_active()  { ws 'cat ~/.shinrai/active-llm 2>/dev/null' 2>/dev/null | tr -d '[:space:]'; }
+# NB: `~` does NOT expand to /home/dev in the ssh→wsl→bash-lc context (the WSL default user
+# isn't `dev`) — always use the absolute path for files under the dev home.
+ACTIVE_FILE="${CODER_WS_ACTIVE_FILE:-/home/dev/.shinrai/active-llm}"
+ws_active()  { ws "cat $ACTIVE_FILE 2>/dev/null" 2>/dev/null | tr -d '[:space:]'; }
 any_tunnel() { pgrep -f "ssh.*-L ${LPORT}:" | head -1; }                       # any forward on our Mac port
 endpoint_up(){ curl -fsS "${ENDPOINT}/models" >/dev/null 2>&1; }
 # the CODER is reachable (not just any model — guards against the tunnel being up while the WS is
