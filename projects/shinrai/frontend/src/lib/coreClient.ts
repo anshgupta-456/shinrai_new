@@ -803,6 +803,17 @@ export async function getFilePage(
     };
 }
 
+/** Fetch browser-playable audio (server transcodes QTA / FLAC / etc. to MP3). */
+export async function getFileAudioUrl(opts: ApiOptions, fileId: string): Promise<string | null> {
+    const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/audio`, {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    return URL.createObjectURL(blob);
+}
+
 /** Fetch the stored original bytes (download / inline text preview). */
 export async function getFileContent(opts: ApiOptions, fileId: string): Promise<Blob | null> {
     const res = await apiFetch(`/agent/files/${encodeURIComponent(fileId)}/content`, {

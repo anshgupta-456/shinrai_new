@@ -9,7 +9,29 @@ MAX_UPLOAD_BYTES = 250 * 1024 * 1024
 MAX_DURATION_S = 3 * 60 * 60
 MAX_TENANT_LEN = 128
 VALID_PRODUCTS = {"corporate", "education"}
-ALLOWED_EXTENSIONS = {".m4a", ".mp3", ".wav", ".webm", ".ogg", ".aac", ".mp4", ".flac"}
+ALLOWED_EXTENSIONS = {
+    ".m4a",
+    ".mp3",
+    ".wav",
+    ".webm",
+    ".ogg",
+    ".aac",
+    ".mp4",
+    ".flac",
+    ".opus",
+    ".qta",
+    ".caf",
+    ".aiff",
+    ".aif",
+    ".amr",
+    ".3gp",
+    ".wma",
+    ".mov",
+    ".mkv",
+    ".mpeg",
+    ".mpga",
+    ".weba",
+}
 
 
 class GuardRejection(Exception):

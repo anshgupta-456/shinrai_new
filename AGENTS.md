@@ -20,7 +20,9 @@
 > **Layer 3 (queued, eval-gated):** when llama-server exposes Gemma 4 audio-in on the genius stack, optional
 > `SHINRAI_MEETINGS_GENIUS_AUDIO=1` — pass the recording alongside the transcript for name/decision
 > disambiguation and JA proper-noun polish. Do NOT replace Layer 1 verbatim ASR; augment only. Qwopus stays
-> OFF this path (minutes = correctness-critical JA keigo → genius only).
+> OFF this path (minutes = correctness-critical JA keigo → genius only). **Playback:** originals persisted
+> to blobStore; `GET /agent/files/:id/audio` ffmpeg-transcodes exotic containers (incl. Apple **.qta** iPhone
+> 16 Pro voice memos → MP3) for HTML5 `<audio controls>`; ASR extracts QTA AAC fallback track pre-whisper.
 
 > 🟢 **2026-06-16 P10·A UI ELEVATION (Slices 1–8) + P10·F1 BACKUP — Mac=GitHub=Forgejo @ `edcba34`; WS product @ `14df062`(FE)+`30eb181`(F1).**
 > Dual-agent mode (founder directive): **Cursor=FE implementation, Claude=BE+chrome-verify+plan; founder relays Cursor output.** Per slice:

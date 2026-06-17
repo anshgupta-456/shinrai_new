@@ -13,6 +13,8 @@ import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import type { FileRow } from "../types/shinraiDb.d.ts";
 import { blobInfo, blobStream, deleteBlob, MIME_BY_EXT } from "../lib/blobStore.ts";
+import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
+import { ensurePlaybackMp3 } from "../lib/audioPlayback.ts";
 import { deleteDocument, documentText } from "../lib/gbrainClient.ts";
 
 const RENDER_TIMEOUT_MS = 60_000;
@@ -54,6 +56,48 @@ export function filesRouter(): Router {
             return;
         }
         res.json({ file: row });
+    });
+
+    // GET /agent/files/:file_id/audio — browser-playable audio (transcodes QTA etc. to MP3).
+    router.get("/:file_id/audio", requireAuth, async (req, res) => {
+        const h = handleFor(req, res);
+        if (!h) return;
+        const row = h.getFile(req.params.file_id);
+        const sourceExt = row ? blobExtOf(row) : null;
+        if (!row || sourceExt === null || !MEETING_AUDIO_EXT_SET.has(sourceExt)) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        const tenant = tenantOf(res);
+        try {
+            const { ext } = await ensurePlaybackMp3(tenant, row.product, row.file_id, sourceExt);
+            const info = blobInfo(tenant, row.product, row.file_id, ext);
+            if (!info) {
+                res.status(404).json({ error: "not_found" });
+                return;
+            }
+            const mime =
+                ext === ".mp3"
+                    ? "audio/mpeg"
+                    : ext === ".wav"
+                      ? "audio/wav"
+                      : ext === ".webm"
+                        ? "audio/webm"
+                        : ext === ".ogg"
+                          ? "audio/ogg"
+                          : ext === ".m4a" || ext === ".aac" || ext === ".mp4"
+                            ? "audio/mp4"
+                            : "application/octet-stream";
+            res.setHeader("Content-Type", mime);
+            res.setHeader("Content-Length", String(info.size));
+            res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(row.name)}`);
+            res.setHeader("Accept-Ranges", "bytes");
+            blobStream(tenant, row.product, row.file_id, ext).pipe(res);
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[files] audio playback failed:", err);
+            res.status(503).json({ error: "playback_unavailable" });
+        }
     });
 
     // GET /agent/files/:file_id/content — the stored ORIGINAL bytes (ns-gated).

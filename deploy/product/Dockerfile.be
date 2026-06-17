@@ -1,7 +1,7 @@
 # shinrai-core-be — Express+TS, ns-gated stores, moat landing gate.
 FROM node:22-bookworm-slim
 
-RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ \
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ ffmpeg \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app/projects/shinrai

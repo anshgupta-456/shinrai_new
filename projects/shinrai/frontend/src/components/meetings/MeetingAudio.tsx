@@ -6,6 +6,7 @@
  * meeting_minutes_writeback on the dedicated chat `minutes-<meeting>`.
  */
 import { useApp } from "@/lib/app-context";
+import { RecordingPlayer } from "@/components/meetings/RecordingPlayer";
 import {
     generateMeetingMinutes,
     postTurn,
@@ -14,6 +15,7 @@ import {
     type FileRow,
 } from "@/lib/coreClient";
 import { useEffect, useRef, useState } from "react";
+import { MEETING_AUDIO_ACCEPT } from "@/lib/meetingAudio";
 
 interface TranscriptSegment {
     start: number;
@@ -179,7 +181,7 @@ export function MeetingAudio({
                     ref={fileInput}
                     type="file"
                     name="meeting-audio"
-                    accept="audio/*,.m4a,.mp3,.wav,.webm,.ogg,.aac,.mp4,.flac"
+                    accept={MEETING_AUDIO_ACCEPT}
                     hidden
                     onChange={(e) => {
                         const f = e.target.files?.[0];
@@ -214,15 +216,24 @@ export function MeetingAudio({
                           ? messages.transcribeFailed
                           : messages.transcribing;
                 return (
-                    <p key={r.file_id} className="flex items-center gap-2 text-sm">
-                        <span className="min-w-0 truncate">{r.name}</span>
-                        <span
-                            className={`rounded-full px-2 py-0.5 text-xs ${status === "transcribing" ? "thinking-shimmer" : ""}`}
-                            style={{ color: tone, background: `color-mix(in srgb, ${tone} 12%, transparent)` }}
-                        >
-                            {label}
-                        </span>
-                    </p>
+                    <div key={r.file_id} className="space-y-1">
+                        <p className="flex items-center gap-2 text-sm">
+                            <span className="min-w-0 truncate">{r.name}</span>
+                            <span
+                                className={`rounded-full px-2 py-0.5 text-xs ${status === "transcribing" ? "thinking-shimmer" : ""}`}
+                                style={{ color: tone, background: `color-mix(in srgb, ${tone} 12%, transparent)` }}
+                            >
+                                {label}
+                            </span>
+                        </p>
+                        {typeof m.blob_ext === "string" && (
+                            <RecordingPlayer
+                                fileId={r.file_id}
+                                name={r.name}
+                                blobExt={String(m.blob_ext)}
+                            />
+                        )}
+                    </div>
                 );
             })}
             {minutesPreview && (

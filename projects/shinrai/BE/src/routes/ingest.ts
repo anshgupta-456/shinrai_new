@@ -14,6 +14,8 @@ import { raw, Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import { extOf, putBlob } from "../lib/blobStore.ts";
+import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
+import { warmPlaybackCache } from "../lib/audioPlayback.ts";
 import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
 import type { Product } from "../lib/product.ts";
 
@@ -24,7 +26,7 @@ const MAX_INDEX_CHUNKS = 400;
 
 // ONE ingest entry across modalities (the OmniParse pattern, natively):
 // audio routes to the on-prem ASR sidecar instead of the doc sidecar.
-const AUDIO_EXTS = new Set([".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".webm", ".opus"]);
+const AUDIO_EXTS = MEETING_AUDIO_EXT_SET;
 const ASR_TIMEOUT_MS = 30 * 60 * 1000;
 
 function asrUrl(): string {
@@ -163,6 +165,7 @@ export function ingestRouter(): Router {
                 try {
                     putBlob(tenant, product, fileId, earlyExt, bytes);
                     blobOk = true;
+                    warmPlaybackCache(tenant, product, fileId, earlyExt);
                 } catch {
                     /* transcript still lands; original just won't be replayable */
                 }

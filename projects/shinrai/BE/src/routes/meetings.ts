@@ -15,6 +15,9 @@ import { raw, Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import type { Product } from "../lib/product.ts";
+import { extOf, putBlob } from "../lib/blobStore.ts";
+import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
+import { warmPlaybackCache } from "../lib/audioPlayback.ts";
 import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
 import { generateMeetingMinutes, type TranscriptSegment } from "../lib/meetingMinutes.ts";
 import { parseUiLocale } from "../lib/google/triage.ts";
@@ -229,13 +232,33 @@ export function meetingsRouter(): Router {
             }
             const h = getDb().open(tenant, product);
             const recordingId = `recording_${randomUUID().replace(/-/g, "").slice(0, 18)}`;
+            const ext = extOf(filename);
+            if (!MEETING_AUDIO_EXT_SET.has(ext)) {
+                res.status(415).json({
+                    error: "unsupported_format",
+                    message: `unsupported audio format ${ext || "(none)"}`,
+                });
+                return;
+            }
+            let blobOk = false;
+            try {
+                putBlob(tenant, product, recordingId, ext, bytes);
+                blobOk = true;
+                warmPlaybackCache(tenant, product, recordingId, ext);
+            } catch {
+                /* transcript still lands; playback may be unavailable */
+            }
             const row = h.insertFile({
                 file_id: recordingId,
                 name: filename,
                 kind: "recording",
                 folder: "/recordings",
                 size_bytes: bytes.length,
-                meta: JSON.stringify({ meeting_id: meetingId, status: "transcribing" }),
+                meta: JSON.stringify({
+                    meeting_id: meetingId,
+                    status: "transcribing",
+                    ...(blobOk ? { blob_ext: ext } : {}),
+                }),
             });
             // fire-and-forget; the 8s poll watches meta.status
             void transcribeJob({ tenant, product, meetingId, recordingId, filename, bytes, language });

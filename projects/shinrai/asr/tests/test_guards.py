@@ -17,6 +17,8 @@ def test_require_ns_rejects():
 
 def test_extension_allowlist():
     assert check_extension("meeting.webm") == ".webm"
+    assert check_extension("voice.qta") == ".qta"
+    assert check_extension("memo.QTA") == ".qta"
     for bad in ["x.exe", "x.pdf", "noext", "x.WAV.txt"]:
         with pytest.raises(GuardRejection):
             check_extension(bad)

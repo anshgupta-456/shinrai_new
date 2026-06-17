@@ -181,64 +181,72 @@ def build_app() -> FastAPI:
             with tempfile.NamedTemporaryFile(suffix=ext, delete=True) as tmp:
                 tmp.write(data)
                 tmp.flush()
-                duration = _probe_duration(tmp.name)
-                check_duration(duration)
+                from shinrai_asr.audio_util import prepare_for_whisper
 
-                model_name = JA_MODEL if language == "ja" else GENERAL_MODEL
-                with _engine_lock:
-                    model = _get_model(model_name)
-                    segs, info = model.transcribe(  # type: ignore[attr-defined]
-                        tmp.name,
-                        language=language,
-                        vad_filter=True,
-                        beam_size=5,
-                    )
-                    segments = [
-                        {"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip(), "speaker": "S1"}
-                        for s in segs
-                        if s.text.strip()
-                    ]
-                detected = getattr(info, "language", language) or "auto"
+                whisper_path, temp_whisper = prepare_for_whisper(tmp.name, ext)
+                try:
+                    duration = _probe_duration(whisper_path)
+                    check_duration(duration)
 
-                # JA detected by the general model → kotoba is the JA specialist;
-                # rerun only when the caller didn't pin a language and audio ≤20min.
-                if language is None and detected == "ja" and duration <= 1200:
+                    model_name = JA_MODEL if language == "ja" else GENERAL_MODEL
                     with _engine_lock:
-                        model = _get_model(JA_MODEL)
-                        segs, _ = model.transcribe(tmp.name, language="ja", vad_filter=True, beam_size=5)  # type: ignore[attr-defined]
+                        model = _get_model(model_name)
+                        segs, info = model.transcribe(  # type: ignore[attr-defined]
+                            whisper_path,
+                            language=language,
+                            vad_filter=True,
+                            beam_size=5,
+                        )
                         segments = [
                             {"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip(), "speaker": "S1"}
                             for s in segs
                             if s.text.strip()
                         ]
-                    model_name = JA_MODEL
+                    detected = getattr(info, "language", language) or "auto"
 
-                diarization = "off"
-                speakers = ["S1"] if segments else []
-                if want_diarize and segments:
-                    dia = _get_diarizer()
-                    if dia is None:
-                        diarization = "unavailable"
-                    else:
-                        # sherpa-onnx wants 16 kHz mono float32; faster-whisper's decoder
-                        # gives exactly that for any input container (mp3/m4a/wav/…).
-                        from faster_whisper.audio import decode_audio
+                    # JA detected by the general model → kotoba is the JA specialist;
+                    # rerun only when the caller didn't pin a language and audio ≤20min.
+                    if language is None and detected == "ja" and duration <= 1200:
+                        with _engine_lock:
+                            model = _get_model(JA_MODEL)
+                            segs, _ = model.transcribe(whisper_path, language="ja", vad_filter=True, beam_size=5)  # type: ignore[attr-defined]
+                            segments = [
+                                {"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip(), "speaker": "S1"}
+                                for s in segs
+                                if s.text.strip()
+                            ]
+                        model_name = JA_MODEL
 
-                        samples = decode_audio(tmp.name, sampling_rate=dia.sample_rate)  # type: ignore[attr-defined]
-                        result = dia.process(samples).sort_by_start_time()  # type: ignore[attr-defined]
-                        turns = [(s.start, s.end, f"S{s.speaker + 1}") for s in result]
-                        speakers = _assign_speakers(segments, turns)
-                        diarization = "on" if turns else "off"
+                    diarization = "off"
+                    speakers = ["S1"] if segments else []
+                    if want_diarize and segments:
+                        dia = _get_diarizer()
+                        if dia is None:
+                            diarization = "unavailable"
+                        else:
+                            from faster_whisper.audio import decode_audio
 
-                return {
-                    "language": detected,
-                    "duration_s": round(duration, 1),
-                    "model": model_name,
-                    "diarization": diarization,
-                    "speakers": speakers,
-                    "text": " ".join(s["text"] for s in segments),
-                    "segments": segments,
-                }
+                            samples = decode_audio(whisper_path, sampling_rate=dia.sample_rate)  # type: ignore[attr-defined]
+                            result = dia.process(samples).sort_by_start_time()  # type: ignore[attr-defined]
+                            turns = [(s.start, s.end, f"S{s.speaker + 1}") for s in result]
+                            speakers = _assign_speakers(segments, turns)
+                            diarization = "on" if turns else "off"
+
+                    return {
+                        "language": detected,
+                        "duration_s": round(duration, 1),
+                        "model": model_name,
+                        "diarization": diarization,
+                        "speakers": speakers,
+                        "text": " ".join(s["text"] for s in segments),
+                        "segments": segments,
+                    }
+                finally:
+                    if temp_whisper:
+                        try:
+                            os.unlink(temp_whisper)
+                        except OSError:
+                            pass
 
         return await run_in_threadpool(work)
 
