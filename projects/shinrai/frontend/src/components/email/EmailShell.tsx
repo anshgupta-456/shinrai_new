@@ -48,15 +48,17 @@ function decodeHtmlEntities(text: string): string {
 }
 
 function buildEmailSrcDoc(rawHtml: string, isDark: boolean): string {
+    const reset =
+        "html,body{margin:0!important;padding:0!important;min-height:0!important;height:auto!important;width:100%;overflow:hidden;}";
     const skin = isDark
-        ? "body{margin:0;padding:0;font-family:system-ui,sans-serif;line-height:1.5;background:#1f1c19;color:#e6e1d9;} a{color:#e8a878;}"
-        : "body{margin:0;padding:0;font-family:system-ui,sans-serif;line-height:1.5;background:#fff;color:#111;} a{color:#c45c3e;}";
+        ? `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;background:transparent;color:#e6e1d9;}a{color:#e8a878;}table{max-width:100%;}`
+        : `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;background:transparent;color:#111;}a{color:#c45c3e;}table{max-width:100%;}`;
     const stripped = rawHtml
         .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
         .replace(/\son\w+\s*=\s*["'][^"']*["']/gi, "")
         .replace(/\sjavascript:/gi, " ")
         .replace(/\bhttp:\/\//gi, "https://");
-    return `<meta http-equiv="Content-Security-Policy" content="${EMAIL_HTML_CSP}"><style>${skin} img{max-width:100%;height:auto;}</style>${stripped}`;
+    return `<meta http-equiv="Content-Security-Policy" content="${EMAIL_HTML_CSP}"><base target="_blank" rel="noopener noreferrer"><style>${skin} img{max-width:100%;height:auto;display:block;}</style>${stripped}`;
 }
 
 function resolvedThemeDark(theme: string): boolean {
@@ -113,12 +115,28 @@ function EmailHtmlFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
 
     const resize = useCallback(() => {
         const iframe = ref.current;
-        if (!iframe?.contentDocument?.body) return;
-        iframe.style.height = `${iframe.contentDocument.body.scrollHeight}px`;
+        const doc = iframe?.contentDocument;
+        if (!doc?.body) return;
+
+        const measure = () => {
+            const body = doc.body;
+            const root = doc.documentElement;
+            const height = Math.ceil(
+                Math.max(body.scrollHeight, body.offsetHeight, root.scrollHeight, root.offsetHeight),
+            );
+            iframe!.style.height = `${Math.min(height, 12000)}px`;
+        };
+
+        measure();
+        doc.querySelectorAll("img").forEach((img) => {
+            if (!img.complete) img.addEventListener("load", measure, { once: true });
+        });
     }, []);
 
     useEffect(() => {
         resize();
+        const t = window.setTimeout(resize, 400);
+        return () => window.clearTimeout(t);
     }, [srcDoc, resize]);
 
     return (
@@ -128,6 +146,7 @@ function EmailHtmlFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
             sandbox="allow-popups allow-popups-to-escape-sandbox"
             srcDoc={srcDoc}
             className="email-html-frame"
+            scrolling="no"
             onLoad={resize}
         />
     );
@@ -218,7 +237,7 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
     const isDark = resolvedThemeDark(theme);
 
     return (
-        <div className="email-gmail-thread-scroll">
+        <div className="email-gmail-messages">
             {thread.messages.map((m) => {
                 const htmlSource =
                     m.body_html || (looksLikeHtmlBody(m.body_text || "") ? m.body_text : "");
@@ -360,6 +379,30 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
                     </article>
                 );
             })}
+            <div className="email-gmail-bottom-actions">
+                <button
+                    type="button"
+                    className="email-gmail-bottom-btn"
+                    onClick={() => dockAsk("email", messages.dockDraftReplyPrompt)}
+                >
+                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <polyline points="9 17 4 12 9 7" />
+                        <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+                    </svg>
+                    <span>Reply</span>
+                </button>
+                <button
+                    type="button"
+                    className="email-gmail-bottom-btn"
+                    onClick={() => dockAsk("email", messages.dockDraftReplyPrompt)}
+                >
+                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <polyline points="17 17 22 12 17 7" />
+                        <path d="M4 18v-2a4 4 0 0 1 4-4h14" />
+                    </svg>
+                    <span>Forward</span>
+                </button>
+            </div>
         </div>
     );
 }
@@ -818,32 +861,8 @@ export function EmailShell({
                             selectedId={selectedId}
                             onBack={() => onSelect(null)}
                         />
-                        <div className="email-gmail-reader min-h-0 flex-1">
+                        <div className="email-gmail-thread-scroll">
                             <MessagePane thread={thread} loading={detailLoading} />
-                            <div className="email-gmail-bottom-actions">
-                                <button
-                                    type="button"
-                                    className="email-gmail-bottom-btn"
-                                    onClick={() => dockAsk("email", messages.dockDraftReplyPrompt)}
-                                >
-                                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                        <polyline points="9 17 4 12 9 7" />
-                                        <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
-                                    </svg>
-                                    <span>Reply</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    className="email-gmail-bottom-btn"
-                                    onClick={() => dockAsk("email", messages.dockDraftReplyPrompt)}
-                                >
-                                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                        <polyline points="17 17 22 12 17 7" />
-                                        <path d="M4 18v-2a4 4 0 0 1 4-4h14" />
-                                    </svg>
-                                    <span>Forward</span>
-                                </button>
-                            </div>
                         </div>
                     </div>
                 </div>

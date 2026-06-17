@@ -1335,6 +1335,7 @@ body {
     min-height: 0;
     min-width: 0;
     flex: 1;
+    overflow: hidden;
   }
 
   @media (max-width: 1100px) {
@@ -1345,16 +1346,6 @@ body {
     .email-gmail-list-pane {
       display: none;
     }
-  }
-
-  .email-gmail-reader {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-    flex: 1;
-    overflow: hidden;
-    padding: 0;
-    background: var(--surface);
   }
 
   .email-gmail-message-item {
@@ -1477,7 +1468,14 @@ body {
     min-height: 0;
     flex: 1;
     overflow-y: auto;
+    overflow-x: hidden;
     background: var(--surface);
+  }
+
+  .email-gmail-messages {
+    display: flex;
+    flex-direction: column;
+    min-height: min-content;
   }
 
   .email-gmail-message-collapsed {
@@ -1538,19 +1536,16 @@ body {
     color: var(--color-muted);
   }
 
-  .email-html-frame {
+  .email-gmail-shell .email-html-frame {
     display: block;
     width: 100%;
     min-height: 0;
     height: auto;
     border: 0;
-    background: transparent;
-  }
-
-  .email-gmail-shell .email-html-frame {
     border-radius: 0;
     box-shadow: none;
     background: transparent;
+    vertical-align: top;
   }
 
   .email-inbox-search-row {
@@ -1657,9 +1652,9 @@ body {
     align-items: center;
     gap: 0.75rem;
     flex-shrink: 0;
-    padding: 0.75rem 1rem;
-    border-top: 1px solid var(--line);
-    background: var(--surface);
+    padding: 0.75rem 1.25rem 1.25rem;
+    border: none;
+    background: transparent;
   }
 
   .email-gmail-bottom-btn {
@@ -1990,29 +1985,18 @@ body {
     line-height: 1.75;
   }
 
-  /* Rich email HTML rendering inside the reader pane.
-     We use a sandboxed iframe for isolation from trackers/scripts in real provider emails.
-     The container gives it breathing room and a subtle card feel like Gmail. */
+  /* Sandboxed email HTML iframe — flat inside Gmail reader (no card chrome). */
   .email-html-frame {
-    border-radius: 6px;
-    box-shadow: 0 1px 0 rgba(0,0,0,0.04) inset;
-    background: #fff;
-  }
-  [data-theme="dark"] .email-html-frame {
-    background: #1f1c19;
-    color: #e6e1d9;
+    display: block;
+    width: 100%;
+    border: 0;
+    background: transparent;
   }
 
-  /* Gmail-like quoted reply styling when the HTML contains the common patterns.
-     These rules target common structures inside the srcDoc (best-effort, no breakage on plain HTML). */
-  .email-html-frame blockquote,
-  .email-html-frame .gmail_quote,
-  .email-html-frame .moz-cite-prefix {
-    margin: 12px 0;
-    padding-left: 12px;
-    border-left: 3px solid color-mix(in srgb, var(--color-muted) 40%, transparent);
-    color: color-mix(in srgb, var(--color-muted) 85%, var(--color-ink));
-    font-size: 0.92em;
+  .email-gmail-shell .email-html-frame {
+    border-radius: 0;
+    box-shadow: none;
+    background: transparent;
   }
 
   .cal-week-shell {
