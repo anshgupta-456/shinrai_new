@@ -1684,13 +1684,71 @@ body {
     border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
   }
 
-  /* Multi-message thread: stacked cards, content-sized bodies */
-  .email-gmail-messages--thread .email-gmail-message-item:not(.email-gmail-message-collapsed) {
+  /* Multi-message thread: accordion — collapsed rows minimize, expanded fills scroll lane */
+  .email-gmail-messages--thread .email-gmail-message-collapsed {
+    flex-shrink: 0;
+  }
+
+  .email-gmail-messages--thread .email-gmail-message-expanded {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
     background: color-mix(in srgb, var(--surface) 92%, var(--line));
   }
 
+  .email-gmail-messages--thread .email-gmail-message-expanded .email-gmail-message-header {
+    flex-shrink: 0;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: color-mix(in srgb, var(--surface) 92%, var(--line));
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  }
+
+  .email-gmail-messages--thread .email-gmail-message-expanded .email-gmail-message-body--rich,
+  .email-gmail-messages--thread .email-gmail-message-expanded .email-gmail-message-body:not(.email-gmail-message-body--rich) {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .email-gmail-messages--thread .email-gmail-message-expanded .email-gmail-message-body--rich {
+    padding: 0 1rem 1rem;
+  }
+
+  .email-gmail-messages--thread .email-gmail-message-expanded .email-gmail-message-body-plain {
+    padding: 0.25rem 1.25rem 1rem;
+  }
+
+  .email-gmail-messages--thread .email-gmail-message-expanded .email-gmail-html-host {
+    flex: 1;
+    min-height: 0;
+    border-radius: 0.5rem;
+    border: 1px solid var(--line);
+    overflow: hidden;
+    background: #ffffff;
+    box-shadow: var(--shadow-1);
+  }
+
+  .email-gmail-messages--thread .email-gmail-message-expanded .email-gmail-html-host-inner {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    overflow-y: auto;
+  }
+
+  .email-gmail-messages--thread .email-gmail-message-expanded .email-html-frame {
+    flex: 1;
+    min-height: 5rem;
+    height: auto;
+    background: #ffffff;
+  }
+
+  /* Legacy thread body rules (non-expanded paths unused — bodies unmounted when collapsed) */
   .email-gmail-messages--thread .email-gmail-message-body--rich {
-    flex: none;
     padding: 0 1rem 1rem;
   }
 
@@ -1699,7 +1757,6 @@ body {
   }
 
   .email-gmail-messages--thread .email-gmail-html-host {
-    flex: none;
     border-radius: 0.5rem;
     border: 1px solid var(--line);
     overflow: hidden;
@@ -1707,14 +1764,7 @@ body {
     box-shadow: var(--shadow-1);
   }
 
-  .email-gmail-messages--thread .email-gmail-html-host-inner {
-    flex: none;
-    max-height: min(58vh, 640px);
-    overflow-y: auto;
-  }
-
   .email-gmail-messages--thread .email-html-frame {
-    flex: none;
     min-height: 5rem;
     height: auto;
     background: #ffffff;
@@ -1731,10 +1781,6 @@ body {
     display: flex;
     flex-direction: column;
     max-width: 100%;
-  }
-
-  .email-gmail-messages--thread .email-gmail-message-body--rich {
-    flex: none;
   }
 
   .email-gmail-html-host {

@@ -275,7 +275,7 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
         }
         const last = thread.messages[thread.messages.length - 1];
         setExpandedIds(new Set([last.message_id]));
-    }, [thread?.thread_id, thread?.messages]);
+    }, [thread?.thread_id]);
 
     function isHtmlOnlyNotice(text: string): boolean {
         if (!text) return false;
@@ -289,15 +289,6 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
             /visit.*url|下記urlから.*ご覧|please visit the following url/i.test(text)
         );
     }
-
-    const toggleExpanded = (messageId: string) => {
-        setExpandedIds((prev) => {
-            const next = new Set(prev);
-            if (next.has(messageId)) next.delete(messageId);
-            else next.add(messageId);
-            return next;
-        });
-    };
 
     if (loading) {
         return <MessageSkeleton />;
@@ -333,7 +324,20 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
     const loc = locale === "ja" ? "ja-JP" : "en-US";
     const isDark = resolvedThemeDark(theme);
     const multiMessage = thread.messages.length > 1;
-    const lastId = thread.messages[thread.messages.length - 1]?.message_id;
+    const lastId = thread.messages[thread.messages.length - 1]?.message_id ?? "";
+
+    const toggleExpanded = (messageId: string) => {
+        setExpandedIds((prev) => {
+            if (prev.has(messageId)) {
+                return new Set([lastId]);
+            }
+            return new Set([messageId]);
+        });
+    };
+
+    const selectMessage = (messageId: string) => {
+        setExpandedIds(new Set([messageId]));
+    };
 
     return (
         <div
@@ -356,11 +360,11 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
                 return (
                     <article
                         key={m.message_id}
-                        className={`email-gmail-message-item ${expanded ? "" : "email-gmail-message-collapsed"}`}
+                        className={`email-gmail-message-item ${expanded ? "email-gmail-message-expanded" : "email-gmail-message-collapsed"}`}
                     >
                         <header
                             className="email-gmail-message-header"
-                            onClick={() => multiMessage && !expanded && toggleExpanded(m.message_id)}
+                            onClick={() => multiMessage && !expanded && selectMessage(m.message_id)}
                             role={multiMessage && !expanded ? "button" : undefined}
                             tabIndex={multiMessage && !expanded ? 0 : undefined}
                             onKeyDown={(e) => {
@@ -370,7 +374,7 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
                                     (e.key === "Enter" || e.key === " ")
                                 ) {
                                     e.preventDefault();
-                                    toggleExpanded(m.message_id);
+                                    selectMessage(m.message_id);
                                 }
                             }}
                         >
@@ -475,7 +479,7 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
                                     <EmailHtmlFrame
                                         title={`email-${m.message_id}`}
                                         srcDoc={buildEmailSrcDoc(htmlSource, isDark)}
-                                        fillViewport={!multiMessage && isLast}
+                                        fillViewport={!multiMessage || expanded}
                                     />
                                 </div>
                             ) : (
