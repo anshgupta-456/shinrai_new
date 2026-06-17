@@ -69,6 +69,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (s) {
             applyTheme(s.theme ?? "system");
             resetAuthBlock();
+        } else {
+            applyTheme("system");
         }
         setHydrated(true);
     }, []);
@@ -81,6 +83,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             } catch {
                 /* ignore */
             }
+            applyTheme("system");
             const path = window.location.pathname;
             if (!path.startsWith("/login")) {
                 window.location.replace("/login?reason=session_expired");
@@ -97,6 +100,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             resetAuthBlock();
         } else {
             localStorage.removeItem(STORAGE_KEY);
+            applyTheme("system");
         }
     };
 

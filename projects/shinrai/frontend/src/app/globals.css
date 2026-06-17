@@ -861,38 +861,47 @@ body {
   }
 
   /* login — theme-aware segments (never hardcode bg-white on dark) */
+  button.login-mode-tab,
+  button.login-segment {
+    appearance: none;
+    -webkit-appearance: none;
+    background: transparent;
+    border-style: solid;
+  }
+
   .login-mode-tabs {
     border: 1px solid var(--line);
     background: color-mix(in srgb, var(--surface) 88%, var(--line));
   }
 
-  .login-mode-tab {
+  button.login-mode-tab {
     color: var(--color-muted);
+    border-color: transparent;
   }
 
-  .login-mode-tab:hover:not(.login-mode-tab-active) {
+  button.login-mode-tab:hover:not(.login-mode-tab-active) {
     color: var(--fg);
   }
 
-  .login-mode-tab-active {
+  button.login-mode-tab-active {
     background: var(--surface);
     color: var(--fg);
     box-shadow: var(--shadow-1);
     font-weight: 600;
   }
 
-  .login-segment {
+  button.login-segment {
     border: 1px solid var(--line);
     background: color-mix(in srgb, var(--surface) 72%, transparent);
     color: var(--color-muted);
   }
 
-  .login-segment:hover:not(.login-segment-active) {
+  button.login-segment:hover:not(.login-segment-active) {
     background: color-mix(in srgb, var(--line) 28%, var(--surface));
     color: var(--fg);
   }
 
-  .login-segment-active {
+  button.login-segment-active {
     border-color: var(--accent);
     background: color-mix(in srgb, var(--accent) 16%, var(--surface));
     color: var(--fg);
@@ -902,6 +911,65 @@ body {
   .login-dev-panel {
     border-color: var(--line);
     background: color-mix(in srgb, var(--surface) 65%, transparent);
+  }
+
+  /* Login controls — explicit dark/light contrast (beats native button + color-scheme) */
+  [data-theme="dark"] button.login-mode-tab {
+    color: #c8c2ba;
+  }
+
+  [data-theme="dark"] button.login-mode-tab-active {
+    background: #2c2824;
+    color: #f5f0e8;
+    box-shadow: var(--shadow-1);
+  }
+
+  [data-theme="dark"] button.login-segment {
+    background: #252220;
+    border-color: #4a433c;
+    color: #c8c2ba;
+  }
+
+  [data-theme="dark"] button.login-segment:hover:not(.login-segment-active) {
+    background: #35302a;
+    color: #f5f0e8;
+  }
+
+  [data-theme="dark"] button.login-segment-active {
+    background: color-mix(in srgb, var(--accent) 24%, #2c2824);
+    border-color: var(--accent);
+    color: #f5f0e8;
+  }
+
+  [data-theme="light"] button.login-mode-tab-active,
+  :root:not([data-theme="dark"]) button.login-mode-tab-active {
+    background: #ffffff;
+    color: #1c1917;
+  }
+
+  [data-theme="light"] button.login-segment-active,
+  :root:not([data-theme="dark"]) button.login-segment-active {
+    background: color-mix(in srgb, var(--accent) 14%, #ffffff);
+    color: #1c1917;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    html:not([data-theme="light"]) button.login-mode-tab-active {
+      background: #2c2824;
+      color: #f5f0e8;
+    }
+
+    html:not([data-theme="light"]) button.login-segment {
+      background: #252220;
+      border-color: #4a433c;
+      color: #c8c2ba;
+    }
+
+    html:not([data-theme="light"]) button.login-segment-active {
+      background: color-mix(in srgb, var(--accent) 24%, #2c2824);
+      border-color: var(--accent);
+      color: #f5f0e8;
+    }
   }
 
   /* split-pane surfaces (email, files, meetings…) */
