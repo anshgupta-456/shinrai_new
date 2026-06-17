@@ -1401,7 +1401,26 @@ body {
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
+    width: 100%;
     padding: 0.55rem 0.65rem 0.55rem 0.85rem;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    text-align: left;
+    color: inherit;
+  }
+
+  .email-ai-overview-card-head:hover {
+    background: color-mix(in srgb, var(--accent) 6%, transparent);
+  }
+
+  .email-ai-overview-chevron {
+    color: var(--color-muted);
+    transition: transform 0.15s ease;
+  }
+
+  .email-ai-overview-card[data-expanded="false"] .email-ai-overview-card-head {
+    border-radius: 0.75rem;
   }
 
   .email-ai-overview-card-title {
@@ -1427,10 +1446,17 @@ body {
 
   .email-ai-overview-bullets {
     margin: 0;
-    padding-left: 1.1rem;
+    padding-left: 1.25rem;
+    list-style-type: disc;
+    list-style-position: outside;
     font-size: 0.8125rem;
-    line-height: 1.45;
+    line-height: 1.5;
     color: var(--fg);
+  }
+
+  .email-ai-overview-bullets li {
+    display: list-item;
+    padding-left: 0.15rem;
   }
 
   .email-ai-overview-bullets li + li {
