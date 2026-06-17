@@ -2,13 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
+import { EmailAiOverview } from "@/components/email/EmailAiOverview";
 import { dockAsk } from "@/components/dock/AssistantDock";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { SkeletonThreadList } from "@/components/ui/Skeleton";
 import { NavIconEmail } from "@/components/ui/NavIcons";
 import { useApp } from "@/lib/app-context";
 import { formatInboxDate, formatFileSize, parseSenderName, senderInitial } from "@/lib/emailFormat";
-import type { InboxAttachment, InboxThreadDetail, InboxThreadSummary } from "@/lib/coreClient";
+import type { InboxAttachment, InboxThreadDetail, InboxThreadOverview, InboxThreadSummary } from "@/lib/coreClient";
 import type { ComposeSeed } from "@/components/email/ComposeModal";
 import {
     WorkspacePrimaryBtn,
@@ -265,7 +266,6 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
 
     const loc = locale === "ja" ? "ja-JP" : "en-US";
     const isDark = resolvedThemeDark(theme);
-    const summarizeLabel = locale === "ja" ? "要約" : "Summarize";
 
     return (
         <div className="email-gmail-messages">
@@ -323,29 +323,6 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
                                 )}
                             </div>
                             <div className="email-gmail-message-toolbar">
-                                {expanded && (
-                                    <button
-                                        type="button"
-                                        className="email-gmail-summarize-btn"
-                                        onClick={(e) => {
-                                            e.stopPropagation();
-                                            dockAsk("email", messages.dockSummarizeThreadPrompt);
-                                        }}
-                                        title={messages.dockSummarizeThread}
-                                    >
-                                        <svg
-                                            className="h-3.5 w-3.5"
-                                            viewBox="0 0 24 24"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            strokeWidth="2"
-                                            aria-hidden
-                                        >
-                                            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                                        </svg>
-                                        <span>{summarizeLabel}</span>
-                                    </button>
-                                )}
                                 {thread.messages.length > 1 && (
                                     <button
                                         type="button"
@@ -635,13 +612,12 @@ export function ThreadList({
                                                         — {preview}
                                                     </span>
                                                 )}
-                                                {row.triage?.summary && (
-                                                    <span className="email-thread-preview">
-                                                        {" "}
-                                                        · {row.triage.summary}
-                                                    </span>
-                                                )}
                                             </span>
+                                            {row.triage?.urgency === "urgent" && (
+                                                <span className={`email-triage-pill email-triage-pill--urgent email-thread-gmail-urgent`}>
+                                                    {triageUrgencyLabel("urgent", locale)}
+                                                </span>
+                                            )}
                                             <time
                                                 className="email-thread-date shrink-0"
                                                 dateTime={t.date}
@@ -669,11 +645,6 @@ export function ThreadList({
                                                     <span className={`email-triage-pill ${pillClass}`}>
                                                         {triageUrgencyLabel(urgency, locale)}
                                                     </span>
-                                                    {row.triage.summary && (
-                                                        <span className="email-thread-preview truncate text-[11px] opacity-80">
-                                                            {row.triage.summary}
-                                                        </span>
-                                                    )}
                                                 </div>
                                             )}
                                         </div>
@@ -706,6 +677,7 @@ interface EmailShellProps {
     onTrashThread: (threadId: string) => Promise<void>;
     onMarkThreadRead: (threadId: string) => Promise<void>;
     onMarkThreadUnread: (threadId: string) => Promise<void>;
+    onSummarizeThread: (threadId: string) => Promise<InboxThreadOverview>;
     loading: boolean;
     detailLoading: boolean;
     connected: boolean;
@@ -882,6 +854,7 @@ export function EmailShell({
     onTrashThread,
     onMarkThreadRead,
     onMarkThreadUnread,
+    onSummarizeThread,
     loading,
     detailLoading,
     connected,
@@ -890,6 +863,17 @@ export function EmailShell({
     const { messages, locale } = useApp();
     const [inboxQuery, setInboxQuery] = useState("");
     const [toolbarBusy, setToolbarBusy] = useState(false);
+    const [overview, setOverview] = useState<InboxThreadOverview | null>(null);
+    const [overviewExpanded, setOverviewExpanded] = useState(false);
+    const [summarizeLoading, setSummarizeLoading] = useState(false);
+    const [summarizeError, setSummarizeError] = useState<string | null>(null);
+
+    useEffect(() => {
+        setOverview(thread?.overview ?? null);
+        setOverviewExpanded(!!thread?.overview);
+        setSummarizeError(null);
+        setSummarizeLoading(false);
+    }, [thread?.thread_id, thread?.overview]);
 
     const filteredThreads = useMemo(
         () => threads.filter((t) => threadMatchesQuery(t, inboxQuery, locale)),
@@ -961,6 +945,17 @@ export function EmailShell({
             subject: forwardSubject(thread.subject),
             body: buildForwardBody(thread),
         });
+    };
+
+    const handleSummarize = () => {
+        if (!selectedId || summarizeLoading) return;
+        setSummarizeLoading(true);
+        setSummarizeError(null);
+        setOverviewExpanded(true);
+        void onSummarizeThread(selectedId)
+            .then((o) => setOverview(o))
+            .catch(() => setSummarizeError(messages.emailOverviewFailed))
+            .finally(() => setSummarizeLoading(false));
     };
 
     if (!connected) {
@@ -1055,6 +1050,14 @@ export function EmailShell({
                             {thread && (
                                 <div className="email-gmail-subject-bar">
                                     <h1 className="email-gmail-thread-subject">{thread.subject}</h1>
+                                    <EmailAiOverview
+                                        overview={overview}
+                                        loading={summarizeLoading}
+                                        error={summarizeError}
+                                        expanded={overviewExpanded}
+                                        onToggleExpanded={() => setOverviewExpanded((v) => !v)}
+                                        onSummarize={handleSummarize}
+                                    />
                                 </div>
                             )}
                         </div>

@@ -34,6 +34,14 @@ export interface TriageVerdict {
     event_candidate?: unknown;
 }
 
+/** Reader inline overview (Gmail AI Overview shape) — advisory display only. */
+export interface ThreadOverview {
+    message_id: string;
+    bullets: string[];
+    urgency: "urgent" | "normal" | "low";
+    is_spam: boolean;
+}
+
 function validVerdict(v: unknown): TriageVerdict | null {
     if (typeof v !== "object" || v === null) return null;
     const o = v as Record<string, unknown>;
@@ -48,6 +56,139 @@ function validVerdict(v: unknown): TriageVerdict | null {
             ? { event_candidate: o.event_candidate }
             : {}),
     };
+}
+
+function parseModelMeta(raw: string): Record<string, unknown> {
+    try {
+        const v = JSON.parse(raw || "{}");
+        return typeof v === "object" && v !== null ? (v as Record<string, unknown>) : {};
+    } catch {
+        return {};
+    }
+}
+
+/** Map a cache row to the reader overview card (bullets when present, else one-line summary). */
+export function overviewFromCache(cache: {
+    message_id: string;
+    summary: string;
+    urgency: string;
+    is_spam: number;
+    model_meta: string;
+}): ThreadOverview | null {
+    if (!cache.summary?.trim()) return null;
+    const meta = parseModelMeta(cache.model_meta);
+    const rawBullets = meta.overview_bullets;
+    const bullets =
+        Array.isArray(rawBullets)
+            ? rawBullets
+                  .filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+                  .map((b) => b.trim().slice(0, 400))
+            : [];
+    const urgency =
+        cache.urgency === "urgent" || cache.urgency === "low" ? cache.urgency : "normal";
+    return {
+        message_id: cache.message_id,
+        bullets: bullets.length > 0 ? bullets.slice(0, 6) : [cache.summary.trim()],
+        urgency,
+        is_spam: cache.is_spam === 1,
+    };
+}
+
+async function classifyOverview(
+    subject: string,
+    fromAddr: string,
+    body: string,
+): Promise<{ bullets: string[]; urgency: "urgent" | "normal" | "low"; is_spam: boolean } | null> {
+    const content = await llmComplete(
+        [
+            {
+                role: "user",
+                content:
+                    `Summarize this email for a busy professional. Respond ONLY with JSON ` +
+                    `{"bullets":["2-4 short bullets in the email's language — facts, times, action items"],` +
+                    `"urgency":"urgent|normal|low","is_spam":true|false}.\n` +
+                    `From: ${fromAddr.slice(0, 200)}\nSubject: ${subject.slice(0, 300)}\n` +
+                    `${FENCE_OPEN}\n${body.slice(0, BODY_CAP)}\n${FENCE_CLOSE}`,
+            },
+        ],
+        { fast: true, json: true, maxTokens: 2048, temperature: 0, timeoutMs: GENIUS_TIMEOUT_MS },
+    );
+    try {
+        const o = JSON.parse(content) as Record<string, unknown>;
+        const bullets = Array.isArray(o.bullets)
+            ? o.bullets
+                  .filter((b): b is string => typeof b === "string" && b.trim().length > 0)
+                  .map((b) => b.trim().slice(0, 400))
+                  .slice(0, 6)
+            : [];
+        if (bullets.length === 0) return null;
+        const urgency =
+            o.urgency === "urgent" || o.urgency === "low" ? o.urgency : "normal";
+        return { bullets, urgency, is_spam: o.is_spam === true };
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * On-demand reader summarize — same fast-lane model as background triage, NOT the assistant dock.
+ * Upgrades one-line triage cache to multi-bullet overview when needed.
+ */
+export async function summarizeThreadForReader(
+    tenantId: string,
+    product: Product,
+    threadId: string,
+    opts?: { force?: boolean },
+): Promise<ThreadOverview | null> {
+    const h = getDb().open(tenantId, product);
+    const t = h.getInboxThread(threadId);
+    if (t === null) return null;
+    const msgs = h.listThreadMessages(threadId);
+    const last = msgs.at(-1);
+    if (!last) return null;
+
+    const existing = h.getEmailAiCache(last.message_id);
+    const force = opts?.force === true;
+    if (!force && existing) {
+        const meta = parseModelMeta(existing.model_meta);
+        if (Array.isArray(meta.overview_bullets) && meta.overview_bullets.length > 0) {
+            return overviewFromCache(existing);
+        }
+    }
+
+    const body = last.body_text || t.snippet || "";
+    const overview = await classifyOverview(t.subject, last.from_addr, body);
+    let verdict: TriageVerdict | null = null;
+    if (overview === null) {
+        verdict = await classify(t.subject, last.from_addr, body);
+        if (verdict === null) return existing ? overviewFromCache(existing) : null;
+    }
+
+    const bullets = overview?.bullets ?? (verdict ? [verdict.summary] : []);
+    const urgency = overview?.urgency ?? verdict?.urgency ?? "normal";
+    const isSpam = overview?.is_spam ?? verdict?.is_spam ?? false;
+    const candidate =
+        verdict && !verdict.is_spam ? validCandidate(verdict.event_candidate) : null;
+    const prevMeta = parseModelMeta(existing?.model_meta ?? "{}");
+    const model_meta = JSON.stringify({
+        ...prevMeta,
+        model: "shinrai-fastlane",
+        v: 2,
+        overview_bullets: bullets,
+        ...(candidate ? { event_candidate: candidate } : {}),
+    });
+
+    h.upsertEmailAiCache({
+        message_id: last.message_id,
+        summary: (verdict?.summary ?? bullets[0] ?? existing?.summary ?? "").slice(0, 500),
+        urgency,
+        is_spam: isSpam ? 1 : 0,
+        suggested_reply: verdict?.suggested_reply ?? existing?.suggested_reply ?? "",
+        model_meta,
+    });
+
+    const row = h.getEmailAiCache(last.message_id);
+    return row ? overviewFromCache(row) : null;
 }
 
 async function classify(subject: string, fromAddr: string, body: string): Promise<TriageVerdict | null> {

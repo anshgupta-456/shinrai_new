@@ -7,6 +7,7 @@ import { getDb } from "../db/shinraiDb.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "../lib/google/client.ts";
 import * as gmail from "../lib/google/gmail.ts";
+import { overviewFromCache, summarizeThreadForReader } from "../lib/google/triage.ts";
 import type { ShinraiHandle } from "../types/shinraiDb.d.ts";
 
 /** Defensive JSON-array parse of a persisted TEXT column. A malformed value must
@@ -98,6 +99,15 @@ export function inboxRouter(): Router {
         return true;
     }
 
+    function threadOverview(h: ShinraiHandle, threadId: string) {
+        const last = h.listThreadMessages(threadId).at(-1);
+        if (!last) return undefined;
+        const cache = h.getEmailAiCache(last.message_id);
+        if (!cache) return undefined;
+        const overview = overviewFromCache(cache);
+        return overview ?? undefined;
+    }
+
     function storeThread(req: Request, res: Response, threadId: string): boolean {
         const product = productOf(req, res);
         if (product === null) return true;
@@ -110,6 +120,7 @@ export function inboxRouter(): Router {
         // one live Gmail fetch repopulates HTML for rich marketing mail.
         const staleHtml = msgs.some((m) => !m.body_html && m.body_text.length > 80);
         if (staleHtml) return false;
+        const overview = threadOverview(h, threadId);
         res.setHeader("Cache-Control", "no-store");
         res.json({
             thread: {
@@ -124,6 +135,7 @@ export function inboxRouter(): Router {
                     body_text: m.body_text,
                     body_html: m.body_html || undefined,
                 })),
+                ...(overview ? { overview } : {}),
             },
         });
         return true;
@@ -203,6 +215,27 @@ export function inboxRouter(): Router {
         await mutateThread(req, res, threadId, (tok) => gmail.markThreadUnread(tok, threadId), (h) => {
             h.setInboxThreadUnread(threadId, 1);
         });
+    });
+
+    router.post("/inbox/threads/:id/summarize", requireAuth, async (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        const tenant = tenantOf(res);
+        const threadId = req.params.id;
+        const force = req.query.force === "1" || req.query.force === "true";
+        try {
+            const overview = await summarizeThreadForReader(tenant, product, threadId, { force });
+            if (!overview) {
+                res.status(503).json({ error: "summarize_unavailable" });
+                return;
+            }
+            res.setHeader("Cache-Control", "no-store");
+            res.json({ overview });
+        } catch (err) {
+            // eslint-disable-next-line no-console
+            console.error("[inbox] summarize failed:", err);
+            res.status(503).json({ error: "summarize_failed" });
+        }
     });
 
     return router;

@@ -16,10 +16,12 @@ import {
     listInboxThreads,
     markInboxThreadRead,
     markInboxThreadUnread,
+    summarizeInboxThread,
     trashInboxThread,
     RateLimitedError,
     type ApprovalRow,
     type InboxThreadDetail,
+    type InboxThreadOverview,
     type InboxThreadSummary,
 } from "@/lib/coreClient";
 
@@ -185,6 +187,18 @@ function EmailPageInner() {
         [apiOpts],
     );
 
+    const summarizeThread = useCallback(
+        async (threadId: string) => {
+            if (!apiOpts) throw new Error("not authenticated");
+            const overview = await summarizeInboxThread(apiOpts, threadId);
+            setThread((prev) =>
+                prev?.thread_id === threadId ? { ...prev, overview } : prev,
+            );
+            return overview;
+        },
+        [apiOpts],
+    );
+
     return (
         <div className="workspace-page flex h-full min-h-0 flex-col">
             {rateLimited && (
@@ -225,6 +239,7 @@ function EmailPageInner() {
                     onTrashThread={trashThread}
                     onMarkThreadRead={markRead}
                     onMarkThreadUnread={markUnread}
+                    onSummarizeThread={summarizeThread}
                     loading={loading}
                     detailLoading={detailLoading}
                     connected={connected}

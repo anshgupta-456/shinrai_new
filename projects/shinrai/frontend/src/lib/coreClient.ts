@@ -521,10 +521,18 @@ export interface InboxMessage {
     attachments?: InboxAttachment[];
 }
 
+export interface InboxThreadOverview {
+    message_id: string;
+    bullets: string[];
+    urgency: "urgent" | "normal" | "low";
+    is_spam: boolean;
+}
+
 export interface InboxThreadDetail {
     thread_id: string;
     subject: string;
     messages: InboxMessage[];
+    overview?: InboxThreadOverview;
 }
 
 export class RateLimitedError extends Error {}
@@ -584,6 +592,25 @@ export async function markInboxThreadRead(opts: ApiOptions, threadId: string): P
 
 export async function markInboxThreadUnread(opts: ApiOptions, threadId: string): Promise<void> {
     await inboxThreadAction(opts, threadId, "unread");
+}
+
+export async function summarizeInboxThread(
+    opts: ApiOptions,
+    threadId: string,
+    force = false,
+): Promise<InboxThreadOverview> {
+    const q = force ? "?force=1" : "";
+    const res = await apiFetch(
+        `/agent/inbox/threads/${encodeURIComponent(threadId)}/summarize${q}`,
+        { method: "POST", headers: headers(opts) },
+    );
+    if (res.status === 429) throw new RateLimitedError("gmail rate limited");
+    if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || `summarizeInboxThread ${res.status}`);
+    }
+    const data = (await res.json()) as { overview: InboxThreadOverview };
+    return data.overview;
 }
 
 export interface CalendarEventSummary {

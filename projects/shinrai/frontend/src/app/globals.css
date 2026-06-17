@@ -1361,6 +1361,104 @@ body {
     min-width: 0;
   }
 
+  .email-ai-overview-row {
+    margin-top: 0.5rem;
+  }
+
+  .email-ai-overview-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    border-radius: 9999px;
+    border: 1px solid color-mix(in srgb, var(--accent) 22%, var(--line));
+    background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+    padding: 0.35rem 0.85rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: var(--fg);
+    transition: background 0.15s ease, border-color 0.15s ease;
+  }
+
+  .email-ai-overview-pill:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+    border-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  }
+
+  .email-ai-overview-pill:disabled {
+    opacity: 0.6;
+  }
+
+  .email-ai-overview-card {
+    margin-top: 0.625rem;
+    border-radius: 0.75rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--line));
+    background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+    overflow: hidden;
+  }
+
+  .email-ai-overview-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.55rem 0.65rem 0.55rem 0.85rem;
+  }
+
+  .email-ai-overview-card-title {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 0.8125rem;
+    font-weight: 600;
+    color: var(--fg);
+  }
+
+  .email-ai-overview-urgent {
+    font-size: 0.625rem;
+    font-weight: 700;
+    color: var(--accent);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .email-ai-overview-card-body {
+    padding: 0 0.85rem 0.75rem;
+  }
+
+  .email-ai-overview-bullets {
+    margin: 0;
+    padding-left: 1.1rem;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: var(--fg);
+  }
+
+  .email-ai-overview-bullets li + li {
+    margin-top: 0.35rem;
+  }
+
+  .email-ai-overview-disclaimer {
+    margin: 0.5rem 0 0;
+    font-size: 0.6875rem;
+    color: var(--color-muted);
+  }
+
+  .email-ai-overview-loading {
+    font-size: 0.8125rem;
+    color: var(--color-muted);
+  }
+
+  .email-ai-overview-error {
+    margin: 0.35rem 0 0;
+    font-size: 0.75rem;
+    color: color-mix(in srgb, var(--accent) 70%, var(--fg));
+  }
+
+  .email-thread-gmail-urgent {
+    margin-left: 0.35rem;
+    vertical-align: middle;
+  }
+
   .email-gmail-thread-subject {
     font-size: 1.125rem;
     font-weight: 500;
