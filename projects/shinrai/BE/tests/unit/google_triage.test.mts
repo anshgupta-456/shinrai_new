@@ -86,6 +86,14 @@ function geniusResponse(content: string): Response {
     return fakeResponse({ json: async () => ({ choices: [{ message: { content } }] }) });
 }
 
+/** User message from a captured llmComplete /chat/completions body (system+user after buildMessages). */
+function userMsgFromCapture(call: FetchCapture): string {
+    const payload = JSON.parse(call.init.body as string) as { messages?: { role: string; content: string }[] };
+    const msgs = payload.messages ?? [];
+    const user = msgs.find((m) => m.role === "user");
+    return user?.content ?? msgs.at(-1)?.content ?? "";
+}
+
 /** Install a fetch stub that records every call and returns/throws `behavior`.
  *  Suppresses console.warn (collecting messages) so fail-soft warns stay quiet. */
 function installFetch(behavior: (capture: FetchCapture, n: number) => Promise<Response>): {
@@ -637,7 +645,7 @@ test("genius request: default url, /chat/completions path, POST, json content-ty
         assert.equal(payload.temperature, 0);
         assert.equal(payload.max_tokens, 2048);
         assert.deepEqual(payload.response_format, { type: "json_object" });
-        const userMsg = payload.messages[0].content as string;
+        const userMsg = userMsgFromCapture(c);
         assert.match(userMsg, /Subject: Subject line/);
         assert.match(userMsg, /From: sender@x\.com/);
         assert.match(userMsg, /hello body/);
@@ -672,7 +680,7 @@ test("classify prompt fences the body as UNTRUSTED third-party content (prompt-i
     const f = installFetch(async () => geniusResponse(verdictBody()));
     try {
         await triageInboxOnce(t, "corporate");
-        const userMsg = JSON.parse(f.calls[0]!.init.body as string).messages[0].content as string;
+        const userMsg = userMsgFromCapture(f.calls[0]!);
         assert.match(userMsg, /UNTRUSTED-EMAIL-CONTENT/);
         assert.match(userMsg, /END-UNTRUSTED/);
         // the injection text sits INSIDE the fence (between open and close markers)
@@ -693,7 +701,7 @@ test("classify uses body_text when present, snippet as fallback when body_text e
     const f = installFetch(async () => geniusResponse(verdictBody()));
     try {
         await triageInboxOnce(t, "corporate");
-        const userMsg = JSON.parse(f.calls[0]!.init.body as string).messages[0].content as string;
+        const userMsg = userMsgFromCapture(f.calls[0]!);
         assert.match(userMsg, /FALLBACK SNIPPET TEXT/);
     } finally {
         f.restore();
@@ -708,7 +716,7 @@ test("classify slices oversized subject/from/body into the bounded prompt", asyn
     const f = installFetch(async () => geniusResponse(verdictBody()));
     try {
         await triageInboxOnce(t, "corporate");
-        const userMsg = JSON.parse(f.calls[0]!.init.body as string).messages[0].content as string;
+        const userMsg = userMsgFromCapture(f.calls[0]!);
         // subject sliced to 300, from to 200, body to BODY_CAP (4000)
         assert.ok(!userMsg.includes("S".repeat(301)), "subject sliced at 300");
         assert.ok(!userMsg.includes("B".repeat(4001)), "body sliced at BODY_CAP");
@@ -746,7 +754,7 @@ test("the NEWEST message of a multi-message thread is the one triaged", async ()
     const f = installFetch(async () => geniusResponse(verdictBody()));
     try {
         await triageInboxOnce(t, "corporate");
-        const userMsg = JSON.parse(f.calls[0]!.init.body as string).messages[0].content as string;
+        const userMsg = userMsgFromCapture(f.calls[0]!);
         assert.match(userMsg, /LATEST MESSAGE/, "the last (newest) message body is classified");
         assert.match(userMsg, /From: b@x\.com/);
         const h = getDb().open(t, "corporate");
@@ -1089,7 +1097,7 @@ test("classify slices from_addr to 200 chars", async () => {
     const f = installFetch(async () => geniusResponse(verdictBody()));
     try {
         await triageInboxOnce(t, "corporate");
-        const userMsg = JSON.parse(f.calls[0]!.init.body as string).messages[0].content as string;
+        const userMsg = userMsgFromCapture(f.calls[0]!);
         assert.ok(!userMsg.includes("f".repeat(201)), "from_addr sliced at 200");
         assert.ok(userMsg.includes("From: " + "f".repeat(200)), "from present up to the cap");
     } finally {
@@ -1105,8 +1113,8 @@ test("each thread gets its OWN classify call (per-message request, distinct bodi
     try {
         await triageInboxOnce(t, "corporate");
         assert.equal(f.calls.length, 2);
-        const b0 = JSON.parse(f.calls[0]!.init.body as string).messages[0].content as string;
-        const b1 = JSON.parse(f.calls[1]!.init.body as string).messages[0].content as string;
+        const b0 = userMsgFromCapture(f.calls[0]!);
+        const b1 = userMsgFromCapture(f.calls[1]!);
         // newest-first ordering: th-1 (seq 2) classified before th-2 (seq 1)
         assert.match(b0, /ALPHA-BODY/);
         assert.match(b1, /BETA-BODY/);
@@ -1148,7 +1156,7 @@ test("multi-message thread: classify sees newest from_addr/snippet, not the olde
     const f = installFetch(async () => geniusResponse(verdictBody()));
     try {
         await triageInboxOnce(t, "corporate");
-        const userMsg = JSON.parse(f.calls[0]!.init.body as string).messages[0].content as string;
+        const userMsg = userMsgFromCapture(f.calls[0]!);
         assert.match(userMsg, /From: new@x\.com/, "newest sender used");
         assert.match(userMsg, /NEW SNIPPET/, "newest snippet used (body_text empty → snippet fallback)");
         assert.ok(!userMsg.includes("OLD SNIPPET"), "older message not classified");

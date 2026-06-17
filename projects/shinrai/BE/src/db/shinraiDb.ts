@@ -276,9 +276,6 @@ function ensureSchema(db: Database.Database): void {
             PRIMARY KEY (tenant_id, product, message_id)
         );
         CREATE INDEX IF NOT EXISTS email_ai_cache_ns_updated ON email_ai_cache (tenant_id, product, updated_at DESC);
-
-        -- Temporal + strength for agent artifacts (team memory bus) — Zep/Letta-inspired
-        CREATE INDEX IF NOT EXISTS agent_artifacts_ns_strength ON agent_artifacts (tenant_id, product, strength DESC, created_at DESC);
     `);
 
     // Additive: body_html for rich email rendering (HTML part from Gmail multipart or IMAP).
@@ -323,6 +320,8 @@ function ensureSchema(db: Database.Database): void {
         );
         CREATE INDEX IF NOT EXISTS agent_artifacts_ns_recency
             ON agent_artifacts (tenant_id, product, created_at DESC        );
+        CREATE INDEX IF NOT EXISTS agent_artifacts_ns_strength
+            ON agent_artifacts (tenant_id, product, strength DESC, created_at DESC);
 
         -- Durable agent runs (DURABLE-RUN-PLAN §1): a run is a first-class
         -- ns-gated resource so it survives the browser connection — navigating

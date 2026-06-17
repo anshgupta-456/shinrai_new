@@ -16,7 +16,7 @@ import { getDb } from "../../db/shinraiDb.ts";
 import { driveCalendarSuggestion, validCandidate } from "./extraction.ts";
 import type { Product } from "../product.ts";
 import { llmComplete } from "../llm.ts";
-import { CLASSIFY_EMAIL_SIG, TRIAGE_OVERVIEW_SIG, buildMessages } from "../prompts";
+import { CLASSIFY_EMAIL_SIG, TRIAGE_OVERVIEW_SIG, buildMessages } from "../prompts.ts";
 
 const GENIUS_TIMEOUT_MS = 120_000;
 const BODY_CAP = 4000;
@@ -268,16 +268,11 @@ async function classify(
     const msgs = buildMessages(CLASSIFY_EMAIL_SIG, inputs, locale);
     const content = await llmComplete(msgs, { fast: true, json: true, maxTokens: 2048, temperature: 0, timeoutMs: GENIUS_TIMEOUT_MS });
     try {
-        const o = JSON.parse(content || "{}");
-        if (o && typeof o.summary === "string") {
-            return {
-                summary: String(o.summary),
-                urgency: (o.urgency === "urgent" || o.urgency === "low" ? o.urgency : "normal"),
-                is_spam: !!o.is_spam,
-                suggested_reply: typeof o.suggested_reply === "string" ? o.suggested_reply : "",
-            } as TriageVerdict;
-        }
-    } catch {}
+        const verdict = validVerdict(JSON.parse(content || "{}"));
+        if (verdict !== null) return verdict;
+    } catch {
+        /* fall through to legacy */
+    }
     // legacy free-form fallback
     const legacy = await llmComplete(
         [
