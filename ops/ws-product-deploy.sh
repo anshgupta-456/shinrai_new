@@ -12,8 +12,16 @@ set -euo pipefail
 # default silently deployed a STALE checkout on 2026-06-12 (old images, old
 # runtime homes, runtimes without the clarify endpoint) — never default there.
 REPO="${SHINRAI_WS_ROOT:-/home/dev/projects/shinrai-ws}"
+# ssh → wsl.exe often leaves HOME as a mangled Windows path; never trust it for secrets.
+if [[ -z "${SHINRAI_PRODUCT_ENV:-}" && ( -z "${HOME:-}" || "${HOME}" != /* ) ]]; then
+  SHINRAI_PRODUCT_ENV=/home/dev/.shinrai/product.env
+fi
 ENV_FILE="${SHINRAI_PRODUCT_ENV:-$HOME/.shinrai/product.env}"
-RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
+RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-${SHINRAI_PRODUCT_ENV%/*}}"
+RUNTIME_ROOT="${RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
+if [[ "${RUNTIME_ROOT}" != /* ]]; then
+  RUNTIME_ROOT=/home/dev/.shinrai/runtime
+fi
 GENIUS_URL="${SHINRAI_GENIUS_URL:-http://127.0.0.1:8003/v1}"
 LOG_DIR="$RUNTIME_ROOT/logs"
 
