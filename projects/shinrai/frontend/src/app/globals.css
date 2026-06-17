@@ -1336,6 +1336,7 @@ body {
     min-width: 0;
     flex: 1;
     overflow: hidden;
+    max-width: 100%;
   }
 
   @media (max-width: 1100px) {
@@ -1361,33 +1362,41 @@ body {
   }
 
   .email-gmail-message-header {
-    display: flex;
-    align-items: flex-start;
-    gap: 0.75rem;
-    padding: 1rem 1.25rem 0.5rem;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 0.625rem 0.75rem;
+    padding: 0.875rem 1.25rem 0.625rem;
     border: none;
     background: transparent;
+    align-items: start;
+    max-width: 100%;
   }
 
   .email-gmail-message-meta {
     min-width: 0;
+    max-width: 100%;
   }
 
-  .email-gmail-message-from-row {
+  .email-gmail-message-topline {
     display: flex;
-    flex-wrap: wrap;
     align-items: baseline;
-    gap: 0.35rem 0.5rem;
-    line-height: 1.35;
+    justify-content: space-between;
+    gap: 0.75rem;
+    min-width: 0;
   }
 
   .email-gmail-message-from {
     font-size: 0.875rem;
     font-weight: 600;
     color: var(--fg);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .email-gmail-message-to {
+  .email-gmail-message-to-line {
+    margin-top: 0.2rem;
     font-size: 0.75rem;
     color: var(--color-muted);
     overflow: hidden;
@@ -1396,12 +1405,11 @@ body {
     max-width: 100%;
   }
 
-  .email-gmail-message-actions {
+  .email-gmail-message-toolbar {
     display: flex;
     align-items: center;
     gap: 0.25rem;
     flex-shrink: 0;
-    margin-left: auto;
   }
 
   .email-gmail-message-date {
@@ -1409,22 +1417,27 @@ body {
     color: var(--color-muted);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+    flex-shrink: 0;
   }
 
-  .email-gmail-format-toggle {
-    border: none;
-    background: transparent;
-    padding: 0.2rem 0.45rem;
+  .email-gmail-summarize-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    border-radius: 9999px;
+    padding: 0.3rem 0.7rem;
     font-size: 0.6875rem;
-    color: var(--color-muted);
-    border-radius: 0.25rem;
-    cursor: pointer;
-    transition: color var(--duration-fast) ease, background var(--duration-fast) ease;
+    font-weight: 600;
+    background: color-mix(in srgb, var(--color-gold) 12%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--color-gold) 28%, var(--glass-border));
+    color: var(--color-gold);
+    transition: all var(--duration-fast) var(--ease-out-soft);
+    white-space: nowrap;
   }
 
-  .email-gmail-format-toggle:hover {
-    color: var(--fg);
-    background: color-mix(in srgb, var(--line) 35%, transparent);
+  .email-gmail-summarize-btn:hover {
+    background: color-mix(in srgb, var(--color-gold) 18%, var(--surface));
+    box-shadow: var(--shadow-1);
   }
 
   .email-gmail-message-avatar {
@@ -1443,6 +1456,8 @@ body {
 
   .email-gmail-message-body {
     padding: 0;
+    max-width: 100%;
+    overflow-x: hidden;
   }
 
   .email-gmail-message-body-plain {
@@ -1497,6 +1512,8 @@ body {
     display: flex;
     flex-direction: column;
     min-height: calc(100dvh - 13rem);
+    max-width: 100%;
+    overflow-x: hidden;
     background: var(--surface);
   }
 
@@ -1569,6 +1586,7 @@ body {
   .email-gmail-shell .email-html-frame {
     display: block;
     width: 100%;
+    max-width: 100%;
     flex: 1;
     min-height: calc(100dvh - 13rem);
     border: 0;
@@ -1576,6 +1594,18 @@ body {
     box-shadow: none;
     background: var(--surface);
     vertical-align: top;
+  }
+
+  .email-gmail-bottom-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-shrink: 0;
+    flex-wrap: wrap;
+    padding: 0.75rem 1.25rem 1.25rem;
+    border: none;
+    background: transparent;
+    max-width: 100%;
   }
 
   .email-inbox-search-row {
@@ -1675,16 +1705,6 @@ body {
   .email-thread-gmail-main .email-thread-subject {
     color: var(--fg);
     font-weight: 500;
-  }
-
-  .email-gmail-bottom-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    flex-shrink: 0;
-    padding: 0.75rem 1.25rem 1.25rem;
-    border: none;
-    background: transparent;
   }
 
   .email-gmail-bottom-btn {

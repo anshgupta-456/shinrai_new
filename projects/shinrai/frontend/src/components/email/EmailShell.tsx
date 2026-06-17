@@ -49,16 +49,21 @@ function decodeHtmlEntities(text: string): string {
 
 function buildEmailSrcDoc(rawHtml: string, isDark: boolean): string {
     const pageBg = isDark ? "#1f1c19" : "#ffffff";
-    const reset = `html,body{margin:0;padding:0;width:100%;height:auto;min-height:100%;background:${pageBg};}`;
+    const reset =
+        "html,body{margin:0;padding:0;width:100%!important;max-width:100%!important;height:auto;min-height:100%;background:" +
+        pageBg +
+        ";overflow-x:hidden!important;overflow-y:visible;}";
+    const responsive =
+        "*,*::before,*::after{box-sizing:border-box;}img,video,iframe,svg{max-width:100%!important;height:auto!important;}table{max-width:100%!important;}td,th{max-width:100%!important;word-wrap:break-word;overflow-wrap:anywhere;}@media only screen and (max-width:620px){table,tbody,tr,td,div{width:100%!important;max-width:100%!important;min-width:0!important;}}";
     const skin = isDark
-        ? `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;color:#f5f0e8;}a{color:#e8a878;}table{max-width:100%;}`
-        : `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;color:#1c1917;}a{color:#c45c3e;}table{max-width:100%;}`;
+        ? `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;color:#f5f0e8;}a{color:#e8a878;}`
+        : `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;color:#1c1917;}a{color:#c45c3e;}`;
     const stripped = rawHtml
         .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
         .replace(/\son\w+\s*=\s*["'][^"']*["']/gi, "")
         .replace(/\sjavascript:/gi, " ")
         .replace(/\bhttp:\/\//gi, "https://");
-    return `<meta http-equiv="Content-Security-Policy" content="${EMAIL_HTML_CSP}"><base target="_blank" rel="noopener noreferrer"><style>${skin} img{max-width:100%;height:auto;display:block;}</style>${stripped}`;
+    return `<meta http-equiv="Content-Security-Policy" content="${EMAIL_HTML_CSP}"><base target="_blank" rel="noopener noreferrer"><style>${skin}${responsive}</style>${stripped}`;
 }
 
 function measureEmailDocHeight(doc: Document): number {
@@ -151,6 +156,8 @@ function EmailHtmlFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
 
         const apply = () => {
             // Expand before measuring — a short iframe clips layout and under-reports height.
+            iframe.style.width = "100%";
+            iframe.style.maxWidth = "100%";
             iframe.style.height = "10000px";
             const contentHeight = measureEmailDocHeight(doc);
             const height = Math.max(contentHeight, readerIframeMinHeight());
@@ -224,15 +231,7 @@ function MessageSkeleton() {
 
 export function MessagePane({ thread, loading }: MessagePaneProps) {
     const { messages, locale, theme } = useApp();
-    const [modeById, setModeById] = useState<Record<string, "rich" | "plain">>({});
     const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
-
-    const toggleMode = (id: string) => {
-        setModeById((prev: Record<string, "rich" | "plain">) => ({
-            ...prev,
-            [id]: (prev[id] ?? "rich") === "rich" ? "plain" : "rich",
-        }));
-    };
 
     useEffect(() => {
         if (!thread?.messages.length) {
@@ -281,6 +280,7 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
 
     const loc = locale === "ja" ? "ja-JP" : "en-US";
     const isDark = resolvedThemeDark(theme);
+    const summarizeLabel = locale === "ja" ? "要約" : "Summarize";
 
     return (
         <div className="email-gmail-messages">
@@ -288,8 +288,7 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
                 const htmlSource =
                     m.body_html || (looksLikeHtmlBody(m.body_text || "") ? m.body_text : "");
                 const hasRich = !!htmlSource;
-                const currentMode = modeById[m.message_id] ?? (hasRich ? "rich" : "plain");
-                const showRich = hasRich && currentMode === "rich";
+                const showRich = hasRich;
                 const noticeInPlain = isHtmlOnlyNotice(m.body_text || "");
                 const noticeInHtml = hasRich && isHtmlOnlyNotice(m.body_html || "");
                 const expanded = expandedIds.has(m.message_id);
@@ -316,31 +315,52 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
                             <div className="email-gmail-message-avatar" aria-hidden="true">
                                 {senderInitial(m.from)}
                             </div>
-                            <div className="email-gmail-message-meta min-w-0 flex-1">
-                                <div className="email-gmail-message-from-row">
+                            <div className="email-gmail-message-meta min-w-0">
+                                <div className="email-gmail-message-topline">
                                     <span className="email-gmail-message-from">
                                         {parseSenderName(m.from)}
                                     </span>
-                                    {expanded && m.to && (
-                                        <span className="email-gmail-message-to">
-                                            to {m.to}
-                                        </span>
-                                    )}
+                                    <time
+                                        className="email-gmail-message-date"
+                                        dateTime={m.date}
+                                    >
+                                        {new Date(m.date).toLocaleString(loc, {
+                                            dateStyle: expanded ? "medium" : "short",
+                                            timeStyle: "short",
+                                        })}
+                                    </time>
                                 </div>
+                                {expanded && m.to && (
+                                    <div className="email-gmail-message-to-line">to {m.to}</div>
+                                )}
                                 {!expanded && snippet && (
                                     <p className="email-gmail-message-snippet">{snippet}</p>
                                 )}
                             </div>
-                            <div className="email-gmail-message-actions">
-                                <time
-                                    className="email-gmail-message-date"
-                                    dateTime={m.date}
-                                >
-                                    {new Date(m.date).toLocaleString(loc, {
-                                        dateStyle: expanded ? "medium" : "short",
-                                        timeStyle: "short",
-                                    })}
-                                </time>
+                            <div className="email-gmail-message-toolbar">
+                                {expanded && (
+                                    <button
+                                        type="button"
+                                        className="email-gmail-summarize-btn"
+                                        onClick={(e) => {
+                                            e.stopPropagation();
+                                            dockAsk("email", messages.dockSummarizeThreadPrompt);
+                                        }}
+                                        title={messages.dockSummarizeThread}
+                                    >
+                                        <svg
+                                            className="h-3.5 w-3.5"
+                                            viewBox="0 0 24 24"
+                                            fill="none"
+                                            stroke="currentColor"
+                                            strokeWidth="2"
+                                            aria-hidden
+                                        >
+                                            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
+                                        </svg>
+                                        <span>{summarizeLabel}</span>
+                                    </button>
+                                )}
                                 {thread.messages.length > 1 && (
                                     <button
                                         type="button"
@@ -361,16 +381,6 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
                                         >
                                             <polyline points="6 9 12 15 18 9" />
                                         </svg>
-                                    </button>
-                                )}
-                                {hasRich && expanded && (
-                                    <button
-                                        type="button"
-                                        onClick={() => toggleMode(m.message_id)}
-                                        className="email-gmail-format-toggle"
-                                        title="Toggle plain / rich"
-                                    >
-                                        {currentMode === "rich" ? messages.plainText : messages.richHTML}
                                     </button>
                                 )}
                             </div>
