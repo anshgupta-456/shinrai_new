@@ -1885,18 +1885,10 @@ body {
 
   .email-thread-row-gmail {
     display: grid;
-    grid-template-columns: 1.25rem 2.125rem minmax(5rem, 7.5rem) minmax(0, 1fr) max-content;
+    grid-template-columns: 2.125rem minmax(5rem, 7.5rem) minmax(0, 1fr) max-content;
     align-items: center;
     gap: 0.5rem;
     padding: 0.4rem 0.65rem;
-  }
-
-  .email-thread-checkbox {
-    width: 0.875rem;
-    height: 0.875rem;
-    border: 1px solid color-mix(in srgb, var(--color-muted) 50%, transparent);
-    border-radius: 0.15rem;
-    flex-shrink: 0;
   }
 
   .email-thread-gmail-main {

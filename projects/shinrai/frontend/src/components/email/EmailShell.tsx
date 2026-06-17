@@ -595,9 +595,6 @@ export function ThreadList({
                                     onClick={() => onSelect(t.thread_id)}
                                     className={`email-thread-row ${variant === "gmail" ? "email-thread-row-gmail" : ""} ${selected ? "email-thread-row-selected" : ""} ${t.unread ? "email-thread-row-unread" : ""}`}
                                 >
-                                    {variant === "gmail" && (
-                                        <span className="email-thread-checkbox" aria-hidden="true" />
-                                    )}
                                     <span className="email-thread-avatar" aria-hidden="true">
                                         {senderInitial(t.from)}
                                     </span>
