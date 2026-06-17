@@ -1539,8 +1539,7 @@ body {
   .email-gmail-shell .email-html-frame {
     display: block;
     width: 100%;
-    min-height: 0;
-    height: auto;
+    min-height: 48px;
     border: 0;
     border-radius: 0;
     box-shadow: none;

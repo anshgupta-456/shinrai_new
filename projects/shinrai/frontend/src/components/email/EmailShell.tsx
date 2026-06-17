@@ -48,8 +48,7 @@ function decodeHtmlEntities(text: string): string {
 }
 
 function buildEmailSrcDoc(rawHtml: string, isDark: boolean): string {
-    const reset =
-        "html,body{margin:0!important;padding:0!important;min-height:0!important;height:auto!important;width:100%;overflow:hidden;}";
+    const reset = "html,body{margin:0;padding:0;width:100%;height:auto;min-height:0;}";
     const skin = isDark
         ? `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;background:transparent;color:#e6e1d9;}a{color:#e8a878;}table{max-width:100%;}`
         : `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;background:transparent;color:#111;}a{color:#c45c3e;}table{max-width:100%;}`;
@@ -59,6 +58,24 @@ function buildEmailSrcDoc(rawHtml: string, isDark: boolean): string {
         .replace(/\sjavascript:/gi, " ")
         .replace(/\bhttp:\/\//gi, "https://");
     return `<meta http-equiv="Content-Security-Policy" content="${EMAIL_HTML_CSP}"><base target="_blank" rel="noopener noreferrer"><style>${skin} img{max-width:100%;height:auto;display:block;}</style>${stripped}`;
+}
+
+function measureEmailDocHeight(doc: Document): number {
+    const body = doc.body;
+    const html = doc.documentElement;
+    let max = 0;
+    const bump = (v: number) => {
+        if (v > max) max = v;
+    };
+    bump(body.scrollHeight);
+    bump(body.offsetHeight);
+    bump(html.scrollHeight);
+    bump(html.offsetHeight);
+    bump(body.getBoundingClientRect().height);
+    body.querySelectorAll("img, table, tr, div, section, center").forEach((el) => {
+        bump(el.getBoundingClientRect().bottom);
+    });
+    return Math.ceil(Math.min(Math.max(max, 48), 12000));
 }
 
 function resolvedThemeDark(theme: string): boolean {
@@ -112,31 +129,46 @@ function scrollThreadIntoView(threadId: string) {
 
 function EmailHtmlFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
     const ref = useRef<HTMLIFrameElement>(null);
+    const observerRef = useRef<ResizeObserver | null>(null);
 
     const resize = useCallback(() => {
         const iframe = ref.current;
         const doc = iframe?.contentDocument;
-        if (!doc?.body) return;
+        if (!iframe || !doc?.body) return;
 
-        const measure = () => {
-            const body = doc.body;
-            const root = doc.documentElement;
-            const height = Math.ceil(
-                Math.max(body.scrollHeight, body.offsetHeight, root.scrollHeight, root.offsetHeight),
-            );
-            iframe!.style.height = `${Math.min(height, 12000)}px`;
+        const apply = () => {
+            // Expand before measuring — a short iframe clips layout and under-reports height.
+            iframe.style.height = "10000px";
+            const height = measureEmailDocHeight(doc);
+            iframe.style.height = `${height}px`;
         };
 
-        measure();
+        apply();
+
         doc.querySelectorAll("img").forEach((img) => {
-            if (!img.complete) img.addEventListener("load", measure, { once: true });
+            if (!img.complete) {
+                img.addEventListener("load", apply, { once: true });
+                img.addEventListener("error", apply, { once: true });
+            }
         });
+
+        if (typeof ResizeObserver !== "undefined") {
+            observerRef.current?.disconnect();
+            observerRef.current = new ResizeObserver(apply);
+            observerRef.current.observe(doc.body);
+        }
     }, []);
 
     useEffect(() => {
+        observerRef.current?.disconnect();
+        observerRef.current = null;
         resize();
-        const t = window.setTimeout(resize, 400);
-        return () => window.clearTimeout(t);
+        const timers = [50, 200, 600, 1500, 3000].map((ms) => window.setTimeout(resize, ms));
+        return () => {
+            timers.forEach((t) => window.clearTimeout(t));
+            observerRef.current?.disconnect();
+            observerRef.current = null;
+        };
     }, [srcDoc, resize]);
 
     return (
@@ -146,7 +178,7 @@ function EmailHtmlFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
             sandbox="allow-popups allow-popups-to-escape-sandbox"
             srcDoc={srcDoc}
             className="email-html-frame"
-            scrolling="no"
+            scrolling="auto"
             onLoad={resize}
         />
     );
