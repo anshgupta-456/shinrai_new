@@ -15,7 +15,7 @@ import {
     type FileRow,
 } from "@/lib/coreClient";
 import { useEffect, useRef, useState } from "react";
-import { MEETING_AUDIO_ACCEPT } from "@/lib/meetingAudio";
+import { MEETING_AUDIO_ACCEPT, normalizeAudioUploadFile } from "@/lib/meetingAudio";
 
 interface TranscriptSegment {
     start: number;
@@ -58,6 +58,7 @@ export function MeetingAudio({
     const [recording, setRecording] = useState(false);
     const [elapsed, setElapsed] = useState(0);
     const [uploading, setUploading] = useState(false);
+    const [uploadError, setUploadError] = useState<string | null>(null);
     const [generating, setGenerating] = useState(false);
     const [minutesPreview, setMinutesPreview] = useState<string | null>(null);
     const recorder = useRef<MediaRecorder | null>(null);
@@ -83,9 +84,13 @@ export function MeetingAudio({
     const upload = async (blob: Blob, filename: string) => {
         setUploading(true);
         setMinutesPreview(null);
+        setUploadError(null);
         try {
             await uploadMeetingAudio(opts, meetingId, blob, filename, locale);
             onChanged();
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : messages.uploadAudioFailed;
+            setUploadError(msg === "unsupported_format" ? messages.unsupportedAudioFormat : msg);
         } finally {
             setUploading(false);
         }
@@ -186,7 +191,13 @@ export function MeetingAudio({
                     onChange={(e) => {
                         const f = e.target.files?.[0];
                         e.target.value = "";
-                        if (f) void upload(f, f.name);
+                        if (!f) return;
+                        try {
+                            const { blob, filename } = normalizeAudioUploadFile(f);
+                            void upload(blob, filename);
+                        } catch {
+                            setUploadError(messages.unsupportedAudioFormat);
+                        }
                     }}
                 />
                 {transcripts.length > 0 && (
@@ -200,6 +211,11 @@ export function MeetingAudio({
                     </button>
                 )}
             </div>
+            {uploadError && (
+                <p className="text-sm text-[var(--color-danger)]" role="alert">
+                    {uploadError}
+                </p>
+            )}
             {recordings.map((r) => {
                 const m = metaOf(r);
                 const status = String(m.status ?? "");

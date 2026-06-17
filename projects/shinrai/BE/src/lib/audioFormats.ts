@@ -19,6 +19,8 @@ export const MEETING_AUDIO_EXTENSIONS = [
     ".caf",
     ".aiff",
     ".aif",
+    ".aifc",
+    ".m4r",
     ".amr",
     ".3gp",
     ".wma",
@@ -57,3 +59,44 @@ export function isBrowserNativeAudio(ext: string): boolean {
 
 /** Cached ffmpeg output alongside the original blob (`<file_id>.mp3`). */
 export const PLAYBACK_CACHE_EXT = ".mp3";
+
+const MIME_TO_EXT: Record<string, string> = {
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/mp4": ".m4a",
+    "audio/m4a": ".m4a",
+    "audio/x-m4a": ".m4a",
+    "audio/x-caf": ".caf",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/wave": ".wav",
+    "audio/webm": ".webm",
+    "audio/ogg": ".ogg",
+    "audio/opus": ".opus",
+    "audio/flac": ".flac",
+    "audio/aac": ".aac",
+    "audio/amr": ".amr",
+    "audio/x-aiff": ".aiff",
+    "audio/aiff": ".aiff",
+    "video/mp4": ".mp4",
+    "video/quicktime": ".mov",
+};
+
+/** Extension from filename tail (matches blobStore.extOf). */
+export function extOfFilename(filename: string): string {
+    const m = /(\.[a-z0-9]{1,8})$/i.exec(filename.trim());
+    return m ? m[1].toLowerCase() : "";
+}
+
+/** Resolve a supported audio extension from filename and/or browser MIME type. */
+export function resolveMeetingAudioExt(filename: string, mimeType?: string): string {
+    const fromName = extOfFilename(filename);
+    if (fromName && MEETING_AUDIO_EXT_SET.has(fromName)) return fromName;
+    const mime = mimeType?.split(";")[0]?.trim().toLowerCase();
+    if (mime && MIME_TO_EXT[mime] && MEETING_AUDIO_EXT_SET.has(MIME_TO_EXT[mime])) {
+        return MIME_TO_EXT[mime];
+    }
+    // Voice Memos / Finder drag with no extension but audio/* MIME
+    if (mime?.startsWith("audio/")) return ".m4a";
+    return fromName;
+}

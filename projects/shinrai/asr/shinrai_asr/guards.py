@@ -23,6 +23,8 @@ ALLOWED_EXTENSIONS = {
     ".caf",
     ".aiff",
     ".aif",
+    ".aifc",
+    ".m4r",
     ".amr",
     ".3gp",
     ".wma",

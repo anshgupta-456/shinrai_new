@@ -343,6 +343,11 @@ export async function generateMeetingMinutes(
     return (await res.json()) as { minutes_md: string; meeting_id: string };
 }
 
+function agentApiBase(): string {
+    if (typeof window === "undefined") return "";
+    return process.env.NEXT_PUBLIC_SHINRAI_API_BASE || "https://shinrai-api.shristyverse.com";
+}
+
 export async function uploadMeetingAudio(
     opts: ApiOptions,
     meetingId: string,
@@ -352,19 +357,28 @@ export async function uploadMeetingAudio(
 ): Promise<void> {
     const q = new URLSearchParams({ filename });
     if (language) q.set("lang", language);
-    const res = await apiFetch(
-        `/agent/meetings/${encodeURIComponent(meetingId)}/audio?${q}`,
-        {
-            method: "POST",
-            headers: {
-                Authorization: `Bearer ${opts.token}`,
-                [PRODUCT_HEADER]: opts.product,
-                "Content-Type": "application/octet-stream",
-            },
-            body: audio,
+    const path = `/agent/meetings/${encodeURIComponent(meetingId)}/audio?${q}`;
+    // Large desktop recordings bypass the Next.js rewrite (size limits) — POST direct to API (CORS allow-listed).
+    const url = `${agentApiBase()}${path}`;
+    const res = await fetch(url, {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+            "Content-Type": audio.type || "application/octet-stream",
         },
-    );
-    if (!res.ok) throw new Error(`uploadMeetingAudio ${res.status}`);
+        body: audio,
+    });
+    if (!res.ok) {
+        let detail = `upload failed (${res.status})`;
+        try {
+            const body = (await res.json()) as { message?: string; error?: string };
+            detail = body.message || body.error || detail;
+        } catch {
+            /* non-json body */
+        }
+        throw new Error(detail);
+    }
 }
 
 export async function listApprovals(opts: ApiOptions, status = "pending"): Promise<ApprovalRow[]> {

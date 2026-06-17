@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { isBrowserNativeAudio, isMeetingAudioExt } from "../../src/lib/audioFormats.ts";
+import { isBrowserNativeAudio, isMeetingAudioExt, resolveMeetingAudioExt } from "../../src/lib/audioFormats.ts";
 
 describe("audioFormats", () => {
     it("accepts QTA and common meeting formats", () => {
@@ -13,5 +13,10 @@ describe("audioFormats", () => {
         assert.equal(isBrowserNativeAudio(".mp3"), true);
         assert.equal(isBrowserNativeAudio(".qta"), false);
         assert.equal(isBrowserNativeAudio(".flac"), false);
+    });
+
+    it("infers extension from MIME when filename has none", () => {
+        assert.equal(resolveMeetingAudioExt("Voice Memo", "audio/mp4"), ".m4a");
+        assert.equal(resolveMeetingAudioExt("memo.qta", ""), ".qta");
     });
 });

@@ -15,8 +15,8 @@ import { raw, Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import type { Product } from "../lib/product.ts";
-import { extOf, putBlob } from "../lib/blobStore.ts";
-import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
+import { putBlob } from "../lib/blobStore.ts";
+import { MEETING_AUDIO_EXT_SET, resolveMeetingAudioExt, extOfFilename } from "../lib/audioFormats.ts";
 import { warmPlaybackCache } from "../lib/audioPlayback.ts";
 import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
 import { generateMeetingMinutes, type TranscriptSegment } from "../lib/meetingMinutes.ts";
@@ -256,14 +256,19 @@ export function meetingsRouter(): Router {
             }
             const h = getDb().open(tenant, product);
             const recordingId = `recording_${randomUUID().replace(/-/g, "").slice(0, 18)}`;
-            const ext = extOf(filename);
+            const ext = resolveMeetingAudioExt(
+                filename,
+                typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : undefined,
+            );
             if (!MEETING_AUDIO_EXT_SET.has(ext)) {
                 res.status(415).json({
                     error: "unsupported_format",
-                    message: `unsupported audio format ${ext || "(none)"}`,
+                    message: `unsupported audio format ${ext || "(none)"} — use m4a, mp3, wav, webm, qta, mov, or another common audio type`,
                 });
                 return;
             }
+            const baseName = filename.replace(/\.[a-z0-9]{1,8}$/i, "").trim() || "recording";
+            const storedFilename = extOfFilename(filename) === ext ? filename : `${baseName}${ext}`;
             let blobOk = false;
             try {
                 putBlob(tenant, product, recordingId, ext, bytes);
@@ -274,7 +279,7 @@ export function meetingsRouter(): Router {
             }
             const row = h.insertFile({
                 file_id: recordingId,
-                name: filename,
+                name: storedFilename,
                 kind: "recording",
                 folder: "/recordings",
                 size_bytes: bytes.length,
@@ -285,7 +290,7 @@ export function meetingsRouter(): Router {
                 }),
             });
             // fire-and-forget; the 8s poll watches meta.status
-            void transcribeJob({ tenant, product, meetingId, recordingId, filename, bytes, language });
+            void transcribeJob({ tenant, product, meetingId, recordingId, filename: storedFilename, bytes, language });
             res.status(202).json({ recording: row });
         },
     );

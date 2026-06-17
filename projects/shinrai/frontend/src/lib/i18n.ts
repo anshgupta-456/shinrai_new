@@ -164,6 +164,9 @@ const en = {
     record: "Record",
     stopRecording: "Stop",
     uploadAudio: "Upload audio",
+    uploadAudioFailed: "Upload failed — try again or use m4a, mp3, wav, or qta",
+    unsupportedAudioFormat:
+        "Unsupported file type — use m4a, mp3, wav, webm, qta (iPhone Voice Memos), mov, or aif",
     transcribing: "Transcribing…",
     transcribed: "Transcribed",
     transcribeFailed: "Transcription failed",
@@ -543,6 +546,9 @@ const ja: Messages = {
     record: "録音",
     stopRecording: "停止",
     uploadAudio: "音声をアップロード",
+    uploadAudioFailed: "アップロードに失敗しました — m4a / mp3 / wav / qta をお試しください",
+    unsupportedAudioFormat:
+        "未対応の形式です — m4a、mp3、wav、webm、qta（ボイスメモ）、mov、aif などをご利用ください",
     transcribing: "文字起こし中…",
     transcribed: "文字起こし完了",
     transcribeFailed: "文字起こし失敗",
