@@ -108,6 +108,31 @@ function scrollThreadIntoView(threadId: string) {
     document.getElementById(`email-thread-${threadId}`)?.scrollIntoView({ block: "nearest" });
 }
 
+function EmailHtmlFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
+    const ref = useRef<HTMLIFrameElement>(null);
+
+    const resize = useCallback(() => {
+        const iframe = ref.current;
+        if (!iframe?.contentDocument?.body) return;
+        iframe.style.height = `${iframe.contentDocument.body.scrollHeight}px`;
+    }, []);
+
+    useEffect(() => {
+        resize();
+    }, [srcDoc, resize]);
+
+    return (
+        <iframe
+            ref={ref}
+            title={title}
+            sandbox="allow-popups allow-popups-to-escape-sandbox"
+            srcDoc={srcDoc}
+            className="email-html-frame"
+            onLoad={resize}
+        />
+    );
+}
+
 interface MessagePaneProps {
     thread: InboxThreadDetail | null;
     loading: boolean;
@@ -223,43 +248,34 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
                                 }
                             }}
                         >
-                            <div className="email-gmail-message-sender-info min-w-0 flex-1">
-                                <div className="email-gmail-message-avatar" aria-hidden="true">
-                                    {senderInitial(m.from)}
-                                </div>
-                                <div className="min-w-0">
-                                    <div className="flex items-center gap-2">
-                                        <span className="font-semibold text-sm text-[var(--fg)] truncate">
-                                            {parseSenderName(m.from)}
-                                        </span>
-                                        {!expanded && (
-                                            <span className="text-xs text-[var(--color-muted)] truncate">
-                                                {new Date(m.date).toLocaleString(loc, {
-                                                    dateStyle: "short",
-                                                    timeStyle: "short",
-                                                })}
-                                            </span>
-                                        )}
-                                    </div>
-                                    {expanded && m.to && (
-                                        <div className="text-xs text-[var(--color-muted)] truncate">
-                                            to {m.to}
-                                        </div>
-                                    )}
-                                    {expanded && (
-                                        <div className="text-xs text-[var(--color-muted)]">
-                                            {new Date(m.date).toLocaleString(loc, {
-                                                dateStyle: "medium",
-                                                timeStyle: "short",
-                                            })}
-                                        </div>
-                                    )}
-                                    {!expanded && snippet && (
-                                        <p className="email-gmail-message-snippet">{snippet}</p>
-                                    )}
-                                </div>
+                            <div className="email-gmail-message-avatar" aria-hidden="true">
+                                {senderInitial(m.from)}
                             </div>
-                            <div className="flex items-center gap-1 shrink-0">
+                            <div className="email-gmail-message-meta min-w-0 flex-1">
+                                <div className="email-gmail-message-from-row">
+                                    <span className="email-gmail-message-from">
+                                        {parseSenderName(m.from)}
+                                    </span>
+                                    {expanded && m.to && (
+                                        <span className="email-gmail-message-to">
+                                            to {m.to}
+                                        </span>
+                                    )}
+                                </div>
+                                {!expanded && snippet && (
+                                    <p className="email-gmail-message-snippet">{snippet}</p>
+                                )}
+                            </div>
+                            <div className="email-gmail-message-actions">
+                                <time
+                                    className="email-gmail-message-date"
+                                    dateTime={m.date}
+                                >
+                                    {new Date(m.date).toLocaleString(loc, {
+                                        dateStyle: expanded ? "medium" : "short",
+                                        timeStyle: "short",
+                                    })}
+                                </time>
                                 {thread.messages.length > 1 && (
                                     <button
                                         type="button"
@@ -286,7 +302,7 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
                                     <button
                                         type="button"
                                         onClick={() => toggleMode(m.message_id)}
-                                        className="shinrai-btn shinrai-btn-ghost px-2 py-0.5 text-[10px] tracking-wide"
+                                        className="email-gmail-format-toggle"
                                         title="Toggle plain / rich"
                                     >
                                         {currentMode === "rich" ? messages.plainText : messages.richHTML}
@@ -326,25 +342,18 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
 
                         <div className="email-gmail-message-body">
                             {(noticeInPlain || noticeInHtml) && expanded && (
-                                <div className="mx-4 mb-2 mt-2 rounded border border-[color-mix(in_srgb,var(--color-gold)_30%,transparent)] bg-[color-mix(in_srgb,var(--color-gold)_8%,transparent)] px-2 py-1 text-[10px] text-[var(--color-muted)]">
+                                <div className="email-gmail-html-notice">
                                     {messages.emailHtmlOnlyNotice}
                                 </div>
                             )}
                             {showRich ? (
-                                <iframe
+                                <EmailHtmlFrame
                                     title={`email-${m.message_id}`}
-                                    sandbox="allow-popups allow-popups-to-escape-sandbox"
                                     srcDoc={buildEmailSrcDoc(htmlSource, isDark)}
-                                    className="email-html-frame"
                                 />
                             ) : (
                                 <div className="email-gmail-message-body-plain">
                                     {decodeHtmlEntities(m.body_text || m.subject)}
-                                </div>
-                            )}
-                            {hasRich && expanded && (
-                                <div className="px-4 pb-2 text-right text-[10px] text-[var(--color-muted)]">
-                                    {messages.emailRichContent}
                                 </div>
                             )}
                         </div>
@@ -810,19 +819,6 @@ export function EmailShell({
                             onBack={() => onSelect(null)}
                         />
                         <div className="email-gmail-reader min-h-0 flex-1">
-                            <div className="email-gmail-subject-header">
-                                <h2 className="email-gmail-subject-title truncate">{thread?.subject || ""}</h2>
-                                <button
-                                    type="button"
-                                    className="email-gmail-summarize-btn shrink-0"
-                                    onClick={() => dockAsk("email", messages.agentEmailTriagePrompt)}
-                                >
-                                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                                    </svg>
-                                    <span>Summarize</span>
-                                </button>
-                            </div>
                             <MessagePane thread={thread} loading={detailLoading} />
                             <div className="email-gmail-bottom-actions">
                                 <button
