@@ -80,7 +80,10 @@ function EmailPageInner() {
             setConnected(status.connected);
             if (status.connected) {
                 try {
-                    const list = await listInboxThreads(apiOpts);
+                    const [list] = await Promise.all([
+                        listInboxThreads(apiOpts),
+                        refreshPending(),
+                    ]);
                     setThreads(list);
                 } catch (err) {
                     if (err instanceof RateLimitedError) {
@@ -92,8 +95,8 @@ function EmailPageInner() {
                 }
             } else {
                 setThreads([]);
+                await refreshPending();
             }
-            await refreshPending();
         } catch {
             setConnected(false);
             setThreads([]);
@@ -121,20 +124,16 @@ function EmailPageInner() {
             setThread(null);
             return;
         }
+        let cancelled = false;
         setDetailLoading(true);
         const wasUnread = threads.find((t) => t.thread_id === selectedId)?.unread;
+
         void getInboxThread(apiOpts, selectedId)
-            .then(async (detail) => {
-                let final = detail;
-                if (!detail.overview) {
-                    try {
-                        const overview = await summarizeInboxThread(apiOpts, selectedId);
-                        final = { ...detail, overview };
-                    } catch {
-                        // fail-soft — pill remains for manual summarize
-                    }
-                }
-                setThread(final);
+            .then((detail) => {
+                if (cancelled) return;
+                setThread(detail);
+                setDetailLoading(false);
+
                 if (wasUnread) {
                     void markInboxThreadRead(apiOpts, selectedId).then(() => {
                         setThreads((prev) =>
@@ -144,10 +143,30 @@ function EmailPageInner() {
                         );
                     });
                 }
+
+                if (!detail.overview) {
+                    void summarizeInboxThread(apiOpts, selectedId)
+                        .then((overview) => {
+                            if (!cancelled) {
+                                setThread((prev) =>
+                                    prev?.thread_id === selectedId ? { ...prev, overview } : prev,
+                                );
+                            }
+                        })
+                        .catch(() => {
+                            // fail-soft — summarize pill remains
+                        });
+                }
             })
-            .catch(() => setThread(null))
-            .finally(() => setDetailLoading(false));
-    }, [apiOpts, selectedId, threads]);
+            .catch(() => {
+                if (!cancelled) setThread(null);
+                setDetailLoading(false);
+            });
+
+        return () => {
+            cancelled = true;
+        };
+    }, [apiOpts, selectedId]);
 
     const openCompose = useCallback(() => {
         setComposeSeed(null);

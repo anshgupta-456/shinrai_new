@@ -1122,6 +1122,40 @@ class Handle implements ShinraiHandle {
             .get(...this.ns, messageId) ?? null) as EmailAiCacheRow | null;
     }
 
+    /** Latest message_id per thread — one round-trip for inbox list triage enrichment. */
+    mapLatestMessageIdsForThreads(threadIds: string[]): Map<string, string> {
+        if (threadIds.length === 0) return new Map();
+        const placeholders = threadIds.map(() => "?").join(",");
+        const rows = this.db
+            .prepare(
+                `SELECT im.thread_id, im.message_id
+                 FROM inbox_messages im
+                 INNER JOIN (
+                     SELECT thread_id, MAX(sent_at) AS max_sent
+                     FROM inbox_messages
+                     WHERE tenant_id = ? AND product = ? AND thread_id IN (${placeholders})
+                     GROUP BY thread_id
+                 ) latest ON im.thread_id = latest.thread_id AND im.sent_at = latest.max_sent
+                 WHERE im.tenant_id = ? AND product = ?`,
+            )
+            .all(...this.ns, ...threadIds, ...this.ns) as { thread_id: string; message_id: string }[];
+        const out = new Map<string, string>();
+        for (const row of rows) out.set(row.thread_id, row.message_id);
+        return out;
+    }
+
+    getEmailAiCaches(messageIds: string[]): Map<string, EmailAiCacheRow> {
+        if (messageIds.length === 0) return new Map();
+        const placeholders = messageIds.map(() => "?").join(",");
+        const rows = this.db
+            .prepare(
+                `SELECT * FROM email_ai_cache
+                 WHERE tenant_id = ? AND product = ? AND message_id IN (${placeholders})`,
+            )
+            .all(...this.ns, ...messageIds) as EmailAiCacheRow[];
+        return new Map(rows.map((r) => [r.message_id, r]));
+    }
+
     // ── agent team memory M1 (handover artifacts, ns-scoped) ───────────────────
     upsertAgentArtifact(input: { artifact_id: string; from_persona: string; to_persona: string; kind?: string; content: string; expires_at?: string | null; strength?: number }): void {
         const now = new Date().toISOString();

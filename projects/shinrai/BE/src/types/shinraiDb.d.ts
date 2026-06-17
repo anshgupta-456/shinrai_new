@@ -453,6 +453,8 @@ export interface ShinraiHandle {
 
     upsertEmailAiCache(input: EmailAiCacheUpsert): EmailAiCacheRow;
     getEmailAiCache(messageId: string): EmailAiCacheRow | null;
+    mapLatestMessageIdsForThreads(threadIds: string[]): Map<string, string>;
+    getEmailAiCaches(messageIds: string[]): Map<string, EmailAiCacheRow>;
 
     // Agent team memory M1 artifacts (handover bus, ns-scoped)
     upsertAgentArtifact(input: { artifact_id: string; from_persona: string; to_persona: string; kind?: string; content: string; expires_at?: string | null; strength?: number }): void;

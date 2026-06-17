@@ -68,13 +68,13 @@ export function inboxRouter(): Router {
         const h = getDb().open(tenantOf(res), product);
         const rows = h.listInboxThreads(max);
         if (rows.length === 0) return false;
+        const latestByThread = h.mapLatestMessageIdsForThreads(rows.map((t) => t.thread_id));
+        const caches = h.getEmailAiCaches([...new Set(latestByThread.values())]);
         res.setHeader("Cache-Control", "no-store");
         res.json({
             threads: rows.map((t) => {
-                // additive triage enrichment (P9·4 task 6) — the FE rail reads
-                // this; absent rows simply omit the field
-                const last = h.listThreadMessages(t.thread_id).at(-1);
-                const cache = last ? h.getEmailAiCache(last.message_id) : null;
+                const messageId = latestByThread.get(t.thread_id);
+                const cache = messageId ? caches.get(messageId) : undefined;
                 return {
                     thread_id: t.thread_id,
                     subject: t.subject,
