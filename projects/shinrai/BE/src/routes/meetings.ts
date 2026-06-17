@@ -43,6 +43,16 @@ function asrLanguageParam(raw: unknown): "ja" | "en" | undefined {
     return undefined; // auto-detect on the ASR sidecar
 }
 
+function recordingMetaPatch(row: { meta: string }, patch: Record<string, unknown>): string {
+    let base: Record<string, unknown> = {};
+    try {
+        base = JSON.parse(row.meta || "{}") as Record<string, unknown>;
+    } catch {
+        base = {};
+    }
+    return JSON.stringify({ ...base, ...patch });
+}
+
 async function transcribeJob(opts: {
     tenant: string;
     product: Product;
@@ -59,7 +69,14 @@ async function transcribeJob(opts: {
             const row = h.getFile(recordingId);
             if (row) {
                 h.deleteFile(recordingId);
-                h.insertFile({ ...row, meta: JSON.stringify({ meeting_id: meetingId, status: "failed", reason: reason.slice(0, 200) }) });
+                h.insertFile({
+                    ...row,
+                    meta: recordingMetaPatch(row, {
+                        meeting_id: meetingId,
+                        status: "failed",
+                        reason: reason.slice(0, 200),
+                    }),
+                });
             }
         } catch {
             /* status best-effort */
@@ -95,7 +112,14 @@ async function transcribeJob(opts: {
         const rec = h.getFile(recordingId);
         if (rec) {
             h.deleteFile(recordingId);
-            h.insertFile({ ...rec, meta: JSON.stringify({ meeting_id: meetingId, status: "done", duration_s: out.duration_s }) });
+            h.insertFile({
+                ...rec,
+                meta: recordingMetaPatch(rec, {
+                    meeting_id: meetingId,
+                    status: "done",
+                    duration_s: out.duration_s,
+                }),
+            });
         }
         // transcript record (segments capped for meta sanity)
         const transcriptId = `transcript_${randomUUID().replace(/-/g, "").slice(0, 18)}`;
