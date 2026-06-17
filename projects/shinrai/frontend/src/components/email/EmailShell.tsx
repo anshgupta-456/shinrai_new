@@ -48,10 +48,11 @@ function decodeHtmlEntities(text: string): string {
 }
 
 function buildEmailSrcDoc(rawHtml: string, isDark: boolean): string {
-    const reset = "html,body{margin:0;padding:0;width:100%;height:auto;min-height:0;}";
+    const pageBg = isDark ? "#1f1c19" : "#ffffff";
+    const reset = `html,body{margin:0;padding:0;width:100%;height:auto;min-height:100%;background:${pageBg};}`;
     const skin = isDark
-        ? `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;background:transparent;color:#e6e1d9;}a{color:#e8a878;}table{max-width:100%;}`
-        : `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;background:transparent;color:#111;}a{color:#c45c3e;}table{max-width:100%;}`;
+        ? `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;color:#f5f0e8;}a{color:#e8a878;}table{max-width:100%;}`
+        : `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;color:#1c1917;}a{color:#c45c3e;}table{max-width:100%;}`;
     const stripped = rawHtml
         .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
         .replace(/\son\w+\s*=\s*["'][^"']*["']/gi, "")
@@ -75,7 +76,19 @@ function measureEmailDocHeight(doc: Document): number {
     body.querySelectorAll("img, table, tr, div, section, center").forEach((el) => {
         bump(el.getBoundingClientRect().bottom);
     });
+    body.querySelectorAll("img").forEach((img) => {
+        const el = img as HTMLImageElement;
+        if (el.naturalHeight > 0) {
+            bump(el.offsetTop + el.naturalHeight);
+        }
+        bump(el.offsetTop + el.offsetHeight);
+    });
     return Math.ceil(Math.min(Math.max(max, 48), 12000));
+}
+
+function readerIframeMinHeight(): number {
+    if (typeof window === "undefined") return 480;
+    return Math.max(Math.floor(window.innerHeight * 0.62), 360);
 }
 
 function resolvedThemeDark(theme: string): boolean {
@@ -139,7 +152,8 @@ function EmailHtmlFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
         const apply = () => {
             // Expand before measuring — a short iframe clips layout and under-reports height.
             iframe.style.height = "10000px";
-            const height = measureEmailDocHeight(doc);
+            const contentHeight = measureEmailDocHeight(doc);
+            const height = Math.max(contentHeight, readerIframeMinHeight());
             iframe.style.height = `${height}px`;
         };
 
@@ -175,7 +189,7 @@ function EmailHtmlFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
         <iframe
             ref={ref}
             title={title}
-            sandbox="allow-popups allow-popups-to-escape-sandbox"
+            sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
             srcDoc={srcDoc}
             className="email-html-frame"
             scrolling="auto"
@@ -391,17 +405,28 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
                             </div>
                         )}
 
-                        <div className="email-gmail-message-body">
+                        <div
+                            className={
+                                showRich && expanded
+                                    ? "email-gmail-message-body email-gmail-message-body--rich"
+                                    : "email-gmail-message-body"
+                            }
+                        >
                             {(noticeInPlain || noticeInHtml) && expanded && (
                                 <div className="email-gmail-html-notice">
                                     {messages.emailHtmlOnlyNotice}
                                 </div>
                             )}
                             {showRich ? (
-                                <EmailHtmlFrame
-                                    title={`email-${m.message_id}`}
-                                    srcDoc={buildEmailSrcDoc(htmlSource, isDark)}
-                                />
+                                <div
+                                    className="email-gmail-html-host"
+                                    data-theme={isDark ? "dark" : "light"}
+                                >
+                                    <EmailHtmlFrame
+                                        title={`email-${m.message_id}`}
+                                        srcDoc={buildEmailSrcDoc(htmlSource, isDark)}
+                                    />
+                                </div>
                             ) : (
                                 <div className="email-gmail-message-body-plain">
                                     {decodeHtmlEntities(m.body_text || m.subject)}

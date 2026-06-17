@@ -1478,6 +1478,36 @@ body {
     min-height: min-content;
   }
 
+  .email-gmail-messages > .email-gmail-message-item:last-child {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100dvh - 10.5rem);
+  }
+
+  .email-gmail-message-body--rich {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100dvh - 13rem);
+  }
+
+  .email-gmail-html-host {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: calc(100dvh - 13rem);
+    background: var(--surface);
+  }
+
+  .email-gmail-html-host[data-theme="dark"] {
+    background: var(--surface);
+  }
+
+  .email-gmail-html-host[data-theme="light"] {
+    background: var(--surface);
+  }
+
   .email-gmail-message-collapsed {
     cursor: pointer;
   }
@@ -1539,11 +1569,12 @@ body {
   .email-gmail-shell .email-html-frame {
     display: block;
     width: 100%;
-    min-height: 48px;
+    flex: 1;
+    min-height: calc(100dvh - 13rem);
     border: 0;
     border-radius: 0;
     box-shadow: none;
-    background: transparent;
+    background: var(--surface);
     vertical-align: top;
   }
 
