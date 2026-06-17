@@ -31,17 +31,24 @@ export function EventModal({ open, onClose }: EventModalProps) {
     const [location, setLocation] = useState("");
     const [notes, setNotes] = useState("");
 
-    const submit = (e: React.FormEvent) => {
+    const submit = (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
+        const fd = new FormData(e.currentTarget);
+        const titleVal = String(fd.get("event-title") ?? "").trim();
+        const dateVal = String(fd.get("event-date") ?? date);
+        const startVal = String(fd.get("event-start") ?? start);
+        const endVal = String(fd.get("event-end") ?? end);
+        const locationVal = String(fd.get("event-location") ?? "").trim();
+        const notesVal = String(fd.get("event-notes") ?? "").trim();
         const extras = [
-            location.trim() ? `Location: ${location.trim()}.` : "",
-            notes.trim() ? `Description: ${notes.trim()}.` : "",
+            locationVal ? `Location: ${locationVal}.` : "",
+            notesVal ? `Description: ${notesVal}.` : "",
         ]
             .filter(Boolean)
             .join(" ");
         const prompt =
-            `Create a calendar event using your calendar tool: title "${title.trim()}", ` +
-            `on ${date} from ${start} to ${end} (local time). ${extras} ` +
+            `Create a calendar event using your calendar tool: title "${titleVal}", ` +
+            `on ${dateVal} from ${startVal} to ${endVal} (local time). ${extras} ` +
             `Mint the draft for my approval.`;
         dockAsk("calendar", prompt);
         setTitle("");

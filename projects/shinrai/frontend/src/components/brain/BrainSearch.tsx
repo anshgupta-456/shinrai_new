@@ -95,8 +95,8 @@ export function BrainSearch({
             preSearchTitle: locale === "ja" ? "ナレッジを検索" : "Search your knowledge",
             preSearchBody:
                 locale === "ja"
-                    ? "社内文書・規程・議事録を横断検索します。各結果は出典ページのハイライトまで遡れます。"
-                    : "Search policies, docs, and meeting notes. Every hit traces to a highlighted region on the source page.",
+                    ? "社内文書・規程・議事録を横断検索します。各結果は出典PDFの引用ハイライトまで遡れます。"
+                    : "Search policies, docs, and meeting notes. Every hit opens the source with the quoted excerpt highlighted.",
             errorGeneric:
                 locale === "ja" ? "検索に失敗しました。しばらくして再試行してください。" : "Search failed — try again in a moment.",
             errorUnavailable:
