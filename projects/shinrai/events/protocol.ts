@@ -56,15 +56,10 @@ export interface PlanStep {
 export type CitationVerification = "supported" | "partial" | "unsupported";
 
 /**
- * AnswerCitation — the TRUST differentiator (DESIGN-V2 §6.3). Carried VERBATIM
- * from the internal-rag wire shape, extended with SHINRAI bbox/verification.
- * Resolved entirely BE-side by the citation ladder; the FE deep-links from it
- * and draws the overlay — it NEVER re-parses the answer string.
- *
- * `bbox` is canonical: PDF points (1/72"), TOP-LEFT origin, displayed-page
- * space, `[x0,y0,x1,y1]`. It is NULLABLE — a citation degrades gracefully
- * bbox → page-only → file-only (docx/xlsx/Docling tables carry bbox=null).
- * Never gate a citation on bbox.
+ * AnswerCitation — the TRUST differentiator (DESIGN-V2 §6.3). Resolved entirely
+ * BE-side by the citation ladder; the FE deep-links from it and highlights the
+ * quoted excerpt in the stored original (pdf.js text layer) — it NEVER re-parses
+ * the answer string.
  */
 export interface AnswerCitation {
     /** The `[n]` marker the genius cited in the answer. 1-based, contiguous. */
@@ -87,8 +82,8 @@ export interface AnswerCitation {
     evidence_type: "chunk" | "table";
     /** Index of the table within the document when evidence_type === "table". */
     table_index?: number;
-    /** Canonical top-left PDF-points [x0,y0,x1,y1]; null degrades to page/file. */
-    bbox?: [number, number, number, number] | null;
+    /** Chunk excerpt the genius cited; FE highlights this quote in the source PDF. */
+    quote: string;
     /** Optional pre-resolved verdict; a later `citation_verification` may refine. */
     verification?: CitationVerification;
 }

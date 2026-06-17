@@ -1,18 +1,49 @@
-# projects/shinrai — the SHINRAI product (corporate + education)
-> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
-> Two products, one ns-separated codebase. Design: ../../docs/PRODUCT-DESIGN.md + DESIGN-V2-SYNTHESIS.md.
-> Build ladder: DESIGN-V2-SYNTHESIS.md §3.2 (10 steps). This repo pushes to Forgejo from commit 1.
+# SHINRAI — the product
 
-## Layout (filling in per the P4 ladder)
-- `moat/hmac/` — ✅ HMAC pair (approvals.py ⇄ agentApprovals.ts), 20/20 byte-parity + 6/6 anchor.
-  Public types in `agentApprovals.types.ts` (strict-clean); sliced bodies are parity-gated raw JS.
-- `events/protocol.ts` — ✅ the typed event bus (22 members, append-only, assertShinraiEvent guard).
-- `BE/` — Express+TS core (next).
-- `frontend/` — Next.js + Tailwind v4, odysseus-informed shell.
-- `agents/` — the hermes soul (vendored @68a997f, mint-only write tools).
-- `ingest/` — doc-ingest sidecar (LiteParse+ODL+PaddleOCR, bbox TRUST chain).
-- `brain/` — GBrain (graph + PPR + FTS5 + rerank).
+Bilingual (JA+EN) on-prem agentic workspace for Japanese enterprises. Corporate + Education SKUs share one codebase with namespace separation.
 
-## Gates
-- `cd moat/hmac && node byte_parity_test.mjs` → 20/20 ; `node save_generator_byte_parity_test.mjs` → 6/6
-- `npx tsc -p tsconfig.json` (app, strict) → clean ; `npx tsc -p moat/tsconfig.json` (moat, parse) → clean
+Live: [shinrai.shristyverse.com](https://shinrai.shristyverse.com)
+
+## Contents
+
+| Path | Role |
+|------|------|
+| `BE/` | Express API, moat gate, agent proxy, files, ingest routing |
+| `frontend/` | Next.js shell (Assistant, Email, Brain, Files, Approvals, Education) |
+| `brain/` | GBrain — ns-scoped hybrid RAG (FTS + dense + rerank) |
+| `ingest/` | Document parse sidecar (LiteParse, ODL, OCR) |
+| `agents/` | Hermes runtime overlay, moat signer, personas, kaizen |
+| `events/` | Shared SSE protocol (`protocol.ts`) |
+| `deploy/` | Docker compose, llm-stack, product images |
+| `docs/` | Product architecture, citation viewer, local run |
+
+The workstation root (`shinrai-ws` on Mac / WS) also contains `ops/` (deploy scripts), repo-level `docs/`, `STATUS.md`, and `AGENTS.md`.
+
+## Prerequisites
+
+- Node.js 20+
+- Python 3.12+ with `uv` (BE tests, ingest, brain)
+- Docker (full stack on WS)
+
+## Quick start (local dev)
+
+```bash
+# Backend
+cd BE && npm install && npm run dev
+
+# Frontend (proxies /agent → BE)
+cd frontend && npm install && npm run dev
+```
+
+Set `SHINRAI_BRAIN_URL` and runtime URLs per `docs/LOCAL-DEV.md`.
+
+## Citation viewer
+
+Sources and Brain search open the stored PDF original with **quote-based text-layer highlights** (pdf.js `TextLayer` + fuzzy quote match). See `docs/CITATION-VIEWER.md`.
+
+## Tests
+
+```bash
+cd BE && npm test
+cd frontend && npm run typecheck
+```

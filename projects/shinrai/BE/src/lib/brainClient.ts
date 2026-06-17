@@ -25,6 +25,7 @@ import { llmComplete } from "./llm.ts";
 /** Per-excerpt clip inside the prompt block (the model sees enough to ground,
  *  the prompt stays bounded even at top_k=8 × table chunks). */
 const EXCERPT_MAX_CHARS = 1200;
+const QUOTE_MAX_CHARS = 800;
 
 export interface BrainGrounding {
     citations: AnswerCitation[];
@@ -145,7 +146,7 @@ export async function groundInBrain(
         ...(r.evidence_type === "table" && typeof r.table_index === "number"
             ? { table_index: r.table_index }
             : {}),
-        bbox: Array.isArray(r.bbox) && r.bbox.length === 4 ? (r.bbox as AnswerCitation["bbox"]) : null,
+        quote: r.content.slice(0, QUOTE_MAX_CHARS).trim(),
     }));
 
     const lines = results.map((r, i) => {

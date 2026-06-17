@@ -37,7 +37,7 @@ function mkCitation(ref: number, over: Partial<AnswerCitation> = {}): AnswerCita
         char_start: 0,
         char_end: 10,
         evidence_type: "chunk",
-        bbox: [10, 20, 110, 40],
+        quote: `Quoted excerpt ${ref}`,
         ...over,
     };
 }

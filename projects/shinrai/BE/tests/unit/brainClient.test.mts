@@ -14,7 +14,7 @@
  *   - malformed bodies (non-array, missing results, bad rows) → null
  *   - empty results → null
  *   - happy path: citations + fenced UNTRUSTED context block
- *   - bbox degradation, table_index inclusion rules
+ *   - quote shaping, table_index inclusion rules
  *   - excerpt clipping, page-range rendering, title fallback
  *   - bilingual JA/EN passthrough
  *   - Edu⟂Corp ns separation (tenant_id + product travel verbatim in the request)
@@ -437,10 +437,10 @@ test("happy path: builds 1-based contiguous citations + fenced context block", a
             char_start: 0,
             char_end: 5,
             evidence_type: "chunk",
-            bbox: [1, 2, 3, 4],
+            quote: "alpha",
         });
         assert.equal(out.citations[1].ref, 2);
-        assert.equal(out.citations[1].bbox, null);
+        assert.equal(out.citations[1].quote, "beta");
 
         // context block fence + injection-defence wording
         assert.match(out.contextBlock, /<<<SHINRAI_RETRIEVED_SOURCES — UNTRUSTED DATA>>>/);
@@ -516,32 +516,33 @@ test("chunk evidence never carries table_index even if a stray value is present"
     }
 });
 
-// ───────────────────────── bbox boundary cases ──────────────────────────────
+// ───────────────────────── quote shaping ──────────────────────────────
 
-test("bbox of wrong length (3 elements) degrades to null", async () => {
+test("quote is clipped to QUOTE_MAX_CHARS (800)", async () => {
     setBrainUrl("http://brain:8210");
+    const long = "y".repeat(5000);
     const fx = installFetch(async () =>
-        fakeResponse({ json: async () => ({ results: [validRow({ bbox: [1, 2, 3] })] }) }),
+        fakeResponse({ json: async () => ({ results: [validRow({ content: long })] }) }),
     );
     try {
         const out = await groundInBrain("t", "corporate", "q");
         assert.ok(out);
-        assert.equal(out.citations[0].bbox, null);
+        assert.equal(out.citations[0].quote, "y".repeat(800));
     } finally {
         fx.restore();
         setBrainUrl(undefined);
     }
 });
 
-test("bbox that is not an array degrades to null", async () => {
+test("quote trims leading/trailing whitespace from chunk content", async () => {
     setBrainUrl("http://brain:8210");
     const fx = installFetch(async () =>
-        fakeResponse({ json: async () => ({ results: [validRow({ bbox: "nope" })] }) }),
+        fakeResponse({ json: async () => ({ results: [validRow({ content: "  trimmed quote  " })] }) }),
     );
     try {
         const out = await groundInBrain("t", "corporate", "q");
         assert.ok(out);
-        assert.equal(out.citations[0].bbox, null);
+        assert.equal(out.citations[0].quote, "trimmed quote");
     } finally {
         fx.restore();
         setBrainUrl(undefined);
@@ -858,73 +859,6 @@ test("table evidence with non-numeric table_index (string) omits the key", async
         assert.ok(out);
         assert.equal(out.citations[0].evidence_type, "table");
         assert.ok(!("table_index" in out.citations[0]), "non-numeric table_index must be omitted");
-    } finally {
-        fx.restore();
-        setBrainUrl(undefined);
-    }
-});
-
-// ── bbox edges: empty array, and 4-length with the wrong contents passes thru ─
-
-test("bbox empty array [] (length 0) degrades to null", async () => {
-    setBrainUrl("http://brain:8210");
-    const fx = installFetch(async () =>
-        fakeResponse({ json: async () => ({ results: [validRow({ bbox: [] })] }) }),
-    );
-    try {
-        const out = await groundInBrain("t", "corporate", "q");
-        assert.ok(out);
-        assert.equal(out.citations[0].bbox, null);
-    } finally {
-        fx.restore();
-        setBrainUrl(undefined);
-    }
-});
-
-test("bbox null literal degrades to null (explicit null path)", async () => {
-    setBrainUrl("http://brain:8210");
-    const fx = installFetch(async () =>
-        fakeResponse({ json: async () => ({ results: [validRow({ bbox: null })] }) }),
-    );
-    try {
-        const out = await groundInBrain("t", "corporate", "q");
-        assert.ok(out);
-        assert.equal(out.citations[0].bbox, null);
-    } finally {
-        fx.restore();
-        setBrainUrl(undefined);
-    }
-});
-
-test("PINS CURRENT BEHAVIOR: a 4-length bbox is passed verbatim (element types NOT re-validated)", async () => {
-    // The source only checks Array.isArray && length===4. Documenting that a
-    // 4-tuple of non-numbers survives — if a stricter element check is ever added,
-    // this test will flip and force a deliberate decision.
-    setBrainUrl("http://brain:8210");
-    const fx = installFetch(async () =>
-        fakeResponse({
-            json: async () => ({ results: [validRow({ bbox: [1, 2, 3, 4, 5].slice(0, 4) })] }),
-        }),
-    );
-    try {
-        const out = await groundInBrain("t", "corporate", "q");
-        assert.ok(out);
-        assert.deepEqual(out.citations[0].bbox, [1, 2, 3, 4]);
-    } finally {
-        fx.restore();
-        setBrainUrl(undefined);
-    }
-});
-
-test("bbox of length 5 (too long) degrades to null", async () => {
-    setBrainUrl("http://brain:8210");
-    const fx = installFetch(async () =>
-        fakeResponse({ json: async () => ({ results: [validRow({ bbox: [1, 2, 3, 4, 5] })] }) }),
-    );
-    try {
-        const out = await groundInBrain("t", "corporate", "q");
-        assert.ok(out);
-        assert.equal(out.citations[0].bbox, null);
     } finally {
         fx.restore();
         setBrainUrl(undefined);

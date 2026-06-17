@@ -457,16 +457,16 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
 
 ## Learned User Preferences
 
-- Dual-agent team: Cursor (Composer) = project manager / WS deploy-verify; Claude Code (Fable 5) = Mac implementation engineer — only these two execute tasks.
-- Give Claude Code one bounded slice at a time with explicit PM go; do not dump bulk onboarding or multi-step playbooks in one message.
+- Dual-agent team: Cursor (Composer) = project manager / WS deploy-verify; Claude Code (Fable 5) = Mac implementation engineer — bounded slices with explicit PM go only; do not dump bulk onboarding or multi-step playbooks in one message.
 - When `STATUS.md` and `ROADMAP.md` disagree on phase numbering, follow `STATUS.md`.
 - On WS, run only one GPU LLM at a time — switch models by name via `ops/ws-llm-switch.sh`, not by running both concurrently.
 - After verified product/deploy work, always commit and push to both remotes without asking; PM has full autonomy for merge, deploy, and MOAT_SECRET auto-provision (founder need not know the secret). Skip only hook-state/cursor cruft and secrets.
 - Compulsory workflows (greploop, claude-code-supervisor) run one-by-one in sequence, not batched.
 - Mac is a thin dev terminal only — live product, GPU stack, and OAuth run on WS; keep local MCP/Claude Code/Chrome load minimal; verify UI at live product-scoped URLs on `shinrai.shristyverse.com` (`/corporate/*`, `/education/*`), not local `npm run dev`/docker.
 - UI/FE work is not done until committed, pushed to origin main, WS-deployed, and visible on live product-scoped URLs; sign-off requires live browser verify on product-scoped routes. `docs/DESIGN-LANGUAGE.md` is the binding craft contract — redesign pages one-by-one as agent cockpits (§1: what is mine · what needs me · one-tap genius actions).
-- Email and Calendar cockpits should mirror Gmail edge-to-edge layout (toolbar, list/reader split, full-bleed reader). Email genAI only via AssistantDock — no duplicate in-page agent rail. Email reader = one unified Gmail surface (no separate subject/Summarize bar; Reply/Forward scroll with body; flat HTML iframe, not a white card; readable in dark mode).
-- Meeting transcriptions and generated minutes follow the selected UI locale (`ja`/`en`); agent chat responses mirror the query language.
+- Email and Calendar cockpits should mirror Gmail edge-to-edge layout (toolbar with working prev/next + essential actions only, list/reader split, full-bleed reader). Inline email AI overview/summarize is OK in reader chrome (same fast-lane AI) but must not duplicate AssistantDock; remove stale, non-working, or non-functional controls (including bulk-select checkboxes until select-all works). Email reader = unified scroll surface (Reply/Forward scroll with body; forward without AI; theme-matched HTML iframe, not a white card).
+- Meeting transcriptions, email AI overviews, and generated minutes follow the selected UI locale (`ja`/`en`), not source content language; agent chat responses mirror the query language.
+- Workstation-side stack (memory, models, DB, system prompts, agents, continual learning) should be genius-architected: fail-closed, observable, locale-correct, on-prem-only for tenant data.
 - Corporate and Education SKUs must keep shell/agent UI parity (dock expand/close, briefing, nav patterns); separate products, shared chrome patterns.
 - Never paste credentials or app passwords in chat or git; tenant-private secrets (IMAP, OAuth, demo auth overrides) belong in WS `~/.shinrai/product.env` only.
 
@@ -483,4 +483,4 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
 - `SHINRAI_MOAT_SECRET` auto-generated in `~/.shinrai/product.env` on WS first deploy; JWT/moat secrets must be ≥32 chars at boot (runtime env, not FE image layers).
 - P8·4 Google OAuth live (four Gmail/Calendar moat executors; inline Connect on Settings/Email/Calendar; callback `https://shinrai-api.shristyverse.com/agent/oauth/google/callback`). App creds live in WS `~/.shinrai/product.env`; mailbox linking requires manual Connect Google in a normal browser — Google blocks automated sign-in. Gotchas: `redirect_uri_mismatch` = GCP Authorized redirect URIs; `invalid_client` = refresh client secret + restart `core-be`.
 - Stale JWT in `localStorage` (`shinrai.session`) after deploy causes repeated `/agent/*` 401s while the shell stays logged in; FE clears expired tokens via `sessionAuth.ts`, routes `/agent/*` through `apiFetch`, and redirects to login on 401.
-- Email/meetings pipeline: sandboxed email iframe CSP must allow `https:` passive img/font/style loads (sandbox still blocks scripts); Gmail parser compares `mimeBase()` only so `text/html; charset=UTF-8` matches; meeting ASR upload passes UI locale and minutes follow session language; empty calendar window opens ad-hoc meeting workspace.
+- Email/meetings pipeline: sandboxed email iframe CSP must allow `https:` passive img/font/style loads (sandbox still blocks scripts); Gmail parser compares `mimeBase()` only so `text/html; charset=UTF-8` matches; email triage/overview cache keys on `output_locale` and re-generates on UI-locale mismatch; BE classify/triage/overview use signature prompts in `prompts.ts` via `buildMessages`; meeting ASR upload passes UI locale and minutes follow session language; empty calendar window opens ad-hoc meeting workspace.

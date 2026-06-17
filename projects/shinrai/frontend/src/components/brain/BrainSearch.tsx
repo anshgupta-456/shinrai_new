@@ -2,10 +2,10 @@
 
 /**
  * BrainSearch — the knowledge console (P8·7 slice 5): query GBrain, ranked
- * chunks with document/page/score, bbox evidence, assistant deep-link.
+ * chunks with document/page/score, quote-highlighted source preview, assistant deep-link.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
-import { PageEvidence } from "@/components/sources/PageEvidence";
+import { CitationDocPanel } from "@/components/sources/CitationDocPanel";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { SkeletonBrainResults } from "@/components/ui/Skeleton";
 import { NavIconBrain } from "@/components/ui/NavIcons";
@@ -421,13 +421,22 @@ export function BrainSearch({
 
                                         {isExpanded && (
                                             <div className="brain-evidence-panel">
-                                                {r.bbox && (
-                                                    <PageEvidence
-                                                        documentId={r.document_id}
-                                                        page={r.page_start}
-                                                        bbox={r.bbox ?? null}
-                                                    />
-                                                )}
+                                                <CitationDocPanel
+                                                    citation={{
+                                                        ref: rank,
+                                                        document_id: r.document_id,
+                                                        title: r.title,
+                                                        chunk_id: r.chunk_id,
+                                                        chunk_index: r.chunk_index,
+                                                        page_start: r.page_start,
+                                                        page_end: r.page_end,
+                                                        char_start: 0,
+                                                        char_end: r.content.length,
+                                                        evidence_type: r.evidence_type,
+                                                        quote: r.content.trim(),
+                                                    }}
+                                                    quoteFocusKey={`brain-${r.chunk_id}`}
+                                                />
                                                 <button
                                                     type="button"
                                                     className="shinrai-btn shinrai-btn-ghost brain-ask-btn"

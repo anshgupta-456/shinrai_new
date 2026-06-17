@@ -200,6 +200,11 @@ export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
             if (kind === "approve") {
                 await approveDraft(opts, draft.draft_id);
                 setStamped(true);
+                window.dispatchEvent(
+                    new CustomEvent("shinrai:action-committed", {
+                        detail: { action_kind: draft.action_kind },
+                    }),
+                );
                 window.setTimeout(() => {
                     onResolved(draft.draft_id);
                     setBusy(null);

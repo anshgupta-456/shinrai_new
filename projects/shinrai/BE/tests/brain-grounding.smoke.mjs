@@ -177,7 +177,7 @@ await check("grounded turn: fence in instructions + agent_sources after run_star
     assert.equal(c2.ref, 2);
     assert.equal(c2.evidence_type, "table");
     assert.equal(c2.table_index, 0);
-    assert.deepEqual(c2.bbox, [10, 20, 200, 120]);
+    assert.equal(c2.quote, "コスト: 抜粋テキスト1");
     // the runtime saw the fenced UNTRUSTED block with numbered excerpts
     const submit = submits.at(-1);
     assert.match(submit.instructions, /SHINRAI_RETRIEVED_SOURCES — UNTRUSTED DATA/);

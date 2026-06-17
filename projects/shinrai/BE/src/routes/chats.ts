@@ -26,13 +26,6 @@ import { groundInBrain } from "../lib/brainClient.ts";
 import { episodicBlock, handoverBlock, workspaceBlock, maybeSummarize, recallSemantic } from "../lib/memory.ts";
 import { llmComplete } from "../lib/llm.ts";
 
-/**
- * webGate — the per-turn web-access instruction (the 🌐 globe toggle's teeth).
- * On-prem-first: web access is OFF unless the user opted in for THIS message.
- * When OFF we forbid the agent's web tools outright; when ON we point it at
- * web_research (the fast, cited path). This is prepended ahead of all other
- * extra instructions so it can't be buried by later context.
- */
 function webGate(enabled: boolean): string {
     if (enabled) {
         return (
@@ -55,6 +48,20 @@ function webGate(enabled: boolean): string {
         "and tell the user in one sentence to turn ON the 🌐 Web button in the composer " +
         "and resend. Calling a web tool now is a policy violation."
     );
+}
+
+/** Dock chats (`dock-{page}` / `dock-{page}-{id}`) run the cockpit persona, not assistant. */
+function personaKeyForChat(chatId: string): string {
+    const m = /^dock-([a-z]+)/.exec(chatId);
+    if (!m) return "assistant";
+    const page = m[1];
+    const byPage: Record<string, string> = {
+        email: "inbox",
+        calendar: "calendar",
+        grading: "grading",
+        exams: "exams",
+    };
+    return byPage[page] ?? "assistant";
 }
 
 export function chatsRouter(): Router {
@@ -174,12 +181,13 @@ export function chatsRouter(): Router {
         const webEnabled = body.web_enabled === true;
         const product = productOf(req, res);
         if (product === null) return;
+        const personaKey = personaKeyForChat(chatId);
 
         // Pre-flight BEFORE the stream opens, so config failures stay plain
         // HTTP (fail-closed 503) and the FE can tell them from mid-run errors.
         try {
             runtimeFor(product);
-            loadPersona("assistant");
+            loadPersona(personaKey);
         } catch (err) {
             const unavailable = err instanceof AgentRuntimeUnavailable;
             res.status(unavailable ? 503 : 500).json({
@@ -208,7 +216,7 @@ export function chatsRouter(): Router {
         let workspace: ReturnType<typeof workspaceBlock> = null;
         try {
             episodic = episodicBlock(tenantOf(res), product, chatId);
-            handovers = handoverBlock(tenantOf(res), product, "assistant");
+            handovers = handoverBlock(tenantOf(res), product, personaKey);
             workspace = workspaceBlock(tenantOf(res), product);
         } catch {
             episodic = null;
@@ -249,7 +257,7 @@ export function chatsRouter(): Router {
                 tenant: tenantOf(res),
                 chatId,
                 message,
-                personaKey: "assistant",
+                personaKey,
                 emitter,
                 grounding,
                 // webGate LAST so it's the most recent instruction the model reads
@@ -264,7 +272,7 @@ export function chatsRouter(): Router {
                         h.appendTurn(chatId, {
                             role: "assistant",
                             content,
-                            persona: "assistant",
+                            persona: personaKey,
                             thinking: thinkingAcc,
                         });
                     } catch (err) {

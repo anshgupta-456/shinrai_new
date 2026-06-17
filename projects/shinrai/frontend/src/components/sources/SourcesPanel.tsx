@@ -2,7 +2,7 @@
 
 import type { AnswerCitation, CitationVerification } from "@core-events";
 import { useApp } from "@/lib/app-context";
-import { PageEvidence } from "./PageEvidence";
+import { CitationDocPanel } from "./CitationDocPanel";
 import { TrustScoreBadge } from "@/components/chat/TrustScoreBadge";
 import { EmptyState } from "@/components/ui/EmptyState";
 
@@ -67,14 +67,12 @@ export function SourcesPanel({ citations, verifications, trustScores, activeRef,
                                     {" · "}
                                     {c.evidence_type}
                                 </p>
-                                <p className="mt-2 line-clamp-4 text-[var(--fg)]">{c.title}</p>
+                                {c.quote && (
+                                    <p className="mt-2 line-clamp-4 text-[var(--fg)]">{c.quote}</p>
+                                )}
                                 {active && (
                                     <div className="mt-3">
-                                        <PageEvidence
-                                            documentId={c.document_id}
-                                            page={c.page_start}
-                                            bbox={c.bbox ?? null}
-                                        />
+                                        <CitationDocPanel citation={c} quoteFocusKey={c.ref} />
                                     </div>
                                 )}
                             </button>
@@ -84,21 +82,4 @@ export function SourcesPanel({ citations, verifications, trustScores, activeRef,
             </ul>
         </aside>
     );
-}
-
-function VerdictBadge({ verdict }: { verdict: CitationVerification }) {
-    const { messages } = useApp();
-    const label =
-        verdict === "supported"
-            ? messages.verificationSupported
-            : verdict === "partial"
-              ? messages.verificationPartial
-              : messages.verificationUnsupported;
-    const tone =
-        verdict === "supported"
-            ? "text-[var(--color-success)]"
-            : verdict === "partial"
-              ? "text-[var(--color-gold)]"
-              : "text-[var(--color-danger)]";
-    return <span className={`ml-auto text-xs font-medium ${tone}`}>{label}</span>;
 }

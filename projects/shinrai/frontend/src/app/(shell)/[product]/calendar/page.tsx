@@ -2,7 +2,6 @@
 
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { EventModal } from "@/components/calendar/EventModal";
@@ -118,6 +117,17 @@ function CalendarPageInner() {
         const t = setInterval(() => void refreshPending(), 8000);
         return () => clearInterval(t);
     }, [refreshPending]);
+
+    useEffect(() => {
+        const onCommitted = (e: Event) => {
+            const kind = (e as CustomEvent<{ action_kind?: string }>).detail?.action_kind;
+            if (kind === "calendar_create_event" || kind === "calendar_update_event") {
+                void load();
+            }
+        };
+        window.addEventListener("shinrai:action-committed", onCommitted);
+        return () => window.removeEventListener("shinrai:action-committed", onCommitted);
+    }, [load]);
 
     const monthLabel = weekStart.toLocaleDateString(locale === "ja" ? "ja-JP" : "en-US", {
         month: "long",

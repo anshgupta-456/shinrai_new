@@ -2,7 +2,7 @@
 
 import type { AnswerCitation, CitationVerification } from "@core-events";
 import { TrustScoreBadge } from "@/components/chat/TrustScoreBadge";
-import { PageEvidence } from "@/components/sources/PageEvidence";
+import { CitationDocPanel } from "@/components/sources/CitationDocPanel";
 import { useApp } from "@/lib/app-context";
 
 export function CitationEvidencePanel({
@@ -46,7 +46,7 @@ export function CitationEvidencePanel({
                     {" · "}
                     {citation.evidence_type}
                 </p>
-                <PageEvidence documentId={citation.document_id} page={citation.page_start} bbox={citation.bbox ?? null} />
+                <CitationDocPanel citation={citation} quoteFocusKey={citation.ref} />
             </div>
         </div>
     );
