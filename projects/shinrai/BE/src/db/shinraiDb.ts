@@ -275,6 +275,10 @@ function ensureSchema(db: Database.Database): void {
             updated_at      TEXT NOT NULL,
             PRIMARY KEY (tenant_id, product, message_id)
         );
+        CREATE INDEX IF NOT EXISTS email_ai_cache_ns_updated ON email_ai_cache (tenant_id, product, updated_at DESC);
+
+        -- Temporal + strength for agent artifacts (team memory bus) — Zep/Letta-inspired
+        CREATE INDEX IF NOT EXISTS agent_artifacts_ns_strength ON agent_artifacts (tenant_id, product, strength DESC, created_at DESC);
     `);
 
     // Additive: body_html for rich email rendering (HTML part from Gmail multipart or IMAP).
@@ -1154,6 +1158,47 @@ class Handle implements ShinraiHandle {
             )
             .all(...this.ns, ...messageIds) as EmailAiCacheRow[];
         return new Map(rows.map((r) => [r.message_id, r]));
+    }
+
+    /** Batch upsert chat summaries (genius access pattern — avoids N+1 on memory jobs). */
+    upsertChatSummariesBatch(
+        items: Array<{
+            chat_id: string;
+            summary: string;
+            key_facts: string[];
+            last_summarized_seq: number;
+        }>,
+    ): void {
+        if (items.length === 0) return;
+        const now = new Date().toISOString();
+        const stmt = this.db.prepare(
+            `INSERT INTO chat_summaries (tenant_id, product, chat_id, summary, key_facts, last_summarized_seq, updated_at, version)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+             ON CONFLICT (tenant_id, product, chat_id) DO UPDATE SET
+                 summary = excluded.summary,
+                 key_facts = excluded.key_facts,
+                 last_summarized_seq = excluded.last_summarized_seq,
+                 updated_at = excluded.updated_at,
+                 version = chat_summaries.version + 1`,
+        );
+        const tx = this.db.transaction((rows: typeof items) => {
+            for (const it of rows) {
+                stmt.run(
+                    ...this.ns,
+                    it.chat_id,
+                    it.summary,
+                    JSON.stringify(it.key_facts || []),
+                    it.last_summarized_seq,
+                    now,
+                );
+            }
+        });
+        tx(items);
+    }
+
+    /** Batch fetch email AI cache (for list enrichment without N+1). */
+    getEmailAiCacheBatch(messageIds: string[]): Map<string, EmailAiCacheRow> {
+        return this.getEmailAiCaches(messageIds);
     }
 
     // ── agent team memory M1 (handover artifacts, ns-scoped) ───────────────────

@@ -16,6 +16,7 @@ import { getDb } from "../../db/shinraiDb.ts";
 import { driveCalendarSuggestion, validCandidate } from "./extraction.ts";
 import type { Product } from "../product.ts";
 import { llmComplete } from "../llm.ts";
+import { CLASSIFY_EMAIL_SIG, TRIAGE_OVERVIEW_SIG, buildMessages } from "../prompts";
 
 const GENIUS_TIMEOUT_MS = 120_000;
 const BODY_CAP = 4000;
@@ -136,7 +137,22 @@ async function classifyOverview(
     body: string,
     locale: UiLocale,
 ): Promise<{ bullets: string[]; urgency: "urgent" | "normal" | "low"; is_spam: boolean } | null> {
-    const content = await llmComplete(
+    const inputs = {
+        From: fromAddr.slice(0, 200),
+        Subject: subject.slice(0, 300),
+        Body: `${FENCE_OPEN}\n${body.slice(0, BODY_CAP)}\n${FENCE_CLOSE}`,
+    };
+    const msgs = buildMessages(TRIAGE_OVERVIEW_SIG, inputs, locale);
+    const content = await llmComplete(msgs, { fast: true, json: true, maxTokens: 2048, temperature: 0, timeoutMs: GENIUS_TIMEOUT_MS });
+    try {
+        const o = JSON.parse(content || "{}");
+        if (Array.isArray(o.bullets) && o.bullets.length) {
+            return { bullets: o.bullets.slice(0, 6).map(String), urgency: (o.urgency === "urgent" || o.urgency === "low" ? o.urgency : "normal"), is_spam: !!o.is_spam };
+        }
+    } catch {}
+    // legacy free-form fallback (same as before)
+    // fall back to legacy free-form (fail-soft)
+    const legacy = await llmComplete(
         [
             {
                 role: "user",
@@ -243,7 +259,27 @@ async function classify(
 ): Promise<TriageVerdict | null> {
     // FAST LANE: triage is classification (low-stakes) — runs on Qwopus (~100 tok/s)
     // instead of the 26B. response_format json_object stays load-bearing; thinking OFF.
-    const content = await llmComplete(
+    const inputs = {
+        From: fromAddr.slice(0, 200),
+        Subject: subject.slice(0, 300),
+        Body: `${FENCE_OPEN}\n${body.slice(0, BODY_CAP)}\n${FENCE_CLOSE}`,
+        LocaleDirective: summaryLocaleDirective(locale),
+    };
+    const msgs = buildMessages(CLASSIFY_EMAIL_SIG, inputs, locale);
+    const content = await llmComplete(msgs, { fast: true, json: true, maxTokens: 2048, temperature: 0, timeoutMs: GENIUS_TIMEOUT_MS });
+    try {
+        const o = JSON.parse(content || "{}");
+        if (o && typeof o.summary === "string") {
+            return {
+                summary: String(o.summary),
+                urgency: (o.urgency === "urgent" || o.urgency === "low" ? o.urgency : "normal"),
+                is_spam: !!o.is_spam,
+                suggested_reply: typeof o.suggested_reply === "string" ? o.suggested_reply : "",
+            } as TriageVerdict;
+        }
+    } catch {}
+    // legacy free-form fallback
+    const legacy = await llmComplete(
         [
             {
                 role: "user",
@@ -261,7 +297,7 @@ async function classify(
         { fast: true, json: true, maxTokens: 2048, temperature: 0, timeoutMs: GENIUS_TIMEOUT_MS },
     );
     try {
-        return validVerdict(JSON.parse(content));
+        return validVerdict(JSON.parse(legacy));
     } catch {
         return null;
     }

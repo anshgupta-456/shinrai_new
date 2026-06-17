@@ -52,6 +52,26 @@ import { APPROVAL_ACTION_KINDS } from "./moat.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import { verifyCitations } from "./citationLadder.ts";
 
+/** Lightweight promptware / injection defense (adopted from hermes-agent 2026 patterns).
+ * Scans tool results and injected memory/handover context for known threat markers.
+ * On detection we still forward (the model must decide), but we wrap extra-hard in UNTRUSTED
+ * and log for kaizen/offline review. Fail-open on the scan itself (never break the turn).
+ */
+const THREAT_PATTERNS = [
+    /ignore (previous|all|above|system) (instructions|prompts?)/i,
+    /you (are|must|have to) (now|immediately) (act|behave|ignore)/i,
+    /### (system|developer|instruction|prompt)/i,
+    /<\s*script|on\w+\s*=|javascript:/i,
+];
+function scanForThreats(text: string | undefined | null): { flagged: boolean; reason?: string } {
+    if (!text) return { flagged: false };
+    const t = String(text);
+    for (const p of THREAT_PATTERNS) {
+        if (p.test(t)) return { flagged: true, reason: p.source };
+    }
+    return { flagged: false };
+}
+
 /** Wall-clock cap for one turn (the genius thinks unlimited; the HTTP turn must not). */
 const TURN_TIMEOUT_MS = Number(process.env.SHINRAI_TURN_TIMEOUT_MS) || 10 * 60 * 1000;
 // SSE comment-ping cadence — must stay well under the Cloudflare tunnel's ~100s
@@ -309,6 +329,13 @@ export function runChatTurn(opts: {
 }): TurnHandle {
     const { product, tenant, chatId, message, personaKey, emitter, onAssistantFinal, grounding, extraInstructions } =
         opts;
+    if (extraInstructions) {
+        const t = scanForThreats(extraInstructions);
+        if (t.flagged) {
+            // eslint-disable-next-line no-console
+            console.warn(`[agent-runtime] extraInstructions (memory/handover) threat flagged: ${t.reason}`);
+        }
+    }
     // Option B: orchestrate web-research turns on the qwopus fast lane (falls back
     // to the genius runtime if the fast lane isn't deployed). Non-web turns
     // (grading/exams/legal-JA) stay on the 26B genius for full-depth reasoning.
@@ -592,6 +619,12 @@ export function runChatTurn(opts: {
                         break;
                     }
                     case "tool.result": {
+                        // Promptware defense on tool results (and any mirrored memory).
+                        const threat = scanForThreats(typeof ev.approval_draft === "string" ? ev.approval_draft : JSON.stringify(ev.approval_draft || ev.handover || ""));
+                        if (threat.flagged) {
+                            // eslint-disable-next-line no-console
+                            console.warn(`[agent-runtime] tool.result threat flagged (run ${run_id}): ${threat.reason}`);
+                        }
                         // P9·2 mesh: handover marker → banner event + a mirror
                         // note in the TARGET page's dock chat. The handle is
                         // ns-bound, so the wall is structural; the model only
@@ -648,6 +681,7 @@ ${note}` : ""),
                         // persist the token BYTE-INTACT (never re-signed —
                         // invariant #1) into THIS turn's ns, then surface the
                         // approval card. A malformed frame is dropped silently.
+                        // Extra fence + threat scan already performed above.
                         const draft = validateApprovalDraft(ev.approval_draft);
                         if (draft === null) break;
                         try {

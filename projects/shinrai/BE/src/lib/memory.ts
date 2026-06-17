@@ -23,6 +23,7 @@ import { getDb } from "../db/shinraiDb.ts";
 import type { Product } from "./product.ts";
 import { llmComplete } from "./llm.ts";
 import { recall, remember } from "./gbrainClient.ts";
+import { MEMORY_SUMMARY_SIG, buildMessages } from "./prompts";
 
 const SUMMARIZE_EVERY_TURNS = 6;
 const MAX_TURN_CHARS = 700;
