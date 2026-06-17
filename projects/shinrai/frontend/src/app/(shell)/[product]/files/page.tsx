@@ -8,6 +8,7 @@ import { FilesView } from "@/components/files/FilesView";
 import { FileViewer } from "@/components/files/FileViewer";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
+import { FILES_INTERNAL_KINDS } from "@/components/files/FilesView";
 import { listFiles, type FileRow } from "@/lib/coreClient";
 
 export default function FilesPage() {
@@ -31,7 +32,7 @@ function FilesPageInner() {
         setLoading(true);
         try {
             const rows = await listFiles({ token: session.token, product });
-            setFileCount(rows.length);
+            setFileCount(rows.filter((r) => !FILES_INTERNAL_KINDS.has(r.kind)).length);
         } catch {
             setFileCount(0);
         } finally {

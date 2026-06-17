@@ -20,6 +20,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const PRODUCT_HEADER = "x-shinrai-product";
 
+/** Meeting/grading-internal artifacts — they live in their own cockpits, not the
+ *  user's document library. Hidden from the general Files list (no kindFilter). */
+export const FILES_INTERNAL_KINDS = new Set(["recording", "transcript", "minutes", "submission"]);
+
 type FileKindKey = "pdf" | "image" | "office" | "csv" | "text" | "record" | "generic";
 
 function metaOf(row: FileRow): Record<string, unknown> {
@@ -238,7 +242,11 @@ export function FilesView({
         setLoading(true);
         try {
             const all = await listFiles(opts);
-            setRows(kindFilter ? all.filter((r) => kindFilter.includes(r.kind)) : all);
+            setRows(
+                kindFilter
+                    ? all.filter((r) => kindFilter.includes(r.kind))
+                    : all.filter((r) => !FILES_INTERNAL_KINDS.has(r.kind)),
+            );
         } catch {
             setRows([]);
         } finally {
