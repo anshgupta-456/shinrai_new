@@ -36,7 +36,12 @@ export function inboxRouter(): Router {
                 res.status(502).json({ error: "google_not_connected" });
                 return null;
             }
-            throw err;
+            // Stale/corrupt encrypted refresh (MOAT rotation, bad blob) — NEVER
+            // rethrow; an unhandled rejection kills core-be (live 2026-06-17).
+            // eslint-disable-next-line no-console
+            console.error("[inbox] google token access failed:", err);
+            res.status(502).json({ error: "google_credential_invalid" });
+            return null;
         }
     }
 
@@ -116,11 +121,7 @@ export function inboxRouter(): Router {
         const t = h.getInboxThread(threadId);
         if (t === null) return false;
         const msgs = h.listThreadMessages(threadId);
-        if (msgs.length === 0) return false; // metadata-only row → live fetch
-        // Stale store rows may lack body_html (e.g. pre-fix MIME charset parsing) —
-        // one live Gmail fetch repopulates HTML for rich marketing mail.
-        const staleHtml = msgs.some((m) => !m.body_html && m.body_text.length > 80);
-        if (staleHtml) return false;
+        if (msgs.length === 0) return false; // metadata-only row → live fetch (if creds OK)
         const overview = threadOverview(h, threadId, req.query.locale as string | undefined);
         res.setHeader("Cache-Control", "no-store");
         res.json({
