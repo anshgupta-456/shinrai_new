@@ -10,11 +10,6 @@ export async function getPdfJs() {
     return pdfjsLib;
 }
 
-export const STANDARD_FONT_DATA_URL = new URL(
-    "pdfjs-dist/standard_fonts/",
-    import.meta.url,
-).toString();
-
 const HIGHLIGHT_CLASS = "pdf-text-highlight";
 const ORIGINAL_TEXT_ATTR = "data-original-text";
 

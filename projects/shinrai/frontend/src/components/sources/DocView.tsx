@@ -7,7 +7,6 @@ import {
     clearHighlights,
     getPdfJs,
     highlightQuote,
-    STANDARD_FONT_DATA_URL,
 } from "@/lib/citations/highlightQuote";
 
 export type CitationQuote = { page?: number; quote: string };
@@ -353,7 +352,7 @@ export function DocView({
                 if (cancelled) return;
                 const pdfDoc = await lib.getDocument({
                     data: new Uint8Array(buf),
-                    standardFontDataUrl: STANDARD_FONT_DATA_URL,
+                    useSystemFonts: true,
                 }).promise;
                 if (cancelled) return;
                 pdfDocRef.current = pdfDoc;
