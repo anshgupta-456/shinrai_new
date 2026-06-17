@@ -1315,7 +1315,7 @@ body {
   /* Reader View — edge-to-edge, no card padding */
   .email-gmail-reader-shell {
     display: grid;
-    grid-template-columns: minmax(200px, 22rem) minmax(0, 1fr) 22rem;
+    grid-template-columns: minmax(200px, 22rem) minmax(0, 1fr);
     min-height: 0;
     flex: 1;
     overflow: hidden;
@@ -1339,20 +1339,10 @@ body {
 
   @media (max-width: 1100px) {
     .email-gmail-reader-shell {
-      grid-template-columns: minmax(0, 1fr) 22rem;
-    }
-
-    .email-gmail-list-pane {
-      display: none;
-    }
-  }
-
-  @media (max-width: 900px) {
-    .email-gmail-reader-shell {
       grid-template-columns: minmax(0, 1fr);
     }
 
-    .email-gmail-agent-rail {
+    .email-gmail-list-pane {
       display: none;
     }
   }
@@ -1648,97 +1638,6 @@ body {
     background: color-mix(in srgb, var(--line) 30%, transparent);
     color: var(--fg);
     border-color: color-mix(in srgb, var(--color-muted) 50%, transparent);
-  }
-
-  /* Gemini-style Right Agent Rail */
-  .email-gmail-agent-rail {
-    display: flex;
-    flex-direction: column;
-    border-left: 1px solid var(--glass-border);
-    background: color-mix(in srgb, var(--glass-bg) 60%, transparent);
-    min-height: 0;
-    overflow: hidden;
-    width: 22rem;
-  }
-
-  .email-gmail-agent-rail-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 1rem;
-    border-bottom: 1px solid var(--glass-border);
-  }
-
-  .email-gmail-agent-rail-body {
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    flex: 1;
-    min-height: 0;
-    padding: 1rem;
-  }
-
-  .email-gmail-agent-rail-content {
-    flex: 1;
-    overflow-y: auto;
-    font-size: 0.8125rem;
-    line-height: 1.5;
-  }
-
-  .email-gmail-agent-rail-footer {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-    border-top: 1px solid var(--line);
-    padding-top: 1rem;
-  }
-
-  .email-gmail-agent-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.375rem;
-  }
-
-  .email-gmail-agent-chip {
-    display: inline-flex;
-    align-items: center;
-    border: 1px solid var(--glass-border);
-    border-radius: 0.5rem;
-    padding: 0.35rem 0.75rem;
-    font-size: 0.75rem;
-    color: var(--fg);
-    background: color-mix(in srgb, var(--surface) 60%, transparent);
-    transition: all var(--duration-fast) var(--ease-out-soft);
-    text-align: left;
-  }
-
-  .email-gmail-agent-chip:hover {
-    background: color-mix(in srgb, var(--line) 40%, transparent);
-    border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-  }
-
-  .email-gmail-agent-input-container {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    border: 1px solid var(--glass-border);
-    border-radius: 1.5rem;
-    padding: 0.5rem 0.75rem;
-    background: color-mix(in srgb, var(--surface) 80%, transparent);
-  }
-
-  .email-gmail-agent-input {
-    flex: 1;
-    min-width: 0;
-    border: none;
-    background: transparent;
-    font-size: 0.8125rem;
-    color: var(--fg);
-    outline: none;
-  }
-
-  .email-gmail-agent-input::placeholder {
-    color: var(--color-muted);
   }
 
   /* Google Calendar Layout */

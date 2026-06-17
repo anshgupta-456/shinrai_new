@@ -611,109 +611,6 @@ export function ThreadList({
     );
 }
 
-function EmailAgentRail({
-    thread,
-    threads,
-}: {
-    thread: InboxThreadDetail | null;
-    threads: InboxThreadSummary[];
-}) {
-    const { messages } = useApp();
-    const [input, setInput] = useState("");
-    const latestMsg = thread?.messages.at(-1);
-
-    const submit = (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!input.trim()) return;
-        dockAsk("email", input.trim());
-        setInput("");
-    };
-
-    return (
-        <aside className="email-gmail-agent-rail" aria-label="SHINRAI email agent">
-            <div className="email-gmail-agent-rail-header">
-                <div className="flex items-center gap-2">
-                    <svg className="h-5 w-5 text-[var(--accent)]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                    </svg>
-                    <span className="font-display text-sm font-semibold">SHINRAI</span>
-                </div>
-                <button type="button" className="email-gmail-action-btn" aria-label="Close panel">
-                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <line x1="18" y1="6" x2="6" y2="18" />
-                        <line x1="6" y1="6" x2="18" y2="18" />
-                    </svg>
-                </button>
-            </div>
-            <div className="email-gmail-agent-rail-body">
-                <div className="email-gmail-agent-rail-content">
-                    {thread ? (
-                        <div className="space-y-4">
-                            <h3 className="text-sm font-semibold text-[var(--fg)]">Find information</h3>
-                            <p className="text-xs text-[var(--color-muted)] leading-relaxed">
-                                Ask SHINRAI to summarize the thread, draft a response, or extract key action items from this conversation.
-                            </p>
-                            {latestMsg?.body_text && (
-                                <div className="rounded-xl border border-[var(--line)] bg-white/40 p-3 text-xs leading-relaxed">
-                                    <p className="font-semibold mb-1">Recent Message Summary</p>
-                                    <p className="line-clamp-4 text-[var(--color-muted)]">{latestMsg.body_text}</p>
-                                </div>
-                            )}
-                        </div>
-                    ) : (
-                        <div className="space-y-3">
-                            <h3 className="text-sm font-semibold text-[var(--fg)]">Inbox Overview</h3>
-                            <p className="text-xs text-[var(--color-muted)] leading-relaxed">
-                                You have {threads.length} messages in your inbox.
-                            </p>
-                        </div>
-                    )}
-                </div>
-                <div className="email-gmail-agent-rail-footer">
-                    <div className="email-gmail-agent-chips">
-                        <button
-                            type="button"
-                            className="email-gmail-agent-chip"
-                            onClick={() => dockAsk("email", messages.agentEmailCatchUpPrompt)}
-                        >
-                            Summarize this email
-                        </button>
-                        <button
-                            type="button"
-                            className="email-gmail-agent-chip"
-                            onClick={() => dockAsk("email", messages.dockDraftReplyPrompt)}
-                        >
-                            Draft a reply
-                        </button>
-                        <button
-                            type="button"
-                            className="email-gmail-agent-chip"
-                            onClick={() => dockAsk("email", "List all action items from this email thread.")}
-                        >
-                            List action items
-                        </button>
-                    </div>
-                    <form onSubmit={submit} className="email-gmail-agent-input-container">
-                        <input
-                            type="text"
-                            className="email-gmail-agent-input"
-                            placeholder="Ask SHINRAI..."
-                            value={input}
-                            onChange={(e) => setInput(e.target.value)}
-                        />
-                        <button type="submit" className="email-gmail-action-btn" disabled={!input.trim()}>
-                            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <line x1="22" y1="2" x2="11" y2="13" />
-                                <polygon points="22 2 15 22 11 13 2 9 22 2" />
-                            </svg>
-                        </button>
-                    </form>
-                </div>
-            </div>
-        </aside>
-    );
-}
-
 interface EmailShellProps {
     threads: InboxThreadSummary[];
     thread: InboxThreadDetail | null;
@@ -953,7 +850,6 @@ export function EmailShell({
                             </div>
                         </div>
                     </div>
-                    <EmailAgentRail thread={thread} threads={threads} />
                 </div>
             )}
         </WorkspaceShell>
