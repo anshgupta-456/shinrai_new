@@ -328,6 +328,21 @@ export async function getSuggestions(
 }
 
 
+export async function generateMeetingMinutes(
+    opts: ApiOptions,
+    meetingId: string,
+    title: string,
+    locale: "ja" | "en",
+): Promise<{ minutes_md: string; meeting_id: string }> {
+    const q = new URLSearchParams({ title, locale });
+    const res = await apiFetch(
+        `/agent/meetings/${encodeURIComponent(meetingId)}/minutes/generate?${q}`,
+        { method: "POST", headers: headers(opts) },
+    );
+    if (!res.ok) throw new Error(`generateMeetingMinutes ${res.status}`);
+    return (await res.json()) as { minutes_md: string; meeting_id: string };
+}
+
 export async function uploadMeetingAudio(
     opts: ApiOptions,
     meetingId: string,

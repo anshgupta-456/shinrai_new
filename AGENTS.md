@@ -8,6 +8,20 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-06-17 HYBRID MEETINGS STACK (founder directive) — CPU ASR + Gemma 4 genius minutes (+ audio-in path queued).**
+> **Gemma 4 is audio-in natively** (same mmproj family as vision) — hybrid doctrine locked:
+> **Layer 1 (verbatim backbone, CPU):** kotoba-whisper (JA) + faster-whisper-large-v3-turbo + sherpa-onnx
+> pyannote-seg diarization (`asr:8211`) → diarized `transcript` segments with speaker labels. Stays on CPU
+> to avoid GPU contention with the 26B genius.
+> **Layer 2 (structured minutes, GPU genius):** `BE/src/lib/meetingMinutes.ts` + `MEETING_MINUTES_SIG` —
+> Gemma 4 26B synthesises Granola/Otter-style minutes (Summary · Decisions · Action Items table · Open
+> Questions · Notes; `[TBD]` anti-hallucination; ~600w cap) from the diarized transcript via `POST
+> /agent/meetings/:id/minutes/generate`. FE shows preview then moat-commits via `meeting_minutes_writeback`.
+> **Layer 3 (queued, eval-gated):** when llama-server exposes Gemma 4 audio-in on the genius stack, optional
+> `SHINRAI_MEETINGS_GENIUS_AUDIO=1` — pass the recording alongside the transcript for name/decision
+> disambiguation and JA proper-noun polish. Do NOT replace Layer 1 verbatim ASR; augment only. Qwopus stays
+> OFF this path (minutes = correctness-critical JA keigo → genius only).
+
 > 🟢 **2026-06-16 P10·A UI ELEVATION (Slices 1–8) + P10·F1 BACKUP — Mac=GitHub=Forgejo @ `edcba34`; WS product @ `14df062`(FE)+`30eb181`(F1).**
 > Dual-agent mode (founder directive): **Cursor=FE implementation, Claude=BE+chrome-verify+plan; founder relays Cursor output.** Per slice:
 > static-review diff → deploy-as-patch to WS (ssh STDIN for >600-line diffs) → **chrome-verify LIVE on shinrai.shristyverse.com** → commit

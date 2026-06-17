@@ -16,6 +16,8 @@ import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
 import type { Product } from "../lib/product.ts";
 import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
+import { generateMeetingMinutes, type TranscriptSegment } from "../lib/meetingMinutes.ts";
+import { parseUiLocale } from "../lib/google/triage.ts";
 
 const MAX_UPLOAD_BYTES = 250 * 1024 * 1024;
 const ASR_TIMEOUT_MS = 30 * 60 * 1000;
@@ -149,8 +151,61 @@ async function transcribeJob(opts: {
     }
 }
 
+function transcriptForMeeting(h: ReturnType<ReturnType<typeof getDb>["open"]>, meetingId: string): {
+    segments: TranscriptSegment[];
+} | null {
+    const rows = h.listFiles().filter((f) => f.kind === "transcript");
+    for (const row of rows) {
+        try {
+            const meta = JSON.parse(row.meta) as { meeting_id?: string; segments?: TranscriptSegment[] };
+            if (meta.meeting_id === meetingId && Array.isArray(meta.segments) && meta.segments.length > 0) {
+                return { segments: meta.segments };
+            }
+        } catch {
+            /* skip malformed */
+        }
+    }
+    return null;
+}
+
 export function meetingsRouter(): Router {
     const router = Router();
+
+    router.post(
+        "/meetings/:meeting_id/minutes/generate",
+        requireAuth,
+        async (req, res) => {
+            const product = productOf(req, res);
+            if (product === null) return;
+            res.setHeader("Cache-Control", "no-store");
+            const tenant = tenantOf(res);
+            const meetingId = req.params.meeting_id.slice(0, 120);
+            const locale = parseUiLocale(req.query.locale ?? req.query.lang);
+            const title =
+                (typeof req.query.title === "string" && req.query.title.trim()) ||
+                (typeof (req.body as { title?: string })?.title === "string" &&
+                    (req.body as { title: string }).title.trim()) ||
+                meetingId;
+            const h = getDb().open(tenant, product);
+            const found = transcriptForMeeting(h, meetingId);
+            if (!found) {
+                res.status(404).json({ error: "not_found", message: "transcript not ready" });
+                return;
+            }
+            try {
+                const minutes_md = await generateMeetingMinutes({
+                    meetingTitle: title.slice(0, 200),
+                    segments: found.segments,
+                    locale,
+                });
+                res.json({ minutes_md, meeting_id: meetingId });
+            } catch (err) {
+                // eslint-disable-next-line no-console
+                console.error("[meetings] minutes generate failed:", err);
+                res.status(503).json({ error: "genius_unavailable", message: "minutes generation failed" });
+            }
+        },
+    );
 
     router.post(
         "/meetings/:meeting_id/audio",

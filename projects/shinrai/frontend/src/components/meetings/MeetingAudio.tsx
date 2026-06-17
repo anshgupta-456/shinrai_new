@@ -1,14 +1,13 @@
-"use client";
-
 /**
- * MeetingAudio — record/upload → ASR → transcript → minutes (P9·1 slice 4).
+ * MeetingAudio — record/upload → ASR → transcript → hybrid minutes (P9·1 slice 4+).
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
- * Recording: MediaRecorder webm/opus. Status rides the files-meta poll the
- * meetings page already runs. Minutes: a normal agent turn (the moat path) on
- * the dedicated chat `minutes-<meeting>` with the transcript inlined.
+ * Hybrid stack: CPU ASR (kotoba/faster-whisper + sherpa diarization) for verbatim
+ * transcript; Gemma 4 26B genius (BE) for structured minutes; moat commit via
+ * meeting_minutes_writeback on the dedicated chat `minutes-<meeting>`.
  */
 import { useApp } from "@/lib/app-context";
 import {
+    generateMeetingMinutes,
     postTurn,
     uploadMeetingAudio,
     upsertChat,
@@ -58,6 +57,7 @@ export function MeetingAudio({
     const [elapsed, setElapsed] = useState(0);
     const [uploading, setUploading] = useState(false);
     const [generating, setGenerating] = useState(false);
+    const [minutesPreview, setMinutesPreview] = useState<string | null>(null);
     const recorder = useRef<MediaRecorder | null>(null);
     const chunks = useRef<Blob[]>([]);
     const timer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -80,6 +80,7 @@ export function MeetingAudio({
 
     const upload = async (blob: Blob, filename: string) => {
         setUploading(true);
+        setMinutesPreview(null);
         try {
             await uploadMeetingAudio(opts, meetingId, blob, filename, locale);
             onChanged();
@@ -115,40 +116,25 @@ export function MeetingAudio({
         const t = transcripts[0];
         if (!t || generating) return;
         setGenerating(true);
+        setMinutesPreview(null);
         try {
-            const meta = metaOf(t);
-            const segments = (meta.segments as TranscriptSegment[] | undefined) ?? [];
-            const text = segments
-                .map((s) => `[${s.speaker} ${ts(s.start)}] ${s.text}`)
-                .join("\n")
-                .slice(0, 20000);
+            const { minutes_md } = await generateMeetingMinutes(
+                opts,
+                meetingId,
+                meetingTitle,
+                locale,
+            );
+            setMinutesPreview(minutes_md);
+
             const chatId = `minutes-${meetingId}`;
             await upsertChat(opts, { chat_id: chatId, title: `✦ minutes ${meetingTitle}` }).catch(
                 () => undefined,
             );
-            const outLang =
-                locale === "ja"
-                    ? "Japanese (日本語), business 敬語"
-                    : "English";
-            // SOTA structured-minutes template (Granola/Otter/Fireflies pattern):
-            // structure over raw transcript, owner→action→date on every action,
-            // [TBD] when unassigned, and a strict anti-hallucination QA rule.
-            const prompt =
-                `You are writing the canonical record of this meeting. Write meeting minutes in ${outLang} ` +
-                `for "${meetingTitle}" from the diarized transcript below, using EXACTLY these sections ` +
-                `as Markdown headings:\n\n` +
-                `## Summary\n1–3 sentences on why the meeting happened and the outcome.\n\n` +
-                `## Decisions\nOne bullet per decision, leading with the decision itself. Omit the section if none.\n\n` +
-                `## Action Items\nA Markdown table with columns | Owner | Action | Due |. ` +
-                `Every row MUST name an owner (use [TBD] if the meeting did not assign one) and a due date (use [TBD] if none).\n\n` +
-                `## Open Questions\nNumbered list of unresolved questions. Omit if none.\n\n` +
-                `## Notes\nKey quotes or context worth keeping. Keep it short.\n\n` +
-                `RULES: Prioritise decisions and action items over discussion. Attribute actions to the ` +
-                `speaker who owned them. NEVER invent attendees, owners, dates, or commitments that are ` +
-                `not supported by the transcript — when unknown, write [TBD]. Keep the whole document under ` +
-                `~600 words. Then commit it with your meeting minutes tool using meeting_id ${meetingId}.\n\n` +
-                `----- TRANSCRIPT -----\n${text}`;
-            await postTurn(opts, chatId, prompt, () => undefined);
+            const commitPrompt =
+                `Commit these meeting minutes exactly as written using your meeting minutes tool ` +
+                `with meeting_id ${meetingId}. Do not rewrite or summarise again — use this exact markdown:\n\n` +
+                minutes_md;
+            await postTurn(opts, chatId, commitPrompt, () => undefined);
             onChanged();
         } finally {
             setGenerating(false);
@@ -239,6 +225,17 @@ export function MeetingAudio({
                     </p>
                 );
             })}
+            {minutesPreview && (
+                <details
+                    open
+                    className="rounded-lg border border-[var(--line)] bg-[var(--surface-elevated)] p-3 text-sm"
+                >
+                    <summary className="cursor-pointer font-medium">{messages.minutesPreview}</summary>
+                    <pre className="mt-3 max-h-64 overflow-y-auto whitespace-pre-wrap font-sans leading-relaxed">
+                        {minutesPreview}
+                    </pre>
+                </details>
+            )}
             {transcripts.map((t) => {
                 const m = metaOf(t);
                 const segments = (m.segments as TranscriptSegment[] | undefined) ?? [];
