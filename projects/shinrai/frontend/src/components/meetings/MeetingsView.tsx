@@ -132,8 +132,6 @@ export function MeetingsView({
         };
     }, [refresh, refreshLocal]);
 
-    const now = new Date();
-
     /** Always land on a workspace: adhoc when empty, else today's first / upcoming / latest. */
     useEffect(() => {
         if (loading || selected) return;
@@ -142,15 +140,18 @@ export function MeetingsView({
             onSelect?.(adhocEvent);
             return;
         }
-        const today = events.filter((e) => groupOf(e, now) === "today");
-        const upcoming = events.filter((e) => groupOf(e, now) === "upcoming");
-        const past = events.filter((e) => groupOf(e, now) === "past");
+        const tick = new Date();
+        const today = events.filter((e) => groupOf(e, tick) === "today");
+        const upcoming = events.filter((e) => groupOf(e, tick) === "upcoming");
+        const past = events.filter((e) => groupOf(e, tick) === "past");
         const pick = today[0] ?? upcoming[0] ?? past[past.length - 1] ?? null;
         if (pick) {
             setSelected(pick);
             onSelect?.(pick);
         }
-    }, [loading, events, selected, adhocEvent, onSelect, now]);
+    }, [loading, events, selected, adhocEvent, onSelect]);
+
+    const now = new Date();
 
     const groups: { key: Group; label: string }[] = [
         { key: "today", label: messages.todayMeetings },
