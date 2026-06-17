@@ -46,6 +46,7 @@ function EmailPageInner() {
     const [loading, setLoading] = useState(true);
     const [rateLimited, setRateLimited] = useState(false);
     const [detailLoading, setDetailLoading] = useState(false);
+    const [detailError, setDetailError] = useState<string | null>(null);
     const [composeOpen, setComposeOpen] = useState(false);
     const [composeSeed, setComposeSeed] = useState<ComposeSeed | null>(null);
     const [pending, setPending] = useState<ApprovalRow[]>([]);
@@ -126,6 +127,7 @@ function EmailPageInner() {
         }
         let cancelled = false;
         setDetailLoading(true);
+        setDetailError(null);
         const wasUnread = threads.find((t) => t.thread_id === selectedId)?.unread;
 
         void getInboxThread(apiOpts, selectedId)
@@ -133,6 +135,7 @@ function EmailPageInner() {
                 if (cancelled) return;
                 setThread(detail);
                 setDetailLoading(false);
+                setDetailError(null);
 
                 if (wasUnread) {
                     void markInboxThreadRead(apiOpts, selectedId).then(() => {
@@ -159,7 +162,10 @@ function EmailPageInner() {
                 }
             })
             .catch(() => {
-                if (!cancelled) setThread(null);
+                if (!cancelled) {
+                    setThread(null);
+                    setDetailError(messages.emailThreadLoadFailed);
+                }
                 setDetailLoading(false);
             });
 
@@ -227,6 +233,14 @@ function EmailPageInner() {
         [apiOpts],
     );
 
+    const retryThreadLoad = useCallback(() => {
+        if (!selectedId) return;
+        setDetailError(null);
+        setThread(null);
+        setSelectedId(null);
+        queueMicrotask(() => setSelectedId(selectedId));
+    }, [selectedId]);
+
     return (
         <div className="workspace-page flex h-full min-h-0 flex-col">
             {rateLimited && (
@@ -270,6 +284,8 @@ function EmailPageInner() {
                     onSummarizeThread={summarizeThread}
                     loading={loading}
                     detailLoading={detailLoading}
+                    detailError={detailError}
+                    onRetryThread={retryThreadLoad}
                     connected={connected}
                     composeOpen={composeOpen}
                 />

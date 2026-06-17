@@ -157,6 +157,15 @@ export function inboxRouter(): Router {
         }
     });
 
+    async function googleTokenSilent(tenant: string, product: NonNullable<ReturnType<typeof productOf>>): Promise<string | null> {
+        try {
+            const tok = await getGoogleAccessToken(tenant, product);
+            return tok.accessToken;
+        } catch {
+            return null;
+        }
+    }
+
     function threadNeedsHtmlBackfill(threadId: string, tenant: string, product: NonNullable<ReturnType<typeof productOf>>): boolean {
         const h = getDb().open(tenant, product);
         const msgs = h.listThreadMessages(threadId);
@@ -168,22 +177,32 @@ export function inboxRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return;
         const tenant = tenantOf(res);
-        const needsHtml = threadNeedsHtmlBackfill(threadId, tenant, product);
-        if (!needsHtml && storeThread(req, res, threadId)) return;
-        const tok = await access(req, res);
-        if (!tok) {
-            // Stored text-only fallback when Google creds are broken (never 500).
-            if (storeThread(req, res, threadId)) return;
-            return;
+        const h = getDb().open(tenant, product);
+        const hasStore =
+            h.getInboxThread(threadId) !== null && h.listThreadMessages(threadId).length > 0;
+
+        // Best-effort HTML backfill (never blocks serving text-only store on token/upstream failure).
+        if (hasStore && threadNeedsHtmlBackfill(threadId, tenant, product)) {
+            const accessToken = await googleTokenSilent(tenant, product);
+            if (accessToken) {
+                try {
+                    upsertThreadDetail(h, await gmail.getThread(accessToken, threadId));
+                } catch (err) {
+                    // eslint-disable-next-line no-console
+                    console.error("[inbox] html backfill failed:", err);
+                }
+            }
         }
+        if (storeThread(req, res, threadId)) return;
+
+        const tok = await access(req, res);
+        if (!tok) return;
         try {
             const detail = await gmail.getThread(tok.accessToken, threadId);
-            const h = getDb().open(tenant, product);
             upsertThreadDetail(h, detail);
             if (storeThread(req, res, threadId)) return;
             res.json({ thread: detail });
         } catch (err) {
-            if (storeThread(req, res, threadId)) return;
             upstream502(res, "getThread", err);
         }
     });

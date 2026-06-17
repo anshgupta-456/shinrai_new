@@ -194,6 +194,8 @@ function EmailHtmlFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
 interface MessagePaneProps {
     thread: InboxThreadDetail | null;
     loading: boolean;
+    error?: string | null;
+    onRetry?: () => void;
 }
 
 function MessageSkeleton() {
@@ -215,7 +217,7 @@ function MessageSkeleton() {
     );
 }
 
-export function MessagePane({ thread, loading }: MessagePaneProps) {
+export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProps) {
     const { messages, locale, theme } = useApp();
     const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
 
@@ -252,6 +254,23 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
 
     if (loading) {
         return <MessageSkeleton />;
+    }
+    if (!thread && error) {
+        return (
+            <EmptyState
+                className="flex-1"
+                icon={<NavIconEmail className="h-7 w-7" />}
+                title={error}
+                description={messages.emailSelectHint}
+                action={
+                    onRetry ? (
+                        <button type="button" className="shinrai-btn shinrai-btn-primary" onClick={onRetry}>
+                            {messages.retryAnswer}
+                        </button>
+                    ) : undefined
+                }
+            />
+        );
     }
     if (!thread) {
         return (
@@ -677,6 +696,8 @@ interface EmailShellProps {
     onSummarizeThread: (threadId: string) => Promise<InboxThreadOverview>;
     loading: boolean;
     detailLoading: boolean;
+    detailError?: string | null;
+    onRetryThread?: () => void;
     connected: boolean;
     composeOpen?: boolean;
 }
@@ -854,6 +875,8 @@ export function EmailShell({
     onSummarizeThread,
     loading,
     detailLoading,
+    detailError,
+    onRetryThread,
     connected,
     composeOpen = false,
 }: EmailShellProps) {
@@ -1059,7 +1082,12 @@ export function EmailShell({
                             )}
                         </div>
                         <div className="email-gmail-thread-scroll">
-                            <MessagePane thread={thread} loading={detailLoading} />
+                            <MessagePane
+                                thread={thread}
+                                loading={detailLoading}
+                                error={detailError}
+                                onRetry={onRetryThread}
+                            />
                         </div>
                         {thread && (
                             <div className="email-gmail-bottom-actions email-gmail-bottom-actions--pinned">
