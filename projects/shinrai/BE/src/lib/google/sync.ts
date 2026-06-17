@@ -32,7 +32,8 @@ function toJson(v: unknown): string {
     return JSON.stringify(v ?? []);
 }
 
-function upsertThreadDetail(
+/** Persist a full Gmail thread (text + HTML bodies) into the ns store. */
+export function upsertThreadDetail(
     h: ReturnType<ReturnType<typeof getDb>["open"]>,
     detail: gmail.InboxThreadDetail,
 ): void {
@@ -56,6 +57,7 @@ function upsertThreadDetail(
             sent_at: m.date,
             snippet: m.body_text.slice(0, 200),
             body_text: m.body_text,
+            body_html: m.body_html ?? "",
         });
     }
 }

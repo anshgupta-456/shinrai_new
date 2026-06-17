@@ -132,14 +132,26 @@ export function MeetingsView({
         };
     }, [refresh, refreshLocal]);
 
+    const now = new Date();
+
+    /** Always land on a workspace: adhoc when empty, else today's first / upcoming / latest. */
     useEffect(() => {
-        if (!loading && events.length === 0 && !selected) {
+        if (loading || selected) return;
+        if (events.length === 0) {
             setSelected(adhocEvent);
             onSelect?.(adhocEvent);
+            return;
         }
-    }, [loading, events.length, selected, adhocEvent, onSelect]);
+        const today = events.filter((e) => groupOf(e, now) === "today");
+        const upcoming = events.filter((e) => groupOf(e, now) === "upcoming");
+        const past = events.filter((e) => groupOf(e, now) === "past");
+        const pick = today[0] ?? upcoming[0] ?? past[past.length - 1] ?? null;
+        if (pick) {
+            setSelected(pick);
+            onSelect?.(pick);
+        }
+    }, [loading, events, selected, adhocEvent, onSelect, now]);
 
-    const now = new Date();
     const groups: { key: Group; label: string }[] = [
         { key: "today", label: messages.todayMeetings },
         { key: "upcoming", label: messages.upcoming },
@@ -173,7 +185,27 @@ export function MeetingsView({
                         </button>
                     </div>
                 ) : (
-                    groups.map(({ key, label }) => {
+                    <>
+                    <div className="mb-4">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setSelected(adhocEvent);
+                                onSelect?.(adhocEvent);
+                            }}
+                            className={`shinrai-card shinrai-card-interactive mb-3 w-full p-3 text-left text-sm ${
+                                selected?.event_id === ADHOC_MEETING_ID
+                                    ? "border-[var(--accent)]"
+                                    : ""
+                            }`}
+                        >
+                            <span className="block font-medium">{messages.openAdhocMeeting}</span>
+                            <span className="text-xs text-[var(--color-muted)]">
+                                {messages.adhocMeetingHint}
+                            </span>
+                        </button>
+                    </div>
+                    {groups.map(({ key, label }) => {
                         const list = events.filter((e) => groupOf(e, now) === key);
                         if (list.length === 0) return null;
                         return (
@@ -210,7 +242,8 @@ export function MeetingsView({
                                 </ul>
                             </div>
                         );
-                    })
+                    })}
+                    </>
                 )}
             </section>
             <section className="min-w-0 flex-1 lg:min-h-0 lg:overflow-y-auto">

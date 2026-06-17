@@ -7,6 +7,7 @@ import { getDb } from "../db/shinraiDb.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "../lib/google/client.ts";
 import * as gmail from "../lib/google/gmail.ts";
+import { upsertThreadDetail } from "../lib/google/sync.ts";
 import { overviewFromCache, parseUiLocale, summarizeThreadForReader } from "../lib/google/triage.ts";
 import type { ShinraiHandle } from "../types/shinraiDb.d.ts";
 
@@ -156,14 +157,33 @@ export function inboxRouter(): Router {
         }
     });
 
+    function threadNeedsHtmlBackfill(threadId: string, tenant: string, product: NonNullable<ReturnType<typeof productOf>>): boolean {
+        const h = getDb().open(tenant, product);
+        const msgs = h.listThreadMessages(threadId);
+        return msgs.length > 0 && msgs.some((m) => !m.body_html?.trim());
+    }
+
     router.get("/inbox/threads/:id", requireAuth, async (req, res) => {
-        if (storeThread(req, res, req.params.id)) return;
+        const threadId = req.params.id;
+        const product = productOf(req, res);
+        if (product === null) return;
+        const tenant = tenantOf(res);
+        const needsHtml = threadNeedsHtmlBackfill(threadId, tenant, product);
+        if (!needsHtml && storeThread(req, res, threadId)) return;
         const tok = await access(req, res);
-        if (!tok) return;
+        if (!tok) {
+            // Stored text-only fallback when Google creds are broken (never 500).
+            if (storeThread(req, res, threadId)) return;
+            return;
+        }
         try {
-            const thread = await gmail.getThread(tok.accessToken, req.params.id);
-            res.json({ thread });
+            const detail = await gmail.getThread(tok.accessToken, threadId);
+            const h = getDb().open(tenant, product);
+            upsertThreadDetail(h, detail);
+            if (storeThread(req, res, threadId)) return;
+            res.json({ thread: detail });
         } catch (err) {
+            if (storeThread(req, res, threadId)) return;
             upstream502(res, "getThread", err);
         }
     });
