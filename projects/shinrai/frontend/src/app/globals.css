@@ -1667,21 +1667,62 @@ body {
     min-height: 0;
   }
 
-  /* Single-message / last expanded message: body fills scroll lane, iframe scrolls inside */
-  .email-gmail-messages > .email-gmail-message-item:only-child,
-  .email-gmail-messages > .email-gmail-message-item:last-child {
+  /* Solo thread: last (only) message fills the scroll lane */
+  .email-gmail-messages--solo > .email-gmail-message-item:only-child,
+  .email-gmail-messages--solo > .email-gmail-message-item:last-child {
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
   }
 
-  .email-gmail-message-item:last-child .email-gmail-message-header {
+  .email-gmail-messages--solo > .email-gmail-message-item:last-child .email-gmail-message-header {
     position: sticky;
     top: 0;
     z-index: 2;
     background: var(--surface);
     border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  }
+
+  /* Multi-message thread: stacked cards, content-sized bodies */
+  .email-gmail-messages--thread .email-gmail-message-item:not(.email-gmail-message-collapsed) {
+    background: color-mix(in srgb, var(--surface) 92%, var(--line));
+  }
+
+  .email-gmail-messages--thread .email-gmail-message-body--rich {
+    flex: none;
+    padding: 0 1rem 1rem;
+  }
+
+  .email-gmail-messages--thread .email-gmail-message-body-plain {
+    padding: 0.25rem 1.25rem 1rem;
+  }
+
+  .email-gmail-messages--thread .email-gmail-html-host {
+    flex: none;
+    border-radius: 0.5rem;
+    border: 1px solid var(--line);
+    overflow: hidden;
+    background: #ffffff;
+    box-shadow: var(--shadow-1);
+  }
+
+  .email-gmail-messages--thread .email-gmail-html-host-inner {
+    flex: none;
+    max-height: min(58vh, 640px);
+    overflow-y: auto;
+  }
+
+  .email-gmail-messages--thread .email-html-frame {
+    flex: none;
+    min-height: 5rem;
+    height: auto;
+    background: #ffffff;
+  }
+
+  .email-gmail-messages--solo .email-gmail-html-host {
+    flex: 1;
+    min-height: 0;
   }
 
   .email-gmail-message-body--rich {
@@ -1690,6 +1731,10 @@ body {
     display: flex;
     flex-direction: column;
     max-width: 100%;
+  }
+
+  .email-gmail-messages--thread .email-gmail-message-body--rich {
+    flex: none;
   }
 
   .email-gmail-html-host {
@@ -1779,14 +1824,17 @@ body {
     display: block;
     width: 100%;
     max-width: 100%;
-    flex: 1;
-    min-height: 12rem;
-    height: 100%;
     border: 0;
     border-radius: 0;
     box-shadow: none;
-    background: var(--surface);
     vertical-align: top;
+  }
+
+  .email-gmail-messages--solo .email-html-frame {
+    flex: 1;
+    min-height: 12rem;
+    height: 100%;
+    background: var(--surface);
   }
 
   .workspace-main > .email-gmail-reader-shell {

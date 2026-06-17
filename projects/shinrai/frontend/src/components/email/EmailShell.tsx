@@ -49,17 +49,17 @@ function decodeHtmlEntities(text: string): string {
     return ta.value;
 }
 
-function buildEmailSrcDoc(rawHtml: string, isDark: boolean): string {
-    const pageBg = isDark ? "#1f1c19" : "#ffffff";
+function buildEmailSrcDoc(rawHtml: string, _isDark: boolean): string {
+    // Marketing HTML is authored for light backgrounds — always use a light canvas
+    // inside our chrome (Gmail / Apple Mail pattern; dark chrome, faithful HTML).
+    const pageBg = "#ffffff";
     const reset =
         "html,body{margin:0;padding:0;width:100%!important;max-width:100%!important;height:auto;min-height:100%;background:" +
         pageBg +
         ";overflow-x:hidden!important;overflow-y:visible;}";
     const responsive =
         "*,*::before,*::after{box-sizing:border-box;}img,video,iframe,svg{max-width:100%!important;height:auto!important;}table{max-width:100%!important;}td,th{max-width:100%!important;word-wrap:break-word;overflow-wrap:anywhere;}@media only screen and (max-width:620px){table,tbody,tr,td,div{width:100%!important;max-width:100%!important;min-width:0!important;}}";
-    const skin = isDark
-        ? `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;color:#f5f0e8;}a{color:#e8a878;}`
-        : `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;color:#1c1917;}a{color:#c45c3e;}`;
+    const skin = `${reset}body{font-family:system-ui,sans-serif;line-height:1.5;color:#1c1917;}a{color:#c45c3e;}`;
     const stripped = rawHtml
         .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, "")
         .replace(/\son\w+\s*=\s*["'][^"']*["']/gi, "")
@@ -142,22 +142,69 @@ function buildForwardBody(thread: InboxThreadDetail): string {
         .join("\n\n");
 }
 
-function EmailHtmlFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
+function formatPlainBody(text: string): string {
+    const decoded = decodeHtmlEntities(text);
+    return decoded
+        .replace(/\r\n/g, "\n")
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+}
+
+function measureIframeContent(iframe: HTMLIFrameElement): number {
+    try {
+        const doc = iframe.contentDocument;
+        if (!doc?.body) return readerIframeMinHeight();
+        return Math.ceil(
+            Math.max(
+                doc.documentElement?.scrollHeight ?? 0,
+                doc.body.scrollHeight,
+                doc.body.offsetHeight,
+                80,
+            ),
+        );
+    } catch {
+        return readerIframeMinHeight();
+    }
+}
+
+function EmailHtmlFrame({
+    srcDoc,
+    title,
+    fillViewport = false,
+}: {
+    srcDoc: string;
+    title: string;
+    /** Solo-thread last message: grow with the reader scroll lane. */
+    fillViewport?: boolean;
+}) {
     const ref = useRef<HTMLIFrameElement>(null);
     const hostRef = useRef<HTMLDivElement | null>(null);
 
     const resize = useCallback(() => {
         const iframe = ref.current;
         const host = hostRef.current ?? iframe?.parentElement;
-        if (!iframe || !host) return;
+        if (!iframe) return;
 
-        const hostHeight = host.clientHeight;
+        const contentH = measureIframeContent(iframe);
         const minH = readerIframeMinHeight();
-        const height = hostHeight > 0 ? Math.max(hostHeight, minH) : minH;
+
+        if (fillViewport && host) {
+            const hostHeight = host.clientHeight;
+            const height =
+                hostHeight > 0 ? Math.max(hostHeight, minH, contentH) : Math.max(minH, contentH);
+            iframe.style.height = `${height}px`;
+        } else {
+            const cap = Math.min(
+                typeof window !== "undefined" ? window.innerHeight * 0.58 : 560,
+                640,
+            );
+            const height = Math.min(Math.max(contentH, minH), cap);
+            iframe.style.height = `${height}px`;
+        }
         iframe.style.width = "100%";
         iframe.style.maxWidth = "100%";
-        iframe.style.height = `${height}px`;
-    }, []);
+    }, [fillViewport]);
 
     useEffect(() => {
         const host = hostRef.current ?? ref.current?.parentElement;
@@ -285,9 +332,15 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
 
     const loc = locale === "ja" ? "ja-JP" : "en-US";
     const isDark = resolvedThemeDark(theme);
+    const multiMessage = thread.messages.length > 1;
+    const lastId = thread.messages[thread.messages.length - 1]?.message_id;
 
     return (
-        <div className="email-gmail-messages">
+        <div
+            className={
+                multiMessage ? "email-gmail-messages email-gmail-messages--thread" : "email-gmail-messages email-gmail-messages--solo"
+            }
+        >
             {thread.messages.map((m) => {
                 const htmlSource =
                     m.body_html || (looksLikeHtmlBody(m.body_text || "") ? m.body_text : "");
@@ -296,6 +349,7 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
                 const noticeInPlain = isHtmlOnlyNotice(m.body_text || "");
                 const noticeInHtml = hasRich && isHtmlOnlyNotice(m.body_html || "");
                 const expanded = expandedIds.has(m.message_id);
+                const isLast = m.message_id === lastId;
                 const snippet = (m.body_text || "").replace(/\s+/g, " ").trim().slice(0, 120);
                 const attachments = m.attachments ?? [];
 
@@ -306,11 +360,15 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
                     >
                         <header
                             className="email-gmail-message-header"
-                            onClick={() => !expanded && toggleExpanded(m.message_id)}
-                            role={expanded ? undefined : "button"}
-                            tabIndex={expanded ? undefined : 0}
+                            onClick={() => multiMessage && !expanded && toggleExpanded(m.message_id)}
+                            role={multiMessage && !expanded ? "button" : undefined}
+                            tabIndex={multiMessage && !expanded ? 0 : undefined}
                             onKeyDown={(e) => {
-                                if (!expanded && (e.key === "Enter" || e.key === " ")) {
+                                if (
+                                    multiMessage &&
+                                    !expanded &&
+                                    (e.key === "Enter" || e.key === " ")
+                                ) {
                                     e.preventDefault();
                                     toggleExpanded(m.message_id);
                                 }
@@ -367,7 +425,7 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
                             </div>
                         </header>
 
-                        {attachments.length > 0 && (
+                        {expanded && attachments.length > 0 && (
                             <div className="email-gmail-attachments" aria-label="Attachments">
                                 {attachments.map((att: InboxAttachment) => (
                                     <div
@@ -396,14 +454,15 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
                             </div>
                         )}
 
+                        {expanded && (
                         <div
                             className={
-                                showRich && expanded
+                                showRich
                                     ? "email-gmail-message-body email-gmail-message-body--rich"
                                     : "email-gmail-message-body"
                             }
                         >
-                            {(noticeInPlain || noticeInHtml) && expanded && (
+                            {(noticeInPlain || noticeInHtml) && (
                                 <div className="email-gmail-html-notice">
                                     {messages.emailHtmlOnlyNotice}
                                 </div>
@@ -416,14 +475,16 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
                                     <EmailHtmlFrame
                                         title={`email-${m.message_id}`}
                                         srcDoc={buildEmailSrcDoc(htmlSource, isDark)}
+                                        fillViewport={!multiMessage && isLast}
                                     />
                                 </div>
                             ) : (
                                 <div className="email-gmail-message-body-plain">
-                                    {decodeHtmlEntities(m.body_text || m.subject)}
+                                    {formatPlainBody(m.body_text || m.subject)}
                                 </div>
                             )}
                         </div>
+                        )}
                     </article>
                 );
             })}
