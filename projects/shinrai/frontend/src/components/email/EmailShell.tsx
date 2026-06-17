@@ -9,6 +9,7 @@ import { NavIconEmail } from "@/components/ui/NavIcons";
 import { useApp } from "@/lib/app-context";
 import { formatInboxDate, formatFileSize, parseSenderName, senderInitial } from "@/lib/emailFormat";
 import type { InboxAttachment, InboxThreadDetail, InboxThreadSummary } from "@/lib/coreClient";
+import type { ComposeSeed } from "@/components/email/ComposeModal";
 import {
     WorkspacePrimaryBtn,
     WorkspaceShell,
@@ -66,34 +67,9 @@ function buildEmailSrcDoc(rawHtml: string, isDark: boolean): string {
     return `<meta http-equiv="Content-Security-Policy" content="${EMAIL_HTML_CSP}"><base target="_blank" rel="noopener noreferrer"><style>${skin}${responsive}</style>${stripped}`;
 }
 
-function measureEmailDocHeight(doc: Document): number {
-    const body = doc.body;
-    const html = doc.documentElement;
-    let max = 0;
-    const bump = (v: number) => {
-        if (v > max) max = v;
-    };
-    bump(body.scrollHeight);
-    bump(body.offsetHeight);
-    bump(html.scrollHeight);
-    bump(html.offsetHeight);
-    bump(body.getBoundingClientRect().height);
-    body.querySelectorAll("img, table, tr, div, section, center").forEach((el) => {
-        bump(el.getBoundingClientRect().bottom);
-    });
-    body.querySelectorAll("img").forEach((img) => {
-        const el = img as HTMLImageElement;
-        if (el.naturalHeight > 0) {
-            bump(el.offsetTop + el.naturalHeight);
-        }
-        bump(el.offsetTop + el.offsetHeight);
-    });
-    return Math.ceil(Math.min(Math.max(max, 48), 12000));
-}
-
 function readerIframeMinHeight(): number {
-    if (typeof window === "undefined") return 480;
-    return Math.max(Math.floor(window.innerHeight * 0.62), 360);
+    if (typeof window === "undefined") return 280;
+    return Math.max(Math.floor(window.innerHeight * 0.35), 200);
 }
 
 function resolvedThemeDark(theme: string): boolean {
@@ -145,63 +121,72 @@ function scrollThreadIntoView(threadId: string) {
     document.getElementById(`email-thread-${threadId}`)?.scrollIntoView({ block: "nearest" });
 }
 
+function forwardSubject(subject: string): string {
+    const s = subject.trim();
+    if (/^(fwd|fw):/i.test(s)) return s;
+    return `Fwd: ${s}`;
+}
+
+function buildForwardBody(thread: InboxThreadDetail): string {
+    return thread.messages
+        .map((m) => {
+            const header =
+                `---------- Forwarded message ---------\n` +
+                `From: ${m.from}\n` +
+                `Date: ${m.date}\n` +
+                `Subject: ${m.subject}\n` +
+                `To: ${m.to}\n\n`;
+            return header + (m.body_text || "").trim();
+        })
+        .join("\n\n");
+}
+
 function EmailHtmlFrame({ srcDoc, title }: { srcDoc: string; title: string }) {
     const ref = useRef<HTMLIFrameElement>(null);
-    const observerRef = useRef<ResizeObserver | null>(null);
+    const hostRef = useRef<HTMLDivElement | null>(null);
 
     const resize = useCallback(() => {
         const iframe = ref.current;
-        const doc = iframe?.contentDocument;
-        if (!iframe || !doc?.body) return;
+        const host = hostRef.current ?? iframe?.parentElement;
+        if (!iframe || !host) return;
 
-        const apply = () => {
-            // Expand before measuring — a short iframe clips layout and under-reports height.
-            iframe.style.width = "100%";
-            iframe.style.maxWidth = "100%";
-            iframe.style.height = "10000px";
-            const contentHeight = measureEmailDocHeight(doc);
-            const height = Math.max(contentHeight, readerIframeMinHeight());
-            iframe.style.height = `${height}px`;
-        };
-
-        apply();
-
-        doc.querySelectorAll("img").forEach((img) => {
-            if (!img.complete) {
-                img.addEventListener("load", apply, { once: true });
-                img.addEventListener("error", apply, { once: true });
-            }
-        });
-
-        if (typeof ResizeObserver !== "undefined") {
-            observerRef.current?.disconnect();
-            observerRef.current = new ResizeObserver(apply);
-            observerRef.current.observe(doc.body);
-        }
+        const hostHeight = host.clientHeight;
+        const minH = readerIframeMinHeight();
+        const height = hostHeight > 0 ? Math.max(hostHeight, minH) : minH;
+        iframe.style.width = "100%";
+        iframe.style.maxWidth = "100%";
+        iframe.style.height = `${height}px`;
     }, []);
 
     useEffect(() => {
-        observerRef.current?.disconnect();
-        observerRef.current = null;
+        const host = hostRef.current ?? ref.current?.parentElement;
         resize();
-        const timers = [50, 200, 600, 1500, 3000].map((ms) => window.setTimeout(resize, ms));
+        const timers = [50, 200, 600].map((ms) => window.setTimeout(resize, ms));
+
+        let ro: ResizeObserver | undefined;
+        if (host && typeof ResizeObserver !== "undefined") {
+            ro = new ResizeObserver(() => resize());
+            ro.observe(host);
+        }
+
         return () => {
             timers.forEach((t) => window.clearTimeout(t));
-            observerRef.current?.disconnect();
-            observerRef.current = null;
+            ro?.disconnect();
         };
     }, [srcDoc, resize]);
 
     return (
-        <iframe
-            ref={ref}
-            title={title}
-            sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-            srcDoc={srcDoc}
-            className="email-html-frame"
-            scrolling="auto"
-            onLoad={resize}
-        />
+        <div ref={hostRef} className="email-gmail-html-host-inner">
+            <iframe
+                ref={ref}
+                title={title}
+                sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+                srcDoc={srcDoc}
+                className="email-html-frame"
+                scrolling="auto"
+                onLoad={resize}
+            />
+        </div>
     );
 }
 
@@ -446,30 +431,6 @@ export function MessagePane({ thread, loading }: MessagePaneProps) {
                     </article>
                 );
             })}
-            <div className="email-gmail-bottom-actions">
-                <button
-                    type="button"
-                    className="email-gmail-bottom-btn"
-                    onClick={() => dockAsk("email", messages.dockDraftReplyPrompt)}
-                >
-                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <polyline points="9 17 4 12 9 7" />
-                        <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
-                    </svg>
-                    <span>Reply</span>
-                </button>
-                <button
-                    type="button"
-                    className="email-gmail-bottom-btn"
-                    onClick={() => dockAsk("email", messages.dockDraftReplyPrompt)}
-                >
-                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <polyline points="17 17 22 12 17 7" />
-                        <path d="M4 18v-2a4 4 0 0 1 4-4h14" />
-                    </svg>
-                    <span>Forward</span>
-                </button>
-            </div>
         </div>
     );
 }
@@ -481,6 +442,8 @@ interface ThreadListProps {
     loading: boolean;
     composeOpen?: boolean;
     variant?: "compact" | "gmail";
+    query: string;
+    onQueryChange: (q: string) => void;
 }
 
 export function ThreadList({
@@ -490,9 +453,10 @@ export function ThreadList({
     loading,
     composeOpen = false,
     variant = "compact",
+    query,
+    onQueryChange,
 }: ThreadListProps) {
     const { messages, locale } = useApp();
-    const [query, setQuery] = useState("");
     const searchRef = useRef<HTMLInputElement>(null);
     const listRef = useRef<HTMLUListElement>(null);
 
@@ -592,11 +556,11 @@ export function ThreadList({
                     placeholder={searchPlaceholder}
                     aria-label={searchLabel}
                     value={query}
-                    onChange={(e) => setQuery(e.target.value)}
+                    onChange={(e) => onQueryChange(e.target.value)}
                     onKeyDown={(e) => {
                         if (e.key === "Escape") {
                             e.preventDefault();
-                            setQuery("");
+                            onQueryChange("");
                             (e.target as HTMLInputElement).blur();
                         }
                         if (e.key === "ArrowDown" && filtered.length > 0) {
@@ -737,52 +701,135 @@ interface EmailShellProps {
     onSelect: (id: string | null) => void;
     onRefresh: () => void;
     onCompose: () => void;
+    onForward: (seed: ComposeSeed) => void;
+    onArchiveThread: (threadId: string) => Promise<void>;
+    onTrashThread: (threadId: string) => Promise<void>;
+    onMarkThreadRead: (threadId: string) => Promise<void>;
+    onMarkThreadUnread: (threadId: string) => Promise<void>;
     loading: boolean;
     detailLoading: boolean;
     connected: boolean;
     composeOpen?: boolean;
 }
 
-function InboxTopbar({
-    threads,
-    onRefresh,
-    selectedId,
-    onBack,
-}: {
-    threads: InboxThreadSummary[];
-    onRefresh: () => void;
-    selectedId: string | null;
-    onBack?: () => void;
-}) {
+function ListTopbar({ onRefresh }: { onRefresh: () => void }) {
     const { messages } = useApp();
     return (
         <WorkspaceTopbar
             left={
+                <button
+                    type="button"
+                    className="email-gmail-action-btn"
+                    onClick={onRefresh}
+                    title={messages.refresh}
+                    aria-label={messages.refresh}
+                >
+                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
+                    </svg>
+                </button>
+            }
+        />
+    );
+}
+
+function ReaderToolbar({
+    currentIndex,
+    total,
+    unread,
+    busy,
+    onBack,
+    onRefresh,
+    onPrev,
+    onNext,
+    onArchive,
+    onTrash,
+    onToggleRead,
+}: {
+    currentIndex: number;
+    total: number;
+    unread: boolean;
+    busy: boolean;
+    onBack: () => void;
+    onRefresh: () => void;
+    onPrev: () => void;
+    onNext: () => void;
+    onArchive: () => void;
+    onTrash: () => void;
+    onToggleRead: () => void;
+}) {
+    const { messages } = useApp();
+    const pos = currentIndex >= 0 ? currentIndex + 1 : 0;
+
+    return (
+        <WorkspaceTopbar className="email-gmail-reader-toolbar"
+            left={
                 <>
-                    {onBack && (
-                        <button
-                            type="button"
-                            className="email-gmail-action-btn"
-                            onClick={onBack}
-                            title={messages.backToInbox}
-                            aria-label={messages.backToInbox}
-                        >
-                            <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                <line x1="19" y1="12" x2="5" y2="12" />
-                                <polyline points="12 19 5 12 12 5" />
-                            </svg>
-                        </button>
-                    )}
-                    {!selectedId && (
-                        <button type="button" className="email-gmail-checkbox" aria-label="Select all">
-                            <div className="w-2 h-2 rounded-sm bg-transparent" />
-                        </button>
-                    )}
+                    <button
+                        type="button"
+                        className="email-gmail-action-btn"
+                        onClick={onBack}
+                        title={messages.backToInbox}
+                        aria-label={messages.backToInbox}
+                    >
+                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <line x1="19" y1="12" x2="5" y2="12" />
+                            <polyline points="12 19 5 12 12 5" />
+                        </svg>
+                    </button>
+                    <button
+                        type="button"
+                        className="email-gmail-action-btn"
+                        disabled={busy}
+                        onClick={onArchive}
+                        title={messages.emailArchive}
+                        aria-label={messages.emailArchive}
+                    >
+                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <polyline points="21 8 12 13 3 8" />
+                            <rect x="3" y="4" width="18" height="4" rx="1" />
+                        </svg>
+                    </button>
+                    <button
+                        type="button"
+                        className="email-gmail-action-btn"
+                        disabled={busy}
+                        onClick={onTrash}
+                        title={messages.emailDelete}
+                        aria-label={messages.emailDelete}
+                    >
+                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <polyline points="3 6 5 6 21 6" />
+                            <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                            <path d="M10 11v6M14 11v6" />
+                            <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+                        </svg>
+                    </button>
+                    <button
+                        type="button"
+                        className="email-gmail-action-btn"
+                        disabled={busy}
+                        onClick={onToggleRead}
+                        title={unread ? messages.emailMarkRead : messages.emailMarkUnread}
+                        aria-label={unread ? messages.emailMarkRead : messages.emailMarkUnread}
+                    >
+                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            {unread ? (
+                                <path d="M22 12h-6l-2 3-2-3H2" />
+                            ) : (
+                                <>
+                                    <path d="M4 4h16v12H4z" />
+                                    <path d="m22 6-10 7L2 6" />
+                                </>
+                            )}
+                        </svg>
+                    </button>
                     <button
                         type="button"
                         className="email-gmail-action-btn"
                         onClick={onRefresh}
                         title={messages.refresh}
+                        aria-label={messages.refresh}
                     >
                         <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
@@ -791,11 +838,33 @@ function InboxTopbar({
                 </>
             }
             right={
-                <>
-                    <span>
-                        1-{threads.length} of {threads.length}
+                <div className="email-gmail-pagination">
+                    <span className="email-gmail-pagination-label">
+                        {pos} of {total}
                     </span>
-                </>
+                    <button
+                        type="button"
+                        className="email-gmail-action-btn"
+                        disabled={currentIndex <= 0}
+                        onClick={onPrev}
+                        aria-label="Previous"
+                    >
+                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <polyline points="15 18 9 12 15 6" />
+                        </svg>
+                    </button>
+                    <button
+                        type="button"
+                        className="email-gmail-action-btn"
+                        disabled={currentIndex < 0 || currentIndex >= total - 1}
+                        onClick={onNext}
+                        aria-label="Next"
+                    >
+                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                            <polyline points="9 18 15 12 9 6" />
+                        </svg>
+                    </button>
+                </div>
             }
         />
     );
@@ -808,13 +877,91 @@ export function EmailShell({
     onSelect,
     onRefresh,
     onCompose,
+    onForward,
+    onArchiveThread,
+    onTrashThread,
+    onMarkThreadRead,
+    onMarkThreadUnread,
     loading,
     detailLoading,
     connected,
     composeOpen = false,
 }: EmailShellProps) {
-    const { messages } = useApp();
-    const [activeFolder, setActiveFolder] = useState("inbox");
+    const { messages, locale } = useApp();
+    const [inboxQuery, setInboxQuery] = useState("");
+    const [toolbarBusy, setToolbarBusy] = useState(false);
+
+    const filteredThreads = useMemo(
+        () => threads.filter((t) => threadMatchesQuery(t, inboxQuery, locale)),
+        [threads, inboxQuery, locale],
+    );
+
+    const currentIndex = selectedId
+        ? filteredThreads.findIndex((t) => t.thread_id === selectedId)
+        : -1;
+
+    const selectedSummary =
+        selectedId ? threads.find((t) => t.thread_id === selectedId) : undefined;
+
+    const navigateAfterRemove = useCallback(
+        (removedId: string) => {
+            const idx = filteredThreads.findIndex((t) => t.thread_id === removedId);
+            if (idx < 0) {
+                onSelect(null);
+                return;
+            }
+            const remaining = filteredThreads.filter((t) => t.thread_id !== removedId);
+            if (remaining.length === 0) {
+                onSelect(null);
+                return;
+            }
+            const next = remaining[Math.min(idx, remaining.length - 1)];
+            onSelect(next.thread_id);
+        },
+        [filteredThreads, onSelect],
+    );
+
+    const runToolbarAction = useCallback(
+        async (fn: () => Promise<void>, removed = false) => {
+            if (!selectedId || toolbarBusy) return;
+            setToolbarBusy(true);
+            try {
+                await fn();
+                if (removed) navigateAfterRemove(selectedId);
+                onRefresh();
+            } finally {
+                setToolbarBusy(false);
+            }
+        },
+        [selectedId, toolbarBusy, navigateAfterRemove, onRefresh],
+    );
+
+    const goPrev = () => {
+        if (currentIndex > 0) onSelect(filteredThreads[currentIndex - 1].thread_id);
+    };
+
+    const goNext = () => {
+        if (currentIndex >= 0 && currentIndex < filteredThreads.length - 1) {
+            onSelect(filteredThreads[currentIndex + 1].thread_id);
+        }
+    };
+
+    const handleReply = () => {
+        if (!thread) return;
+        const prompt =
+            `Draft a polite reply to the email thread "${thread.subject}" using your email reply tool. ` +
+            messages.dockDraftReplyPrompt;
+        dockAsk("email", prompt);
+    };
+
+    const handleForward = () => {
+        if (!thread) return;
+        onForward({
+            mode: "forward",
+            subject: forwardSubject(thread.subject),
+            body: buildForwardBody(thread),
+        });
+    };
 
     if (!connected) {
         return (
@@ -831,14 +978,7 @@ export function EmailShell({
                 <span>{messages.compose}</span>
             </WorkspacePrimaryBtn>
             <nav className="workspace-folder-list" aria-label={messages.inboxFolder}>
-                <button
-                    type="button"
-                    className={`workspace-folder-item ${activeFolder === "inbox" ? "workspace-folder-item-active" : ""}`}
-                    onClick={() => {
-                        setActiveFolder("inbox");
-                        onSelect(null);
-                    }}
-                >
+                <button type="button" className="workspace-folder-item workspace-folder-item-active">
                     <div className="flex items-center gap-3">
                         <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <rect x="3" y="4" width="18" height="16" rx="2" />
@@ -850,44 +990,6 @@ export function EmailShell({
                         <span className="text-xs font-semibold">{threads.filter((t) => t.unread).length}</span>
                     )}
                 </button>
-                <button
-                    type="button"
-                    className={`workspace-folder-item ${activeFolder === "starred" ? "workspace-folder-item-active" : ""}`}
-                    onClick={() => setActiveFolder("starred")}
-                >
-                    <div className="flex items-center gap-3">
-                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
-                        </svg>
-                        <span>Starred</span>
-                    </div>
-                </button>
-                <button
-                    type="button"
-                    className={`workspace-folder-item ${activeFolder === "sent" ? "workspace-folder-item-active" : ""}`}
-                    onClick={() => setActiveFolder("sent")}
-                >
-                    <div className="flex items-center gap-3">
-                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <line x1="22" y1="2" x2="11" y2="13" />
-                            <polygon points="22 2 15 22 11 13 2 9 22 2" />
-                        </svg>
-                        <span>Sent</span>
-                    </div>
-                </button>
-                <button
-                    type="button"
-                    className={`workspace-folder-item ${activeFolder === "drafts" ? "workspace-folder-item-active" : ""}`}
-                    onClick={() => setActiveFolder("drafts")}
-                >
-                    <div className="flex items-center gap-3">
-                        <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                            <polyline points="14 2 14 8 20 8" />
-                        </svg>
-                        <span>Drafts</span>
-                    </div>
-                </button>
             </nav>
         </>
     );
@@ -896,7 +998,7 @@ export function EmailShell({
         <WorkspaceShell sidebar={folderSidebar} className="email-gmail-shell">
             {!selectedId ? (
                 <>
-                    <InboxTopbar threads={threads} onRefresh={onRefresh} selectedId={null} />
+                    <ListTopbar onRefresh={onRefresh} />
                     <div className="email-gmail-list min-h-0 flex-1">
                         <ThreadList
                             threads={threads}
@@ -905,13 +1007,15 @@ export function EmailShell({
                             loading={loading}
                             composeOpen={composeOpen}
                             variant="gmail"
+                            query={inboxQuery}
+                            onQueryChange={setInboxQuery}
                         />
                     </div>
                 </>
             ) : (
                 <div className="email-gmail-reader-shell min-h-0 flex-1">
                     <div className="email-gmail-list-pane">
-                        <InboxTopbar threads={threads} onRefresh={onRefresh} selectedId={selectedId} />
+                        <ListTopbar onRefresh={onRefresh} />
                         <ThreadList
                             threads={threads}
                             selectedId={selectedId}
@@ -919,18 +1023,70 @@ export function EmailShell({
                             loading={loading}
                             composeOpen={composeOpen}
                             variant="gmail"
+                            query={inboxQuery}
+                            onQueryChange={setInboxQuery}
                         />
                     </div>
                     <div className="email-gmail-reader-column">
-                        <InboxTopbar
-                            threads={threads}
-                            onRefresh={onRefresh}
-                            selectedId={selectedId}
-                            onBack={() => onSelect(null)}
-                        />
+                        <div className="email-gmail-reader-sticky-top">
+                            <ReaderToolbar
+                                currentIndex={currentIndex}
+                                total={filteredThreads.length}
+                                unread={selectedSummary?.unread ?? false}
+                                busy={toolbarBusy}
+                                onBack={() => onSelect(null)}
+                                onRefresh={onRefresh}
+                                onPrev={goPrev}
+                                onNext={goNext}
+                                onArchive={() =>
+                                    runToolbarAction(() => onArchiveThread(selectedId!), true)
+                                }
+                                onTrash={() =>
+                                    runToolbarAction(() => onTrashThread(selectedId!), true)
+                                }
+                                onToggleRead={() =>
+                                    runToolbarAction(() =>
+                                        selectedSummary?.unread
+                                            ? onMarkThreadRead(selectedId!)
+                                            : onMarkThreadUnread(selectedId!),
+                                    )
+                                }
+                            />
+                            {thread && (
+                                <div className="email-gmail-subject-bar">
+                                    <h1 className="email-gmail-thread-subject">{thread.subject}</h1>
+                                </div>
+                            )}
+                        </div>
                         <div className="email-gmail-thread-scroll">
                             <MessagePane thread={thread} loading={detailLoading} />
                         </div>
+                        {thread && (
+                            <div className="email-gmail-bottom-actions email-gmail-bottom-actions--pinned">
+                                <button
+                                    type="button"
+                                    className="email-gmail-bottom-btn"
+                                    onClick={handleReply}
+                                >
+                                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <polyline points="9 17 4 12 9 7" />
+                                        <path d="M20 18v-2a4 4 0 0 0-4-4H4" />
+                                    </svg>
+                                    <span>{messages.dockDraftReply}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    className="email-gmail-bottom-btn"
+                                    onClick={handleForward}
+                                >
+                                    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <polyline points="17 17 22 12 17 7" />
+                                        <path d="M4 18v-2a4 4 0 0 1 4-4h14" />
+                                    </svg>
+                                    <span>{messages.emailForward}</span>
+                                </button>
+                            </div>
+                        )}
                     </div>
                 </div>
             )}

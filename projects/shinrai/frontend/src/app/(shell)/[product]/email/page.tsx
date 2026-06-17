@@ -5,14 +5,18 @@ import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useApp } from "@/lib/app-context";
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { AssistantDock } from "@/components/dock/AssistantDock";
-import { ComposeModal } from "@/components/email/ComposeModal";
+import { ComposeModal, type ComposeSeed } from "@/components/email/ComposeModal";
 import { EmailShell } from "@/components/email/EmailShell";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import {
+    archiveInboxThread,
     getGoogleStatus,
     getInboxThread,
     listApprovals,
     listInboxThreads,
+    markInboxThreadRead,
+    markInboxThreadUnread,
+    trashInboxThread,
     RateLimitedError,
     type ApprovalRow,
     type InboxThreadDetail,
@@ -41,6 +45,7 @@ function EmailPageInner() {
     const [rateLimited, setRateLimited] = useState(false);
     const [detailLoading, setDetailLoading] = useState(false);
     const [composeOpen, setComposeOpen] = useState(false);
+    const [composeSeed, setComposeSeed] = useState<ComposeSeed | null>(null);
     const [pending, setPending] = useState<ApprovalRow[]>([]);
 
     const apiOpts = useMemo(
@@ -115,11 +120,70 @@ function EmailPageInner() {
             return;
         }
         setDetailLoading(true);
+        const wasUnread = threads.find((t) => t.thread_id === selectedId)?.unread;
         void getInboxThread(apiOpts, selectedId)
-            .then(setThread)
+            .then((detail) => {
+                setThread(detail);
+                if (wasUnread) {
+                    void markInboxThreadRead(apiOpts, selectedId).then(() => {
+                        setThreads((prev) =>
+                            prev.map((t) =>
+                                t.thread_id === selectedId ? { ...t, unread: false } : t,
+                            ),
+                        );
+                    });
+                }
+            })
             .catch(() => setThread(null))
             .finally(() => setDetailLoading(false));
     }, [apiOpts, selectedId]);
+
+    const openCompose = useCallback(() => {
+        setComposeSeed(null);
+        setComposeOpen(true);
+    }, []);
+
+    const openForward = useCallback((seed: ComposeSeed) => {
+        setComposeSeed(seed);
+        setComposeOpen(true);
+    }, []);
+
+    const closeCompose = useCallback(() => {
+        setComposeOpen(false);
+        setComposeSeed(null);
+    }, []);
+
+    const archiveThread = useCallback(
+        async (threadId: string) => {
+            if (!apiOpts) return;
+            await archiveInboxThread(apiOpts, threadId);
+        },
+        [apiOpts],
+    );
+
+    const trashThread = useCallback(
+        async (threadId: string) => {
+            if (!apiOpts) return;
+            await trashInboxThread(apiOpts, threadId);
+        },
+        [apiOpts],
+    );
+
+    const markRead = useCallback(
+        async (threadId: string) => {
+            if (!apiOpts) return;
+            await markInboxThreadRead(apiOpts, threadId);
+        },
+        [apiOpts],
+    );
+
+    const markUnread = useCallback(
+        async (threadId: string) => {
+            if (!apiOpts) return;
+            await markInboxThreadUnread(apiOpts, threadId);
+        },
+        [apiOpts],
+    );
 
     return (
         <div className="workspace-page flex h-full min-h-0 flex-col">
@@ -155,14 +219,19 @@ function EmailPageInner() {
                     selectedId={selectedId}
                     onSelect={setSelectedId}
                     onRefresh={() => void refresh()}
-                    onCompose={() => setComposeOpen(true)}
+                    onCompose={openCompose}
+                    onForward={openForward}
+                    onArchiveThread={archiveThread}
+                    onTrashThread={trashThread}
+                    onMarkThreadRead={markRead}
+                    onMarkThreadUnread={markUnread}
                     loading={loading}
                     detailLoading={detailLoading}
                     connected={connected}
                     composeOpen={composeOpen}
                 />
             </div>
-            <ComposeModal open={composeOpen} onClose={() => setComposeOpen(false)} />
+            <ComposeModal open={composeOpen} onClose={closeCompose} seed={composeSeed} />
             <AssistantDock
                 page="email"
                 context={

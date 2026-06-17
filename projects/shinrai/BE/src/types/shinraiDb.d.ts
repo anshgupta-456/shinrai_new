@@ -433,6 +433,8 @@ export interface ShinraiHandle {
     /** Threads in this ns, newest activity first. */
     listInboxThreads(limit?: number): InboxThreadRow[];
     getInboxThread(threadId: string): InboxThreadRow | null;
+    setInboxThreadUnread(threadId: string, unread: number): void;
+    deleteInboxThread(threadId: string): void;
 
     upsertInboxMessage(input: InboxMessageUpsert): InboxMessageRow;
     /** Messages of one thread in this ns, oldest first. */

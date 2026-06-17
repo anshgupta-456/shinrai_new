@@ -1316,7 +1316,9 @@ body {
   .email-gmail-reader-shell {
     display: grid;
     grid-template-columns: minmax(200px, 22rem) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
     min-height: 0;
+    height: 100%;
     flex: 1;
     overflow: hidden;
   }
@@ -1325,18 +1327,63 @@ body {
     display: flex;
     flex-direction: column;
     min-height: 0;
+    height: 100%;
+    overflow: hidden;
     border-right: 1px solid var(--line);
     background: var(--surface);
   }
 
   .email-gmail-reader-column {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
     min-height: 0;
+    height: 100%;
     min-width: 0;
-    flex: 1;
     overflow: hidden;
     max-width: 100%;
+    background: var(--surface);
+  }
+
+  .email-gmail-reader-sticky-top {
+    grid-row: 1;
+    flex-shrink: 0;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    z-index: 3;
+  }
+
+  .email-gmail-reader-toolbar {
+    border-bottom: none;
+  }
+
+  .email-gmail-subject-bar {
+    padding: 0.625rem 1.25rem 0.75rem;
+    min-width: 0;
+  }
+
+  .email-gmail-thread-subject {
+    font-size: 1.125rem;
+    font-weight: 500;
+    line-height: 1.35;
+    color: var(--fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .email-gmail-pagination {
+    display: flex;
+    align-items: center;
+    gap: 0.125rem;
+    font-size: 0.75rem;
+    color: var(--color-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .email-gmail-pagination-label {
+    margin-right: 0.25rem;
+    min-width: 3.5rem;
+    text-align: right;
   }
 
   @media (max-width: 1100px) {
@@ -1480,41 +1527,62 @@ body {
   }
 
   .email-gmail-thread-scroll {
+    grid-row: 2;
     min-height: 0;
-    flex: 1;
     overflow-y: auto;
     overflow-x: hidden;
     background: var(--surface);
+    display: flex;
+    flex-direction: column;
   }
 
   .email-gmail-messages {
     display: flex;
     flex-direction: column;
-    min-height: min-content;
+    flex: 1;
+    min-height: 0;
   }
 
+  /* Single-message / last expanded message: body fills scroll lane, iframe scrolls inside */
+  .email-gmail-messages > .email-gmail-message-item:only-child,
   .email-gmail-messages > .email-gmail-message-item:last-child {
     flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    min-height: calc(100dvh - 10.5rem);
+  }
+
+  .email-gmail-message-item:last-child .email-gmail-message-header {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: var(--surface);
+    border-bottom: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
   }
 
   .email-gmail-message-body--rich {
     flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    min-height: calc(100dvh - 13rem);
+    max-width: 100%;
   }
 
   .email-gmail-html-host {
     flex: 1;
+    min-height: 0;
+    max-width: 100%;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
-    min-height: calc(100dvh - 13rem);
-    max-width: 100%;
-    overflow-x: hidden;
     background: var(--surface);
+  }
+
+  .email-gmail-html-host-inner {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
   }
 
   .email-gmail-html-host[data-theme="dark"] {
@@ -1588,7 +1656,8 @@ body {
     width: 100%;
     max-width: 100%;
     flex: 1;
-    min-height: calc(100dvh - 13rem);
+    min-height: 12rem;
+    height: 100%;
     border: 0;
     border-radius: 0;
     box-shadow: none;
@@ -1596,7 +1665,13 @@ body {
     vertical-align: top;
   }
 
+  .workspace-main > .email-gmail-reader-shell {
+    height: 100%;
+    min-height: 0;
+  }
+
   .email-gmail-bottom-actions {
+    grid-row: 3;
     display: flex;
     align-items: center;
     gap: 0.5rem;
@@ -1604,8 +1679,13 @@ body {
     flex-wrap: wrap;
     padding: 0.75rem 1.25rem 1.25rem;
     border: none;
-    background: transparent;
+    background: var(--surface);
     max-width: 100%;
+    z-index: 3;
+  }
+
+  .email-gmail-bottom-actions--pinned {
+    border-top: 1px solid var(--line);
   }
 
   .email-inbox-search-row {

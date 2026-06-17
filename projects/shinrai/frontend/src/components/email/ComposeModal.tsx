@@ -9,27 +9,64 @@
 import { Modal } from "@/components/ui/Modal";
 import { dockAsk } from "@/components/dock/AssistantDock";
 import { useApp } from "@/lib/app-context";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+export type ComposeSeed = {
+    mode: "new" | "forward";
+    to?: string;
+    subject: string;
+    body: string;
+};
 
 interface ComposeModalProps {
     open: boolean;
     onClose: () => void;
+    seed?: ComposeSeed | null;
 }
 
-export function ComposeModal({ open, onClose }: ComposeModalProps) {
+export function ComposeModal({ open, onClose, seed = null }: ComposeModalProps) {
     const { messages } = useApp();
     const [to, setTo] = useState("");
     const [subject, setSubject] = useState("");
     const [body, setBody] = useState("");
 
+    useEffect(() => {
+        if (!open) return;
+        if (seed) {
+            setTo(seed.to ?? "");
+            setSubject(seed.subject);
+            setBody(seed.body);
+        } else {
+            setTo("");
+            setSubject("");
+            setBody("");
+        }
+    }, [open, seed]);
+
+    const isForward = seed?.mode === "forward";
+
     const submit = (e: React.FormEvent) => {
         e.preventDefault();
-        const prompt =
-            `Send a new email using your email tool. To: ${to.trim()}. ` +
-            `Subject: "${subject.trim()}". ` +
-            `Write the body in the recipient's language, conveying: ${body.trim()} ` +
-            `Mint the draft for my approval — do not claim it is sent until I approve.`;
-        dockAsk("email", prompt);
+        const toVal = to.trim();
+        const subjectVal = subject.trim();
+        const bodyVal = body.trim();
+
+        if (isForward) {
+            const prompt =
+                `Mint email_send_new_draft exactly as written — do not rewrite, translate, or improve the body. ` +
+                `To: ${toVal}. Subject: "${subjectVal}". ` +
+                `Body (verbatim):\n${bodyVal}\n` +
+                `Mint the draft for my approval — do not claim it is sent until I approve.`;
+            dockAsk("email", prompt);
+        } else {
+            const prompt =
+                `Send a new email using your email tool. To: ${toVal}. ` +
+                `Subject: "${subjectVal}". ` +
+                `Write the body in the recipient's language, conveying: ${bodyVal} ` +
+                `Mint the draft for my approval — do not claim it is sent until I approve.`;
+            dockAsk("email", prompt);
+        }
+
         setTo("");
         setSubject("");
         setBody("");
@@ -39,8 +76,8 @@ export function ComposeModal({ open, onClose }: ComposeModalProps) {
     return (
         <Modal
             open={open}
-            title={messages.composeTitle}
-            subtitle={messages.composeMoatNote}
+            title={isForward ? messages.composeForwardTitle : messages.composeTitle}
+            subtitle={isForward ? messages.composeForwardMoatNote : messages.composeMoatNote}
             onClose={onClose}
         >
             <form className="space-y-4" onSubmit={submit}>
@@ -72,9 +109,11 @@ export function ComposeModal({ open, onClose }: ComposeModalProps) {
                     <textarea
                         name="compose-body"
                         required
-                        rows={5}
+                        rows={isForward ? 10 : 5}
                         className="shinrai-field resize-y"
-                        placeholder={messages.composeBodyHint}
+                        placeholder={
+                            isForward ? undefined : messages.composeBodyHint
+                        }
                         value={body}
                         onChange={(e) => setBody(e.target.value)}
                     />
@@ -84,7 +123,7 @@ export function ComposeModal({ open, onClose }: ComposeModalProps) {
                         {messages.cancel}
                     </button>
                     <button type="submit" className="shinrai-btn shinrai-btn-primary">
-                        {messages.composeDraft}
+                        {isForward ? messages.composeForwardDraft : messages.composeDraft}
                     </button>
                 </div>
             </form>

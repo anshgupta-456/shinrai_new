@@ -934,6 +934,25 @@ class Handle implements ShinraiHandle {
             .get(...this.ns, threadId) ?? null) as InboxThreadRow | null;
     }
 
+    setInboxThreadUnread(threadId: string, unread: number): void {
+        this.db
+            .prepare(
+                `UPDATE inbox_threads SET unread = ? WHERE tenant_id = ? AND product = ? AND thread_id = ?`,
+            )
+            .run(unread, ...this.ns, threadId);
+    }
+
+    deleteInboxThread(threadId: string): void {
+        this.db
+            .prepare(
+                `DELETE FROM inbox_messages WHERE tenant_id = ? AND product = ? AND thread_id = ?`,
+            )
+            .run(...this.ns, threadId);
+        this.db
+            .prepare(`DELETE FROM inbox_threads WHERE tenant_id = ? AND product = ? AND thread_id = ?`)
+            .run(...this.ns, threadId);
+    }
+
     upsertInboxMessage(input: InboxMessageUpsert): InboxMessageRow {
         this.db
             .prepare(

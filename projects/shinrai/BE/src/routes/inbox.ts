@@ -7,6 +7,7 @@ import { getDb } from "../db/shinraiDb.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "../lib/google/client.ts";
 import * as gmail from "../lib/google/gmail.ts";
+import type { ShinraiHandle } from "../types/shinraiDb.d.ts";
 
 /** Defensive JSON-array parse of a persisted TEXT column. A malformed value must
  *  NEVER throw inside an async handler — an unhandled rejection kills the BE
@@ -151,6 +152,57 @@ export function inboxRouter(): Router {
         } catch (err) {
             upstream502(res, "getThread", err);
         }
+    });
+
+    async function mutateThread(
+        req: Request,
+        res: Response,
+        threadId: string,
+        mutate: (tok: string) => Promise<void>,
+        storePatch?: (h: ShinraiHandle) => void,
+    ): Promise<void> {
+        const product = productOf(req, res);
+        if (product === null) return;
+        const tenant = tenantOf(res);
+        const tok = await access(req, res);
+        if (!tok) return;
+        try {
+            await mutate(tok.accessToken);
+            const h = getDb().open(tenant, product);
+            if (storePatch) storePatch(h);
+            res.setHeader("Cache-Control", "no-store");
+            res.json({ ok: true });
+        } catch (err) {
+            upstream502(res, "mutateThread", err);
+        }
+    }
+
+    router.post("/inbox/threads/:id/archive", requireAuth, async (req, res) => {
+        const threadId = req.params.id;
+        await mutateThread(req, res, threadId, (tok) => gmail.archiveThread(tok, threadId), (h) => {
+            h.deleteInboxThread(threadId);
+        });
+    });
+
+    router.post("/inbox/threads/:id/trash", requireAuth, async (req, res) => {
+        const threadId = req.params.id;
+        await mutateThread(req, res, threadId, (tok) => gmail.trashThread(tok, threadId), (h) => {
+            h.deleteInboxThread(threadId);
+        });
+    });
+
+    router.post("/inbox/threads/:id/read", requireAuth, async (req, res) => {
+        const threadId = req.params.id;
+        await mutateThread(req, res, threadId, (tok) => gmail.markThreadRead(tok, threadId), (h) => {
+            h.setInboxThreadUnread(threadId, 0);
+        });
+    });
+
+    router.post("/inbox/threads/:id/unread", requireAuth, async (req, res) => {
+        const threadId = req.params.id;
+        await mutateThread(req, res, threadId, (tok) => gmail.markThreadUnread(tok, threadId), (h) => {
+            h.setInboxThreadUnread(threadId, 1);
+        });
     });
 
     return router;

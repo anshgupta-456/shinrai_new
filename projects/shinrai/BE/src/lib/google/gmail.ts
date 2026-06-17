@@ -333,6 +333,48 @@ export async function sendReply(
     return { message_id: sent.id };
 }
 
+/** Modify thread labels (archive, trash, read/unread). */
+export async function modifyThread(
+    accessToken: string,
+    threadId: string,
+    opts: { addLabelIds?: string[]; removeLabelIds?: string[] },
+): Promise<void> {
+    const res = await fetch(
+        `${GMAIL_BASE}/gmail/v1/users/me/threads/${encodeURIComponent(threadId)}/modify`,
+        {
+            method: "POST",
+            headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify({
+                addLabelIds: opts.addLabelIds ?? [],
+                removeLabelIds: opts.removeLabelIds ?? [],
+            }),
+        },
+    );
+    if (!res.ok) {
+        const detail = await res.text().catch(() => "");
+        throw new Error(`Gmail modifyThread failed: ${res.status} ${detail.slice(0, 300)}`);
+    }
+}
+
+export async function archiveThread(accessToken: string, threadId: string): Promise<void> {
+    await modifyThread(accessToken, threadId, { removeLabelIds: ["INBOX"] });
+}
+
+export async function trashThread(accessToken: string, threadId: string): Promise<void> {
+    await modifyThread(accessToken, threadId, { addLabelIds: ["TRASH"] });
+}
+
+export async function markThreadRead(accessToken: string, threadId: string): Promise<void> {
+    await modifyThread(accessToken, threadId, { removeLabelIds: ["UNREAD"] });
+}
+
+export async function markThreadUnread(accessToken: string, threadId: string): Promise<void> {
+    await modifyThread(accessToken, threadId, { addLabelIds: ["UNREAD"] });
+}
+
 /** users.getProfile — the current mailbox historyId (1 quota unit). */
 export async function getProfile(accessToken: string): Promise<{ history_id: string }> {
     const res = await fetch(`${GMAIL_BASE}/gmail/v1/users/me/profile`, {

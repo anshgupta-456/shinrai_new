@@ -554,6 +554,38 @@ export async function getInboxThread(
     return data.thread;
 }
 
+async function inboxThreadAction(
+    opts: ApiOptions,
+    threadId: string,
+    action: "archive" | "trash" | "read" | "unread",
+): Promise<void> {
+    const res = await apiFetch(
+        `/agent/inbox/threads/${encodeURIComponent(threadId)}/${action}`,
+        { method: "POST", headers: headers(opts) },
+    );
+    if (res.status === 429) throw new RateLimitedError("gmail rate limited");
+    if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || `inbox ${action} ${res.status}`);
+    }
+}
+
+export async function archiveInboxThread(opts: ApiOptions, threadId: string): Promise<void> {
+    await inboxThreadAction(opts, threadId, "archive");
+}
+
+export async function trashInboxThread(opts: ApiOptions, threadId: string): Promise<void> {
+    await inboxThreadAction(opts, threadId, "trash");
+}
+
+export async function markInboxThreadRead(opts: ApiOptions, threadId: string): Promise<void> {
+    await inboxThreadAction(opts, threadId, "read");
+}
+
+export async function markInboxThreadUnread(opts: ApiOptions, threadId: string): Promise<void> {
+    await inboxThreadAction(opts, threadId, "unread");
+}
+
 export interface CalendarEventSummary {
     event_id: string;
     title: string;
