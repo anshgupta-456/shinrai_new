@@ -1,5 +1,5 @@
 import { normalizeSuggestions, type AssistantSuggestion } from "./assistantSuggestions";
-import type { Product } from "./i18n";
+import type { Product, Locale } from "./i18n";
 import { isJwtExpired } from "./sessionAuth";
 
 export type { AssistantSuggestion };
@@ -9,6 +9,8 @@ const PRODUCT_HEADER = "x-shinrai-product";
 export interface ApiOptions {
     token: string;
     product: Product;
+    /** UI chrome locale — summaries and reader overview follow this, not email body language. */
+    locale?: Locale;
     signal?: AbortSignal;
 }
 
@@ -526,6 +528,12 @@ export interface InboxThreadOverview {
     bullets: string[];
     urgency: "urgent" | "normal" | "low";
     is_spam: boolean;
+    locale?: "en" | "ja";
+}
+
+function inboxLocaleQuery(opts: ApiOptions): string {
+    const loc = opts.locale === "ja" ? "ja" : "en";
+    return `locale=${encodeURIComponent(loc)}`;
 }
 
 export interface InboxThreadDetail {
@@ -553,10 +561,13 @@ export async function getInboxThread(
     opts: ApiOptions,
     threadId: string,
 ): Promise<InboxThreadDetail> {
-    const res = await apiFetch(`/agent/inbox/threads/${encodeURIComponent(threadId)}`, {
+    const res = await apiFetch(
+        `/agent/inbox/threads/${encodeURIComponent(threadId)}?${inboxLocaleQuery(opts)}`,
+        {
         headers: headers(opts),
         cache: "no-store",
-    });
+    },
+    );
     if (!res.ok) throw new Error(`getInboxThread ${res.status}`);
     const data = (await res.json()) as { thread: InboxThreadDetail };
     return data.thread;
@@ -599,9 +610,10 @@ export async function summarizeInboxThread(
     threadId: string,
     force = false,
 ): Promise<InboxThreadOverview> {
-    const q = force ? "?force=1" : "";
+    const q = new URLSearchParams({ locale: opts.locale === "ja" ? "ja" : "en" });
+    if (force) q.set("force", "1");
     const res = await apiFetch(
-        `/agent/inbox/threads/${encodeURIComponent(threadId)}/summarize${q}`,
+        `/agent/inbox/threads/${encodeURIComponent(threadId)}/summarize?${q}`,
         { method: "POST", headers: headers(opts) },
     );
     if (res.status === 429) throw new RateLimitedError("gmail rate limited");

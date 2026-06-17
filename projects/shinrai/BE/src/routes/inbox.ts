@@ -7,7 +7,7 @@ import { getDb } from "../db/shinraiDb.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "../lib/google/client.ts";
 import * as gmail from "../lib/google/gmail.ts";
-import { overviewFromCache, summarizeThreadForReader } from "../lib/google/triage.ts";
+import { overviewFromCache, parseUiLocale, summarizeThreadForReader } from "../lib/google/triage.ts";
 import type { ShinraiHandle } from "../types/shinraiDb.d.ts";
 
 /** Defensive JSON-array parse of a persisted TEXT column. A malformed value must
@@ -99,12 +99,13 @@ export function inboxRouter(): Router {
         return true;
     }
 
-    function threadOverview(h: ShinraiHandle, threadId: string) {
+    function threadOverview(h: ShinraiHandle, threadId: string, locale?: string) {
         const last = h.listThreadMessages(threadId).at(-1);
         if (!last) return undefined;
         const cache = h.getEmailAiCache(last.message_id);
         if (!cache) return undefined;
-        const overview = overviewFromCache(cache);
+        const uiLocale = parseUiLocale(locale);
+        const overview = overviewFromCache(cache, { locale: uiLocale });
         return overview ?? undefined;
     }
 
@@ -120,7 +121,7 @@ export function inboxRouter(): Router {
         // one live Gmail fetch repopulates HTML for rich marketing mail.
         const staleHtml = msgs.some((m) => !m.body_html && m.body_text.length > 80);
         if (staleHtml) return false;
-        const overview = threadOverview(h, threadId);
+        const overview = threadOverview(h, threadId, req.query.locale as string | undefined);
         res.setHeader("Cache-Control", "no-store");
         res.json({
             thread: {
@@ -223,8 +224,12 @@ export function inboxRouter(): Router {
         const tenant = tenantOf(res);
         const threadId = req.params.id;
         const force = req.query.force === "1" || req.query.force === "true";
+        const locale = parseUiLocale(req.query.locale ?? req.query.lang);
         try {
-            const overview = await summarizeThreadForReader(tenant, product, threadId, { force });
+            const overview = await summarizeThreadForReader(tenant, product, threadId, {
+                force,
+                locale,
+            });
             if (!overview) {
                 res.status(503).json({ error: "summarize_unavailable" });
                 return;

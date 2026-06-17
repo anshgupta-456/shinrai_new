@@ -38,7 +38,7 @@ export default function EmailPage() {
 function EmailPageInner() {
     useProductSegmentGuard("corporate");
     const params = useSearchParams();
-    const { messages, session, product } = useApp();
+    const { messages, session, product, locale } = useApp();
     const [connected, setConnected] = useState(false);
     const [threads, setThreads] = useState<InboxThreadSummary[]>([]);
     const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -51,8 +51,8 @@ function EmailPageInner() {
     const [pending, setPending] = useState<ApprovalRow[]>([]);
 
     const apiOpts = useMemo(
-        () => (session ? { token: session.token, product: session.product } : null),
-        [session?.token, session?.product],
+        () => (session ? { token: session.token, product: session.product, locale } : null),
+        [session?.token, session?.product, locale],
     );
 
     const refreshPending = useCallback(async () => {
@@ -124,8 +124,17 @@ function EmailPageInner() {
         setDetailLoading(true);
         const wasUnread = threads.find((t) => t.thread_id === selectedId)?.unread;
         void getInboxThread(apiOpts, selectedId)
-            .then((detail) => {
-                setThread(detail);
+            .then(async (detail) => {
+                let final = detail;
+                if (!detail.overview) {
+                    try {
+                        const overview = await summarizeInboxThread(apiOpts, selectedId);
+                        final = { ...detail, overview };
+                    } catch {
+                        // fail-soft — pill remains for manual summarize
+                    }
+                }
+                setThread(final);
                 if (wasUnread) {
                     void markInboxThreadRead(apiOpts, selectedId).then(() => {
                         setThreads((prev) =>
@@ -138,7 +147,7 @@ function EmailPageInner() {
             })
             .catch(() => setThread(null))
             .finally(() => setDetailLoading(false));
-    }, [apiOpts, selectedId]);
+    }, [apiOpts, selectedId, threads]);
 
     const openCompose = useCallback(() => {
         setComposeSeed(null);

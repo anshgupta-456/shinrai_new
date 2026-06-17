@@ -34,12 +34,20 @@ export interface TriageVerdict {
     event_candidate?: unknown;
 }
 
+/** UI chrome locale — summaries follow this, not the email body language. */
+export type UiLocale = "en" | "ja";
+
+export function parseUiLocale(raw: unknown): UiLocale {
+    return raw === "ja" ? "ja" : "en";
+}
+
 /** Reader inline overview (Gmail AI Overview shape) — advisory display only. */
 export interface ThreadOverview {
     message_id: string;
     bullets: string[];
     urgency: "urgent" | "normal" | "low";
     is_spam: boolean;
+    locale: UiLocale;
 }
 
 function validVerdict(v: unknown): TriageVerdict | null {
@@ -67,16 +75,43 @@ function parseModelMeta(raw: string): Record<string, unknown> {
     }
 }
 
+function outputLocaleFromMeta(meta: Record<string, unknown>): UiLocale | null {
+    if (meta.output_locale === "ja") return "ja";
+    if (meta.output_locale === "en") return "en";
+    return null;
+}
+
+/** Legacy triage rows without output_locale are treated as English. */
+export function overviewMatchesLocale(
+    cache: { model_meta: string },
+    want: UiLocale,
+): boolean {
+    const cached = outputLocaleFromMeta(parseModelMeta(cache.model_meta));
+    if (cached === null) return want === "en";
+    return cached === want;
+}
+
+function summaryLocaleDirective(locale: UiLocale): string {
+    return locale === "ja"
+        ? "Write the summary and ALL bullets in Japanese regardless of the email's language. Translate faithfully if needed."
+        : "Write the summary and ALL bullets in English regardless of the email's language. Translate faithfully if needed.";
+}
+
 /** Map a cache row to the reader overview card (bullets when present, else one-line summary). */
-export function overviewFromCache(cache: {
-    message_id: string;
-    summary: string;
-    urgency: string;
-    is_spam: number;
-    model_meta: string;
-}): ThreadOverview | null {
+export function overviewFromCache(
+    cache: {
+        message_id: string;
+        summary: string;
+        urgency: string;
+        is_spam: number;
+        model_meta: string;
+    },
+    opts?: { locale?: UiLocale },
+): ThreadOverview | null {
     if (!cache.summary?.trim()) return null;
     const meta = parseModelMeta(cache.model_meta);
+    const locale = opts?.locale ?? outputLocaleFromMeta(meta) ?? "en";
+    if (opts?.locale && !overviewMatchesLocale(cache, opts.locale)) return null;
     const rawBullets = meta.overview_bullets;
     const bullets =
         Array.isArray(rawBullets)
@@ -91,6 +126,7 @@ export function overviewFromCache(cache: {
         bullets: bullets.length > 0 ? bullets.slice(0, 6) : [cache.summary.trim()],
         urgency,
         is_spam: cache.is_spam === 1,
+        locale,
     };
 }
 
@@ -98,6 +134,7 @@ async function classifyOverview(
     subject: string,
     fromAddr: string,
     body: string,
+    locale: UiLocale,
 ): Promise<{ bullets: string[]; urgency: "urgent" | "normal" | "low"; is_spam: boolean } | null> {
     const content = await llmComplete(
         [
@@ -105,8 +142,9 @@ async function classifyOverview(
                 role: "user",
                 content:
                     `Summarize this email for a busy professional. Respond ONLY with JSON ` +
-                    `{"bullets":["2-4 short bullets in the email's language — facts, times, action items"],` +
-                    `"urgency":"urgent|normal|low","is_spam":true|false}.\n` +
+                    `{"bullets":["2-4 short bullets — facts, times, action items"],` +
+                    `"urgency":"urgent|normal|low","is_spam":true|false}. ` +
+                    `${summaryLocaleDirective(locale)}\n` +
                     `From: ${fromAddr.slice(0, 200)}\nSubject: ${subject.slice(0, 300)}\n` +
                     `${FENCE_OPEN}\n${body.slice(0, BODY_CAP)}\n${FENCE_CLOSE}`,
             },
@@ -138,7 +176,7 @@ export async function summarizeThreadForReader(
     tenantId: string,
     product: Product,
     threadId: string,
-    opts?: { force?: boolean },
+    opts?: { force?: boolean; locale?: UiLocale },
 ): Promise<ThreadOverview | null> {
     const h = getDb().open(tenantId, product);
     const t = h.getInboxThread(threadId);
@@ -147,21 +185,26 @@ export async function summarizeThreadForReader(
     const last = msgs.at(-1);
     if (!last) return null;
 
+    const locale = parseUiLocale(opts?.locale);
     const existing = h.getEmailAiCache(last.message_id);
     const force = opts?.force === true;
-    if (!force && existing) {
+    if (!force && existing && overviewMatchesLocale(existing, locale)) {
         const meta = parseModelMeta(existing.model_meta);
         if (Array.isArray(meta.overview_bullets) && meta.overview_bullets.length > 0) {
-            return overviewFromCache(existing);
+            return overviewFromCache(existing, { locale });
         }
     }
 
     const body = last.body_text || t.snippet || "";
-    const overview = await classifyOverview(t.subject, last.from_addr, body);
+    const overview = await classifyOverview(t.subject, last.from_addr, body, locale);
     let verdict: TriageVerdict | null = null;
     if (overview === null) {
-        verdict = await classify(t.subject, last.from_addr, body);
-        if (verdict === null) return existing ? overviewFromCache(existing) : null;
+        verdict = await classify(t.subject, last.from_addr, body, locale);
+        if (verdict === null) {
+            return existing && overviewMatchesLocale(existing, locale)
+                ? overviewFromCache(existing, { locale })
+                : null;
+        }
     }
 
     const bullets = overview?.bullets ?? (verdict ? [verdict.summary] : []);
@@ -174,6 +217,7 @@ export async function summarizeThreadForReader(
         ...prevMeta,
         model: "shinrai-fastlane",
         v: 2,
+        output_locale: locale,
         overview_bullets: bullets,
         ...(candidate ? { event_candidate: candidate } : {}),
     });
@@ -188,10 +232,15 @@ export async function summarizeThreadForReader(
     });
 
     const row = h.getEmailAiCache(last.message_id);
-    return row ? overviewFromCache(row) : null;
+    return row ? overviewFromCache(row, { locale }) : null;
 }
 
-async function classify(subject: string, fromAddr: string, body: string): Promise<TriageVerdict | null> {
+async function classify(
+    subject: string,
+    fromAddr: string,
+    body: string,
+    locale: UiLocale = "en",
+): Promise<TriageVerdict | null> {
     // FAST LANE: triage is classification (low-stakes) — runs on Qwopus (~100 tok/s)
     // instead of the 26B. response_format json_object stays load-bearing; thinking OFF.
     const content = await llmComplete(
@@ -199,8 +248,9 @@ async function classify(subject: string, fromAddr: string, body: string): Promis
             {
                 role: "user",
                 content:
-                    `Triage this email for a busy professional. Respond ONLY with JSON ` +
-                    `{"summary":"one line, in the email's language","urgency":"urgent|normal|low",` +
+                    `Triage this email for a busy professional. ${summaryLocaleDirective(locale)} ` +
+                    `Respond ONLY with JSON ` +
+                    `{"summary":"one line","urgency":"urgent|normal|low",` +
                     `"is_spam":true|false,"suggested_reply":"short courteous reply in the sender's language, or empty",` +
                     `"event_candidate":null OR {"title":"…","starts_at":"ISO-8601","ends_at":"ISO-8601","location":"…"} ` +
                     `ONLY when the email genuinely proposes a meeting/event with a concrete time (never for newsletters/ads)}.\n` +
@@ -236,7 +286,7 @@ export async function triageInboxOnce(
             skippedCached += 1;
             continue;
         }
-        const verdict = await classify(t.subject, last.from_addr, last.body_text || t.snippet);
+        const verdict = await classify(t.subject, last.from_addr, last.body_text || t.snippet, "en");
         if (verdict === null) continue; // honest skip — retried next tick
         const candidate = !verdict.is_spam ? validCandidate(verdict.event_candidate) : null;
         h.upsertEmailAiCache({
@@ -248,6 +298,7 @@ export async function triageInboxOnce(
             model_meta: JSON.stringify({
                 model: "shinrai-genius",
                 v: 1,
+                output_locale: "en",
                 ...(candidate ? { event_candidate: candidate } : {}),
             }),
         });
