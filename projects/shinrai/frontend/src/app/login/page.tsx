@@ -94,10 +94,9 @@ export default function LoginPage() {
         <button
             type="button"
             onClick={() => setProduct(p)}
-            className={`flex-1 rounded-xl border px-4 py-2.5 text-sm font-medium transition
-                ${product === p
-                    ? "border-[var(--color-terracotta)] bg-[color-mix(in_srgb,var(--color-terracotta)_12%,transparent)] text-[var(--color-ink)]"
-                    : "border-[color-mix(in_srgb,var(--color-ink)_12%,transparent)] bg-white/60 text-[var(--color-muted)] hover:bg-white/80"}`}
+            className={`login-segment flex-1 rounded-xl border px-4 py-2.5 text-sm font-medium transition ${
+                product === p ? "login-segment-active" : ""
+            }`}
             aria-pressed={product === p}
         >
             {label}
@@ -136,11 +135,13 @@ export default function LoginPage() {
                 </p>
 
                 {/* Mode tabs */}
-                <div className="mb-5 flex rounded-xl border border-[color-mix(in_srgb,var(--color-ink)_10%,transparent)] bg-white/60 p-1">
+                <div className="login-mode-tabs mb-5 flex rounded-xl p-1">
                     <button
                         type="button"
                         onClick={() => setMode("signin")}
-                        className={`flex-1 rounded-lg py-1.5 text-sm font-medium ${mode === "signin" ? "bg-white shadow-sm" : "text-[var(--color-muted)]"}`}
+                        className={`login-mode-tab flex-1 rounded-lg py-1.5 text-sm font-medium transition ${
+                            mode === "signin" ? "login-mode-tab-active" : ""
+                        }`}
                         aria-pressed={mode === "signin"}
                     >
                         {messages.signIn}
@@ -148,7 +149,9 @@ export default function LoginPage() {
                     <button
                         type="button"
                         onClick={() => setMode("signup")}
-                        className={`flex-1 rounded-lg py-1.5 text-sm font-medium ${mode === "signup" ? "bg-white shadow-sm" : "text-[var(--color-muted)]"}`}
+                        className={`login-mode-tab flex-1 rounded-lg py-1.5 text-sm font-medium transition ${
+                            mode === "signup" ? "login-mode-tab-active" : ""
+                        }`}
                         aria-pressed={mode === "signup"}
                     >
                         {messages.signUp}
@@ -223,7 +226,7 @@ export default function LoginPage() {
                         {messages.devLogin} {showDev ? "▾" : "▸"}
                     </button>
                     {showDev && (
-                        <form onSubmit={submitDev} className="mt-3 space-y-3 rounded-xl border border-[color-mix(in_srgb,var(--color-ink)_8%,transparent)] bg-white/40 p-3">
+                        <form onSubmit={submitDev} className="login-dev-panel mt-3 space-y-3 rounded-xl border p-3">
                             <label className="block text-sm">
                                 <span className="mb-1 block text-xs font-medium">{messages.tenant}</span>
                                 <input

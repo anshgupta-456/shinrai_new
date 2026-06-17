@@ -13,6 +13,13 @@ export interface InboxThreadSummary {
     label_ids: string[];
 }
 
+export interface InboxAttachment {
+    attachment_id: string;
+    filename: string;
+    mime_type: string;
+    size: number;
+}
+
 export interface InboxMessage {
     message_id: string;
     from: string;
@@ -22,6 +29,7 @@ export interface InboxMessage {
     body_text: string;
     /** Rich HTML body when the original message provided a text/html part (preferred for display). */
     body_html?: string;
+    attachments?: InboxAttachment[];
 }
 
 export interface InboxThreadDetail {
@@ -94,8 +102,22 @@ function decodeHtml(part: GmailPart): string {
 
 interface GmailPart {
     mimeType?: string;
-    body?: { data?: string; size?: number };
+    filename?: string;
+    body?: { data?: string; size?: number; attachmentId?: string };
     parts?: GmailPart[];
+}
+
+function collectAttachments(part: GmailPart, out: InboxAttachment[]): void {
+    const filename = part.filename?.trim();
+    if (filename && part.body?.attachmentId) {
+        out.push({
+            attachment_id: part.body.attachmentId,
+            filename,
+            mime_type: mimeBase(part.mimeType) || "application/octet-stream",
+            size: part.body.size ?? 0,
+        });
+    }
+    for (const child of part.parts ?? []) collectAttachments(child, out);
 }
 
 interface GmailMessage {
@@ -122,6 +144,8 @@ function mapMessage(msg: GmailMessage): InboxMessage {
     const payload = msg.payload ?? {};
     const bodyText = decodeBody(payload);
     const bodyHtml = decodeHtml(payload) || undefined;
+    const attachments: InboxAttachment[] = [];
+    collectAttachments(payload, attachments);
 
     return {
         message_id: msg.id,
@@ -131,6 +155,7 @@ function mapMessage(msg: GmailMessage): InboxMessage {
         date: new Date(Number(msg.internalDate ?? 0)).toISOString(),
         body_text: bodyText,
         ...(bodyHtml ? { body_html: bodyHtml } : {}),
+        ...(attachments.length > 0 ? { attachments } : {}),
     };
 }
 

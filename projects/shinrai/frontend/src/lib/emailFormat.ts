@@ -39,3 +39,11 @@ export function formatInboxDate(iso: string, locale: "en" | "ja"): string {
     }
     return d.toLocaleDateString(loc, { month: "short", day: "numeric", year: "numeric" });
 }
+
+/** Human-readable attachment size for Gmail-style chips. */
+export function formatFileSize(bytes: number): string {
+    if (!bytes || bytes < 0) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10_240 ? 1 : 0)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}

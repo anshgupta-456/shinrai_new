@@ -3,12 +3,10 @@
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useApp } from "@/lib/app-context";
-import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { ComposeModal } from "@/components/email/ComposeModal";
 import { EmailShell } from "@/components/email/EmailShell";
-import { PageHeader } from "@/components/ui/PageHeader";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import {
     getGoogleStatus,
@@ -45,14 +43,10 @@ function EmailPageInner() {
     const [composeOpen, setComposeOpen] = useState(false);
     const [pending, setPending] = useState<ApprovalRow[]>([]);
 
-    // render-loop CLASS guard (2026-06-11/12 gotcha): apiOpts must be
-    // referentially stable or every effect depending on it refetches forever
     const apiOpts = useMemo(
         () => (session ? { token: session.token, product: session.product } : null),
         [session?.token, session?.product],
     );
-
-    const unreadCount = useMemo(() => threads.filter((t) => t.unread).length, [threads]);
 
     const refreshPending = useCallback(async () => {
         if (!apiOpts) return;
@@ -107,9 +101,7 @@ function EmailPageInner() {
 
     useEffect(() => {
         const thread = params.get("thread");
-        if (thread) {
-            setSelectedId(thread);
-        }
+        if (thread) setSelectedId(thread);
     }, [params]);
 
     useEffect(() => {
@@ -129,82 +121,17 @@ function EmailPageInner() {
             .finally(() => setDetailLoading(false));
     }, [apiOpts, selectedId]);
 
-    const statusLine = messages.agentEmailStatus
-        .replace("{total}", String(threads.length))
-        .replace("{unread}", String(unreadCount));
-
-    const signals = [
-        ...(unreadCount > 0
-            ? [
-                  {
-                      count: unreadCount,
-                      label: messages.needsYou,
-                      onClick: () => {
-                          const next = threads.find((t) => t.unread);
-                          if (next) setSelectedId(next.thread_id);
-                      },
-                  },
-              ]
-            : []),
-        ...(pending.length > 0
-            ? [
-                  {
-                      count: pending.length,
-                      label: messages.agentEmailPending,
-                      onClick: () => {
-                          document.getElementById("email-pending-approvals")?.scrollIntoView({
-                              behavior: "smooth",
-                              block: "nearest",
-                          });
-                      },
-                  },
-              ]
-            : []),
-    ];
-
     return (
-        <div className="flex h-full min-h-0 flex-col">
-            {!selectedId && (
-                <PageHeader
-                    title={messages.email}
-                    subtitle={messages.emailSubtitle}
-                    actions={
-                        connected ? (
-                            <button
-                                type="button"
-                                className="shinrai-btn shinrai-btn-primary text-sm"
-                                onClick={() => setComposeOpen(true)}
-                            >
-                                {messages.compose}
-                            </button>
-                        ) : undefined
-                    }
-                />
-            )}
+        <div className="workspace-page flex h-full min-h-0 flex-col">
             {rateLimited && (
-                <p className="shrink-0 border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--color-gold)_10%,transparent)] px-4 py-2 text-sm">
+                <p className="shrink-0 border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--color-gold)_10%,transparent)] px-3 py-2 text-sm">
                     {messages.gmailRateLimited}
                 </p>
-            )}
-            {connected && !selectedId && (
-                <div className="shrink-0 px-4 pt-3 md:px-5">
-                    <AgentBriefing
-                        page="email"
-                        status={statusLine}
-                        signals={signals}
-                        loading={loading}
-                        actions={[
-                            { label: messages.agentEmailCatchUp, prompt: messages.agentEmailCatchUpPrompt },
-                            { label: messages.agentEmailTriage, prompt: messages.agentEmailTriagePrompt },
-                            { label: messages.dockDraftReply, prompt: messages.dockDraftReplyPrompt },
-                        ]}
-                    />
-                </div>
             )}
             {pending.length > 0 && (
                 <div
                     id="email-pending-approvals"
-                    className="stagger-in shrink-0 space-y-2 border-b border-[var(--line)] px-4 py-3 md:px-5"
+                    className="stagger-in shrink-0 space-y-2 border-b border-[var(--line)] px-3 py-2"
                 >
                     {pending.map((d) => (
                         <ApprovalCard
@@ -246,10 +173,7 @@ function EmailPageInner() {
                               .join("\n---\n")
                               .slice(0, 5000)
                         : threads.length > 0
-                          ? `Inbox overview: ${threads.length} threads, ${unreadCount} unread. Recent: ${threads
-                                .slice(0, 8)
-                                .map((t) => `"${t.subject}" from ${t.from}${t.unread ? " [UNREAD]" : ""}`)
-                                .join("; ")}`
+                          ? `Inbox overview: ${threads.length} threads, ${threads.filter((t) => t.unread).length} unread.`
                           : null
                 }
                 suggestions={[

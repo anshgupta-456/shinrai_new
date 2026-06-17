@@ -502,6 +502,13 @@ export interface InboxThreadSummary {
     unread: boolean;
 }
 
+export interface InboxAttachment {
+    attachment_id: string;
+    filename: string;
+    mime_type: string;
+    size: number;
+}
+
 export interface InboxMessage {
     message_id: string;
     from: string;
@@ -511,6 +518,7 @@ export interface InboxMessage {
     body_text: string;
     /** Present when the original email had a rich text/html part. */
     body_html?: string;
+    attachments?: InboxAttachment[];
 }
 
 export interface InboxThreadDetail {
