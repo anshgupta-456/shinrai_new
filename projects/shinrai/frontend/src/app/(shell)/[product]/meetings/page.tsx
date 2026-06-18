@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { MeetingsView } from "@/components/meetings/MeetingsView";
-import { EmptyState } from "@/components/ui/EmptyState";
+import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { LoadingPane } from "@/components/ui/Skeleton";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
@@ -75,13 +75,7 @@ export default function MeetingsPage() {
     );
 
     if (blocked) {
-        return (
-            <EmptyState
-                className="flex-1"
-                title={messages.featureUnavailable}
-                description={messages.featureUnavailableDesc}
-            />
-        );
+        return <FeatureUnavailablePage />;
     }
 
     // Meetings is record → transcribe → approve minutes — it does NOT require Google.

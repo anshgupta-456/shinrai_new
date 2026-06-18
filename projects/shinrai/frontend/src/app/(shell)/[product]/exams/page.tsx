@@ -6,7 +6,7 @@ import { AssistantDock } from "@/components/dock/AssistantDock";
 import { ExamRecords, ExamSourceList } from "@/components/education/ExamRecords";
 import { FileViewer } from "@/components/files/FileViewer";
 import { PageHeader } from "@/components/ui/PageHeader";
-import { EmptyState } from "@/components/ui/EmptyState";
+import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { useApp } from "@/lib/app-context";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import { listApprovals, listFiles, type FileRow } from "@/lib/coreClient";
@@ -53,13 +53,7 @@ export default function ExamsPage() {
         .replace("{records}", String(examCount));
 
     if (blocked) {
-        return (
-            <EmptyState
-                className="flex-1"
-                title={messages.featureUnavailable}
-                description={messages.featureUnavailableDesc}
-            />
-        );
+        return <FeatureUnavailablePage />;
     }
 
     return (

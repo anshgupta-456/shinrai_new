@@ -6,7 +6,7 @@ import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { EventModal } from "@/components/calendar/EventModal";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
-import { EmptyState } from "@/components/ui/EmptyState";
+import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { PageHeader } from "@/components/ui/PageHeader";
 import {
     WorkspacePrimaryBtn,
@@ -137,13 +137,7 @@ function CalendarPageInner() {
     });
 
     if (blocked) {
-        return (
-            <EmptyState
-                className="flex-1"
-                title={messages.featureUnavailable}
-                description={messages.featureUnavailableDesc}
-            />
-        );
+        return <FeatureUnavailablePage />;
     }
 
     if (!apiOpts || !statusChecked) {

@@ -7,7 +7,7 @@ import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { ComposeModal, type ComposeSeed } from "@/components/email/ComposeModal";
 import { EmailShell } from "@/components/email/EmailShell";
-import { EmptyState } from "@/components/ui/EmptyState";
+import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import {
@@ -244,13 +244,7 @@ function EmailPageInner() {
     }, [selectedId]);
 
     if (blocked) {
-        return (
-            <EmptyState
-                className="flex-1"
-                title={messages.featureUnavailable}
-                description={messages.featureUnavailableDesc}
-            />
-        );
+        return <FeatureUnavailablePage />;
     }
 
     return (
