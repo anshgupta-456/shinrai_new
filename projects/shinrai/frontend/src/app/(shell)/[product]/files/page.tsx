@@ -26,6 +26,7 @@ function FilesPageInner() {
     const [selected, setSelected] = useState<FileRow | null>(null);
     const [fileCount, setFileCount] = useState(0);
     const [loading, setLoading] = useState(true);
+    const education = product === "education";
 
     const refreshCount = useCallback(async () => {
         if (!session) return;
@@ -44,18 +45,27 @@ function FilesPageInner() {
         void refreshCount();
     }, [refreshCount]);
 
-    const statusLine = messages.agentFilesStatus.replace("{n}", String(fileCount));
+    const statusLine = (education
+        ? messages.agentFilesEducationStatus
+        : messages.agentFilesCorporateStatus
+    ).replace("{n}", String(fileCount));
+    const briefAction = education
+        ? { label: messages.agentFilesEducationBrief, prompt: messages.agentFilesEducationBriefPrompt }
+        : { label: messages.agentFilesCorporateBrief, prompt: messages.agentFilesCorporateBriefPrompt };
 
     return (
         <div className="flex h-full min-h-0 flex-col">
-            <PageHeader title={messages.files} subtitle={messages.filesSubtitle} />
+            <PageHeader
+                title={messages.files}
+                subtitle={education ? messages.filesEducationSubtitle : messages.filesCorporateSubtitle}
+            />
             <div className="shrink-0 px-4 pt-3 md:px-5">
                 <AgentBriefing
                     page="files"
                     status={statusLine}
                     loading={loading}
                     actions={[
-                        { label: messages.agentFilesBrief, prompt: messages.agentFilesBriefPrompt },
+                        briefAction,
                         { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
                         { label: messages.dockAskFile, prompt: messages.dockAskFilePrompt },
                     ]}
@@ -85,11 +95,11 @@ function FilesPageInner() {
                     selected
                         ? `Selected file: ${selected.name} (kind: ${selected.kind}, ${selected.size_bytes} bytes, uploaded ${selected.created_at})`
                         : fileCount > 0
-                          ? `${fileCount} files indexed in the knowledge base.`
+                          ? `${fileCount} ${education ? "education files" : "company files"} indexed in the knowledge base.`
                           : null
                 }
                 suggestions={[
-                    { label: messages.agentFilesBrief, prompt: messages.agentFilesBriefPrompt },
+                    briefAction,
                     { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
                     { label: messages.dockAskFile, prompt: messages.dockAskFilePrompt },
                 ]}

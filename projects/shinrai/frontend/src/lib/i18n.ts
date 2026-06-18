@@ -146,6 +146,8 @@ const en = {
     dockPublishExam: "Publish the exam",
     dockPublishExamPrompt: "Publish the questions you drafted above as an exam using your exam tool: pick a sensible exam_id and title, put the questions (with answers and points) in questions_json. Mint it for my approval.",
     brainHint: "Search everything the assistant knows — every result traces to a source.",
+    brainCorporateHint: "Search company documents, mail context, meetings, and durable memory with source evidence.",
+    brainEducationHint: "Search course sources, rubrics, submissions, exam records, and durable teaching memory.",
     brainSearch: "Search",
     noResults: "No results — try different terms",
     memoryPanelTitle: "What the assistant remembers about you",
@@ -233,6 +235,17 @@ const en = {
     dockFindContradictions: "Find contradictions",
     dockFindContradictionsPrompt: "Does anything in the knowledge base contradict or qualify the selected passage? Cite sources.",
     connectedAccounts: "Connected accounts",
+    settingsSubtitle: "Account, integrations, privacy posture, and workspace preferences.",
+    settingsCorporateIntegrations: "Corporate integrations",
+    settingsEducationIntegrations: "Education workspace",
+    settingsOptionalIntegrations: "Optional mail/calendar integrations",
+    settingsPreferences: "Preferences",
+    settingsPrivacyNote:
+        "Client data stays inside the on-prem deployment. External connectors are explicit, scoped, and can be disconnected here.",
+    corporateIntegrationHint:
+        "Connect mail and calendar only when the client test needs live inbox or schedule workflows.",
+    educationIntegrationHint:
+        "Education workflows start from uploaded source materials, rubrics, submissions, and exam records. Mail/calendar can stay off unless this deployment needs them.",
     googleConnectTitle: "Google (Gmail + Calendar)",
     googleConnected: "Connected",
     googleNotConnected: "Not connected",
@@ -339,8 +352,16 @@ const en = {
     dockFindSlot: "Find a free slot",
     dockFindSlotPrompt: "Looking at the visible week, suggest two or three free slots for a 1-hour meeting during business hours.",
     filesSubtitle: "Upload documents — every page becomes verifiable knowledge.",
+    filesCorporateSubtitle: "Contracts, PDFs, meeting material, and business files become cited company knowledge.",
+    filesEducationSubtitle: "Source materials, rubrics, submissions, and answer keys become cited teaching knowledge.",
     approvalsSubtitle: "Your seal — nothing the AI drafts lands without it.",
+    approvalsCorporateSubtitle: "Review email drafts, calendar changes, and meeting minutes before anything lands.",
+    approvalsEducationSubtitle: "Review grade commits, feedback releases, and exam publishes before students see them.",
     approvalsEmptyHint: "When the assistant drafts an email, event, or grade, it appears here for your decision.",
+    approvalsCorporateEmptyHint:
+        "When SHINRAI drafts an email, event, meeting minute, or file action, it waits here for your seal.",
+    approvalsEducationEmptyHint:
+        "When SHINRAI drafts a grade, exam, or student-facing feedback, it waits here for your seal.",
     executorFailed: "The action could not be executed — nothing was sent. An operator has been notified.",
     draftNotPending: "This draft was already decided or is being executed.",
     approvalNoEmailAccount: "Connect a mailbox before sending.",
@@ -371,13 +392,25 @@ const en = {
     agentMeetingsDraftMissingPrompt:
         "For past meetings without committed minutes, draft concise minutes and mint each for my approval using the meeting minutes tool.",
     agentFilesStatus: "{n} documents indexed",
+    agentFilesCorporateStatus: "{n} company documents indexed",
+    agentFilesEducationStatus: "{n} education files indexed",
     agentFilesBrief: "Brief on recent uploads",
     agentFilesBriefPrompt:
         "Summarize what was uploaded recently and flag anything that needs my attention or follow-up.",
+    agentFilesCorporateBrief: "Brief company files",
+    agentFilesCorporateBriefPrompt:
+        "Summarize recent company uploads, key obligations, dates, and anything that should become an approval or follow-up.",
+    agentFilesEducationBrief: "Brief teaching files",
+    agentFilesEducationBriefPrompt:
+        "Summarize recent education uploads by source material, rubric, submission, or answer key, and flag what can be graded or turned into an exam.",
     agentBrainStatus: "Knowledge base ready",
+    agentBrainCorporateStatus: "Company knowledge ready",
+    agentBrainEducationStatus: "Education knowledge ready",
     agentBrainGap: "What am I missing?",
     agentBrainGapPrompt:
         "Based on recent emails, calendar, and files, what knowledge gaps might affect my work this week? Cite sources where possible.",
+    agentBrainEducationGapPrompt:
+        "Based on uploaded sources, rubrics, submissions, and exams, what teaching or assessment gaps should I fix next? Cite sources where possible.",
     gradingSubtitle: "Your grading agent scores submissions with evidence — you seal every grade.",
     examsSubtitle: "Your exam agent drafts from sources — nothing publishes without your seal.",
     agentGradingStatus: "{submissions} submissions · {pending} grades awaiting seal",
@@ -537,6 +570,8 @@ const ja: Messages = {
     dockPublishExam: "試験を公開",
     dockPublishExamPrompt: "上で作成した設問を試験ツールで公開してください。適切な exam_id とタイトルを決め、設問（解答・配点付き）を questions_json に入れて、承認用ドラフトを作成してください。",
     brainHint: "アシスタントの知識をすべて検索 — どの結果も出典まで遡れます。",
+    brainCorporateHint: "社内文書、メール文脈、会議、継続メモリーを、根拠付きで検索します。",
+    brainEducationHint: "教材、ルーブリック、答案、試験記録、授業メモリーを検索します。",
     brainSearch: "検索",
     noResults: "結果がありません — 別の語句でお試しください",
     memoryPanelTitle: "アシスタントが覚えていること",
@@ -624,6 +659,17 @@ const ja: Messages = {
     dockFindContradictions: "矛盾を探す",
     dockFindContradictionsPrompt: "ナレッジベース内に、選択中の一節と矛盾・条件付けする内容はありますか？出典を引用してください。",
     connectedAccounts: "連携アカウント",
+    settingsSubtitle: "アカウント、連携、プライバシー、ワークスペース設定。",
+    settingsCorporateIntegrations: "コーポレート連携",
+    settingsEducationIntegrations: "教育ワークスペース",
+    settingsOptionalIntegrations: "任意のメール・カレンダー連携",
+    settingsPreferences: "表示設定",
+    settingsPrivacyNote:
+        "クライアントデータはオンプレミス環境内に留まります。外部連携は明示的・限定的で、ここから解除できます。",
+    corporateIntegrationHint:
+        "クライアントテストで受信トレイや予定表ワークフローが必要な場合のみ、メールとカレンダーを連携します。",
+    educationIntegrationHint:
+        "教育ワークフローは、アップロードした教材、ルーブリック、答案、試験記録から始まります。必要がなければメール・カレンダー連携はオフのままで構いません。",
     googleConnectTitle: "Google（Gmail + カレンダー）",
     googleConnected: "連携済み",
     googleNotConnected: "未連携",
@@ -729,8 +775,16 @@ const ja: Messages = {
     dockFindSlot: "空き時間を探す",
     dockFindSlotPrompt: "表示中の週から、営業時間内で1時間の会議ができる空き枠を2〜3件提案してください。",
     filesSubtitle: "文書をアップロード — 全ページが検証可能なナレッジになります。",
+    filesCorporateSubtitle: "契約書、PDF、会議資料、業務ファイルを、引用可能な社内ナレッジにします。",
+    filesEducationSubtitle: "教材、ルーブリック、答案、解答キーを、引用可能な教育ナレッジにします。",
     approvalsSubtitle: "あなたの印鑑 — AI の下書きは承認なしでは実行されません。",
+    approvalsCorporateSubtitle: "メール下書き、予定変更、議事録を実行前に確認します。",
+    approvalsEducationSubtitle: "成績確定、フィードバック公開、試験公開を学生に見せる前に確認します。",
     approvalsEmptyHint: "アシスタントがメール・予定・採点を下書きすると、ここに承認待ちとして表示されます。",
+    approvalsCorporateEmptyHint:
+        "SHINRAI がメール、予定、議事録、ファイル操作を下書きすると、あなたの印鑑待ちでここに表示されます。",
+    approvalsEducationEmptyHint:
+        "SHINRAI が成績、試験、学生向けフィードバックを下書きすると、あなたの印鑑待ちでここに表示されます。",
     executorFailed: "アクションを実行できませんでした。送信は行われていません。",
     draftNotPending: "この下書きは既に決定済みか、実行中です。",
     approvalNoEmailAccount: "送信前にメールアカウントを接続してください。",
@@ -761,13 +815,25 @@ const ja: Messages = {
     agentMeetingsDraftMissingPrompt:
         "議事録が未確定の過去の会議について、簡潔な議事録を作成し、議事録ツールで承認用ドラフトを作成してください。",
     agentFilesStatus: "{n} 件の文書を索引済み",
+    agentFilesCorporateStatus: "社内文書 {n} 件を索引済み",
+    agentFilesEducationStatus: "教育ファイル {n} 件を索引済み",
     agentFilesBrief: "最近のアップロード",
     agentFilesBriefPrompt:
         "最近アップロードされた文書を要約し、注意やフォローアップが必要なものを挙げてください。",
+    agentFilesCorporateBrief: "社内ファイルを要約",
+    agentFilesCorporateBriefPrompt:
+        "最近アップロードされた社内ファイルを要約し、主な義務、期限、承認やフォローアップにすべき事項を挙げてください。",
+    agentFilesEducationBrief: "教材ファイルを要約",
+    agentFilesEducationBriefPrompt:
+        "最近アップロードされた教育ファイルを、教材・ルーブリック・答案・解答キー別に要約し、採点や試験作成に使えるものを挙げてください。",
     agentBrainStatus: "ナレッジベース準備完了",
+    agentBrainCorporateStatus: "社内ナレッジ準備完了",
+    agentBrainEducationStatus: "教育ナレッジ準備完了",
     agentBrainGap: "不足している知識は？",
     agentBrainGapPrompt:
         "最近のメール、カレンダー、ファイルに基づき、今週の業務に影響する知識のギャップは何ですか？可能なら出典を引用してください。",
+    agentBrainEducationGapPrompt:
+        "アップロード済みの教材、ルーブリック、答案、試験に基づき、次に修正すべき授業・評価上のギャップは何ですか？可能なら出典を引用してください。",
     gradingSubtitle: "採点エージェントが根拠付きで採点 — すべての成績はあなたの印鑑で確定。",
     examsSubtitle: "試験エージェントが教材から作成 — 承認なしでは公開されません。",
     agentGradingStatus: "答案 {submissions} 件 · 承認待ち {pending} 件",

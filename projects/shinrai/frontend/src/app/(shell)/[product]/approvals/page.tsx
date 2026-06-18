@@ -28,6 +28,7 @@ export default function ApprovalsPage() {
     const [tab, setTab] = useState<Tab>("pending");
     const [rows, setRows] = useState<ApprovalRow[]>([]);
     const cardRefs = useRef<(HTMLElement | null)[]>([]);
+    const education = product === "education";
 
     const reload = useCallback(async () => {
         if (!session) return;
@@ -73,7 +74,14 @@ export default function ApprovalsPage() {
 
     return (
         <div className="flex h-full min-h-0 flex-col">
-            <PageHeader title={messages.pendingApprovals} subtitle={messages.approvalsSubtitle} />
+            <PageHeader
+                title={messages.pendingApprovals}
+                subtitle={
+                    education
+                        ? messages.approvalsEducationSubtitle
+                        : messages.approvalsCorporateSubtitle
+                }
+            />
             <div className="min-h-0 flex-1 overflow-y-auto">
                 <div className="mx-auto max-w-2xl p-6">
                     <div className="approvals-tabs mb-6" role="tablist" aria-label={messages.approvals}>
@@ -94,7 +102,11 @@ export default function ApprovalsPage() {
                         <EmptyState
                             icon={<NavIconApprovals className="h-7 w-7" />}
                             title={messages.noApprovals}
-                            description={messages.approvalsEmptyHint}
+                            description={
+                                education
+                                    ? messages.approvalsEducationEmptyHint
+                                    : messages.approvalsCorporateEmptyHint
+                            }
                         />
                     ) : tab === "pending" ? (
                         <div className="space-y-4">

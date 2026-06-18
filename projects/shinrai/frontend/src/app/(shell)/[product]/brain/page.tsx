@@ -19,20 +19,25 @@ export default function BrainPage() {
 }
 
 function BrainPageInner() {
-    const { messages } = useApp();
+    const { messages, product } = useApp();
     const params = useSearchParams();
     const q = params.get("q") ?? undefined;
     const [selected, setSelected] = useState<BrainSearchResult | null>(null);
+    const education = product === "education";
+    const gapPrompt = education ? messages.agentBrainEducationGapPrompt : messages.agentBrainGapPrompt;
 
     return (
         <div className="flex h-full min-h-0 flex-col">
-            <PageHeader title={messages.brain} subtitle={messages.brainHint} />
+            <PageHeader
+                title={messages.brain}
+                subtitle={education ? messages.brainEducationHint : messages.brainCorporateHint}
+            />
             <div className="shrink-0 px-4 pt-3 md:px-5">
                 <AgentBriefing
                     page="brain"
-                    status={messages.agentBrainStatus}
+                    status={education ? messages.agentBrainEducationStatus : messages.agentBrainCorporateStatus}
                     actions={[
-                        { label: messages.agentBrainGap, prompt: messages.agentBrainGapPrompt },
+                        { label: messages.agentBrainGap, prompt: gapPrompt },
                         { label: messages.dockExplainChunk, prompt: messages.dockExplainChunkPrompt },
                         { label: messages.dockFindContradictions, prompt: messages.dockFindContradictionsPrompt },
                     ]}
@@ -55,7 +60,7 @@ function BrainPageInner() {
                           : null
                 }
                 suggestions={[
-                    { label: messages.agentBrainGap, prompt: messages.agentBrainGapPrompt },
+                    { label: messages.agentBrainGap, prompt: gapPrompt },
                     { label: messages.dockExplainChunk, prompt: messages.dockExplainChunkPrompt },
                     { label: messages.dockFindContradictions, prompt: messages.dockFindContradictionsPrompt },
                 ]}
