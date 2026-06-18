@@ -7,6 +7,7 @@ import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { ComposeModal, type ComposeSeed } from "@/components/email/ComposeModal";
 import { EmailShell } from "@/components/email/EmailShell";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import {
     archiveInboxThread,
@@ -36,7 +37,7 @@ export default function EmailPage() {
 }
 
 function EmailPageInner() {
-    useProductSegmentGuard("corporate");
+    const blocked = useProductSegmentGuard("corporate");
     const params = useSearchParams();
     const { messages, session, product, locale } = useApp();
     const [connected, setConnected] = useState(false);
@@ -67,7 +68,7 @@ function EmailPageInner() {
     }, [apiOpts]);
 
     const refresh = useCallback(async () => {
-        if (!apiOpts) return;
+        if (!apiOpts || blocked) return;
         setLoading(true);
         setRateLimited(false);
         try {
@@ -104,7 +105,7 @@ function EmailPageInner() {
         } finally {
             setLoading(false);
         }
-    }, [apiOpts, refreshPending]);
+    }, [apiOpts, blocked, refreshPending]);
 
     useEffect(() => {
         void refresh();
@@ -121,7 +122,7 @@ function EmailPageInner() {
     }, [refreshPending]);
 
     useEffect(() => {
-        if (!apiOpts || !selectedId) {
+        if (!apiOpts || blocked || !selectedId) {
             setThread(null);
             return;
         }
@@ -172,7 +173,7 @@ function EmailPageInner() {
         return () => {
             cancelled = true;
         };
-    }, [apiOpts, selectedId]);
+    }, [apiOpts, blocked, selectedId, threads, messages.emailThreadLoadFailed]);
 
     const openCompose = useCallback(() => {
         setComposeSeed(null);
@@ -240,6 +241,16 @@ function EmailPageInner() {
         setSelectedId(null);
         queueMicrotask(() => setSelectedId(selectedId));
     }, [selectedId]);
+
+    if (blocked) {
+        return (
+            <EmptyState
+                className="flex-1"
+                title={messages.featureUnavailable}
+                description={messages.featureUnavailableDesc}
+            />
+        );
+    }
 
     return (
         <div className="workspace-page flex h-full min-h-0 flex-col">

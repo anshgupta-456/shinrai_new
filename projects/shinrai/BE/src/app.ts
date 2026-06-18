@@ -65,6 +65,10 @@ export function buildApp(): express.Express {
     app.disable("x-powered-by");
     app.disable("etag"); // never ETag tenant-private reads (304 would leak stale ns data)
     app.use(cors(corsOrigin));
+    app.use((_req: Request, res: Response, next: NextFunction) => {
+        res.setHeader("Cache-Control", "no-store");
+        next();
+    });
     app.use(express.json({ limit: "1mb" }));
 
     // health — unauthenticated liveness probe.

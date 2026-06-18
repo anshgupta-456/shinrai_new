@@ -1,19 +1,13 @@
 "use client";
 
-import { useEffect } from "react";
-import { useParams, useRouter } from "next/navigation";
+import { useParams } from "next/navigation";
 import type { Product } from "./i18n";
-import { productPath, slugToProduct } from "./product-routes";
+import { slugToProduct } from "./product-routes";
 
-/** Block cross-SKU routes: corp-only pages under `/education/*` bounce home. */
-export function useProductSegmentGuard(required: Product) {
+/** Returns true when the URL product does not match the required SKU.
+ *  Pages should render an "unavailable" state instead of their normal content. */
+export function useProductSegmentGuard(required: Product): boolean {
     const params = useParams();
-    const router = useRouter();
-
-    useEffect(() => {
-        const urlProduct = slugToProduct(String(params.product ?? ""));
-        if (urlProduct && urlProduct !== required) {
-            router.replace(productPath(urlProduct, "assistant"));
-        }
-    }, [params.product, required, router]);
+    const urlProduct = slugToProduct(String(params.product ?? ""));
+    return !!(urlProduct && urlProduct !== required);
 }

@@ -18,8 +18,10 @@ const en = {
     password: "Password",
     signIn: "Sign in",
     signUp: "Create account",
-    demoCredentials: "Demo: user@shinrai.shristyverse.com / password123",
     devLogin: "Dev tenant login (ops)",
+    featureUnavailable: "Not available in this product",
+    featureUnavailableDesc: "This feature belongs to another product. Switch from the sidebar.",
+    deleteFileFailed: "Could not delete the file — try again.",
     signOut: "Sign out",
     assistant: "Assistant",
     authEmail: "Email",
@@ -383,6 +385,8 @@ const en = {
     agentExamsDraftBatchPrompt:
         "Draft exam questions from indexed sources with citations, and mint exam records for my approval.",
     backToInbox: "Back to inbox",
+    emailRemoteBlocked: "Remote images and styles are hidden to protect your privacy.",
+    emailLoadRemote: "Load remote content",
 };
 
 export type MessageKey = keyof typeof en;
@@ -401,8 +405,10 @@ const ja: Messages = {
     password: "パスワード",
     signIn: "サインイン",
     signUp: "アカウント作成",
-    demoCredentials: "デモ: user@shinrai.shristyverse.com / password123",
     devLogin: "開発用テナントログイン (ops)",
+    featureUnavailable: "このプロダクトでは利用できません",
+    featureUnavailableDesc: "この機能は別のプロダクトに属しています。サイドバーから切り替えてください。",
+    deleteFileFailed: "ファイルを削除できませんでした — もう一度お試しください。",
     signOut: "サインアウト",
     assistant: "アシスタント",
     authEmail: "メールアドレス",
@@ -765,6 +771,8 @@ const ja: Messages = {
     agentExamsDraftBatchPrompt:
         "アップロード済みの試験教材を確認し、バランスの取れた試験（5〜8問、解答・配点付き）を作成。準備ができたら承認用ドラフトを作成してください。",
     backToInbox: "受信トレイに戻る",
+    emailRemoteBlocked: "プライバシー保護のため、リモート画像・スタイルを非表示にしています。",
+    emailLoadRemote: "リモートコンテンツを読み込む",
 };
 
 export const catalogs: Record<Locale, Messages> = { en: en as Messages, ja };

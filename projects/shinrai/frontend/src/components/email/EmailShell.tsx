@@ -20,18 +20,28 @@ import {
 /**
  * CSP injected into the sandboxed email HTML iframe.
  * Scripts are blocked by sandbox (no allow-scripts) + regex strip; this CSP
- * governs passive resources. `https:` is required so real marketing/corporate
- * mail can load remote images, fonts, and linked CSS. `http:` stays blocked.
- * Tradeoff: remote tracking pixels may load when the user views rich HTML —
- * same class of egress as any HTML mail client; sandbox still blocks JS.
+ * governs passive resources. Two variants:
+ * - LOCAL: default, blocks all remote http/https — only data:/blob: resources
+ *   render. Prevents tracking-pixel egress until the user explicitly opts in.
+ * - REMOTE: allows https: passive resources (images, fonts, linked CSS)
+ *   after the user clicks "Load remote content" for a specific message.
  */
-const EMAIL_HTML_CSP = [
+const EMAIL_CSP_LOCAL = [
+    "default-src 'none'",
+    "style-src 'unsafe-inline'",
+    "style-src-elem 'unsafe-inline'",
+    "img-src data: blob:",
+    "font-src data:",
+    "media-src data: blob:",
+].join("; ");
+
+const EMAIL_CSP_REMOTE = [
     "default-src 'none'",
     "style-src 'unsafe-inline' https:",
     "style-src-elem 'unsafe-inline' https:",
-    "img-src data: https:",
+    "img-src data: blob: https:",
     "font-src data: https:",
-    "media-src data: https:",
+    "media-src data: blob: https:",
 ].join("; ");
 
 /** Plain body that is really HTML (or HTML-only marketing mail) without a separate html part. */
@@ -49,7 +59,14 @@ function decodeHtmlEntities(text: string): string {
     return ta.value;
 }
 
-function buildEmailSrcDoc(rawHtml: string, _isDark: boolean): string {
+function hasRemoteResources(html: string): boolean {
+    return (
+        /(?:src|href|background)\s*=\s*["']https?:\/\//i.test(html) ||
+        /url\s*\(\s*["']?https?:\/\//i.test(html)
+    );
+}
+
+function buildEmailSrcDoc(rawHtml: string, _isDark: boolean, allowRemote = false): string {
     // Marketing HTML is authored for light backgrounds — always use a light canvas
     // inside our chrome (Gmail / Apple Mail pattern; dark chrome, faithful HTML).
     const pageBg = "#ffffff";
@@ -65,7 +82,8 @@ function buildEmailSrcDoc(rawHtml: string, _isDark: boolean): string {
         .replace(/\son\w+\s*=\s*["'][^"']*["']/gi, "")
         .replace(/\sjavascript:/gi, " ")
         .replace(/\bhttp:\/\//gi, "https://");
-    return `<meta http-equiv="Content-Security-Policy" content="${EMAIL_HTML_CSP}"><base target="_blank" rel="noopener noreferrer"><style>${skin}${responsive}</style>${stripped}`;
+    const csp = allowRemote ? EMAIL_CSP_REMOTE : EMAIL_CSP_LOCAL;
+    return `<meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank" rel="noopener noreferrer"><style>${skin}${responsive}</style>${stripped}`;
 }
 
 function readerIframeMinHeight(): number {
@@ -267,14 +285,17 @@ function MessageSkeleton() {
 export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProps) {
     const { messages, locale, theme } = useApp();
     const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+    const [remoteAllowedIds, setRemoteAllowedIds] = useState<Set<string>>(new Set());
 
     useEffect(() => {
         if (!thread?.messages.length) {
             setExpandedIds(new Set());
+            setRemoteAllowedIds(new Set());
             return;
         }
         const last = thread.messages[thread.messages.length - 1];
         setExpandedIds(new Set([last.message_id]));
+        setRemoteAllowedIds(new Set());
     }, [thread?.thread_id]);
 
     function isHtmlOnlyNotice(text: string): boolean {
@@ -356,6 +377,8 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
                 const isLast = m.message_id === lastId;
                 const snippet = (m.body_text || "").replace(/\s+/g, " ").trim().slice(0, 120);
                 const attachments = m.attachments ?? [];
+                const hasRemote = hasRich && hasRemoteResources(htmlSource);
+                const remoteAllowed = remoteAllowedIds.has(m.message_id);
 
                 return (
                     <article
@@ -471,6 +494,23 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
                                     {messages.emailHtmlOnlyNotice}
                                 </div>
                             )}
+                            {hasRemote && !remoteAllowed && (
+                                <div className="email-remote-content-bar">
+                                    <svg className="email-remote-content-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden>
+                                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                                    </svg>
+                                    <span>{messages.emailRemoteBlocked}</span>
+                                    <button
+                                        type="button"
+                                        onClick={() =>
+                                            setRemoteAllowedIds((prev) => new Set([...prev, m.message_id]))
+                                        }
+                                    >
+                                        {messages.emailLoadRemote}
+                                    </button>
+                                </div>
+                            )}
                             {showRich ? (
                                 <div
                                     className="email-gmail-html-host"
@@ -478,7 +518,7 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
                                 >
                                     <EmailHtmlFrame
                                         title={`email-${m.message_id}`}
-                                        srcDoc={buildEmailSrcDoc(htmlSource, isDark)}
+                                        srcDoc={buildEmailSrcDoc(htmlSource, isDark, remoteAllowed)}
                                         fillViewport={!multiMessage || expanded}
                                     />
                                 </div>

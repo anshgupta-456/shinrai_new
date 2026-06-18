@@ -6,12 +6,13 @@ import { AssistantDock } from "@/components/dock/AssistantDock";
 import { GradingCockpit, SubmissionList } from "@/components/education/GradingCockpit";
 import { FileViewer } from "@/components/files/FileViewer";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { useApp } from "@/lib/app-context";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import { listApprovals, listFiles, type FileRow } from "@/lib/coreClient";
 
 export default function GradingPage() {
-    useProductSegmentGuard("education");
+    const blocked = useProductSegmentGuard("education");
     const { messages, session, product } = useApp();
     const [selected, setSelected] = useState<FileRow | null>(null);
     const [submissionCount, setSubmissionCount] = useState(0);
@@ -19,7 +20,7 @@ export default function GradingPage() {
     const [loading, setLoading] = useState(true);
 
     const refreshPulse = useCallback(async () => {
-        if (!session) return;
+        if (!session || blocked) return;
         // no setLoading(true) on (re)fetch — the 8s poll refetches SILENTLY (useState(true)
         // covers first paint); re-showing the skeleton every cycle = flicker.
         const opts = { token: session.token, product };
@@ -36,7 +37,7 @@ export default function GradingPage() {
         } finally {
             setLoading(false);
         }
-    }, [session?.token, product]); // eslint-disable-line react-hooks/exhaustive-deps -- primitive deps: stable refresh identity
+    }, [session?.token, product, blocked]); // eslint-disable-line react-hooks/exhaustive-deps -- primitive deps: stable refresh identity
 
     useEffect(() => {
         void refreshPulse();
@@ -57,6 +58,16 @@ export default function GradingPage() {
     const statusLine = messages.agentGradingStatus
         .replace("{submissions}", String(submissionCount))
         .replace("{pending}", String(pendingGrades));
+
+    if (blocked) {
+        return (
+            <EmptyState
+                className="flex-1"
+                title={messages.featureUnavailable}
+                description={messages.featureUnavailableDesc}
+            />
+        );
+    }
 
     return (
         <div className="flex h-full min-h-0 flex-col">

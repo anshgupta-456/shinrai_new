@@ -15,7 +15,8 @@ interface SessionState {
     theme: ThemeMode;
 }
 
-const STORAGE_KEY = "shinrai.session";
+const SESSION_STORAGE_KEY = "shinrai.session";
+const PREFS_STORAGE_KEY = "shinrai.prefs";
 
 interface AppContextValue {
     session: SessionState | null;
@@ -34,18 +35,45 @@ const AppContext = createContext<AppContextValue | null>(null);
 function readSession(): SessionState | null {
     if (typeof window === "undefined") return null;
     try {
-        const raw = localStorage.getItem(STORAGE_KEY);
+        localStorage.removeItem("shinrai.session");
+        const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
         if (!raw) return null;
         const parsed = JSON.parse(raw) as SessionState;
         if (!parsed.token || !parsed.tenantId || !parsed.product) return null;
         if (isJwtExpired(parsed.token)) {
-            localStorage.removeItem(STORAGE_KEY);
+            sessionStorage.removeItem(SESSION_STORAGE_KEY);
             return null;
         }
         return parsed;
     } catch {
         return null;
     }
+}
+
+function readPrefs(): Pick<SessionState, "locale" | "theme" | "product"> | null {
+    if (typeof window === "undefined") return null;
+    try {
+        const raw = localStorage.getItem(PREFS_STORAGE_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw) as Partial<SessionState>;
+        return {
+            locale: parsed.locale === "ja" ? "ja" : "en",
+            theme:
+                parsed.theme === "light" || parsed.theme === "dark" || parsed.theme === "system"
+                    ? parsed.theme
+                    : "system",
+            product: parsed.product === "education" ? "education" : "corporate",
+        };
+    } catch {
+        return null;
+    }
+}
+
+function writePrefs(s: Pick<SessionState, "locale" | "theme" | "product">): void {
+    localStorage.setItem(
+        PREFS_STORAGE_KEY,
+        JSON.stringify({ locale: s.locale, theme: s.theme, product: s.product }),
+    );
 }
 
 function applyTheme(mode: ThemeMode) {
@@ -65,9 +93,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         const s = readSession();
+        const prefs = s ?? readPrefs();
         setSessionState(s);
-        if (s) {
-            applyTheme(s.theme ?? "system");
+        if (prefs) {
+            applyTheme(prefs.theme ?? "system");
             resetAuthBlock();
         } else {
             applyTheme("system");
@@ -79,7 +108,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setUnauthorizedHandler(() => {
             setSessionState(null);
             try {
-                localStorage.removeItem(STORAGE_KEY);
+                sessionStorage.removeItem(SESSION_STORAGE_KEY);
             } catch {
                 /* ignore */
             }
@@ -95,11 +124,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const setSession = (s: SessionState | null) => {
         setSessionState(s);
         if (s) {
-            localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+            sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(s));
+            writePrefs(s);
             applyTheme(s.theme ?? "system");
             resetAuthBlock();
         } else {
-            localStorage.removeItem(STORAGE_KEY);
+            sessionStorage.removeItem(SESSION_STORAGE_KEY);
             applyTheme("system");
         }
     };

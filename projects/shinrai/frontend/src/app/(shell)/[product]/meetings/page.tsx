@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { MeetingsView } from "@/components/meetings/MeetingsView";
+import { EmptyState } from "@/components/ui/EmptyState";
 import { LoadingPane } from "@/components/ui/Skeleton";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
@@ -24,7 +25,7 @@ function groupOf(ev: CalendarEventSummary, now: Date): "today" | "upcoming" | "p
 }
 
 export default function MeetingsPage() {
-    useProductSegmentGuard("corporate");
+    const blocked = useProductSegmentGuard("corporate");
     const { session, product, messages } = useApp();
     const [connected, setConnected] = useState<boolean | null>(null);
     const [selected, setSelected] = useState<CalendarEventSummary | null>(null);
@@ -32,7 +33,7 @@ export default function MeetingsPage() {
     const [loadingEvents, setLoadingEvents] = useState(false);
 
     const loadEvents = useCallback(async () => {
-        if (!session) return;
+        if (!session || blocked) return;
         setLoadingEvents(true);
         try {
             const from = new Date();
@@ -51,17 +52,17 @@ export default function MeetingsPage() {
         } finally {
             setLoadingEvents(false);
         }
-    }, [session, product]);
+    }, [session, product, blocked]);
 
     useEffect(() => {
-        if (!session) return;
+        if (!session || blocked) return;
         void getGoogleStatus({ token: session.token, product })
             .then((s) => {
                 setConnected(s.connected);
                 if (s.connected) void loadEvents();
             })
             .catch(() => setConnected(false));
-    }, [session, product, loadEvents]);
+    }, [session, product, blocked, loadEvents]);
 
     const now = new Date();
     const todayCount = useMemo(
@@ -85,6 +86,16 @@ export default function MeetingsPage() {
     const statusLine = messages.agentMeetingsStatus
         .replace("{today}", String(todayCount))
         .replace("{upcoming}", String(upcomingCount));
+
+    if (blocked) {
+        return (
+            <EmptyState
+                className="flex-1"
+                title={messages.featureUnavailable}
+                description={messages.featureUnavailableDesc}
+            />
+        );
+    }
 
     return (
         <div className="flex h-full min-h-0 flex-col">

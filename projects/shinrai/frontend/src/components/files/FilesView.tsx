@@ -309,13 +309,18 @@ export function FilesView({
 
     const remove = async (fileId: string) => {
         if (!opts) return;
-        await deleteFile(opts, fileId).catch(() => undefined);
-        setPendingDeleteId(null);
-        if (selectedId === fileId) {
-            setSelectedId(null);
-            onSelect?.(null);
+        setError(null);
+        try {
+            await deleteFile(opts, fileId);
+            setPendingDeleteId(null);
+            if (selectedId === fileId) {
+                setSelectedId(null);
+                onSelect?.(null);
+            }
+            void refresh();
+        } catch {
+            setError(messages.deleteFileFailed);
         }
-        void refresh();
     };
 
     const moveFocus = useCallback(

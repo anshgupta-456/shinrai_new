@@ -6,6 +6,7 @@ import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { EventModal } from "@/components/calendar/EventModal";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
+import { EmptyState } from "@/components/ui/EmptyState";
 import {
     WorkspacePrimaryBtn,
     WorkspaceShell,
@@ -38,7 +39,7 @@ export default function CalendarPage() {
 }
 
 function CalendarPageInner() {
-    useProductSegmentGuard("corporate");
+    const blocked = useProductSegmentGuard("corporate");
     const params = useSearchParams();
     const { messages, session, locale } = useApp();
     const [connected, setConnected] = useState(false);
@@ -68,17 +69,17 @@ function CalendarPageInner() {
     );
 
     const refreshPending = useCallback(async () => {
-        if (!apiOpts) return;
+        if (!apiOpts || blocked) return;
         try {
             const rows = await listApprovals(apiOpts, "pending");
             setPending(rows.filter((a) => CALENDAR_ACTIONS.has(a.action_kind)));
         } catch {
             setPending([]);
         }
-    }, [apiOpts]);
+    }, [apiOpts, blocked]);
 
     const load = useCallback(async () => {
-        if (!apiOpts) return;
+        if (!apiOpts || blocked) return;
         setLoading(true);
         setFetchError(null);
         try {
@@ -100,7 +101,7 @@ function CalendarPageInner() {
             setLoading(false);
             setStatusChecked(true);
         }
-    }, [apiOpts, weekStart, messages.googleOAuthError, refreshPending]);
+    }, [apiOpts, blocked, weekStart, messages.googleOAuthError, refreshPending]);
 
     useEffect(() => {
         void load();
@@ -133,6 +134,16 @@ function CalendarPageInner() {
         month: "long",
         year: "numeric",
     });
+
+    if (blocked) {
+        return (
+            <EmptyState
+                className="flex-1"
+                title={messages.featureUnavailable}
+                description={messages.featureUnavailableDesc}
+            />
+        );
+    }
 
     if (!apiOpts || !statusChecked) {
         return <LoadingPane label={messages.calendar} />;

@@ -1363,11 +1363,11 @@ class ShinraiDatabase implements ShinraiDB {
         // if a second reader/WAL checkpoint ever contends.
         this.db.pragma("busy_timeout = 5000");
         ensureSchema(this.db);
-        // Seed the public DEMO credential ONLY when dev-login is explicitly enabled
-        // (SHINRAI_ALLOW_DEV_LOGIN=1 — set in the demo deploy, OFF in compose default
-        // and at GA). A committed password hash that authenticates against a prod DB
+        // Seed the public DEMO credential ONLY when dev-login is explicitly enabled.
+        // The deploy path and compose default keep SHINRAI_ALLOW_DEV_LOGIN off. A
+        // committed password hash that authenticates against a prod DB
         // and grants BOTH products from one login violates sacred invariants #3 + #5;
-        // gating the seed to dev means the credential simply never exists at GA.
+        // gating the seed to dev means the credential simply never exists by default.
         if (process.env.SHINRAI_ALLOW_DEV_LOGIN === "1") {
             this.ensureDemoUser();
         }

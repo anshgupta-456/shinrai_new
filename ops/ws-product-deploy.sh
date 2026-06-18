@@ -17,7 +17,10 @@ if [[ -z "${SHINRAI_PRODUCT_ENV:-}" && ( -z "${HOME:-}" || "${HOME}" != /* ) ]];
   SHINRAI_PRODUCT_ENV=/home/dev/.shinrai/product.env
 fi
 ENV_FILE="${SHINRAI_PRODUCT_ENV:-$HOME/.shinrai/product.env}"
-RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-${SHINRAI_PRODUCT_ENV%/*}}"
+RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-${SHINRAI_PRODUCT_ENV:-}}"
+if [[ -n "$RUNTIME_ROOT" ]]; then
+  RUNTIME_ROOT="${RUNTIME_ROOT%/*}"
+fi
 RUNTIME_ROOT="${RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
 if [[ "${RUNTIME_ROOT}" != /* ]]; then
   RUNTIME_ROOT=/home/dev/.shinrai/runtime
@@ -73,8 +76,8 @@ if [[ -z "${SHINRAI_RUNTIME_SERVICE_KEY:-}" ]] || [[ "${SHINRAI_RUNTIME_SERVICE_
 fi
 export SHINRAI_RUNTIME_SERVICE_KEY
 if ! grep -q '^SHINRAI_ALLOW_DEV_LOGIN=' "$ENV_FILE" 2>/dev/null; then
-  echo "SHINRAI_ALLOW_DEV_LOGIN=1" >> "$ENV_FILE"
-  log "set SHINRAI_ALLOW_DEV_LOGIN=1 (demo login until real auth at GA)"
+  echo "SHINRAI_ALLOW_DEV_LOGIN=0" >> "$ENV_FILE"
+  log "set SHINRAI_ALLOW_DEV_LOGIN=0 (dev login disabled by default)"
 fi
 
 RUNTIME_PORT_CORPORATE="${RUNTIME_PORT_CORPORATE:-8801}"

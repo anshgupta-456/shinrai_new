@@ -21,7 +21,7 @@ export const metadata: Metadata = {
     icons: { icon: "/icon" },
 };
 
-const themeBoot = `(function(){try{var theme='system';var s=localStorage.getItem('shinrai.session');if(s){var j=JSON.parse(s);theme=j.theme||'system';if(j.locale)document.documentElement.lang=j.locale;}var r=theme==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):theme;document.documentElement.dataset.theme=r;}catch(e){}})();`;
+const themeBoot = `(function(){try{var theme='system';var s=localStorage.getItem('shinrai.prefs');if(s){var j=JSON.parse(s);theme=j.theme||'system';if(j.locale)document.documentElement.lang=j.locale;}var r=theme==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):theme;document.documentElement.dataset.theme=r;}catch(e){}})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
     return (

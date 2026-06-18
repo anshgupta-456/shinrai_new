@@ -13,8 +13,8 @@ export default function LoginPage() {
     const router = useRouter();
 
     const [mode, setMode] = useState<AuthMode>("signin");
-    const [email, setEmail] = useState("user@shinrai.shristyverse.com");
-    const [password, setPassword] = useState("password123");
+    const [email, setEmail] = useState("");
+    const [password, setPassword] = useState("");
     const [product, setProduct] = useState<Product>("corporate");
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
@@ -214,9 +214,7 @@ export default function LoginPage() {
                     </button>
                 </form>
 
-                <p className="mt-3 text-center text-[11px] text-[var(--color-muted)]">{messages.demoCredentials}</p>
-
-                {/* Ops escape: the old tenant picker, only useful when the BE allows dev login. */}
+                {process.env.NEXT_PUBLIC_SHINRAI_DEV_LOGIN === "1" && (
                 <div className="mt-4 border-t border-[color-mix(in_srgb,var(--color-ink)_8%,transparent)] pt-3">
                     <button
                         type="button"
@@ -252,6 +250,7 @@ export default function LoginPage() {
                         </form>
                     )}
                 </div>
+                )}
             </div>
         </main>
     );

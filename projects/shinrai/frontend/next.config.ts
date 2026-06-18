@@ -2,9 +2,41 @@ import type { NextConfig } from "next";
 
 const beTarget = process.env.CORE_API_PROXY_TARGET ?? "http://127.0.0.1:3001";
 
+const securityHeaders = [
+    {
+        key: "Content-Security-Policy",
+        value: [
+            "default-src 'self'",
+            "script-src 'self' 'unsafe-inline'",
+            "style-src 'self' 'unsafe-inline'",
+            "img-src 'self' data: blob:",
+            "font-src 'self' data:",
+            "connect-src 'self' https://shinrai-api.shristyverse.com http://localhost:3001 http://127.0.0.1:3001",
+            "frame-src 'self' blob:",
+            "frame-ancestors 'none'",
+            "media-src 'self' blob: data:",
+            "worker-src 'self' blob:",
+            "base-uri 'self'",
+            "form-action 'self'",
+        ].join("; "),
+    },
+    { key: "Strict-Transport-Security", value: "max-age=63072000; includeSubDomains; preload" },
+    { key: "X-Frame-Options", value: "DENY" },
+    { key: "X-Content-Type-Options", value: "nosniff" },
+    { key: "Referrer-Policy", value: "no-referrer" },
+    {
+        key: "Permissions-Policy",
+        value: "camera=(), geolocation=(), microphone=(self), payment=(), usb=()",
+    },
+];
+
 const nextConfig: NextConfig = {
     output: "standalone",
     reactStrictMode: true,
+    poweredByHeader: false,
+    async headers() {
+        return [{ source: "/(.*)", headers: securityHeaders }];
+    },
     async rewrites() {
         return [
             { source: "/favicon.ico", destination: "/icon" },
