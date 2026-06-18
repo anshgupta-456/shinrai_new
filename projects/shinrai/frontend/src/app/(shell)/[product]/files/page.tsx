@@ -52,6 +52,9 @@ function FilesPageInner() {
     const briefAction = education
         ? { label: messages.agentFilesEducationBrief, prompt: messages.agentFilesEducationBriefPrompt }
         : { label: messages.agentFilesCorporateBrief, prompt: messages.agentFilesCorporateBriefPrompt };
+    const inspectAction = education
+        ? { label: messages.dockAskEducationFile, prompt: messages.dockAskEducationFilePrompt }
+        : { label: messages.dockAskFile, prompt: messages.dockAskFilePrompt };
 
     return (
         <div className="flex h-full min-h-0 flex-col">
@@ -67,7 +70,7 @@ function FilesPageInner() {
                     actions={[
                         briefAction,
                         { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
-                        { label: messages.dockAskFile, prompt: messages.dockAskFilePrompt },
+                        inspectAction,
                     ]}
                 />
             </div>
@@ -101,7 +104,7 @@ function FilesPageInner() {
                 suggestions={[
                     briefAction,
                     { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
-                    { label: messages.dockAskFile, prompt: messages.dockAskFilePrompt },
+                    inspectAction,
                 ]}
             />
         </div>

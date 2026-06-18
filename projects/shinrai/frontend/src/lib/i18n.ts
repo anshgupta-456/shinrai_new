@@ -119,6 +119,9 @@ const en = {
     dockSummarizeDocPrompt: "Summarize the selected document using the knowledge base. Cite sources.",
     dockAskFile: "Key obligations?",
     dockAskFilePrompt: "What are the key obligations or rules in the selected document? Cite sources.",
+    dockAskEducationFile: "Rubric signals?",
+    dockAskEducationFilePrompt:
+        "What grading criteria, learning outcomes, or exam-worthy concepts appear in the selected education file? Cite sources.",
     dockSummarizeThread: "Summarize this thread",
     dockSummarizeThreadPrompt: "Summarize this email thread in a few bullets, with any action items.",
     dockDraftReply: "Draft a reply",
@@ -148,6 +151,10 @@ const en = {
     brainHint: "Search everything the assistant knows — every result traces to a source.",
     brainCorporateHint: "Search company documents, mail context, meetings, and durable memory with source evidence.",
     brainEducationHint: "Search course sources, rubrics, submissions, exam records, and durable teaching memory.",
+    brainCorporatePreSearchBody:
+        "Search policies, contracts, business documents, and meeting notes. Every hit opens the source with the quoted excerpt highlighted.",
+    brainEducationPreSearchBody:
+        "Search source materials, rubrics, submissions, and exam records. Every hit opens the source with the quoted excerpt highlighted.",
     brainSearch: "Search",
     noResults: "No results — try different terms",
     memoryPanelTitle: "What the assistant remembers about you",
@@ -543,6 +550,9 @@ const ja: Messages = {
     dockSummarizeDocPrompt: "選択中の文書をナレッジベースに基づいて要約してください。出典を引用してください。",
     dockAskFile: "主な義務は？",
     dockAskFilePrompt: "選択中の文書における主な義務やルールは何ですか？出典を引用してください。",
+    dockAskEducationFile: "ルーブリック観点は？",
+    dockAskEducationFilePrompt:
+        "選択中の教育ファイルには、どの採点基準、学習到達目標、試験に使える概念がありますか？出典を引用してください。",
     dockSummarizeThread: "このスレッドを要約",
     dockSummarizeThreadPrompt: "このメールスレッドを箇条書きで要約し、アクションアイテムがあれば挙げてください。",
     dockDraftReply: "返信を下書き",
@@ -572,6 +582,10 @@ const ja: Messages = {
     brainHint: "アシスタントの知識をすべて検索 — どの結果も出典まで遡れます。",
     brainCorporateHint: "社内文書、メール文脈、会議、継続メモリーを、根拠付きで検索します。",
     brainEducationHint: "教材、ルーブリック、答案、試験記録、授業メモリーを検索します。",
+    brainCorporatePreSearchBody:
+        "規程、契約書、業務文書、議事録を横断検索します。各結果は引用箇所のハイライトまで遡れます。",
+    brainEducationPreSearchBody:
+        "教材、ルーブリック、答案、試験記録を横断検索します。各結果は引用箇所のハイライトまで遡れます。",
     brainSearch: "検索",
     noResults: "結果がありません — 別の語句でお試しください",
     memoryPanelTitle: "アシスタントが覚えていること",

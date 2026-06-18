@@ -94,9 +94,9 @@ export function BrainSearch({
             keyboardHint: locale === "ja" ? "/ でフォーカス" : "/ to focus",
             preSearchTitle: locale === "ja" ? "ナレッジを検索" : "Search your knowledge",
             preSearchBody:
-                locale === "ja"
-                    ? "社内文書・規程・議事録を横断検索します。各結果は出典PDFの引用ハイライトまで遡れます。"
-                    : "Search policies, docs, and meeting notes. Every hit opens the source with the quoted excerpt highlighted.",
+                product === "education"
+                    ? messages.brainEducationPreSearchBody
+                    : messages.brainCorporatePreSearchBody,
             errorGeneric:
                 locale === "ja" ? "検索に失敗しました。しばらくして再試行してください。" : "Search failed — try again in a moment.",
             errorUnavailable:
@@ -107,7 +107,14 @@ export function BrainSearch({
             resultCount: (n: number) =>
                 locale === "ja" ? `${n}件の結果` : `${n} result${n === 1 ? "" : "s"}`,
         }),
-        [locale, messages.brainSearch, messages.brainSearchPlaceholder],
+        [
+            locale,
+            product,
+            messages.brainCorporatePreSearchBody,
+            messages.brainEducationPreSearchBody,
+            messages.brainSearch,
+            messages.brainSearchPlaceholder,
+        ],
     );
 
     const maxScore = useMemo(() => {
