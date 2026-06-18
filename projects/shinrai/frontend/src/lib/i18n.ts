@@ -247,6 +247,52 @@ const en = {
     settingsEducationIntegrations: "Education workspace",
     settingsOptionalIntegrations: "Optional mail/calendar integrations",
     settingsPreferences: "Preferences",
+    settingsCommandCenter: "Settings command center",
+    settingsCommandWorkspace: "Workspace",
+    settingsCommandWorkspaceCorporateValue: "Corporate",
+    settingsCommandWorkspaceEducationValue: "Education",
+    settingsCommandWorkspaceCorporateDetail:
+        "Mail, calendar, meetings, approvals, files, and Brain stay scoped to Corporate.",
+    settingsCommandWorkspaceEducationDetail:
+        "Rubrics, submissions, exams, files, and Brain stay scoped to Education.",
+    settingsCommandConnectors: "Connectors",
+    settingsCommandConnectorsConnectedValue: "Connected",
+    settingsCommandConnectorsReadyValue: "Ready to connect",
+    settingsCommandConnectorsOptionalValue: "Optional",
+    settingsCommandConnectorsConnectedDetail: "Google connected as {email}. IMAP remains managed below.",
+    settingsCommandConnectorsConnectedNoEmailDetail:
+        "Google is connected. IMAP remains managed below.",
+    settingsCommandConnectorsCorporateDetail:
+        "Enable Gmail, Calendar, or on-prem IMAP only when the client test needs live data.",
+    settingsCommandConnectorsEducationDetail:
+        "Education can run from uploaded source materials; mail/calendar remain optional.",
+    settingsCommandData: "Data posture",
+    settingsCommandDataValue: "On-prem",
+    settingsCommandDataDetail:
+        "Tenant data, approvals, and preferences are handled inside this deployment.",
+    settingsWorkspaceBadgeCorporate: "Corporate scope",
+    settingsWorkspaceBadgeEducation: "Education scope",
+    settingsConnectorGoogle: "Google workspace",
+    settingsConnectorImap: "IMAP / SMTP",
+    settingsGoogleCardDetail:
+        "Gmail and Calendar unlock live inbox triage, scheduling, and approval-gated sends.",
+    settingsImapCardDetail:
+        "Use a self-hosted or client-provided mailbox without changing the approval moat.",
+    settingsPrivacyTitle: "Trust posture",
+    settingsPrivacyDataLocal: "Local-first data",
+    settingsPrivacyDataLocalDetail:
+        "Client content stays in the on-prem SHINRAI deployment by default.",
+    settingsPrivacyMoatTitle: "Approval moat",
+    settingsPrivacyMoatDetail:
+        "Outbound writes still require explicit HMAC-backed approval before execution.",
+    settingsPrivacySeparationTitle: "Product separation",
+    settingsPrivacySeparationDetail:
+        "Corporate and Education requests keep separate product context and data boundaries.",
+    settingsPreferencesDetail:
+        "Locale and appearance are user preferences; they do not change tenant data.",
+    settingsLanguageDetail: "Switches UI chrome between English and Japanese.",
+    settingsThemeDetail: "Controls local display only.",
+    settingsConnectedAs: "Connected as",
     settingsPrivacyNote:
         "Client data stays inside the on-prem deployment. External connectors are explicit, scoped, and can be disconnected here.",
     corporateIntegrationHint:
@@ -788,6 +834,53 @@ const ja: Messages = {
     settingsEducationIntegrations: "教育ワークスペース",
     settingsOptionalIntegrations: "任意のメール・カレンダー連携",
     settingsPreferences: "表示設定",
+    settingsCommandCenter: "設定コマンドセンター",
+    settingsCommandWorkspace: "ワークスペース",
+    settingsCommandWorkspaceCorporateValue: "コーポレート",
+    settingsCommandWorkspaceEducationValue: "教育",
+    settingsCommandWorkspaceCorporateDetail:
+        "メール、カレンダー、会議、承認、ファイル、Brain はコーポレート範囲に限定されます。",
+    settingsCommandWorkspaceEducationDetail:
+        "ルーブリック、答案、試験、ファイル、Brain は教育範囲に限定されます。",
+    settingsCommandConnectors: "連携",
+    settingsCommandConnectorsConnectedValue: "連携済み",
+    settingsCommandConnectorsReadyValue: "連携可能",
+    settingsCommandConnectorsOptionalValue: "任意",
+    settingsCommandConnectorsConnectedDetail:
+        "Google は {email} として連携済みです。IMAP は下で管理します。",
+    settingsCommandConnectorsConnectedNoEmailDetail:
+        "Google は連携済みです。IMAP は下で管理します。",
+    settingsCommandConnectorsCorporateDetail:
+        "クライアントテストでライブデータが必要な場合のみ Gmail、カレンダー、オンプレ IMAP を有効化します。",
+    settingsCommandConnectorsEducationDetail:
+        "教育はアップロード済み教材だけで運用できます。メール・カレンダー連携は任意です。",
+    settingsCommandData: "データ姿勢",
+    settingsCommandDataValue: "オンプレミス",
+    settingsCommandDataDetail:
+        "テナントデータ、承認、設定はこの導入環境内で扱われます。",
+    settingsWorkspaceBadgeCorporate: "コーポレート範囲",
+    settingsWorkspaceBadgeEducation: "教育範囲",
+    settingsConnectorGoogle: "Google ワークスペース",
+    settingsConnectorImap: "IMAP / SMTP",
+    settingsGoogleCardDetail:
+        "Gmail とカレンダーにより、受信トリアージ、予定管理、承認ゲート付き送信を利用できます。",
+    settingsImapCardDetail:
+        "承認の堀を変えずに、自社またはクライアント提供のメールボックスを利用します。",
+    settingsPrivacyTitle: "信頼姿勢",
+    settingsPrivacyDataLocal: "ローカル優先データ",
+    settingsPrivacyDataLocalDetail:
+        "クライアント内容は既定でオンプレミスの SHINRAI 環境内に留まります。",
+    settingsPrivacyMoatTitle: "承認の堀",
+    settingsPrivacyMoatDetail:
+        "外部への書き込みは、実行前に HMAC による明示的な承認を必要とします。",
+    settingsPrivacySeparationTitle: "プロダクト分離",
+    settingsPrivacySeparationDetail:
+        "コーポレートと教育のリクエストは、別々のプロダクト文脈とデータ境界を保持します。",
+    settingsPreferencesDetail:
+        "言語と表示はユーザー設定であり、テナントデータは変更しません。",
+    settingsLanguageDetail: "UI 表示を英語と日本語で切り替えます。",
+    settingsThemeDetail: "ローカル表示のみを変更します。",
+    settingsConnectedAs: "連携アカウント",
     settingsPrivacyNote:
         "クライアントデータはオンプレミス環境内に留まります。外部連携は明示的・限定的で、ここから解除できます。",
     corporateIntegrationHint:

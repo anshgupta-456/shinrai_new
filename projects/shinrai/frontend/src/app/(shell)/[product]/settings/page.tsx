@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
 import { ImapConnectPanel } from "@/components/imap/ImapConnectPanel";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -62,128 +63,302 @@ export default function SettingsPage() {
         }
     }
 
+    const googleConnected = google?.connected ?? false;
+    const googleEmail = googleConnected ? google?.email : undefined;
+    const workspaceValue = education
+        ? messages.settingsCommandWorkspaceEducationValue
+        : messages.settingsCommandWorkspaceCorporateValue;
+    const workspaceDetail = education
+        ? messages.settingsCommandWorkspaceEducationDetail
+        : messages.settingsCommandWorkspaceCorporateDetail;
+    const connectorValue = googleConnected
+        ? messages.settingsCommandConnectorsConnectedValue
+        : education
+          ? messages.settingsCommandConnectorsOptionalValue
+          : messages.settingsCommandConnectorsReadyValue;
+    const connectorDetail = googleConnected
+        ? googleEmail
+            ? messages.settingsCommandConnectorsConnectedDetail.replace("{email}", googleEmail)
+            : messages.settingsCommandConnectorsConnectedNoEmailDetail
+        : education
+          ? messages.settingsCommandConnectorsEducationDetail
+          : messages.settingsCommandConnectorsCorporateDetail;
+
     return (
         <div className="flex h-full min-h-0 flex-col">
-        <PageHeader title={messages.settings} subtitle={messages.settingsSubtitle} />
-        <div className="min-h-0 flex-1 overflow-y-auto"><div className="mx-auto max-w-2xl p-6">
-            {toast && (
-                <p className="shinrai-card mb-4 px-4 py-2 text-sm" role="status">
-                    {toast}
+            <PageHeader title={messages.settings} subtitle={messages.settingsSubtitle} />
+            <div className="min-h-0 flex-1 overflow-y-auto">
+                <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:p-5">
+                    {toast && (
+                        <p className="shinrai-card px-4 py-2 text-sm" role="status">
+                            {toast}
+                        </p>
+                    )}
+
+                    <PageCommandCenter
+                        title={messages.settingsCommandCenter}
+                        items={[
+                            {
+                                label: messages.settingsCommandWorkspace,
+                                value: workspaceValue,
+                                detail: workspaceDetail,
+                                state: "ready",
+                            },
+                            {
+                                label: messages.settingsCommandConnectors,
+                                value: connectorValue,
+                                detail: connectorDetail,
+                                state: googleConnected ? "ready" : education ? "waiting" : "attention",
+                            },
+                            {
+                                label: messages.settingsCommandData,
+                                value: messages.settingsCommandDataValue,
+                                detail: messages.settingsCommandDataDetail,
+                                state: "ready",
+                            },
+                        ]}
+                    />
+
+                    <section className="grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.65fr)]">
+                        <div className="shinrai-card min-w-0 p-4 md:p-5">
+                            <div className="mb-4 flex flex-col gap-2 md:flex-row md:items-start md:justify-between">
+                                <div>
+                                    <h2 className="text-sm font-semibold">
+                                        {education
+                                            ? messages.settingsEducationIntegrations
+                                            : messages.settingsCorporateIntegrations}
+                                    </h2>
+                                    <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--color-muted)]">
+                                        {education
+                                            ? messages.educationIntegrationHint
+                                            : messages.corporateIntegrationHint}
+                                    </p>
+                                </div>
+                                <span className="w-fit rounded-full border border-[var(--line)] px-2.5 py-1 text-xs font-medium text-[var(--color-muted)]">
+                                    {education
+                                        ? messages.settingsWorkspaceBadgeEducation
+                                        : messages.settingsWorkspaceBadgeCorporate}
+                                </span>
+                            </div>
+
+                            {!education && (
+                                <div className="grid gap-3 xl:grid-cols-2">
+                                    <section className="rounded-lg border border-[var(--line)] bg-[var(--bg)] p-4">
+                                        <ConnectorHeader
+                                            title={messages.settingsConnectorGoogle}
+                                            detail={messages.settingsGoogleCardDetail}
+                                            status={
+                                                googleConnected
+                                                    ? messages.googleConnected
+                                                    : messages.googleNotConnected
+                                            }
+                                            connected={googleConnected}
+                                        />
+                                        {googleConnected ? (
+                                            <ConnectedGoogleAccount
+                                                email={googleEmail}
+                                                busy={busy}
+                                                disconnect={disconnect}
+                                                messages={messages}
+                                            />
+                                        ) : (
+                                            <GoogleConnectPanel
+                                                description={messages.connectGoogleCta}
+                                                variant="card"
+                                            />
+                                        )}
+                                    </section>
+                                    <section className="rounded-lg border border-[var(--line)] bg-[var(--bg)] p-4">
+                                        <ConnectorHeader
+                                            title={messages.settingsConnectorImap}
+                                            detail={messages.settingsImapCardDetail}
+                                        />
+                                        <ImapConnectPanel variant="card" />
+                                    </section>
+                                </div>
+                            )}
+
+                            {education && (
+                                <details className="rounded-lg border border-[var(--line)] bg-[var(--bg)] p-4">
+                                    <summary className="cursor-pointer select-none text-sm font-medium">
+                                        {messages.settingsOptionalIntegrations}
+                                    </summary>
+                                    <div className="mt-4 grid gap-3 xl:grid-cols-2">
+                                        <section className="rounded-lg border border-[var(--line)] p-4">
+                                            <ConnectorHeader
+                                                title={messages.settingsConnectorGoogle}
+                                                detail={messages.settingsGoogleCardDetail}
+                                                status={
+                                                    googleConnected
+                                                        ? messages.googleConnected
+                                                        : messages.googleNotConnected
+                                                }
+                                                connected={googleConnected}
+                                            />
+                                            {googleConnected ? (
+                                                <ConnectedGoogleAccount
+                                                    email={googleEmail}
+                                                    busy={busy}
+                                                    disconnect={disconnect}
+                                                    messages={messages}
+                                                />
+                                            ) : (
+                                                <GoogleConnectPanel
+                                                    description={messages.connectGoogleCta}
+                                                    variant="card"
+                                                />
+                                            )}
+                                        </section>
+                                        <section className="rounded-lg border border-[var(--line)] p-4">
+                                            <ConnectorHeader
+                                                title={messages.settingsConnectorImap}
+                                                detail={messages.settingsImapCardDetail}
+                                            />
+                                            <ImapConnectPanel variant="card" />
+                                        </section>
+                                    </div>
+                                </details>
+                            )}
+                        </div>
+
+                        <div className="flex min-w-0 flex-col gap-4">
+                            <section className="shinrai-card p-4 md:p-5">
+                                <h2 className="text-sm font-semibold">{messages.settingsPrivacyTitle}</h2>
+                                <p className="mt-2 text-sm leading-relaxed text-[var(--color-muted)]">
+                                    {messages.settingsPrivacyNote}
+                                </p>
+                                <dl className="mt-4 space-y-3 text-sm">
+                                    <SettingProof
+                                        label={messages.settingsPrivacyDataLocal}
+                                        detail={messages.settingsPrivacyDataLocalDetail}
+                                    />
+                                    <SettingProof
+                                        label={messages.settingsPrivacyMoatTitle}
+                                        detail={messages.settingsPrivacyMoatDetail}
+                                    />
+                                    <SettingProof
+                                        label={messages.settingsPrivacySeparationTitle}
+                                        detail={messages.settingsPrivacySeparationDetail}
+                                    />
+                                </dl>
+                            </section>
+
+                            <section className="shinrai-card p-4 md:p-5">
+                                <div className="mb-4">
+                                    <h2 className="text-sm font-semibold">{messages.settingsPreferences}</h2>
+                                    <p className="mt-1 text-sm text-[var(--color-muted)]">
+                                        {messages.settingsPreferencesDetail}
+                                    </p>
+                                </div>
+                                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
+                                    <label className="block text-sm">
+                                        <span className="mb-1.5 block font-medium">{messages.locale}</span>
+                                        <select
+                                            className="shinrai-field"
+                                            value={locale}
+                                            onChange={(e) => setLocale(e.target.value as Locale)}
+                                        >
+                                            <option value="en">English</option>
+                                            <option value="ja">日本語</option>
+                                        </select>
+                                        <span className="mt-1.5 block text-xs text-[var(--color-muted)]">
+                                            {messages.settingsLanguageDetail}
+                                        </span>
+                                    </label>
+                                    <label className="block text-sm">
+                                        <span className="mb-1.5 block font-medium">{messages.theme}</span>
+                                        <select
+                                            className="shinrai-field"
+                                            value={theme}
+                                            onChange={(e) => setTheme(e.target.value as ThemeMode)}
+                                        >
+                                            <option value="light">{messages.themeLight}</option>
+                                            <option value="dark">{messages.themeDark}</option>
+                                            <option value="system">{messages.themeSystem}</option>
+                                        </select>
+                                        <span className="mt-1.5 block text-xs text-[var(--color-muted)]">
+                                            {messages.settingsThemeDetail}
+                                        </span>
+                                    </label>
+                                </div>
+                            </section>
+                        </div>
+                    </section>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function ConnectorHeader({
+    title,
+    detail,
+    status,
+    connected = false,
+}: {
+    title: string;
+    detail: string;
+    status?: string;
+    connected?: boolean;
+}) {
+    return (
+        <div className="mb-3 flex items-start justify-between gap-3">
+            <div className="min-w-0">
+                <h3 className="text-sm font-semibold">{title}</h3>
+                <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted)]">{detail}</p>
+            </div>
+            {status && (
+                <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${
+                        connected
+                            ? "bg-[var(--color-success)]/15 text-[var(--color-success)]"
+                            : "bg-[var(--color-gold)]/15 text-[var(--color-gold)]"
+                    }`}
+                >
+                    {status}
+                </span>
+            )}
+        </div>
+    );
+}
+
+function ConnectedGoogleAccount({
+    email,
+    busy,
+    disconnect,
+    messages,
+}: {
+    email?: string;
+    busy: boolean;
+    disconnect: () => Promise<void>;
+    messages: ReturnType<typeof useApp>["messages"];
+}) {
+    return (
+        <div>
+            {email && (
+                <p className="mb-3 break-all text-sm text-[var(--color-muted)]">
+                    {messages.settingsConnectedAs}: <span className="font-medium text-[var(--fg)]">{email}</span>
                 </p>
             )}
-            <div className="shinrai-card mb-6 space-y-4 p-6">
-                <h2 className="text-sm font-semibold">
-                    {education ? messages.settingsEducationIntegrations : messages.settingsCorporateIntegrations}
-                </h2>
-                <p className="text-sm leading-relaxed text-[var(--color-muted)]">
-                    {education ? messages.educationIntegrationHint : messages.corporateIntegrationHint}
-                </p>
-                {!education && (
-                    <>
-                        {google?.connected ? (
-                            <div className="rounded-lg border border-[var(--line)] p-4">
-                                <div className="mb-3 flex items-center justify-between gap-2">
-                                    <span className="font-medium">{messages.googleConnectTitle}</span>
-                                    <span className="rounded-full bg-[var(--color-success)]/15 px-2 py-0.5 text-xs text-[var(--color-success)]">
-                                        {messages.googleConnected}
-                                    </span>
-                                </div>
-                                {google.email && (
-                                    <p className="mb-3 text-sm text-[var(--color-muted)]">{google.email}</p>
-                                )}
-                                <button
-                                    type="button"
-                                    className="shinrai-btn shinrai-btn-ghost"
-                                    disabled={busy}
-                                    onClick={() => void disconnect()}
-                                >
-                                    {messages.googleDisconnect}
-                                </button>
-                            </div>
-                        ) : (
-                            <GoogleConnectPanel
-                                description={messages.connectGoogleCta}
-                                variant="card"
-                            />
-                        )}
-                        <div className="rounded-lg border border-[var(--line)] p-4">
-                            <ImapConnectPanel variant="card" />
-                        </div>
-                    </>
-                )}
-                {education && (
-                    <details className="rounded-lg border border-[var(--line)] p-4">
-                        <summary className="cursor-pointer select-none text-sm font-medium">
-                            {messages.settingsOptionalIntegrations}
-                        </summary>
-                        <div className="mt-4 space-y-4">
-                            {google?.connected ? (
-                                <div>
-                                    <div className="mb-3 flex items-center justify-between gap-2">
-                                        <span className="font-medium">{messages.googleConnectTitle}</span>
-                                        <span className="rounded-full bg-[var(--color-success)]/15 px-2 py-0.5 text-xs text-[var(--color-success)]">
-                                            {messages.googleConnected}
-                                        </span>
-                                    </div>
-                                    {google.email && (
-                                        <p className="mb-3 text-sm text-[var(--color-muted)]">{google.email}</p>
-                                    )}
-                                    <button
-                                        type="button"
-                                        className="shinrai-btn shinrai-btn-ghost"
-                                        disabled={busy}
-                                        onClick={() => void disconnect()}
-                                    >
-                                        {messages.googleDisconnect}
-                                    </button>
-                                </div>
-                            ) : (
-                                <GoogleConnectPanel
-                                    description={messages.connectGoogleCta}
-                                    variant="card"
-                                />
-                            )}
-                            <div className="rounded-lg border border-[var(--line)] p-4">
-                                <ImapConnectPanel variant="card" />
-                            </div>
-                        </div>
-                    </details>
-                )}
-            </div>
-            <div className="shinrai-card mb-6 p-6">
-                <h2 className="mb-2 text-sm font-semibold">{messages.tagline}</h2>
-                <p className="text-sm leading-relaxed text-[var(--color-muted)]">
-                    {messages.settingsPrivacyNote}
-                </p>
-            </div>
-            <div className="shinrai-card space-y-4 p-6">
-                <h2 className="text-sm font-semibold">{messages.settingsPreferences}</h2>
-                <label className="block text-sm">
-                    <span className="mb-1.5 block font-medium">{messages.locale}</span>
-                    <select
-                        className="shinrai-field"
-                        value={locale}
-                        onChange={(e) => setLocale(e.target.value as Locale)}
-                    >
-                        <option value="en">English</option>
-                        <option value="ja">日本語</option>
-                    </select>
-                </label>
-                <label className="block text-sm">
-                    <span className="mb-1.5 block font-medium">{messages.theme}</span>
-                    <select
-                        className="shinrai-field"
-                        value={theme}
-                        onChange={(e) => setTheme(e.target.value as ThemeMode)}
-                    >
-                        <option value="light">{messages.themeLight}</option>
-                        <option value="dark">{messages.themeDark}</option>
-                        <option value="system">{messages.themeSystem}</option>
-                    </select>
-                </label>
-            </div>
+            <button
+                type="button"
+                className="shinrai-btn shinrai-btn-ghost"
+                disabled={busy}
+                onClick={() => void disconnect()}
+            >
+                {messages.googleDisconnect}
+            </button>
         </div>
-        </div>
+    );
+}
+
+function SettingProof({ label, detail }: { label: string; detail: string }) {
+    return (
+        <div className="rounded-lg border border-[var(--line)] bg-[var(--bg)] p-3">
+            <dt className="text-xs font-medium uppercase tracking-wide text-[var(--color-muted)]">
+                {label}
+            </dt>
+            <dd className="mt-1 text-sm leading-snug text-[var(--fg)]">{detail}</dd>
         </div>
     );
 }
