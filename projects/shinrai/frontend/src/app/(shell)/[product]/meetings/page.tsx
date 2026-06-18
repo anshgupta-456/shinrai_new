@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
+import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { MeetingsView } from "@/components/meetings/MeetingsView";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
@@ -11,6 +12,7 @@ import { useApp } from "@/lib/app-context";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import {
     getGoogleStatus,
+    listApprovals,
     listCalendarEvents,
     type CalendarEventSummary,
 } from "@/lib/coreClient";
@@ -30,6 +32,7 @@ export default function MeetingsPage() {
     const [connected, setConnected] = useState<boolean | null>(null);
     const [selected, setSelected] = useState<CalendarEventSummary | null>(null);
     const [events, setEvents] = useState<CalendarEventSummary[]>([]);
+    const [pendingMinutes, setPendingMinutes] = useState(0);
     const [loadingEvents, setLoadingEvents] = useState(false);
 
     const loadEvents = useCallback(async () => {
@@ -63,6 +66,17 @@ export default function MeetingsPage() {
             })
             .catch(() => setConnected(false));
     }, [session, product, blocked, loadEvents]);
+
+    useEffect(() => {
+        if (!session || blocked) return;
+        void listApprovals({ token: session.token, product }, "pending")
+            .then((rows) =>
+                setPendingMinutes(
+                    rows.filter((a) => a.action_kind === "meeting_minutes_writeback").length,
+                ),
+            )
+            .catch(() => setPendingMinutes(0));
+    }, [session, product, blocked]);
 
     const now = new Date();
     const todayCount = useMemo(
@@ -113,6 +127,36 @@ export default function MeetingsPage() {
                             prompt: messages.agentMeetingsDraftMissingPrompt,
                         },
                         { label: messages.dockDraftMinutes, prompt: messages.dockDraftMinutesPrompt },
+                    ]}
+                />
+                <PageCommandCenter
+                    title={messages.meetingsCommandCenter}
+                    items={[
+                        {
+                            label: messages.meetingsCommandWorkflow,
+                            value: messages.meetingsCommandWorkflowValue,
+                            detail: messages.meetingsCommandWorkflowDetail,
+                            state: "ready",
+                        },
+                        {
+                            label: messages.meetingsCommandCoverage,
+                            value: messages.meetingsCommandCoverageValue
+                                .replace("{today}", String(todayCount))
+                                .replace("{upcoming}", String(upcomingCount)),
+                            detail: connected
+                                ? messages.meetingsCommandCoverageConnected
+                                : messages.meetingsCommandCoverageOptional,
+                            state: connected ? "ready" : "waiting",
+                        },
+                        {
+                            label: messages.meetingsCommandTrust,
+                            value: messages.meetingsCommandTrustValue.replace(
+                                "{pending}",
+                                String(pendingMinutes),
+                            ),
+                            detail: messages.meetingsCommandTrustDetail,
+                            state: pendingMinutes > 0 ? "attention" : "ready",
+                        },
                     ]}
                 />
             </div>

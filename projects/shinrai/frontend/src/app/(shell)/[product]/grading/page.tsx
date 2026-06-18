@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
+import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { GradingCockpit, SubmissionList } from "@/components/education/GradingCockpit";
 import { FileViewer } from "@/components/files/FileViewer";
@@ -89,6 +90,39 @@ export default function GradingPage() {
                         { label: messages.agentGradingBatch, prompt: messages.agentGradingBatchPrompt },
                         { label: messages.dockGrade, prompt: gradePrompt },
                         { label: messages.dockRubricHelp, prompt: messages.dockRubricHelpPrompt },
+                    ]}
+                />
+                <PageCommandCenter
+                    title={messages.gradingCommandCenter}
+                    items={[
+                        {
+                            label: messages.gradingCommandQueue,
+                            value: messages.gradingCommandQueueValue.replace(
+                                "{submissions}",
+                                String(submissionCount),
+                            ),
+                            detail: messages.gradingCommandQueueDetail,
+                            state: submissionCount > 0 ? "ready" : "waiting",
+                        },
+                        {
+                            label: messages.gradingCommandEvidence,
+                            value: selected
+                                ? messages.gradingCommandEvidenceSelected
+                                : messages.gradingCommandEvidenceValue,
+                            detail: selected
+                                ? messages.gradingCommandEvidenceSelectedDetail
+                                : messages.gradingCommandEvidenceDetail,
+                            state: selected ? "ready" : "waiting",
+                        },
+                        {
+                            label: messages.gradingCommandTrust,
+                            value: messages.gradingCommandTrustValue.replace(
+                                "{pending}",
+                                String(pendingGrades),
+                            ),
+                            detail: messages.gradingCommandTrustDetail,
+                            state: pendingGrades > 0 ? "attention" : "ready",
+                        },
                     ]}
                 />
             </div>

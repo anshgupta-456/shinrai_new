@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
+import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { ExamRecords, ExamSourceList } from "@/components/education/ExamRecords";
 import { FileViewer } from "@/components/files/FileViewer";
@@ -82,6 +83,40 @@ export default function ExamsPage() {
                         { label: messages.agentExamsDraftBatch, prompt: messages.agentExamsDraftBatchPrompt },
                         { label: messages.dockDraftQuestions, prompt: messages.dockDraftQuestionsPrompt },
                         { label: messages.dockPublishExam, prompt: messages.dockPublishExamPrompt },
+                    ]}
+                />
+                <PageCommandCenter
+                    title={messages.examsCommandCenter}
+                    items={[
+                        {
+                            label: messages.examsCommandSources,
+                            value: messages.examsCommandSourcesValue.replace(
+                                "{sources}",
+                                String(sourceCount),
+                            ),
+                            detail: messages.examsCommandSourcesDetail,
+                            state: sourceCount > 0 ? "ready" : "waiting",
+                        },
+                        {
+                            label: messages.examsCommandBlueprint,
+                            value: messages.examsCommandBlueprintValue.replace(
+                                "{records}",
+                                String(examCount),
+                            ),
+                            detail: selected
+                                ? messages.examsCommandBlueprintSelectedDetail
+                                : messages.examsCommandBlueprintDetail,
+                            state: selected || examCount > 0 ? "ready" : "waiting",
+                        },
+                        {
+                            label: messages.examsCommandTrust,
+                            value: messages.examsCommandTrustValue.replace(
+                                "{pending}",
+                                String(pendingExams),
+                            ),
+                            detail: messages.examsCommandTrustDetail,
+                            state: pendingExams > 0 ? "attention" : "ready",
+                        },
                     ]}
                 />
             </div>
