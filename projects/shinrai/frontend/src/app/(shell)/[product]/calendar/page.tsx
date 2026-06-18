@@ -7,6 +7,7 @@ import { AssistantDock } from "@/components/dock/AssistantDock";
 import { EventModal } from "@/components/calendar/EventModal";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHeader } from "@/components/ui/PageHeader";
 import {
     WorkspacePrimaryBtn,
     WorkspaceShell,
@@ -152,6 +153,15 @@ function CalendarPageInner() {
     if (!connected) {
         return (
             <div className="workspace-page flex h-full min-h-0 flex-col">
+                <PageHeader
+                    title={messages.calendar}
+                    subtitle={messages.calendarSubtitle}
+                    actions={
+                        <span className="shinrai-badge shinrai-badge-muted">
+                            {messages.googleNotConnected}
+                        </span>
+                    }
+                />
                 <GoogleConnectPanel
                     description={messages.connectGoogleCalendarCta}
                     variant="page"
@@ -204,6 +214,18 @@ function CalendarPageInner() {
 
     return (
         <div className="workspace-page flex h-full min-h-0 flex-col">
+            <PageHeader
+                title={messages.calendar}
+                subtitle={messages.calendarSubtitle}
+                actions={
+                    <span className="shinrai-badge shinrai-badge-muted">
+                        {messages.agentCalendarStatus.replace(
+                            "{n}",
+                            String(weekEvents.length),
+                        )}
+                    </span>
+                }
+            />
             {pending.length > 0 && (
                 <div className="stagger-in shrink-0 space-y-2 border-b border-[var(--line)] px-3 py-2">
                     {pending.map((d) => (

@@ -74,19 +74,6 @@ export default function MeetingsPage() {
         [events],
     );
 
-    // Meetings is record → transcribe → approve minutes — it does NOT require Google.
-    // Calendar sync is an ENHANCEMENT (shows scheduled meetings when connected); the
-    // audio/transcript/minutes core works fully without it. (UI audit 2026-06-15 HIGH:
-    // was wrongly full-page-gated on "Connect Google to read your mail".) Connect Google
-    // lives in Settings; here we just render and let the calendar list fill in if present.
-    if (connected === null) {
-        return <LoadingPane label={messages.meetings} />;
-    }
-
-    const statusLine = messages.agentMeetingsStatus
-        .replace("{today}", String(todayCount))
-        .replace("{upcoming}", String(upcomingCount));
-
     if (blocked) {
         return (
             <EmptyState
@@ -96,6 +83,18 @@ export default function MeetingsPage() {
             />
         );
     }
+
+    // Meetings is record → transcribe → approve minutes — it does NOT require Google.
+    // Calendar sync is an ENHANCEMENT (shows scheduled meetings when connected); the
+    // audio/transcript/minutes core works fully without it. Connect Google lives in
+    // Settings; here we just render and let the calendar list fill in if present.
+    if (connected === null) {
+        return <LoadingPane label={messages.meetings} />;
+    }
+
+    const statusLine = messages.agentMeetingsStatus
+        .replace("{today}", String(todayCount))
+        .replace("{upcoming}", String(upcomingCount));
 
     return (
         <div className="flex h-full min-h-0 flex-col">

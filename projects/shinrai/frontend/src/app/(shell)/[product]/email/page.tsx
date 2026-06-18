@@ -8,6 +8,7 @@ import { AssistantDock } from "@/components/dock/AssistantDock";
 import { ComposeModal, type ComposeSeed } from "@/components/email/ComposeModal";
 import { EmailShell } from "@/components/email/EmailShell";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { PageHeader } from "@/components/ui/PageHeader";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import {
     archiveInboxThread,
@@ -254,6 +255,22 @@ function EmailPageInner() {
 
     return (
         <div className="workspace-page flex h-full min-h-0 flex-col">
+            <PageHeader
+                title={messages.email}
+                subtitle={messages.emailSubtitle}
+                actions={
+                    <span className="shinrai-badge shinrai-badge-muted">
+                        {connected
+                            ? messages.agentEmailStatus
+                                  .replace("{total}", String(threads.length))
+                                  .replace(
+                                      "{unread}",
+                                      String(threads.filter((t) => t.unread).length),
+                                  )
+                            : messages.googleNotConnected}
+                    </span>
+                }
+            />
             {rateLimited && (
                 <p className="shrink-0 border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--color-gold)_10%,transparent)] px-3 py-2 text-sm">
                     {messages.gmailRateLimited}
