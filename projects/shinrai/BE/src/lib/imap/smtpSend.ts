@@ -33,6 +33,9 @@ function transportFor(account: ImapAccountRow, password: string): nodemailer.Tra
         auth: { user: account.username, pass: password },
         // STARTTLS is required when not implicit-TLS — never silently downgrade to plaintext.
         requireTLS: account.smtp_secure !== 1,
+        // SHINRAI SMTP sends are text-only moat-approved actions; never fetch local/remote content.
+        disableFileAccess: true,
+        disableUrlAccess: true,
     });
 }
 

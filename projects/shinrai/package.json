@@ -10,6 +10,9 @@
     "typescript": "^5.7.0",
     "@types/node": "^22.0.0"
   },
+  "overrides": {
+    "nodemailer": "9.0.1"
+  },
   "scripts": {
     "test:ingest": "cd ingest && uv run pytest -q",
     "test:brain": "cd brain && uv run pytest -q",
