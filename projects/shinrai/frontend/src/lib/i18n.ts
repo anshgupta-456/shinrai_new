@@ -453,6 +453,27 @@ const en = {
     agentFilesEducationBrief: "Brief teaching files",
     agentFilesEducationBriefPrompt:
         "Summarize recent education uploads by source material, rubric, submission, or answer key, and flag what can be graded or turned into an exam.",
+    filesCommandCenter: "Files command center",
+    filesCommandLibraryCorporate: "Company library",
+    filesCommandLibraryCorporateValue: "{n} documents",
+    filesCommandLibraryCorporateDetail:
+        "Contracts, meeting material, and business files become cited company knowledge.",
+    filesCommandLibraryEducation: "Teaching library",
+    filesCommandLibraryEducationValue: "{n} files",
+    filesCommandLibraryEducationDetail:
+        "Source readings, rubrics, submissions, and answer keys stay separate from Corporate.",
+    filesCommandEvidence: "Evidence preview",
+    filesCommandEvidenceValue: "Select a file",
+    filesCommandEvidenceDetail: "Open a document to inspect extracted text and ask grounded questions.",
+    filesCommandEvidenceSelected: "File open",
+    filesCommandEvidenceSelectedDetail: "\"{name}\" is ready for preview and grounded questions.",
+    filesCommandAgent: "Agent action",
+    filesCommandAgentCorporateValue: "Brief obligations",
+    filesCommandAgentCorporateDetail:
+        "Ask SHINRAI to extract obligations, deadlines, follow-ups, and cited answers.",
+    filesCommandAgentEducationValue: "Prepare teaching work",
+    filesCommandAgentEducationDetail:
+        "Ask SHINRAI to connect source material to rubrics, grading, and exam drafting.",
     agentBrainStatus: "Knowledge base ready",
     agentBrainCorporateStatus: "Company knowledge ready",
     agentBrainEducationStatus: "Education knowledge ready",
@@ -461,6 +482,29 @@ const en = {
         "Based on recent emails, calendar, and files, what knowledge gaps might affect my work this week? Cite sources where possible.",
     agentBrainEducationGapPrompt:
         "Based on uploaded sources, rubrics, submissions, and exams, what teaching or assessment gaps should I fix next? Cite sources where possible.",
+    brainCommandCenter: "Knowledge command center",
+    brainCommandCorpusCorporate: "Company corpus",
+    brainCommandCorpusCorporateValue: "Documents + memory",
+    brainCommandCorpusCorporateDetail:
+        "Search company files and saved workspace memory with source-backed answers.",
+    brainCommandCorpusEducation: "Education corpus",
+    brainCommandCorpusEducationValue: "Sources + rubrics",
+    brainCommandCorpusEducationDetail:
+        "Search teaching materials, rubrics, submissions, and generated education records.",
+    brainCommandSearch: "Search focus",
+    brainCommandSearchEmpty: "Enter a query",
+    brainCommandSearchEmptyDetail:
+        "Ask a focused question to retrieve source-backed knowledge.",
+    brainCommandSearchValue: "\"{query}\"",
+    brainCommandSearchDetail:
+        "Current search context is ready for follow-up questions in the assistant.",
+    brainCommandEvidence: "Evidence lane",
+    brainCommandEvidenceValue: "Select a result",
+    brainCommandEvidenceDetail:
+        "Open a result to inspect the supporting source before acting on it.",
+    brainCommandEvidenceSelected: "Source selected",
+    brainCommandEvidenceSelectedDetail:
+        "\"{title}\" is ready for explanation, contradiction checks, and follow-up.",
     gradingSubtitle: "Your grading agent scores submissions with evidence — you seal every grade.",
     examsSubtitle: "Your exam agent drafts from sources — nothing publishes without your seal.",
     agentGradingStatus: "{submissions} submissions · {pending} grades awaiting seal",
@@ -949,6 +993,27 @@ const ja: Messages = {
     agentFilesEducationBrief: "教材ファイルを要約",
     agentFilesEducationBriefPrompt:
         "最近アップロードされた教育ファイルを、教材・ルーブリック・答案・解答キー別に要約し、採点や試験作成に使えるものを挙げてください。",
+    filesCommandCenter: "ファイルコマンドセンター",
+    filesCommandLibraryCorporate: "社内ライブラリ",
+    filesCommandLibraryCorporateValue: "文書 {n} 件",
+    filesCommandLibraryCorporateDetail:
+        "契約書、会議資料、業務ファイルを引用可能な社内ナレッジにします。",
+    filesCommandLibraryEducation: "教材ライブラリ",
+    filesCommandLibraryEducationValue: "ファイル {n} 件",
+    filesCommandLibraryEducationDetail:
+        "教材、ルーブリック、答案、解答キーをコーポレートから分離して扱います。",
+    filesCommandEvidence: "根拠プレビュー",
+    filesCommandEvidenceValue: "ファイルを選択",
+    filesCommandEvidenceDetail: "文書を開くと、抽出テキストを確認し、根拠付きで質問できます。",
+    filesCommandEvidenceSelected: "ファイル表示中",
+    filesCommandEvidenceSelectedDetail: "「{name}」をプレビューし、根拠付き質問に使えます。",
+    filesCommandAgent: "エージェント操作",
+    filesCommandAgentCorporateValue: "義務を要約",
+    filesCommandAgentCorporateDetail:
+        "義務、期限、フォローアップ、引用付き回答を SHINRAI に抽出させます。",
+    filesCommandAgentEducationValue: "授業準備",
+    filesCommandAgentEducationDetail:
+        "教材をルーブリック、採点、試験作成につなげて確認できます。",
     agentBrainStatus: "ナレッジベース準備完了",
     agentBrainCorporateStatus: "社内ナレッジ準備完了",
     agentBrainEducationStatus: "教育ナレッジ準備完了",
@@ -957,6 +1022,29 @@ const ja: Messages = {
         "最近のメール、カレンダー、ファイルに基づき、今週の業務に影響する知識のギャップは何ですか？可能なら出典を引用してください。",
     agentBrainEducationGapPrompt:
         "アップロード済みの教材、ルーブリック、答案、試験に基づき、次に修正すべき授業・評価上のギャップは何ですか？可能なら出典を引用してください。",
+    brainCommandCenter: "ナレッジコマンドセンター",
+    brainCommandCorpusCorporate: "社内コーパス",
+    brainCommandCorpusCorporateValue: "文書 + メモリ",
+    brainCommandCorpusCorporateDetail:
+        "社内ファイルと保存済みワークスペースメモリを、出典付きで検索します。",
+    brainCommandCorpusEducation: "教育コーパス",
+    brainCommandCorpusEducationValue: "教材 + ルーブリック",
+    brainCommandCorpusEducationDetail:
+        "教材、ルーブリック、答案、生成済み教育記録を検索します。",
+    brainCommandSearch: "検索フォーカス",
+    brainCommandSearchEmpty: "クエリを入力",
+    brainCommandSearchEmptyDetail:
+        "具体的な質問を入力すると、出典付きナレッジを検索できます。",
+    brainCommandSearchValue: "「{query}」",
+    brainCommandSearchDetail:
+        "現在の検索文脈を、アシスタントの追加質問に渡せます。",
+    brainCommandEvidence: "根拠レーン",
+    brainCommandEvidenceValue: "結果を選択",
+    brainCommandEvidenceDetail:
+        "結果を開いて、行動前に根拠ソースを確認できます。",
+    brainCommandEvidenceSelected: "ソース選択中",
+    brainCommandEvidenceSelectedDetail:
+        "「{title}」を説明、矛盾確認、追加質問に使えます。",
     gradingSubtitle: "採点エージェントが根拠付きで採点 — すべての成績はあなたの印鑑で確定。",
     examsSubtitle: "試験エージェントが教材から作成 — 承認なしでは公開されません。",
     agentGradingStatus: "答案 {submissions} 件 · 承認待ち {pending} 件",

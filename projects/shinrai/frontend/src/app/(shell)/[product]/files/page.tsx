@@ -3,6 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
+import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { FilesView } from "@/components/files/FilesView";
 import { FileViewer } from "@/components/files/FileViewer";
@@ -71,6 +72,47 @@ function FilesPageInner() {
                         briefAction,
                         { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
                         inspectAction,
+                    ]}
+                />
+                <PageCommandCenter
+                    title={messages.filesCommandCenter}
+                    items={[
+                        {
+                            label: education
+                                ? messages.filesCommandLibraryEducation
+                                : messages.filesCommandLibraryCorporate,
+                            value: (education
+                                ? messages.filesCommandLibraryEducationValue
+                                : messages.filesCommandLibraryCorporateValue
+                            ).replace("{n}", String(fileCount)),
+                            detail: education
+                                ? messages.filesCommandLibraryEducationDetail
+                                : messages.filesCommandLibraryCorporateDetail,
+                            state: fileCount > 0 ? "ready" : "attention",
+                        },
+                        {
+                            label: messages.filesCommandEvidence,
+                            value: selected
+                                ? messages.filesCommandEvidenceSelected
+                                : messages.filesCommandEvidenceValue,
+                            detail: selected
+                                ? messages.filesCommandEvidenceSelectedDetail.replace(
+                                      "{name}",
+                                      selected.name,
+                                  )
+                                : messages.filesCommandEvidenceDetail,
+                            state: selected ? "ready" : "waiting",
+                        },
+                        {
+                            label: messages.filesCommandAgent,
+                            value: education
+                                ? messages.filesCommandAgentEducationValue
+                                : messages.filesCommandAgentCorporateValue,
+                            detail: education
+                                ? messages.filesCommandAgentEducationDetail
+                                : messages.filesCommandAgentCorporateDetail,
+                            state: fileCount > 0 ? "ready" : "waiting",
+                        },
                     ]}
                 />
             </div>

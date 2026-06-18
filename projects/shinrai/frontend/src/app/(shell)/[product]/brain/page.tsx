@@ -2,6 +2,7 @@
 
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
+import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { BrainSearch } from "@/components/brain/BrainSearch";
 import { MemoryPanel } from "@/components/brain/MemoryPanel";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -40,6 +41,46 @@ function BrainPageInner() {
                         { label: messages.agentBrainGap, prompt: gapPrompt },
                         { label: messages.dockExplainChunk, prompt: messages.dockExplainChunkPrompt },
                         { label: messages.dockFindContradictions, prompt: messages.dockFindContradictionsPrompt },
+                    ]}
+                />
+                <PageCommandCenter
+                    title={messages.brainCommandCenter}
+                    items={[
+                        {
+                            label: education
+                                ? messages.brainCommandCorpusEducation
+                                : messages.brainCommandCorpusCorporate,
+                            value: education
+                                ? messages.brainCommandCorpusEducationValue
+                                : messages.brainCommandCorpusCorporateValue,
+                            detail: education
+                                ? messages.brainCommandCorpusEducationDetail
+                                : messages.brainCommandCorpusCorporateDetail,
+                            state: "ready",
+                        },
+                        {
+                            label: messages.brainCommandSearch,
+                            value: q
+                                ? messages.brainCommandSearchValue.replace("{query}", q)
+                                : messages.brainCommandSearchEmpty,
+                            detail: q
+                                ? messages.brainCommandSearchDetail
+                                : messages.brainCommandSearchEmptyDetail,
+                            state: q ? "ready" : "waiting",
+                        },
+                        {
+                            label: messages.brainCommandEvidence,
+                            value: selected
+                                ? messages.brainCommandEvidenceSelected
+                                : messages.brainCommandEvidenceValue,
+                            detail: selected
+                                ? messages.brainCommandEvidenceSelectedDetail.replace(
+                                      "{title}",
+                                      selected.title,
+                                  )
+                                : messages.brainCommandEvidenceDetail,
+                            state: selected ? "ready" : "waiting",
+                        },
                     ]}
                 />
             </div>
