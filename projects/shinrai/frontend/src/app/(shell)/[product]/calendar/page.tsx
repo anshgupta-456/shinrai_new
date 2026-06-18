@@ -3,6 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
+import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { EventModal } from "@/components/calendar/EventModal";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
@@ -136,6 +137,46 @@ function CalendarPageInner() {
         year: "numeric",
     });
 
+    const commandCenter = (
+        <div className="shrink-0 border-b border-[var(--line)] px-3 py-2">
+            <PageCommandCenter
+                title={messages.calendarCommandCenter}
+                items={[
+                    {
+                        label: messages.calendarCommandPlan,
+                        value: connected
+                            ? messages.calendarCommandPlanValue.replace(
+                                  "{events}",
+                                  String(weekEvents.length),
+                              )
+                            : messages.calendarCommandPlanDisconnected,
+                        detail: connected
+                            ? messages.calendarCommandPlanDetail
+                            : messages.calendarCommandPlanDisconnectedDetail,
+                        state: connected ? "ready" : "attention",
+                    },
+                    {
+                        label: messages.calendarCommandCoverage,
+                        value: connected ? monthLabel : messages.calendarCommandCoverageDisconnected,
+                        detail: connected
+                            ? messages.calendarCommandCoverageDetail
+                            : messages.calendarCommandCoverageDisconnectedDetail,
+                        state: connected ? "ready" : "attention",
+                    },
+                    {
+                        label: messages.calendarCommandTrust,
+                        value: messages.calendarCommandTrustValue.replace(
+                            "{pending}",
+                            String(pending.length),
+                        ),
+                        detail: messages.calendarCommandTrustDetail,
+                        state: pending.length > 0 ? "waiting" : "ready",
+                    },
+                ]}
+            />
+        </div>
+    );
+
     if (blocked) {
         return <FeatureUnavailablePage />;
     }
@@ -156,6 +197,7 @@ function CalendarPageInner() {
                         </span>
                     }
                 />
+                {commandCenter}
                 <GoogleConnectPanel
                     description={messages.connectGoogleCalendarCta}
                     variant="page"
@@ -237,6 +279,7 @@ function CalendarPageInner() {
                     ))}
                 </div>
             )}
+            {commandCenter}
             <WorkspaceShell sidebar={calendarSidebar} className="calendar-google-shell min-h-0 flex-1">
                 <WorkspaceTopbar
                     left={

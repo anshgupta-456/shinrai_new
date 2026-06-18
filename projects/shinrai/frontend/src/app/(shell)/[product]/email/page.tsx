@@ -4,6 +4,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useApp } from "@/lib/app-context";
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
+import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { ComposeModal, type ComposeSeed } from "@/components/email/ComposeModal";
 import { EmailShell } from "@/components/email/EmailShell";
@@ -243,6 +244,9 @@ function EmailPageInner() {
         queueMicrotask(() => setSelectedId(selectedId));
     }, [selectedId]);
 
+    const unreadCount = threads.filter((t) => t.unread).length;
+    const selectedSubject = thread?.subject?.trim();
+
     if (blocked) {
         return <FeatureUnavailablePage />;
     }
@@ -259,7 +263,7 @@ function EmailPageInner() {
                                   .replace("{total}", String(threads.length))
                                   .replace(
                                       "{unread}",
-                                      String(threads.filter((t) => t.unread).length),
+                                      String(unreadCount),
                                   )
                             : messages.googleNotConnected}
                     </span>
@@ -290,6 +294,53 @@ function EmailPageInner() {
                     ))}
                 </div>
             )}
+            <div className="shrink-0 border-b border-[var(--line)] px-3 py-2">
+                <PageCommandCenter
+                    title={messages.emailCommandCenter}
+                    items={[
+                        {
+                            label: messages.emailCommandTriage,
+                            value: connected
+                                ? messages.emailCommandTriageValue.replace(
+                                      "{unread}",
+                                      String(unreadCount),
+                                  )
+                                : messages.emailCommandTriageDisconnected,
+                            detail: connected
+                                ? messages.emailCommandTriageDetail
+                                : messages.emailCommandTriageDisconnectedDetail,
+                            state: !connected ? "attention" : unreadCount > 0 ? "waiting" : "ready",
+                        },
+                        {
+                            label: messages.emailCommandReadiness,
+                            value: connected
+                                ? messages.emailCommandReadinessValue.replace(
+                                      "{total}",
+                                      String(threads.length),
+                                  )
+                                : messages.emailCommandReadinessDisconnected,
+                            detail: selectedSubject
+                                ? messages.emailCommandReadinessSelected.replace(
+                                      "{subject}",
+                                      selectedSubject,
+                                  )
+                                : connected
+                                  ? messages.emailCommandReadinessDetail
+                                  : messages.emailCommandReadinessDisconnectedDetail,
+                            state: connected ? "ready" : "attention",
+                        },
+                        {
+                            label: messages.emailCommandTrust,
+                            value: messages.emailCommandTrustValue.replace(
+                                "{pending}",
+                                String(pending.length),
+                            ),
+                            detail: messages.emailCommandTrustDetail,
+                            state: pending.length > 0 ? "waiting" : "ready",
+                        },
+                    ]}
+                />
+            </div>
             <div className="min-h-0 flex-1">
                 <EmailShell
                     threads={threads}
