@@ -285,7 +285,7 @@ export function GlobalSearch() {
             >
                 <button
                     type="button"
-                    aria-label="close"
+                    aria-label={messages.close}
                     className="absolute inset-0 border-0 bg-[color-mix(in_srgb,var(--bg)_72%,#000_28%)] backdrop-blur-2xl backdrop-saturate-150"
                     onClick={closeSpotlight}
                 />
@@ -381,6 +381,17 @@ export function GlobalSearch() {
 
     return (
         <>
+            <button
+                type="button"
+                className="shinrai-btn shinrai-btn-ghost h-11 w-11 shrink-0 p-0 sm:hidden"
+                onClick={openSpotlight}
+                aria-label={messages.globalSearch}
+                aria-expanded={open}
+                title={messages.globalSearch}
+            >
+                <NavIconSearch className="h-[18px] w-[18px]" />
+            </button>
+
             <div
                 role="search"
                 className="hidden min-w-0 flex-1 justify-center sm:flex"
