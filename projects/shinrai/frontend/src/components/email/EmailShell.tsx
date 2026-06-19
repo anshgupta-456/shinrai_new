@@ -431,7 +431,7 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
                                     <button
                                         type="button"
                                         className="email-gmail-action-btn"
-                                        aria-label={expanded ? "Collapse" : "Expand"}
+                                        aria-label={expanded ? messages.collapse : messages.expand}
                                         aria-expanded={expanded}
                                         onClick={(e) => {
                                             e.stopPropagation();
@@ -453,7 +453,7 @@ export function MessagePane({ thread, loading, error, onRetry }: MessagePaneProp
                         </header>
 
                         {expanded && attachments.length > 0 && (
-                            <div className="email-gmail-attachments" aria-label="Attachments">
+                            <div className="email-gmail-attachments" aria-label={messages.attachments}>
                                 {attachments.map((att: InboxAttachment) => (
                                     <div
                                         key={att.attachment_id}
@@ -942,7 +942,7 @@ function ReaderToolbar({
                         className="email-gmail-action-btn"
                         disabled={currentIndex <= 0}
                         onClick={onPrev}
-                        aria-label="Previous"
+                        aria-label={messages.previous}
                     >
                         <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <polyline points="15 18 9 12 15 6" />
@@ -953,7 +953,7 @@ function ReaderToolbar({
                         className="email-gmail-action-btn"
                         disabled={currentIndex < 0 || currentIndex >= total - 1}
                         onClick={onNext}
-                        aria-label="Next"
+                        aria-label={messages.next}
                     >
                         <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                             <polyline points="9 18 15 12 9 6" />

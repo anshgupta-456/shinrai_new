@@ -14,6 +14,7 @@
  * recharts (MIT) — pure client-side SVG, zero runtime egress (on-prem clean).
  */
 import { useEffect, useState, type ReactNode } from "react";
+import { useApp } from "@/lib/app-context";
 import {
     Area,
     AreaChart,
@@ -69,6 +70,7 @@ export function VizBlock({
     raw: string;
     onCitationClick?: (ref: number) => void;
 }) {
+    const { messages } = useApp();
     const [mounted, setMounted] = useState(false);
     useEffect(() => setMounted(true), []);
 
@@ -91,13 +93,13 @@ export function VizBlock({
     const sources = spec.sources ?? [];
     const sourceChips = sources.length > 0 && (
         <div className="viz-sources">
-            <span className="viz-sources-label">Sources</span>
+            <span className="viz-sources-label">{messages.sources}</span>
             {sources.map((ref) => (
                 <button
                     key={ref}
                     type="button"
                     className="citation-ref"
-                    aria-label={`Citation ${ref}`}
+                    aria-label={messages.citationN.replace("{n}", String(ref))}
                     onClick={() => onCitationClick?.(ref)}
                 >
                     [{ref}]

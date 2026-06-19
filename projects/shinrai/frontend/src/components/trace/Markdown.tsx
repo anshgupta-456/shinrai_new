@@ -8,6 +8,7 @@
  */
 import { TrustScoreBadge } from "@/components/chat/TrustScoreBadge";
 import { VizBlock } from "@/components/trace/VizBlock";
+import { useApp } from "@/lib/app-context";
 import type { AnswerCitation, CitationVerification } from "@core-events";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -54,6 +55,7 @@ function CitationRef({
     trustScore?: number;
     onCitationClick: (ref: number) => void;
 }) {
+    const { messages } = useApp();
     const hintId = `citation-trust-${refNum}`;
     const showTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const hintRef = useRef<HTMLSpanElement>(null);
@@ -86,7 +88,7 @@ function CitationRef({
                 ref={btnRef}
                 type="button"
                 className={`citation-ref ${active ? "citation-ref--active" : ""}`}
-                aria-label={`Citation ${refNum}`}
+                aria-label={messages.citationN.replace("{n}", String(refNum))}
                 disabled={!known}
                 onClick={() => known && onCitationClick(refNum)}
                 onMouseEnter={reveal}

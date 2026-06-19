@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
+import { useApp } from "@/lib/app-context";
 
 export type RelevantQuoteItem = {
     id: string;
@@ -31,6 +32,7 @@ export function RelevantQuotes({
     onSelect,
     onIndexChange,
 }: RelevantQuotesProps) {
+    const { messages } = useApp();
     const [isExpanded, setIsExpanded] = useState(true);
     const [viewMode, setViewMode] = useState<"single" | "list">("single");
     const hasMultipleQuotes = quotes.length > 1;
@@ -46,7 +48,9 @@ export function RelevantQuotes({
                 <div className="relevant-quotes-header">
                     <div className="relevant-quotes-title-row">
                         <p className="relevant-quotes-title">
-                            {typeof citationRef === "number" ? `Citation ${citationRef}` : "Citation"}
+                            {typeof citationRef === "number"
+                                ? messages.citationN.replace("{n}", String(citationRef))
+                                : messages.citation}
                         </p>
                         {hasMultipleQuotes && (
                             <div className="relevant-quotes-dots">
@@ -80,7 +84,7 @@ export function RelevantQuotes({
                                 type="button"
                                 onClick={() => setIsExpanded(false)}
                                 className={`relevant-quotes-view-btn ${!isExpanded ? "active" : ""}`}
-                                title="Minimize"
+                                title={messages.minimize}
                             >
                                 −
                             </button>
@@ -93,7 +97,7 @@ export function RelevantQuotes({
                                 className={`relevant-quotes-view-btn ${
                                     isExpanded && viewMode === "single" ? "active" : ""
                                 }`}
-                                title="Single quote"
+                                title={messages.singleQuote}
                             >
                                 ▬
                             </button>
@@ -107,7 +111,7 @@ export function RelevantQuotes({
                                     className={`relevant-quotes-view-btn ${
                                         isExpanded && viewMode === "list" ? "active" : ""
                                     }`}
-                                    title="Quote list"
+                                    title={messages.quoteList}
                                 >
                                     ≡
                                 </button>
@@ -141,7 +145,7 @@ export function RelevantQuotes({
                                 />
                             ) : null
                         ) : (
-                            <RelevantQuoteMessage>No relevant quotes.</RelevantQuoteMessage>
+                            <RelevantQuoteMessage>{messages.noRelevantQuotes}</RelevantQuoteMessage>
                         )}
                     </div>
                 )}

@@ -3,6 +3,7 @@
 /** Glass modal — Escape closes, backdrop click closes, body scroll stays
  *  frozen by the shell (no body scroll by doctrine). */
 import { useEffect, type ReactNode } from "react";
+import { useApp } from "@/lib/app-context";
 
 interface ModalProps {
     open: boolean;
@@ -13,6 +14,8 @@ interface ModalProps {
 }
 
 export function Modal({ open, title, subtitle, onClose, children }: ModalProps) {
+    const { messages } = useApp();
+
     useEffect(() => {
         if (!open) return;
         const onKey = (e: KeyboardEvent) => {
@@ -33,7 +36,7 @@ export function Modal({ open, title, subtitle, onClose, children }: ModalProps) 
         >
             <button
                 type="button"
-                aria-label="close"
+                aria-label={messages.close}
                 className="absolute inset-0 bg-black/45 backdrop-blur-[2px]"
                 onClick={onClose}
             />
@@ -47,7 +50,7 @@ export function Modal({ open, title, subtitle, onClose, children }: ModalProps) 
                     </div>
                     <button
                         type="button"
-                        aria-label="close"
+                        aria-label={messages.close}
                         className="shinrai-btn shinrai-btn-ghost px-2 py-1 text-xs"
                         onClick={onClose}
                     >

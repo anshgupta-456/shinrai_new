@@ -228,7 +228,7 @@ export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
                     className="approval-stamp-mount"
                     role="status"
                     aria-live="polite"
-                    aria-label={locale === "ja" ? "承認済み" : "Approved"}
+                    aria-label={messages.approvalApprovedStatus}
                 >
                     <HankoSeal size={40} stamped className="approval-stamp" />
                 </div>

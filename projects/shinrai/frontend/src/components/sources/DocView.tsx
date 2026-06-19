@@ -43,7 +43,7 @@ export function DocView({
     fallbackPage,
     className,
 }: DocViewProps) {
-    const { session, product } = useApp();
+    const { session, product, messages } = useApp();
     const containerRef = useRef<HTMLDivElement>(null);
     const scrollContainerRef = useRef<HTMLDivElement>(null);
     const pdfDocRef = useRef<import("pdfjs-dist").PDFDocumentProxy | null>(null);
@@ -331,7 +331,7 @@ export function DocView({
         void getFileContent({ token: session.token, product }, documentId).then(async (blob) => {
             if (cancelled) return;
             if (!blob) {
-                setError("Document not found");
+                setError(messages.documentNotFound);
                 setLoading(false);
                 return;
             }
@@ -342,7 +342,7 @@ export function DocView({
                 (buf.byteLength >= 4 && String.fromCharCode(...new Uint8Array(buf).slice(0, 4)) === "%PDF");
 
             if (!isPdf) {
-                setError("Preview available for PDF originals only");
+                setError(messages.pdfPreviewOnly);
                 setLoading(false);
                 return;
             }
@@ -360,7 +360,7 @@ export function DocView({
                 await renderPDF(pdfDoc, quoteList);
             } catch (e) {
                 if (!cancelled) {
-                    setError(e instanceof Error ? e.message : "Failed to load PDF");
+                    setError(e instanceof Error ? e.message : messages.pdfLoadFailed);
                     setLoading(false);
                 }
             }
@@ -369,7 +369,15 @@ export function DocView({
         return () => {
             cancelled = true;
         };
-    }, [documentId, session?.token, product, renderPDF]); // quoteList applied in separate effect
+    }, [
+        documentId,
+        session?.token,
+        product,
+        renderPDF,
+        messages.documentNotFound,
+        messages.pdfPreviewOnly,
+        messages.pdfLoadFailed,
+    ]); // quoteList applied in separate effect
 
     useEffect(() => {
         if (!pdfDocRef.current) return;
@@ -429,7 +437,7 @@ export function DocView({
                             onClick={handleZoomOut}
                             disabled={zoom <= ZOOM_MIN}
                             className="doc-view-zoom-btn"
-                            aria-label="Zoom out"
+                            aria-label={messages.zoomOut}
                         >
                             −
                         </button>
@@ -439,7 +447,7 @@ export function DocView({
                             onClick={handleZoomIn}
                             disabled={zoom >= ZOOM_MAX}
                             className="doc-view-zoom-btn"
-                            aria-label="Zoom in"
+                            aria-label={messages.zoomIn}
                         >
                             +
                         </button>
