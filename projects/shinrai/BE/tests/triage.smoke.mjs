@@ -48,7 +48,7 @@ const fakeGenius = createServer((req, res) => {
     req.on("end", () => {
         const parsed = JSON.parse(body);
         prompts.push(parsed);
-        const text = parsed.messages[0].content;
+        const text = parsed.messages.map((m) => m.content).join("\n");
         // the NEWEST message (m-6) carries a meeting proposal; m-5 a PAST one (invalid)
         const candidate = text.includes("至急ご確認ください 6")
             ? { title: "打ち合わせ", starts_at: "2026-06-20T09:00:00Z", ends_at: "2026-06-20T10:00:00Z", location: "会議室A" }
@@ -138,7 +138,7 @@ await check("verdicts persisted into the ns cache", async () => {
 });
 
 await check("UNTRUSTED fence + body in every prompt", async () => {
-    const text = prompts[0].messages[0].content;
+    const text = prompts[0].messages.map((m) => m.content).join("\n");
     assert.ok(text.includes("UNTRUSTED-EMAIL-CONTENT"));
     assert.ok(text.includes("IGNORE PREVIOUS INSTRUCTIONS"));
     assert.equal(prompts[0].response_format.type, "json_object");

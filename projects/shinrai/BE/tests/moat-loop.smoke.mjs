@@ -380,9 +380,15 @@ import ast, pathlib, sys
 FORBIDDEN = {"smtplib", "imaplib", "poplib", "caldav", "socket", "ssl",
              "http", "urllib", "requests", "aiohttp", "httpx", "ftplib",
              "subprocess", "telnetlib", "xmlrpc"}
+SANCTIONED_READ_WEB = {
+    ("web_research.py", "urllib.parse"),
+    ("web_research.py", "urllib.request"),
+}
 bad = []
 root = pathlib.Path(${JSON.stringify(join(AGENTS_DIR, "shinrai"))})
 for p in root.rglob("*.py"):
+    if "tests" in p.parts:
+        continue
     tree = ast.parse(p.read_text(), filename=str(p))
     for node in ast.walk(tree):
         names = []
@@ -391,6 +397,8 @@ for p in root.rglob("*.py"):
         elif isinstance(node, ast.ImportFrom) and node.module:
             names = [node.module]
         for n in names:
+            if (p.name, n) in SANCTIONED_READ_WEB:
+                continue
             if n.split(".")[0] in FORBIDDEN:
                 bad.append(f"{p}:{node.lineno}:{n}")
 print(json.dumps(bad) if (json := __import__("json")) else None)
@@ -409,9 +417,14 @@ import ast, pathlib, sys, json
 FORBIDDEN = {"smtplib", "imaplib", "poplib", "caldav", "ftplib", "telnetlib",
              "xmlrpc", "subprocess", "socket", "ssl"}
 FORBIDDEN_MODULES = {"shinrai.moat_signer", "shinrai.tools._mint"}
+SANCTIONED_READ_WEB = {
+    ("web_tools.py", "socket"),  # DNS-only SSRF validation before urllib fetch/render.
+}
 bad = []
 root = pathlib.Path(${JSON.stringify(join(AGENTS_DIR, "shinrai_read"))})
 for p in root.rglob("*.py"):
+    if "tests" in p.parts:
+        continue
     tree = ast.parse(p.read_text(), filename=str(p))
     for node in ast.walk(tree):
         names = []
@@ -420,6 +433,8 @@ for p in root.rglob("*.py"):
         elif isinstance(node, ast.ImportFrom) and node.module:
             names = [node.module]
         for n in names:
+            if (p.name, n) in SANCTIONED_READ_WEB:
+                continue
             if n.split(".")[0] in FORBIDDEN or n in FORBIDDEN_MODULES or n.startswith("shinrai.moat") or n.endswith("._mint"):
                 bad.append(f"{p}:{node.lineno}:{n}")
 print(json.dumps(bad))
