@@ -205,6 +205,22 @@ const en = {
     thinkingNow: "Thinking…",
     heroPrompt: "How can I help today?",
     heroSubline: "Grounded answers with citations you can verify — every write goes through your approval.",
+    assistantCommandCenter: "Assistant command center",
+    assistantCommandWorkspace: "Workspace",
+    assistantCommandWorkspaceCorporateValue: "Corporate agent",
+    assistantCommandWorkspaceEducationValue: "Education agent",
+    assistantCommandWorkspaceCorporateDetail:
+        "Coordinates mail, calendar, meetings, files, Brain, and approvals without crossing product boundaries.",
+    assistantCommandWorkspaceEducationDetail:
+        "Coordinates grading, exams, source materials, Brain, and approvals without crossing product boundaries.",
+    assistantCommandGrounding: "Grounding",
+    assistantCommandGroundingValue: "Cited memory",
+    assistantCommandGroundingDetail:
+        "Answers prefer indexed files and Brain sources, with clickable [n] citations when evidence is available.",
+    assistantCommandMoat: "Write safety",
+    assistantCommandMoatValue: "Approval moat",
+    assistantCommandMoatDetail:
+        "Email, calendar, grades, exams, and minutes stay as drafts until the HMAC approval gate commits them.",
     heroCorp1: "Summarize my latest emails",
     heroCorp1Prompt:
         "Summarize my latest unread emails. For each thread give a one-line summary, urgency (high/medium/low), and flag anything that needs a reply today.",
@@ -823,6 +839,22 @@ const ja: Messages = {
     thinkingNow: "考えています…",
     heroPrompt: "今日は何をお手伝いしましょうか？",
     heroSubline: "根拠付きの回答を提示します。送信は必ずあなたの承認を経由します。",
+    assistantCommandCenter: "アシスタントコマンドセンター",
+    assistantCommandWorkspace: "ワークスペース",
+    assistantCommandWorkspaceCorporateValue: "コーポレートエージェント",
+    assistantCommandWorkspaceEducationValue: "教育エージェント",
+    assistantCommandWorkspaceCorporateDetail:
+        "メール・カレンダー・会議・ファイル・Brain・承認を、プロダクト境界を越えずに連携します。",
+    assistantCommandWorkspaceEducationDetail:
+        "採点・試験・教材・Brain・承認を、プロダクト境界を越えずに連携します。",
+    assistantCommandGrounding: "根拠付け",
+    assistantCommandGroundingValue: "引用付きメモリ",
+    assistantCommandGroundingDetail:
+        "回答はインデックス済みファイルとBrainの根拠を優先し、利用可能な場合はクリック可能な [n] 引用を表示します。",
+    assistantCommandMoat: "書き込み安全性",
+    assistantCommandMoatValue: "承認の堀",
+    assistantCommandMoatDetail:
+        "メール・予定・成績・試験・議事録は、HMAC承認ゲートで確定するまでドラフトのまま保持します。",
     heroCorp1: "最新のメールを要約して",
     heroCorp1Prompt:
         "未読メールを要約してください。各スレッドについて一行要約、緊急度（高/中/低）、本日返信が必要かを示してください。",

@@ -1,6 +1,7 @@
 "use client";
 
 import { AgentThread, type TraceTurn } from "@/components/trace/AgentThread";
+import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { ChatHistoryRail } from "@/components/chat/ChatHistoryRail";
 import { toast } from "@/components/shell/Toast";
@@ -148,6 +149,35 @@ export default function AssistantPage() {
     const heroSuggestions = useMemo(
         () => starterSuggestions(product, messages),
         [product, messages],
+    );
+    const assistantCommandItems = useMemo(
+        () => [
+            {
+                label: messages.assistantCommandWorkspace,
+                value:
+                    product === "corporate"
+                        ? messages.assistantCommandWorkspaceCorporateValue
+                        : messages.assistantCommandWorkspaceEducationValue,
+                detail:
+                    product === "corporate"
+                        ? messages.assistantCommandWorkspaceCorporateDetail
+                        : messages.assistantCommandWorkspaceEducationDetail,
+                state: "ready" as const,
+            },
+            {
+                label: messages.assistantCommandGrounding,
+                value: messages.assistantCommandGroundingValue,
+                detail: messages.assistantCommandGroundingDetail,
+                state: "ready" as const,
+            },
+            {
+                label: messages.assistantCommandMoat,
+                value: messages.assistantCommandMoatValue,
+                detail: messages.assistantCommandMoatDetail,
+                state: "ready" as const,
+            },
+        ],
+        [messages, product],
     );
 
     const refreshChats = useCallback(async () => {
@@ -429,6 +459,12 @@ export default function AssistantPage() {
                     >
                         {messages.chatHistory}
                     </button>
+                </div>
+                <div className="shrink-0 px-4 pt-3 md:px-8">
+                    <PageCommandCenter
+                        title={messages.assistantCommandCenter}
+                        items={assistantCommandItems}
+                    />
                 </div>
                 <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
                     {hydrating && <SkeletonChatTurns />}
