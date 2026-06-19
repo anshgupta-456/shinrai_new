@@ -415,6 +415,37 @@ const en = {
         "When SHINRAI drafts an email, event, meeting minute, or file action, it waits here for your seal.",
     approvalsEducationEmptyHint:
         "When SHINRAI drafts a grade, exam, or student-facing feedback, it waits here for your seal.",
+    approvalsCommandCenter: "Approval command center",
+    approvalsCommandPending: "Decision queue",
+    approvalsCommandPendingValue: "{count} pending",
+    approvalsCommandPendingDetailActive:
+        "Review the draft, then approve or reject. Nothing lands before that choice.",
+    approvalsCommandMoat: "Approval moat",
+    approvalsCommandMoatValue: "HMAC seal",
+    approvalsCommandMoatDetail:
+        "Tokens are verified server-side; the assistant cannot execute writes directly.",
+    approvalsCommandAudit: "Audit trail",
+    approvalsCommandAuditValue: "{approved} approved / {rejected} rejected",
+    approvalsCommandAuditDetail:
+        "Resolved decisions remain visible for operator review and client testing.",
+    approvalsCurrentQueue: "{tab} queue · {count} items",
+    approvalsLoading: "Refreshing approvals…",
+    approvalsTrustRailTitle: "How this gate works",
+    approvalsTrustRailCorporate:
+        "Corporate writes, schedule changes, and meeting minutes stop here until a human decision is recorded.",
+    approvalsTrustRailEducation:
+        "Student-visible grades, feedback, and exams stop here until a human decision is recorded.",
+    approvalsTrustPointScope: "Product scope",
+    approvalsTrustPointCorporateScopeDetail:
+        "Corporate approvals can only resolve Corporate drafts for this tenant session.",
+    approvalsTrustPointEducationScopeDetail:
+        "Education approvals can only resolve Education drafts for this tenant session.",
+    approvalsTrustPointExecution: "Execution",
+    approvalsTrustPointExecutionDetail:
+        "Approve performs the exact minted action once; reject records no side effect.",
+    approvalsTrustPointAudit: "Review",
+    approvalsTrustPointAuditDetail:
+        "Approved and rejected tabs show the resolved trail for client test rounds.",
     executorFailed: "The action could not be executed — nothing was sent. An operator has been notified.",
     draftNotPending: "This draft was already decided or is being executed.",
     approvalNoEmailAccount: "Connect a mailbox before sending.",
@@ -1002,6 +1033,37 @@ const ja: Messages = {
         "SHINRAI がメール、予定、議事録、ファイル操作を下書きすると、あなたの印鑑待ちでここに表示されます。",
     approvalsEducationEmptyHint:
         "SHINRAI が成績、試験、学生向けフィードバックを下書きすると、あなたの印鑑待ちでここに表示されます。",
+    approvalsCommandCenter: "承認コマンドセンター",
+    approvalsCommandPending: "判断キュー",
+    approvalsCommandPendingValue: "承認待ち {count} 件",
+    approvalsCommandPendingDetailActive:
+        "下書きを確認し、承認または却下してください。選択するまで実行されません。",
+    approvalsCommandMoat: "承認の堀",
+    approvalsCommandMoatValue: "HMAC 印鑑",
+    approvalsCommandMoatDetail:
+        "トークンはサーバー側で検証され、アシスタントは直接書き込みを実行できません。",
+    approvalsCommandAudit: "監査履歴",
+    approvalsCommandAuditValue: "承認 {approved} 件 / 却下 {rejected} 件",
+    approvalsCommandAuditDetail:
+        "決定済みの判断は、運用確認とクライアントテスト用に表示されます。",
+    approvalsCurrentQueue: "{tab} キュー · {count} 件",
+    approvalsLoading: "承認を更新中…",
+    approvalsTrustRailTitle: "このゲートの仕組み",
+    approvalsTrustRailCorporate:
+        "コーポレートの送信、予定変更、議事録は、人間の判断が記録されるまでここで止まります。",
+    approvalsTrustRailEducation:
+        "学生に見える成績、フィードバック、試験は、人間の判断が記録されるまでここで止まります。",
+    approvalsTrustPointScope: "プロダクト範囲",
+    approvalsTrustPointCorporateScopeDetail:
+        "コーポレート承認は、このテナントセッションのコーポレート下書きだけを処理します。",
+    approvalsTrustPointEducationScopeDetail:
+        "教育承認は、このテナントセッションの教育下書きだけを処理します。",
+    approvalsTrustPointExecution: "実行",
+    approvalsTrustPointExecutionDetail:
+        "承認は mint 済みアクションを一度だけ実行します。却下は副作用を起こしません。",
+    approvalsTrustPointAudit: "レビュー",
+    approvalsTrustPointAuditDetail:
+        "承認済み・却下タブで、クライアントテスト用の決定履歴を確認できます。",
     executorFailed: "アクションを実行できませんでした。送信は行われていません。",
     draftNotPending: "この下書きは既に決定済みか、実行中です。",
     approvalNoEmailAccount: "送信前にメールアカウントを接続してください。",
