@@ -516,6 +516,11 @@ const en = {
     calendarCommandTrust: "Trust gate",
     calendarCommandTrustValue: "{pending} awaiting seal",
     calendarCommandTrustDetail: "Created or updated events wait for your approval before landing.",
+    calendarCreate: "Create",
+    calendarMyCalendars: "My Calendars",
+    calendarPrevWeek: "Previous week",
+    calendarNextWeek: "Next week",
+    calendarWeekdayInitials: "M,T,W,T,F,S,S",
     agentMeetingsStatus: "{today} today · {upcoming} upcoming",
     agentMeetingsPrepToday: "Prep today's meetings",
     agentMeetingsPrepTodayPrompt:
@@ -1150,6 +1155,11 @@ const ja: Messages = {
     calendarCommandTrust: "信頼ゲート",
     calendarCommandTrustValue: "承認待ち {pending} 件",
     calendarCommandTrustDetail: "作成・更新された予定は、承認後に反映されます。",
+    calendarCreate: "作成",
+    calendarMyCalendars: "マイカレンダー",
+    calendarPrevWeek: "前の週",
+    calendarNextWeek: "次の週",
+    calendarWeekdayInitials: "月,火,水,木,金,土,日",
     agentMeetingsStatus: "今日 {today} 件 · 今後 {upcoming} 件",
     agentMeetingsPrepToday: "今日の会議の準備",
     agentMeetingsPrepTodayPrompt:

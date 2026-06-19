@@ -136,6 +136,7 @@ function CalendarPageInner() {
         month: "long",
         year: "numeric",
     });
+    const weekdayInitials = messages.calendarWeekdayInitials.split(",");
 
     const commandCenter = (
         <div className="shrink-0 border-b border-[var(--line)] px-3 py-2">
@@ -213,12 +214,14 @@ function CalendarPageInner() {
                     <line x1="12" y1="5" x2="12" y2="19" />
                     <line x1="5" y1="12" x2="19" y2="12" />
                 </svg>
-                <span>Create</span>
+                <span>{messages.calendarCreate}</span>
             </WorkspacePrimaryBtn>
             <div className="rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3 text-xs">
                 <p className="mb-2 text-center font-semibold">{monthLabel}</p>
                 <div className="mb-1 grid grid-cols-7 gap-1 text-center font-medium opacity-80">
-                    <span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span><span>S</span>
+                    {weekdayInitials.map((day, idx) => (
+                        <span key={`${day}-${idx}`}>{day}</span>
+                    ))}
                 </div>
                 <div className="grid grid-cols-7 gap-1 text-center">
                     {Array.from({ length: 28 }, (_, i) => {
@@ -238,7 +241,7 @@ function CalendarPageInner() {
             </div>
             <div className="space-y-2">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--color-muted)]">
-                    My Calendars
+                    {messages.calendarMyCalendars}
                 </p>
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--fg)]">
                     <input type="checkbox" defaultChecked className="rounded border-[var(--line)] text-[var(--accent)]" />
@@ -289,13 +292,13 @@ function CalendarPageInner() {
                                 className="shinrai-btn shinrai-btn-ghost px-3 py-1.5 text-xs"
                                 onClick={() => setWeekStart(startOfWeek(new Date()))}
                             >
-                                Today
+                                {messages.jumpToToday}
                             </button>
                             <button
                                 type="button"
                                 className="email-gmail-action-btn"
                                 onClick={() => setWeekStart((w) => addDays(w, -7))}
-                                aria-label="Previous week"
+                                aria-label={messages.calendarPrevWeek}
                             >
                                 <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                                     <polyline points="15 18 9 12 15 6" />
@@ -305,7 +308,7 @@ function CalendarPageInner() {
                                 type="button"
                                 className="email-gmail-action-btn"
                                 onClick={() => setWeekStart((w) => addDays(w, 7))}
-                                aria-label="Next week"
+                                aria-label={messages.calendarNextWeek}
                             >
                                 <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                                     <polyline points="9 18 15 12 9 6" />
