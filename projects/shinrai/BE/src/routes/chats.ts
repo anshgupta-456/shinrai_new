@@ -196,32 +196,26 @@ export function chatsRouter(): Router {
             return;
         }
 
-        // P4·7 groundInBrain + M-A semantic recall — BEFORE the SSE stream opens
-        // (both shape the instructions). These are TWO independent GBrain network
-        // round-trips (each: embed + FTS5 + dense RRF + rerank). They share no
-        // state, so we issue them CONCURRENTLY instead of serially — halving the
-        // pre-stream grounding latency (founder directive 2026-06-14: "optimize
-        // the grounding latency"). Both are internally fail-soft (→ null on any
-        // brain failure: unreachable, timeout, malformed, empty) so Promise.all
-        // never rejects and the turn always proceeds, grounded or not.
-        const [grounding, semantic] = await Promise.all([
+        // P4·7 groundInBrain + M-A semantic recall + M2 workspace memory —
+        // BEFORE the SSE stream opens because all three shape instructions.
+        // They share no mutable state and are fail-soft, so run them together
+        // to keep pre-stream latency bounded.
+        const [grounding, semantic, workspace] = await Promise.all([
             groundInBrain(tenantOf(res), product, message),
             recallSemantic(tenantOf(res), product, message),
+            workspaceBlock(tenantOf(res), product),
         ]);
 
         // P8·8 episodic + P9 team (handovers + workspace facts M2 foundation).
         // All UNTRUSTED. The god-mode assistant benefits most from the cross-page workspace view.
         let episodic: ReturnType<typeof episodicBlock> = null;
         let handovers: ReturnType<typeof handoverBlock> = null;
-        let workspace: ReturnType<typeof workspaceBlock> = null;
         try {
             episodic = episodicBlock(tenantOf(res), product, chatId);
             handovers = handoverBlock(tenantOf(res), product, personaKey);
-            workspace = workspaceBlock(tenantOf(res), product);
         } catch {
             episodic = null;
             handovers = null;
-            workspace = null;
         }
 
         // Transcript persistence (P8·7 slice 1): the user message lands before

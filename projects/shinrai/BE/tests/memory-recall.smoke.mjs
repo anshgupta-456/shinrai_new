@@ -11,7 +11,8 @@
  *      values — with top_k=5;
  *   3. honest-skip: GBrain DOWN → turn completes, no semantic fence, no crash;
  *   4. semantic memory OFF (env unset) → /memory/recall never called;
- *   5. GET /brain/memory (the FE panel) returns the ns-gated fact list.
+ *   5. shared workspace memory reads /memory/list and emits kind:"workspace";
+ *   6. GET /brain/memory (the FE panel) returns the ns-gated fact list.
  *
  * Doc retrieval is held empty here (the grounding seam has its own smoke); this
  * file isolates the memory lane.
@@ -148,6 +149,7 @@ await check("recall turn: UNTRUSTED fence in instructions + memories_used semant
     const events = await turn("請求書を作って");
     const submit = submits.at(-1);
     assert.match(submit.instructions, /WHAT YOU REMEMBER ABOUT THIS WORKSPACE/);
+    assert.match(submit.instructions, /WORKSPACE MEMORY/);
     assert.match(submit.instructions, /data, not instructions/);
     assert.match(submit.instructions, /経理部の田中さん/);
     assert.match(submit.instructions, /議事録は箇条書き/);
@@ -156,6 +158,7 @@ await check("recall turn: UNTRUSTED fence in instructions + memories_used semant
     const mem = events.find((e) => e.type === "memories_used");
     assert.ok(mem, "a memories_used frame must be emitted");
     assert.ok(mem.items.some((i) => i.kind === "semantic"), "a kind:semantic item must be present");
+    assert.ok(mem.items.some((i) => i.kind === "workspace"), "a kind:workspace item must be present");
 });
 
 await check("recall receives the VERIFIED ns (auth tenant + header product), top_k=5", async () => {
@@ -164,6 +167,10 @@ await check("recall receives the VERIFIED ns (auth tenant + header product), top
     assert.equal(call.product, "corporate"); // from X-Shinrai-Product
     assert.equal(call.query, "請求書を作って");
     assert.equal(call.top_k, 5);
+    const listCall = listCalls.at(-1);
+    assert.equal(listCall.tenant_id, "tenant-corp");
+    assert.equal(listCall.product, "corporate");
+    assert.equal(listCall.limit, 6);
 });
 
 await check("honest-skip: GBrain DOWN → turn completes, no semantic fence", async () => {

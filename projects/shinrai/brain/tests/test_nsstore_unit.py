@@ -5,8 +5,8 @@ Targets EVERY exported symbol of the ns-gated chunk store:
   - dataclasses: ChunkRow, MemFactRow
   - NsStore: __init__/_verify_engraving, replace_document, _delete_doc_rows,
     delete_document, bm25_top, dense_top, fetch_chunks, stats, has_table,
-    remember_fact, mem_bm25_top, mem_dense_top, mem_fetch, touch_facts,
-    list_facts, forget_fact, mem_stats
+    embedding_profile, remember_fact, mem_bm25_top, mem_dense_top, mem_fetch,
+    touch_facts, list_facts, forget_fact, mem_stats
   - exception: NsIntegrityError
 
 Invariants under test:
@@ -92,6 +92,53 @@ def chunk_row(
         page_end=page_end,
         bbox=bbox,
     )
+
+
+def test_embedding_profile_is_engraved_and_same_profile_reopens(tmp_path):
+    base = str(tmp_path / "gbrain")
+    row = chunk_row()
+    s = NsStore("tenant-a", "corporate", base_dir=base, embedding_model="model-a")
+    try:
+        assert s.replace_document("doc1", "Doc", "pdf", [row], np.vstack([unit(vec(1))]), ["alpha"]) == 1
+        assert s.embedding_profile() == {"model": "model-a", "dim": str(DIM)}
+    finally:
+        s.close()
+
+    s2 = NsStore("tenant-a", "corporate", base_dir=base, embedding_model="model-a")
+    try:
+        assert s2.replace_document("doc1", "Doc", "pdf", [row], np.vstack([unit(vec(2))]), ["alpha"]) == 1
+        assert s2.embedding_profile() == {"model": "model-a", "dim": str(DIM)}
+    finally:
+        s2.close()
+
+
+def test_embedding_profile_mismatch_fails_closed_for_docs(tmp_path):
+    base = str(tmp_path / "gbrain")
+    row = chunk_row()
+    s = NsStore("tenant-a", "corporate", base_dir=base, embedding_model="model-a")
+    try:
+        s.replace_document("doc1", "Doc", "pdf", [row], np.vstack([unit(vec(1))]), ["alpha"])
+    finally:
+        s.close()
+
+    s2 = NsStore("tenant-a", "corporate", base_dir=base, embedding_model="model-b")
+    try:
+        with pytest.raises(NsIntegrityError, match="embedding profile mismatch"):
+            s2.replace_document("doc2", "Doc", "pdf", [chunk_row(document_id="doc2")], np.vstack([unit(vec(2))]), ["beta"])
+    finally:
+        s2.close()
+
+
+def test_embedding_dimension_mismatch_fails_closed_for_memory(tmp_path):
+    base = str(tmp_path / "gbrain")
+    s = NsStore("tenant-a", "corporate", base_dir=base, embedding_model="model-a")
+    try:
+        s.remember_fact("f1", "alpha fact", "alpha", "test", unit(vec(1)))
+        assert s.embedding_profile() == {"model": "model-a", "dim": str(DIM)}
+        with pytest.raises(NsIntegrityError, match="embedding profile mismatch"):
+            s.remember_fact("f2", "beta fact", "beta", "test", np.ones(DIM + 1, dtype=np.float32))
+    finally:
+        s.close()
 
 
 @pytest.fixture()

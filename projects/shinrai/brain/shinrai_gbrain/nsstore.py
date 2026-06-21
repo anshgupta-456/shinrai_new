@@ -31,6 +31,8 @@ from datetime import datetime, timezone
 
 import numpy as np
 
+from shinrai_gbrain.embedding_registry import active_embedding_model
+
 GRAPH_ENV = "SHINRAI_GBRAIN_GRAPH"
 DATA_ENV = "SHINRAI_GBRAIN_DATA"
 DEFAULT_DATA_DIR = "./.dev-data/gbrain"
@@ -193,9 +195,16 @@ def _now() -> str:
 class NsStore:
     """All operations are confined to ONE namespace file by construction."""
 
-    def __init__(self, tenant_id: str, product: str, base_dir: str | None = None):
+    def __init__(
+        self,
+        tenant_id: str,
+        product: str,
+        base_dir: str | None = None,
+        embedding_model: str | None = None,
+    ):
         self.tenant_id = tenant_id
         self.product = product
+        self.embedding_model = (embedding_model or active_embedding_model()).strip() or active_embedding_model()
         base = base_dir or data_dir()
         os.makedirs(base, mode=0o700, exist_ok=True)
         self.path = os.path.join(base, f"ns-{ns_key(tenant_id, product)}.db")
@@ -234,6 +243,43 @@ class NsStore:
                 "ns file engraving mismatch — refusing to open (fail-closed)"
             )
 
+    def _ensure_embedding_profile_locked(self, dim: int) -> None:
+        """Engrave one vector-space profile per namespace.
+
+        Dense vectors from different embedding models or dimensions are not
+        comparable. Mixing them would silently corrupt retrieval; fail closed
+        instead and force an explicit reindex.
+        """
+        if dim <= 0:
+            raise NsIntegrityError("embedding dimension must be positive")
+        rows = dict(
+            self._conn.execute(
+                "SELECT key, value FROM meta WHERE key IN ('embedding_model','embedding_dim')"
+            ).fetchall()
+        )
+        if "embedding_model" not in rows and "embedding_dim" not in rows:
+            self._conn.executemany(
+                "INSERT INTO meta (key, value) VALUES (?, ?)",
+                [("embedding_model", self.embedding_model), ("embedding_dim", str(dim))],
+            )
+            return
+        stored_model = rows.get("embedding_model", "")
+        stored_dim = rows.get("embedding_dim", "")
+        if stored_model != self.embedding_model or stored_dim != str(dim):
+            raise NsIntegrityError(
+                "embedding profile mismatch — reindex namespace before switching embeddings "
+                f"(stored={stored_model}/{stored_dim}, requested={self.embedding_model}/{dim})"
+            )
+
+    def embedding_profile(self) -> dict[str, str | None]:
+        with self._lock:
+            rows = dict(
+                self._conn.execute(
+                    "SELECT key, value FROM meta WHERE key IN ('embedding_model','embedding_dim')"
+                ).fetchall()
+            )
+        return {"model": rows.get("embedding_model"), "dim": rows.get("embedding_dim")}
+
     def close(self) -> None:
         self._conn.close()
 
@@ -255,7 +301,10 @@ class NsStore:
             raise ValueError("embeddings must row-align with chunks (honest-fail upstream)")
         if len(wakati_texts) != len(rows):
             raise ValueError("wakati_texts must row-align with chunks")
+        if embeddings.ndim != 2:
+            raise ValueError("embeddings must be a 2D matrix")
         with self._lock, self._conn:
+            self._ensure_embedding_profile_locked(int(embeddings.shape[1]))
             self._delete_doc_rows(document_id)
             self._conn.execute(
                 "INSERT OR REPLACE INTO documents (document_id, title, source_kind, chunk_count, indexed_at)"
@@ -421,8 +470,10 @@ class NsStore:
         collapses instead of accumulating. Returns 'inserted' | 'refreshed' |
         'updated'. FTS sync (external content) is issued inline on every path."""
         emb_blob = np.ascontiguousarray(emb, dtype=np.float32).tobytes()
+        dim = int(np.asarray(emb, dtype=np.float32).shape[0])
         now = _now()
         with self._lock, self._conn:
+            self._ensure_embedding_profile_locked(dim)
             existing = self._conn.execute(
                 "SELECT id, content FROM mem_facts WHERE fact_id = ?", (fact_id,)
             ).fetchone()

@@ -20,6 +20,8 @@ import os
 import httpx
 import numpy as np
 
+from shinrai_gbrain.embedding_registry import active_embedding_model
+
 logger = logging.getLogger("shinrai-gbrain")
 
 EMBED_URL_ENV = "SHINRAI_EMBED_URL"
@@ -41,6 +43,7 @@ class EmbedUnavailable(Exception):
 class EmbedClient:
     def __init__(self, base_url: str | None = None):
         self.base_url = (base_url or os.environ.get(EMBED_URL_ENV, "")).rstrip("/")
+        self.model_name = active_embedding_model()
 
     @property
     def configured(self) -> bool:

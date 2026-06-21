@@ -47,6 +47,12 @@ export interface RecalledFact {
     source_ref: string;
 }
 
+export interface ListedMemoryFact extends RecalledFact {
+    first_seen?: string;
+    last_seen?: string;
+    last_used?: string;
+}
+
 /** One index call's chunk payload (caller pre-shapes index/anchors). */
 type IndexChunk = Record<string, unknown>;
 
@@ -103,6 +109,10 @@ function validFact(r: unknown): r is RecalledFact {
         typeof (r as RecalledFact).fact_id === "string" &&
         typeof (r as RecalledFact).content === "string"
     );
+}
+
+function validListedFact(r: unknown): r is ListedMemoryFact {
+    return validFact(r);
 }
 
 /** Options that let each /search call site keep its exact byte-for-behavior. */
@@ -374,6 +384,43 @@ export async function recall(
         // eslint-disable-next-line no-console
         console.warn(
             `[memory] semantic recall unreachable (honest-skip): ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return null;
+    }
+}
+
+/**
+ * listMemoryFacts — typed read for Core-side memory injection. Unlike
+ * ``listMemory`` below, this does not proxy raw upstream JSON to FE; it
+ * validates and returns only fact rows. Fail-soft and ns-scoped exactly like
+ * recall: null means unavailable/off, not an error for the turn.
+ */
+export async function listMemoryFacts(
+    tenant: string,
+    product: Product,
+    limit = 100,
+): Promise<ListedMemoryFact[] | null> {
+    const base = brainBaseUrl();
+    if (base === null) return null;
+    try {
+        const res = await fetch(`${base}/memory/list`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(LIST_MEMORY_TIMEOUT_MS),
+            body: JSON.stringify({ tenant_id: tenant, product, limit }),
+        });
+        if (!res.ok) {
+            // eslint-disable-next-line no-console
+            console.warn(`[memory] /memory/list HTTP ${res.status} — workspace memory unavailable`);
+            return null;
+        }
+        const body = (await res.json()) as { facts?: unknown };
+        if (!Array.isArray(body.facts)) return null;
+        return body.facts.filter(validListedFact);
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(
+            `[memory] workspace memory list unreachable (honest-skip): ${err instanceof Error ? err.message : String(err)}`,
         );
         return null;
     }

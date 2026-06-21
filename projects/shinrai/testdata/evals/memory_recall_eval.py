@@ -83,6 +83,16 @@ def forget_all(tenant: str, product: str) -> None:
         )
 
 
+def embedding_registry() -> dict:
+    try:
+        r = requests.get(f"{GBRAIN_URL}/embedding/registry", timeout=10)
+        r.raise_for_status()
+        body = r.json()
+        return body if isinstance(body, dict) else {}
+    except Exception:
+        return {}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--keep", action="store_true", help="leave the eval facts in place (default: forget after)")
@@ -90,6 +100,9 @@ def main() -> int:
     args = ap.parse_args()
 
     print("memory_recall_eval — M-A per-tenant semantic recall")
+    registry = embedding_registry()
+    if registry.get("active_model"):
+        print(f"  embedding={registry['active_model']} dim={registry.get('active_dim')}")
     remember_all(TENANT, PRODUCT)
 
     hits = {1: 0, 4: 0, 8: 0}
@@ -118,6 +131,8 @@ def main() -> int:
     result = {
         "tenant": TENANT,
         "product": PRODUCT,
+        "embedding_model": registry.get("active_model"),
+        "embedding_registry": registry,
         "n": n,
         **recall_at,
         "lanes_used": {k: f"{v}/{n}" for k, v in lanes.items()},

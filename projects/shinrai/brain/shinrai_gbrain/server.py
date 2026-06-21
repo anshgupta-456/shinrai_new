@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 
 from shinrai_gbrain import __version__
 from shinrai_gbrain.backends import EmbedClient, EmbedUnavailable, RerankClient
+from shinrai_gbrain.embedding_registry import registry_payload
 from shinrai_gbrain.fusion import rrf_fuse
 from shinrai_gbrain.guards import (
     MAX_CHUNK_CHARS,
@@ -175,7 +176,12 @@ def build_app(
             "graph_enabled": graph_enabled(),
             "embed_configured": embed.configured,
             "rerank_configured": rerank.configured,
+            "embedding_registry": registry_payload(),
         }
+
+    @app.get("/embedding/registry")
+    async def embedding_registry():
+        return registry_payload()
 
     @app.post("/index")
     async def index(request: Request):
