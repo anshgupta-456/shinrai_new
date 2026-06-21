@@ -113,7 +113,8 @@ def test_sub_queries_fan_out_and_merge():
         seen.append(params["q"])
         return {"results": [{"url": f"https://{params['q']}.com/x", "title": params["q"], "content": "", "engines": ["g"], "score": 1.0}]}
     out = wr.deep_search("main", sub_queries=["alt1", "alt2", "main"], fetch_json=f, base_url="http://sx")
-    assert seen == ["main", "alt1", "alt2"], seen  # "main" dup dropped, order preserved
+    assert out["queries"] == ["main", "alt1", "alt2"]  # "main" dup dropped, order preserved
+    assert set(seen) == {"main", "alt1", "alt2"}, seen  # fetch execution itself is concurrent
     assert out["source_count"] == 3
 
 

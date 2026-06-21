@@ -42,6 +42,9 @@ process.env.SHINRAI_AGENT_RUNTIME_KEY_CORPORATE = "r".repeat(40);
 
 // ── fake genius: records prompts, returns a fixed JSON verdict ───────────────
 const prompts = [];
+const futureMeetingStart = new Date(Date.now() + 7 * 86400_000);
+futureMeetingStart.setUTCHours(9, 0, 0, 0);
+const futureMeetingEnd = new Date(futureMeetingStart.getTime() + 3600_000);
 const fakeGenius = createServer((req, res) => {
     let body = "";
     req.on("data", (c) => (body += c));
@@ -51,7 +54,7 @@ const fakeGenius = createServer((req, res) => {
         const text = parsed.messages.map((m) => m.content).join("\n");
         // the NEWEST message (m-6) carries a meeting proposal; m-5 a PAST one (invalid)
         const candidate = text.includes("至急ご確認ください 6")
-            ? { title: "打ち合わせ", starts_at: "2026-06-20T09:00:00Z", ends_at: "2026-06-20T10:00:00Z", location: "会議室A" }
+            ? { title: "打ち合わせ", starts_at: futureMeetingStart.toISOString(), ends_at: futureMeetingEnd.toISOString(), location: "会議室A" }
             : text.includes("至急ご確認ください 5")
               ? { title: "過去の会", starts_at: "2020-01-01T09:00:00Z", ends_at: "2020-01-01T10:00:00Z" }
               : null;

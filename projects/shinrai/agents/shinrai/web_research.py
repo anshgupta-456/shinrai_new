@@ -179,7 +179,9 @@ def deep_search(
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(queries))) as pool:
             futs = [pool.submit(fetch, base, {"q": q, "format": "json", "categories": cat}) for q in queries]
-            for fu in concurrent.futures.as_completed(futs):
+            # Preserve query order for deterministic host-penalty/ranking behavior.
+            # Fetches still run concurrently; only the merge order is serialized.
+            for fu in futs:
                 try:
                     all_results.extend(_norm_results(fu.result()))
                     hit_any = True
