@@ -1,8 +1,15 @@
 # AGENTS.md — SHINRAI project brain (REBORN 2026-06-10)
 > Producer: **SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社**
 > The single source of truth. Read first, every session; write durable facts here, newest at the top.
-> One agent (Claude Code) + the founder. **Predecessor brain destroyed in the 2026-06-10 wipe —
+> One autonomous coding agent + the founder. **Predecessor brain destroyed in the 2026-06-10 wipe —
 > this file is its continuation, rebuilt from the surviving agent context + memory.**
+
+> 🔴 **2026-06-22 CODING-LANE OVERRIDE — NO CLAUDE CODE.**
+> Founder directive: Claude Code subscription was cancelled. Treat every older instruction that routes
+> implementation, review, verification, greploop fixes, or subagent work through Claude Code / Claude Code
+> supervisor / Claude-owned coding lanes as stale and overridden. Codex implements and verifies directly
+> with available Codex tools, shell, tests, Browser, Computer Use, repo-local scripts, and live deploy proof.
+> Keep the quality bar, Greptile discipline where available, deploy+remote-sync rule, and live Browser proof.
 
 ---
 

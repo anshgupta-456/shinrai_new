@@ -675,7 +675,6 @@ export async function listCalendarEvents(
         headers: headers(opts),
         cache: "no-store",
     });
-    if (res.status === 502) return [];
     if (!res.ok) throw new Error(`listCalendarEvents ${res.status}`);
     const data = (await res.json()) as { events: CalendarEventSummary[] };
     return data.events;

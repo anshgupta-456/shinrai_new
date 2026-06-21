@@ -93,7 +93,12 @@ function CalendarPageInner() {
             }
             const from = weekStart.toISOString();
             const to = addDays(weekStart, 28).toISOString();
-            setEvents(await listCalendarEvents(apiOpts, from, to));
+            try {
+                setEvents(await listCalendarEvents(apiOpts, from, to));
+            } catch {
+                setEvents([]);
+                setFetchError(messages.googleOAuthError);
+            }
             await refreshPending();
         } catch {
             setConnected(false);

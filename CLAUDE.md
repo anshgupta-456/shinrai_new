@@ -1,16 +1,20 @@
-# CLAUDE.md — SHINRAI-WS · the single entry gate
+# CLAUDE.md — SHINRAI-WS · historical context only
 > **THE project root on this Mac is `~/Desktop/SHINRAI-WS`. There is only one.**
 > Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 — an AI startup in Japan.
 
 @AGENTS.md
+
+> 🔴 **2026-06-22:** Claude Code subscription was cancelled. This file remains only as
+> historical project context for tools that auto-read it. Active coding work must follow
+> `AGENTS.md`, especially the NO CLAUDE CODE override at the top.
 
 ## ▶ RESUME A SESSION (read these 3, in order, then continue)
 1. **`STATUS.md`** — one-glance: what's done, what's live, the exact next step.
 2. **`AGENTS.md` §0 RESUME** — the deep current state + sacred invariants (auto-loaded above).
 3. **`ROADMAP.md`** — the end-to-end plan (P0 salvage → P8 GA), with ✅/▶ status.
 
-Then pick up at the **next step STATUS.md names** (currently: P8 → GA) and continue:
-implement → verify (re-run gates + chrome-devtools on the live app) → commit → **`git push origin main`**
+Then pick up at the **next step STATUS.md names** and continue:
+implement → verify (re-run gates + Browser on the live app) → commit → **`git push origin main`**
 (pushes to BOTH GitHub + on-prem Forgejo) → next step.
 
 ## What to say to resume (any of these works — the docs carry the context)
@@ -55,5 +59,6 @@ repo + automatic backup membership. Full contract: `docs/ARCHITECTURE.md`. Push 
 
 ## Session start
 ```
-1. Read ~/.claude/projects/-Users-shivashish-Desktop-SHINRAI-WS/memory/MEMORY.md → STATUS.md → AGENTS.md §0
+1. Read STATUS.md → AGENTS.md §0 → ROADMAP.md.
+2. Do not invoke Claude Code or Claude-owned coding lanes; use Codex tools directly.
 ```
