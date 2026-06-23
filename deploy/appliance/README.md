@@ -66,6 +66,34 @@ serving backend.
 - TurboQuant-style KV compression: eval-only until SHINRAI quality gates pass
   and licensing is clean.
 
+## Fugu-Style Orchestration Target
+
+Sakana Fugu / Fugu Ultra validates the product shape SHINRAI should use on-prem:
+one model-like API in front of a coordinated pool. SHINRAI must implement that
+with local open models only.
+
+The appliance gateway should eventually expose:
+
+```text
+POST /v1/chat/completions       # OpenAI-compatible surface
+GET  /shinrai/orchestration     # available lanes, roles, budgets, eval status
+GET  /shinrai/capacity          # current safe admission state
+```
+
+Initial lanes:
+
+- `default`: one bounded model call or existing fast-lane utility call.
+- `ultra`: planner -> worker(s) -> verifier -> synthesizer, with strict token,
+  turn, time, and capacity budgets.
+
+Promotion rules:
+
+- no cloud model dependency,
+- no tenant data egress,
+- no model-pool member without commercial on-prem license clearance,
+- no route promoted without JA/EN, citation, moat, memory, and latency evals,
+- no FE/product coupling to individual model names.
+
 ## User Client Policy
 
 The user client is browser/PWA/desktop shell only. It never receives model API

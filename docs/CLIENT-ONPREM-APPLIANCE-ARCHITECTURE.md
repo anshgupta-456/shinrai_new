@@ -248,6 +248,130 @@ Core should convert gateway failures to honest product states:
 
 Do not silently fall back to cloud.
 
+## Fugu-Style On-Prem Orchestration
+
+### Verified Sakana Fugu / Fugu Ultra Pattern
+
+Sakana Fugu, launched publicly in June 2026, is not presented as one monolithic
+model. It is a single OpenAI-compatible model API that dynamically coordinates a
+pool of specialized models/agents. The public product page and console describe:
+
+- one API endpoint for a coordinated model pool,
+- Fugu as the latency/quality balanced model,
+- Fugu Ultra as the higher-quality route for hard, multi-step problems,
+- task-aware model selection and switching hidden behind the API,
+- opt-out of specific providers/models for Fugu compliance use cases,
+- a fixed deeper agent pool for Fugu Ultra,
+- orchestration token accounting distinct from visible input/output tokens,
+- no exposure of the exact per-query model routing.
+
+The research lineage Sakana cites is TRINITY and Conductor:
+
+- TRINITY uses a lightweight coordinator over multiple turns and assigns agents
+  roles such as Thinker, Worker, and Verifier.
+- Conductor learns natural-language coordination strategies with reinforcement
+  learning rather than relying only on hand-authored workflows.
+
+### SHINRAI Translation
+
+SHINRAI must not call Sakana Fugu for tenant work because client data must stay
+on-prem. The useful pattern is the backend shape, not the cloud service:
+
+```text
+Core BE / GBrain
+      |
+      v
+SHINRAI AI Gateway
+      |
+      +--> orchestrator policy
+      |      - task classifier
+      |      - planner / thinker role
+      |      - worker role
+      |      - verifier role
+      |      - synthesizer role
+      |      - budget + capacity gate
+      |
+      +--> open model pool
+             - primary genius model
+             - fast utility model
+             - code/reasoning specialist, if licensed and evaluated
+             - vision/document specialist, if licensed and evaluated
+             - embed/rerank models
+```
+
+The product still sees one local model contract. Internally, the appliance can
+compose open-source models when that is better than a single call.
+
+### Backend Doctrine
+
+- Keep Core BE as the only product authority. The model pool never executes
+  product writes.
+- Keep the HMAC moat unchanged. Multi-agent confidence can draft; it cannot
+  approve or land.
+- Keep tenant/product separation outside model prompts. The gateway receives
+  already-authorized, scoped work from Core.
+- Expose orchestration as one API-compatible backend so FE and product features
+  do not know which model(s) were used.
+- Prefer deterministic routing first, learned routing only after SHINRAI evals
+  prove value.
+- Make the orchestrator budget-aware: maximum turns, maximum tokens, maximum
+  parallel workers, and capacity rejection must be explicit.
+- Return orchestration telemetry to Core for admin/audit, but do not expose raw
+  model names to ordinary users.
+
+### Open-Source Model Pool Policy
+
+Every pool member must pass before promotion:
+
+- license check for client commercial on-prem use,
+- no runtime cloud dependency,
+- JA/EN enterprise quality eval,
+- citation faithfulness eval,
+- moat/non-mutation safety eval,
+- memory/RAG contamination eval,
+- latency and capacity eval on each hardware profile,
+- rollback path to the current single-genius baseline.
+
+Candidate roles:
+
+| Role | Purpose | Default stance |
+| --- | --- | --- |
+| Primary genius | correctness-critical synthesis, legal/business JA, final answer | current Gemma 4 26B-A4B QAT until a better open model passes |
+| Fast worker | low-risk triage, summaries, query rewriting, draft scaffolding | allowed when fail-soft and source-grounded |
+| Thinker/planner | decompose hard tasks, choose tools, propose plan | deterministic prompt role first |
+| Verifier | check answer against sources, citations, moat consequence, schema | run for high-stakes tasks |
+| Vision/document worker | inspect images/scans/figures | only with bbox/source provenance preserved |
+| Code/research worker | offline kaizen/dev tooling or client-approved research | not product default without eval |
+
+### Fugu Ultra Equivalent for SHINRAI
+
+SHINRAI's "Ultra" mode should be a policy lane, not a separate cloud model:
+
+```text
+default lane:
+  one fast or genius call, bounded latency
+
+ultra lane:
+  planner -> worker(s) -> verifier -> final synthesizer
+  source-grounded
+  budgeted
+  auditable
+  approval-moat aware
+```
+
+Use the ultra lane only when the task deserves inference-time compute:
+
+- legal/contract obligation extraction,
+- high-value email/calendar drafting,
+- meeting minutes from noisy transcripts,
+- grading consistency disputes,
+- patent/literature/web research,
+- multi-file company knowledge synthesis,
+- security-sensitive admin diagnosis.
+
+Do not use it for ordinary navigation, simple search, or deterministic product
+actions.
+
 ## Serving Backend Matrix
 
 ### llama.cpp
@@ -530,6 +654,18 @@ Full appliance verification requires an idle model server:
 
 ## Sources
 
+- Sakana Fugu product page:
+  `https://sakana.ai/fugu/`
+- Sakana Fugu launch post:
+  `https://sakana.ai/fugu-release/`
+- Sakana Fugu model documentation:
+  `https://console.sakana.ai/models`
+- Sakana Fugu pricing / orchestration usage fields:
+  `https://console.sakana.ai/pricing`
+- TRINITY paper:
+  `https://arxiv.org/abs/2512.04695`
+- Conductor paper:
+  `https://arxiv.org/abs/2512.04388`
 - NVIDIA DGX Spark hardware documentation:
   `https://docs.nvidia.com/dgx/dgx-spark/hardware.html`
 - NVIDIA DGX Spark product page:
