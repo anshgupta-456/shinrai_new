@@ -48,3 +48,12 @@ a Forgejo repo + automatic membership in the campus backup set. Nothing is Shinr
   mcp-genius :8203 + mcp-vault/rag/asr (from the frozen oracle) · supabase · searxng · cloudflared.
 - Ingress: existing cloudflared tunnel → `shinrai.shristyverse.com` (FE) + `shinrai-api.shristyverse.com` (BE).
 - Tiers resolve by env only: `SHINRAI_{TIER}_MODEL_ID` + `LLM_{TIER}_URL/TRANSPORT` — names not sizes.
+
+## Client-site distribution topology
+
+The product distribution target is now documented in
+`docs/CLIENT-ONPREM-APPLIANCE-ARCHITECTURE.md`: user computers run only the
+SHINRAI client shell, while a local AI appliance serves model APIs from discrete
+VRAM or NVIDIA/AMD unified memory. Core BE remains the moat, tenancy, memory,
+RAG, audit, and model-routing boundary. Browsers never receive raw model API
+keys or model weights.
