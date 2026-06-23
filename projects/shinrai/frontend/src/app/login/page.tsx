@@ -23,6 +23,7 @@ export default function LoginPage() {
     const [showDev, setShowDev] = useState(false);
     const [devTenantId, setDevTenantId] = useState("tenant-corp-0001");
     const [devProduct, setDevProduct] = useState<Product>("corporate");
+    const signupDisabled = process.env.NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP === "1";
 
     const authBase = (() => {
         if (typeof window !== "undefined") {
@@ -135,6 +136,7 @@ export default function LoginPage() {
                 </p>
 
                 {/* Mode tabs */}
+                {!signupDisabled && (
                 <div className="login-mode-tabs mb-5 flex rounded-xl p-1">
                     <button
                         type="button"
@@ -157,6 +159,7 @@ export default function LoginPage() {
                         {messages.signUp}
                     </button>
                 </div>
+                )}
 
                 <form onSubmit={submit} className="space-y-4">
                     <label className="block text-sm">

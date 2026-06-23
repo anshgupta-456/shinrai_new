@@ -37,6 +37,7 @@ const DatabaseCtor: any = DatabaseMod;
 
 export function authRouter(): Router {
     const router = Router();
+    const signupDisabled = process.env.SHINRAI_DISABLE_SIGNUP === "1";
 
     /** Validate the product header/body choice and map to the canonical demo tenant. */
     function resolveMembership(email: string, product: Product): { userId: string; tenantId: string; product: Product } | null {
@@ -109,6 +110,12 @@ export function authRouter(): Router {
     // In real GA this will be invite + IdP; here it lets visitors use their own
     // email+pass against the shared demo workspace.
     router.post("/signup", (req, res) => {
+        if (signupDisabled) {
+            res.setHeader("Cache-Control", "no-store");
+            res.status(403).json({ error: "signup_disabled", message: "signup is disabled for this deployment" });
+            return;
+        }
+
         const body = (req.body || {}) as { email?: string; password?: string; product?: string; displayName?: string };
         const email = (body.email || "").trim().toLowerCase();
         const password = body.password || "";

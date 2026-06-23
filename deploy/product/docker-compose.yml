@@ -91,6 +91,8 @@ services:
       # seeded at GA; the demo deploy sets =1). MUST reach core-be, not just
       # core-fe, or the BE seeds it unconditionally (the prod-credential hole).
       SHINRAI_ALLOW_DEV_LOGIN: ${SHINRAI_ALLOW_DEV_LOGIN:-0}
+      # Test/demo deployments can lock auth to the seeded account only.
+      SHINRAI_DISABLE_SIGNUP: ${SHINRAI_DISABLE_SIGNUP:-0}
     volumes:
       - be-data:/data
     depends_on:
@@ -101,6 +103,8 @@ services:
     build:
       context: ../..
       dockerfile: deploy/product/Dockerfile.fe
+      args:
+        NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP: ${SHINRAI_DISABLE_SIGNUP:-0}
     container_name: shinrai-core-fe
     restart: unless-stopped
     networks: [shinrai-net]
@@ -109,6 +113,7 @@ services:
       CORE_API_PROXY_TARGET: http://core-be:3001
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET}
       SHINRAI_ALLOW_DEV_LOGIN: ${SHINRAI_ALLOW_DEV_LOGIN:-0}
+      NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP: ${SHINRAI_DISABLE_SIGNUP:-0}
       NODE_ENV: production
       PORT: "3137"
       HOSTNAME: "0.0.0.0"
