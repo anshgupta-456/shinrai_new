@@ -385,7 +385,7 @@ test("happy path: one thread → triaged 1, cache row written with the verdict",
         assert.equal(row!.is_spam, 0);
         assert.equal(row!.suggested_reply, "On it.");
         const meta = JSON.parse(row!.model_meta);
-        assert.equal(meta.model, "sarkaar-genius");
+        assert.equal(meta.model, "shinrai-genius");
         assert.equal(meta.v, 1);
         assert.equal(meta.event_candidate, undefined, "no candidate → no event meta");
     } finally {
@@ -643,7 +643,7 @@ test("genius request: default url, /chat/completions path, POST, json content-ty
         assert.equal((c.init.headers as Record<string, string>)["Content-Type"], "application/json");
         assert.ok(c.init.signal, "an abort/timeout signal is attached");
         const payload = JSON.parse(c.init.body as string);
-        assert.equal(payload.model, "sarkaar-genius");
+        assert.equal(payload.model, "shinrai-genius");
         assert.equal(payload.temperature, 0);
         assert.equal(payload.max_tokens, 2048);
         assert.deepEqual(payload.response_format, { type: "json_object" });
@@ -663,7 +663,7 @@ test("genius request: deployment-specific model alias can be selected through en
     const prevUrl = process.env.SHINRAI_GENIUS_URL;
     const prevModel = process.env.SHINRAI_GENIUS_MODEL;
     process.env.SHINRAI_GENIUS_URL = "http://my-gateway:8090/v1";
-    process.env.SHINRAI_GENIUS_MODEL = "sarkaar-genius";
+    process.env.SHINRAI_GENIUS_MODEL = "deploy-alias";
     seedThread(t, "corporate", "th-1", "Subject line", [
         { message_id: "m-1", from_addr: "sender@x.com", body_text: "hello body" },
     ]);
@@ -672,7 +672,7 @@ test("genius request: deployment-specific model alias can be selected through en
         await triageInboxOnce(t, "corporate");
         const payload = JSON.parse(f.calls[0]!.init.body as string);
         assert.equal(f.calls[0]!.url, "http://my-gateway:8090/v1/chat/completions");
-        assert.equal(payload.model, "sarkaar-genius");
+        assert.equal(payload.model, "deploy-alias");
     } finally {
         f.restore();
         if (prevUrl === undefined) delete process.env.SHINRAI_GENIUS_URL;

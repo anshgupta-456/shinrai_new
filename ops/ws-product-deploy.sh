@@ -32,8 +32,8 @@ fi
 # gateway instead (e.g. http://127.0.0.1:8090/v1) once it passes tools reliably.
 AI_GATEWAY_URL="${SHINRAI_AI_BASE_URL:-}"
 GENIUS_URL="${SHINRAI_GENIUS_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8003/v1}}"
-GENIUS_MODEL="${SHINRAI_GENIUS_MODEL:-sarkaar-genius}"
-FASTLANE_MODEL="${SHINRAI_FASTLANE_MODEL:-sarkaar-basic}"
+GENIUS_MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
+FASTLANE_MODEL="${SHINRAI_FASTLANE_MODEL:-shinrai-fast}"
 LOG_DIR="$RUNTIME_ROOT/logs"
 
 log() { printf '[ws-product-deploy] %s\n' "$*"; }

@@ -10,7 +10,7 @@
  *              SHINRAI_GENIUS_URL / SHINRAI_GENIUS_MODEL). The
  *              correctness-critical brain: grading self-consistency, anything where
  *              a wrong answer has real cost.
- *   FAST-LANE — latency model (default "sarkaar-basic", SHINRAI_FASTLANE_URL /
+ *   FAST-LANE — latency model (default "shinrai-fast", SHINRAI_FASTLANE_URL /
  *              SHINRAI_FASTLANE_MODEL). Low-stakes, latency-sensitive: email triage,
  *              rolling chat summaries, follow-up suggestions. Thinking OFF here
  *              (speed > deliberation for classification/summary); the runtime's
@@ -48,7 +48,7 @@ export function geniusUrl(): string {
 }
 
 export function geniusModel(): string {
-    return process.env.SHINRAI_GENIUS_MODEL?.trim() || "sarkaar-genius";
+    return process.env.SHINRAI_GENIUS_MODEL?.trim() || "shinrai-genius";
 }
 
 /** The fast lane, or null when not configured (→ caller uses genius). */
@@ -58,7 +58,7 @@ export function fastlaneUrl(): string | null {
 }
 
 export function fastlaneModel(): string {
-    return process.env.SHINRAI_FASTLANE_MODEL?.trim() || "sarkaar-basic";
+    return process.env.SHINRAI_FASTLANE_MODEL?.trim() || "shinrai-fast";
 }
 
 /**

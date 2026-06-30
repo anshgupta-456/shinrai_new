@@ -62,12 +62,14 @@ services:
       # On-prem inference: BE reaches the llama-server genius directly via the
       # host gateway (the sarkaar :8090 AI gateway hangs on OpenAI tool_calls,
       # verified 2026-07-01 — unsuitable for the agentic runtime). Model-name
-      # routed: SHINRAI_GENIUS_MODEL (default sarkaar-genius = Gemma 12B qat).
+      # routed: SHINRAI_GENIUS_MODEL (default shinrai-genius; the shared
+      # llama-server accepts any alias, so SHINRAI uses its own — never another
+      # product's).
       SHINRAI_GENIUS_URL: ${SHINRAI_BE_GENIUS_URL:-http://host.docker.internal:8003/v1}
-      SHINRAI_GENIUS_MODEL: ${SHINRAI_GENIUS_MODEL:-sarkaar-genius}
+      SHINRAI_GENIUS_MODEL: ${SHINRAI_GENIUS_MODEL:-shinrai-genius}
       # Fast/basic lane for BE utility calls (triage · summaries · suggestions).
       SHINRAI_FASTLANE_URL: ${SHINRAI_BE_FASTLANE_URL:-http://host.docker.internal:8004/v1}
-      SHINRAI_FASTLANE_MODEL: ${SHINRAI_FASTLANE_MODEL:-sarkaar-basic}
+      SHINRAI_FASTLANE_MODEL: ${SHINRAI_FASTLANE_MODEL:-shinrai-fast}
       SHINRAI_ASR_URL: http://asr:8211
       CORS_ORIGIN: https://shinrai.shristyverse.com
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET in deploy/product/.env}

@@ -605,7 +605,7 @@ describe("checkGradingConsistency — request shape sent to the genius", () => {
                 response_format: { type: string };
                 messages: { role: string; content: string }[];
             };
-            assert.equal(body.model, "sarkaar-genius");
+            assert.equal(body.model, "shinrai-genius");
             assert.equal(body.response_format.type, "json_object");
             assert.match(body.messages[0].content, /STRICTLY/);
             assert.match(body.messages[0].content, /"Q"/, "student name embedded in the prompt");
@@ -669,7 +669,7 @@ describe("checkGradingConsistency — geniusUrl() env-default + trimming branche
 
     it("uses SHINRAI_GENIUS_MODEL when the on-prem gateway exposes a deployment-specific alias", async () => {
         insertPending("t-model-alias", "corporate", "d-model-alias");
-        process.env.SHINRAI_GENIUS_MODEL = "sarkaar-genius";
+        process.env.SHINRAI_GENIUS_MODEL = "deploy-alias";
         const { calls } = installFetch([
             () => jsonResponse(geniusEnvelope('{"score":7}')),
             () => jsonResponse(geniusEnvelope('{"score":7}')),
@@ -684,7 +684,7 @@ describe("checkGradingConsistency — geniusUrl() env-default + trimming branche
             });
             await flush();
             const body = JSON.parse(String(calls[0].init.body)) as { model: string };
-            assert.equal(body.model, "sarkaar-genius");
+            assert.equal(body.model, "deploy-alias");
         } finally {
             delete process.env.SHINRAI_GENIUS_MODEL;
         }

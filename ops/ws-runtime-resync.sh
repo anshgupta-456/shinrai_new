@@ -32,8 +32,8 @@ set +a
 AI_GATEWAY_URL="${SHINRAI_AI_BASE_URL:-}"
 GENIUS_URL="${SHINRAI_GENIUS_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8003/v1}}"
 FASTLANE_URL="${SHINRAI_FASTLANE_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8004/v1}}"
-GENIUS_MODEL="${SHINRAI_GENIUS_MODEL:-sarkaar-genius}"
-FASTLANE_MODEL="${SHINRAI_FASTLANE_MODEL:-sarkaar-basic}"
+GENIUS_MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
+FASTLANE_MODEL="${SHINRAI_FASTLANE_MODEL:-shinrai-fast}"
 mkdir -p "$RUNTIME_ROOT"/{corporate,education,corporate-fast,education-fast} "$RUNTIME_ROOT/logs"
 
 sync_runtime() {

@@ -23,6 +23,16 @@ model:
 agent:
   clarify_timeout: 240
 
+# The on-prem genius serves under a SHINRAI-owned alias (shinrai-genius). The
+# shared llama-server accepts any model name, so SHINRAI never borrows another
+# product's alias. The auxiliary compression model defaults to the main model;
+# its context length can't be probed from a custom alias (/v1/models reports
+# the server alias, not a catalog entry), so override it explicitly to the
+# server's -c (avoids the "below the minimum 64K" rejection on wrong detection).
+auxiliary:
+  compression:
+    context_length: 131072
+
 # P9·2 delegate: per-child iteration budget (the 26B runs -np 2 — two
 # physical slots; children queue beyond that). Keep children SHORT.
 delegation:
