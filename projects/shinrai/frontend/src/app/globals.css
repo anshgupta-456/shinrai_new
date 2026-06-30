@@ -168,6 +168,57 @@ body {
       0 0 0 1px var(--glass-edge);
   }
 
+  /* ── citation evidence ──────────────────────────────────────────────────── */
+  /* Compact chip: filename + page number only — the full page + bbox fly in
+     from the right edge when the page number is clicked. */
+  .citation-chip {
+    border-radius: 0.625rem;
+  }
+  .citation-chip-page {
+    line-height: 1;
+  }
+
+  /* Right-edge fly-in drawer for the full cited page + bounding box. */
+  .citation-flyin-root {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    pointer-events: auto;
+  }
+  .citation-flyin-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgb(0 0 0 / 0.45);
+    opacity: 0;
+    transition: opacity 220ms ease;
+    border: 0;
+    cursor: default;
+  }
+  .citation-flyin-backdrop.is-shown {
+    opacity: 1;
+  }
+  .citation-flyin-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    height: 100%;
+    width: min(620px, 94vw);
+    display: flex;
+    flex-direction: column;
+    border-radius: 0;
+    border-right: 0;
+    transform: translateX(100%);
+    transition: transform 240ms cubic-bezier(0.22, 0.61, 0.36, 1);
+    box-shadow: var(--shadow-3);
+    will-change: transform;
+  }
+  .citation-flyin-panel.is-shown {
+    transform: translateX(0);
+  }
+  .citation-flyin-body {
+    background: var(--surface);
+  }
+
   /* dropdowns / menus — opaque enough to read over page content */
   .shinrai-popover {
     background: var(--surface);
