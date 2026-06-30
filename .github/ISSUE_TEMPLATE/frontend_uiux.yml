@@ -1,0 +1,34 @@
+name: Frontend / UIUX
+description: UI, route, interaction, visual design, accessibility, or Browser proof work.
+title: "[FE] "
+labels: ["area:frontend", "status:needs-browser-proof"]
+body:
+  - type: dropdown
+    id: product
+    attributes:
+      label: Product
+      options: ["corporate", "education", "shared"]
+    validations:
+      required: true
+  - type: textarea
+    id: user_flow
+    attributes:
+      label: User flow
+      description: Which route/page/workflow is affected?
+    validations:
+      required: true
+  - type: textarea
+    id: expected_quality
+    attributes:
+      label: Expected quality bar
+      description: What should client-test users experience?
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      value: |
+        - FE typecheck/build:
+        - Browser routes:
+        - Console/a11y/responsive notes:

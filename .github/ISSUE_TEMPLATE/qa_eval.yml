@@ -1,0 +1,21 @@
+name: QA / Eval / Client Test
+description: Browser sweep, acceptance test, eval harness, security or readiness audit.
+title: "[QA] "
+labels: ["area:qa-evals", "risk:client-test"]
+body:
+  - type: textarea
+    id: coverage
+    attributes:
+      label: Coverage target
+      description: Pages, workflows, APIs, eval set, or security surface.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence format
+      value: |
+        - Worked:
+        - Blocked:
+        - Partial:
+        - Environment-dependent:

@@ -1,0 +1,30 @@
+name: AI Appliance / LLM
+description: Local model gateway, serving backend, MCP, capacity, or model profile work.
+title: "[AI] "
+labels: ["area:ai-appliance", "plane:ai-appliance", "status:needs-eval"]
+body:
+  - type: textarea
+    id: change
+    attributes:
+      label: Appliance change
+      description: Gateway, model, backend, MCP, capacity, or profile change.
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Hardware/profile target
+      value: |
+        - NVIDIA discrete:
+        - NVIDIA unified:
+        - AMD unified:
+        - Apple Metal:
+  - type: textarea
+    id: evals
+    attributes:
+      label: Required evals
+      value: |
+        - JA/EN enterprise quality:
+        - Citation faithfulness:
+        - Latency/capacity:
+        - No cloud dependency:

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: SHINRAI operating model
+    url: https://github.com/jaishy0x/SHINRAI/blob/main/docs/PROJECT-OPERATING-MODEL.md
+    about: Read the domain, label, and verification model before filing work.

@@ -1,0 +1,35 @@
+name: Backend / API
+description: Core BE, auth, moat, sync, API, database, or approval work.
+title: "[BE] "
+labels: ["area:backend", "plane:product-server"]
+body:
+  - type: dropdown
+    id: product
+    attributes:
+      label: Product
+      options: ["corporate", "education", "shared"]
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Behavior or API contract
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety impact
+      value: |
+        - Auth/authz:
+        - HMAC moat:
+        - Tenant/product separation:
+        - Data retention/audit:
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      value: |
+        - Typecheck:
+        - Targeted tests:
+        - Live smoke if deployed:

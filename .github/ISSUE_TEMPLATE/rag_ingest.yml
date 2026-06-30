@@ -1,0 +1,24 @@
+name: RAG / Ingest / ASR
+description: GBrain, ingestion, ASR, memory, citations, or evidence extraction.
+title: "[RAG] "
+labels: ["area:rag-ingest", "risk:data-separation"]
+body:
+  - type: textarea
+    id: data_surface
+    attributes:
+      label: Data surface
+      description: Document/audio/memory/search/citation path affected.
+    validations:
+      required: true
+  - type: textarea
+    id: provenance
+    attributes:
+      label: Provenance and citation impact
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      value: |
+        - Pytest/eval:
+        - RAG or citation smoke:
+        - No runtime egress:

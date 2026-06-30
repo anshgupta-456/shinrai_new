@@ -1,0 +1,27 @@
+name: Infra / Ops / Deploy
+description: Docker, deploy scripts, backups, tunnels, WS/client-site packaging.
+title: "[OPS] "
+labels: ["area:infra-ops", "risk:deployment"]
+body:
+  - type: textarea
+    id: change
+    attributes:
+      label: Infra change
+    validations:
+      required: true
+  - type: textarea
+    id: deploy_impact
+    attributes:
+      label: Deploy impact
+      value: |
+        - WS:
+        - Client-site:
+        - Rollback:
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      value: |
+        - docker compose config:
+        - smoke:
+        - backup/restore impact:

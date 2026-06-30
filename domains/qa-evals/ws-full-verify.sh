@@ -1,0 +1,1 @@
+../../ops/ws-full-verify.sh
