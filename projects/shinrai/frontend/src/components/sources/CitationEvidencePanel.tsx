@@ -30,7 +30,7 @@ export function CitationEvidencePanel({
 
     return (
         <>
-            <div className="citation-chip shinrai-card stagger-in flex items-center gap-2 overflow-hidden border-[color-mix(in_srgb,var(--accent)_22%,var(--line))] px-3 py-2 text-sm">
+            <div className="citation-chip shinrai-card flex items-center gap-2 overflow-hidden border-[color-mix(in_srgb,var(--accent)_22%,var(--line))] px-3 py-2 text-sm">
                 <span className="citation-ref shrink-0">[{citation.ref}]</span>
                 <span className="min-w-0 truncate font-medium">{citation.title}</span>
                 <button
