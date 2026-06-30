@@ -57,22 +57,53 @@ the only policy, tenancy, moat, and audit boundary.
 
 ## Current Repo Fit
 
-The current WS stack already has the split we need:
+The current WS stack now has the split we need:
 
-- `deploy/llm-stack/docker-compose.yml` is the model plane.
-- `deploy/product/docker-compose.yml` is the product plane.
-- `core-be` calls model services by endpoint:
+- `deploy/product/docker-compose.yml` is the CPU/product plane for Core FE,
+  Core BE, GBrain, ingest, ASR, approvals, audit, and sync/connectors.
+- The AI appliance exposes one OpenAI-compatible gateway on `:8090/v1`.
+- `core-be` calls the AI appliance by gateway endpoint and model alias:
   - `SHINRAI_GENIUS_URL`
+  - `SHINRAI_GENIUS_MODEL`
   - `SHINRAI_FASTLANE_URL`
+  - `SHINRAI_FASTLANE_MODEL`
   - `SHINRAI_AGENT_RUNTIME_URL_*`
+- Hermes runtime homes are generated with both base URL and model alias, so a
+  fast/basic runtime and a genius runtime can share the same gateway without
+  hard-coding raw VRAM ports.
 - `gbrain` calls embedding and rerank services by endpoint:
   - `SHINRAI_EMBED_URL`
   - `SHINRAI_RERANK_URL`
 - `core-fe` already talks through `CORE_API_PROXY_TARGET`, not directly to
   model services.
 
-The distribution work is therefore a packaging, gateway, capacity, and security
-hardening problem, not a product rewrite.
+The remaining distribution work is therefore appliance packaging, gateway
+capacity/security hardening, and replacing GBrain's direct embed/rerank DNS with
+gateway routes when those are stable. It is not a product rewrite.
+
+### Current WS Implementation Snapshot
+
+```text
+AI / VRAM plane
+  :8090/v1 AI gateway
+      models: shinrai-genius, sarkaar-genius, sarkaar-basic, sarkaar-auto
+      backs onto raw inference servers and MCP/RAG tools
+  llm-embed / llm-rerank on llm-stack-net
+
+CPU / product plane
+  core-fe :3137
+  core-be :3001
+      SHINRAI_GENIUS_URL=http://host.docker.internal:8090/v1
+      SHINRAI_GENIUS_MODEL=shinrai-genius
+      SHINRAI_FASTLANE_URL=http://host.docker.internal:8090/v1
+      SHINRAI_FASTLANE_MODEL=sarkaar-basic
+  hermes runtimes :8801-:8804
+      base_url=http://127.0.0.1:8090/v1
+      default model=shinrai-genius or sarkaar-basic
+  gbrain :8210
+      namespace-gated knowledge store; embed/rerank remain model-plane calls
+  ingest :8209, asr :8211, cloudflared ingress
+```
 
 ## Client-Site Topology
 
@@ -101,12 +132,12 @@ client LAN / VPN / private DNS
               +--> ASR sidecar
               +--> local connectors: IMAP, SMTP, CalDAV, Google OAuth if approved
               |
-              +--> AI Gateway :8443
+              +--> AI Gateway :8090 or :8443
                     |
-                    +--> genius chat endpoint
-                    +--> fast-lane endpoint
+                    +--> model-name routed chat endpoint
                     +--> embeddings endpoint
                     +--> rerank endpoint
+                    +--> MCP/RAG tool gateway
                     +--> model metrics/capacity endpoint
 ```
 
@@ -114,7 +145,9 @@ client LAN / VPN / private DNS
 
 - User devices may reach `core-fe` and `core-be` through the client ingress.
 - User devices must not reach raw model ports.
-- Core and GBrain may reach the AI Gateway.
+- Core and hermes runtimes may reach the AI Gateway.
+- GBrain may reach the AI Gateway; during the transition it may also reach
+  internal embed/rerank services on the model plane.
 - The AI Gateway may reach serving containers.
 - Serving containers bind to loopback or an internal network only.
 - All private reads use `Cache-Control: no-store`.
@@ -193,9 +226,10 @@ Policy:
 
 ## AI Gateway Contract
 
-Core and GBrain should talk to one local gateway rather than to backend-specific
-ports. The gateway normalizes serving engines and exposes product-safe capacity
-signals.
+Core and hermes runtimes talk to one local gateway rather than backend-specific
+ports. GBrain should move to gateway-first for embeddings and rerank once the
+gateway routes are production-stable. The gateway normalizes serving engines and
+exposes product-safe capacity signals.
 
 Required routes:
 
@@ -488,9 +522,9 @@ GBrain remains local and namespace-gated:
 - rerank,
 - citation source lookup.
 
-Embedding and rerank calls go through the AI Gateway or directly through internal
-model-plane DNS, depending on packaging maturity. The long-term contract should
-be gateway-first.
+Embedding and rerank calls currently go directly through internal model-plane
+DNS in the WS compose so namespace-gated search remains stable while the AI
+gateway evolves. The long-term client-site contract is gateway-first.
 
 ### Frontend / User Client
 
@@ -614,12 +648,14 @@ deploy/user-client/
 ## Rollout Plan
 
 1. Add AI Gateway abstraction and capacity route.
-2. Move model endpoint selection behind `SHINRAI_AI_BASE_URL`.
-3. Keep existing direct envs as compatibility shims.
-4. Add appliance profiles and capacity-check script.
-5. Add product compose for client-site private DNS.
-6. Add frontend settings/admin surface for appliance health.
-7. Add eval harness for serving backends:
+2. Move Core BE and hermes runtime model endpoint selection behind the local AI
+   gateway URL plus model aliases.
+3. Keep existing direct envs as compatibility shims for older WS/model images.
+4. Move GBrain embed/rerank behind gateway routes after stable smoke coverage.
+5. Add appliance profiles and capacity-check script.
+6. Add product compose for client-site private DNS.
+7. Add frontend settings/admin surface for appliance health.
+8. Add eval harness for serving backends:
    - JA enterprise reasoning,
    - long document RAG,
    - bbox citation faithfulness,

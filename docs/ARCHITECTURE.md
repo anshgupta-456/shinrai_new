@@ -40,14 +40,30 @@ a Forgejo repo + automatic membership in the campus backup set. Nothing is Shinr
   (3) verify the live domain returns 200 + `docker ps` healthy AFTER.
 - Concurrent sessions: check `docker events` / recent file mtimes before assuming exclusive ownership.
 
-## Runtime topology (target, post-rebuild)
-- llm-stack (`llm-stack-net`): `llm-genius` :8003 (Gemma 4 26B-A4B QAT, llama.cpp) ·
-  `llm-multimodal` :8092 (12B QAT + mmproj) · `embed` :8220 (bge-m3) · `rerank` :8221 (bge-reranker-v2-m3) ·
-  `mcp-asr` :8207 (faster-whisper GPU). **EXACTLY ONE product LLM (single-genius; NO TIERS — DECISIONS #6).**
-- Product: `core-backend` :3001 · `core-frontend` :3002 · `doc-ingest` :8209 (in-cluster only) ·
-  mcp-genius :8203 + mcp-vault/rag/asr (from the frozen oracle) · supabase · searxng · cloudflared.
-- Ingress: existing cloudflared tunnel → `shinrai.shristyverse.com` (FE) + `shinrai-api.shristyverse.com` (BE).
-- Tiers resolve by env only: `SHINRAI_{TIER}_MODEL_ID` + `LLM_{TIER}_URL/TRANSPORT` — names not sizes.
+## Runtime topology (current WS split, 2026-06-30)
+
+SHINRAI now runs as two planes, matching the client-site future:
+
+- **AI appliance / VRAM plane:** one OpenAI-compatible gateway on `:8090/v1`
+  owns model routing, inference backends, MCP-facing tools, and capacity policy.
+  The live WS gateway exposes aliases such as `shinrai-genius`,
+  `sarkaar-genius`, and `sarkaar-basic`; raw serving ports such as `:8003` and
+  `:8004` are implementation details behind the gateway.
+- **Model utility services:** embedding and rerank remain on `llm-stack-net`
+  (`llm-embed`, `llm-rerank`) until the gateway exposes stable
+  `/v1/embeddings` and `/v1/rerank` routes for all appliance profiles.
+- **CPU/product plane:** `core-fe` :3137, `core-be` :3001, `gbrain` :8210,
+  `ingest` :8209, `asr` :8211, hermes runtimes :8801-:8804, sync/connectors,
+  approvals, audit, and SQLite state. Core BE is intentionally not attached to
+  `llm-stack-net`; it reaches the AI appliance via `host.docker.internal:8090`.
+  GBrain remains attached to both `shinrai-net` and `llm-stack-net` while
+  embed/rerank are still direct model-plane services.
+- **Ingress:** cloudflared tunnel → `shinrai.shristyverse.com` (FE) and
+  `shinrai-api.shristyverse.com` (BE).
+
+The user-facing product and future edge clients must never receive raw model
+ports, model keys, or model weights. They talk to Core; Core talks to the local
+AI gateway by service identity and model alias.
 
 ## Client-site distribution topology
 

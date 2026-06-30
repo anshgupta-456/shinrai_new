@@ -36,6 +36,8 @@ import assert from "node:assert/strict";
 process.env.SHINRAI_DB_PATH = ":memory:";
 delete process.env.SHINRAI_BRAIN_URL;
 delete process.env.SHINRAI_GENIUS_URL;
+delete process.env.SHINRAI_GENIUS_MODEL;
+delete process.env.SHINRAI_FASTLANE_MODEL;
 
 import {
     maybeSummarize,
@@ -573,14 +575,14 @@ test("handoverBlock preview is the first line, truncated to 140 chars", () => {
 // workspaceBlock — placeholder read path (always null today, never throws)
 // ===========================================================================
 
-test("workspaceBlock returns null today (write side not yet exercised)", () => {
-    assert.equal(workspaceBlock("tenant-corp-0001", "corporate"), null);
-    assert.equal(workspaceBlock("tenant-edu-0001", "education", 3), null);
+test("workspaceBlock returns null today (write side not yet exercised)", async () => {
+    assert.equal(await workspaceBlock("tenant-corp-0001", "corporate"), null);
+    assert.equal(await workspaceBlock("tenant-edu-0001", "education", 3), null);
 });
 
-test("workspaceBlock returns null (never throws) even for an invalid product", () => {
+test("workspaceBlock returns null (never throws) even for an invalid product", async () => {
     // open() throws on a bad product, but the try/catch swallows it → null.
-    assert.equal(workspaceBlock("tenant-corp-0001", "garbage" as Product), null);
+    assert.equal(await workspaceBlock("tenant-corp-0001", "garbage" as Product), null);
 });
 
 // ===========================================================================
@@ -910,7 +912,7 @@ test("maybeSummarize uses SHINRAI_GENIUS_URL default when env unset (on-prem #4:
     await drainQueue();
     const gCall = fetchCalls.find((c) => c.url.includes("/chat/completions"));
     assert.ok(gCall);
-    assert.equal(gCall.url, "http://llm-genius:8080/v1/chat/completions");
+    assert.equal(gCall.url, "http://127.0.0.1:8090/v1/chat/completions");
     // never a public cloud endpoint
     assert.doesNotMatch(gCall.url, /openai\.com|anthropic\.com|googleapis\.com/);
 });

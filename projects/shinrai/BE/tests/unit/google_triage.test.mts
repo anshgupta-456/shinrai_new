@@ -58,6 +58,8 @@ delete process.env.SHINRAI_AGENT_RUNTIME_URL_CORPORATE;
 delete process.env.SHINRAI_AGENT_RUNTIME_KEY_CORPORATE;
 delete process.env.SHINRAI_AGENT_RUNTIME_URL_EDUCATION;
 delete process.env.SHINRAI_AGENT_RUNTIME_KEY_EDUCATION;
+delete process.env.SHINRAI_GENIUS_MODEL;
+delete process.env.SHINRAI_FASTLANE_MODEL;
 
 const { getDb } = await import("../../src/db/shinraiDb.ts");
 const { triageInboxOnce } = await import("../../src/lib/google/triage.ts");
@@ -636,7 +638,7 @@ test("genius request: default url, /chat/completions path, POST, json content-ty
     try {
         await triageInboxOnce(t, "corporate");
         const c = f.calls[0]!;
-        assert.equal(c.url, "http://llm-genius:8080/v1/chat/completions");
+        assert.equal(c.url, "http://127.0.0.1:8090/v1/chat/completions");
         assert.equal(c.init.method, "POST");
         assert.equal((c.init.headers as Record<string, string>)["Content-Type"], "application/json");
         assert.ok(c.init.signal, "an abort/timeout signal is attached");
@@ -653,6 +655,30 @@ test("genius request: default url, /chat/completions path, POST, json content-ty
         f.restore();
         if (prevUrl === undefined) delete process.env.SHINRAI_GENIUS_URL;
         else process.env.SHINRAI_GENIUS_URL = prevUrl;
+    }
+});
+
+test("genius request: deployment-specific model alias can be selected through env", async () => {
+    const t = freshTenant();
+    const prevUrl = process.env.SHINRAI_GENIUS_URL;
+    const prevModel = process.env.SHINRAI_GENIUS_MODEL;
+    process.env.SHINRAI_GENIUS_URL = "http://my-gateway:8090/v1";
+    process.env.SHINRAI_GENIUS_MODEL = "sarkaar-genius";
+    seedThread(t, "corporate", "th-1", "Subject line", [
+        { message_id: "m-1", from_addr: "sender@x.com", body_text: "hello body" },
+    ]);
+    const f = installFetch(async () => geniusResponse(verdictBody()));
+    try {
+        await triageInboxOnce(t, "corporate");
+        const payload = JSON.parse(f.calls[0]!.init.body as string);
+        assert.equal(f.calls[0]!.url, "http://my-gateway:8090/v1/chat/completions");
+        assert.equal(payload.model, "sarkaar-genius");
+    } finally {
+        f.restore();
+        if (prevUrl === undefined) delete process.env.SHINRAI_GENIUS_URL;
+        else process.env.SHINRAI_GENIUS_URL = prevUrl;
+        if (prevModel === undefined) delete process.env.SHINRAI_GENIUS_MODEL;
+        else process.env.SHINRAI_GENIUS_MODEL = prevModel;
     }
 });
 

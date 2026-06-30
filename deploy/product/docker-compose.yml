@@ -1,7 +1,8 @@
 # SHINRAI product stack on the WS — GBrain + Core BE + Core FE.
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 #
-# Prereqs: llm-stack-net + shinrai-net exist; llm-embed + llm-rerank healthy.
+# Prereqs: shinrai-net exists; llm-embed + llm-rerank healthy on llm-stack-net;
+# host on-prem AI gateway exposes OpenAI-compatible /v1 on :8090.
 # Hermes runtimes bind host loopback (8801/8802) — BE reaches them via host-gateway.
 #
 # Bring-up (from repo root on WS):
@@ -49,7 +50,7 @@ services:
       dockerfile: deploy/product/Dockerfile.be
     container_name: shinrai-core-be
     restart: unless-stopped
-    networks: [shinrai-net, llm-stack-net]
+    networks: [shinrai-net]
     ports: ["127.0.0.1:3001:3001"]
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -58,17 +59,15 @@ services:
       SHINRAI_DB_PATH: /data/shinrai.db
       SHINRAI_BRAIN_URL: http://gbrain:8210
       SHINRAI_INGEST_URL: http://ingest:8209
-      # Shared on-prem inference gateway (model-name routed; "shinrai-genius").
+      # Shared on-prem inference gateway (model-name routed; product plane never
+      # reaches raw VRAM ports like 8003/8004 directly).
       # Container context → reach the host gateway via host.docker.internal (NOT the
-      # 127.0.0.1:8090 the host/runtimes use). Distinct override var keeps the two
-      # contexts separate, mirroring SHINRAI_BE_FASTLANE_URL below.
+      # 127.0.0.1:8090 the host/runtimes use).
       SHINRAI_GENIUS_URL: ${SHINRAI_BE_GENIUS_URL:-http://host.docker.internal:8090/v1}
-      # Fast lane (Qwopus 4B) for BE utility calls (triage · summaries · suggestions).
-      # MUST be the llm-stack-net service name — NOT ${SHINRAI_FASTLANE_URL}, which the
-      # deploy exports as the host loopback (127.0.0.1:8004) for the RUNTIME and would
-      # leak in here (= the container's own loopback → unreachable). Distinct override
-      # var keeps the two contexts separate; unset → fall back to genius.
-      SHINRAI_FASTLANE_URL: ${SHINRAI_BE_FASTLANE_URL:-http://llm-qwopus:8080/v1}
+      SHINRAI_GENIUS_MODEL: ${SHINRAI_GENIUS_MODEL:-shinrai-genius}
+      # Fast/basic lane for BE utility calls (triage · summaries · suggestions).
+      SHINRAI_FASTLANE_URL: ${SHINRAI_BE_FASTLANE_URL:-http://host.docker.internal:8090/v1}
+      SHINRAI_FASTLANE_MODEL: ${SHINRAI_FASTLANE_MODEL:-sarkaar-basic}
       SHINRAI_ASR_URL: http://asr:8211
       CORS_ORIGIN: https://shinrai.shristyverse.com
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET in deploy/product/.env}

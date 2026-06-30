@@ -25,7 +25,10 @@ RUNTIME_ROOT="${RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
 if [[ "${RUNTIME_ROOT}" != /* ]]; then
   RUNTIME_ROOT=/home/dev/.shinrai/runtime
 fi
-GENIUS_URL="${SHINRAI_GENIUS_URL:-http://127.0.0.1:8003/v1}"
+AI_GATEWAY_URL="${SHINRAI_AI_BASE_URL:-http://127.0.0.1:8090/v1}"
+GENIUS_URL="${SHINRAI_GENIUS_URL:-$AI_GATEWAY_URL}"
+GENIUS_MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
+FASTLANE_MODEL="${SHINRAI_FASTLANE_MODEL:-sarkaar-basic}"
 LOG_DIR="$RUNTIME_ROOT/logs"
 
 log() { printf '[ws-product-deploy] %s\n' "$*"; }
@@ -154,15 +157,19 @@ fi
 
 # research toolset backend (loopback searxng; deploy/searxng compose)
 export SEARXNG_URL="${SHINRAI_SEARXNG_URL:-http://127.0.0.1:8230}"
-# fast-lane synthesis endpoint (Qwopus :8004, co-resident; web_research synthesizes
-# cited answers here in seconds instead of the 26B's ~140s). Unset → web_research
+# fast-lane synthesis endpoint (model-routed by the on-prem AI gateway; web_research synthesizes
+# cited answers without the product plane reaching raw VRAM ports). Unset → web_research
 # falls back to returning sources for the agent to synthesize itself.
-export SHINRAI_FASTLANE_URL="${SHINRAI_FASTLANE_URL:-http://127.0.0.1:8004/v1}"
+export SHINRAI_FASTLANE_URL="${SHINRAI_FASTLANE_URL:-$AI_GATEWAY_URL}"
+export SHINRAI_GENIUS_MODEL="$GENIUS_MODEL"
+export SHINRAI_FASTLANE_MODEL="$FASTLANE_MODEL"
 
-# Ensure the Qwopus fast lane is up (co-resident, 64k thinking ctx). Best-effort:
-# if it can't start (VRAM), web_research + BE utility calls fall back to the genius.
+# Legacy direct-Qwopus launcher remains opt-in for older WS images. The current
+# topology routes fast/basic calls through the shared :8090 AI gateway.
 if [[ "${SHINRAI_SKIP_QWOPUS:-}" != "1" ]]; then
-  bash "$REPO/ops/ws-qwopus-fastlane.sh" || log "WARN: qwopus fast-lane not up — surfaces fall back to genius"
+  if [[ "${SHINRAI_START_LEGACY_QWOPUS:-0}" == "1" ]]; then
+    bash "$REPO/ops/ws-qwopus-fastlane.sh" || log "WARN: legacy qwopus fast-lane not up — surfaces fall back to genius"
+  fi
 fi
 
 # ── hermes runtime homes + api_server processes ─────────────────────────────
@@ -170,23 +177,24 @@ mkdir -p "$RUNTIME_ROOT"/{corporate,education} "$LOG_DIR"
 MK_HOME="$REPO/projects/shinrai/agents/runtime/mk-home.sh"
 RUN_API="$REPO/projects/shinrai/agents/runtime/run-api-server.sh"
 
-# start_runtime <product> <port> [label] [model_url]
+# start_runtime <product> <port> [label] [model_url] [model_name]
 #   product   = corporate|education (drives mk-home toolsets + Edu⟂Corp separation)
 #   label     = home/key/pid/log identity (default=product; fast lane = <product>-fast)
-#   model_url = the agentic model endpoint (default=$GENIUS_URL 26B; fast lane = qwopus :8004)
-# Defaults preserve the original genius-runtime behavior exactly.
+#   model_url = the on-prem AI gateway endpoint (default=$GENIUS_URL)
+#   model_name = the gateway model alias to request.
 start_runtime() {
   local product="${1:?product required}"
   local port="${2:?port required}"
   local label="${3:-$product}"
   local model_url="${4:-$GENIUS_URL}"
+  local model_name="${5:-$GENIUS_MODEL}"
   local home="$RUNTIME_ROOT/$label"
   local key_var="RUNTIME_KEY_$(printf '%s' "$label" | tr '[:lower:]-' '[:upper:]_')"
   local key="${!key_var:-}"
   mkdir -p "$home"
 
   if [[ -z "$key" ]]; then
-    key="$(bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY")"
+    key="$(bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" "$model_name")"
     if grep -q "^${key_var}=" "$ENV_FILE"; then
       sed -i "s|^${key_var}=.*|${key_var}=${key}|" "$ENV_FILE"
     else
@@ -194,7 +202,7 @@ start_runtime() {
     fi
     log "minted runtime key for $label → $key_var"
   else
-    bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$key" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" >/dev/null
+    bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$key" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" "$model_name" >/dev/null
   fi
 
   if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
@@ -210,7 +218,7 @@ start_runtime() {
   fi
   rm -f "$home/gateway.pid" "$home/gateway.lock"
 
-  log "starting hermes api_server ($label) on :$port (model=$model_url)…"
+  log "starting hermes api_server ($label) on :$port (model=$model_name @ $model_url)…"
   nohup env SHINRAI_HERMES_VENV="$HERMES_VENV" bash "$RUN_API" "$home" >>"$LOG_DIR/${label}.log" 2>&1 &
   echo $! > "$RUNTIME_ROOT/${label}.pid"
   for _ in $(seq 1 60); do
@@ -236,7 +244,11 @@ set -a; source "$ENV_FILE"; set +a
 # the surviving Jun14 gateway never received SEARXNG_URL ("searxng_unconfigured").
 # Always restart the gateways on deploy so they pick up the latest CODE + env.
 log "restarting hermes gateways (fresh code+env)…"
-pkill -f "hermes_cli.main gateway" 2>/dev/null || true
+if command -v sudo >/dev/null 2>&1; then
+  sudo pkill -f "hermes_cli.main gateway" 2>/dev/null || true
+else
+  pkill -f "hermes_cli.main gateway" 2>/dev/null || true
+fi
 sleep 3
 rm -f "$RUNTIME_ROOT"/corporate/gateway.pid "$RUNTIME_ROOT"/corporate/gateway.lock \
       "$RUNTIME_ROOT"/education/gateway.pid "$RUNTIME_ROOT"/education/gateway.lock 2>/dev/null || true
@@ -244,16 +256,16 @@ rm -f "$RUNTIME_ROOT"/corporate/gateway.pid "$RUNTIME_ROOT"/corporate/gateway.lo
 start_runtime corporate "$RUNTIME_PORT_CORPORATE"
 start_runtime education "$RUNTIME_PORT_EDUCATION"
 
-# Option B (founder 2026-06-15): qwopus fast-lane runtimes orchestrate web-research
-# turns (the BE routes web_enabled→fast; non-web stays on the 26B genius). Same homes
-# (toolsets/moat/separation) but model=qwopus :8004. Skip gracefully if qwopus is down
+# Option B (founder 2026-06-15): fast-lane runtimes orchestrate web-research
+# turns (the BE routes web_enabled→fast; non-web stays on the genius). Same homes
+# (toolsets/moat/separation) but model=$FASTLANE_MODEL via the AI gateway. Skip gracefully if down
 # (the BE's runtimeFor falls back to the genius runtime → web turns still work).
-FASTLANE_CHAT_URL="${SHINRAI_FASTLANE_URL:-http://127.0.0.1:8004/v1}"
+FASTLANE_CHAT_URL="${SHINRAI_FASTLANE_URL:-$AI_GATEWAY_URL}"
 if curl -fsS "${FASTLANE_CHAT_URL%/}/models" >/dev/null 2>&1; then
-  start_runtime corporate "$RUNTIME_PORT_CORPORATE_FAST" corporate-fast "$FASTLANE_CHAT_URL"
-  start_runtime education "$RUNTIME_PORT_EDUCATION_FAST" education-fast "$FASTLANE_CHAT_URL"
+  start_runtime corporate "$RUNTIME_PORT_CORPORATE_FAST" corporate-fast "$FASTLANE_CHAT_URL" "$FASTLANE_MODEL"
+  start_runtime education "$RUNTIME_PORT_EDUCATION_FAST" education-fast "$FASTLANE_CHAT_URL" "$FASTLANE_MODEL"
 else
-  log "qwopus fast-lane ($FASTLANE_CHAT_URL) not reachable — skipping fast runtimes (web turns fall back to the genius)"
+  log "fast lane ($FASTLANE_CHAT_URL) not reachable — skipping fast runtimes (web turns fall back to the genius)"
 fi
 
 # ── container→runtime bridges ───────────────────────────────────────────────
@@ -285,6 +297,9 @@ docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.ym
 # stale-bundle gotcha; BE builds normally.
 docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" build --no-cache core-fe
 docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" up -d
+# Force-recreate core-be so GOOGLE_OAUTH_* / RUNTIME_KEY_* edits in product.env
+# reach the container (plain `up -d` can leave a stale env from an earlier boot).
+docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" up -d --force-recreate --no-deps core-be
 
 # ── ingest sidecar (refresh if compose present) ─────────────────────────────
 if [[ -f "$REPO/projects/shinrai/ingest/docker-compose.yml" ]]; then

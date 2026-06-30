@@ -36,6 +36,8 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 // deterministic regardless of the host env.
 process.env.SHINRAI_DB_PATH = ":memory:";
 process.env.SHINRAI_GENIUS_URL = "http://test-genius:9999/v1/";
+delete process.env.SHINRAI_GENIUS_MODEL;
+delete process.env.SHINRAI_FASTLANE_MODEL;
 
 const { checkGradingConsistency } = await import("../../src/lib/consistency.ts");
 import type { ShinraiDB } from "../../src/types/shinraiDb.d.ts";
@@ -660,8 +662,32 @@ describe("checkGradingConsistency — geniusUrl() env-default + trimming branche
         });
         await flush();
         assert.equal(calls.length, 2);
-        // default "http://llm-genius:8080/v1" has no trailing slash → appended directly.
-        assert.equal(calls[0].url, "http://llm-genius:8080/v1/chat/completions");
+        // default "http://127.0.0.1:8090/v1" is the local on-prem AI gateway.
+        assert.equal(calls[0].url, "http://127.0.0.1:8090/v1/chat/completions");
+        assert.doesNotMatch(calls[0].url, /openai\.com|anthropic\.com|googleapis\.com/);
+    });
+
+    it("uses SHINRAI_GENIUS_MODEL when the on-prem gateway exposes a deployment-specific alias", async () => {
+        insertPending("t-model-alias", "corporate", "d-model-alias");
+        process.env.SHINRAI_GENIUS_MODEL = "sarkaar-genius";
+        const { calls } = installFetch([
+            () => jsonResponse(geniusEnvelope('{"score":7}')),
+            () => jsonResponse(geniusEnvelope('{"score":7}')),
+        ]);
+        try {
+            checkGradingConsistency({
+                tenant: "t-model-alias",
+                product: "corporate",
+                draftId: "d-model-alias",
+                title: "Grade 7 for D",
+                material: "k",
+            });
+            await flush();
+            const body = JSON.parse(String(calls[0].init.body)) as { model: string };
+            assert.equal(body.model, "sarkaar-genius");
+        } finally {
+            delete process.env.SHINRAI_GENIUS_MODEL;
+        }
     });
 
     it("strips MULTIPLE trailing slashes from the configured URL (the /+$ branch, >1 slash)", async () => {

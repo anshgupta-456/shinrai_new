@@ -1,15 +1,15 @@
 # HERMES_HOME/config.yaml — SHINRAI runtime template (one home per tenant×product).
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 #
-# Instantiated by mk-home.sh, which substitutes __GENIUS_BASE_URL__ (the ONLY
-# model endpoint — NO TIERS, DECISIONS-2026-06-10 #6) and writes the api_server
+# Instantiated by mk-home.sh, which substitutes __GENIUS_BASE_URL__ and
+# __MODEL_NAME__ (one on-prem inference gateway, model-name routed) and writes the api_server
 # bind/key into HERMES_HOME/.env. Memory/skills/state.db/cron are process-global
 # in hermes, so Edu⟂Corp separation is BY CONSTRUCTION: one home, one process,
 # one product namespace.
 
 model:
   provider: custom            # the OpenAI-compatible profile — the only one in the artifact
-  default: shinrai-genius     # verified live: GET /v1/models on the genius
+  default: __MODEL_NAME__     # verified live: GET /v1/models on the on-prem gateway
   base_url: __GENIUS_BASE_URL__
   context_length: 131072      # match the genius server -c (Qwopus -c 131072 -np 2, f16 KV)
   max_tokens: 65536

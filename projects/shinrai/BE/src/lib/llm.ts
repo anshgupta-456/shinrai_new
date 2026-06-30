@@ -3,18 +3,20 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  *
  * NOT the agentic chat turn — that runs through the hermes runtime (agentRuntime.ts).
- * This is for the BE's own bounded, non-agentic calls. Two lanes, ONE endpoint each:
+ * This is for the BE's own bounded, non-agentic calls. Two lanes, routed by model
+ * name through the on-prem inference gateway:
  *
- *   GENIUS   — Gemma 4 26B (model "shinrai-genius", SHINRAI_GENIUS_URL). The
+ *   GENIUS   — correctness-critical model (default "shinrai-genius",
+ *              SHINRAI_GENIUS_URL / SHINRAI_GENIUS_MODEL). The
  *              correctness-critical brain: grading self-consistency, anything where
  *              a wrong answer has real cost.
- *   FAST-LANE — Qwopus 4B (model "qwopus-fast", SHINRAI_FASTLANE_URL). Low-stakes,
- *              latency-sensitive: email triage, rolling chat summaries, follow-up
- *              suggestions. ~100 tok/s vs the 26B's ~12 — "superfast in everything".
- *              Thinking OFF here (speed > deliberation for classification/summary);
- *              the runtime's web_research keeps thinking ON (different surface).
+ *   FAST-LANE — latency model (default "sarkaar-basic", SHINRAI_FASTLANE_URL /
+ *              SHINRAI_FASTLANE_MODEL). Low-stakes, latency-sensitive: email triage,
+ *              rolling chat summaries, follow-up suggestions. Thinking OFF here
+ *              (speed > deliberation for classification/summary); the runtime's
+ *              web_research keeps thinking ON when needed (different surface).
  *
- * On-prem: both endpoints are loopback/compose-internal; no cloud, no tenant egress
+ * On-prem: both endpoints are local appliance/compose-internal; no cloud, no tenant egress
  * (invariant #4). Fast-lane FALLS BACK to genius when SHINRAI_FASTLANE_URL is unset
  * (degrade, never break). All callers stay fail-soft — a thrown error means "skip
  * this enrichment", never "break the request".
@@ -42,13 +44,21 @@ function trimSlash(u: string): string {
 }
 
 export function geniusUrl(): string {
-    return trimSlash(process.env.SHINRAI_GENIUS_URL || "http://llm-genius:8080/v1");
+    return trimSlash(process.env.SHINRAI_GENIUS_URL || "http://127.0.0.1:8090/v1");
+}
+
+export function geniusModel(): string {
+    return process.env.SHINRAI_GENIUS_MODEL?.trim() || "shinrai-genius";
 }
 
 /** The fast lane, or null when not configured (→ caller uses genius). */
 export function fastlaneUrl(): string | null {
     const u = process.env.SHINRAI_FASTLANE_URL;
     return u && u.trim() ? trimSlash(u) : null;
+}
+
+export function fastlaneModel(): string {
+    return process.env.SHINRAI_FASTLANE_MODEL?.trim() || "sarkaar-basic";
 }
 
 /**
@@ -59,7 +69,7 @@ export function fastlaneUrl(): string | null {
 export async function llmComplete(messages: LlmMessage[], opts: LlmOpts = {}): Promise<string> {
     const useFast = opts.fast === true && fastlaneUrl() !== null;
     const base = useFast ? (fastlaneUrl() as string) : geniusUrl();
-    const model = useFast ? "qwopus-fast" : "shinrai-genius";
+    const model = useFast ? fastlaneModel() : geniusModel();
     const timeoutMs = opts.timeoutMs ?? (useFast ? 60_000 : 120_000);
 
     const body: Record<string, unknown> = {
