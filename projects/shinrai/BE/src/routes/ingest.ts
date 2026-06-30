@@ -222,112 +222,122 @@ export function ingestRouter(): Router {
             }
             const chunks = Array.isArray(parsed.chunks) ? parsed.chunks : [];
 
-            // Deterministic chunk→bbox: union the layout regions (sidecar
-            // extractor coordinates — the VLM never draws boxes) whose text
-            // head appears inside the chunk on the chunk's start page.
-            const norm = (s: string) => s.replace(/\s+/g, "");
-            const regions = (Array.isArray(parsed.regions) ? parsed.regions : [])
-                .map((r) => (r ?? {}) as Record<string, unknown>)
-                .filter(
-                    (r) =>
-                        typeof r.page_number === "number" &&
-                        Array.isArray(r.bbox) &&
-                        r.bbox.length === 4 &&
-                        typeof r.content === "string" &&
-                        norm(r.content).length >= 8,
-                );
-            const bboxFor = (content: string, page: number): number[] | null => {
-                const hay = norm(content);
-                let box: number[] | null = null;
-                for (const r of regions) {
-                    if (r.page_number !== page) continue;
-                    if (!hay.includes(norm(r.content as string).slice(0, 30))) continue;
-                    const b = (r.bbox as number[]).map(Number);
-                    box = box
-                        ? [
-                              Math.min(box[0], b[0]),
-                              Math.min(box[1], b[1]),
-                              Math.max(box[2], b[2]),
-                              Math.max(box[3], b[3]),
-                          ]
-                        : b;
-                }
-                return box;
-            };
-
-            // 2. Node-owned brain indexing (honest-skip when grounding is off)
+            // Deterministic chunk→bbox + indexing + store + metadata.
+            // Everything after a successful sidecar response is wrapped so that
+            // parser quirks, GBrain hiccups, or FS issues never produce a raw 500.
             const fileId = `file_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
             let chunksIndexed = 0;
-            // pre-flight gate (index() also no-ops when grounding is off).
-            if (brainBaseUrl() !== null && chunks.length > 0) {
-                const idxChunks = chunks
-                    .slice(0, MAX_INDEX_CHUNKS)
-                    .map((c, i) => {
-                        const o = (c ?? {}) as Record<string, unknown>;
-                        const content =
-                            typeof o.text === "string"
-                                ? o.text
-                                : typeof o.content === "string"
-                                  ? o.content
-                                  : "";
-                        // Anchors for the TRUST overlay: the page SPAN rides
-                        // through as-is; the bbox is the deterministic region
-                        // match above (extractor coordinates — coords.py law).
-                        const page = typeof o.page_start === "number" ? o.page_start : 1;
-                        return {
-                            index: i,
-                            content,
-                            char_start: typeof o.char_start === "number" ? o.char_start : 0,
-                            char_end: typeof o.char_end === "number" ? o.char_end : 0,
-                            page_start: page,
-                            page_end: typeof o.page_end === "number" ? o.page_end : page,
-                            bbox: content ? bboxFor(content, page) : null,
-                        };
-                    })
-                    .filter((c) => c.content.trim().length > 0);
-                if (idxChunks.length > 0) {
-                    // warns on a non-200 (`[ingest-proxy] brain /index HTTP …`)
-                    // AND in the catch (`… index failed (file kept):`); on 200
-                    // takes the body's chunks_indexed, else falls back to the
-                    // sent chunk count — byte-for-behavior with the old fetch.
-                    const r = await index(
-                        tenant,
-                        product,
-                        { document_id: fileId, title: filename, chunks: idxChunks },
-                        { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
-                    );
-                    if (r) chunksIndexed = r.chunks_indexed;
-                }
-            }
-
-            // 3. original bytes → ns-gated blob store (the bbox TRUST substrate)
-            const ext = extOf(filename);
             let blobStored = false;
             try {
-                putBlob(tenant, product, fileId, ext, bytes);
-                blobStored = true;
+                // Deterministic chunk→bbox: union the layout regions (sidecar
+                // extractor coordinates — the VLM never draws boxes) whose text
+                // head appears inside the chunk on the chunk's start page.
+                const norm = (s: string) => s.replace(/\s+/g, "");
+                const regions = (Array.isArray(parsed.regions) ? parsed.regions : [])
+                    .map((r) => (r ?? {}) as Record<string, unknown>)
+                    .filter(
+                        (r) =>
+                            typeof r.page_number === "number" &&
+                            Array.isArray(r.bbox) &&
+                            r.bbox.length === 4 &&
+                            typeof r.content === "string" &&
+                            norm(r.content).length >= 8,
+                    );
+                const bboxFor = (content: string, page: number): number[] | null => {
+                    const hay = norm(content);
+                    let box: number[] | null = null;
+                    for (const r of regions) {
+                        if (r.page_number !== page) continue;
+                        if (!hay.includes(norm(r.content as string).slice(0, 30))) continue;
+                        const b = (r.bbox as number[]).map(Number);
+                        box = box
+                            ? [
+                                  Math.min(box[0], b[0]),
+                                  Math.min(box[1], b[1]),
+                                  Math.max(box[2], b[2]),
+                                  Math.max(box[3], b[3]),
+                              ]
+                            : b;
+                    }
+                    return box;
+                };
+
+                // 2. Node-owned brain indexing (honest-skip when grounding is off)
+                // pre-flight gate (index() also no-ops when grounding is off).
+                if (brainBaseUrl() !== null && chunks.length > 0) {
+                    const idxChunks = chunks
+                        .slice(0, MAX_INDEX_CHUNKS)
+                        .map((c, i) => {
+                            const o = (c ?? {}) as Record<string, unknown>;
+                            const content =
+                                typeof o.text === "string"
+                                    ? o.text
+                                    : typeof o.content === "string"
+                                      ? o.content
+                                      : "";
+                            // Anchors for the TRUST overlay: the page SPAN rides
+                            // through as-is; the bbox is the deterministic region
+                            // match above (extractor coordinates — coords.py law).
+                            const page = typeof o.page_start === "number" ? o.page_start : 1;
+                            return {
+                                index: i,
+                                content,
+                                char_start: typeof o.char_start === "number" ? o.char_start : 0,
+                                char_end: typeof o.char_end === "number" ? o.char_end : 0,
+                                page_start: page,
+                                page_end: typeof o.page_end === "number" ? o.page_end : page,
+                                bbox: content ? bboxFor(content, page) : null,
+                            };
+                        })
+                        .filter((c) => c.content.trim().length > 0);
+                    if (idxChunks.length > 0) {
+                        const r = await index(
+                            tenant,
+                            product,
+                            { document_id: fileId, title: filename, chunks: idxChunks },
+                            { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
+                        );
+                        if (r) chunksIndexed = r.chunks_indexed;
+                    }
+                }
+
+                // 3. original bytes → ns-gated blob store (the bbox TRUST substrate)
+                const ext = extOf(filename);
+                try {
+                    putBlob(tenant, product, fileId, ext, bytes);
+                    blobStored = true;
+                } catch (err) {
+                    // eslint-disable-next-line no-console
+                    console.warn("[ingest-proxy] blob store failed (file kept):", err);
+                }
+
+                // 4. metadata row (ns from the handle, as always)
+                const h = getDb().open(tenant, product);
+                const file = h.insertFile({
+                    file_id: fileId,
+                    name: filename,
+                    kind,
+                    folder,
+                    size_bytes: bytes.length,
+                    meta: JSON.stringify({
+                        ...(chunksIndexed > 0 ? { chunks_indexed: chunksIndexed } : {}),
+                        ...(blobStored ? { blob_ext: ext } : {}),
+                        ...(typeof parsed.page_count === "number" ? { page_count: parsed.page_count } : {}),
+                        ...(typeof parsed.ocr_used === "boolean" ? { ocr_used: parsed.ocr_used } : {}),
+                        ...(typeof parsed.source_kind === "string" ? { source_kind: parsed.source_kind } : {}),
+                    }),
+                });
+                res.status(201).json({ file, chunks_indexed: chunksIndexed });
+                return;
             } catch (err) {
                 // eslint-disable-next-line no-console
-                console.warn("[ingest-proxy] blob store failed (file kept):", err);
+                console.error("[ingest-proxy] processing failed after sidecar parse:", err);
+                res.status(502).json({
+                    error: "ingest_failed",
+                    detail: err instanceof Error ? err.message.slice(0, 200) : "processing error",
+                });
+                return;
             }
-
-            // 4. metadata row (ns from the handle, as always)
-            const h = getDb().open(tenant, product);
-            const file = h.insertFile({
-                file_id: fileId,
-                name: filename,
-                kind,
-                folder,
-                size_bytes: bytes.length,
-                meta: JSON.stringify({
-                    ...(chunksIndexed > 0 ? { chunks_indexed: chunksIndexed } : {}),
-                    ...(blobStored ? { blob_ext: ext } : {}),
-                    ...(typeof parsed.page_count === "number" ? { page_count: parsed.page_count } : {}),
-                    ...(typeof parsed.ocr_used === "boolean" ? { ocr_used: parsed.ocr_used } : {}),
-                    ...(typeof parsed.source_kind === "string" ? { source_kind: parsed.source_kind } : {}),
-                }),
-            });
-            res.status(201).json({ file, chunks_indexed: chunksIndexed });
         },
     );
 

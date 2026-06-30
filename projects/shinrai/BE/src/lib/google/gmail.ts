@@ -13,6 +13,21 @@ export interface InboxThreadSummary {
     label_ids: string[];
 }
 
+/** Gmail system label for each mailbox folder. */
+export type GmailFolder = "inbox" | "sent" | "drafts" | "trash";
+
+export const GMAIL_FOLDER_LABEL: Record<GmailFolder, string> = {
+    inbox: "INBOX",
+    sent: "SENT",
+    drafts: "DRAFT",
+    trash: "TRASH",
+};
+
+export function parseGmailFolder(raw: unknown): GmailFolder {
+    if (raw === "sent" || raw === "drafts" || raw === "trash") return raw;
+    return "inbox";
+}
+
 export interface InboxAttachment {
     attachment_id: string;
     filename: string;
@@ -36,6 +51,8 @@ export interface InboxThreadDetail {
     thread_id: string;
     subject: string;
     messages: InboxMessage[];
+    unread: boolean;
+    label_ids: string[];
 }
 
 // Test seam: the smoke points this at a local fake (never set in production).
@@ -162,14 +179,14 @@ function mapMessage(msg: GmailMessage): InboxMessage {
 export async function listThreads(
     accessToken: string,
     maxResults = 15,
+    folder: GmailFolder = "inbox",
 ): Promise<InboxThreadSummary[]> {
     // QUOTA DOCTRINE (2026-06-11, learned at 429): listing uses metadata-format
     // thread fetches (1-2 quota units) — full bodies load only on thread open.
-    // 50×full-format burned ~500 units per refresh and exhausted the
-    // unverified-app Gmail quota; app verification is the GA-side fix.
+    const labelId = GMAIL_FOLDER_LABEL[folder];
     const url = new URL(`${GMAIL_BASE}/gmail/v1/users/me/threads`);
     url.searchParams.set("maxResults", String(Math.min(maxResults, 25)));
-    url.searchParams.set("labelIds", "INBOX");
+    url.searchParams.set("labelIds", labelId);
     const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
     if (!res.ok) {
         const detail = await res.text().catch(() => "");
@@ -182,18 +199,14 @@ export async function listThreads(
         const detail = await getThreadMeta(accessToken, t.id);
         const last = detail.messages.at(-1);
         if (!last) continue;
-        const unread = detail.messages.some((m) =>
-            // re-fetch raw for labels — use thread list metadata shortcut
-            false,
-        );
         out.push({
             thread_id: detail.thread_id,
             subject: last.subject || detail.messages[0]?.subject || "(no subject)",
             from: last.from,
             snippet: last.body_text.slice(0, 120),
             date: last.date,
-            unread,
-            label_ids: [],
+            unread: detail.unread,
+            label_ids: detail.label_ids,
         });
     }
     return out;
@@ -210,9 +223,12 @@ async function getThreadMeta(accessToken: string, threadId: string): Promise<Inb
         throw new Error(`Gmail getThreadMeta failed: ${res.status} ${detail.slice(0, 300)}`);
     }
     const data = (await res.json()) as GmailThread;
-    const messages = (data.messages ?? []).map(mapMessage);
+    const rawMsgs = data.messages ?? [];
+    const messages = rawMsgs.map(mapMessage);
     const subject = messages[0]?.subject ?? "";
-    return { thread_id: data.id, subject, messages };
+    const unread = rawMsgs.some((m) => m.labelIds?.includes("UNREAD"));
+    const label_ids = rawMsgs.at(-1)?.labelIds ?? rawMsgs[0]?.labelIds ?? [];
+    return { thread_id: data.id, subject, messages, unread, label_ids };
 }
 
 export async function getThread(accessToken: string, threadId: string): Promise<InboxThreadDetail> {
@@ -220,9 +236,12 @@ export async function getThread(accessToken: string, threadId: string): Promise<
     const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
     if (!res.ok) throw new Error(`Gmail getThread failed: ${res.status}`);
     const data = (await res.json()) as GmailThread;
-    const messages = (data.messages ?? []).map(mapMessage);
+    const rawMsgs = data.messages ?? [];
+    const messages = rawMsgs.map(mapMessage);
     const subject = messages[0]?.subject ?? "";
-    return { thread_id: data.id, subject, messages };
+    const unread = rawMsgs.some((m) => m.labelIds?.includes("UNREAD"));
+    const label_ids = rawMsgs.at(-1)?.labelIds ?? rawMsgs[0]?.labelIds ?? [];
+    return { thread_id: data.id, subject, messages, unread, label_ids };
 }
 
 export function buildRawMessage(opts: {

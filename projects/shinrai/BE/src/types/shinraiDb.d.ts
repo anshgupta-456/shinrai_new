@@ -432,6 +432,8 @@ export interface ShinraiHandle {
     upsertInboxThread(input: InboxThreadUpsert): InboxThreadRow;
     /** Threads in this ns, newest activity first. */
     listInboxThreads(limit?: number): InboxThreadRow[];
+    /** Threads whose persisted labels JSON array contains `label` (e.g. SENT). */
+    listInboxThreadsByLabel(label: string, limit?: number): InboxThreadRow[];
     getInboxThread(threadId: string): InboxThreadRow | null;
     setInboxThreadUnread(threadId: string, unread: number): void;
     deleteInboxThread(threadId: string): void;

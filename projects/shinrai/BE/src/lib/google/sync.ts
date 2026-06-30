@@ -45,6 +45,8 @@ export function upsertThreadDetail(
         subject: detail.subject || msgs[0]?.subject || "(no subject)",
         snippet: (last?.body_text ?? "").slice(0, 200),
         participants: toJson([...new Set(msgs.map((m) => m.from).filter(Boolean))]),
+        labels: toJson(detail.label_ids),
+        unread: detail.unread ? 1 : 0,
         message_count: msgs.length,
         last_message_at: last?.date ?? new Date(0).toISOString(),
     });
@@ -104,6 +106,7 @@ export async function syncInboxOnce(
                 snippet: s.snippet,
                 participants: toJson(s.from ? [s.from] : []),
                 labels: toJson(s.label_ids),
+                unread: s.unread ? 1 : 0,
                 last_message_at: s.date,
             });
         }

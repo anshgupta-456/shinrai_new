@@ -54,7 +54,7 @@ export interface FolderSidebarProps {
     onFolderSelect?: (folder: EmailFolderId) => void;
 }
 
-/** Folder rail — inbox live; other folders shown disabled until BE folder API lands. */
+/** Folder rail — inbox + sent/drafts/trash via Gmail label proxy. */
 export function FolderSidebar({
     threads,
     activeFolder,
@@ -70,19 +70,16 @@ export function FolderSidebar({
             id: "sent",
             label: locale === "ja" ? "送信済み" : "Sent",
             icon: "sent",
-            disabled: true,
         },
         {
             id: "drafts",
             label: locale === "ja" ? "下書き" : "Drafts",
             icon: "drafts",
-            disabled: true,
         },
         {
             id: "trash",
             label: locale === "ja" ? "ゴミ箱" : "Trash",
             icon: "trash",
-            disabled: true,
         },
     ];
 
@@ -101,10 +98,8 @@ export function FolderSidebar({
                         <button
                             key={folder.id}
                             type="button"
-                            disabled={folder.disabled}
-                            className={`workspace-folder-item ${active ? "workspace-folder-item-active" : ""} ${folder.disabled ? "opacity-50" : ""}`}
-                            onClick={() => !folder.disabled && onFolderSelect?.(folder.id)}
-                            title={folder.disabled ? (locale === "ja" ? "近日対応" : "Coming soon") : undefined}
+                            className={`workspace-folder-item ${active ? "workspace-folder-item-active" : ""}`}
+                            onClick={() => onFolderSelect?.(folder.id)}
                         >
                             <div className="flex items-center gap-3">
                                 <FolderIcon kind={folder.icon} />

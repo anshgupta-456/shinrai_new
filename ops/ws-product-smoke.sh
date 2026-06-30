@@ -26,6 +26,7 @@ check "llm-genius"  "http://127.0.0.1:8003/health"
 check "llm-embed"   "http://127.0.0.1:8220/health"
 check "llm-rerank"  "http://127.0.0.1:8221/health"
 check "ingest"      "http://127.0.0.1:8209/health" 15
+check "asr"         "http://127.0.0.1:8211/health" 30
 check "gbrain"      "http://127.0.0.1:8210/health"
 check "core-be"     "http://127.0.0.1:3001/health"
 check "core-fe"     "http://127.0.0.1:3137/login"

@@ -231,6 +231,18 @@ class LiteParseTextParser:
             # IM security policy (correctly, no ghostscript) blocks.
             return self._parse_image_via_ocr(data)
 
+        if ext == "pptx":
+            try:
+                return self._parse_pptx(data, filename)
+            except Exception as exc:  # noqa: BLE001
+                # dep missing or parse error — fall back to LiteParse (LO funnel)
+                # so we never 500 on a supported format.
+                try:
+                    import logging
+                    logging.getLogger("shinrai-ingest").warning("pptx direct extraction failed for %s, falling back: %s", filename, exc)
+                except Exception:
+                    pass
+
         # THE pixel-budget guard, now on the LIVE path (was dead in
         # screenshot_pages only): LiteParse rasterizes low-density/scanned PDF
         # pages at self.dpi to OCR them — a huge-MediaBox PDF is a memory bomb
@@ -355,6 +367,70 @@ class LiteParseTextParser:
             segments=[TextSegment(kind="text", index=0, char_start=0, char_end=len(text))],
             source_kind="text",
             page_count=None,
+        )
+
+    def _parse_pptx(self, data: bytes, filename: str) -> ParsedDocument:
+        """Direct extraction for .pptx using python-pptx.
+
+        Walks all slides and shapes (text frames + tables) to collect full
+        readable content per slide. This bypasses LO→PDF conversion quality
+        issues and the OCR decode path that was causing partial results and
+        occasional decode errors for Japanese decks.
+        """
+        import io as _io
+
+        from pptx import Presentation
+
+        prs = Presentation(_io.BytesIO(data))
+        parts: list[str] = []
+        segments: list[TextSegment] = []
+        regions: list[LayoutRegion] = []
+        pos = 0
+        for si, slide in enumerate(prs.slides):
+            slide_texts: list[str] = []
+            for shape in slide.shapes:
+                if shape.has_text_frame:
+                    for para in shape.text_frame.paragraphs:
+                        t = (para.text or "").strip()
+                        if t:
+                            slide_texts.append(t)
+                if shape.has_table:
+                    for row in shape.table.rows:
+                        cells = [(c.text or "").strip() for c in row.cells]
+                        if any(cells):
+                            slide_texts.append(" | ".join(cells))
+            page_text = scrub_nul("\n".join(slide_texts))
+            if si > 0:
+                pos += len(PAGE_JOIN)
+            segments.append(
+                TextSegment(kind="page", index=si, char_start=pos, char_end=pos + len(page_text))
+            )
+            parts.append(page_text)
+            pos += len(page_text)
+
+            if page_text.strip() and len(regions) < MAX_REGIONS:
+                # Placeholder bbox (slide normalized); page+content match still
+                # works for citations. Real per-shape bboxes would require a
+                # render pass.
+                regions.append(
+                    LayoutRegion(
+                        region_index=len(regions),
+                        element_type="text",
+                        page_number=si + 1,
+                        bbox=[0, 0, 1000, 1000],
+                        content=page_text[:300],
+                    )
+                )
+
+        text = PAGE_JOIN.join(parts)
+        return ParsedDocument(
+            text=text,
+            segments=segments,
+            source_kind="office",
+            page_count=len(prs.slides),
+            ocr_used=False,
+            layout_regions=regions,
+            parser_meta={"slides": len(prs.slides)},
         )
 
     # ── screenshots (pixel-guarded) ──────────────────────────────────────────

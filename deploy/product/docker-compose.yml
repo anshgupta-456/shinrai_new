@@ -58,7 +58,11 @@ services:
       SHINRAI_DB_PATH: /data/shinrai.db
       SHINRAI_BRAIN_URL: http://gbrain:8210
       SHINRAI_INGEST_URL: http://ingest:8209
-      SHINRAI_GENIUS_URL: http://llm-genius:8080/v1
+      # Shared on-prem inference gateway (model-name routed; "shinrai-genius").
+      # Container context → reach the host gateway via host.docker.internal (NOT the
+      # 127.0.0.1:8090 the host/runtimes use). Distinct override var keeps the two
+      # contexts separate, mirroring SHINRAI_BE_FASTLANE_URL below.
+      SHINRAI_GENIUS_URL: ${SHINRAI_BE_GENIUS_URL:-http://host.docker.internal:8090/v1}
       # Fast lane (Qwopus 4B) for BE utility calls (triage · summaries · suggestions).
       # MUST be the llm-stack-net service name — NOT ${SHINRAI_FASTLANE_URL}, which the
       # deploy exports as the host loopback (127.0.0.1:8004) for the RUNTIME and would

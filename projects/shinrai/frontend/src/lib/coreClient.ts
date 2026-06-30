@@ -577,11 +577,20 @@ export interface InboxThreadDetail {
 
 export class RateLimitedError extends Error {}
 
-export async function listInboxThreads(opts: ApiOptions, limit = 15): Promise<InboxThreadSummary[]> {
-    const res = await apiFetch(`/agent/inbox/threads?limit=${limit}`, {
+export type EmailFolderId = "inbox" | "sent" | "drafts" | "trash";
+
+export async function listInboxThreads(
+    opts: ApiOptions,
+    limit = 15,
+    folder: EmailFolderId = "inbox",
+): Promise<InboxThreadSummary[]> {
+    const res = await apiFetch(
+        `/agent/inbox/threads?limit=${limit}&folder=${encodeURIComponent(folder)}`,
+        {
         headers: headers(opts),
         cache: "no-store",
-    });
+    },
+    );
     if (res.status === 429) throw new RateLimitedError("gmail rate limited");
     if (res.status === 502) return [];
     if (!res.ok) throw new Error(`listInboxThreads ${res.status}`);

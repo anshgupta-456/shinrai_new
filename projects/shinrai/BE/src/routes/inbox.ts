@@ -65,10 +65,15 @@ export function inboxRouter(): Router {
         });
     }
 
-    // P9·4 task 2 switchover: the synced store is the FIRST read source — a
-    // page refresh costs ZERO Gmail quota once the poller has run. The live
-    // proxy survives only as the pre-first-sync fallback.
-    function storeThreads(req: Request, res: Response, max: number): boolean {
+    // P9·4 task 2 switchover: the synced store is the FIRST read source for inbox
+    // only — sent/drafts/trash always proxy Gmail live (sync poller is INBOX-only).
+    function storeThreads(
+        req: Request,
+        res: Response,
+        max: number,
+        folder: gmail.GmailFolder,
+    ): boolean {
+        if (folder !== "inbox") return false;
         const product = productOf(req, res);
         if (product === null) return true; // response already sent
         const h = getDb().open(tenantOf(res), product);
@@ -146,12 +151,13 @@ export function inboxRouter(): Router {
 
     router.get("/inbox/threads", requireAuth, async (req, res) => {
         const max = Math.min(Number(req.query.limit) || 50, 100);
-        if (storeThreads(req, res, max)) return;
+        const folder = gmail.parseGmailFolder(req.query.folder);
+        if (storeThreads(req, res, max, folder)) return;
         const tok = await access(req, res);
         if (!tok) return;
         try {
-            const threads = await gmail.listThreads(tok.accessToken, max);
-            res.json({ threads });
+            const threads = await gmail.listThreads(tok.accessToken, max, folder);
+            res.json({ threads, folder });
         } catch (err) {
             upstream502(res, "listThreads", err);
         }

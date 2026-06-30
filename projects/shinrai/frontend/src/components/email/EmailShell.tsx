@@ -8,7 +8,7 @@ import { useApp } from "@/lib/app-context";
 import type { InboxThreadDetail, InboxThreadOverview, InboxThreadSummary } from "@/lib/coreClient";
 import type { ComposeSeed } from "@/components/email/ComposeModal";
 import { WorkspaceShell } from "@/components/shell/WorkspaceShell";
-import { FolderSidebar } from "./FolderSidebar";
+import { FolderSidebar, type EmailFolderId } from "./FolderSidebar";
 import { ListTopbar } from "./ListTopbar";
 import { MessageThread } from "./MessageThread";
 import { ReaderToolbar } from "./ReaderToolbar";
@@ -37,6 +37,8 @@ export interface EmailShellProps {
     onRetryThread?: () => void;
     connected: boolean;
     composeOpen?: boolean;
+    activeFolder?: EmailFolderId;
+    onFolderSelect?: (folder: EmailFolderId) => void;
 }
 
 export function EmailShell({
@@ -58,6 +60,8 @@ export function EmailShell({
     onRetryThread,
     connected,
     composeOpen = false,
+    activeFolder = "inbox",
+    onFolderSelect,
 }: EmailShellProps) {
     const { messages, locale } = useApp();
     const [inboxQuery, setInboxQuery] = useState("");
@@ -163,7 +167,12 @@ export function EmailShell({
     }
 
     const folderSidebar = (
-        <FolderSidebar threads={threads} activeFolder="inbox" onCompose={onCompose} />
+        <FolderSidebar
+            threads={threads}
+            activeFolder={activeFolder}
+            onCompose={onCompose}
+            onFolderSelect={onFolderSelect}
+        />
     );
 
     return (

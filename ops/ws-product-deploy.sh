@@ -292,6 +292,18 @@ if [[ -f "$REPO/projects/shinrai/ingest/docker-compose.yml" ]]; then
   docker compose -f "$REPO/projects/shinrai/ingest/docker-compose.yml" up -d --build
 fi
 
+# ── ASR sidecar (meeting recordings → transcribe) ───────────────────────────
+if [[ -f "$REPO/projects/shinrai/asr/docker-compose.yml" ]]; then
+  if [[ -x "$REPO/ops/ws-asr-models-stage.sh" ]]; then
+    bash "$REPO/ops/ws-asr-models-stage.sh" || log "WARN: ASR model staging incomplete — recordings may fail until models land"
+  fi
+  if [[ -f "$REPO/ops/ws-asr-stage.sh" ]]; then
+    bash "$REPO/ops/ws-asr-stage.sh" || true
+  fi
+  log "ensuring ASR sidecar is up…"
+  docker compose -f "$REPO/projects/shinrai/asr/docker-compose.yml" up -d --build
+fi
+
 log "running product smoke…"
 bash "$REPO/ops/ws-product-smoke.sh"
 
@@ -300,4 +312,5 @@ log "  FE  http://127.0.0.1:3137"
 log "  BE  http://127.0.0.1:3001/health"
 log "  Brain http://127.0.0.1:8210/health"
 log "  Ingest http://127.0.0.1:8209/health"
+log "  ASR   http://127.0.0.1:8211/health"
 log "Mac: ssh -L 3137:127.0.0.1:3137 shristyverse-win (then open http://127.0.0.1:3137/login)"

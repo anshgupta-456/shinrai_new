@@ -26,6 +26,7 @@ PreviewBlockKind = Literal["paragraph", "table", "sheet_heading"]
 _EXT_TO_KIND: dict[str, str] = {
     "docx": "docx",
     "xlsx": "xlsx",
+    "pptx": "pptx",
     "csv": "csv",
     "txt": "text",
     "md": "text",
@@ -132,6 +133,39 @@ def preview_text(data: bytes) -> list[dict]:
     return []
 
 
+def preview_pptx(data: bytes) -> list[dict]:
+    """Extract slide text + tables from pptx for the 'Original' viewer.
+    Fail-soft to [] (unsupported) so we never 500 the preview."""
+    try:
+        from pptx import Presentation
+    except Exception:  # noqa: BLE001
+        return []
+    try:
+        prs = Presentation(io.BytesIO(data))
+        blocks: list[dict] = []
+        for slide in prs.slides:
+            if len(blocks) >= MAX_BLOCKS:
+                break
+            texts: list[str] = []
+            for shape in slide.shapes:
+                if shape.has_text_frame:
+                    for p in shape.text_frame.paragraphs:
+                        t = (p.text or "").strip()
+                        if t:
+                            texts.append(t)
+                if shape.has_table:
+                    for row in shape.table.rows:
+                        cells = [(c.text or "").strip() for c in row.cells]
+                        if any(cells):
+                            texts.append(" | ".join(cells))
+            if texts:
+                blocks.append(_block("paragraph", text="\n".join(texts)[:MAX_CELL_CHARS]))
+        return blocks
+    except Exception:  # noqa: BLE001
+        logger.warning("pptx preview failed", exc_info=True)
+        return []
+
+
 def generate_preview(data: bytes, filename: str) -> tuple[str, list[dict]]:
     """(preview_kind, blocks). Office/text family → structured blocks;
     anything else (pdf/images/binary) → ("unsupported", []). Per-kind parse
@@ -142,6 +176,8 @@ def generate_preview(data: bytes, filename: str) -> tuple[str, list[dict]]:
             return kind, preview_docx(data)
         if kind == "xlsx":
             return kind, preview_xlsx(data)
+        if kind == "pptx":
+            return kind, preview_pptx(data)
         if kind == "csv":
             return kind, preview_csv(data)
         if kind == "text":

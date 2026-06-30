@@ -64,6 +64,17 @@ def build_app(
             content={"error": {"en": exc.detail_en, "ja": exc.detail_ja}},
         )
 
+    @app.exception_handler(Exception)
+    async def uncaught_handler(request: Request, exc: Exception):
+        # Never leak raw 500 with HTML traceback to the caller.
+        # Log for operator; return structured error so the BE can surface a
+        # useful message ("ingest 502: ...") instead of opaque "Internal Server Error".
+        logger.exception("unhandled error in /ingest (or other): %s", exc)
+        return JSONResponse(
+            status_code=500,
+            content={"error": {"en": "internal ingest error", "ja": "内部エラー"}},
+        )
+
     @app.post("/ingest")
     async def ingest(request: Request):
         form = await request.form()

@@ -931,6 +931,17 @@ class Handle implements ShinraiHandle {
             .all(...this.ns, limit) as InboxThreadRow[];
     }
 
+    listInboxThreadsByLabel(label: string, limit = 50): InboxThreadRow[] {
+        return this.db
+            .prepare(
+                `SELECT t.* FROM inbox_threads t
+                 WHERE t.tenant_id = ? AND t.product = ?
+                   AND EXISTS (SELECT 1 FROM json_each(t.labels) je WHERE je.value = ?)
+                 ORDER BY t.last_message_at DESC LIMIT ?`,
+            )
+            .all(...this.ns, label, limit) as InboxThreadRow[];
+    }
+
     getInboxThread(threadId: string): InboxThreadRow | null {
         return (this.db
             .prepare(`SELECT * FROM inbox_threads WHERE tenant_id = ? AND product = ? AND thread_id = ?`)

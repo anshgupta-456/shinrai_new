@@ -37,6 +37,23 @@ function ts(sec: number): string {
     return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
 }
 
+function pickRecorderMime(): { mime: string; ext: string } {
+    const candidates: Array<{ mime: string; ext: string }> = [
+        { mime: "audio/webm;codecs=opus", ext: "webm" },
+        { mime: "audio/webm", ext: "webm" },
+        { mime: "audio/mp4", ext: "m4a" },
+        { mime: "audio/ogg;codecs=opus", ext: "ogg" },
+    ];
+    for (const c of candidates) {
+        if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(c.mime)) {
+            return c;
+        }
+    }
+    return { mime: "", ext: "webm" };
+}
+
+const MIN_RECORDING_BYTES = 1024;
+
 function notesKey(meetingId: string) {
     return `shinrai.meeting-notes.${meetingId}`;
 }
@@ -123,13 +140,23 @@ export function MeetingAudio({
 
     const startRecording = async () => {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const rec = new MediaRecorder(stream, { mimeType: "audio/webm;codecs=opus" });
+        const { mime, ext } = pickRecorderMime();
+        const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
         chunks.current = [];
         rec.ondataavailable = (e) => e.data.size > 0 && chunks.current.push(e.data);
         rec.onstop = () => {
             stream.getTracks().forEach((t) => t.stop());
-            const blob = new Blob(chunks.current, { type: "audio/webm" });
-            if (blob.size > 0) void upload(blob, `recording-${Date.now()}.webm`);
+            const blobType = mime || "audio/webm";
+            const blob = new Blob(chunks.current, { type: blobType });
+            if (blob.size < MIN_RECORDING_BYTES) {
+                setUploadError(
+                    locale === "ja"
+                        ? "録音が短すぎます。もう少し長く録音してください。"
+                        : "Recording too short — speak for at least a few seconds.",
+                );
+                return;
+            }
+            void upload(blob, `recording-${Date.now()}.${ext}`);
         };
         rec.start(1000);
         recorder.current = rec;
@@ -255,6 +282,8 @@ export function MeetingAudio({
             {recordings.map((r) => {
                 const m = metaOf(r);
                 const status = String(m.status ?? "");
+                const failReason =
+                    typeof m.reason === "string" && m.reason.trim() ? m.reason.trim() : null;
                 const tone =
                     status === "done"
                         ? "var(--color-success)"
@@ -268,18 +297,23 @@ export function MeetingAudio({
                           ? messages.transcribeFailed
                           : messages.transcribing;
                 return (
-                    <p key={r.file_id} className="flex items-center gap-2 text-sm">
-                        <span className="min-w-0 truncate">{r.name}</span>
-                        <span
-                            className={`rounded-full px-2 py-0.5 text-xs ${status === "transcribing" ? "thinking-shimmer" : ""}`}
-                            style={{
-                                color: tone,
-                                background: `color-mix(in srgb, ${tone} 12%, transparent)`,
-                            }}
-                        >
-                            {label}
-                        </span>
-                    </p>
+                    <div key={r.file_id} className="text-sm">
+                        <p className="flex items-center gap-2">
+                            <span className="min-w-0 truncate">{r.name}</span>
+                            <span
+                                className={`rounded-full px-2 py-0.5 text-xs ${status === "transcribing" ? "thinking-shimmer" : ""}`}
+                                style={{
+                                    color: tone,
+                                    background: `color-mix(in srgb, ${tone} 12%, transparent)`,
+                                }}
+                            >
+                                {label}
+                            </span>
+                        </p>
+                        {status === "failed" && failReason && (
+                            <p className="mt-0.5 text-xs text-[var(--color-danger)]">{failReason}</p>
+                        )}
+                    </div>
                 );
             })}
 

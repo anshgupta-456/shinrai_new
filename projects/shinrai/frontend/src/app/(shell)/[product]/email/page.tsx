@@ -8,6 +8,7 @@ import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { ComposeModal, type ComposeSeed } from "@/components/email/ComposeModal";
 import { EmailShell } from "@/components/email/EmailShell";
+import type { EmailFolderId } from "@/components/email/FolderSidebar";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
@@ -43,6 +44,7 @@ function EmailPageInner() {
     const params = useSearchParams();
     const { messages, session, product, locale } = useApp();
     const [connected, setConnected] = useState(false);
+    const [folder, setFolder] = useState<EmailFolderId>("inbox");
     const [threads, setThreads] = useState<InboxThreadSummary[]>([]);
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [thread, setThread] = useState<InboxThreadDetail | null>(null);
@@ -85,7 +87,7 @@ function EmailPageInner() {
             if (status.connected) {
                 try {
                     const [list] = await Promise.all([
-                        listInboxThreads(apiOpts),
+                        listInboxThreads(apiOpts, 50, folder),
                         refreshPending(),
                     ]);
                     setThreads(list);
@@ -107,7 +109,7 @@ function EmailPageInner() {
         } finally {
             setLoading(false);
         }
-    }, [apiOpts, blocked, refreshPending]);
+    }, [apiOpts, blocked, folder, refreshPending]);
 
     useEffect(() => {
         void refresh();
@@ -244,6 +246,12 @@ function EmailPageInner() {
         queueMicrotask(() => setSelectedId(selectedId));
     }, [selectedId]);
 
+    const handleFolderSelect = useCallback((next: EmailFolderId) => {
+        setFolder(next);
+        setSelectedId(null);
+        setThread(null);
+    }, []);
+
     const unreadCount = threads.filter((t) => t.unread).length;
     const selectedSubject = thread?.subject?.trim();
 
@@ -361,6 +369,8 @@ function EmailPageInner() {
                     onRetryThread={retryThreadLoad}
                     connected={connected}
                     composeOpen={composeOpen}
+                    activeFolder={folder}
+                    onFolderSelect={handleFolderSelect}
                 />
             </div>
             <ComposeModal open={composeOpen} onClose={closeCompose} seed={composeSeed} />
