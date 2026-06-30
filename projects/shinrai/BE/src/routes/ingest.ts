@@ -56,12 +56,18 @@ async function unlimitedOcrChunks(
     const base = unlimitedOcrUrl();
     if (!base) return null;
     try {
+        const form = new FormData();
+        form.set("file", new Blob([new Uint8Array(bytes)]), filename);
         const pr = await fetch(`${base}/v1/parse?filename=${encodeURIComponent(filename)}`, {
             method: "POST",
-            body: new Blob([new Uint8Array(bytes)], { type: "application/octet-stream" }),
+            body: form,
             signal: AbortSignal.timeout(180_000),
         });
-        if (!pr.ok) return null;
+        if (!pr.ok) {
+            // eslint-disable-next-line no-console
+            console.warn(`[ingest] unlimited-ocr /v1/parse non-200 ${pr.status} (deterministic fallback)`);
+            return null;
+        }
         const pbody = (await pr.json()) as { markdown?: string };
         const md = (pbody?.markdown || "").trim();
         if (!md) return null;
