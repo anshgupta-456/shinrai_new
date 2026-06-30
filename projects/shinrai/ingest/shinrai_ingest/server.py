@@ -20,6 +20,7 @@ from fastapi.responses import JSONResponse
 
 from shinrai_ingest.adapters.liteparse_text import LiteParseTextParser
 from shinrai_ingest.adapters.odl_tables import OdlTableParser, append_table_sections
+from shinrai_ingest.adapters.unlimited_ocr import markdown_to_page_segments
 from shinrai_ingest.chunker import chunk_parsed
 from shinrai_ingest.guards import (
     GuardRejection,
@@ -202,6 +203,41 @@ def build_app(
     def health():
         # trivial by design — never awaits parsing (C3); the wedge test holds this
         return {"status": "healthy", "service": "shinrai-ingest"}
+
+    @app.post("/chunk-markdown")
+    async def chunk_markdown(request: Request):
+        """Chunk Unlimited-OCR structured markdown into page-spanned chunks.
+
+        PURE text processing — no file I/O, no egress, no engine calls (D1 holds).
+        The BE calls this after fetching markdown from the on-prem Unlimited-OCR
+        MCP; the deterministic /ingest run (separately) supplies the bboxes. Body:
+        ``{"markdown": "<PAGE>...\\n<PAGE>..."}`` → ``{chunks: [{index, content,
+        char_start, char_end, page_start, page_end}]}``.
+        """
+        payload = await request.json()
+        md = (payload or {}).get("markdown") or ""
+        if not isinstance(md, str) or not md.strip():
+            return {"chunks": []}
+        text, segs = markdown_to_page_segments(md)
+        chunks = chunk_parsed(
+            ParsedDocument(text=text, segments=segs),
+            max_chars=MAX_CHARS,
+            overlap=OVERLAP,
+        )
+        return {
+            "chunks": [
+                {
+                    "index": c.index,
+                    "content": c.content,
+                    "primary_content": c.primary_content,
+                    "char_start": c.char_start,
+                    "char_end": c.char_end,
+                    "page_start": c.page_start,
+                    "page_end": c.page_end,
+                }
+                for c in chunks
+            ]
+        }
 
     return app
 

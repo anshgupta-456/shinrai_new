@@ -37,6 +37,53 @@ function sidecarUrl(): string {
     return (process.env.SHINRAI_INGEST_URL || "http://127.0.0.1:8209").replace(/\/+$/, "");
 }
 
+/** On-prem Unlimited-OCR MCP (baidu/Unlimited-OCR) — structured markdown lane.
+ *  Opt-in: unset → deterministic-only. The BE owns this HTTP call (the ingest
+ *  sidecar is no-egress by doctrine D1). */
+function unlimitedOcrUrl(): string | null {
+    const u = (process.env.SHINRAI_UNLIMITED_OCR_URL || "").trim();
+    return u || null;
+}
+
+/** When the Unlimited-OCR lane is configured, fetch structured markdown and
+ *  re-chunk it via the sidecar's pure /chunk-markdown endpoint. Returns
+ *  replacement chunks (page-spanned) or null to keep the deterministic chunks.
+ *  Fail-soft: any error → null (deterministic chunks stand). */
+async function unlimitedOcrChunks(
+    bytes: Buffer,
+    filename: string,
+): Promise<unknown[] | null> {
+    const base = unlimitedOcrUrl();
+    if (!base) return null;
+    try {
+        const pr = await fetch(`${base}/v1/parse?filename=${encodeURIComponent(filename)}`, {
+            method: "POST",
+            body: new Blob([new Uint8Array(bytes)], { type: "application/octet-stream" }),
+            signal: AbortSignal.timeout(180_000),
+        });
+        if (!pr.ok) return null;
+        const pbody = (await pr.json()) as { markdown?: string };
+        const md = (pbody?.markdown || "").trim();
+        if (!md) return null;
+        const cr = await fetch(`${sidecarUrl()}/chunk-markdown`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ markdown: md }),
+            signal: AbortSignal.timeout(60_000),
+        });
+        if (!cr.ok) return null;
+        const cbody = (await cr.json()) as { chunks?: unknown[] };
+        const chunks = Array.isArray(cbody?.chunks) ? cbody.chunks : [];
+        // eslint-disable-next-line no-console
+        console.log(`[ingest] unlimited-ocr lane: ${chunks.length} chunks from ${md.length} chars`);
+        return chunks.length ? chunks : null;
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn("[ingest] unlimited-ocr lane failed (deterministic fallback):", err);
+        return null;
+    }
+}
+
 async function audioIngestJob(opts: {
     tenant: string;
     product: string;
@@ -220,6 +267,13 @@ export function ingestRouter(): Router {
                 res.status(502).json({ error: "ingest_failed" });
                 return;
             }
+            // Hybrid Unlimited-OCR lane: when configured, swap the deterministic
+            // chunks for the VLM's structured-markdown chunks (clean headings,
+            // bullets, tables, reading order). The deterministic regions/tables
+            // are kept — the BE anchors citations to those bboxes by page
+            // (page-level fallback when the VLM wording doesn't text-match).
+            const uocrChunks = await unlimitedOcrChunks(bytes, filename);
+            if (uocrChunks) parsed = { ...parsed, chunks: uocrChunks };
             const chunks = Array.isArray(parsed.chunks) ? parsed.chunks : [];
 
             // Deterministic chunk→bbox + indexing + store + metadata.
@@ -259,7 +313,28 @@ export function ingestRouter(): Router {
                               ]
                             : b;
                     }
-                    return box;
+                    if (box) return box;
+                    // Hybrid fallback: when the chunk text comes from the
+                    // Unlimited-OCR VLM lane it won't text-match the deterministic
+                    // regions (different wording/order). Anchor the citation to a
+                    // real rectangle anyway — the union of all deterministic
+                    // regions on the chunk's start page (page-level highlight, the
+                    // TRUST rectangle on the source). The VLM never drew this box;
+                    // the deterministic extractor did.
+                    let pageBox: number[] | null = null;
+                    for (const r of regions) {
+                        if (r.page_number !== page) continue;
+                        const b = (r.bbox as number[]).map(Number);
+                        pageBox = pageBox
+                            ? [
+                                  Math.min(pageBox[0], b[0]),
+                                  Math.min(pageBox[1], b[1]),
+                                  Math.max(pageBox[2], b[2]),
+                                  Math.max(pageBox[3], b[3]),
+                              ]
+                            : b;
+                    }
+                    return pageBox;
                 };
 
                 // 2. Node-owned brain indexing (honest-skip when grounding is off)
