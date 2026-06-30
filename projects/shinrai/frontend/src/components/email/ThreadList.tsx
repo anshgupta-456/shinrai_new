@@ -216,17 +216,25 @@ export function ThreadList({
                                                     </span>
                                                 )}
                                             </span>
-                                            {row.triage?.urgency === "urgent" && (
-                                                <span className="email-triage-pill email-triage-pill--urgent email-thread-gmail-urgent">
-                                                    {triageUrgencyLabel("urgent", locale)}
-                                                </span>
-                                            )}
-                                            <time
-                                                className="email-thread-date shrink-0"
-                                                dateTime={t.date}
-                                            >
-                                                {formatInboxDate(t.date, locale)}
-                                            </time>
+                                            <span className="email-thread-trailing">
+                                                {row.triage?.urgency === "urgent" && (
+                                                    <span className="email-triage-pill email-triage-pill--urgent">
+                                                        {triageUrgencyLabel("urgent", locale)}
+                                                    </span>
+                                                )}
+                                                <time
+                                                    className="email-thread-date"
+                                                    dateTime={t.date}
+                                                >
+                                                    {formatInboxDate(t.date, locale)}
+                                                </time>
+                                                {t.unread && (
+                                                    <span
+                                                        className="email-thread-unread-dot"
+                                                        aria-label={messages.needsYou}
+                                                    />
+                                                )}
+                                            </span>
                                         </>
                                     ) : (
                                         <div className="min-w-0 flex-1">
@@ -252,7 +260,7 @@ export function ThreadList({
                                             )}
                                         </div>
                                     )}
-                                    {t.unread && (
+                                    {variant !== "gmail" && t.unread && (
                                         <span
                                             className="email-thread-unread-dot"
                                             aria-label={messages.needsYou}
