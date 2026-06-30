@@ -1,3 +1,10 @@
+/* Cascade layer order MUST be declared before the imports: Tailwind registers
+   theme/base/components/utilities at its @import, and Astryx then declares
+   reset/astryx-base/astryx-theme — which would otherwise sort ABOVE components
+   and let Astryx's zero-specificity :where(button){background:transparent} reset
+   override our .shinrai-btn-* fills (layer precedence beats specificity). Pinning
+   the order keeps Astryx below our component styles. */
+@layer reset, astryx-base, astryx-theme, theme, base, components, utilities;
 @import "tailwindcss";
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/core/astryx.css";
