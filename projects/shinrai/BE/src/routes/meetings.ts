@@ -208,6 +208,10 @@ export function meetingsRouter(): Router {
             const tenant = tenantOf(res);
             const meetingId = req.params.meeting_id.slice(0, 120);
             const locale = parseUiLocale(req.query.locale ?? req.query.lang);
+            const template =
+                typeof req.query.template === "string" ? req.query.template.trim().slice(0, 40) : "";
+            const notes =
+                typeof req.query.notes === "string" ? req.query.notes.trim().slice(0, 4000) : "";
             const title =
                 (typeof req.query.title === "string" && req.query.title.trim()) ||
                 (typeof (req.body as { title?: string })?.title === "string" &&
@@ -224,6 +228,8 @@ export function meetingsRouter(): Router {
                     meetingTitle: title.slice(0, 200),
                     segments: found.segments,
                     locale,
+                    template: template || undefined,
+                    notes: notes || undefined,
                 });
                 res.json({ minutes_md, meeting_id: meetingId });
             } catch (err) {

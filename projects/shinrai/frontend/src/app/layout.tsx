@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Fraunces, Inter } from "next/font/google";
 import { AppProvider } from "@/lib/app-context";
+import { AstryxProviders } from "@/components/providers/AstryxProviders";
 // JA fonts are SELF-HOSTED via fontsource (OFL-1.1): next/font has no japanese
 // subset for the Zen families (verified in its font metadata 2026-06-11), so
 // JA glyphs silently fell back to system fonts. Fontsource ships the google
@@ -34,7 +35,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
             </head>
             <body className="antialiased" style={{ fontFamily: "var(--font-body)" }}>
-                <AppProvider>{children}</AppProvider>
+                <AstryxProviders>
+                    <AppProvider>{children}</AppProvider>
+                </AstryxProviders>
             </body>
         </html>
     );

@@ -47,16 +47,26 @@ export async function generateMeetingMinutes(opts: {
     meetingTitle: string;
     segments: TranscriptSegment[];
     locale: Locale;
+    template?: string;
+    notes?: string;
 }): Promise<string> {
-    const transcript = formatTranscriptForMinutes(opts.segments);
+    let transcript = formatTranscriptForMinutes(opts.segments);
+    if (opts.notes?.trim()) {
+        transcript = `[Meeting notes taken during the call]\n${opts.notes.trim()}\n\n[Transcript]\n${transcript}`;
+    }
     if (!transcript.trim()) throw new Error("empty transcript");
+
+    const templateHint =
+        opts.template && opts.template !== "standard"
+            ? `\nUse the "${opts.template}" minutes template structure.`
+            : "";
 
     const msgs = buildMessages(
         MEETING_MINUTES_SIG,
         {
             meeting_title: opts.meetingTitle,
             output_language: localeLabel(opts.locale),
-            transcript,
+            transcript: transcript + templateHint,
         },
         opts.locale,
     );

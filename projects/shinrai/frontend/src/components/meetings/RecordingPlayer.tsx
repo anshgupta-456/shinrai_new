@@ -1,25 +1,39 @@
 "use client";
 
-/**
- * RecordingPlayer — HTML5 playback for meeting recordings (all formats incl. QTA).
- * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
- */
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { useApp } from "@/lib/app-context";
 import { getFileAudioUrl } from "@/lib/coreClient";
-import { useEffect, useState } from "react";
 
-export function RecordingPlayer({
-    fileId,
-    name,
-    blobExt,
-}: {
-    fileId: string;
-    name: string;
-    blobExt?: string;
-}) {
+export interface RecordingPlayerHandle {
+    seekTo: (seconds: number) => void;
+    getCurrentTime: () => number;
+}
+
+export const RecordingPlayer = forwardRef<
+    RecordingPlayerHandle,
+    {
+        fileId: string;
+        name: string;
+        blobExt?: string;
+        onTimeUpdate?: (currentTime: number) => void;
+    }
+>(function RecordingPlayer({ fileId, name, blobExt, onTimeUpdate }, ref) {
     const { session, product, messages } = useApp();
     const [src, setSrc] = useState<string | null>(null);
     const [failed, setFailed] = useState(false);
+    const audioRef = useRef<HTMLAudioElement>(null);
+
+    useImperativeHandle(ref, () => ({
+        seekTo(seconds: number) {
+            const el = audioRef.current;
+            if (!el) return;
+            el.currentTime = Math.max(0, seconds);
+            void el.play().catch(() => undefined);
+        },
+        getCurrentTime() {
+            return audioRef.current?.currentTime ?? 0;
+        },
+    }));
 
     useEffect(() => {
         if (!session || !blobExt) return;
@@ -45,20 +59,20 @@ export function RecordingPlayer({
 
     if (!blobExt) return null;
     if (failed) {
-        return (
-            <p className="text-xs text-[var(--color-muted)]">{messages.playbackUnavailable}</p>
-        );
+        return <p className="text-xs text-[var(--color-muted)]">{messages.playbackUnavailable}</p>;
     }
     if (!src) {
         return <span className="shinrai-spinner text-xs" aria-hidden />;
     }
     return (
         <audio
+            ref={audioRef}
             className="mt-1 w-full max-w-md"
             controls
             preload="metadata"
             src={src}
             aria-label={name}
+            onTimeUpdate={() => onTimeUpdate?.(audioRef.current?.currentTime ?? 0)}
         />
     );
-}
+});

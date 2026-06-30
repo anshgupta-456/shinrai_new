@@ -1,12 +1,7 @@
 /**
- * MeetingAudio — record/upload → ASR → transcript → hybrid minutes (P9·1 slice 4+).
- * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
- * Hybrid stack: CPU ASR (kotoba/faster-whisper + sherpa diarization) for verbatim
- * transcript; Gemma 4 26B genius (BE) for structured minutes; moat commit via
- * meeting_minutes_writeback on the dedicated chat `minutes-<meeting>`.
+ * MeetingAudio — record/upload → ASR → synced transcript → hybrid minutes.
  */
 import { useApp } from "@/lib/app-context";
-import { RecordingPlayer } from "@/components/meetings/RecordingPlayer";
 import {
     generateMeetingMinutes,
     postTurn,
@@ -16,13 +11,19 @@ import {
 } from "@/lib/coreClient";
 import { useEffect, useRef, useState } from "react";
 import { MEETING_AUDIO_ACCEPT, normalizeAudioUploadFile } from "@/lib/meetingAudio";
-
-interface TranscriptSegment {
-    start: number;
-    end: number;
-    text: string;
-    speaker: string;
-}
+import {
+    MINUTES_TEMPLATES,
+    templateHint,
+    templateLabel,
+    type MinutesTemplateId,
+} from "@/components/meetings/meetingTemplates";
+import {
+    exportMinutesMarkdown,
+    MinutesMarkdownPreview,
+    printMinutes,
+    SyncedTranscriptPanel,
+    type TranscriptSegment,
+} from "@/components/meetings/SyncedTranscriptPanel";
 
 function metaOf(row: FileRow): Record<string, unknown> {
     try {
@@ -36,11 +37,8 @@ function ts(sec: number): string {
     return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
 }
 
-/** Stable, distinct color per speaker label (diarization timeline). */
-const SPEAKER_HUES = [210, 280, 150, 30, 340, 190, 90, 260];
-function speakerColor(speaker: string, order: string[]): string {
-    const idx = Math.max(0, order.indexOf(speaker));
-    return `hsl(${SPEAKER_HUES[idx % SPEAKER_HUES.length]} 70% 45%)`;
+function notesKey(meetingId: string) {
+    return `shinrai.meeting-notes.${meetingId}`;
 }
 
 export function MeetingAudio({
@@ -61,15 +59,37 @@ export function MeetingAudio({
     const [uploadError, setUploadError] = useState<string | null>(null);
     const [generating, setGenerating] = useState(false);
     const [minutesPreview, setMinutesPreview] = useState<string | null>(null);
+    const [templateId, setTemplateId] = useState<MinutesTemplateId>("standard");
+    const [notes, setNotes] = useState("");
     const recorder = useRef<MediaRecorder | null>(null);
     const chunks = useRef<Blob[]>([]);
     const timer = useRef<ReturnType<typeof setInterval> | null>(null);
     const fileInput = useRef<HTMLInputElement>(null);
 
-    useEffect(() => () => {
-        if (timer.current) clearInterval(timer.current);
-        recorder.current?.stream.getTracks().forEach((t) => t.stop());
-    }, []);
+    useEffect(() => {
+        try {
+            const saved = sessionStorage.getItem(notesKey(meetingId));
+            if (saved) setNotes(saved);
+        } catch {
+            /* ignore */
+        }
+    }, [meetingId]);
+
+    useEffect(() => {
+        try {
+            sessionStorage.setItem(notesKey(meetingId), notes);
+        } catch {
+            /* ignore */
+        }
+    }, [meetingId, notes]);
+
+    useEffect(
+        () => () => {
+            if (timer.current) clearInterval(timer.current);
+            recorder.current?.stream.getTracks().forEach((t) => t.stop());
+        },
+        [],
+    );
 
     if (!session) return null;
     const opts = { token: session.token, product };
@@ -80,6 +100,11 @@ export function MeetingAudio({
     const transcripts = files.filter(
         (f) => f.kind === "transcript" && metaOf(f).meeting_id === meetingId,
     );
+    const primaryRecording = recordings[0];
+    const primaryTranscript = transcripts[0];
+    const primaryMeta = primaryTranscript ? metaOf(primaryTranscript) : {};
+    const segments = (primaryMeta.segments as TranscriptSegment[] | undefined) ?? [];
+    const speakers = (primaryMeta.speakers as string[] | undefined) ?? [];
 
     const upload = async (blob: Blob, filename: string) => {
         setUploading(true);
@@ -120,8 +145,7 @@ export function MeetingAudio({
     };
 
     const generateMinutes = async () => {
-        const t = transcripts[0];
-        if (!t || generating) return;
+        if (!primaryTranscript || generating) return;
         setGenerating(true);
         setMinutesPreview(null);
         try {
@@ -130,6 +154,7 @@ export function MeetingAudio({
                 meetingId,
                 meetingTitle,
                 locale,
+                { template: templateId, notes: notes.trim() || undefined },
             );
             setMinutesPreview(minutes_md);
 
@@ -148,9 +173,28 @@ export function MeetingAudio({
         }
     };
 
+    const selectedTemplate = MINUTES_TEMPLATES.find((t) => t.id === templateId) ?? MINUTES_TEMPLATES[0];
+
     return (
-        <div className="space-y-3">
+        <div className="space-y-4">
             <h3 className="font-display text-base font-semibold">{messages.recordings}</h3>
+
+            <div className="rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3">
+                <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                    {locale === "ja" ? "会議メモ" : "Meeting notes"}
+                </label>
+                <textarea
+                    className="shinrai-field min-h-[5rem] w-full resize-y text-sm"
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder={
+                        locale === "ja"
+                            ? "会議中にメモを取る…（議事録生成に含まれます）"
+                            : "Take notes during the meeting… (included in minutes generation)"
+                    }
+                />
+            </div>
+
             <div className="flex flex-wrap items-center gap-2">
                 {recording ? (
                     <button
@@ -200,22 +244,14 @@ export function MeetingAudio({
                         }
                     }}
                 />
-                {transcripts.length > 0 && (
-                    <button
-                        type="button"
-                        className="shinrai-btn shinrai-btn-primary"
-                        disabled={generating}
-                        onClick={() => void generateMinutes()}
-                    >
-                        {generating ? messages.generatingMinutes : messages.generateMinutes}
-                    </button>
-                )}
             </div>
+
             {uploadError && (
                 <p className="text-sm text-[var(--color-danger)]" role="alert">
                     {uploadError}
                 </p>
             )}
+
             {recordings.map((r) => {
                 const m = metaOf(r);
                 const status = String(m.status ?? "");
@@ -232,106 +268,102 @@ export function MeetingAudio({
                           ? messages.transcribeFailed
                           : messages.transcribing;
                 return (
-                    <div key={r.file_id} className="space-y-1">
-                        <p className="flex items-center gap-2 text-sm">
-                            <span className="min-w-0 truncate">{r.name}</span>
-                            <span
-                                className={`rounded-full px-2 py-0.5 text-xs ${status === "transcribing" ? "thinking-shimmer" : ""}`}
-                                style={{ color: tone, background: `color-mix(in srgb, ${tone} 12%, transparent)` }}
-                            >
-                                {label}
-                            </span>
-                        </p>
-                        {typeof m.blob_ext === "string" && (
-                            <RecordingPlayer
-                                fileId={r.file_id}
-                                name={r.name}
-                                blobExt={String(m.blob_ext)}
-                            />
-                        )}
-                    </div>
+                    <p key={r.file_id} className="flex items-center gap-2 text-sm">
+                        <span className="min-w-0 truncate">{r.name}</span>
+                        <span
+                            className={`rounded-full px-2 py-0.5 text-xs ${status === "transcribing" ? "thinking-shimmer" : ""}`}
+                            style={{
+                                color: tone,
+                                background: `color-mix(in srgb, ${tone} 12%, transparent)`,
+                            }}
+                        >
+                            {label}
+                        </span>
+                    </p>
                 );
             })}
+
+            {transcripts.length > 0 && (
+                <div className="flex flex-wrap items-end gap-3">
+                    <label className="text-sm">
+                        <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                            {locale === "ja" ? "議事録テンプレート" : "Minutes template"}
+                        </span>
+                        <select
+                            className="shinrai-field text-sm"
+                            value={templateId}
+                            onChange={(e) => setTemplateId(e.target.value as MinutesTemplateId)}
+                        >
+                            {MINUTES_TEMPLATES.map((t) => (
+                                <option key={t.id} value={t.id}>
+                                    {templateLabel(t, locale)}
+                                </option>
+                            ))}
+                        </select>
+                        <span className="mt-0.5 block text-xs text-[var(--color-muted)]">
+                            {templateHint(selectedTemplate, locale)}
+                        </span>
+                    </label>
+                    <button
+                        type="button"
+                        className="shinrai-btn shinrai-btn-primary"
+                        disabled={generating}
+                        onClick={() => void generateMinutes()}
+                    >
+                        {generating ? messages.generatingMinutes : messages.generateMinutes}
+                    </button>
+                </div>
+            )}
+
             {minutesPreview && (
                 <details
                     open
                     className="rounded-lg border border-[var(--line)] bg-[var(--surface-elevated)] p-3 text-sm"
                 >
                     <summary className="cursor-pointer font-medium">{messages.minutesPreview}</summary>
-                    <pre className="mt-3 max-h-64 overflow-y-auto whitespace-pre-wrap font-sans leading-relaxed">
-                        {minutesPreview}
-                    </pre>
+                    <MinutesMarkdownPreview markdown={minutesPreview} />
+                    <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                            type="button"
+                            className="shinrai-btn shinrai-btn-ghost text-xs"
+                            onClick={() => exportMinutesMarkdown(meetingTitle, minutesPreview)}
+                        >
+                            {locale === "ja" ? "Markdownを保存" : "Export Markdown"}
+                        </button>
+                        <button
+                            type="button"
+                            className="shinrai-btn shinrai-btn-ghost text-xs"
+                            onClick={() => printMinutes(meetingTitle, minutesPreview)}
+                        >
+                            {locale === "ja" ? "PDFとして印刷" : "Print / PDF"}
+                        </button>
+                    </div>
                 </details>
             )}
-            {transcripts.map((t) => {
-                const m = metaOf(t);
-                const segments = (m.segments as TranscriptSegment[] | undefined) ?? [];
-                const speakers = (m.speakers as string[] | undefined) ?? [];
-                const order = speakers.length ? speakers : [...new Set(segments.map((s) => s.speaker))];
-                return (
-                    <details
-                        key={t.file_id}
-                        open
-                        className="rounded-lg border border-[var(--line)] p-3 text-sm"
-                    >
-                        <summary className="flex cursor-pointer flex-wrap items-center gap-2">
-                            <span className="font-medium">{messages.transcript}</span>
-                            <span className="text-xs text-[var(--color-muted)]">
-                                {String(m.language ?? "?")}
-                                {typeof m.duration_s === "number" && ` · ${ts(m.duration_s)}`}
-                            </span>
-                            {order.map((sp) => (
-                                <span
-                                    key={sp}
-                                    className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs"
-                                    style={{
-                                        color: speakerColor(sp, order),
-                                        background: `color-mix(in srgb, ${speakerColor(sp, order)} 12%, transparent)`,
-                                    }}
-                                >
-                                    <span
-                                        className="h-1.5 w-1.5 rounded-full"
-                                        style={{ background: speakerColor(sp, order) }}
-                                    />
-                                    {sp}
-                                </span>
-                            ))}
-                            {m.diarization === "unavailable" && (
-                                <span className="text-xs text-[var(--color-muted)]">
-                                    ({messages.diarizationUnavailable})
-                                </span>
-                            )}
-                        </summary>
-                        <div className="mt-3 max-h-80 space-y-2.5 overflow-y-auto pr-1">
-                            {segments.map((s, i) => {
-                                const prev = segments[i - 1];
-                                const newSpeaker = !prev || prev.speaker !== s.speaker;
-                                return (
-                                    <div key={i} className="flex gap-2.5">
-                                        <span
-                                            className="tabular mt-0.5 w-9 shrink-0 text-right text-[0.7rem] text-[var(--color-muted)]"
-                                            aria-hidden={!newSpeaker}
-                                        >
-                                            {newSpeaker ? ts(s.start) : ""}
-                                        </span>
-                                        <div className="min-w-0 flex-1">
-                                            {newSpeaker && (
-                                                <span
-                                                    className="mb-0.5 block text-xs font-semibold"
-                                                    style={{ color: speakerColor(s.speaker, order) }}
-                                                >
-                                                    {s.speaker}
-                                                </span>
-                                            )}
-                                            <p className="leading-relaxed">{s.text}</p>
-                                        </div>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </details>
-                );
-            })}
+
+            {primaryTranscript && segments.length > 0 && (
+                <details open className="rounded-lg border border-[var(--line)] p-3">
+                    <summary className="cursor-pointer font-medium">{messages.transcript}</summary>
+                    <SyncedTranscriptPanel
+                        segments={segments}
+                        speakers={speakers}
+                        diarizationUnavailable={primaryMeta.diarization === "unavailable"}
+                        language={String(primaryMeta.language ?? "?")}
+                        durationS={
+                            typeof primaryMeta.duration_s === "number"
+                                ? primaryMeta.duration_s
+                                : undefined
+                        }
+                        recordingFileId={primaryRecording?.file_id}
+                        recordingName={primaryRecording?.name}
+                        blobExt={
+                            primaryRecording && typeof metaOf(primaryRecording).blob_ext === "string"
+                                ? String(metaOf(primaryRecording).blob_ext)
+                                : undefined
+                        }
+                    />
+                </details>
+            )}
         </div>
     );
 }

@@ -6,6 +6,10 @@ import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { EventModal } from "@/components/calendar/EventModal";
+import { DayAgendaView } from "@/components/calendar/DayAgendaView";
+import { MiniMonth } from "@/components/calendar/MiniMonth";
+import { MonthGrid } from "@/components/calendar/MonthGrid";
+import { Tabs } from "@/components/ui";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -23,6 +27,12 @@ import {
     WeekGrid,
     addDays,
 } from "@/components/calendar/WeekGrid";
+import {
+    addMonths,
+    startOfDay,
+    startOfMonth,
+    type CalendarView,
+} from "@/components/calendar/calendarUtils";
 import {
     getGoogleStatus,
     listApprovals,
@@ -47,6 +57,9 @@ function CalendarPageInner() {
     const [connected, setConnected] = useState(false);
     const [statusChecked, setStatusChecked] = useState(false);
     const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()));
+    const [view, setView] = useState<CalendarView>("week");
+    const [focusDay, setFocusDay] = useState(() => startOfDay(new Date()));
+    const [monthAnchor, setMonthAnchor] = useState(() => startOfMonth(new Date()));
     const [events, setEvents] = useState<CalendarEventSummary[]>([]);
     const [selected, setSelected] = useState<CalendarEventSummary | null>(null);
     const [loading, setLoading] = useState(false);
@@ -137,11 +150,37 @@ function CalendarPageInner() {
         return () => window.removeEventListener("shinrai:action-committed", onCommitted);
     }, [load]);
 
-    const monthLabel = weekStart.toLocaleDateString(locale === "ja" ? "ja-JP" : "en-US", {
-        month: "long",
-        year: "numeric",
-    });
+    const monthLabel = (view === "month" ? monthAnchor : weekStart).toLocaleDateString(
+        locale === "ja" ? "ja-JP" : "en-US",
+        { month: "long", year: "numeric" },
+    );
     const weekdayInitials = messages.calendarWeekdayInitials.split(",");
+    void weekdayInitials;
+
+    const viewTabs = [
+        { id: "month", label: locale === "ja" ? "月" : "Month" },
+        { id: "week", label: messages.weekView },
+        { id: "day", label: locale === "ja" ? "日" : "Day" },
+    ];
+
+    const navigatePrev = () => {
+        if (view === "month") setMonthAnchor((m) => addMonths(m, -1));
+        else if (view === "day") setFocusDay((d) => addDays(d, -1));
+        else setWeekStart((w) => addDays(w, -7));
+    };
+
+    const navigateNext = () => {
+        if (view === "month") setMonthAnchor((m) => addMonths(m, 1));
+        else if (view === "day") setFocusDay((d) => addDays(d, 1));
+        else setWeekStart((w) => addDays(w, 7));
+    };
+
+    const jumpToday = () => {
+        const now = new Date();
+        setWeekStart(startOfWeek(now));
+        setFocusDay(startOfDay(now));
+        setMonthAnchor(startOfMonth(now));
+    };
 
     const commandCenter = (
         <div className="shrink-0 border-b border-[var(--line)] px-3 py-2">
@@ -221,29 +260,20 @@ function CalendarPageInner() {
                 </svg>
                 <span>{messages.calendarCreate}</span>
             </WorkspacePrimaryBtn>
-            <div className="rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3 text-xs">
-                <p className="mb-2 text-center font-semibold">{monthLabel}</p>
-                <div className="mb-1 grid grid-cols-7 gap-1 text-center font-medium opacity-80">
-                    {weekdayInitials.map((day, idx) => (
-                        <span key={`${day}-${idx}`}>{day}</span>
-                    ))}
-                </div>
-                <div className="grid grid-cols-7 gap-1 text-center">
-                    {Array.from({ length: 28 }, (_, i) => {
-                        const d = i + 1;
-                        const isToday =
-                            d === new Date().getDate() && weekStart.getMonth() === new Date().getMonth();
-                        return (
-                            <span
-                                key={i}
-                                className={`rounded-full p-1 ${isToday ? "bg-[var(--accent)] font-semibold text-white" : ""}`}
-                            >
-                                {d}
-                            </span>
-                        );
-                    })}
-                </div>
-            </div>
+            <MiniMonth
+                anchor={view === "month" ? monthAnchor : weekStart}
+                selectedDay={view === "day" ? focusDay : undefined}
+                onSelectDay={(day) => {
+                    setFocusDay(startOfDay(day));
+                    setWeekStart(startOfWeek(day));
+                    setMonthAnchor(startOfMonth(day));
+                    setView("day");
+                }}
+                onMonthChange={(m) => {
+                    setMonthAnchor(m);
+                    setView("month");
+                }}
+            />
             <div className="space-y-2">
                 <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--color-muted)]">
                     {messages.calendarMyCalendars}
@@ -295,14 +325,14 @@ function CalendarPageInner() {
                             <button
                                 type="button"
                                 className="shinrai-btn shinrai-btn-ghost px-3 py-1.5 text-xs"
-                                onClick={() => setWeekStart(startOfWeek(new Date()))}
+                                onClick={jumpToday}
                             >
                                 {messages.jumpToToday}
                             </button>
                             <button
                                 type="button"
                                 className="email-gmail-action-btn"
-                                onClick={() => setWeekStart((w) => addDays(w, -7))}
+                                onClick={navigatePrev}
                                 aria-label={messages.calendarPrevWeek}
                             >
                                 <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -312,7 +342,7 @@ function CalendarPageInner() {
                             <button
                                 type="button"
                                 className="email-gmail-action-btn"
-                                onClick={() => setWeekStart((w) => addDays(w, 7))}
+                                onClick={navigateNext}
                                 aria-label={messages.calendarNextWeek}
                             >
                                 <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -322,7 +352,13 @@ function CalendarPageInner() {
                             <h2 className="calendar-google-title">{monthLabel}</h2>
                         </div>
                     }
-                    right={<span className="shinrai-badge shinrai-badge-muted">{messages.weekView}</span>}
+                    right={
+                        <Tabs
+                            items={viewTabs}
+                            selectedKey={view}
+                            onSelectionChange={(key) => setView(key as CalendarView)}
+                        />
+                    }
                 />
                 <div className="flex min-h-0 flex-1 gap-0">
                     {loading ? (
@@ -334,6 +370,18 @@ function CalendarPageInner() {
                                 {messages.refresh}
                             </button>
                         </div>
+                    ) : view === "month" ? (
+                        <MonthGrid
+                            monthStart={monthAnchor}
+                            events={events}
+                            onSelectDay={(day) => {
+                                setFocusDay(startOfDay(day));
+                                setView("day");
+                            }}
+                            onSelectEvent={setSelected}
+                        />
+                    ) : view === "day" ? (
+                        <DayAgendaView day={focusDay} events={events} onSelect={setSelected} />
                     ) : (
                         <WeekGrid weekStart={weekStart} events={events} onSelect={setSelected} />
                     )}

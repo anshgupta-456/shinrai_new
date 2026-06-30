@@ -3,47 +3,17 @@
 import type { CSSProperties } from "react";
 import type { CalendarEventSummary } from "@/lib/coreClient";
 import { useApp } from "@/lib/app-context";
-
-const HOUR_START = 7;
-const HOUR_END = 22;
-const HOUR_HEIGHT = 48;
-
-function startOfWeek(d: Date): Date {
-    const x = new Date(d);
-    const day = x.getDay();
-    const diff = day === 0 ? -6 : 1 - day;
-    x.setDate(x.getDate() + diff);
-    x.setHours(0, 0, 0, 0);
-    return x;
-}
-
-function addDays(d: Date, n: number): Date {
-    const x = new Date(d);
-    x.setDate(x.getDate() + n);
-    return x;
-}
-
-function sameDay(a: Date, b: Date): boolean {
-    return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-}
-
-function eventsForDay(day: Date, events: CalendarEventSummary[]): CalendarEventSummary[] {
-    return events.filter((ev) => sameDay(new Date(ev.starts_at), day));
-}
-
-function eventBlockStyle(ev: CalendarEventSummary): CSSProperties {
-    const start = new Date(ev.starts_at);
-    const end = new Date(ev.ends_at);
-    const startMin = start.getHours() * 60 + start.getMinutes();
-    const endMin = Math.max(end.getHours() * 60 + end.getMinutes(), startMin + 30);
-    const gridStart = HOUR_START * 60;
-    const gridEnd = HOUR_END * 60;
-    const clampedStart = Math.max(startMin, gridStart);
-    const clampedEnd = Math.min(endMin, gridEnd);
-    const top = ((clampedStart - gridStart) / 60) * HOUR_HEIGHT;
-    const height = Math.max(((clampedEnd - clampedStart) / 60) * HOUR_HEIGHT, 28);
-    return { top: `${top}px`, height: `${height}px` };
-}
+import {
+    addDays,
+    eventsForDay,
+    HOUR_END,
+    HOUR_HEIGHT,
+    HOUR_START,
+    isAllDayEvent,
+    layoutDayEvents,
+    sameDay,
+    startOfWeek,
+} from "./calendarUtils";
 
 interface WeekGridProps {
     weekStart: Date;
@@ -74,6 +44,9 @@ export function WeekGrid({ weekStart, events, onSelect }: WeekGridProps) {
         nowMinutes >= HOUR_START * 60 && nowMinutes <= HOUR_END * 60
             ? ((nowMinutes - HOUR_START * 60) / 60) * HOUR_HEIGHT
             : null;
+
+    const allDayByDay = days.map((day) => eventsForDay(day, events).filter(isAllDayEvent));
+    const hasAllDay = allDayByDay.some((list) => list.length > 0);
 
     return (
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--line)] cal-week-shell shadow-[var(--shadow-1)]">
@@ -108,9 +81,13 @@ export function WeekGrid({ weekStart, events, onSelect }: WeekGridProps) {
                             }`}
                         >
                             <div className="text-[0.625rem] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
-                                {day.toLocaleDateString(locale === "ja" ? "ja-JP" : "en-US", { weekday: "short" })}
+                                {day.toLocaleDateString(locale === "ja" ? "ja-JP" : "en-US", {
+                                    weekday: "short",
+                                })}
                             </div>
-                            <div className={`font-display text-lg font-semibold tabular ${isToday ? "text-[var(--accent)]" : ""}`}>
+                            <div
+                                className={`font-display text-lg font-semibold tabular ${isToday ? "text-[var(--accent)]" : ""}`}
+                            >
                                 {day.getDate()}
                                 {isToday && (
                                     <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-[var(--accent)] align-middle" />
@@ -121,6 +98,31 @@ export function WeekGrid({ weekStart, events, onSelect }: WeekGridProps) {
                 })}
             </div>
 
+            {hasAllDay && (
+                <div className="grid shrink-0 grid-cols-[3rem_repeat(7,minmax(0,1fr))] border-b border-[var(--line)] bg-[var(--surface)]">
+                    <div className="flex items-center justify-end border-r border-[var(--line)] pr-1 text-[0.625rem] text-[var(--color-muted)]">
+                        {locale === "ja" ? "終日" : "All"}
+                    </div>
+                    {days.map((day, idx) => (
+                        <div
+                            key={day.toISOString()}
+                            className="flex min-h-[2rem] flex-col gap-0.5 border-r border-[var(--line)] p-1 last:border-r-0"
+                        >
+                            {allDayByDay[idx].map((ev) => (
+                                <button
+                                    key={ev.event_id}
+                                    type="button"
+                                    className="cal-event-block cal-event-block--allday truncate text-left text-[0.625rem]"
+                                    onClick={() => onSelect(ev)}
+                                >
+                                    {ev.title}
+                                </button>
+                            ))}
+                        </div>
+                    ))}
+                </div>
+            )}
+
             <div className="min-h-0 flex-1 overflow-y-auto">
                 <div className="flex" style={{ minHeight: totalHeight }}>
                     <div className="w-12 shrink-0 border-r border-[var(--line)]">
@@ -130,14 +132,14 @@ export function WeekGrid({ weekStart, events, onSelect }: WeekGridProps) {
                                 className="cal-hour-label flex items-start justify-end border-b border-[var(--line)] pt-1"
                                 style={{ height: HOUR_HEIGHT }}
                             >
-                                {String(hour).padStart(2, "0")}:00
+                                {hour > 0 ? `${String(hour).padStart(2, "0")}:00` : ""}
                             </div>
                         ))}
                     </div>
                     <div className="grid min-w-0 flex-1 grid-cols-7">
                         {days.map((day) => {
                             const isToday = sameDay(day, today);
-                            const dayEvents = eventsForDay(day, events);
+                            const positioned = layoutDayEvents(day, events);
                             return (
                                 <div
                                     key={day.toISOString()}
@@ -156,12 +158,19 @@ export function WeekGrid({ weekStart, events, onSelect }: WeekGridProps) {
                                     {isToday && nowTop !== null && (
                                         <div className="cal-now-line" style={{ top: nowTop }} aria-hidden />
                                     )}
-                                    {dayEvents.map((ev) => (
+                                    {positioned.map(({ ev, column, columnCount, top, height }) => (
                                         <button
                                             key={ev.event_id}
                                             type="button"
                                             className="cal-event-block"
-                                            style={eventBlockStyle(ev)}
+                                            style={
+                                                {
+                                                    top: `${top}px`,
+                                                    height: `${height}px`,
+                                                    left: `calc(${(column / columnCount) * 100}% + 2px)`,
+                                                    width: `calc(${100 / columnCount}% - 4px)`,
+                                                } as CSSProperties
+                                            }
                                             onClick={() => onSelect(ev)}
                                         >
                                             <span className="line-clamp-2 font-semibold">{ev.title}</span>
@@ -206,7 +215,9 @@ export function EventDrawer({ event, onClose }: EventDrawerProps) {
             </div>
             <dl className="space-y-4 text-sm">
                 <div>
-                    <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">{messages.time}</dt>
+                    <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                        {messages.time}
+                    </dt>
                     <dd className="mt-1 tabular">
                         {new Date(event.starts_at).toLocaleString()} –{" "}
                         {new Date(event.ends_at).toLocaleString()}
@@ -214,19 +225,25 @@ export function EventDrawer({ event, onClose }: EventDrawerProps) {
                 </div>
                 {event.location && (
                     <div>
-                        <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">{messages.eventLocation}</dt>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                            {messages.eventLocation}
+                        </dt>
                         <dd className="mt-1">{event.location}</dd>
                     </div>
                 )}
                 {event.attendees?.length ? (
                     <div>
-                        <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">{messages.eventAttendees}</dt>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                            {messages.eventAttendees}
+                        </dt>
                         <dd className="mt-1">{event.attendees.join(", ")}</dd>
                     </div>
                 ) : null}
                 {event.description && (
                     <div>
-                        <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">{messages.eventNotes}</dt>
+                        <dt className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                            {messages.eventNotes}
+                        </dt>
                         <dd className="mt-1 whitespace-pre-wrap leading-relaxed">{event.description}</dd>
                     </div>
                 )}

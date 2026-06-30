@@ -1,4 +1,7 @@
 @import "tailwindcss";
+@import "@astryxdesign/core/reset.css";
+@import "@astryxdesign/core/astryx.css";
+@import "../theme/shinrai.theme.css";
 
 @theme {
   --color-cream: #faf6f0;
@@ -2564,6 +2567,35 @@ body {
   .cal-event-block:hover {
     filter: brightness(1.06);
     transform: scale(1.01);
+  }
+
+  .cal-event-block--allday {
+    position: relative;
+    left: auto;
+    right: auto;
+    width: 100%;
+    margin-bottom: 0.125rem;
+  }
+
+  .cal-month-cell {
+    background: var(--surface);
+    transition: background var(--duration-fast) ease;
+  }
+
+  .cal-month-cell:hover {
+    background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+  }
+
+  .cal-month-event-pill {
+    border-radius: 0.25rem;
+    padding: 0.125rem 0.25rem;
+    font-size: 0.625rem;
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    color: var(--fg);
+  }
+
+  .cal-month-event-pill--timed {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
   }
 
   .cal-now-line {

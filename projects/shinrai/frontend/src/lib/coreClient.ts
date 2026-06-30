@@ -333,8 +333,11 @@ export async function generateMeetingMinutes(
     meetingId: string,
     title: string,
     locale: "ja" | "en",
+    extras?: { template?: string; notes?: string },
 ): Promise<{ minutes_md: string; meeting_id: string }> {
     const q = new URLSearchParams({ title, locale });
+    if (extras?.template) q.set("template", extras.template);
+    if (extras?.notes) q.set("notes", extras.notes.slice(0, 4000));
     const res = await apiFetch(
         `/agent/meetings/${encodeURIComponent(meetingId)}/minutes/generate?${q}`,
         { method: "POST", headers: headers(opts) },

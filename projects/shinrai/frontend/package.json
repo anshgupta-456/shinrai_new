@@ -6,10 +6,13 @@
     "dev": "next dev -p 3137",
     "build": "next build",
     "start": "next start -p 3137",
+    "theme:build": "astryx theme build src/theme/shinrai.theme.ts -o src/theme/shinrai.theme.css",
     "typecheck": "tsc --noEmit",
     "test:unit": "node --experimental-strip-types --test tests/unit/*.test.mts"
   },
   "dependencies": {
+    "@astryxdesign/core": "^0.1.1",
+    "@astryxdesign/theme-neutral": "^0.1.1",
     "@fontsource/zen-kaku-gothic-new": "^5.2.7",
     "@fontsource/zen-old-mincho": "^5.2.8",
     "jsonwebtoken": "^9.0.2",
@@ -22,6 +25,7 @@
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
+    "@astryxdesign/cli": "^0.1.1",
     "@tailwindcss/postcss": "^4.0.0",
     "@types/jsonwebtoken": "^9.0.7",
     "@types/node": "^22.0.0",
