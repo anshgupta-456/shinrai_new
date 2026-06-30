@@ -25,9 +25,14 @@ RUNTIME_ROOT="${RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
 if [[ "${RUNTIME_ROOT}" != /* ]]; then
   RUNTIME_ROOT=/home/dev/.shinrai/runtime
 fi
-AI_GATEWAY_URL="${SHINRAI_AI_BASE_URL:-http://127.0.0.1:8090/v1}"
-GENIUS_URL="${SHINRAI_GENIUS_URL:-$AI_GATEWAY_URL}"
-GENIUS_MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
+# Direct llama-server endpoints (the on-prem inference servers). SHINRAI's
+# agentic runtime needs working OpenAI tool_calls; the sarkaar :8090 gateway
+# hangs on tool-call requests (verified 2026-07-01), so the runtime + BE reach
+# the llama-servers directly. Set SHINRAI_AI_BASE_URL to route through a
+# gateway instead (e.g. http://127.0.0.1:8090/v1) once it passes tools reliably.
+AI_GATEWAY_URL="${SHINRAI_AI_BASE_URL:-}"
+GENIUS_URL="${SHINRAI_GENIUS_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8003/v1}}"
+GENIUS_MODEL="${SHINRAI_GENIUS_MODEL:-sarkaar-genius}"
 FASTLANE_MODEL="${SHINRAI_FASTLANE_MODEL:-sarkaar-basic}"
 LOG_DIR="$RUNTIME_ROOT/logs"
 
@@ -157,10 +162,10 @@ fi
 
 # research toolset backend (loopback searxng; deploy/searxng compose)
 export SEARXNG_URL="${SHINRAI_SEARXNG_URL:-http://127.0.0.1:8230}"
-# fast-lane synthesis endpoint (model-routed by the on-prem AI gateway; web_research synthesizes
-# cited answers without the product plane reaching raw VRAM ports). Unset → web_research
-# falls back to returning sources for the agent to synthesize itself.
-export SHINRAI_FASTLANE_URL="${SHINRAI_FASTLANE_URL:-$AI_GATEWAY_URL}"
+# fast-lane synthesis endpoint (the Gemma E4B doc/vision llama-server on :8004;
+# web_research synthesizes cited answers here). Unset → web_research falls back
+# to returning sources for the agent to synthesize itself.
+export SHINRAI_FASTLANE_URL="${SHINRAI_FASTLANE_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8004/v1}}"
 export SHINRAI_GENIUS_MODEL="$GENIUS_MODEL"
 export SHINRAI_FASTLANE_MODEL="$FASTLANE_MODEL"
 

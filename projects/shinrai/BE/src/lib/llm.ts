@@ -44,11 +44,11 @@ function trimSlash(u: string): string {
 }
 
 export function geniusUrl(): string {
-    return trimSlash(process.env.SHINRAI_GENIUS_URL || "http://127.0.0.1:8090/v1");
+    return trimSlash(process.env.SHINRAI_GENIUS_URL || "http://127.0.0.1:8003/v1");
 }
 
 export function geniusModel(): string {
-    return process.env.SHINRAI_GENIUS_MODEL?.trim() || "shinrai-genius";
+    return process.env.SHINRAI_GENIUS_MODEL?.trim() || "sarkaar-genius";
 }
 
 /** The fast lane, or null when not configured (→ caller uses genius). */

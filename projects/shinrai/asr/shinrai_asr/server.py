@@ -109,6 +109,30 @@ def _get_diarizer():
 
 
 def _probe_duration(path: str) -> float:
+    """Best-effort duration probe. webm/Matroska from MediaRecorder often carries no
+    container/stream duration metadata, so PyAV alone returns 0 and we'd 422 valid
+    audio. ffprobe parses the actual packets and computes duration reliably for
+    webm. Returns 0.0 only if both paths fail — callers tolerate that (whisper's
+    info.duration is the post-transcribe authority)."""
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            [
+                "ffprobe", "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1",
+                path,
+            ],
+            capture_output=True, text=True, timeout=60, check=False,
+        )
+        if proc.returncode == 0:
+            val = (proc.stdout or "").strip()
+            if val and val != "N/A":
+                return float(val)
+    except Exception:  # noqa: BLE001 — probe is best-effort
+        pass
+
     import av
 
     with av.open(path) as container:
@@ -186,7 +210,11 @@ def build_app() -> FastAPI:
                 whisper_path, temp_whisper = prepare_for_whisper(tmp.name, ext)
                 try:
                     duration = _probe_duration(whisper_path)
-                    check_duration(duration)
+                    # Pre-probe max-duration DoS guard ONLY when we trust the probe
+                    # (webm from MediaRecorder often reports 0 — don't 422 valid
+                    # audio; whisper's info.duration is the post-transcribe authority).
+                    if duration > 0:
+                        check_duration(duration)
 
                     model_name = JA_MODEL if language == "ja" else GENERAL_MODEL
                     with _engine_lock:
@@ -202,6 +230,10 @@ def build_app() -> FastAPI:
                             for s in segs
                             if s.text.strip()
                         ]
+                    # Authoritative duration when the container lacked metadata.
+                    info_dur = float(getattr(info, "duration", 0.0) or 0.0)
+                    if duration <= 0 and info_dur > 0:
+                        duration = info_dur
                     detected = getattr(info, "language", language) or "auto"
 
                     # JA detected by the general model → kotoba is the JA specialist;

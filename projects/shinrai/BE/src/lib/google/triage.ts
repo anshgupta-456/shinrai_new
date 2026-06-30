@@ -15,7 +15,7 @@
 import { getDb } from "../../db/shinraiDb.ts";
 import { driveCalendarSuggestion, validCandidate } from "./extraction.ts";
 import type { Product } from "../product.ts";
-import { llmComplete } from "../llm.ts";
+import { geniusModel, llmComplete } from "../llm.ts";
 import { CLASSIFY_EMAIL_SIG, TRIAGE_OVERVIEW_SIG, buildMessages } from "../prompts.ts";
 
 const GENIUS_TIMEOUT_MS = 120_000;
@@ -327,7 +327,7 @@ export async function triageInboxOnce(
             is_spam: verdict.is_spam ? 1 : 0,
             suggested_reply: verdict.suggested_reply,
             model_meta: JSON.stringify({
-                model: "shinrai-genius",
+                model: geniusModel(),
                 v: 1,
                 output_locale: "en",
                 ...(candidate ? { event_candidate: candidate } : {}),

@@ -605,7 +605,7 @@ describe("checkGradingConsistency — request shape sent to the genius", () => {
                 response_format: { type: string };
                 messages: { role: string; content: string }[];
             };
-            assert.equal(body.model, "shinrai-genius");
+            assert.equal(body.model, "sarkaar-genius");
             assert.equal(body.response_format.type, "json_object");
             assert.match(body.messages[0].content, /STRICTLY/);
             assert.match(body.messages[0].content, /"Q"/, "student name embedded in the prompt");
@@ -662,8 +662,8 @@ describe("checkGradingConsistency — geniusUrl() env-default + trimming branche
         });
         await flush();
         assert.equal(calls.length, 2);
-        // default "http://127.0.0.1:8090/v1" is the local on-prem AI gateway.
-        assert.equal(calls[0].url, "http://127.0.0.1:8090/v1/chat/completions");
+        // default "http://127.0.0.1:8003/v1" is the local on-prem genius llama-server.
+        assert.equal(calls[0].url, "http://127.0.0.1:8003/v1/chat/completions");
         assert.doesNotMatch(calls[0].url, /openai\.com|anthropic\.com|googleapis\.com/);
     });
 

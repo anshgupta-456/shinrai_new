@@ -385,7 +385,7 @@ test("happy path: one thread → triaged 1, cache row written with the verdict",
         assert.equal(row!.is_spam, 0);
         assert.equal(row!.suggested_reply, "On it.");
         const meta = JSON.parse(row!.model_meta);
-        assert.equal(meta.model, "shinrai-genius");
+        assert.equal(meta.model, "sarkaar-genius");
         assert.equal(meta.v, 1);
         assert.equal(meta.event_candidate, undefined, "no candidate → no event meta");
     } finally {
@@ -638,12 +638,12 @@ test("genius request: default url, /chat/completions path, POST, json content-ty
     try {
         await triageInboxOnce(t, "corporate");
         const c = f.calls[0]!;
-        assert.equal(c.url, "http://127.0.0.1:8090/v1/chat/completions");
+        assert.equal(c.url, "http://127.0.0.1:8003/v1/chat/completions");
         assert.equal(c.init.method, "POST");
         assert.equal((c.init.headers as Record<string, string>)["Content-Type"], "application/json");
         assert.ok(c.init.signal, "an abort/timeout signal is attached");
         const payload = JSON.parse(c.init.body as string);
-        assert.equal(payload.model, "shinrai-genius");
+        assert.equal(payload.model, "sarkaar-genius");
         assert.equal(payload.temperature, 0);
         assert.equal(payload.max_tokens, 2048);
         assert.deepEqual(payload.response_format, { type: "json_object" });

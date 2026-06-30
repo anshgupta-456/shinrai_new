@@ -626,7 +626,7 @@ test("maybeSummarize fires the genius at exactly 6 turns (boundary) and persists
     const gCall = fetchCalls.find((c) => c.url.includes("/chat/completions"));
     assert.ok(gCall, "genius should have been called");
     assert.equal(gCall.url, "http://llm-genius:8080/v1/chat/completions");
-    assert.equal(gCall.body.model, "shinrai-genius");
+    assert.equal(gCall.body.model, "sarkaar-genius");
     assert.deepEqual(gCall.body.response_format, { type: "json_object" });
     assert.equal(gCall.body.messages[0].role, "user");
 
@@ -912,7 +912,7 @@ test("maybeSummarize uses SHINRAI_GENIUS_URL default when env unset (on-prem #4:
     await drainQueue();
     const gCall = fetchCalls.find((c) => c.url.includes("/chat/completions"));
     assert.ok(gCall);
-    assert.equal(gCall.url, "http://127.0.0.1:8090/v1/chat/completions");
+    assert.equal(gCall.url, "http://127.0.0.1:8003/v1/chat/completions");
     // never a public cloud endpoint
     assert.doesNotMatch(gCall.url, /openai\.com|anthropic\.com|googleapis\.com/);
 });
