@@ -30,6 +30,7 @@ from extract_hybrid import extract_sketch_hybrid, extract_sketch_hybrid_verified
 from factory_kernel.emit_openscad import emit_openscad
 from factory_kernel.ir import parse_sketch_ir
 from factory_kernel.tolerance import build_tolerance_report
+from factory_kernel.spec_text import build_spec_text
 from fastapi import Header
 
 app = FastAPI(title="FACTORY API", version="0.1.0")
@@ -74,6 +75,8 @@ class JobRecord(BaseModel):
     source_filename: str | None = None
     tolerance: list[dict[str, Any]] | None = None
     verify_report: dict[str, Any] | None = None
+    spec_text: dict[str, str] | None = None
+    email_context: str | None = None
 
 
 async def _finalize_job_from_ir(job: JobRecord, job_dir: Path, ir_dict: dict[str, Any]) -> JSONResponse:
@@ -103,6 +106,8 @@ async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: 
     job.ir = result.ir.model_dump()
     job.clarify = []
     job.tolerance = build_tolerance_report(result.ir)
+    ctx = job.email_context or ""
+    job.spec_text = build_spec_text(result.ir, email_context=ctx, locale="ja")
     job.status = JobStatus.EMITTING
     _save_job(job)
 
@@ -138,6 +143,8 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
             meta = result.ir.metadata or {}
             if isinstance(meta, dict) and meta.get("verify_report"):
                 job.verify_report = meta["verify_report"]
+            ctx = job.email_context or ""
+            job.spec_text = build_spec_text(result.ir, email_context=ctx, locale="ja")
         _save_job(job)
         return
     assert result.ir is not None

@@ -135,6 +135,8 @@ const NAV_ICONS = {
     grading: NavIconGrading,
     exams: NavIconExams,
     sketch: NavIconSketch,
+    drawings: NavIconSketch,
+    quotes: NavIconFiles,
 } as const;
 
 export function NavIcon({ name, className = "" }: { name: keyof typeof NAV_ICONS; className?: string }) {

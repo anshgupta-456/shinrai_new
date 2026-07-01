@@ -31,6 +31,6 @@ export function parseProductFromPath(pathname: string): Product | null {
     return m ? slugToProduct(m[1]) : null;
 }
 
-export const CORP_ONLY_SEGMENTS = new Set(["email", "calendar", "meetings"]);
+export const CORP_ONLY_SEGMENTS = new Set(["email", "calendar", "meetings", "drawings", "quotes"]);
 export const EDU_ONLY_SEGMENTS = new Set(["grading", "exams"]);
 export const FACTORY_ONLY_SEGMENTS = new Set(["sketch"]);

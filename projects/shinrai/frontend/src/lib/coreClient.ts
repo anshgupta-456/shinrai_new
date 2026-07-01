@@ -249,7 +249,64 @@ export type FactoryJob = {
     clarify?: Array<{ code: string; message_en: string; message_ja?: string }>;
     ir?: Record<string, unknown> | null;
     tolerance?: FactoryToleranceRow[] | null;
+    spec_text?: { ja?: string; en?: string; text?: string } | null;
 };
+
+export type QuoteMatchRow = {
+    id: string;
+    score: number;
+    excerpt: string;
+    source_title: string;
+    source_id: string;
+    page: number | null;
+};
+
+export async function matchQuotes(
+    opts: ApiOptions,
+    brief: string,
+): Promise<{ matches: QuoteMatchRow[]; note_en: string | null; note_ja: string | null }> {
+    const res = await apiFetch("/agent/quotes/match", {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ brief, top_k: 3 }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as {
+        matches: QuoteMatchRow[];
+        note_en: string | null;
+        note_ja: string | null;
+    };
+    if (!res.ok) throw body;
+    return body;
+}
+
+export type DrawingThreadRow = {
+    thread_id: string;
+    subject: string;
+    snippet: string;
+    last_message_at: string;
+    unread: boolean;
+};
+
+export async function listDrawingThreads(
+    opts: ApiOptions,
+    limit = 20,
+): Promise<{ threads: DrawingThreadRow[] }> {
+    const res = await apiFetch(`/agent/drawings/threads?limit=${limit}`, {
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+        },
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as { threads: DrawingThreadRow[] };
+    if (!res.ok) throw body;
+    return body;
+}
 
 /** FACTORY — poll until job reaches a terminal state. */
 export async function fetchFactoryJob(opts: ApiOptions, jobId: string): Promise<FactoryJob> {

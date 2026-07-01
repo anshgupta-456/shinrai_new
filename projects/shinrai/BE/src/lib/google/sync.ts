@@ -17,6 +17,7 @@ import * as gmail from "./gmail.ts";
 import * as gcal from "./calendar.ts";
 import { triageInboxOnce } from "./triage.ts";
 import { syncImapInboxOnce } from "../imap/imapClient.ts";
+import { mergeDrawingLabel, scanThreadForDrawings } from "../drawingEmailHook.ts";
 
 const ACCOUNT_ID = "google-primary";
 const CAL_ID = "google-primary";
@@ -39,17 +40,22 @@ export function upsertThreadDetail(
 ): void {
     const msgs = detail.messages;
     const last = msgs.at(-1);
+    const drawingHint = scanThreadForDrawings(detail);
+    const labels = mergeDrawingLabel(detail.label_ids, drawingHint !== null);
     h.upsertInboxThread({
         thread_id: detail.thread_id,
         account_id: ACCOUNT_ID,
         subject: detail.subject || msgs[0]?.subject || "(no subject)",
         snippet: (last?.body_text ?? "").slice(0, 200),
         participants: toJson([...new Set(msgs.map((m) => m.from).filter(Boolean))]),
-        labels: toJson(detail.label_ids),
+        labels: toJson(labels),
         unread: detail.unread ? 1 : 0,
         message_count: msgs.length,
         last_message_at: last?.date ?? new Date(0).toISOString(),
     });
+    if (drawingHint) {
+        log(`drawing detected: ${detail.thread_id} partner=${drawingHint.partner_folder} files=${drawingHint.attachments.length}`);
+    }
     for (const m of msgs) {
         h.upsertInboxMessage({
             message_id: m.message_id,

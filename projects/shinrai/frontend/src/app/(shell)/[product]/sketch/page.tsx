@@ -1,6 +1,7 @@
 "use client";
 
 import { FactoryClarifyPanel } from "@/components/factory/FactoryClarifyPanel";
+import { FactorySpecPanel } from "@/components/factory/FactorySpecPanel";
 import { FactoryToleranceTable } from "@/components/factory/FactoryToleranceTable";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
@@ -365,15 +366,17 @@ export default function FactorySketchPage() {
                     <div className="factory-source-body">
                         {sourceBlob ? (
                             <>
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                    src={sourceBlob}
-                                    alt={messages.factorySourceSketch}
-                                    className="factory-source-image"
-                                />
-                                {busy && (
-                                    <div className="factory-source-overlay">{messages.factoryProcessing}</div>
-                                )}
+                                <div className="factory-source-image-wrap">
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                        src={sourceBlob}
+                                        alt={messages.factorySourceSketch}
+                                        className="factory-source-image"
+                                    />
+                                    {busy && (
+                                        <div className="factory-source-overlay">{messages.factoryProcessing}</div>
+                                    )}
+                                </div>
                             </>
                         ) : sourceSample ? (
                             <div className="factory-source-empty">
@@ -389,6 +392,14 @@ export default function FactorySketchPage() {
                                 </span>
                                 <p className="text-sm">{messages.factoryDropHint}</p>
                             </div>
+                        )}
+                        {job?.spec_text && (
+                            <FactorySpecPanel
+                                spec={job.spec_text}
+                                locale={locale}
+                                title={messages.factorySpecTitle}
+                                hint={messages.factorySpecHint}
+                            />
                         )}
                     </div>
                 </section>

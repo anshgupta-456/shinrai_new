@@ -101,17 +101,20 @@ What we tested and what we chose for **this WS** (sarkaar Gemma-4 QAT stack, RTX
 
 ---
 
-### Phase M1 — Trustworthy extraction ▶ (in progress)
+### Phase M1 — Trustworthy extraction ▶ (~90%)
 
 Goal: match deck Step 3–5 for **typical plate/bracket sketches** (not full GD&T yet).
 
 | Work item | Why (deck) | Deliverable | Status |
 |-----------|------------|-------------|--------|
 | **M1.1** Vision + OCR merge hardening | "寸法・記号を認識" | Stable holes (φ from OCR when vision wavers); thickness → extrude | ✅ |
-| **M1.2** Clarify round-trip UI | "オペレーターが確認・修正" | Interactive clarify on `/factory/sketch` (missing dim, units, R vs φ) | ✅ |
+| **M1.2** Clarify round-trip UI | "オペレーターが確認・修正" | Interactive clarify on `/factory/sketch` | ✅ |
 | **M1.3** Tolerance overlay | Trust | Requested vs rendered dimension diff on preview | ✅ |
-| **M1.4** Complex drawing eval set | Real factory input | Add 5–10 photographed JP engineering drawings (incl. shaft/bracket) to `/mnt/e/ai/datasets/factory/` | ⏳ |
-| **M1.5** Optional 26B vision eval | Accuracy ceiling | Swap `SHINRAI_FACTORY_VISION_*` to 26B+mmproj on maintenance window; measure hole/entity recall | ⏳ |
+| **M1.3b** Verify-and-redo loop | Wrong topology → clarify not silent plate | `verify.py` + critique + 1 redo | ✅ 2026-07-01 |
+| **M1.3c** 2D → 3D preview solid | CAD viewer always shows solid | Default thin `linear_extrude` when no op | ✅ 2026-07-01 |
+| **M1.3d** Spec text panel | Deck Step 4–5 図面＋テキスト | `spec_text.py` + `FactorySpecPanel` | ✅ 2026-07-01 |
+| **M1.4** Complex drawing eval set | Real factory input | JP engineering drawings in factory corpus | ⏳ |
+| **M1.5** Optional 26B vision eval | Accuracy ceiling | Swap vision to 26B+mmproj; measure recall | ⏳ |
 
 **Exit gate:** `plate_with_hole` + 3 real JP fixtures ≥90% dimension recall; operator can fix one clarify field and re-render without re-upload.
 
@@ -129,11 +132,11 @@ Email (IMAP) → detect drawing attachment → partner folder (Files)
 
 | Work item | SHINRAI touchpoints |
 |-----------|---------------------|
-| M2.1 Drawing attachment classifier | Email triage (fast lane) + mime/extension rules |
-| M2.2 Partner → folder routing | Files metadata + tenant rules table |
-| M2.3 Async FACTORY job from email | BE executor after moat `files_ingest` / new `factory_job_enqueue` |
-| M2.4 Operator review surface | New `/corporate/drawings` or extend Files viewer (deck: 図面＋テキスト並列) |
-| M2.5 Spec text synthesis | Genius summarizes mail body + OCR + SketchIR → editable JA/EN spec block |
+| M2.1 Drawing attachment classifier | Email triage (fast lane) + mime/extension rules | ✅ `drawingAttachments.ts` |
+| M2.2 Partner → folder routing | Files metadata + tenant rules table | ⏳ |
+| M2.3 Async FACTORY job from email | BE executor after moat / factory enqueue | ⏳ |
+| M2.4 Operator review surface | `/corporate/drawings` + `/factory/sketch` spec panel | ▶ Nav + spec shipped |
+| M2.5 Spec text synthesis | `spec_text.py` + editable panel | ✅ |
 
 **Exit gate:** Live demo — Gmail test message with sketch PNG → appears in partner folder → operator opens side-by-side review → approved spec + SCAD stored in Brain.
 
@@ -147,9 +150,9 @@ Goal: deck **STEP 1–5** for quotations.
 |-----------|-------|
 | M3.1 Quote corpus ingest | PDF/XLSX past quotes → GBrain ns=corporate; chunk + table extract |
 | M3.2 Quote record schema | `{customer, part, material, qty, unit_price, lead_time, date, outcome}` |
-| M3.3 Similar-case retrieval | Hybrid BM25 + dense + rerank; expose `POST /agent/quotes/match` |
-| M3.4 Quote draft generator | Structured JSON → DOCX/PDF template (moat-gated `quote_send`) |
-| M3.5 Assistant + UI | `/corporate/quotes` cockpit; conversation example from deck |
+| M3.3 Similar-case retrieval | `POST /agent/quotes/match` (GBrain-backed) | ▶ Shipped |
+| M3.4 Quote draft generator | Structured JSON → DOCX/PDF template (moat-gated) | ⏳ |
+| M3.5 Assistant + UI | `/corporate/quotes` cockpit | ▶ Shipped |
 
 **Exit gate:** Given a brief ("アルミ切削500個…"), system returns top-3 similar quotes + editable draft; moat approve → file lands in Files.
 
@@ -182,11 +185,11 @@ Goal: deck **Phase 1 + Phase 2** handoff.
 
 ## 6. Immediate next actions (this week)
 
-1. **WS:** Ensure `:8005` factory-vision running after every deploy/reboot (`ws-product-deploy.sh` now does this).
-2. **FACTORY:** Deploy OCR-hole injection + compose default `:8005` (this commit).
-3. **Eval:** Add 3 real photographed drawings from founder (incl. the Hohlwelle shaft) to factory corpus.
-4. **M1.2:** Spec clarify UI on sketch page (biggest gap vs deck operator step).
-5. **Document:** Update `STATUS.md` with Manufacturing track pointer → this file.
+1. **M1.4:** Add real JP drawings (Hohlwelle shaft + 4 plates) to factory eval corpus on WS.
+2. **M2.3:** Wire email attachment → async FACTORY job + partner folder routing.
+3. **M3.1:** Ingest sample past-quote PDFs into Brain for quote match demos.
+4. **M4.1:** Spec DXF export path (OpenSCAD → DXF or SketchIR emitter).
+5. **Docs:** `SHINRAI-INTRO-DECK.md` traceability (this commit).
 
 ---
 
