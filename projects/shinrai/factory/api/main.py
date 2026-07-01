@@ -25,7 +25,7 @@ if str(_VISION_ROOT) not in sys.path:
     sys.path.insert(0, str(_VISION_ROOT))
 
 from extract_sketch import extract_sketch_ir  # noqa: E402
-from extract_hybrid import extract_sketch_hybrid  # noqa: E402
+from extract_hybrid import extract_sketch_hybrid, extract_sketch_hybrid_verified  # noqa: E402
 
 from factory_kernel.emit_openscad import emit_openscad
 from factory_kernel.ir import parse_sketch_ir
@@ -46,6 +46,8 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 RENDER_URL = os.environ.get("FACTORY_RENDER_URL", "http://127.0.0.1:8421").rstrip("/")
 INGEST_URL = os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209").rstrip("/")
 GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", os.environ.get("SHINRAI_GENIUS_URL", "http://127.0.0.1:8090/v1"))
+FACTORY_VERIFY_REDO = os.environ.get("FACTORY_VERIFY_REDO", "1") == "1"
+FACTORY_VERIFY_MAX_REDO = int(os.environ.get("FACTORY_VERIFY_MAX_REDO", "1"))
 MAX_UPLOAD = int(os.environ.get("FACTORY_MAX_UPLOAD", str(10 * 1024 * 1024)))
 
 
@@ -71,6 +73,7 @@ class JobRecord(BaseModel):
     render_job_id: str | None = None
     source_filename: str | None = None
     tolerance: list[dict[str, Any]] | None = None
+    verify_report: dict[str, Any] | None = None
 
 
 async def _finalize_job_from_ir(job: JobRecord, job_dir: Path, ir_dict: dict[str, Any]) -> JSONResponse:
@@ -132,6 +135,9 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
         job.clarify = [c.model_dump() for c in result.clarify]
         if result.ir:
             job.ir = result.ir.model_dump()
+            meta = result.ir.metadata or {}
+            if isinstance(meta, dict) and meta.get("verify_report"):
+                job.verify_report = meta["verify_report"]
         _save_job(job)
         return
     assert result.ir is not None
@@ -149,18 +155,32 @@ def _image_path_for_job(job_dir: Path, filename: str | None) -> Path:
 
 
 async def _run_upload_pipeline(job_id: str, tenant_id: str, product: str) -> None:
-    """Background: OCR + vision extract → finalize or clarify."""
+    """Background: OCR + vision extract → verify/redo → finalize or clarify."""
     job = _load_job(job_id)
     job_dir = _job_path(job_id)
     try:
         image_path = _image_path_for_job(job_dir, job.source_filename)
-        result = await extract_sketch_hybrid(
-            image_path,
-            tenant_id=tenant_id,
-            product=product,
-            genius_url=GENIUS_URL,
-            ingest_url=INGEST_URL,
-        )
+        if FACTORY_VERIFY_REDO:
+            result = await extract_sketch_hybrid_verified(
+                image_path,
+                tenant_id=tenant_id,
+                product=product,
+                genius_url=GENIUS_URL,
+                ingest_url=INGEST_URL,
+                max_redo=FACTORY_VERIFY_MAX_REDO,
+            )
+        else:
+            result = await extract_sketch_hybrid(
+                image_path,
+                tenant_id=tenant_id,
+                product=product,
+                genius_url=GENIUS_URL,
+                ingest_url=INGEST_URL,
+            )
+        if result.ir:
+            meta = result.ir.metadata or {}
+            if isinstance(meta, dict) and meta.get("verify_report"):
+                job.verify_report = meta["verify_report"]
         if not result.ok:
             _apply_extraction_result(job, result)
             return

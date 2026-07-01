@@ -5,7 +5,7 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 from __future__ import annotations
 
 from enum import Enum
-from typing import Annotated, Literal, Union
+from typing import Annotated, Any, Literal, Union
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -111,7 +111,13 @@ class ExtrudeOp(BaseModel):
     height: float = Field(gt=0)
 
 
-Op = Annotated[Union[ExtrudeOp], Field(discriminator="kind")]
+class RevolveOp(BaseModel):
+    kind: Literal["revolve"] = "revolve"
+    profile: str
+    angle: float = Field(default=360.0, gt=0, le=360)
+
+
+Op = Annotated[Union[ExtrudeOp, RevolveOp], Field(discriminator="kind")]
 
 
 class ClarifyItem(BaseModel):
@@ -128,6 +134,7 @@ class SketchIR(BaseModel):
     features: list[Feature] = Field(default_factory=list)
     ops: list[Op] = Field(default_factory=list)
     clarify: list[ClarifyItem] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("entities")
     @classmethod
@@ -144,7 +151,7 @@ class SketchIR(BaseModel):
         ids = {e.id for e in self.entities}
         for op in self.ops:
             if op.profile not in ids:
-                raise ValueError(f"extrude profile {op.profile!r} not found in entities")
+                raise ValueError(f"{op.kind} profile {op.profile!r} not found in entities")
         for f in self.features:
             if isinstance(f, HoleFeature) and f.diameter <= 0:
                 raise ValueError(f"hole {f.id} diameter must be positive")

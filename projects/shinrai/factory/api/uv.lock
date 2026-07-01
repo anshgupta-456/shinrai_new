@@ -55,11 +55,11 @@ wheels = [
 ]
 
 [[package]]
-name = "dimdraft-api"
+name = "factory-api"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "dimdraft-kernel" },
+    { name = "factory-kernel" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "python-multipart" },
@@ -68,7 +68,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "dimdraft-kernel", editable = "../kernel" },
+    { name = "factory-kernel", editable = "../kernel" },
     { name = "fastapi", specifier = "==0.115.12" },
     { name = "httpx", specifier = "==0.28.1" },
     { name = "python-multipart", specifier = "==0.0.20" },
@@ -76,18 +76,25 @@ requires-dist = [
 ]
 
 [[package]]
-name = "dimdraft-kernel"
+name = "factory-kernel"
 version = "0.1.0"
 source = { editable = "../kernel" }
 dependencies = [
+    { name = "httpx" },
     { name = "pydantic" },
 ]
 
 [package.metadata]
-requires-dist = [{ name = "pydantic", specifier = "==2.12.5" }]
+requires-dist = [
+    { name = "httpx", specifier = "==0.28.1" },
+    { name = "pydantic", specifier = "==2.12.5" },
+]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = "==9.0.3" }]
+dev = [
+    { name = "pillow", specifier = ">=10.0.0" },
+    { name = "pytest", specifier = "==9.0.3" },
+]
 
 [[package]]
 name = "fastapi"

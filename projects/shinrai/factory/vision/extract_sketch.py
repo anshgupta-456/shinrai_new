@@ -26,7 +26,7 @@ Return ONLY valid JSON matching SketchIR v1:
   "entities": [rect|circle|polygon|line|arc objects with id],
   "dimensions": [linear|diameter|radius with value and target],
   "features": [hole objects],
-  "ops": [extrude objects],
+  "ops": [extrude | revolve objects],
   "clarify": [{code, message_en, message_ja}]
 }
 Rules:
@@ -38,6 +38,9 @@ Rules:
 - If unit ambiguous, add clarify item code=units.
 - If radius vs diameter unclear, add clarify item code=radius_diameter.
 - Prefer rect+circle+hole+linear_extrude for prismatic plates.
+- For shafts / stepped cylinders / hollow shafts (Welle, Hohlwelle): use a polygon half-profile
+  in the X=radius, Y=axis plane (points like [[0,0],[r1,0],[r1,h1],[r2,h1],[r2,h2],[0,h2]])
+  plus ops: [{"kind":"revolve","profile":"<polygon_id>","angle":360}]. Do NOT use rect+extrude for shafts.
 - Use mm unless sketch shows inches.
 - entity ids: short alphanumeric (e1, plate, h1).
 - Never output OpenSCAD or coordinates you cannot justify from labels.
@@ -108,6 +111,7 @@ _ENTITY_KIND_ALIASES = {
     "line": "line", "arc": "arc",
 }
 _EXTRUDE_ALIASES = {"extrude": "extrude", "linear_extrude": "extrude", "extrusion": "extrude"}
+_REVOLVE_ALIASES = {"revolve": "revolve", "rotate_extrude": "revolve", "rotation": "revolve"}
 
 
 def _coerce_kind(obj: dict[str, Any], aliases: dict[str, str]) -> str | None:
@@ -181,10 +185,20 @@ def _normalize_vision_ir(data: Any) -> Any:
         dimensions_out.append(item)
     data["dimensions"] = dimensions_out
 
-    # ── ops (extrude) ────────────────────────────────────────────────────────
+    # ── ops (extrude / revolve) ──────────────────────────────────────────────
     ops_out: list[dict[str, Any]] = []
     for o in data.get("ops") or []:
-        if not isinstance(o, dict) or _coerce_kind(o, _EXTRUDE_ALIASES) != "extrude":
+        if not isinstance(o, dict):
+            continue
+        if _coerce_kind(o, _REVOLVE_ALIASES) == "revolve":
+            item = dict(o)
+            item["kind"] = "revolve"
+            item["profile"] = str(item.get("profile") or item.get("target") or item.get("entity") or "")
+            item["angle"] = float(item.get("angle", 360))
+            if item["profile"]:
+                ops_out.append(item)
+            continue
+        if _coerce_kind(o, _EXTRUDE_ALIASES) != "extrude":
             continue
         item = dict(o)
         item["kind"] = "extrude"
@@ -239,6 +253,84 @@ async def extract_sketch_ir(image_path: Path, *, genius_url: str | None = None, 
     except Exception as exc:  # noqa: BLE001
         return ValidationResult(ok=False, errors=[f"vision_parse_failed: {exc}"])
 
+    return parse_sketch_ir(data)
+
+
+REDO_USER_TEMPLATE = """Re-extract SketchIR JSON from this dimensioned sketch image.
+
+Prior extraction (incorrect or incomplete):
+{prior_ir}
+
+Verification issues:
+{issues}
+
+Critique fixes to apply:
+{fixes}
+
+Apply the fixes. Use revolve + polygon half-profile for shafts/hollow shafts (Welle, Hohlwelle).
+Return ONLY valid SketchIR JSON."""
+
+
+async def extract_sketch_ir_redo(
+    image_path: Path,
+    *,
+    prior_ir: dict[str, Any],
+    verify_issues: list[dict[str, Any]],
+    critique: dict[str, Any] | None = None,
+    genius_url: str | None = None,
+    model: str | None = None,
+) -> ValidationResult:
+    """Second-pass vision extract guided by verify report + genius critique."""
+    url = (genius_url or DEFAULT_GENIUS_URL).rstrip("/") + "/chat/completions"
+    model_name = model or DEFAULT_MODEL
+    data_url = _image_to_data_url(image_path)
+
+    fixes = (critique or {}).get("fixes") or []
+    if isinstance(fixes, str):
+        fixes = [fixes]
+    user_text = REDO_USER_TEMPLATE.format(
+        prior_ir=json.dumps(prior_ir, indent=2),
+        issues=json.dumps(verify_issues, indent=2),
+        fixes=json.dumps(fixes, indent=2),
+    )
+
+    payload = {
+        "model": model_name,
+        "messages": [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": user_text},
+                    {"type": "image_url", "image_url": {"url": data_url}},
+                ],
+            },
+        ],
+        "response_format": {"type": "json_object"},
+        "reasoning_effort": "none",
+        "temperature": 0.1,
+        "max_tokens": 8192,
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
+            resp = await client.post(url, json=payload)
+            resp.raise_for_status()
+            body = resp.json()
+    except Exception as exc:  # noqa: BLE001
+        return ValidationResult(ok=False, errors=[f"vision_redo_failed: {exc}"])
+
+    try:
+        content = _extract_assistant_text(body["choices"][0]["message"])
+        if not content:
+            return ValidationResult(ok=False, errors=["vision_redo_failed: empty model response"])
+        data = _normalize_vision_ir(_parse_json_content(content))
+    except Exception as exc:  # noqa: BLE001
+        return ValidationResult(ok=False, errors=[f"vision_redo_parse_failed: {exc}"])
+
+    data.setdefault("metadata", {})
+    if isinstance(data["metadata"], dict):
+        data["metadata"]["vision_redo"] = True
     return parse_sketch_ir(data)
 
 

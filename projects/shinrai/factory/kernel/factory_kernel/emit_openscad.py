@@ -104,6 +104,19 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
             )
         lines.append("")
 
+    if model.revolve_profile and model.revolve_angle is not None:
+        pid = model.revolve_profile
+        poly = next((p for p in model.polygons if p.id == pid), None)
+        if poly:
+            pts = ", ".join(f"[{_fmt_num(x)}, {_fmt_num(y)}]" for x, y in poly.points)
+            ang = _fmt_num(model.revolve_angle)
+            lines.append(f"module part() {{")
+            lines.append(f"  rotate_extrude(angle={ang}) polygon(points=[{pts}]);")
+            lines.append("}")
+            lines.append("")
+            lines.append("part();")
+            return "\n".join(lines) + "\n"
+
     if model.extrude_profile and model.extrude_height is not None:
         pid = model.extrude_profile
         hn = _var_name("extrude_h", pid)

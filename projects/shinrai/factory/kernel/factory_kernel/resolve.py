@@ -55,6 +55,8 @@ class ResolvedModel:
     holes: list[ResolvedHole] = field(default_factory=list)
     extrude_profile: str | None = None
     extrude_height: float | None = None
+    revolve_profile: str | None = None
+    revolve_angle: float | None = None
 
 
 def _apply_dimensions(ir: SketchIR) -> None:
@@ -136,5 +138,8 @@ def resolve(ir: SketchIR) -> ResolvedModel:
         if op.kind == "extrude":
             model.extrude_profile = op.profile
             model.extrude_height = float(op.height)
+        elif op.kind == "revolve":
+            model.revolve_profile = op.profile
+            model.revolve_angle = float(op.angle)
 
     return model

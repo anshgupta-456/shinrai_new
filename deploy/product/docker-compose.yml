@@ -136,6 +136,8 @@ services:
       # SHINRAI_FACTORY_VISION_URL / SHINRAI_FACTORY_VISION_MODEL.
       FACTORY_GENIUS_URL: ${SHINRAI_FACTORY_VISION_URL:-http://host.docker.internal:8005/v1}
       FACTORY_VISION_MODEL: ${SHINRAI_FACTORY_VISION_MODEL:-factory-vision}
+      FACTORY_VERIFY_REDO: ${FACTORY_VERIFY_REDO:-1}
+      FACTORY_VERIFY_MAX_REDO: ${FACTORY_VERIFY_MAX_REDO:-1}
       FACTORY_DATA_DIR: /data/jobs
     volumes:
       - factory-jobs:/data/jobs

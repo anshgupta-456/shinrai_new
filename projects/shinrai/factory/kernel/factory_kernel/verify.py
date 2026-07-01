@@ -1,0 +1,207 @@
+"""Deterministic verify gates for SketchIR extraction quality.
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+from factory_kernel.emit_openscad import emit_openscad
+from factory_kernel.ir import SketchIR, parse_sketch_ir
+from factory_kernel.merge import parse_ocr_dimensions
+from factory_kernel.tolerance import build_tolerance_report
+
+PartFamily = Literal["shaft", "plate", "disk", "unknown"]
+
+_SHAFT_KEYWORDS = re.compile(
+    r"hohlwelle|hollow\s*shaft|\bwelle\b|\bshaft\b|stepped\s*shaft|軸|空心",
+    re.IGNORECASE,
+)
+
+
+@dataclass
+class VerifyIssue:
+    code: str
+    message_en: str
+    message_ja: str = ""
+    severity: str = "error"  # error | warn
+
+
+@dataclass
+class VerifyReport:
+    ok: bool
+    part_family: PartFamily
+    issues: list[VerifyIssue] = field(default_factory=list)
+    score: float = 1.0  # 0..1 higher is better
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ok": self.ok,
+            "part_family": self.part_family,
+            "score": self.score,
+            "issues": [
+                {
+                    "code": i.code,
+                    "message_en": i.message_en,
+                    "message_ja": i.message_ja,
+                    "severity": i.severity,
+                }
+                for i in self.issues
+            ],
+        }
+
+
+def infer_part_family(ocr_text: str, ir: SketchIR | None = None) -> PartFamily:
+    """Heuristic part class from OCR labels and IR topology."""
+    if _SHAFT_KEYWORDS.search(ocr_text):
+        return "shaft"
+    dims = parse_ocr_dimensions(ocr_text)
+    diameters = [d for d in dims if d.kind == "diameter"]
+    linears = [d for d in dims if d.kind == "linear"]
+    if len(diameters) >= 3 and len(linears) >= 1:
+        return "shaft"
+    if ir:
+        has_revolve = any(op.kind == "revolve" for op in ir.ops)
+        if has_revolve:
+            return "shaft"
+        rects = sum(1 for e in ir.entities if e.kind == "rect")
+        circles = sum(1 for e in ir.entities if e.kind == "circle")
+        if rects >= 1 and not has_revolve:
+            return "plate"
+        if circles == 1 and not rects:
+            return "disk"
+    if len(diameters) >= 1 and len(linears) <= 1:
+        return "disk"
+    return "unknown"
+
+
+def _ir_has_plate_extrude(ir: SketchIR) -> bool:
+    return any(op.kind == "extrude" for op in ir.ops) and any(e.kind == "rect" for e in ir.entities)
+
+
+def _ir_has_revolve(ir: SketchIR) -> bool:
+    return any(op.kind == "revolve" for op in ir.ops)
+
+
+def build_shaft_ir_from_ocr(ocr_text: str, *, units: str = "mm") -> dict[str, Any] | None:
+    """Build a stepped shaft revolve IR from OCR diameter/length labels."""
+    dims = parse_ocr_dimensions(ocr_text)
+    diameters = sorted({d.value for d in dims if d.kind == "diameter"}, reverse=True)
+    linears = sorted({d.value for d in dims if d.kind == "linear"}, reverse=True)
+    if len(diameters) < 2 or not linears:
+        return None
+
+    length = linears[0]
+    d_outer, d_inner = diameters[0], diameters[1]
+    split = length * 0.55
+    r0, r1 = d_outer / 2, d_inner / 2
+    points = [
+        [0.0, 0.0],
+        [r0, 0.0],
+        [r0, split],
+        [r1, split],
+        [r1, length],
+        [0.0, length],
+    ]
+    return {
+        "units": units,
+        "view": "side",
+        "entities": [{"kind": "polygon", "id": "shaft_profile", "points": points}],
+        "dimensions": [
+            {"type": "diameter", "id": "d_outer", "value": d_outer, "target": "shaft_profile"},
+            {"type": "diameter", "id": "d_inner", "value": d_inner, "target": "shaft_profile"},
+            {"type": "linear", "id": "length", "value": length, "target": "shaft_profile"},
+        ],
+        "features": [],
+        "ops": [{"kind": "revolve", "profile": "shaft_profile", "angle": 360}],
+        "clarify": [],
+        "metadata": {"shaft_from_ocr": True, "hybrid": True},
+    }
+
+
+def verify_sketch_ir(
+    ir: SketchIR,
+    *,
+    ocr_text: str = "",
+    vision_degraded: bool = False,
+) -> VerifyReport:
+    """Run deterministic gates; fail-closed on topology mismatch."""
+    issues: list[VerifyIssue] = []
+    family = infer_part_family(ocr_text, ir)
+
+    parsed = parse_sketch_ir(ir.model_dump() if isinstance(ir, SketchIR) else ir)
+    if not parsed.ir:
+        issues.append(
+            VerifyIssue(
+                code="invalid_ir",
+                message_en="SketchIR failed validation.",
+                message_ja="SketchIRの検証に失敗しました。",
+            )
+        )
+        return VerifyReport(ok=False, part_family=family, issues=issues, score=0.0)
+
+    working = parsed.ir
+
+    if family == "shaft" and _ir_has_plate_extrude(working) and not _ir_has_revolve(working):
+        issues.append(
+            VerifyIssue(
+                code="topology_mismatch",
+                message_en="Drawing looks like a shaft but model is a flat plate — use revolve + polygon profile.",
+                message_ja="図面は軸部品ですがモデルが平板です。回転体（revolve）+ ポリゴンプロファイルが必要です。",
+            )
+        )
+
+    ocr_dims = parse_ocr_dimensions(ocr_text)
+    if len(ocr_dims) >= 5 and len(working.dimensions) < 2:
+        issues.append(
+            VerifyIssue(
+                code="ocr_underfit",
+                message_en="OCR found many dimensions but the model captured too few.",
+                message_ja="OCRで多くの寸法を検出しましたが、モデルに反映されていません。",
+            )
+        )
+
+    tol_rows = build_tolerance_report(working)
+    bad_tol = [r for r in tol_rows if not r.get("ok")]
+    if bad_tol:
+        issues.append(
+            VerifyIssue(
+                code="dimension_mismatch",
+                message_en=f"{len(bad_tol)} dimension(s) do not match resolved geometry.",
+                message_ja=f"{len(bad_tol)} 件の寸法が幾何と一致しません。",
+            )
+        )
+
+    try:
+        scad = emit_openscad(working)
+        if len(scad.strip()) < 40:
+            issues.append(
+                VerifyIssue(
+                    code="emit_empty",
+                    message_en="OpenSCAD emitter produced empty output.",
+                    message_ja="OpenSCAD出力が空です。",
+                )
+            )
+    except Exception as exc:  # noqa: BLE001
+        issues.append(
+            VerifyIssue(
+                code="emit_failed",
+                message_en=f"OpenSCAD emit failed: {exc}",
+                message_ja=f"OpenSCAD生成失敗: {exc}",
+            )
+        )
+
+    if vision_degraded and family == "shaft" and not _ir_has_revolve(working):
+        issues.append(
+            VerifyIssue(
+                code="degraded_shaft",
+                message_en="Vision degraded on a shaft drawing — revolve profile required.",
+                message_ja="軸部品の図面でビジョンが劣化しました。回転プロファイルが必要です。",
+            )
+        )
+
+    errors = [i for i in issues if i.severity == "error"]
+    score = max(0.0, 1.0 - 0.25 * len(errors) - 0.1 * len(issues))
+    return VerifyReport(ok=len(errors) == 0, part_family=family, issues=issues, score=score)
