@@ -27,6 +27,32 @@ export function resetAuthBlock(): void {
     authBlocked = false;
 }
 
+export async function switchProduct(
+    token: string,
+    product: Product,
+): Promise<{ token: string; tenantId: string; product: Product }> {
+    let base = "https://shinrai-api.shristyverse.com";
+    if (typeof window !== "undefined") {
+        const h = window.location.hostname;
+        if (h === "localhost" || h === "127.0.0.1") base = "http://localhost:3001";
+    } else if (process.env.NEXT_PUBLIC_SHINRAI_API_BASE) {
+        base = process.env.NEXT_PUBLIC_SHINRAI_API_BASE;
+    }
+    const res = await fetch(`${base}/auth/switch-product`, {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ product }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`switch-product ${res.status}`);
+    const data = (await res.json()) as { token: string; tenantId: string; product: Product };
+    resetAuthBlock();
+    return data;
+}
+
 /** True after the first 401 — further agent calls are suppressed client-side. */
 export function isAuthBlocked(): boolean {
     return authBlocked;
@@ -202,6 +228,66 @@ export async function ingestFile(
         throw new Error(`ingest ${res.status}: ${detail.slice(0, 160)}`);
     }
     return (await res.json()) as { file: FileRow; chunks_indexed: number };
+}
+
+export type FactoryJob = {
+    id: string;
+    status: string;
+    scad?: string | null;
+    errors?: string[];
+    clarify?: Array<{ code: string; message_en: string; message_ja?: string }>;
+    ir?: Record<string, unknown> | null;
+};
+
+/** FACTORY — hybrid OCR + vision sketch → OpenSCAD job (direct API, long renders). */
+export async function createFactoryJob(opts: ApiOptions, file: File): Promise<FactoryJob> {
+    const q = new URLSearchParams({ filename: file.name });
+    const url = `${agentApiBase()}/agent/factory/jobs?${q}`;
+    const res = await fetch(url, {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+            "Content-Type": "application/octet-stream",
+        },
+        body: file,
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as FactoryJob;
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function createFactoryJobFromIr(opts: ApiOptions, ir: Record<string, unknown>): Promise<FactoryJob> {
+    const res = await apiFetch("/agent/factory/jobs/from-ir", {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify(ir),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as FactoryJob;
+    if (!res.ok) throw body;
+    return body;
+}
+
+export function factoryPreviewUrl(_opts: ApiOptions, jobId: string): string {
+    return `${agentApiBase()}/agent/factory/jobs/${jobId}/preview`;
+}
+
+export async function fetchFactoryScad(opts: ApiOptions, jobId: string): Promise<string> {
+    const res = await apiFetch(`/agent/factory/jobs/${jobId}/scad`, {
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+        },
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`factory scad ${res.status}`);
+    return res.text();
 }
 
 /** Push-to-talk dictation — synchronous ASR for composer voice input (P9·1). */

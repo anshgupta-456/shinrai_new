@@ -25,6 +25,7 @@ import { transcribeRouter } from "./routes/transcribe.ts";
 import { omnisearchRouter } from "./routes/omnisearch.ts";
 import { oauthRouter } from "./routes/oauth.ts";
 import { imapRouter } from "./routes/imap.ts";
+import { factoryRouter } from "./routes/factory.ts";
 import { PRODUCT_HEADER } from "./lib/product.ts";
 import { createRequire } from "node:module";
 
@@ -101,6 +102,7 @@ export function buildApp(): express.Express {
     // (GET/POST only — both already in the CORS verb allow-list above).
     app.use("/agent", approvalsRouter());
     app.use("/agent", clarifyRouter());
+    app.use("/agent", factoryRouter());
     // runtime→BE read channel (service-key gated, fail-closed; P9·4 task 3).
     // NOT under /agent: never exposed through the public ingress route map.
     app.use("/internal/read", internalReadRouter());

@@ -7,6 +7,7 @@
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { useApp } from "@/lib/app-context";
+import { switchProduct } from "@/lib/coreClient";
 import { productPath } from "@/lib/product-routes";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -80,7 +81,11 @@ export function ProfileMenu() {
                         <div className="min-w-0">
                             <p className="truncate text-sm font-medium">{session.tenantId}</p>
                             <p className="truncate text-xs text-[var(--color-muted)]">
-                                {product === "corporate" ? messages.corporate : messages.education}
+                                {product === "corporate"
+                                    ? messages.corporate
+                                    : product === "education"
+                                      ? messages.education
+                                      : messages.factory}
                             </p>
                         </div>
                     </div>
@@ -96,15 +101,38 @@ export function ProfileMenu() {
                     </Row>
                     <Row
                         onClick={() => {
-                            const next = product === "corporate" ? "education" : "corporate";
-                            setProduct(next);
-                            router.push(productPath(next, "assistant"));
-                            setOpen(false);
+                            void (async () => {
+                                const next =
+                                    product === "corporate"
+                                        ? "education"
+                                        : product === "education"
+                                          ? "factory"
+                                          : "corporate";
+                                try {
+                                    const switched = await switchProduct(session.token, next);
+                                    setSession({
+                                        ...session,
+                                        token: switched.token,
+                                        tenantId: switched.tenantId,
+                                        product: switched.product,
+                                    });
+                                    setProduct(switched.product);
+                                    router.push(productPath(switched.product, "assistant"));
+                                } catch {
+                                    setProduct(next);
+                                    router.push(productPath(next, "assistant"));
+                                }
+                                setOpen(false);
+                            })();
                         }}
                     >
                         <span aria-hidden>⇄</span>
                         {messages.switchProduct}:{" "}
-                        {product === "corporate" ? messages.education : messages.corporate}
+                        {product === "corporate"
+                            ? messages.education
+                            : product === "education"
+                              ? messages.factory
+                              : messages.corporate}
                     </Row>
                     <hr className="border-[var(--line)]" />
                     <Row href={productPath(product, "settings")}>

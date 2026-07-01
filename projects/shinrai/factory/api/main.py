@@ -1,0 +1,263 @@
+"""FACTORY API — sketch upload → SketchIR → OpenSCAD → preview (:8420).
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import uuid
+from datetime import datetime, timezone
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from pydantic import BaseModel, Field
+
+# Vision lives in sibling directory per plan layout.
+_VISION_ROOT = Path(__file__).resolve().parent.parent / "vision"
+if str(_VISION_ROOT) not in sys.path:
+    sys.path.insert(0, str(_VISION_ROOT))
+
+from extract_sketch import extract_sketch_ir  # noqa: E402
+from extract_hybrid import extract_sketch_hybrid  # noqa: E402
+
+from factory_kernel.emit_openscad import emit_openscad
+from factory_kernel.ir import parse_sketch_ir
+from fastapi import Header
+
+app = FastAPI(title="FACTORY API", version="0.1.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=os.environ.get("FACTORY_CORS", "*").split(","),
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+DATA_DIR = Path(os.environ.get("FACTORY_DATA_DIR", "/tmp/factory-jobs"))
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+RENDER_URL = os.environ.get("FACTORY_RENDER_URL", "http://127.0.0.1:8421").rstrip("/")
+INGEST_URL = os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209").rstrip("/")
+GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", os.environ.get("SHINRAI_GENIUS_URL", "http://127.0.0.1:8090/v1"))
+MAX_UPLOAD = int(os.environ.get("FACTORY_MAX_UPLOAD", str(10 * 1024 * 1024)))
+
+
+class JobStatus(str, Enum):
+    PENDING = "pending"
+    EXTRACTING = "extracting"
+    NEEDS_CLARIFY = "needs_clarify"
+    EMITTING = "emitting"
+    RENDERING = "rendering"
+    READY = "ready"
+    FAILED = "failed"
+
+
+class JobRecord(BaseModel):
+    id: str
+    status: JobStatus
+    created_at: str
+    updated_at: str
+    errors: list[str] = Field(default_factory=list)
+    clarify: list[dict[str, Any]] = Field(default_factory=list)
+    ir: dict[str, Any] | None = None
+    scad: str | None = None
+    render_job_id: str | None = None
+    source_filename: str | None = None
+
+
+def _job_path(job_id: str) -> Path:
+    return DATA_DIR / job_id
+
+
+def _load_job(job_id: str) -> JobRecord:
+    path = _job_path(job_id) / "job.json"
+    if not path.exists():
+        raise HTTPException(status_code=404, detail="job not found")
+    return JobRecord.model_validate_json(path.read_text())
+
+
+def _save_job(job: JobRecord) -> None:
+    d = _job_path(job.id)
+    d.mkdir(parents=True, exist_ok=True)
+    job.updated_at = datetime.now(timezone.utc).isoformat()
+    (_job_path(job.id) / "job.json").write_text(job.model_dump_json(indent=2))
+
+
+async def _render_scad(scad: str, *, include_stl: bool = False) -> dict[str, Any]:
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        resp = await client.post(
+            f"{RENDER_URL}/render",
+            json={"scad": scad, "include_stl": include_stl},
+        )
+        if resp.status_code >= 400:
+            raise RuntimeError(resp.text)
+        return resp.json()
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.post("/jobs")
+async def create_job(
+    file: UploadFile = File(...),
+    x_shinrai_tenant: str = Header(default="factory-local"),
+    x_shinrai_product: str = Header(default="factory"),
+) -> JSONResponse:
+    """Upload sketch — hybrid ingest OCR + vision → validate → emit → render."""
+    job_id = uuid.uuid4().hex
+    job_dir = _job_path(job_id)
+    job_dir.mkdir(parents=True, exist_ok=True)
+
+    job = JobRecord(
+        id=job_id,
+        status=JobStatus.PENDING,
+        created_at=datetime.now(timezone.utc).isoformat(),
+        updated_at=datetime.now(timezone.utc).isoformat(),
+        source_filename=file.filename,
+    )
+    _save_job(job)
+
+    content = await file.read()
+    if len(content) > MAX_UPLOAD:
+        job.status = JobStatus.FAILED
+        job.errors = ["upload_too_large"]
+        _save_job(job)
+        raise HTTPException(status_code=413, detail="upload too large")
+
+    image_path = job_dir / (file.filename or "sketch.png")
+    image_path.write_bytes(content)
+
+    job.status = JobStatus.EXTRACTING
+    _save_job(job)
+    result = await extract_sketch_hybrid(
+        image_path,
+        tenant_id=x_shinrai_tenant,
+        product=x_shinrai_product,
+        genius_url=GENIUS_URL,
+        ingest_url=INGEST_URL,
+    )
+
+    if not result.ok:
+        job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
+        job.errors = result.errors
+        job.clarify = [c.model_dump() for c in result.clarify]
+        if result.ir:
+            job.ir = result.ir.model_dump()
+        _save_job(job)
+        return JSONResponse(
+            status_code=422 if result.clarify else 400,
+            content=job.model_dump(),
+        )
+
+    job.ir = result.ir.model_dump()
+    job.status = JobStatus.EMITTING
+    _save_job(job)
+
+    scad = emit_openscad(result.ir)
+    job.scad = scad
+    (job_dir / "model.scad").write_text(scad, encoding="utf-8")
+    (job_dir / "ir.json").write_text(json.dumps(job.ir, indent=2), encoding="utf-8")
+
+    job.status = JobStatus.RENDERING
+    _save_job(job)
+    try:
+        render_info = await _render_scad(scad, include_stl=True)
+        job.render_job_id = render_info.get("job_id")
+    except Exception as exc:  # noqa: BLE001
+        job.status = JobStatus.FAILED
+        job.errors = [f"render_failed: {exc}"]
+        _save_job(job)
+        return JSONResponse(status_code=502, content=job.model_dump())
+
+    job.status = JobStatus.READY
+    _save_job(job)
+    return JSONResponse(content=job.model_dump())
+
+
+@app.post("/jobs/from-ir")
+async def create_job_from_ir(body: dict[str, Any]) -> JSONResponse:
+    """Create job from validated SketchIR JSON (no vision)."""
+    job_id = uuid.uuid4().hex
+    job_dir = _job_path(job_id)
+    job_dir.mkdir(parents=True, exist_ok=True)
+    job = JobRecord(
+        id=job_id,
+        status=JobStatus.PENDING,
+        created_at=datetime.now(timezone.utc).isoformat(),
+        updated_at=datetime.now(timezone.utc).isoformat(),
+    )
+    result = parse_sketch_ir(body)
+    if not result.ok:
+        job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
+        job.errors = result.errors
+        job.clarify = [c.model_dump() for c in result.clarify]
+        _save_job(job)
+        return JSONResponse(status_code=422, content=job.model_dump())
+
+    job.ir = result.ir.model_dump()
+    scad = emit_openscad(result.ir)
+    job.scad = scad
+    (job_dir / "model.scad").write_text(scad, encoding="utf-8")
+    (job_dir / "ir.json").write_text(json.dumps(job.ir, indent=2), encoding="utf-8")
+    job.status = JobStatus.RENDERING
+    _save_job(job)
+    try:
+        render_info = await _render_scad(scad, include_stl=True)
+        job.render_job_id = render_info.get("job_id")
+    except Exception as exc:  # noqa: BLE001
+        job.status = JobStatus.FAILED
+        job.errors = [f"render_failed: {exc}"]
+        _save_job(job)
+        return JSONResponse(status_code=502, content=job.model_dump())
+
+    job.status = JobStatus.READY
+    _save_job(job)
+    return JSONResponse(content=job.model_dump())
+
+
+@app.get("/jobs/{job_id}")
+def get_job(job_id: str) -> JobRecord:
+    return _load_job(job_id)
+
+
+@app.get("/jobs/{job_id}/scad")
+def get_scad(job_id: str) -> PlainTextResponse:
+    job = _load_job(job_id)
+    if not job.scad:
+        path = _job_path(job_id) / "model.scad"
+        if path.exists():
+            return PlainTextResponse(path.read_text(encoding="utf-8"), media_type="text/plain")
+        raise HTTPException(status_code=404, detail="scad not ready")
+    return PlainTextResponse(job.scad, media_type="text/plain")
+
+
+@app.get("/jobs/{job_id}/ir")
+def get_ir(job_id: str) -> JSONResponse:
+    job = _load_job(job_id)
+    if not job.ir:
+        raise HTTPException(status_code=404, detail="ir not found")
+    return JSONResponse(job.ir)
+
+
+@app.get("/jobs/{job_id}/preview")
+async def get_preview(job_id: str) -> FileResponse:
+    job = _load_job(job_id)
+    local = _job_path(job_id) / "preview.png"
+    if local.exists():
+        return FileResponse(local, media_type="image/png")
+    if not job.render_job_id:
+        raise HTTPException(status_code=404, detail="preview not ready")
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        resp = await client.get(f"{RENDER_URL}/preview/{job.render_job_id}")
+        if resp.status_code >= 400:
+            raise HTTPException(status_code=502, detail="render sidecar preview failed")
+        local.write_bytes(resp.content)
+    return FileResponse(local, media_type="image/png")

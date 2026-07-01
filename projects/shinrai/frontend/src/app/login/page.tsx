@@ -194,6 +194,7 @@ export default function LoginPage() {
                         <div className="flex gap-2">
                             <ProductPill p="corporate" label={messages.corporate} />
                             <ProductPill p="education" label={messages.education} />
+                            <ProductPill p="factory" label={messages.factory} />
                         </div>
                     </div>
 

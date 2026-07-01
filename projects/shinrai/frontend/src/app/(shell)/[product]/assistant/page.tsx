@@ -445,7 +445,13 @@ export default function AssistantPage() {
             <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
                 <PageHeader
                     title={`${product === "corporate" ? messages.corporate : messages.education} ${messages.assistant}`}
-                    subtitle={product === "corporate" ? messages.assistantCorporateSubtitle : messages.assistantEducationSubtitle}
+                    subtitle={
+                        product === "corporate"
+                            ? messages.assistantCorporateSubtitle
+                            : product === "factory"
+                              ? messages.assistantFactorySubtitle
+                              : messages.assistantEducationSubtitle
+                    }
                     actions={
                         <span className="shinrai-badge shinrai-badge-muted">
                             {messages.agentLabel}

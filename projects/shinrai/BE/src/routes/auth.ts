@@ -27,13 +27,36 @@
 
 import { Router, type Request, type Response } from "express";
 import bcrypt from "bcryptjs";
+import jwt, { type JwtPayload } from "jsonwebtoken";
 import DatabaseMod from "better-sqlite3";
 import { getDb } from "../db/shinraiDb.ts";
-import { currentProduct, InvalidProductError, type Product } from "../lib/product.ts";
+import { currentProduct, InvalidProductError, isProduct, type Product } from "../lib/product.ts";
 import { perUserTenant } from "../lib/tenancy.ts";
 import { mintAuthToken } from "../middleware/auth.ts";
 
 const DatabaseCtor: any = DatabaseMod;
+
+function jwtSecret(): string {
+    const secret = process.env.SUPABASE_JWT_SECRET;
+    if (!secret || secret.length < 32) {
+        throw new Error("SUPABASE_JWT_SECRET is not set");
+    }
+    return secret;
+}
+
+function bearerIdentity(req: Request): { userId: string; email: string } | null {
+    const raw = req.headers.authorization;
+    if (!raw?.startsWith("Bearer ")) return null;
+    try {
+        const payload = jwt.verify(raw.slice(7), jwtSecret(), { algorithms: ["HS256"] }) as JwtPayload;
+        if (typeof payload.sub !== "string" || payload.sub.length === 0) return null;
+        const email =
+            typeof payload.email === "string" && payload.email.length > 0 ? payload.email : payload.sub;
+        return { userId: payload.sub, email };
+    } catch {
+        return null;
+    }
+}
 
 export function authRouter(): Router {
     const router = Router();
@@ -199,6 +222,44 @@ export function authRouter(): Router {
             product: mem.product,
             displayName: user.display_name || email,
             created: true,
+        });
+    });
+
+    // POST /auth/switch-product — mint a fresh JWT for another product SKU.
+    // Auto-provisions per-user factory membership (demo) so profile switch works.
+    router.post("/switch-product", (req, res) => {
+        const identity = bearerIdentity(req);
+        if (!identity) {
+            res.status(401).json({ error: "unauthorized" });
+            return;
+        }
+        const body = (req.body || {}) as { product?: string };
+        if (!isProduct(body.product)) {
+            res.status(400).json({ error: "invalid_product" });
+            return;
+        }
+        const product = body.product;
+        const db = getDb();
+        const user = db.getUserByEmail(identity.email) ?? db.getUserByEmail(identity.userId);
+        if (!user) {
+            res.status(403).json({ error: "no_user" });
+            return;
+        }
+        const tenantId = perUserTenant(user.email, product);
+        db.addUserMembership(user.user_id, tenantId, product);
+        const token = mintAuthToken({
+            sub: user.user_id,
+            tid: tenantId,
+            prd: product,
+            role: "authenticated",
+            email: user.email,
+        });
+        res.setHeader("Cache-Control", "no-store");
+        res.json({
+            ok: true,
+            token,
+            tenantId,
+            product,
         });
     });
 

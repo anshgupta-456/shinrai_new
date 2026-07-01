@@ -1,0 +1,15 @@
+{
+  "units": "mm",
+  "view": "top",
+  "entities": [
+    {"kind": "circle", "id": "disk", "center": [0, 0], "diameter": 30}
+  ],
+  "dimensions": [
+    {"type": "diameter", "id": "d_phi", "value": 30, "target": "disk"}
+  ],
+  "_expected": {
+    "dims": [{"target": "disk", "value": 30}],
+    "scad_contains": ["diameter_disk = 30", "circle(d=diameter_disk)"]
+  },
+  "ops": [{"kind": "extrude", "profile": "disk", "height": 5}]
+}

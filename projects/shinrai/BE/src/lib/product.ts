@@ -12,8 +12,8 @@
  * error, not a fallback to corporate. Fail-closed, never fail-open (#5).
  */
 
-/** The two — and only two — product namespaces. */
-export type Product = "corporate" | "education";
+/** The three product namespaces (Corporate · Education · FACTORY). */
+export type Product = "corporate" | "education" | "factory";
 
 /** The canonical HTTP header carrying the product namespace. Lowercased because
  *  Node's IncomingHttpHeaders keys are always lowercased. */
@@ -21,7 +21,7 @@ export const PRODUCT_HEADER = "x-shinrai-product";
 
 /** The exhaustive allow-list. A Set for O(1) membership; the single source of
  *  truth both `isProduct` and `currentProduct` consult. */
-const ALLOWED_PRODUCTS: ReadonlySet<string> = new Set<Product>(["corporate", "education"]);
+const ALLOWED_PRODUCTS: ReadonlySet<string> = new Set<Product>(["corporate", "education", "factory"]);
 
 /** Thrown when the product header is missing or not one of the two allowed
  *  values. Routes translate this to a 4xx (fail-closed). */
@@ -32,7 +32,7 @@ export class InvalidProductError extends Error {
     }
 }
 
-/** Type-guard / narrowing predicate: is `v` one of the two products? */
+/** Type-guard / narrowing predicate: is `v` one of the allowed products? */
 export function isProduct(v: unknown): v is Product {
     return typeof v === "string" && ALLOWED_PRODUCTS.has(v);
 }
@@ -49,7 +49,7 @@ interface HasHeaders {
 /**
  * currentProduct — derive the product namespace from the trusted header ONLY.
  *
- * Reads `X-Shinrai-Product`, validates against the 2 allowed values, and THROWS
+ * Reads `X-Shinrai-Product`, validates against the 3 allowed values, and THROWS
  * `InvalidProductError` on anything else (missing, empty, array, unknown value).
  * This is the fail-closed sentinel: a caller can never proceed with an
  * unvalidated namespace. NEVER reads `req.body` or `req.query`.

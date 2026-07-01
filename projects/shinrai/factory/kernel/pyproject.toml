@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=77.0,<83"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "factory-kernel"
+version = "0.1.0"
+description = "FACTORY geometry kernel — SketchIR validation, resolve, OpenSCAD emit"
+requires-python = ">=3.11,<3.14"
+license = "LicenseRef-Proprietary"
+authors = [{ name = "SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社" }]
+dependencies = [
+  "pydantic==2.12.5",
+  "httpx==0.28.1",
+]
+
+[dependency-groups]
+dev = [
+  "pytest==9.0.3",
+]
+
+[tool.setuptools]
+packages = ["factory_kernel"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

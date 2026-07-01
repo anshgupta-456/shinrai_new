@@ -1,0 +1,20 @@
+# FACTORY API image (:8420)
+FROM python:3.12-slim-bookworm
+
+WORKDIR /app
+
+COPY kernel/ ./kernel/
+COPY vision/ ./vision/
+COPY api/ ./api/
+
+RUN pip install --no-cache-dir ./kernel ./api
+
+ENV FACTORY_DATA_DIR=/data/jobs \
+    FACTORY_RENDER_URL=http://factory-render:8421 \
+    FACTORY_INGEST_URL=http://ingest:8209 \
+    FACTORY_GENIUS_URL=http://host.docker.internal:8003/v1
+
+EXPOSE 8420
+VOLUME ["/data/jobs"]
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8420", "--app-dir", "/app/api"]

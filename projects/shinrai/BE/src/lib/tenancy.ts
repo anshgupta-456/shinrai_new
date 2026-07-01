@@ -26,7 +26,7 @@ import type { Product } from "./product.ts";
  * (tenant-corp-0001 / tenant-edu-0001) — the "-u-" segment guarantees it.
  */
 export function perUserTenant(email: string, product: Product): string {
-    const prefix = product === "education" ? "edu" : "corp";
+    const prefix = product === "education" ? "edu" : product === "factory" ? "fac" : "corp";
     const digest = createHash("sha256").update(`${product} ${email}`).digest("hex").slice(0, 16);
     return `tenant-${prefix}-u-${digest}`;
 }

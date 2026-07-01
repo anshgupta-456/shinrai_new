@@ -8,7 +8,7 @@ from __future__ import annotations
 MAX_UPLOAD_BYTES = 250 * 1024 * 1024
 MAX_DURATION_S = 3 * 60 * 60
 MAX_TENANT_LEN = 128
-VALID_PRODUCTS = {"corporate", "education"}
+VALID_PRODUCTS = {"corporate", "education", "factory"}
 ALLOWED_EXTENSIONS = {
     ".m4a",
     ".mp3",

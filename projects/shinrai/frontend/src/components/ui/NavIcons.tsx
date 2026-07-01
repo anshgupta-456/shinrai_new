@@ -113,6 +113,16 @@ export function NavIconExams({ className = "h-4 w-4" }: IconProps) {
     );
 }
 
+export function NavIconSketch({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <rect x="4" y="4" width="16" height="16" rx="1" />
+            <path d="M8 16V8h8v8H8z" strokeLinejoin="round" />
+            <path d="M12 8v8M8 12h8" strokeLinecap="round" />
+        </svg>
+    );
+}
+
 const NAV_ICONS = {
     assistant: NavIconAssistant,
     email: NavIconEmail,
@@ -124,6 +134,7 @@ const NAV_ICONS = {
     settings: NavIconSettings,
     grading: NavIconGrading,
     exams: NavIconExams,
+    sketch: NavIconSketch,
 } as const;
 
 export function NavIcon({ name, className = "" }: { name: keyof typeof NAV_ICONS; className?: string }) {

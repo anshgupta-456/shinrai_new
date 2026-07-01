@@ -30,7 +30,15 @@ const EDU_NAV = [
     { segment: "approvals", key: "approvals" as const },
 ];
 
-type NavItem = (typeof CORP_NAV | typeof EDU_NAV)[number];
+const FACTORY_NAV = [
+    { segment: "assistant", key: "assistant" as const },
+    { segment: "sketch", key: "sketch" as const },
+    { segment: "files", key: "files" as const },
+    { segment: "brain", key: "brain" as const },
+    { segment: "approvals", key: "approvals" as const },
+];
+
+type NavItem = (typeof CORP_NAV | typeof EDU_NAV | typeof FACTORY_NAV)[number];
 
 function SidebarNav({
     nav,
@@ -81,7 +89,7 @@ export function Sidebar({
 }) {
     const pathname = usePathname();
     const { messages, product } = useApp();
-    const nav = product === "education" ? EDU_NAV : CORP_NAV;
+    const nav = product === "education" ? EDU_NAV : product === "factory" ? FACTORY_NAV : CORP_NAV;
 
     return (
         <>

@@ -7,7 +7,7 @@ refuses to operate without a valid one (sacred invariant #5: fail-closed).
 """
 from __future__ import annotations
 
-VALID_PRODUCTS = frozenset({"corporate", "education"})
+VALID_PRODUCTS = frozenset({"corporate", "education", "factory"})
 MAX_TENANT_LEN = 256
 MAX_DOC_ID_LEN = 256
 MAX_TITLE_LEN = 1024
@@ -47,8 +47,8 @@ def require_ns(tenant_id: object, product: object) -> tuple[str, str]:
     if not isinstance(product, str) or product not in VALID_PRODUCTS:
         raise GuardRejection(
             422,
-            "product must be exactly 'corporate' or 'education'",
-            "product は 'corporate' または 'education' のみ有効です",
+            "product must be exactly 'corporate', 'education', or 'factory'",
+            "product は 'corporate' / 'education' / 'factory' のみ有効です",
         )
     return tenant_id, product
 

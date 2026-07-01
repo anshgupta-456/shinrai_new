@@ -1,6 +1,6 @@
 export type Locale = "en" | "ja";
 
-export type Product = "corporate" | "education";
+export type Product = "corporate" | "education" | "factory";
 
 /** Product wordmark — always Latin, never localized. */
 export const PRODUCT_LOGO = "SHINRAI" as const;
@@ -13,6 +13,7 @@ const en = {
     product: "Product",
     corporate: "Corporate",
     education: "Education",
+    factory: "FACTORY",
     continue: "Continue",
     email: "Email",
     password: "Password",
@@ -26,6 +27,13 @@ const en = {
     assistant: "Assistant",
     assistantCorporateSubtitle: "Mail, calendar, meetings, files, and approvals in one grounded workspace.",
     assistantEducationSubtitle: "Grading, exams, source materials, and approvals in one grounded workspace.",
+    assistantFactorySubtitle: "Dimensioned sketches → validated OpenSCAD with hybrid OCR + vision.",
+    sketch: "Sketch",
+    factoryUploadSketch: "Upload sketch",
+    factoryCopyScad: "Copy OpenSCAD",
+    factoryPreview: "Preview",
+    factoryProcessing: "Processing sketch…",
+    factorySampleIr: "Run sample",
     authEmail: "Email",
     authPassword: "Password",
     calendar: "Calendar",
@@ -669,6 +677,7 @@ const ja: Messages = {
     product: "プロダクト",
     corporate: "コーポレート",
     education: "エデュケーション",
+    factory: "FACTORY",
     continue: "続行",
     email: "メール",
     password: "パスワード",
@@ -682,6 +691,13 @@ const ja: Messages = {
     assistant: "アシスタント",
     assistantCorporateSubtitle: "メール・カレンダー・会議・ファイル・承認を、根拠付きの一つのワークスペースで扱います。",
     assistantEducationSubtitle: "採点・試験作成・教材・承認を、根拠付きの一つのワークスペースで扱います。",
+    assistantFactorySubtitle: "寸法付きスケッチを、OCR＋ビジョンで OpenSCAD に変換します。",
+    sketch: "スケッチ",
+    factoryUploadSketch: "スケッチをアップロード",
+    factoryCopyScad: "OpenSCAD をコピー",
+    factoryPreview: "プレビュー",
+    factoryProcessing: "スケッチを処理中…",
+    factorySampleIr: "サンプルを実行",
     authEmail: "メールアドレス",
     authPassword: "パスワード",
     calendar: "カレンダー",

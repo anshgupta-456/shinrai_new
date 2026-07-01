@@ -26,7 +26,7 @@ MAX_DPI = 300.0
 # ~50 MPix/page: a 2000x2000pt MediaBox at dpi 300 (≈69 MPix) is rejected.
 PIXEL_BUDGET_PER_PAGE = 50_000_000
 
-VALID_PRODUCTS = frozenset({"corporate", "education"})
+VALID_PRODUCTS = frozenset({"corporate", "education", "factory"})
 MAX_TENANT_LEN = 256
 
 # Vector formats LiteParse would hand to Ghostscript-class delegates — banned
@@ -67,8 +67,8 @@ def require_ns(tenant_id: object, product: object) -> tuple[str, str]:
     if not isinstance(product, str) or product not in VALID_PRODUCTS:
         raise GuardRejection(
             422,
-            "product must be exactly 'corporate' or 'education'",
-            "product は 'corporate' または 'education' のみ有効です",
+            "product must be exactly 'corporate', 'education', or 'factory'",
+            "product は 'corporate' / 'education' / 'factory' のみ有効です",
         )
     return tenant_id, product
 
