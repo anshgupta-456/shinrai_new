@@ -104,17 +104,22 @@ export default function FactorySketchPage() {
         async (result: FactoryJob) => {
             setJob(result);
             setPreviewNote(previewWarning(result.errors));
-            if (result.scad) setScad(result.scad);
-            else if (result.id && opts) setScad(await fetchFactoryScad(opts, result.id));
 
             if (isClarifyJob(result)) {
                 setError(null);
                 setShowClarify(true);
+                setScad("");
+                setPreviewUrl(null);
                 setOutputTab("render");
                 return;
             }
 
             setShowClarify(false);
+            if (result.scad) setScad(result.scad);
+            else if (result.id && opts && result.status === "ready") {
+                setScad(await fetchFactoryScad(opts, result.id));
+            }
+
             if (result.status === "ready" && result.id) {
                 const ok = await loadPreview(result.id);
                 if (!ok && !previewWarning(result.errors)) {
@@ -123,7 +128,7 @@ export default function FactorySketchPage() {
                 setOutputTab("render");
             }
         },
-        [loadPreview, messages.factoryPreviewUnavailable, opts],
+        [loadPreview, messages.factoryPreviewUnavailable, opts, setPreviewUrl],
     );
 
     const handleJobError = useCallback(
@@ -263,20 +268,20 @@ export default function FactorySketchPage() {
 
     const statusLabel = busy
         ? messages.factoryJobProcessing
-        : error
-          ? messages.factoryJobFailed
-          : isClarifyJob(job)
-            ? messages.factoryJobClarify
+        : isClarifyJob(job)
+          ? messages.factoryJobClarify
+          : error
+            ? messages.factoryJobFailed
             : job?.status === "ready"
               ? messages.factoryJobReady
               : null;
 
     const statusClass = busy
         ? "factory-status-pill-busy"
-        : error
-          ? "factory-status-pill-failed"
-          : isClarifyJob(job)
-            ? "factory-status-pill-clarify"
+        : isClarifyJob(job)
+          ? "factory-status-pill-clarify"
+          : error
+            ? "factory-status-pill-failed"
             : job?.status === "ready"
               ? "factory-status-pill-ready"
               : "";
@@ -334,7 +339,7 @@ export default function FactorySketchPage() {
                 {busy && (
                     <span className="text-sm text-[var(--color-muted)]">{messages.factoryProcessing}</span>
                 )}
-                {error && (
+                {error && !isClarifyJob(job) && (
                     <p className="w-full text-sm font-medium text-[var(--color-danger)]">{error}</p>
                 )}
                 {previewNote && !error && (
