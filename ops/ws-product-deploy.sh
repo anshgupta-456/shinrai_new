@@ -312,6 +312,19 @@ if [[ -f "$REPO/projects/shinrai/ingest/docker-compose.yml" ]]; then
   docker compose -f "$REPO/projects/shinrai/ingest/docker-compose.yml" up -d --build
 fi
 
+# ── FACTORY vision server (Gemma-4 12B + mmproj on :8005) ───────────────────
+# Sketch extraction needs multimodal; the BE genius on :8003 is text-only.
+if [[ -x "$REPO/ops/ws-factory-vision-12b.sh" ]]; then
+  FACTORY_VISION_PORT="${SHINRAI_FACTORY_VISION_PORT:-8005}"
+  if curl -sf "http://127.0.0.1:${FACTORY_VISION_PORT}/v1/models" >/dev/null 2>&1; then
+    log "FACTORY vision server already up on :${FACTORY_VISION_PORT}"
+  else
+    log "starting FACTORY 12B vision server on :${FACTORY_VISION_PORT}…"
+    bash "$REPO/ops/ws-factory-vision-12b.sh" \
+      || log "WARN: FACTORY vision server failed — sketch uploads need multimodal :${FACTORY_VISION_PORT}"
+  fi
+fi
+
 # ── ASR sidecar (meeting recordings → transcribe) ───────────────────────────
 if [[ -f "$REPO/projects/shinrai/asr/docker-compose.yml" ]]; then
   if [[ -x "$REPO/ops/ws-asr-models-stage.sh" ]]; then

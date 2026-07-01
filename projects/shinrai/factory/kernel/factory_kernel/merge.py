@@ -129,7 +129,7 @@ def _apply_ocr_to_ir(data: dict[str, Any], ocr_dims: list[OcrDimension]) -> tupl
                 ]
             )
 
-    # Hole / circle diameters from φ labels
+    # Hole / circle diameters from φ labels — OCR owns the number (TRUST)
     if diameters:
         dval = diameters[0].value
         holes = [f for f in features if f.get("kind") == "hole"]
@@ -137,6 +137,19 @@ def _apply_ocr_to_ir(data: dict[str, Any], ocr_dims: list[OcrDimension]) -> tupl
             holes[0]["diameter"] = dval
             dimensions.append(
                 {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": holes[0]["id"]}
+            )
+        elif rects:
+            # Vision missed the hole but OCR found φ — inject centred hole on first plate
+            r = rects[0]
+            try:
+                cx, cy = (r.get("corner") or [0.0, 0.0])[:2]
+                center = [float(cx) + float(r["width"]) / 2, float(cy) + float(r["height"]) / 2]
+            except (KeyError, TypeError, ValueError):
+                center = [0.0, 0.0]
+            hid = "h1"
+            features.append({"kind": "hole", "id": hid, "center": center, "diameter": dval})
+            dimensions.append(
+                {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": hid}
             )
         circles = [e for e in entities if e.get("kind") == "circle"]
         if circles:

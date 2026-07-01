@@ -130,12 +130,12 @@ services:
     environment:
       FACTORY_RENDER_URL: http://factory-render:8421
       FACTORY_INGEST_URL: http://ingest:8209
-      # Sketch vision extraction needs a MULTIMODAL endpoint (mmproj). The BE
-      # genius on :8003 is text-only and 500s on image input; the multimodal
-      # model is served on the fastlane endpoint (:8004). Override per-deployment
-      # via SHINRAI_FACTORY_VISION_URL / SHINRAI_FACTORY_VISION_MODEL.
-      FACTORY_GENIUS_URL: ${SHINRAI_FACTORY_VISION_URL:-http://host.docker.internal:8004/v1}
-      FACTORY_VISION_MODEL: ${SHINRAI_FACTORY_VISION_MODEL:-sarkaar-basic}
+      # Sketch vision: dedicated Gemma-4 12B + mmproj on :8005 (factory-vision).
+      # NOT the BE text genius (:8003) or the E4B fastlane (:8004). Start with
+      # ops/ws-factory-vision-12b.sh on the WS. Override per deployment via
+      # SHINRAI_FACTORY_VISION_URL / SHINRAI_FACTORY_VISION_MODEL.
+      FACTORY_GENIUS_URL: ${SHINRAI_FACTORY_VISION_URL:-http://host.docker.internal:8005/v1}
+      FACTORY_VISION_MODEL: ${SHINRAI_FACTORY_VISION_MODEL:-factory-vision}
       FACTORY_DATA_DIR: /data/jobs
     volumes:
       - factory-jobs:/data/jobs

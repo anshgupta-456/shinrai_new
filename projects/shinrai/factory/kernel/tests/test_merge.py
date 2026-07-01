@@ -24,3 +24,17 @@ def test_merge_applies_ocr_dims_to_vision_ir() -> None:
     assert merged["entities"][0]["height"] == 80
     assert merged["features"][0]["diameter"] == 10
     assert merged["ops"][0]["height"] == 15
+
+
+def test_merge_injects_hole_when_ocr_has_phi_but_vision_missed() -> None:
+    vision = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 60, "height": 40}],
+        "features": [],
+        "ops": [],
+    }
+    ingest = {"chunks": [{"content": "60mm x 40mm φ8"}]}
+    merged = merge_sketch_ir(vision, ingest)
+    assert len(merged["features"]) == 1
+    assert merged["features"][0]["diameter"] == 8
+    assert merged["features"][0]["center"] == [30.0, 20.0]
