@@ -1,0 +1,23 @@
+{
+  "units": "in",
+  "view": "front",
+  "entities": [
+    {
+      "kind": "rect",
+      "id": "r1",
+      "corner": [
+        0,
+        0
+      ],
+      "width": 4,
+      "height": 2
+    }
+  ],
+  "ops": [
+    {
+      "kind": "extrude",
+      "profile": "r1",
+      "height": 0.5
+    }
+  ]
+}

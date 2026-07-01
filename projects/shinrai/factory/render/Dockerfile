@@ -2,7 +2,7 @@
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 FROM python:3.12-slim-bookworm
 
-RUN apt-get update && apt-get install -y --no-install-recommends openscad \
+RUN apt-get update && apt-get install -y --no-install-recommends openscad xvfb xauth \
     && pip3 install --no-cache-dir fastapi uvicorn pydantic \
     && rm -rf /var/lib/apt/lists/*
 

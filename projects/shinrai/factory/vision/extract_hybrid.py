@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
-from factory_kernel.merge import merge_sketch_ir
+from factory_kernel.merge import merge_sketch_ir, parse_ocr_dimensions
 from extract_sketch import extract_sketch_ir
 
 DEFAULT_INGEST_URL = os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209")
@@ -56,6 +56,11 @@ async def extract_sketch_hybrid(
 
     vision_result = await extract_sketch_ir(image_path, genius_url=genius_url, model=model)
     if not vision_result.ok and vision_result.ir is None:
+        fallback = _fallback_ir_from_ocr(ingest_payload)
+        if fallback is not None:
+            parsed = parse_sketch_ir(fallback)
+            if parsed.ok:
+                return parsed
         if ingest_error:
             return ValidationResult(ok=False, errors=[f"ingest_failed: {ingest_error}", *vision_result.errors])
         return vision_result
@@ -68,3 +73,72 @@ async def extract_sketch_hybrid(
             merged["metadata"]["ingest_degraded"] = ingest_error
 
     return parse_sketch_ir(merged)
+
+
+def _fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | None:
+    """Best-effort OCR-only fallback when the vision endpoint is text-only.
+
+    It keeps uploads useful on appliance configurations where the genius mmproj
+    is not currently mounted. OCR still owns numeric labels; topology is marked
+    degraded and intentionally limited to common plates/disks.
+    """
+    chunks = ingest_payload.get("chunks") or []
+    text = "\n".join(str(c.get("content") or "") for c in chunks)
+    dims = parse_ocr_dimensions(text)
+    if not dims:
+        return None
+
+    units = "in" if sum(1 for d in dims if d.unit == "in") > sum(1 for d in dims if d.unit == "mm") else "mm"
+    diameters = [d.value for d in dims if d.kind == "diameter"]
+    linears = sorted({d.value for d in dims if d.kind == "linear"}, reverse=True)
+    thicknesses = [d.value for d in dims if d.kind == "thickness"]
+
+    if len(linears) >= 2:
+        width, height = linears[0], linears[1]
+        ir: dict[str, Any] = {
+            "units": units,
+            "view": "front",
+            "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": width, "height": height}],
+            "dimensions": [
+                {"type": "linear", "id": "ocr_w", "value": width, "target": "plate.w"},
+                {"type": "linear", "id": "ocr_h", "value": height, "target": "plate.h"},
+            ],
+            "features": [],
+            "ops": [],
+            "metadata": {"ocr_text": text[:4000], "hybrid": True, "vision_degraded": True},
+        }
+        if diameters:
+            ir["features"].append(
+                {"kind": "hole", "id": "h1", "center": [width / 2, height / 2], "diameter": diameters[0]}
+            )
+            ir["dimensions"].append({"type": "diameter", "id": "ocr_hole_d", "value": diameters[0], "target": "h1"})
+        if thicknesses:
+            ir["ops"].append({"kind": "extrude", "profile": "plate", "height": thicknesses[0]})
+        return ir
+
+    if diameters:
+        diameter = diameters[0]
+        ir = {
+            "units": units,
+            "view": "top",
+            "entities": [{"kind": "circle", "id": "disk", "center": [0, 0], "diameter": diameter}],
+            "dimensions": [{"type": "diameter", "id": "ocr_d", "value": diameter, "target": "disk"}],
+            "ops": [],
+            "metadata": {"ocr_text": text[:4000], "hybrid": True, "vision_degraded": True},
+        }
+        if thicknesses:
+            ir["ops"].append({"kind": "extrude", "profile": "disk", "height": thicknesses[0]})
+        return ir
+
+    if linears:
+        width = linears[0]
+        height = max(width / 2, 1.0)
+        return {
+            "units": units,
+            "view": "front",
+            "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": width, "height": height}],
+            "dimensions": [{"type": "linear", "id": "ocr_w", "value": width, "target": "plate.w"}],
+            "ops": [{"kind": "extrude", "profile": "plate", "height": thicknesses[0]}] if thicknesses else [],
+            "metadata": {"ocr_text": text[:4000], "hybrid": True, "vision_degraded": True},
+        }
+    return None

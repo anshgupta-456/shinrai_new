@@ -62,7 +62,12 @@ function readPrefs(): Pick<SessionState, "locale" | "theme" | "product"> | null 
                 parsed.theme === "light" || parsed.theme === "dark" || parsed.theme === "system"
                     ? parsed.theme
                     : "system",
-            product: parsed.product === "education" ? "education" : "corporate",
+            product:
+                parsed.product === "education"
+                    ? "education"
+                    : parsed.product === "factory"
+                      ? "factory"
+                      : "corporate",
         };
     } catch {
         return null;

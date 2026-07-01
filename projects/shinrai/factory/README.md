@@ -27,9 +27,15 @@ Vision proposes structure; OCR corrects numeric readings; the kernel fails close
 # Kernel + merge tests (no GPU)
 cd projects/shinrai/factory/kernel && uv sync && uv run pytest -q
 
-# Eval
+# Eval (IR fixtures)
 cd projects/shinrai/factory/kernel && uv run python ../eval/run_eval.py
+
+# WS sketch dataset — fetch + verify all samples
+bash ops/ws-factory-datasets-fetch.sh
+bash ops/ws-factory-sketch-verify.sh
 ```
+
+Datasets: `/mnt/e/ai/datasets/factory/` — see `datasets/README.md` and `eval/README.md`.
 
 ## Layout
 

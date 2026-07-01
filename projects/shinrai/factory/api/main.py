@@ -172,10 +172,9 @@ async def create_job(
         render_info = await _render_scad(scad, include_stl=True)
         job.render_job_id = render_info.get("job_id")
     except Exception as exc:  # noqa: BLE001
-        job.status = JobStatus.FAILED
-        job.errors = [f"render_failed: {exc}"]
-        _save_job(job)
-        return JSONResponse(status_code=502, content=job.model_dump())
+        job.errors = [f"preview_unavailable: {exc}"]
+    else:
+        job.errors = []
 
     job.status = JobStatus.READY
     _save_job(job)
@@ -213,10 +212,9 @@ async def create_job_from_ir(body: dict[str, Any]) -> JSONResponse:
         render_info = await _render_scad(scad, include_stl=True)
         job.render_job_id = render_info.get("job_id")
     except Exception as exc:  # noqa: BLE001
-        job.status = JobStatus.FAILED
-        job.errors = [f"render_failed: {exc}"]
-        _save_job(job)
-        return JSONResponse(status_code=502, content=job.model_dump())
+        job.errors = [f"preview_unavailable: {exc}"]
+    else:
+        job.errors = []
 
     job.status = JobStatus.READY
     _save_job(job)

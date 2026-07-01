@@ -17,6 +17,7 @@ dependencies = [
 [dependency-groups]
 dev = [
   "pytest==9.0.3",
+  "pillow>=10.0.0",
 ]
 
 [tool.setuptools]

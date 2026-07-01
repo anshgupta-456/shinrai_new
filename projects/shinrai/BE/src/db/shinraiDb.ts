@@ -23,6 +23,7 @@ import { dirname } from "node:path";
 import bcrypt from "bcryptjs";
 import Database from "better-sqlite3";
 import type { Product } from "../lib/product.ts";
+import { perUserTenant } from "../lib/tenancy.ts";
 import type {
     ApprovalDraftInsert,
     ChatSummaryRow,
@@ -1485,6 +1486,7 @@ class ShinraiDatabase implements ShinraiDB {
         const tenants: Array<[string, Product]> = [
             ["tenant-corp-0001", "corporate"],
             ["tenant-edu-0001", "education"],
+            [perUserTenant(demoEmail, "factory"), "factory"],
         ];
         for (const [tid, prd] of tenants) {
             this.db

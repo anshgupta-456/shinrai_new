@@ -64,7 +64,7 @@ class TestConstants:
         assert MAX_TENANT_LEN == 256
 
     def test_valid_products_is_exactly_corporate_and_education(self):
-        assert VALID_PRODUCTS == frozenset({"corporate", "education"})
+        assert VALID_PRODUCTS == frozenset({"corporate", "education", "factory"})
         assert isinstance(VALID_PRODUCTS, frozenset)
 
     def test_forbidden_extensions_are_the_vector_formats(self):

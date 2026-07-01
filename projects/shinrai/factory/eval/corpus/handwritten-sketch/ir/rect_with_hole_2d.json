@@ -1,0 +1,27 @@
+{
+  "units": "mm",
+  "entities": [
+    {
+      "kind": "rect",
+      "id": "r",
+      "corner": [
+        0,
+        0
+      ],
+      "width": 60,
+      "height": 40
+    }
+  ],
+  "features": [
+    {
+      "kind": "hole",
+      "id": "h",
+      "center": [
+        30,
+        20
+      ],
+      "diameter": 8
+    }
+  ],
+  "ops": []
+}

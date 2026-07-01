@@ -28,7 +28,10 @@ class RenderRequest(BaseModel):
 
 
 def _run_openscad(scad_path: Path, out_path: Path, *, export_format: str, camera: str) -> None:
+    # OpenSCAD PNG preview needs an X display; xvfb-run provides headless GLX.
     cmd = [
+        "xvfb-run",
+        "-a",
         "openscad",
         "-o",
         str(out_path),
