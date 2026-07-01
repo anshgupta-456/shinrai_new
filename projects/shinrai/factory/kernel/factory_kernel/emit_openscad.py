@@ -120,7 +120,12 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
     if model.extrude_profile and model.extrude_height is not None:
         pid = model.extrude_profile
         hn = _var_name("extrude_h", pid)
-        lines.append(f"{hn} = {_fmt_num(model.extrude_height)};  // extrude height")
+        height_note = (
+            "preview thin solid (2D sketch → 3D viewer)"
+            if model.preview_solidified
+            else "extrude height"
+        )
+        lines.append(f"{hn} = {_fmt_num(model.extrude_height)};  // {height_note}")
         lines.append("")
         if profile_module is None:
             # Fallback: first rect

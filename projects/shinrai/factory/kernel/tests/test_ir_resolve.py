@@ -49,6 +49,19 @@ def test_circle_emit_diameter(diameter: float) -> None:
     assert f"diameter_c = {val}" in scad
 
 
+def test_2d_only_profile_gets_preview_extrude() -> None:
+    data = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "r", "corner": [0, 0], "width": 50, "height": 30}],
+        "ops": [],
+    }
+    ir = parse_sketch_ir(data).ir
+    model = resolve(ir)
+    assert model.preview_solidified is True
+    assert model.extrude_profile == "r"
+    assert model.extrude_height == 2.0
+
+
 def test_hole_diameter_dimension_override() -> None:
     data = {
         "units": "mm",

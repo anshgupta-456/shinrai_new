@@ -29,12 +29,16 @@ export function irToDraft(ir: Record<string, unknown> | null | undefined): Facto
     const h = Number(rect.height) || 60;
     const cx = hole?.center?.[0] ?? w / 2;
     const cy = hole?.center?.[1] ?? h / 2;
+    const meta = (ir?.metadata as Record<string, unknown> | undefined) ?? {};
+    const metaHeight = Number(meta.thickness ?? meta.preview_extrude_height);
+    const defaultExtrude = units === "in" ? 0.08 : 2;
     return {
         units,
         plateId: String(rect.id ?? "plate"),
         width: w,
         height: h,
-        extrudeHeight: Number(extrude?.height) || 10,
+        extrudeHeight:
+            Number(extrude?.height) || (metaHeight > 0 ? metaHeight : defaultExtrude),
         hasHole: Boolean(hole),
         holeId: String(hole?.id ?? "h1"),
         holeDiameter: Number(hole?.diameter) || 8,

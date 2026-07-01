@@ -46,6 +46,10 @@ class ResolvedHole:
     diameter: float
 
 
+DEFAULT_PREVIEW_HEIGHT_MM = 2.0
+DEFAULT_PREVIEW_HEIGHT_IN = 0.08
+
+
 @dataclass
 class ResolvedModel:
     units: str
@@ -57,6 +61,52 @@ class ResolvedModel:
     extrude_height: float | None = None
     revolve_profile: str | None = None
     revolve_angle: float | None = None
+    preview_solidified: bool = False
+
+
+def _primary_profile_id(ir: SketchIR) -> str | None:
+    """Pick the main 2D profile entity for preview extrude."""
+    for kind in ("rect", "polygon", "circle"):
+        for ent in ir.entities:
+            if ent.kind == kind:
+                return ent.id
+    return None
+
+
+def _infer_preview_extrude_height(ir: SketchIR) -> float:
+    """Default slab thickness so 2D sketches still render as 3D solids."""
+    meta = ir.metadata or {}
+    for key in ("preview_extrude_height", "thickness", "extrude_height"):
+        raw = meta.get(key)
+        if raw is None:
+            continue
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            return value
+
+    for dim in ir.dimensions:
+        target = dim.target.lower()
+        if target in {"thickness", "t", "depth", "extrude", "height"} or target.endswith(".t"):
+            if dim.type == "linear" and dim.value > 0:
+                return float(dim.value)
+
+    units = ir.units.value if hasattr(ir.units, "value") else str(ir.units)
+    return DEFAULT_PREVIEW_HEIGHT_IN if units == "in" else DEFAULT_PREVIEW_HEIGHT_MM
+
+
+def _apply_preview_solid(model: ResolvedModel, ir: SketchIR) -> None:
+    """2D-only sketches get a thin linear_extrude so OpenSCAD preview is 3D."""
+    if model.extrude_profile or model.revolve_profile:
+        return
+    profile_id = _primary_profile_id(ir)
+    if not profile_id:
+        return
+    model.extrude_profile = profile_id
+    model.extrude_height = _infer_preview_extrude_height(ir)
+    model.preview_solidified = True
 
 
 def _apply_dimensions(ir: SketchIR) -> None:
@@ -142,4 +192,5 @@ def resolve(ir: SketchIR) -> ResolvedModel:
             model.revolve_profile = op.profile
             model.revolve_angle = float(op.angle)
 
+    _apply_preview_solid(model, working)
     return model
