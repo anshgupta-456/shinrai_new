@@ -124,7 +124,7 @@ function ingestFileWithProgress(
 const RESUME_IDLE_MS = 30_000;
 
 export default function AssistantPage() {
-    const { session, product, messages } = useApp();
+    const { session, product, messages, locale } = useApp();
     const router = useRouter();
     const searchParams = useSearchParams();
     const [chats, setChats] = useState<ChatRow[]>([]);
@@ -367,7 +367,7 @@ export default function AssistantPage() {
         try {
             abortRef.current = new AbortController();
             await postTurn(
-                { token: session.token, product, signal: abortRef.current.signal },
+                { token: session.token, product, locale, signal: abortRef.current.signal },
                 chatId,
                 text,
                 (ev) => {

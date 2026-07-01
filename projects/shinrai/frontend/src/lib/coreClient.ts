@@ -736,7 +736,14 @@ export async function postTurn(
         headers: headers(opts),
         // web_enabled defaults OFF — outbound web access is opt-in per turn (the
         // 🌐 globe toggle in the composer); the BE gates the agent's web tools on it.
-        body: JSON.stringify({ message, web_enabled: webEnabled }),
+        // locale = the FE chrome's EN/JA toggle (NOT the query's language) — the
+        // BE injects it as a UI-locale directive for email/calendar/file READOUTS
+        // only; the agent's default per-turn language still mirrors the message.
+        body: JSON.stringify({
+            message,
+            web_enabled: webEnabled,
+            locale: opts.locale === "ja" ? "ja" : "en",
+        }),
         signal: opts.signal,
     });
     if (!res.ok || !res.body) {

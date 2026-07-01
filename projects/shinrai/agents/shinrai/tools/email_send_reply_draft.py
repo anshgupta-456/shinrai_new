@@ -14,7 +14,16 @@ register_mint_tool(
         "to": {"type": "string", "description": "Recipient address(es), comma-separated."},
         "cc": {"type": "string", "description": "CC address(es), comma-separated (optional)."},
         "subject": {"type": "string", "description": "Reply subject line."},
-        "body_text": {"type": "string", "description": "The reply body, in the recipient's language."},
+        "body_text": {
+            "type": "string",
+            "description": (
+                "The reply body. LANGUAGE RULE: match the language of the ORIGINAL "
+                "email you are replying to (the language the sender wrote in), NOT "
+                "the UI locale and NOT necessarily the language the user used to "
+                "instruct you — unless the user explicitly asked for a different "
+                "reply language this turn (e.g. 'reply in English', '英語で返信して')."
+            ),
+        },
     },
     required=["thread_id", "to", "subject", "body_text"],
     title_of=lambda a: f"Reply: {a.get('subject', '')}",

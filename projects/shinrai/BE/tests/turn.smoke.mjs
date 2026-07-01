@@ -268,6 +268,36 @@ await check("chat preview persisted after the final message", async () => {
     assert.equal(chat.last_turn_preview, "こんにちは、SHINRAIです。");
 });
 
+await check("locale gate: defaults to EN when the FE sends no locale", async () => {
+    const before = runtimeCalls.filter((c) => c.kind === "submit").length;
+    const res = await fetch(`${BE}/agent/chats/chat-1/turns`, {
+        method: "POST",
+        headers: H("corporate"),
+        body: JSON.stringify({ message: "no locale field" }),
+    });
+    await readSse(res);
+    const submits = runtimeCalls.filter((c) => c.kind === "submit");
+    const submit = submits[submits.length - 1];
+    assert.equal(submits.length, before + 1);
+    assert.match(submit.body.instructions, /UI LOCALE: EN \(English\)/);
+    assert.doesNotMatch(submit.body.instructions, /UI LOCALE: JA/);
+});
+
+await check("locale gate: JA locale from the FE reaches the persona instructions", async () => {
+    const res = await fetch(`${BE}/agent/chats/chat-1/turns`, {
+        method: "POST",
+        headers: H("corporate"),
+        body: JSON.stringify({ message: "with locale", locale: "ja" }),
+    });
+    await readSse(res);
+    const submits = runtimeCalls.filter((c) => c.kind === "submit");
+    const submit = submits[submits.length - 1];
+    assert.match(submit.body.instructions, /UI LOCALE: JA \(日本語\)/);
+    // the gate is a data line, not an instruction to answer in that language —
+    // the surrounding text must say so (anti-drift guard against a naive read).
+    assert.match(submit.body.instructions, /mirrors\s+THIS MESSAGE's language/);
+});
+
 await check("fail-closed: unconfigured product → plain HTTP 503, runtime untouched", async () => {
     const before = runtimeCalls.length;
     // The edu chat must exist in the edu ns for the route to reach the runtime

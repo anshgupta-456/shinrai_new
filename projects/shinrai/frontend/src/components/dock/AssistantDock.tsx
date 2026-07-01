@@ -61,7 +61,7 @@ function newDockId(page: string): string {
 }
 
 export function AssistantDock({ page, context, suggestions }: AssistantDockProps) {
-    const { session, product, messages } = useApp();
+    const { session, product, messages, locale } = useApp();
     const router = useRouter();
     const [open, setOpen] = useState(false);
     const [wide, setWide] = useState(false);
@@ -104,7 +104,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
     }, [open]); // eslint-disable-line react-hooks/exhaustive-deps -- openDock is stable enough for toggle
 
     if (!session) return null;
-    const opts = { token: session.token, product };
+    const opts = { token: session.token, product, locale };
 
     /** legacy single chat (`dock-email`) stays visible + resumable */
     const isPageChat = (c: ChatRow) =>

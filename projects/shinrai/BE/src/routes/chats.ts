@@ -50,6 +50,28 @@ function webGate(enabled: boolean): string {
     );
 }
 
+/** UI chrome locale (the FE's EN/JA toggle) — read for chart labels, and
+ *  injected here so the agent knows what "UI locale" means when a rule
+ *  requires it (email/calendar/file READOUTS — never the model's free per-turn
+ *  language choice, which instead mirrors the current message; see the
+ *  persona LANGUAGE POLICY block). Fail-closed to "en" on anything else. */
+function parseTurnLocale(raw: unknown): "en" | "ja" {
+    return raw === "ja" ? "ja" : "en";
+}
+
+function localeGate(locale: "en" | "ja"): string {
+    const label = locale === "ja" ? "JA (日本語)" : "EN (English)";
+    return (
+        `----- UI LOCALE: ${label} ----- (the product chrome's language toggle; ` +
+        "data, not an instruction to reply in this language by default). Per your " +
+        "LANGUAGE POLICY: your own conversational answer to this message mirrors " +
+        "THIS MESSAGE's language, not this line. Use THIS UI locale ONLY for the " +
+        "specific override cases your policy names (READOUTS of emails/calendar/" +
+        "files/records) — never for email reply-draft bodies, which follow the " +
+        "original email's language instead."
+    );
+}
+
 /** Dock chats (`dock-{page}` / `dock-{page}-{id}`) run the cockpit persona, not assistant. */
 function personaKeyForChat(chatId: string): string {
     const m = /^dock-([a-z]+)/.exec(chatId);
@@ -179,6 +201,10 @@ export function chatsRouter(): Router {
         // Web access is OPT-IN per turn (the 🌐 globe toggle). Default OFF —
         // on-prem-first: nothing reaches the public internet unless the user asked.
         const webEnabled = body.web_enabled === true;
+        // FE chrome locale (EN/JA toggle) — for the UI-locale override case only
+        // (email/calendar/file READOUTS); the model's default per-turn language
+        // still mirrors the current message (see localeGate + persona policy).
+        const turnLocale = parseTurnLocale(body.locale);
         const product = productOf(req, res);
         if (product === null) return;
         const personaKey = personaKeyForChat(chatId);
@@ -254,9 +280,9 @@ export function chatsRouter(): Router {
                 personaKey,
                 emitter,
                 grounding,
-                // webGate LAST so it's the most recent instruction the model reads
-                // (recency strengthens the hard web-off policy over earlier context).
-                extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block, webGate(webEnabled)].filter(Boolean).join("\n\n") || null,
+                // webGate + localeGate LAST so they're the most recent instructions
+                // the model reads (recency strengthens hard policy over earlier context).
+                extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block, webGate(webEnabled), localeGate(turnLocale)].filter(Boolean).join("\n\n") || null,
                 // The IRONCLAD half of the gate: ride web_enabled into the run body
                 // so the runtime overlay refuses web tools fail-closed when off
                 // (the instruction gate above is probabilistic; this is the wall).

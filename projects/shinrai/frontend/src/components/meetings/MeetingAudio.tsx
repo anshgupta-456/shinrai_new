@@ -109,7 +109,7 @@ export function MeetingAudio({
     );
 
     if (!session) return null;
-    const opts = { token: session.token, product };
+    const opts = { token: session.token, product, locale };
 
     const recordings = files.filter(
         (f) => f.kind === "recording" && metaOf(f).meeting_id === meetingId,
