@@ -682,6 +682,21 @@ export interface CalendarEventSummary {
     status: string;
 }
 
+function normalizeCalendarEvent(row: Partial<CalendarEventSummary>): CalendarEventSummary {
+    const startsAt =
+        typeof row.starts_at === "string" && row.starts_at ? row.starts_at : new Date().toISOString();
+    return {
+        event_id: typeof row.event_id === "string" && row.event_id ? row.event_id : `event-${startsAt}`,
+        title: typeof row.title === "string" && row.title ? row.title : "Untitled Event",
+        starts_at: startsAt,
+        ends_at: typeof row.ends_at === "string" && row.ends_at ? row.ends_at : startsAt,
+        location: typeof row.location === "string" ? row.location : "",
+        attendees: Array.isArray(row.attendees) ? row.attendees.filter((v) => typeof v === "string") : [],
+        description: typeof row.description === "string" ? row.description : "",
+        status: typeof row.status === "string" && row.status ? row.status : "confirmed",
+    };
+}
+
 export async function listCalendarEvents(
     opts: ApiOptions,
     from: string,
@@ -694,7 +709,7 @@ export async function listCalendarEvents(
     });
     if (!res.ok) throw new Error(`listCalendarEvents ${res.status}`);
     const data = (await res.json()) as { events: CalendarEventSummary[] };
-    return data.events;
+    return Array.isArray(data.events) ? data.events.map(normalizeCalendarEvent) : [];
 }
 
 /** Drain an SSE response body, invoking onEvent per `data:` frame. Shared by the
