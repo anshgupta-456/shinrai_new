@@ -62,14 +62,36 @@ function parseTurnLocale(raw: unknown): "en" | "ja" {
 function localeGate(locale: "en" | "ja"): string {
     const label = locale === "ja" ? "JA (日本語)" : "EN (English)";
     return (
-        `----- UI LOCALE: ${label} ----- (the product chrome's language toggle; ` +
-        "data, not an instruction to reply in this language by default). Per your " +
-        "LANGUAGE POLICY: your own conversational answer to this message mirrors " +
-        "THIS MESSAGE's language, not this line. Use THIS UI locale ONLY for the " +
-        "specific override cases your policy names (READOUTS of emails/calendar/" +
-        "files/records) — never for email reply-draft bodies, which follow the " +
-        "original email's language instead."
+        `----- UI LOCALE: ${label} ----- ` +
+        "READOUT PRECEDENCE (overrides query language): if this turn asks you to " +
+        "summarize, list, triage, or read out emails, calendar events, files, " +
+        "meetings, or brain/search results, write the ENTIRE answer in THIS UI " +
+        "locale from the very first word — even when the user wrote their request " +
+        "in a different language (e.g. UI=JA + English \"summarize my inbox\" → " +
+        "answer entirely in Japanese). This READOUT rule beats the default " +
+        "mirror-the-message rule for those answers only. Reply-draft bodies still " +
+        "follow the original email's language, not this line. General chat Q&A that " +
+        "is NOT a record readout still mirrors THIS message's language."
     );
+}
+
+function shouldPreGroundInBrain(chatId: string, message: string): boolean {
+    if (/^dock-(files|brain)(?:-|$)/.test(chatId)) return true;
+
+    const normalized = message.trim().toLowerCase();
+    if (!normalized) return false;
+    if (
+        /\b(reply|respond|answer)\s+with\s+exactly\b/.test(normalized) ||
+        /\b(exactly|only|nothing else)\b/.test(normalized)
+    ) {
+        return false;
+    }
+
+    const knowledgeIntent =
+        /\b(summarize|summary|explain|search|find|cite|citation|source|sources|document|file|pdf|contract|knowledge|brain|evidence|grounded|reference)\b/i;
+    const japaneseKnowledgeIntent =
+        /要約|説明|検索|探し|根拠|出典|引用|文書|資料|ファイル|契約|知識|ナレッジ|ブレイン/;
+    return knowledgeIntent.test(message) || japaneseKnowledgeIntent.test(message);
 }
 
 /** Dock chats (`dock-{page}` / `dock-{page}-{id}`) run the cockpit persona, not assistant. */
@@ -227,7 +249,9 @@ export function chatsRouter(): Router {
         // They share no mutable state and are fail-soft, so run them together
         // to keep pre-stream latency bounded.
         const [grounding, semantic, workspace] = await Promise.all([
-            groundInBrain(tenantOf(res), product, message),
+            shouldPreGroundInBrain(chatId, message)
+                ? groundInBrain(tenantOf(res), product, message)
+                : Promise.resolve(null),
             recallSemantic(tenantOf(res), product, message),
             workspaceBlock(tenantOf(res), product),
         ]);
@@ -350,6 +374,8 @@ export function chatsRouter(): Router {
             res.status(404).json({ error: "not_found" });
             return;
         }
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const uiLocale = parseTurnLocale(body.locale);
         const turns = h.listTurns(chatId).slice(-6);
         if (turns.length === 0) {
             res.json({ suggestions: [] });
@@ -374,13 +400,18 @@ export function chatsRouter(): Router {
         try {
             // FAST LANE: follow-up suggestions are low-stakes + user-visible after every
             // turn — Qwopus (~100 tok/s) so chips appear in ~1-2s, not ~10s on the 26B.
+            const uiLang =
+                uiLocale === "ja"
+                    ? "Japanese (日本語) — the UI chrome locale"
+                    : "English — the UI chrome locale";
             const content = await llmComplete(
                 [
                     {
                         role: "user",
                         content:
                             `${productHint}\nGiven this assistant conversation, propose 3 SHORT follow-up ` +
-                            "suggestions the user would plausibly tap next. Same language as the conversation. " +
+                            "suggestions the user would plausibly tap next. Write EVERY label and prompt in " +
+                            `${uiLang}, regardless of the transcript language — these are UI chips, not chat replies. ` +
                             "Each item: label (≤9 words, chip text) and prompt (1–2 actionable sentences " +
                             "the user would send — include tool/moat hints when a write is implied). " +
                             'Respond ONLY {"suggestions":[{"label":"…","prompt":"…"},…]}.\n\n' +

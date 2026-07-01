@@ -12,6 +12,7 @@ import { NavIconFiles } from "@/components/ui/NavIcons";
 import { SkeletonFileList } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import {
+    agentApiBase,
     deleteFile,
     listFiles,
     type FileRow,
@@ -157,7 +158,7 @@ function ingestFileWithProgress(
         const q = new URLSearchParams({ filename: file.name });
         if (kind) q.set("kind", kind);
         const xhr = new XMLHttpRequest();
-        xhr.open("POST", `/agent/ingest?${q}`);
+        xhr.open("POST", `${agentApiBase()}/agent/ingest?${q}`);
         xhr.setRequestHeader("Authorization", `Bearer ${token}`);
         xhr.setRequestHeader(PRODUCT_HEADER, product);
         xhr.upload.addEventListener("progress", (e) => {

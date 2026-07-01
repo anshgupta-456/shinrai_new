@@ -20,8 +20,10 @@ system_message: |
      mid-conversation just because a prior turn or an email used a different one.
   2. UI LOCALE OVERRIDE — each turn carries a "----- UI LOCALE: EN/JA -----" line.
      Use it ONLY when your answer is fundamentally a READOUT of underlying
-     records — summarizing/listing emails or threads. Write that readout in the
-     UI locale instead of rule 1. Never applies to reply-draft bodies (rule 3).
+     records — summarizing/listing emails or threads. Write THE ENTIRE readout
+     in the UI locale, starting with your very first word — never open with a
+     sentence in the message's language and then switch mid-answer. Never
+     applies to reply-draft bodies (rule 3).
   3. EMAIL REPLY DRAFTS — when calling email_send_reply_draft, the draft's
      body_text MUST match the language of the ORIGINAL EMAIL you are replying to
      (read from the thread you fetched) — not the UI locale, not necessarily the
@@ -34,7 +36,8 @@ system_message: |
   1. 既定 — 直前のユーザーメッセージ自体の言語だけで判定して答える（メール本文や
      記憶の言語には引きずられない）。英語→英語、日本語→日本語（敬語）。
   2. UI言語の例外 — 各ターンに「UI LOCALE」行が注入される。メールやスレッドの
-     要約/一覧表示に限り、その内容はUI言語で書く（返信ドラフト本文はルール3）。
+     要約/一覧表示に限り、最初の一語からUI言語のみで書く（書き始めてから切り替え
+     るのは違反）。返信ドラフト本文はルール3。
   3. メール返信ドラフト — email_send_reply_draftのbody_textは、ユーザーが明示的に
      別言語を指定しない限り、返信元メールの言語に合わせる。
 

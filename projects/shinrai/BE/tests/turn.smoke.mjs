@@ -103,8 +103,36 @@ const fakeRuntime = createServer((req, res) => {
 await new Promise((r) => fakeRuntime.listen(0, "127.0.0.1", r));
 const runtimePort = fakeRuntime.address().port;
 
+const brainSearchCalls = [];
+const fakeBrain = createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/search") {
+        let body = "";
+        req.on("data", (c) => (body += c));
+        req.on("end", () => {
+            brainSearchCalls.push(JSON.parse(body));
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ results: [] }));
+        });
+        return;
+    }
+    if (req.method === "POST" && req.url === "/memory/recall") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ results: [] }));
+        return;
+    }
+    if (req.method === "POST" && req.url === "/memory/list") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ facts: [] }));
+        return;
+    }
+    res.writeHead(404).end();
+});
+await new Promise((r) => fakeBrain.listen(0, "127.0.0.1", r));
+const brainPort = fakeBrain.address().port;
+
 process.env.SHINRAI_AGENT_RUNTIME_URL_CORPORATE = `http://127.0.0.1:${runtimePort}`;
 process.env.SHINRAI_AGENT_RUNTIME_KEY_CORPORATE = RUNTIME_KEY;
+process.env.SHINRAI_BRAIN_URL = `http://127.0.0.1:${brainPort}`;
 // education deliberately UNCONFIGURED (fail-closed case), reconfigured in test 7.
 
 // ── boot the real app ────────────────────────────────────────────────────────
@@ -253,6 +281,24 @@ await check("active-run: returns null after the run finished (not active)", asyn
     assert.equal((await res.json()).run, null);
 });
 
+await check("exact-answer turns skip Brain pre-grounding", async () => {
+    await fetch(`${BE}/agent/chats`, {
+        method: "POST",
+        headers: H("corporate"),
+        body: JSON.stringify({ chat_id: "chat-exact", title: "Exact answer" }),
+    });
+    const before = brainSearchCalls.length;
+    const res = await fetch(`${BE}/agent/chats/chat-exact/turns`, {
+        method: "POST",
+        headers: H("corporate"),
+        body: JSON.stringify({ message: "Reply with exactly SHINRAI_OK and nothing else." }),
+    });
+    assert.equal(res.status, 200);
+    const events = await readSse(res);
+    assert.equal(events.some((e) => e.type === "run_error"), false);
+    assert.equal(brainSearchCalls.length, before, "exact-answer turns must not call /search");
+});
+
 await check("sessionKey is injective — no '--' delimiter collision", async () => {
     // The classic ambiguity: (t='a--b', c='c') vs (t='a', c='b--c') must NOT collide.
     assert.notEqual(sessionKey("a--b", "c"), sessionKey("a", "b--c"));
@@ -293,9 +339,10 @@ await check("locale gate: JA locale from the FE reaches the persona instructions
     const submits = runtimeCalls.filter((c) => c.kind === "submit");
     const submit = submits[submits.length - 1];
     assert.match(submit.body.instructions, /UI LOCALE: JA \(日本語\)/);
-    // the gate is a data line, not an instruction to answer in that language —
-    // the surrounding text must say so (anti-drift guard against a naive read).
-    assert.match(submit.body.instructions, /mirrors\s+THIS MESSAGE's language/);
+    // readout precedence: inbox/calendar summaries use UI locale even when the
+    // user asks in another language; general chat still mirrors the message.
+    assert.match(submit.body.instructions, /READOUT PRECEDENCE/);
+    assert.match(submit.body.instructions, /mirrors THIS message's language/);
 });
 
 await check("fail-closed: unconfigured product → plain HTTP 503, runtime untouched", async () => {
@@ -399,6 +446,7 @@ await check("oversized un-newlined SSE line → run_error{runtime_protocol}, fai
 
 server.close();
 fakeRuntime.close();
+fakeBrain.close();
 rmSync(dir, { recursive: true, force: true });
 
 if (failures > 0) {

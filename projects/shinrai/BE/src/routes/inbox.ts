@@ -8,7 +8,12 @@ import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "../lib/google/client.ts";
 import * as gmail from "../lib/google/gmail.ts";
 import { upsertThreadDetail } from "../lib/google/sync.ts";
-import { overviewFromCache, parseUiLocale, summarizeThreadForReader } from "../lib/google/triage.ts";
+import {
+    overviewFromCache,
+    overviewMatchesLocale,
+    parseUiLocale,
+    summarizeThreadForReader,
+} from "../lib/google/triage.ts";
 import type { ShinraiHandle } from "../types/shinraiDb.d.ts";
 
 /** Defensive JSON-array parse of a persisted TEXT column. A malformed value must
@@ -79,6 +84,7 @@ export function inboxRouter(): Router {
         const h = getDb().open(tenantOf(res), product);
         const rows = h.listInboxThreads(max);
         if (rows.length === 0) return false;
+        const uiLocale = parseUiLocale(req.query.locale ?? req.query.lang);
         const latestByThread = h.mapLatestMessageIdsForThreads(rows.map((t) => t.thread_id));
         const caches = h.getEmailAiCaches([...new Set(latestByThread.values())]);
         res.setHeader("Cache-Control", "no-store");
@@ -86,6 +92,7 @@ export function inboxRouter(): Router {
             threads: rows.map((t) => {
                 const messageId = latestByThread.get(t.thread_id);
                 const cache = messageId ? caches.get(messageId) : undefined;
+                const summaryMatches = cache ? overviewMatchesLocale(cache, uiLocale) : false;
                 return {
                     thread_id: t.thread_id,
                     subject: t.subject,
@@ -97,7 +104,7 @@ export function inboxRouter(): Router {
                     ...(cache
                         ? {
                               triage: {
-                                  summary: cache.summary,
+                                  ...(summaryMatches ? { summary: cache.summary } : {}),
                                   urgency: cache.urgency,
                                   is_spam: cache.is_spam === 1,
                                   suggested_reply: cache.suggested_reply,

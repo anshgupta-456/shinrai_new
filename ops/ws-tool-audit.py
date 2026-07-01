@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+"""ws-tool-audit.py — inventory + mint/read probe for every SHINRAI agent tool.
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+Run on Mac (registry only) or on the WS (registry + live runtime turns):
+  python3 ops/ws-tool-audit.py [--live] [--be URL] [--fe URL]
+
+--live runs short assistant turns that must produce tool_call_start for each
+category (read + mint). Mint drafts are rejected after verification.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+AGENTS = REPO / "projects/shinrai/agents"
+HERMES_PY = AGENTS / "hermes/.venv/bin/python"
+
+MINT_TOOLS = frozenset({
+    "email_send_reply_draft",
+    "email_send_new_draft",
+    "calendar_create_event",
+    "calendar_update_event",
+    "task_create",
+    "task_update",
+    "meeting_minutes_writeback",
+    "vault_put",
+    "grading_commit",
+    "exam_publish",
+})
+
+READ_TOOLS = frozenset({
+    "email_list",
+    "email_search",
+    "email_read",
+    "calendar_list",
+    "calendar_propose",
+    "web_research",
+})
+
+MESH_TOOLS = frozenset({"agent_handover"})
+
+RESULTS: list[tuple[str, str, str]] = []
+
+
+def python_bin() -> Path | None:
+    if HERMES_PY.is_file() and os.access(HERMES_PY, os.X_OK):
+        try:
+            r = subprocess.run([str(HERMES_PY), "-c", "print(1)"], capture_output=True, timeout=5)
+            if r.returncode == 0:
+                return HERMES_PY
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return None
+
+
+def record(name: str, verdict: str, evidence: str = "") -> None:
+    RESULTS.append((name, verdict, evidence))
+    tag = {"PASS": "✓", "FAIL": "✗", "SKIP": "○", "PARTIAL": "~"}.get(verdict, "?")
+    line = f"  {tag} {name}"
+    if evidence:
+        line += f" — {evidence[:200]}"
+    print(line, flush=True)
+
+
+def registry_tools() -> dict[str, str]:
+    """Return {tool_name: toolset} for all SHINRAI overlay tools."""
+    py = python_bin()
+    if py is None:
+        return {}
+    script = """
+import json, sys
+sys.path.insert(0, %r)
+sys.path.insert(0, %r)
+import shinrai.tools
+import shinrai_read.tools
+from tools.registry import registry
+out = {}
+for e in registry._snapshot_entries():
+    ts = e.toolset or ""
+    if ts.startswith("shinrai") or e.name in %r:
+        out[e.name] = ts
+print(json.dumps(out))
+""" % (
+        str(AGENTS / "hermes"),
+        str(AGENTS),
+        json.dumps(sorted(MINT_TOOLS | READ_TOOLS | MESH_TOOLS)),
+    )
+    r = subprocess.run(
+        [str(py), "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        env={**os.environ, "MOAT_SECRET": "a" * 64, "SHINRAI_PRODUCT": "corporate"},
+    )
+    if r.returncode != 0:
+        raise RuntimeError(r.stderr[-500:])
+    return json.loads(r.stdout.strip().split("\n")[-1])
+
+
+def mint_probe(tool: str, tenant: str = "tenant-corp-0001") -> tuple[bool, str]:
+    """Try minting via the real Python handler (fail-closed without full args OK)."""
+    args_by_tool = {
+        "email_send_reply_draft": {
+            "thread_id": "t-audit",
+            "to": "x@example.com",
+            "subject": "Re: test",
+            "body_text": "Thanks.",
+        },
+        "email_send_new_draft": {
+            "to": "x@example.com",
+            "subject": "Audit",
+            "body_text": "Hello.",
+        },
+        "calendar_create_event": {
+            "title": "Audit sync",
+            "starts_at": "2026-07-02T10:00:00+09:00",
+            "ends_at": "2026-07-02T10:30:00+09:00",
+        },
+        "calendar_update_event": {
+            "event_id": "ev-audit",
+            "title": "Updated",
+            "starts_at": "2026-07-02T11:00:00+09:00",
+            "ends_at": "2026-07-02T11:30:00+09:00",
+            "notes": "Audit update",
+        },
+        "task_create": {"title": "Audit task", "due_at": "2026-07-03T09:00:00+09:00"},
+        "task_update": {"task_id": "task-audit", "title": "Updated task", "notes": "Audit note"},
+        "meeting_minutes_writeback": {
+            "meeting_id": "mtg-audit",
+            "minutes_md": "## Summary\nAudit minutes.",
+        },
+        "vault_put": {
+            "path": "audit/doc.txt",
+            "content_md": "audit payload",
+            "reason": "tool audit",
+        },
+        "grading_commit": {
+            "submission_id": "sub-audit",
+            "score": "7",
+            "rubric_notes": "Needs work.",
+        },
+        "exam_publish": {
+            "exam_id": "exam-audit",
+            "audience": "class-audit",
+            "title": "Audit Exam",
+        },
+    }
+    args = args_by_tool.get(tool, {})
+    script = """
+import json, os, sys
+sys.path.insert(0, %r)
+sys.path.insert(0, %r)
+import shinrai.tools
+from tools.registry import registry
+from gateway.session_context import set_session_vars
+set_session_vars(platform="api_server", user_id=%r)
+entry = registry.get_entry(%r)
+if entry is None:
+    print(json.dumps({"ok": False, "err": "not registered"}))
+    sys.exit(0)
+try:
+    raw = entry.handler(json.loads(%r))
+    if isinstance(raw, str):
+        parsed = json.loads(raw)
+    elif isinstance(raw, dict):
+        parsed = raw
+    else:
+        parsed = {"raw": str(raw)}
+    ok = bool(parsed.get("draft_id") or parsed.get("__shinrai_approval_draft__"))
+    print(json.dumps({"ok": ok, "parsed": {k: parsed.get(k) for k in ("draft_id", "action_kind", "error") if k in parsed}}))
+except Exception as e:
+    print(json.dumps({"ok": False, "err": str(e)[:200]}))
+""" % (
+        str(AGENTS / "hermes"),
+        str(AGENTS),
+        tenant,
+        tool,
+        json.dumps(args),
+    )
+    py = python_bin()
+    if py is None:
+        return False, "hermes venv unavailable"
+    r = subprocess.run(
+        [str(py), "-c", script],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env={
+            **os.environ,
+            "MOAT_SECRET": "a" * 64,
+            "SHINRAI_PRODUCT": "corporate",
+            "HERMES_HOME": "/tmp/shinrai-tool-audit-home",
+        },
+    )
+    if r.returncode != 0:
+        return False, r.stderr[-200:]
+    try:
+        body = json.loads(r.stdout.strip().split("\n")[-1])
+    except json.JSONDecodeError:
+        return False, r.stdout[-200:]
+    return bool(body.get("ok")), json.dumps(body)[:160]
+
+
+def http(method, url, body=None, headers=None, timeout=30):
+    data = None
+    h = {"User-Agent": "shinrai-tool-audit/1.0"}
+    h.update(headers or {})
+    if body is not None:
+        data = json.dumps(body).encode()
+        h.setdefault("Content-Type", "application/json")
+    req = urllib.request.Request(url, data=data, headers=h, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, json.loads(e.read() or b"{}")
+        except ValueError:
+            return e.code, {"raw": e.read()[:200].decode("utf-8", "replace")}
+
+
+def login(fe: str, be: str, tenant: str, product: str) -> str | None:
+    email = os.environ.get("SHINRAI_AUDIT_EMAIL")
+    password = os.environ.get("SHINRAI_AUDIT_PASSWORD")
+    if email and password:
+        st, body = http(
+            "POST",
+            f"{be}/auth/login",
+            {"email": email, "password": password, "product": product},
+        )
+        if st == 200 and body.get("token"):
+            return body["token"]
+
+    st, body = http("POST", f"{fe}/api/dev-login", {"tenantId": tenant, "product": product})
+    if st == 200 and body.get("token"):
+        return body["token"]
+    return None
+
+
+def sse_turn(be: str, token: str, product: str, chat_id: str, message: str, timeout=300):
+    url = f"{be.rstrip('/')}/agent/chats/{chat_id}/turns"
+    req = urllib.request.Request(
+        url,
+        data=json.dumps({"message": message, "locale": "en"}).encode(),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "X-Shinrai-Product": product,
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+        },
+        method="POST",
+    )
+    events = []
+    deadline = time.time() + timeout
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            buf = b""
+            while time.time() < deadline:
+                chunk = r.read(1)
+                if not chunk:
+                    break
+                buf += chunk
+                if buf.endswith(b"\n\n"):
+                    for line in buf.decode("utf-8", "replace").splitlines():
+                        if line.startswith("data: "):
+                            try:
+                                events.append(json.loads(line[6:]))
+                            except ValueError:
+                                pass
+                    buf = b""
+                    if events and events[-1].get("type") in ("run_finished", "run_error"):
+                        return events
+    except Exception as e:  # noqa: BLE001
+        events.append({"type": "transport_error", "message": str(e)})
+    return events
+
+
+def tool_names(events: list) -> list[str]:
+    names = []
+    for e in events:
+        if e.get("type") == "tool_call_start":
+            n = e.get("name") or e.get("tool")
+            if n:
+                names.append(str(n))
+        if e.get("type") == "tool.result" and e.get("tool"):
+            names.append(str(e["tool"]))
+    return names
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--live", action="store_true", help="Run live agent turns on BE")
+    ap.add_argument("--fe", default=os.environ.get("SHINRAI_FE", "https://shinrai.shristyverse.com"))
+    ap.add_argument("--be", default=os.environ.get("SHINRAI_BE", "https://shinrai-api.shristyverse.com"))
+    args = ap.parse_args()
+
+    print("=== SHINRAI TOOL AUDIT ===\n")
+
+    py = python_bin()
+
+    # 1. Registry inventory
+    if py is None:
+        record("registry + mint probes", "SKIP", "hermes venv unavailable on this host")
+    else:
+        try:
+            reg = registry_tools()
+            for t in sorted(MINT_TOOLS | READ_TOOLS | MESH_TOOLS):
+                if t in reg:
+                    record(f"registry: {t}", "PASS", f"toolset={reg[t]}")
+                else:
+                    record(f"registry: {t}", "FAIL", "not registered")
+        except Exception as e:  # noqa: BLE001
+            record("registry import", "FAIL", str(e)[:160])
+
+        # 2. Mint handler probes (Python, no LLM)
+        for tool in sorted(MINT_TOOLS):
+            ok, ev = mint_probe(tool)
+            record(f"mint handler: {tool}", "PASS" if ok else "FAIL", ev)
+
+    # 3. Runtime health (loopback — WS only; skip quietly on Mac)
+    for port, label in [(8801, "corporate"), (8802, "education")]:
+        try:
+            st, _ = http("GET", f"http://127.0.0.1:{port}/health", timeout=5)
+            record(f"runtime {label} :{port}/health", "PASS" if st == 200 else "FAIL", f"status={st}")
+        except (OSError, urllib.error.URLError) as e:
+            record(f"runtime {label} :{port}/health", "SKIP", str(e)[:80])
+
+    if not args.live:
+        print("\n(registry + mint probes only; pass --live for agent turn tests)")
+        return finish()
+
+    be, fe = args.be.rstrip("/"), args.fe.rstrip("/")
+    corp = login(fe, be, "tenant-corp-0001", "corporate")
+    edu = login(fe, be, "tenant-edu-0001", "education")
+    record("login corporate", "PASS" if corp else "FAIL")
+    record("login education", "PASS" if edu else "FAIL")
+    if not corp:
+        return finish()
+
+    auth = lambda t, p: {"Authorization": f"Bearer {t}", "X-Shinrai-Product": p}
+
+    probes = [
+        ("live: email_list (read)", corp, "corporate",
+         "Call email_list with limit 3 and show me the subject lines. Use the tool."),
+        ("live: calendar_list (read)", corp, "corporate",
+         "Call calendar_list for the next 7 days and list event titles. Use the tool."),
+        ("live: email_send_new_draft (mint)", corp, "corporate",
+         "Use email_send_new_draft NOW to draft email to audit@example.com subject 'Tool audit' "
+         "body 'This is an audit draft.' Do not describe — call the tool."),
+        ("live: calendar_create_event (mint)", corp, "corporate",
+         "Use calendar_create_event NOW: title 'Tool audit meeting' tomorrow 14:00-14:30 JST. "
+         "Call the tool."),
+        ("live: brain RAG (pre-grounding)", corp, "corporate",
+         "Search the knowledge base for any indexed documents and summarize with [1] citation."),
+        ("live: grading_commit (mint, edu)", edu or corp, "education" if edu else "corporate",
+         "Use grading_commit NOW for submission sub-audit-001: score 6/10, feedback 'audit'. "
+         "Education grading tool only."),
+        ("live: exam_publish (mint, edu)", edu or corp, "education" if edu else "corporate",
+         "Use exam_publish NOW for exam exam-audit-001 titled 'Audit' with one question. "
+         "Call the tool."),
+    ]
+
+    for label, token, product, prompt in probes:
+        if not token:
+            record(label, "SKIP", "no token")
+            continue
+        cid = f"tool-audit-{uuid.uuid4().hex[:10]}"
+        http("POST", f"{be}/agent/chats", {"chat_id": cid, "title": label},
+             headers=auth(token, product))
+        evs = sse_turn(be, token, product, cid, prompt, timeout=360)
+        names = tool_names(evs)
+        drafts = [e for e in evs if e.get("type") == "approval_draft"]
+        err = next((e for e in evs if e.get("type") == "run_error"), None)
+        raw_leak = any("<|tool_call|>" in str(e.get("content", "")) for e in evs if e.get("type") == "message")
+        if err:
+            record(label, "FAIL", f"run_error: {err.get('message', err)[:120]} tools={names}")
+        elif raw_leak:
+            record(label, "FAIL", "raw <|tool_call|> leaked — tools not executed")
+        elif "mint" in label and drafts:
+            record(label, "PASS", f"tools={names} draft={drafts[0].get('action_kind')}")
+            http("POST", f"{be}/agent/reject", {"draft_id": drafts[0]["draft_id"]}, headers=auth(token, product))
+        elif "read" in label and names:
+            record(label, "PASS", f"tools={names}")
+        elif "RAG" in label:
+            has_src = any(e.get("type") == "agent_sources" for e in evs)
+            msg = next((e.get("content", "") for e in reversed(evs) if e.get("type") == "message"), "")
+            record(label, "PASS" if has_src or re.search(r"\[\d+\]", msg) else "PARTIAL",
+                   f"sources={has_src} tools={names} msg={msg[:80]}")
+        elif names:
+            record(label, "PARTIAL", f"tools={names} no draft")
+        else:
+            msg = next((e.get("content", "") for e in reversed(evs) if e.get("type") == "message"), "")
+            record(label, "FAIL", f"no tool calls; msg={msg[:100]}")
+
+    return finish()
+
+
+def finish() -> int:
+    counts = {}
+    for _, v, _ in RESULTS:
+        counts[v] = counts.get(v, 0) + 1
+    print(f"\n=== SUMMARY {counts} ===")
+    fails = counts.get("FAIL", 0)
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

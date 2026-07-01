@@ -1,0 +1,7 @@
+# Override llm-genius docker → host Gemma 4 QAT agent stack
+services:
+  core-be:
+    environment:
+      SHINRAI_GENIUS_URL: http://host.docker.internal:8090/v1
+      SHINRAI_FASTLANE_URL: http://host.docker.internal:8004/v1
+      SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET}

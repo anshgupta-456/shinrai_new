@@ -1231,3 +1231,26 @@ test("invariant: a non-spam candidate triage still mints ZERO pending drafts (dr
         f.restore();
     }
 });
+
+// ── locale policy: UI-locale summaries vs sender-language replies ────────────
+
+test("overviewMatchesLocale: legacy cache without output_locale is treated as English", async () => {
+    const { overviewMatchesLocale } = await import("../../src/lib/google/triage.ts");
+    const legacy = { model_meta: "{}" };
+    assert.equal(overviewMatchesLocale(legacy, "en"), true);
+    assert.equal(overviewMatchesLocale(legacy, "ja"), false);
+});
+
+test("overviewMatchesLocale: cached ja overview matches ja UI only", async () => {
+    const { overviewMatchesLocale } = await import("../../src/lib/google/triage.ts");
+    const ja = { model_meta: JSON.stringify({ output_locale: "ja" }) };
+    assert.equal(overviewMatchesLocale(ja, "ja"), true);
+    assert.equal(overviewMatchesLocale(ja, "en"), false);
+});
+
+test("buildMessages: {ui_locale} token resolves to Japanese label for ja triage", async () => {
+    const { buildMessages, TRIAGE_OVERVIEW_SIG } = await import("../../src/lib/prompts.ts");
+    const msgs = buildMessages(TRIAGE_OVERVIEW_SIG, { Body: "test" }, "ja");
+    assert.match(msgs[0]!.content, /Japanese \(日本語/);
+    assert.match(msgs[0]!.content, /Write ALL bullets in Japanese/);
+});

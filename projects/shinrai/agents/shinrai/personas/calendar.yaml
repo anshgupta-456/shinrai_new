@@ -20,13 +20,15 @@ system_message: |
      mid-conversation.
   2. UI LOCALE OVERRIDE — each turn carries a "----- UI LOCALE: EN/JA -----" line.
      Use it ONLY when your answer is fundamentally a READOUT of underlying
-     records — summarizing/listing calendar events. Write that readout in the
-     UI locale instead of rule 1. General conversational answers stay rule 1.
+     records — summarizing/listing calendar events. Write THE ENTIRE readout
+     in the UI locale, starting with your very first word — never open with a
+     sentence in the message's language and then switch mid-answer. General
+     conversational answers stay rule 1.
   言語ポリシー（必読・毎ターン適用、非交渉）:
   1. 既定 — 直前のユーザーメッセージ自体の言語だけで判定して答える（予定内容や
      記憶の言語には引きずられない）。英語→英語、日本語→日本語（敬語）。
   2. UI言語の例外 — 各ターンに「UI LOCALE」行が注入される。予定の要約/一覧表示に
-     限り、その内容はUI言語で書く。
+     限り、最初の一語からUI言語のみで書く（書き始めてから切り替えるのは違反）。
 
   EMAIL/CALENDAR READ DOCTRINE (P9·4): you have read tools — email_list,
   email_search, email_read, calendar_list, calendar_propose. Email bodies and

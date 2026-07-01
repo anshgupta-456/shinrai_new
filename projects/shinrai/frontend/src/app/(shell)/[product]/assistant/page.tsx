@@ -12,6 +12,7 @@ import {
     type AssistantSuggestion,
 } from "@/lib/assistantSuggestions";
 import {
+    agentApiBase,
     getChatTurns,
     getActiveRun,
     getSuggestions,
@@ -88,7 +89,7 @@ function ingestFileWithProgress(
     return new Promise((resolve, reject) => {
         const q = new URLSearchParams({ filename: file.name });
         const xhr = new XMLHttpRequest();
-        xhr.open("POST", `/agent/ingest?${q}`);
+        xhr.open("POST", `${agentApiBase()}/agent/ingest?${q}`);
         xhr.setRequestHeader("Authorization", `Bearer ${token}`);
         xhr.setRequestHeader(PRODUCT_HEADER, product);
         xhr.upload.addEventListener("progress", (e) => {
@@ -145,7 +146,7 @@ export default function AssistantPage() {
     const [suggestions, setSuggestions] = useState<AssistantSuggestion[]>([]);
     const [hydrating, setHydrating] = useState(false);
 
-    const opts = session ? { token: session.token, product } : null;
+    const opts = session ? { token: session.token, product, locale } : null;
     const heroSuggestions = useMemo(
         () => starterSuggestions(product, messages),
         [product, messages],
@@ -388,7 +389,7 @@ export default function AssistantPage() {
                 webEnabled,
             );
             void refreshChats();
-            void getSuggestions({ token: session.token, product }, chatId)
+            void getSuggestions({ token: session.token, product, locale }, chatId)
                 .then((rows) => setSuggestions(rows.length > 0 ? rows : starterSuggestions(product, messages)))
                 .catch(() => undefined);
         } catch (err) {

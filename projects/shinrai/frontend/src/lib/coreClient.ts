@@ -171,6 +171,13 @@ export async function deleteFile(opts: ApiOptions, fileId: string): Promise<void
     if (!res.ok && res.status !== 404) throw new Error(`deleteFile ${res.status}`);
 }
 
+/** Direct API origin — bypasses the Next.js rewrite (long ingest/OCR uploads
+ *  hang up the FE proxy with ECONNRESET → opaque "500 Internal Server Error"). */
+export function agentApiBase(): string {
+    if (typeof window === "undefined") return "";
+    return process.env.NEXT_PUBLIC_SHINRAI_API_BASE || "https://shinrai-api.shristyverse.com";
+}
+
 /** Upload raw bytes → BE parses via the ingest sidecar + indexes GBrain. */
 export async function ingestFile(
     opts: ApiOptions,
@@ -179,7 +186,8 @@ export async function ingestFile(
 ): Promise<{ file: FileRow; chunks_indexed: number }> {
     const q = new URLSearchParams({ filename: file.name });
     if (kind) q.set("kind", kind);
-    const res = await apiFetch(`/agent/ingest?${q}`, {
+    const url = `${agentApiBase()}/agent/ingest?${q}`;
+    const res = await fetch(url, {
         method: "POST",
         headers: {
             Authorization: `Bearer ${opts.token}`,
@@ -188,6 +196,7 @@ export async function ingestFile(
         },
         body: file,
     });
+    if (res.status === 401) notifyUnauthorized();
     if (!res.ok) {
         const detail = await res.text();
         throw new Error(`ingest ${res.status}: ${detail.slice(0, 160)}`);
@@ -321,6 +330,7 @@ export async function getSuggestions(
     const res = await apiFetch(`/agent/chats/${encodeURIComponent(chatId)}/suggest`, {
         method: "POST",
         headers: headers(opts),
+        body: JSON.stringify({ locale: opts.locale === "ja" ? "ja" : "en" }),
     });
     if (!res.ok) return [];
     const data = (await res.json()) as { suggestions?: unknown };
@@ -344,11 +354,6 @@ export async function generateMeetingMinutes(
     );
     if (!res.ok) throw new Error(`generateMeetingMinutes ${res.status}`);
     return (await res.json()) as { minutes_md: string; meeting_id: string };
-}
-
-function agentApiBase(): string {
-    if (typeof window === "undefined") return "";
-    return process.env.NEXT_PUBLIC_SHINRAI_API_BASE || "https://shinrai-api.shristyverse.com";
 }
 
 export async function uploadMeetingAudio(
@@ -585,7 +590,7 @@ export async function listInboxThreads(
     folder: EmailFolderId = "inbox",
 ): Promise<InboxThreadSummary[]> {
     const res = await apiFetch(
-        `/agent/inbox/threads?limit=${limit}&folder=${encodeURIComponent(folder)}`,
+        `/agent/inbox/threads?limit=${limit}&folder=${encodeURIComponent(folder)}&${inboxLocaleQuery(opts)}`,
         {
         headers: headers(opts),
         cache: "no-store",
