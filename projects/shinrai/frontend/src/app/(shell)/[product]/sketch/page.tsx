@@ -31,9 +31,8 @@ export default function FactorySketchPage() {
         [session, product],
     );
 
-    const previewSrc = previewBlob;
-
     const [previewBlob, setPreviewBlob] = useState<string | null>(null);
+    const previewSrc = previewBlob;
 
     const loadPreview = useCallback(async (jobId: string) => {
         if (!opts) return;
