@@ -66,9 +66,12 @@ def _parse_json_content(raw: str) -> dict[str, Any]:
     return json.loads(text)
 
 
-# Vision models label dimensions loosely (width/height/length/…). SketchIR's
-# dimension discriminator only accepts linear|diameter|radius, so coerce common
-# aliases and DROP anything unmappable rather than fail the whole extraction.
+# Vision models emit near-SketchIR JSON with loose conventions: entities/ops
+# keyed by "type" instead of the "kind" discriminator, extrude as target/depth
+# instead of profile/height, dimensions as width/height, holes without a center,
+# and holes double-listed as circle entities. Coerce all of it into the strict
+# schema (dropping only the unmappable) so a geometrically-correct extraction is
+# never silently discarded to the OCR-only fallback.
 _DIM_TYPE_ALIASES = {
     "linear": "linear", "length": "linear", "width": "linear", "height": "linear",
     "depth": "linear", "distance": "linear", "size": "linear", "span": "linear",
@@ -76,6 +79,18 @@ _DIM_TYPE_ALIASES = {
     "phi": "diameter", "ø": "diameter", "d": "diameter", "radius": "radius",
     "rad": "radius", "r": "radius",
 }
+_ENTITY_KIND_ALIASES = {
+    "rect": "rect", "rectangle": "rect", "square": "rect", "plate": "rect", "box": "rect",
+    "circle": "circle", "disk": "circle", "round": "circle", "hole": "circle",
+    "polygon": "polygon", "poly": "polygon", "triangle": "polygon",
+    "line": "line", "arc": "arc",
+}
+_EXTRUDE_ALIASES = {"extrude": "extrude", "linear_extrude": "extrude", "extrusion": "extrude"}
+
+
+def _coerce_kind(obj: dict[str, Any], aliases: dict[str, str]) -> str | None:
+    raw = obj.get("kind") or obj.get("type") or ""
+    return aliases.get(str(raw).strip().lower())
 
 
 def _normalize_vision_ir(data: Any) -> Any:
@@ -83,33 +98,81 @@ def _normalize_vision_ir(data: Any) -> Any:
     if not isinstance(data, dict):
         return data
 
-    dims = data.get("dimensions")
-    if isinstance(dims, list):
-        normalized: list[dict[str, Any]] = []
-        for i, d in enumerate(dims):
-            if not isinstance(d, dict):
-                continue
-            mapped = _DIM_TYPE_ALIASES.get(str(d.get("type", "")).strip().lower())
-            if mapped is None:
-                continue  # unmappable — drop instead of failing validation
-            item = dict(d)
-            item["type"] = mapped
-            item["id"] = str(item.get("id") or f"d{i + 1}")
-            item["target"] = str(item.get("target") or "")
-            normalized.append(item)
-        data["dimensions"] = normalized
+    # ── entities ─────────────────────────────────────────────────────────────
+    rects: list[dict[str, Any]] = []
+    entities_out: list[dict[str, Any]] = []
+    for i, e in enumerate(data.get("entities") or []):
+        if not isinstance(e, dict):
+            continue
+        kind = _coerce_kind(e, _ENTITY_KIND_ALIASES)
+        if kind is None:
+            continue
+        item = dict(e)
+        item["kind"] = kind
+        item["id"] = str(item.get("id") or f"e{i + 1}")
+        if kind == "circle" and not isinstance(item.get("center"), list):
+            item["center"] = [0.0, 0.0]
+        if kind == "rect":
+            rects.append(item)
+        entities_out.append(item)
 
-    feats = data.get("features")
-    if isinstance(feats, list):
-        norm_feats: list[dict[str, Any]] = []
-        for i, f in enumerate(feats):
-            if not isinstance(f, dict):
-                continue
-            item = dict(f)
-            item.setdefault("kind", "hole")
-            item["id"] = str(item.get("id") or f"h{i + 1}")
-            norm_feats.append(item)
-        data["features"] = norm_feats
+    # default hole position = centre of the first rect profile (single-plate case)
+    hole_center: list[float] | None = None
+    if rects:
+        try:
+            r = rects[0]
+            cx, cy = (r.get("corner") or [0.0, 0.0])[:2]
+            hole_center = [float(cx) + float(r["width"]) / 2, float(cy) + float(r["height"]) / 2]
+        except Exception:  # noqa: BLE001
+            hole_center = None
+
+    # ── features (holes) ─────────────────────────────────────────────────────
+    features_out: list[dict[str, Any]] = []
+    for i, f in enumerate(data.get("features") or []):
+        if not isinstance(f, dict):
+            continue
+        item = dict(f)
+        item["kind"] = "hole"
+        item["id"] = str(item.get("id") or f"h{i + 1}")
+        if not isinstance(item.get("center"), list):
+            item["center"] = list(hole_center) if hole_center else [0.0, 0.0]
+        features_out.append(item)
+
+    # drop circle entities that merely duplicate a declared hole feature
+    hole_ids = {f["id"] for f in features_out}
+    entities_out = [e for e in entities_out if not (e["kind"] == "circle" and e["id"] in hole_ids)]
+    data["entities"] = entities_out
+    data["features"] = features_out
+
+    # ── dimensions ───────────────────────────────────────────────────────────
+    dimensions_out: list[dict[str, Any]] = []
+    for i, d in enumerate(data.get("dimensions") or []):
+        if not isinstance(d, dict):
+            continue
+        mapped = _DIM_TYPE_ALIASES.get(str(d.get("type", "")).strip().lower())
+        if mapped is None:
+            continue
+        item = dict(d)
+        item["type"] = mapped
+        item["id"] = str(item.get("id") or f"d{i + 1}")
+        item["target"] = str(item.get("target") or "")
+        dimensions_out.append(item)
+    data["dimensions"] = dimensions_out
+
+    # ── ops (extrude) ────────────────────────────────────────────────────────
+    ops_out: list[dict[str, Any]] = []
+    for o in data.get("ops") or []:
+        if not isinstance(o, dict) or _coerce_kind(o, _EXTRUDE_ALIASES) != "extrude":
+            continue
+        item = dict(o)
+        item["kind"] = "extrude"
+        item["profile"] = str(item.get("profile") or item.get("target") or item.get("entity") or "")
+        height = item.get("height", item.get("depth", item.get("thickness")))
+        if height is None:
+            continue
+        item["height"] = height
+        ops_out.append(item)
+    data["ops"] = ops_out
 
     return data
 
