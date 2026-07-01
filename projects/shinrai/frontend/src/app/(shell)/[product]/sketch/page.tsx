@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FactoryClarifyPanel } from "@/components/factory/FactoryClarifyPanel";
+import { FactoryToleranceTable } from "@/components/factory/FactoryToleranceTable";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
 import {
@@ -8,8 +9,10 @@ import {
     createFactoryJob,
     createFactoryJobFromIr,
     fetchFactoryScad,
+    updateFactoryJobIr,
     type FactoryJob,
 } from "@/lib/coreClient";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const SAMPLE_IR = {
     units: "mm",
@@ -27,12 +30,16 @@ function previewWarning(errors: string[] | undefined): string | null {
     return hit.replace(/^preview_unavailable:\s*/, "").trim() || null;
 }
 
+function isClarifyJob(job: FactoryJob | null): boolean {
+    return job?.status === "needs_clarify" && Boolean(job.ir);
+}
+
 function revokeIfBlob(url: string | null) {
     if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
 }
 
 export default function FactorySketchPage() {
-    const { session, messages, product } = useApp();
+    const { session, messages, product, locale } = useApp();
     const [job, setJob] = useState<FactoryJob | null>(null);
     const [scad, setScad] = useState("");
     const [busy, setBusy] = useState(false);
@@ -44,6 +51,7 @@ export default function FactorySketchPage() {
     const [sourceName, setSourceName] = useState<string | null>(null);
     const [sourceSample, setSourceSample] = useState(false);
     const [outputTab, setOutputTab] = useState<OutputTab>("render");
+    const [showClarify, setShowClarify] = useState(false);
     const previewRef = useRef<string | null>(null);
     const sourceRef = useRef<string | null>(null);
 
@@ -98,6 +106,15 @@ export default function FactorySketchPage() {
             setPreviewNote(previewWarning(result.errors));
             if (result.scad) setScad(result.scad);
             else if (result.id && opts) setScad(await fetchFactoryScad(opts, result.id));
+
+            if (isClarifyJob(result)) {
+                setError(null);
+                setShowClarify(true);
+                setOutputTab("render");
+                return;
+            }
+
+            setShowClarify(false);
             if (result.status === "ready" && result.id) {
                 const ok = await loadPreview(result.id);
                 if (!ok && !previewWarning(result.errors)) {
@@ -109,6 +126,29 @@ export default function FactorySketchPage() {
         [loadPreview, messages.factoryPreviewUnavailable, opts],
     );
 
+    const handleJobError = useCallback(
+        async (body: FactoryJob) => {
+            setJob(body);
+            if (isClarifyJob(body)) {
+                setError(null);
+                setShowClarify(true);
+                if (body.scad) setScad(body.scad);
+                return;
+            }
+            setShowClarify(false);
+            setError(
+                body.errors?.join("; ") ||
+                    body.clarify?.map((c) => (locale === "ja" && c.message_ja ? c.message_ja : c.message_en)).join("; ") ||
+                    messages.factoryUploadFailed,
+            );
+            if (body.scad) {
+                setScad(body.scad);
+                setOutputTab("script");
+            }
+        },
+        [locale, messages.factoryUploadFailed],
+    );
+
     const resetOutput = useCallback(() => {
         setError(null);
         setPreviewNote(null);
@@ -117,6 +157,7 @@ export default function FactorySketchPage() {
         setJob(null);
         setScad("");
         setOutputTab("render");
+        setShowClarify(false);
     }, [setPreviewUrl]);
 
     const handleFile = useCallback(
@@ -130,22 +171,12 @@ export default function FactorySketchPage() {
             try {
                 await applyJobResult(await createFactoryJob(opts, file));
             } catch (err) {
-                const body = err as FactoryJob;
-                setJob(body);
-                setError(
-                    body.errors?.join("; ") ||
-                        body.clarify?.map((c) => c.message_en).join("; ") ||
-                        messages.factoryUploadFailed,
-                );
-                if (body.scad) {
-                    setScad(body.scad);
-                    setOutputTab("script");
-                }
+                await handleJobError(err as FactoryJob);
             } finally {
                 setBusy(false);
             }
         },
-        [applyJobResult, messages.factoryUploadFailed, opts, resetOutput, setSourceUrl],
+        [applyJobResult, handleJobError, opts, resetOutput, setSourceUrl],
     );
 
     const runSample = useCallback(async () => {
@@ -159,16 +190,36 @@ export default function FactorySketchPage() {
             await applyJobResult(await createFactoryJobFromIr(opts, SAMPLE_IR));
         } catch (err) {
             const body = err as FactoryJob;
-            setJob(body);
-            setError(body.errors?.join("; ") || messages.factorySampleFailed);
-            if (body.scad) {
-                setScad(body.scad);
-                setOutputTab("script");
+            if (isClarifyJob(body)) {
+                await handleJobError(body);
+            } else {
+                setJob(body);
+                setError(body.errors?.join("; ") || messages.factorySampleFailed);
+                if (body.scad) {
+                    setScad(body.scad);
+                    setOutputTab("script");
+                }
             }
         } finally {
             setBusy(false);
         }
-    }, [applyJobResult, messages.factorySampleFailed, opts, resetOutput, setSourceUrl]);
+    }, [applyJobResult, handleJobError, messages.factorySampleFailed, opts, resetOutput, setSourceUrl]);
+
+    const submitClarify = useCallback(
+        async (ir: Record<string, unknown>) => {
+            if (!opts || !job?.id) return;
+            setBusy(true);
+            setError(null);
+            try {
+                await applyJobResult(await updateFactoryJobIr(opts, job.id, ir));
+            } catch (err) {
+                await handleJobError(err as FactoryJob);
+            } finally {
+                setBusy(false);
+            }
+        },
+        [applyJobResult, handleJobError, job?.id, opts],
+    );
 
     const copyScad = useCallback(async () => {
         const text = scad || (job?.id && opts ? await fetchFactoryScad(opts, job.id) : "");
@@ -177,21 +228,54 @@ export default function FactorySketchPage() {
         setCopied(true);
     }, [job, opts, scad]);
 
+    const clarifyLabels = useMemo(
+        () => ({
+            title: messages.factoryClarifyTitle,
+            submit: messages.factoryClarifySubmit,
+            units: messages.factoryClarifyUnits,
+            width: messages.factoryClarifyWidth,
+            height: messages.factoryClarifyHeight,
+            extrude: messages.factoryClarifyExtrude,
+            hole: messages.factoryClarifyHole,
+            holeDiameter: messages.factoryClarifyHoleDiameter,
+            holeCenter: messages.factoryClarifyHoleCenter,
+        }),
+        [messages],
+    );
+
+    const toleranceLabels = useMemo(
+        () => ({
+            title: messages.factoryToleranceTitle,
+            requested: messages.factoryToleranceRequested,
+            resolved: messages.factoryToleranceResolved,
+            ok: messages.factoryToleranceOk,
+            fail: messages.factoryToleranceFail,
+        }),
+        [messages],
+    );
+
+    const showClarifyPanel = showClarify && job?.ir;
+    const showTolerance = job?.status === "ready" && job.tolerance && job.tolerance.length > 0;
+
     const statusLabel = busy
         ? messages.factoryJobProcessing
         : error
           ? messages.factoryJobFailed
-          : job?.status === "ready"
-            ? messages.factoryJobReady
-            : null;
+          : isClarifyJob(job)
+            ? messages.factoryJobClarify
+            : job?.status === "ready"
+              ? messages.factoryJobReady
+              : null;
 
     const statusClass = busy
         ? "factory-status-pill-busy"
         : error
           ? "factory-status-pill-failed"
-          : job?.status === "ready"
-            ? "factory-status-pill-ready"
-            : "";
+          : isClarifyJob(job)
+            ? "factory-status-pill-clarify"
+            : job?.status === "ready"
+              ? "factory-status-pill-ready"
+              : "";
 
     if (product !== "factory") {
         return (
@@ -224,6 +308,16 @@ export default function FactorySketchPage() {
                 >
                     {messages.factorySampleIr}
                 </button>
+                {job?.status === "ready" && job.ir && (
+                    <button
+                        type="button"
+                        className="shinrai-btn shinrai-btn-ghost"
+                        disabled={busy}
+                        onClick={() => setShowClarify((v) => !v)}
+                    >
+                        {messages.factoryEditDimensions}
+                    </button>
+                )}
                 {statusLabel && (
                     <span className={`factory-status-pill ${statusClass}`}>
                         <span className="factory-status-dot" aria-hidden />
@@ -239,10 +333,12 @@ export default function FactorySketchPage() {
                 {previewNote && !error && (
                     <p className="w-full text-sm text-[var(--color-gold)]">{previewNote}</p>
                 )}
-                {job?.clarify?.length ? (
+                {job?.clarify?.length && !showClarifyPanel ? (
                     <ul className="w-full list-disc pl-5 text-sm text-[var(--color-warning)]">
                         {job.clarify.map((c) => (
-                            <li key={c.code}>{c.message_en}</li>
+                            <li key={c.code}>
+                                {locale === "ja" && c.message_ja ? c.message_ja : c.message_en}
+                            </li>
                         ))}
                     </ul>
                 ) : null}
@@ -325,10 +421,24 @@ export default function FactorySketchPage() {
 
                     <div className="factory-viewport-body">
                         {outputTab === "render" ? (
-                            previewBlob && job?.status === "ready" ? (
-                                <div className="factory-viewport-render">
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img src={previewBlob} alt={messages.factoryPreview} />
+                            showClarifyPanel ? (
+                                <FactoryClarifyPanel
+                                    ir={job.ir!}
+                                    clarify={job.clarify ?? []}
+                                    locale={locale}
+                                    busy={busy}
+                                    labels={clarifyLabels}
+                                    onSubmit={(ir) => void submitClarify(ir)}
+                                />
+                            ) : previewBlob && job?.status === "ready" ? (
+                                <div className="factory-viewport-render-stack">
+                                    <div className="factory-viewport-render">
+                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                        <img src={previewBlob} alt={messages.factoryPreview} />
+                                    </div>
+                                    {showTolerance && (
+                                        <FactoryToleranceTable rows={job.tolerance!} labels={toleranceLabels} />
+                                    )}
                                 </div>
                             ) : (
                                 <div className="factory-viewport-empty">

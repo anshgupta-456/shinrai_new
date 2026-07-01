@@ -29,6 +29,7 @@ from extract_hybrid import extract_sketch_hybrid  # noqa: E402
 
 from factory_kernel.emit_openscad import emit_openscad
 from factory_kernel.ir import parse_sketch_ir
+from factory_kernel.tolerance import build_tolerance_report
 from fastapi import Header
 
 app = FastAPI(title="FACTORY API", version="0.1.0")
@@ -69,6 +70,49 @@ class JobRecord(BaseModel):
     scad: str | None = None
     render_job_id: str | None = None
     source_filename: str | None = None
+    tolerance: list[dict[str, Any]] | None = None
+
+
+async def _finalize_job_from_ir(job: JobRecord, job_dir: Path, ir_dict: dict[str, Any]) -> JSONResponse:
+    """Validate IR, emit SCAD, render preview; mutate job in place."""
+    result = parse_sketch_ir(ir_dict)
+    if not result.ok:
+        job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
+        job.errors = result.errors
+        job.clarify = [c.model_dump() for c in result.clarify]
+        job.tolerance = None
+        if result.ir:
+            job.ir = result.ir.model_dump()
+        _save_job(job)
+        return JSONResponse(status_code=422 if result.clarify else 400, content=job.model_dump())
+
+    assert result.ir is not None
+    job.ir = result.ir.model_dump()
+    job.clarify = []
+    job.tolerance = build_tolerance_report(result.ir)
+    job.status = JobStatus.EMITTING
+    _save_job(job)
+
+    scad = emit_openscad(result.ir)
+    job.scad = scad
+    (job_dir / "model.scad").write_text(scad, encoding="utf-8")
+    (job_dir / "ir.json").write_text(json.dumps(job.ir, indent=2), encoding="utf-8")
+
+    job.status = JobStatus.RENDERING
+    _save_job(job)
+    preview_path = job_dir / "preview.png"
+    if preview_path.exists():
+        preview_path.unlink()
+    try:
+        render_info = await _render_scad(scad, include_stl=True)
+        job.render_job_id = render_info.get("job_id")
+        job.errors = []
+    except Exception as exc:  # noqa: BLE001
+        job.errors = [f"preview_unavailable: {exc}"]
+
+    job.status = JobStatus.READY
+    _save_job(job)
+    return JSONResponse(content=job.model_dump())
 
 
 def _job_path(job_id: str) -> Path:
@@ -157,28 +201,15 @@ async def create_job(
             content=job.model_dump(),
         )
 
-    job.ir = result.ir.model_dump()
-    job.status = JobStatus.EMITTING
-    _save_job(job)
+    return await _finalize_job_from_ir(job, job_dir, result.ir.model_dump())
 
-    scad = emit_openscad(result.ir)
-    job.scad = scad
-    (job_dir / "model.scad").write_text(scad, encoding="utf-8")
-    (job_dir / "ir.json").write_text(json.dumps(job.ir, indent=2), encoding="utf-8")
 
-    job.status = JobStatus.RENDERING
-    _save_job(job)
-    try:
-        render_info = await _render_scad(scad, include_stl=True)
-        job.render_job_id = render_info.get("job_id")
-    except Exception as exc:  # noqa: BLE001
-        job.errors = [f"preview_unavailable: {exc}"]
-    else:
-        job.errors = []
-
-    job.status = JobStatus.READY
-    _save_job(job)
-    return JSONResponse(content=job.model_dump())
+@app.patch("/jobs/{job_id}/ir")
+async def update_job_ir(job_id: str, body: dict[str, Any]) -> JSONResponse:
+    """Operator clarify round-trip — patch SketchIR and re-emit + render."""
+    job = _load_job(job_id)
+    job_dir = _job_path(job_id)
+    return await _finalize_job_from_ir(job, job_dir, body)
 
 
 @app.post("/jobs/from-ir")
@@ -193,32 +224,7 @@ async def create_job_from_ir(body: dict[str, Any]) -> JSONResponse:
         created_at=datetime.now(timezone.utc).isoformat(),
         updated_at=datetime.now(timezone.utc).isoformat(),
     )
-    result = parse_sketch_ir(body)
-    if not result.ok:
-        job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
-        job.errors = result.errors
-        job.clarify = [c.model_dump() for c in result.clarify]
-        _save_job(job)
-        return JSONResponse(status_code=422, content=job.model_dump())
-
-    job.ir = result.ir.model_dump()
-    scad = emit_openscad(result.ir)
-    job.scad = scad
-    (job_dir / "model.scad").write_text(scad, encoding="utf-8")
-    (job_dir / "ir.json").write_text(json.dumps(job.ir, indent=2), encoding="utf-8")
-    job.status = JobStatus.RENDERING
-    _save_job(job)
-    try:
-        render_info = await _render_scad(scad, include_stl=True)
-        job.render_job_id = render_info.get("job_id")
-    except Exception as exc:  # noqa: BLE001
-        job.errors = [f"preview_unavailable: {exc}"]
-    else:
-        job.errors = []
-
-    job.status = JobStatus.READY
-    _save_job(job)
-    return JSONResponse(content=job.model_dump())
+    return await _finalize_job_from_ir(job, job_dir, body)
 
 
 @app.get("/jobs/{job_id}")

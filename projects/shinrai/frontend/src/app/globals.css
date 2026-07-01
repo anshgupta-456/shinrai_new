@@ -5119,3 +5119,107 @@ body {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+.factory-clarify-panel {
+  display: grid;
+  gap: 0.875rem;
+  padding: 1rem 1.125rem 1.25rem;
+  min-height: 100%;
+}
+
+.factory-clarify-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--fg);
+}
+
+.factory-clarify-notes {
+  margin: 0;
+  padding-left: 1.125rem;
+  font-size: 0.8125rem;
+  color: var(--color-warning);
+}
+
+.factory-clarify-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.625rem 0.875rem;
+}
+
+.factory-clarify-field {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  color: color-mix(in srgb, var(--fg) 70%, transparent);
+}
+
+.factory-clarify-field input,
+.factory-clarify-field select {
+  width: 100%;
+  border-radius: 0.375rem;
+  border: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+  background: var(--surface);
+  padding: 0.375rem 0.5rem;
+  font-size: 0.8125rem;
+  color: var(--fg);
+}
+
+.factory-clarify-check {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  grid-column: 1 / -1;
+  font-size: 0.8125rem;
+}
+
+.factory-clarify-submit {
+  justify-self: start;
+}
+
+.factory-tolerance {
+  margin-top: 0.875rem;
+  padding: 0 0.25rem;
+}
+
+.factory-tolerance-title {
+  margin: 0 0 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--fg) 55%, transparent);
+}
+
+.factory-tolerance-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+
+.factory-tolerance-table th,
+.factory-tolerance-table td {
+  padding: 0.25rem 0.375rem;
+  text-align: left;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent);
+}
+
+.factory-tolerance-ok td:last-child {
+  color: var(--color-success, #2d8a4e);
+}
+
+.factory-tolerance-fail td:last-child {
+  color: var(--color-warning);
+}
+
+.factory-status-pill-clarify {
+  color: var(--color-warning);
+  border-color: color-mix(in srgb, var(--color-warning) 35%, transparent);
+}
+
+.factory-viewport-render-stack {
+  display: grid;
+  gap: 0.5rem;
+  width: 100%;
+  max-width: 100%;
+}

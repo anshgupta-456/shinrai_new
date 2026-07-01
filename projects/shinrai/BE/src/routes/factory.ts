@@ -88,6 +88,28 @@ export function factoryRouter(): Router {
         }
     });
 
+    router.patch("/factory/jobs/:id/ir", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const tenantId = tenantOf(res);
+        try {
+            const upstream = await fetch(`${factoryUrl()}/jobs/${req.params.id}/ir`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-Shinrai-Tenant": tenantId,
+                    "X-Shinrai-Product": "factory",
+                },
+                body: JSON.stringify(req.body ?? {}),
+                signal: AbortSignal.timeout(FACTORY_TIMEOUT_MS),
+            });
+            const body = await upstream.text();
+            res.status(upstream.status).type(upstream.headers.get("content-type") || "application/json").send(body);
+        } catch (err) {
+            console.error("[factory-proxy]", err);
+            res.status(502).json({ error: "factory_failed" });
+        }
+    });
+
     router.get("/factory/jobs/:id", requireAuth, async (req, res) => {
         if (!requireFactoryProduct(req, res)) return;
         await proxyGet(req, res, `/jobs/${req.params.id}`);

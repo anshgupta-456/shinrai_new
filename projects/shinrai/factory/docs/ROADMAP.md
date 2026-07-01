@@ -22,10 +22,12 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 - `deploy/docker-compose.yml` (api + render + fe)
 - Direct API URL via `VITE_FACTORY_API_URL`
 
-## P3 — Clarify + tolerance report
+## P3 — Clarify + tolerance report ▶
 
-- Interactive clarify round-trip
-- Requested vs rendered dimension overlay
+- [x] `PATCH /jobs/{id}/ir` operator clarify round-trip (re-emit + render)
+- [x] `build_tolerance_report()` — requested vs resolved dimensions
+- [x] FE `FactoryClarifyPanel` + tolerance table on `/factory/sketch`
+- [ ] Complex drawing eval set (M1.4)
 
 ## P4 — 3D extensions
 

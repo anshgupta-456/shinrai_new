@@ -230,6 +230,17 @@ export async function ingestFile(
     return (await res.json()) as { file: FileRow; chunks_indexed: number };
 }
 
+export type FactoryToleranceRow = {
+    id: string;
+    type: string;
+    target: string;
+    requested: number;
+    resolved: number | null;
+    delta: number | null;
+    ok: boolean;
+    note: string;
+};
+
 export type FactoryJob = {
     id: string;
     status: string;
@@ -237,6 +248,7 @@ export type FactoryJob = {
     errors?: string[];
     clarify?: Array<{ code: string; message_en: string; message_ja?: string }>;
     ir?: Record<string, unknown> | null;
+    tolerance?: FactoryToleranceRow[] | null;
 };
 
 /** FACTORY — hybrid OCR + vision sketch → OpenSCAD job (direct API, long renders). */
@@ -261,6 +273,27 @@ export async function createFactoryJob(opts: ApiOptions, file: File): Promise<Fa
 export async function createFactoryJobFromIr(opts: ApiOptions, ir: Record<string, unknown>): Promise<FactoryJob> {
     const res = await apiFetch("/agent/factory/jobs/from-ir", {
         method: "POST",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify(ir),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as FactoryJob;
+    if (!res.ok) throw body;
+    return body;
+}
+
+/** Operator clarify round-trip — update SketchIR on an existing job and re-render. */
+export async function updateFactoryJobIr(
+    opts: ApiOptions,
+    jobId: string,
+    ir: Record<string, unknown>,
+): Promise<FactoryJob> {
+    const res = await apiFetch(`/agent/factory/jobs/${jobId}/ir`, {
+        method: "PATCH",
         headers: {
             Authorization: `Bearer ${opts.token}`,
             [PRODUCT_HEADER]: opts.product,

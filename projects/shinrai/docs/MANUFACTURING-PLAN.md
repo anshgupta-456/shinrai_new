@@ -101,17 +101,17 @@ What we tested and what we chose for **this WS** (sarkaar Gemma-4 QAT stack, RTX
 
 ---
 
-### Phase M1 — Trustworthy extraction (next 2–3 weeks)
+### Phase M1 — Trustworthy extraction ▶ (in progress)
 
 Goal: match deck Step 3–5 for **typical plate/bracket sketches** (not full GD&T yet).
 
-| Work item | Why (deck) | Deliverable |
-|-----------|------------|-------------|
-| **M1.1** Vision + OCR merge hardening | "寸法・記号を認識" | Stable holes (φ from OCR when vision wavers); thickness → extrude |
-| **M1.2** Clarify round-trip UI | "オペレーターが確認・修正" | Interactive clarify on `/factory/sketch` (missing dim, units, R vs φ) |
-| **M1.3** Tolerance overlay | Trust | Requested vs rendered dimension diff on preview |
-| **M1.4** Complex drawing eval set | Real factory input | Add 5–10 photographed JP engineering drawings (incl. shaft/bracket) to `/mnt/e/ai/datasets/factory/` |
-| **M1.5** Optional 26B vision eval | Accuracy ceiling | Swap `SHINRAI_FACTORY_VISION_*` to 26B+mmproj on maintenance window; measure hole/entity recall |
+| Work item | Why (deck) | Deliverable | Status |
+|-----------|------------|-------------|--------|
+| **M1.1** Vision + OCR merge hardening | "寸法・記号を認識" | Stable holes (φ from OCR when vision wavers); thickness → extrude | ✅ |
+| **M1.2** Clarify round-trip UI | "オペレーターが確認・修正" | Interactive clarify on `/factory/sketch` (missing dim, units, R vs φ) | ✅ |
+| **M1.3** Tolerance overlay | Trust | Requested vs rendered dimension diff on preview | ✅ |
+| **M1.4** Complex drawing eval set | Real factory input | Add 5–10 photographed JP engineering drawings (incl. shaft/bracket) to `/mnt/e/ai/datasets/factory/` | ⏳ |
+| **M1.5** Optional 26B vision eval | Accuracy ceiling | Swap `SHINRAI_FACTORY_VISION_*` to 26B+mmproj on maintenance window; measure hole/entity recall | ⏳ |
 
 **Exit gate:** `plate_with_hole` + 3 real JP fixtures ≥90% dimension recall; operator can fix one clarify field and re-render without re-upload.
 
