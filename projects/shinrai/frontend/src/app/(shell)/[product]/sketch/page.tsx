@@ -171,7 +171,11 @@ export default function FactorySketchPage() {
             try {
                 await applyJobResult(await createFactoryJob(opts, file));
             } catch (err) {
-                await handleJobError(err as FactoryJob);
+                if (err && typeof err === "object" && "status" in err) {
+                    await handleJobError(err as FactoryJob);
+                } else {
+                    setError(err instanceof Error ? err.message : messages.factoryUploadFailed);
+                }
             } finally {
                 setBusy(false);
             }
@@ -297,7 +301,10 @@ export default function FactorySketchPage() {
                         accept="image/png,image/jpeg,image/webp"
                         hidden
                         disabled={busy || !opts}
-                        onChange={(e) => void handleFile(e.target.files?.[0] ?? null)}
+                        onChange={(e) => {
+                            void handleFile(e.target.files?.[0] ?? null);
+                            e.target.value = "";
+                        }}
                     />
                 </label>
                 <button

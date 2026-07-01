@@ -251,6 +251,35 @@ export type FactoryJob = {
     tolerance?: FactoryToleranceRow[] | null;
 };
 
+/** FACTORY — poll until job reaches a terminal state. */
+export async function fetchFactoryJob(opts: ApiOptions, jobId: string): Promise<FactoryJob> {
+    const res = await apiFetch(`/agent/factory/jobs/${jobId}`, {
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+        },
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as FactoryJob;
+    if (!res.ok) throw body;
+    return body;
+}
+
+const FACTORY_TERMINAL = new Set(["ready", "failed", "needs_clarify"]);
+
+async function pollFactoryJob(opts: ApiOptions, jobId: string): Promise<FactoryJob> {
+    const deadline = Date.now() + 240_000;
+    while (Date.now() < deadline) {
+        const job = await fetchFactoryJob(opts, jobId);
+        if (FACTORY_TERMINAL.has(job.status)) {
+            if (job.status === "failed") throw job;
+            return job;
+        }
+        await new Promise((r) => setTimeout(r, 2000));
+    }
+    throw new Error("factory job timed out");
+}
+
 /** FACTORY — hybrid OCR + vision sketch → OpenSCAD job (direct API, long renders). */
 export async function createFactoryJob(opts: ApiOptions, file: File): Promise<FactoryJob> {
     const q = new URLSearchParams({ filename: file.name });
@@ -266,6 +295,9 @@ export async function createFactoryJob(opts: ApiOptions, file: File): Promise<Fa
     });
     if (res.status === 401) notifyUnauthorized();
     const body = (await res.json()) as FactoryJob;
+    if (res.status === 202 && body.id) {
+        return pollFactoryJob(opts, body.id);
+    }
     if (!res.ok) throw body;
     return body;
 }

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field
@@ -75,6 +75,16 @@ class JobRecord(BaseModel):
 
 async def _finalize_job_from_ir(job: JobRecord, job_dir: Path, ir_dict: dict[str, Any]) -> JSONResponse:
     """Validate IR, emit SCAD, render preview; mutate job in place."""
+    await _finalize_job_from_ir_inplace(job, job_dir, ir_dict)
+    if job.status == JobStatus.NEEDS_CLARIFY:
+        return JSONResponse(status_code=422, content=job.model_dump())
+    if job.status == JobStatus.FAILED:
+        return JSONResponse(status_code=400, content=job.model_dump())
+    return JSONResponse(content=job.model_dump())
+
+
+async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: dict[str, Any]) -> None:
+    """Validate IR, emit SCAD, render preview; mutate + persist job."""
     result = parse_sketch_ir(ir_dict)
     if not result.ok:
         job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
@@ -84,7 +94,7 @@ async def _finalize_job_from_ir(job: JobRecord, job_dir: Path, ir_dict: dict[str
         if result.ir:
             job.ir = result.ir.model_dump()
         _save_job(job)
-        return JSONResponse(status_code=422 if result.clarify else 400, content=job.model_dump())
+        return
 
     assert result.ir is not None
     job.ir = result.ir.model_dump()
@@ -112,7 +122,53 @@ async def _finalize_job_from_ir(job: JobRecord, job_dir: Path, ir_dict: dict[str
 
     job.status = JobStatus.READY
     _save_job(job)
-    return JSONResponse(content=job.model_dump())
+
+
+def _apply_extraction_result(job: JobRecord, result: Any) -> None:
+    """Persist hybrid extraction outcome (clarify, fail, or ready for finalize)."""
+    if not result.ok:
+        job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
+        job.errors = result.errors
+        job.clarify = [c.model_dump() for c in result.clarify]
+        if result.ir:
+            job.ir = result.ir.model_dump()
+        _save_job(job)
+        return
+    assert result.ir is not None
+    job.ir = result.ir.model_dump()
+
+
+def _image_path_for_job(job_dir: Path, filename: str | None) -> Path:
+    candidate = job_dir / (filename or "sketch.png")
+    if candidate.exists():
+        return candidate
+    for path in job_dir.iterdir():
+        if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+            return path
+    raise FileNotFoundError("sketch image missing for job")
+
+
+async def _run_upload_pipeline(job_id: str, tenant_id: str, product: str) -> None:
+    """Background: OCR + vision extract → finalize or clarify."""
+    job = _load_job(job_id)
+    job_dir = _job_path(job_id)
+    try:
+        image_path = _image_path_for_job(job_dir, job.source_filename)
+        result = await extract_sketch_hybrid(
+            image_path,
+            tenant_id=tenant_id,
+            product=product,
+            genius_url=GENIUS_URL,
+            ingest_url=INGEST_URL,
+        )
+        if not result.ok:
+            _apply_extraction_result(job, result)
+            return
+        await _finalize_job_from_ir_inplace(job, job_dir, result.ir.model_dump())
+    except Exception as exc:  # noqa: BLE001
+        job.status = JobStatus.FAILED
+        job.errors = [f"pipeline_failed: {exc}"]
+        _save_job(job)
 
 
 def _job_path(job_id: str) -> Path:
@@ -151,11 +207,12 @@ def health() -> dict[str, str]:
 
 @app.post("/jobs")
 async def create_job(
+    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     x_shinrai_tenant: str = Header(default="factory-local"),
     x_shinrai_product: str = Header(default="factory"),
 ) -> JSONResponse:
-    """Upload sketch — hybrid ingest OCR + vision → validate → emit → render."""
+    """Upload sketch — returns 202 immediately; pipeline runs in background."""
     job_id = uuid.uuid4().hex
     job_dir = _job_path(job_id)
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -181,27 +238,8 @@ async def create_job(
 
     job.status = JobStatus.EXTRACTING
     _save_job(job)
-    result = await extract_sketch_hybrid(
-        image_path,
-        tenant_id=x_shinrai_tenant,
-        product=x_shinrai_product,
-        genius_url=GENIUS_URL,
-        ingest_url=INGEST_URL,
-    )
-
-    if not result.ok:
-        job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
-        job.errors = result.errors
-        job.clarify = [c.model_dump() for c in result.clarify]
-        if result.ir:
-            job.ir = result.ir.model_dump()
-        _save_job(job)
-        return JSONResponse(
-            status_code=422 if result.clarify else 400,
-            content=job.model_dump(),
-        )
-
-    return await _finalize_job_from_ir(job, job_dir, result.ir.model_dump())
+    background_tasks.add_task(_run_upload_pipeline, job_id, x_shinrai_tenant, x_shinrai_product)
+    return JSONResponse(status_code=202, content=job.model_dump())
 
 
 @app.patch("/jobs/{job_id}/ir")
