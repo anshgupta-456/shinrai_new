@@ -807,7 +807,7 @@ test("GAP requireAuth: whitespace-only sub is non-empty so it is ACCEPTED (docum
 // --- INVARIANT #3 reinforced: the JWT `prd` claim must NOT bleed product into locals ---
 test("GAP invariant#3: a 'prd' claim in the token does NOT set any product on locals (product comes from header only)", () => {
     const token = mintAuthToken({ sub: "u", tid: "t", prd: "education" });
-    const req = fakeReq({ authorization: `Bearer ${token}` });
+    const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "education" });
     const res = fakeRes();
     const next = nextSpy();
     requireAuth(req, asRes(res), next);
@@ -818,6 +818,20 @@ test("GAP invariant#3: a 'prd' claim in the token does NOT set any product on lo
     assert.equal(loc.tenantId, "t");
     assert.equal("product" in loc, false);
     assert.equal("prd" in loc, false);
+});
+
+test("requireAuth: rich token product must match X-Shinrai-Product", () => {
+    const token = mintAuthToken({ sub: "u", tid: "tenant-corp-0001", prd: "corporate" });
+    const req = fakeReq({ authorization: `Bearer ${token}`, [PRODUCT_HEADER]: "education" });
+    const res = fakeRes();
+    const next = nextSpy();
+    requireAuth(req, asRes(res), next);
+    assert.equal(next.calls, 0);
+    assert.equal(res.statusCode, 403);
+    assert.deepEqual(res.body, {
+        error: "product_mismatch",
+        message: "token product does not match request product",
+    });
 });
 
 // --- requireAuth: next() must be called argument-LESS (an arg would route to Express error handler) ---

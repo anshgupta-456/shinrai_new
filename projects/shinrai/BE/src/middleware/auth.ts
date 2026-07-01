@@ -127,6 +127,22 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     }
     // tid takes precedence for the ns; fallback to sub keeps old dev tokens working.
     const tid = (typeof payload.tid === "string" && payload.tid.length > 0 ? payload.tid : sub) as string;
+    const tokenProduct = payload.prd;
+    if (typeof tokenProduct === "string" && tokenProduct.length > 0) {
+        try {
+            const requestedProduct = currentProduct(req);
+            if (requestedProduct !== tokenProduct) {
+                res.status(403).json({
+                    error: "product_mismatch",
+                    message: "token product does not match request product",
+                });
+                return;
+            }
+        } catch (err) {
+            if (!(err instanceof InvalidProductError)) throw err;
+            // productOf() maps the invalid/missing product header to a 400 after auth.
+        }
+    }
     (res.locals as AuthedLocals).userId = sub;
     (res.locals as AuthedLocals).tenantId = tid;
     next();
