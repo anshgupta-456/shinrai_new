@@ -55,6 +55,8 @@ def _norm_unit(raw: str | None) -> str | None:
 
 def parse_ocr_dimensions(text: str) -> list[OcrDimension]:
     """Extract labeled dimensions from ingest OCR text."""
+    # European decimal comma → dot for numeric parsing
+    normalized = re.sub(r"(\d),(\d)", r"\1.\2", text)
     dims: list[OcrDimension] = []
     seen: set[tuple[str, float]] = set()
 
@@ -65,17 +67,17 @@ def parse_ocr_dimensions(text: str) -> list[OcrDimension]:
         seen.add(key)
         dims.append(OcrDimension(kind=kind, value=value, unit=unit, source=source))
 
-    for m in _RE_DIAMETER.finditer(text):
+    for m in _RE_DIAMETER.finditer(normalized):
         add("diameter", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
-    for m in _RE_RADIUS.finditer(text):
+    for m in _RE_RADIUS.finditer(normalized):
         add("radius", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
-    for m in _RE_THICKNESS.finditer(text):
+    for m in _RE_THICKNESS.finditer(normalized):
         add("thickness", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
-    for m in _RE_LINEAR.finditer(text):
+    for m in _RE_LINEAR.finditer(normalized):
         add("linear", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
 
     if not dims:
-        for m in _RE_BARE_NUMBER.finditer(text):
+        for m in _RE_BARE_NUMBER.finditer(normalized):
             val = float(m.group(1))
             if 0.5 <= val <= 5000:
                 add("linear", val, None, m.group(0))

@@ -55,6 +55,21 @@ def _image_to_data_url(path: Path) -> str:
     return f"data:{mime};base64,{b64}"
 
 
+def _extract_assistant_text(message: dict[str, Any]) -> str:
+    """Return model text; Gemma often leaves content empty and emits JSON in reasoning."""
+    content = message.get("content")
+    if isinstance(content, list):
+        content = "\n".join(
+            str(part.get("text") or "")
+            for part in content
+            if isinstance(part, dict) and part.get("type") == "text"
+        )
+    text = str(content or "").strip()
+    if text:
+        return text
+    return str(message.get("reasoning_content") or "").strip()
+
+
 def _parse_json_content(raw: str) -> dict[str, Any]:
     text = raw.strip()
     if text.startswith("```"):
@@ -63,7 +78,14 @@ def _parse_json_content(raw: str) -> dict[str, Any]:
         if lines and lines[-1].strip() == "```":
             lines = lines[:-1]
         text = "\n".join(lines).strip()
-    return json.loads(text)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        start = text.find("{")
+        end = text.rfind("}")
+        if start >= 0 and end > start:
+            return json.loads(text[start : end + 1])
+        raise
 
 
 # Vision models emit near-SketchIR JSON with loose conventions: entities/ops
@@ -196,8 +218,9 @@ async def extract_sketch_ir(image_path: Path, *, genius_url: str | None = None, 
             },
         ],
         "response_format": {"type": "json_object"},
+        "reasoning_effort": "none",
         "temperature": 0.1,
-        "max_tokens": 4096,
+        "max_tokens": 8192,
     }
 
     try:
@@ -209,7 +232,9 @@ async def extract_sketch_ir(image_path: Path, *, genius_url: str | None = None, 
         return ValidationResult(ok=False, errors=[f"vision_request_failed: {exc}"])
 
     try:
-        content = body["choices"][0]["message"]["content"]
+        content = _extract_assistant_text(body["choices"][0]["message"])
+        if not content:
+            return ValidationResult(ok=False, errors=["vision_parse_failed: empty model response"])
         data = _normalize_vision_ir(_parse_json_content(content))
     except Exception as exc:  # noqa: BLE001
         return ValidationResult(ok=False, errors=[f"vision_parse_failed: {exc}"])
