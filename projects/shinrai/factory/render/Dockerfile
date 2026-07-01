@@ -1,8 +1,8 @@
 # FACTORY OpenSCAD render sidecar (:8421) — GPL tool isolation.
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
-FROM openscad/openscad:latest
+FROM python:3.12-slim-bookworm
 
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip \
+RUN apt-get update && apt-get install -y --no-install-recommends openscad \
     && pip3 install --no-cache-dir fastapi uvicorn pydantic \
     && rm -rf /var/lib/apt/lists/*
 
