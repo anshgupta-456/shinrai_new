@@ -15,6 +15,35 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-02 PA-GRADE FIXES LIVE + BRAIN-TOPOLOGY MEASURED (founder session).** Two ship-and-verified fixes (commit
+> `de93524`): **(1) conversation memory no longer fractures** — chat turns previously rerouted to the fast-lane runtime
+> (:8803/8804) when web toggled ON, and that runtime keeps its OWN hermes SessionDB → toggling web mid-thread split the
+> conversation across two brains ("i enabled the web" → model forgot everything). `runChatTurn` now ALWAYS uses the single
+> per-product genius runtime (fast lane stays for BE utility calls only). Proven live: state-fact-web-off → recall-web-on = OK.
+> **(2) web is always/auto** — composer globe defaults ON (opt-out); BE `detectWebIntent()` auto-enables web on any query
+> needing current/external info (latest/today/price/news/stock/weather +JA), so no more "turn on the globe and resend"
+> dead-end. Proven: "latest Nepal stock prices today" with globe OFF auto-fired web_research. Only the QUERY hits the web;
+> tenant data never leaves; fetched content stays UNTRUSTED.
+> **PER-USER KG-RAG INDEPENDENCE CONFIRMED (already built):** each product has its own DB plane + own GBrain (`gbrain` vs
+> `gbrain-factory`) + per-(tenant,product) semantic/episodic/workspace memory. The 3 products are genuinely separate +
+> separately sellable today.
+> **"FUGU ULTRA" (Sakana) = learned Thinker/Worker/Verifier orchestration over a MODEL POOL (TRINITY+Conductor papers), NOT
+> speculative decoding.** Founder directed an e4B+12B Fugu-style orchestration for all 3 products. **MEASURED on the WS
+> (side port :8006, product untouched, torn down after):** llama.cpp spec-decode **does NOT engage** for the Gemma-4 QAT
+> GGUFs — both `-md E4B` and the 12B MTP head log `no implementations specified for speculative decoding` (MTP head also
+> `failed to create llama_context`). Dense 12B ≈37–41 tok/s, reasons-first (needs `--reasoning-format deepseek` or emits
+> EMPTY content — same qwopus/coder bug); JA keigo strong. The live genius is the **26B-A4B MoE (~4B active) + mmproj** —
+> FASTER than the dense 12B AND multimodal. **DECISION (founder): do NOT swap the brain** (12B = slower + text-only + no
+> working spec-decode = regression). **KEEP 26B as the brain; build the Fugu Conductor AROUND it** — Thinker=26B (unchanged),
+> Worker=E4B (:8004-class: intent/route/draft/readouts), Verifier=E4B (selective, grounded turns only). ⚠ On OUR stack a
+> naive post-answer reflexion verifier was already measured net-negative (llmSelfCorrect removed 2026-07-02) — the Conductor
+> Verifier MUST be eval-gated (P5/P6 corpus) to beat that bar before going live. Conductor = next build session.
+> **Also this session (commit `2a6242d`):** route-by-route BE security audit + fixes — CRITICAL factory job IDOR closed
+> (sidecar tenant-scoped; owner 200 / foreign 404 proven), IMAP-connect SSRF guard, blob tenant/product path validation,
+> file_id validation, /auth rate-limit; dead code purged (stale `projects/dimdraft/`, unused symbols, orphan UI wrappers);
+> FACTORY got its own hermes runtime (:8805) + gbrain-factory so its Assistant works. Runtime-key desync (live 502s on all
+> agent turns) fixed via `ops/ws-runtime-resync.sh` (now also mints/starts the factory runtime).
+
 > 🟢 **2026-06-17 HYBRID MEETINGS STACK (founder directive) — CPU ASR + Gemma 4 genius minutes (+ audio-in path queued).**
 > **Gemma 4 is audio-in natively** (same mmproj family as vision) — hybrid doctrine locked:
 > **Layer 1 (verbatim backbone, CPU):** kotoba-whisper (JA) + faster-whisper-large-v3-turbo + sherpa-onnx
