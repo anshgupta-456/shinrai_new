@@ -33,7 +33,7 @@ export function ctx(payload: VerifiedApprovalPayload): {
     if (typeof tenantId !== "string" || typeof product !== "string") {
         throw new Error("executor payload missing tenant/product");
     }
-    if (product !== "corporate" && product !== "education") {
+    if (product !== "corporate" && product !== "education" && product !== "factory") {
         throw new Error("invalid product in payload");
     }
     return {

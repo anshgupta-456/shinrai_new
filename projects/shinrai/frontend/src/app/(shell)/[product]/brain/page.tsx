@@ -25,18 +25,35 @@ function BrainPageInner() {
     const q = params.get("q") ?? undefined;
     const [selected, setSelected] = useState<BrainSearchResult | null>(null);
     const education = product === "education";
-    const gapPrompt = education ? messages.agentBrainEducationGapPrompt : messages.agentBrainGapPrompt;
+    const factory = product === "factory";
+    const gapPrompt = education
+        ? messages.agentBrainEducationGapPrompt
+        : factory
+          ? messages.agentBrainFactoryGapPrompt
+          : messages.agentBrainGapPrompt;
 
     return (
         <div className="flex h-full min-h-0 flex-col">
             <PageHeader
                 title={messages.brain}
-                subtitle={education ? messages.brainEducationHint : messages.brainCorporateHint}
+                subtitle={
+                    education
+                        ? messages.brainEducationHint
+                        : factory
+                          ? messages.brainFactoryHint
+                          : messages.brainCorporateHint
+                }
             />
             <div className="shrink-0 px-4 pt-3 md:px-5">
                 <AgentBriefing
                     page="brain"
-                    status={education ? messages.agentBrainEducationStatus : messages.agentBrainCorporateStatus}
+                    status={
+                        education
+                            ? messages.agentBrainEducationStatus
+                            : factory
+                              ? messages.agentBrainFactoryStatus
+                              : messages.agentBrainCorporateStatus
+                    }
                     actions={[
                         { label: messages.agentBrainGap, prompt: gapPrompt },
                         { label: messages.dockExplainChunk, prompt: messages.dockExplainChunkPrompt },
@@ -49,12 +66,18 @@ function BrainPageInner() {
                         {
                             label: education
                                 ? messages.brainCommandCorpusEducation
-                                : messages.brainCommandCorpusCorporate,
+                                : factory
+                                  ? messages.brainCommandCorpusFactory
+                                  : messages.brainCommandCorpusCorporate,
                             value: education
                                 ? messages.brainCommandCorpusEducationValue
+                                : factory
+                                  ? messages.brainCommandCorpusFactoryValue
                                 : messages.brainCommandCorpusCorporateValue,
                             detail: education
                                 ? messages.brainCommandCorpusEducationDetail
+                                : factory
+                                  ? messages.brainCommandCorpusFactoryDetail
                                 : messages.brainCommandCorpusCorporateDetail,
                             state: "ready",
                         },

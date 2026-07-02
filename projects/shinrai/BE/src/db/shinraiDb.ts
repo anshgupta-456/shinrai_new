@@ -24,6 +24,7 @@ import bcrypt from "bcryptjs";
 import Database from "better-sqlite3";
 import type { Product } from "../lib/product.ts";
 import { perUserTenant } from "../lib/tenancy.ts";
+import { factoryDbPath } from "../lib/dbPaths.ts";
 import type {
     ApprovalDraftInsert,
     ChatSummaryRow,
@@ -1362,8 +1363,10 @@ class Handle implements ShinraiHandle {
 /** The concrete DB façade. */
 class ShinraiDatabase implements ShinraiDB {
     private readonly db: Database.Database;
+    private readonly plane: "core" | "factory";
 
-    constructor(path: string) {
+    constructor(path: string, plane: "core" | "factory" = "core") {
+        this.plane = plane;
         if (path !== ":memory:") {
             mkdirSync(dirname(path), { recursive: true });
         }
@@ -1380,7 +1383,7 @@ class ShinraiDatabase implements ShinraiDB {
         // committed password hash that authenticates against a prod DB
         // and grants BOTH products from one login violates sacred invariants #3 + #5;
         // gating the seed to dev means the credential simply never exists by default.
-        if (process.env.SHINRAI_ALLOW_DEV_LOGIN === "1") {
+        if (process.env.SHINRAI_ALLOW_DEV_LOGIN === "1" && this.plane === "core") {
             this.ensureDemoUser();
         }
         // DURABLE-RUN lifecycle hygiene at boot (the adversarial-review must-fixes):
@@ -1456,7 +1459,13 @@ class ShinraiDatabase implements ShinraiDB {
         if (typeof tenantId !== "string" || tenantId.length === 0) {
             throw new Error("ShinraiDB.open: tenantId must be a non-empty string (fail-closed)");
         }
-        if (product !== "corporate" && product !== "education") {
+        if (this.plane === "core" && product === "factory") {
+            throw new Error("ShinraiDB: factory namespaces must use getFactoryDb() (fail-closed)");
+        }
+        if (this.plane === "factory" && product !== "factory") {
+            throw new Error(`ShinraiDB factory plane refuses product ${JSON.stringify(product)} (fail-closed)`);
+        }
+        if (product !== "corporate" && product !== "education" && product !== "factory") {
             throw new Error(`ShinraiDB.open: invalid product ${JSON.stringify(product)} (fail-closed)`);
         }
         return new Handle(this.db, tenantId, product);
@@ -1533,17 +1542,25 @@ class ShinraiDatabase implements ShinraiDB {
 /** Process-wide singleton (one DB file). Lazily constructed so the env var is
  *  read at first use (after dotenv/test setup), not at import. */
 let singleton: ShinraiDatabase | null = null;
+let factorySingleton: ShinraiDatabase | null = null;
 
-/** The DB façade — call `getDb().open(tenantId, product)` to get a handle. */
+/** Core DB plane — corporate + education namespaces only. */
 export function getDb(): ShinraiDB {
     if (singleton === null) {
-        singleton = new ShinraiDatabase(dbPath());
+        singleton = new ShinraiDatabase(dbPath(), "core");
     }
     return singleton;
 }
 
-/** Open a fresh DB at an explicit path (tests/seeds — hermetic, not the
- *  singleton). The caller owns close(). */
-export function openDbAt(path: string): ShinraiDB {
-    return new ShinraiDatabase(path);
+/** Factory DB plane — factory namespaces only (separate SQLite file). */
+export function getFactoryDb(): ShinraiDB {
+    if (factorySingleton === null) {
+        factorySingleton = new ShinraiDatabase(factoryDbPath(), "factory");
+    }
+    return factorySingleton;
+}
+
+/** Open a fresh DB at an explicit path (tests/seeds — hermetic, not the singleton). */
+export function openDbAt(path: string, plane: "core" | "factory" = "core"): ShinraiDB {
+    return new ShinraiDatabase(path, plane);
 }

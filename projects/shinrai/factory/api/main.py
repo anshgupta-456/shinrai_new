@@ -67,6 +67,10 @@ class JobRecord(BaseModel):
     status: JobStatus
     created_at: str
     updated_at: str
+    # Owning namespace (tenant) — set at creation from the X-Shinrai-Tenant header
+    # the Core BE binds from the verified principal. Every read/patch is checked
+    # against this so one factory tenant can never read another's job (IDOR wall).
+    tenant_id: str | None = None
     errors: list[str] = Field(default_factory=list)
     clarify: list[dict[str, Any]] = Field(default_factory=list)
     ir: dict[str, Any] | None = None
@@ -202,11 +206,23 @@ def _job_path(job_id: str) -> Path:
     return DATA_DIR / job_id
 
 
-def _load_job(job_id: str) -> JobRecord:
+_JOB_ID_RE = __import__("re").compile(r"^[0-9a-f]{32}$")
+
+
+def _load_job(job_id: str, tenant_id: str | None = None) -> JobRecord:
+    # job_id is a server-minted uuid4 hex; reject anything else so it can never
+    # escape DATA_DIR via a crafted path segment.
+    if not _JOB_ID_RE.match(job_id):
+        raise HTTPException(status_code=400, detail="invalid job id")
     path = _job_path(job_id) / "job.json"
     if not path.exists():
         raise HTTPException(status_code=404, detail="job not found")
-    return JobRecord.model_validate_json(path.read_text())
+    job = JobRecord.model_validate_json(path.read_text())
+    # Tenant wall: when the caller presents a tenant (Core BE always does), it
+    # must match the job's owner. A mismatch is a 404 (never reveal existence).
+    if tenant_id is not None and job.tenant_id is not None and job.tenant_id != tenant_id:
+        raise HTTPException(status_code=404, detail="job not found")
+    return job
 
 
 def _save_job(job: JobRecord) -> None:
@@ -250,6 +266,7 @@ async def create_job(
         created_at=datetime.now(timezone.utc).isoformat(),
         updated_at=datetime.now(timezone.utc).isoformat(),
         source_filename=file.filename,
+        tenant_id=x_shinrai_tenant,
     )
     _save_job(job)
 
@@ -270,15 +287,22 @@ async def create_job(
 
 
 @app.patch("/jobs/{job_id}/ir")
-async def update_job_ir(job_id: str, body: dict[str, Any]) -> JSONResponse:
+async def update_job_ir(
+    job_id: str,
+    body: dict[str, Any],
+    x_shinrai_tenant: str | None = Header(default=None),
+) -> JSONResponse:
     """Operator clarify round-trip — patch SketchIR and re-emit + render."""
-    job = _load_job(job_id)
+    job = _load_job(job_id, x_shinrai_tenant)
     job_dir = _job_path(job_id)
     return await _finalize_job_from_ir(job, job_dir, body)
 
 
 @app.post("/jobs/from-ir")
-async def create_job_from_ir(body: dict[str, Any]) -> JSONResponse:
+async def create_job_from_ir(
+    body: dict[str, Any],
+    x_shinrai_tenant: str = Header(default="factory-local"),
+) -> JSONResponse:
     """Create job from validated SketchIR JSON (no vision)."""
     job_id = uuid.uuid4().hex
     job_dir = _job_path(job_id)
@@ -288,18 +312,19 @@ async def create_job_from_ir(body: dict[str, Any]) -> JSONResponse:
         status=JobStatus.PENDING,
         created_at=datetime.now(timezone.utc).isoformat(),
         updated_at=datetime.now(timezone.utc).isoformat(),
+        tenant_id=x_shinrai_tenant,
     )
     return await _finalize_job_from_ir(job, job_dir, body)
 
 
 @app.get("/jobs/{job_id}")
-def get_job(job_id: str) -> JobRecord:
-    return _load_job(job_id)
+def get_job(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> JobRecord:
+    return _load_job(job_id, x_shinrai_tenant)
 
 
 @app.get("/jobs/{job_id}/scad")
-def get_scad(job_id: str) -> PlainTextResponse:
-    job = _load_job(job_id)
+def get_scad(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> PlainTextResponse:
+    job = _load_job(job_id, x_shinrai_tenant)
     if not job.scad:
         path = _job_path(job_id) / "model.scad"
         if path.exists():
@@ -309,16 +334,16 @@ def get_scad(job_id: str) -> PlainTextResponse:
 
 
 @app.get("/jobs/{job_id}/ir")
-def get_ir(job_id: str) -> JSONResponse:
-    job = _load_job(job_id)
+def get_ir(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> JSONResponse:
+    job = _load_job(job_id, x_shinrai_tenant)
     if not job.ir:
         raise HTTPException(status_code=404, detail="ir not found")
     return JSONResponse(job.ir)
 
 
 @app.get("/jobs/{job_id}/preview")
-async def get_preview(job_id: str) -> FileResponse:
-    job = _load_job(job_id)
+async def get_preview(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> FileResponse:
+    job = _load_job(job_id, x_shinrai_tenant)
     local = _job_path(job_id) / "preview.png"
     if local.exists():
         return FileResponse(local, media_type="image/png")

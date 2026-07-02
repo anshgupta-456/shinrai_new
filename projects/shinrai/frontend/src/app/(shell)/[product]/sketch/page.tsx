@@ -456,8 +456,14 @@ export default function FactorySketchPage() {
                             ) : previewBlob && job?.status === "ready" ? (
                                 <div className="factory-viewport-render-stack">
                                     <div className="factory-viewport-render">
+                                        <div className="factory-viewport-3d-badge">3D Perspective</div>
                                         {/* eslint-disable-next-line @next/next/no-img-element */}
                                         <img src={previewBlob} alt={messages.factoryPreview} />
+                                        <div className="factory-axis-gizmo" aria-hidden>
+                                            <span className="factory-axis factory-axis-z">Z</span>
+                                            <span className="factory-axis factory-axis-y">Y</span>
+                                            <span className="factory-axis factory-axis-x">X</span>
+                                        </div>
                                     </div>
                                     {showTolerance && (
                                         <FactoryToleranceTable rows={job.tolerance!} labels={toleranceLabels} />

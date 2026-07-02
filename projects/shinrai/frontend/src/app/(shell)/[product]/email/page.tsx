@@ -40,7 +40,7 @@ export default function EmailPage() {
 }
 
 function EmailPageInner() {
-    const blocked = useProductSegmentGuard("corporate");
+    const blocked = useProductSegmentGuard(["corporate", "factory"]);
     const params = useSearchParams();
     const { messages, session, product, locale } = useApp();
     const [connected, setConnected] = useState(false);
@@ -57,8 +57,8 @@ function EmailPageInner() {
     const [pending, setPending] = useState<ApprovalRow[]>([]);
 
     const apiOpts = useMemo(
-        () => (session ? { token: session.token, product: session.product, locale } : null),
-        [session?.token, session?.product, locale],
+        () => (session ? { token: session.token, product, locale } : null),
+        [session?.token, product, locale],
     );
 
     const refreshPending = useCallback(async () => {

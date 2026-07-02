@@ -582,26 +582,37 @@ test("extOf integrates with MIME_BY_EXT to yield undefined for an extension-less
     assert.equal(MIME_BY_EXT[ext], undefined);
 });
 
-// --- putBlob: tenant/product are NOT validated (documented trust boundary) -
+// --- putBlob: tenant/product ARE validated (defense-in-depth path guard) ----
 
-test("putBlob does NOT validate tenant/product — they are trusted (verified-principal) inputs", () => {
-    // CHARACTERIZATION: SAFE_ID guards ONLY the server-generated fileId. tenant & product
-    // flow straight into the path because the source contract is that they arrive from the
-    // VERIFIED principal, never from raw request bodies. We pin this so a future change that
-    // silently routes user-controlled tenant/product here would be caught by the moat/route
-    // layer, not here — this test documents that blobStore itself does no tenant/product check.
-    const weirdTenant = "tenant.with.dots-0001";
-    const weirdProduct = "corporate_v2";
-    assert.doesNotThrow(() =>
-        putBlob(weirdTenant, weirdProduct, "trusted_seg", ".txt", Buffer.from("x")),
-    );
-    const info = blobInfo(weirdTenant, weirdProduct, "trusted_seg", ".txt");
-    assert.ok(info, "blob written under a non-canonical (but trusted) tenant/product is readable back");
-    // The unusual tenant/product land verbatim as path segments.
+test("putBlob accepts a canonical dotted tenant on a real product", () => {
+    // SAFE_TENANT allows the ids we actually mint (perUserTenant / seed constants):
+    // alnum + dot/underscore/colon/hyphen. A real product is required.
+    const tenant = "tenant.with.dots-0001";
+    assert.doesNotThrow(() => putBlob(tenant, "corporate", "trusted_seg", ".txt", Buffer.from("x")));
+    const info = blobInfo(tenant, "corporate", "trusted_seg", ".txt");
+    assert.ok(info, "blob written under a canonical tenant/product is readable back");
     const segs = info!.path.split(sep);
     const blobsIdx = segs.indexOf("blobs");
-    assert.equal(segs[blobsIdx + 1], weirdTenant);
-    assert.equal(segs[blobsIdx + 2], weirdProduct);
+    assert.equal(segs[blobsIdx + 1], tenant);
+    assert.equal(segs[blobsIdx + 2], "corporate");
+});
+
+test("putBlob rejects an unknown product (fail-closed against a bad/forged prd)", () => {
+    assert.throws(
+        () => putBlob("tenant-corp-0001", "corporate_v2", "trusted_seg", ".txt", Buffer.from("x")),
+        /unsafe product/,
+    );
+});
+
+test("putBlob rejects a traversal / unsafe tenant (path-escape guard)", () => {
+    assert.throws(
+        () => putBlob("../../etc", "corporate", "trusted_seg", ".txt", Buffer.from("x")),
+        /unsafe tenant/,
+    );
+    assert.throws(
+        () => putBlob("a/b", "corporate", "trusted_seg", ".txt", Buffer.from("x")),
+        /unsafe tenant/,
+    );
 });
 
 // --- putBlob: more unsafe-ext / unsafe-id rejections ----------------------

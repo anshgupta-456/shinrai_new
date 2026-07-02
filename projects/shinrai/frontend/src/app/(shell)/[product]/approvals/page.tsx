@@ -37,6 +37,7 @@ export default function ApprovalsPage() {
     const [loading, setLoading] = useState(false);
     const cardRefs = useRef<(HTMLElement | null)[]>([]);
     const education = product === "education";
+    const factory = product === "factory";
 
     const loadCounts = useCallback(async () => {
         if (!session) return;
@@ -120,6 +121,8 @@ export default function ApprovalsPage() {
                 subtitle={
                     education
                         ? messages.approvalsEducationSubtitle
+                        : factory
+                          ? messages.approvalsFactorySubtitle
                         : messages.approvalsCorporateSubtitle
                 }
             />
@@ -136,6 +139,8 @@ export default function ApprovalsPage() {
                                         ? messages.approvalsCommandPendingDetailActive
                                         : education
                                           ? messages.approvalsEducationEmptyHint
+                                          : factory
+                                            ? messages.approvalsFactoryEmptyHint
                                           : messages.approvalsCorporateEmptyHint,
                                 state: counts.pending > 0 ? "attention" : "ready",
                             },
@@ -194,6 +199,8 @@ export default function ApprovalsPage() {
                                     description={
                                         education
                                             ? messages.approvalsEducationEmptyHint
+                                            : factory
+                                              ? messages.approvalsFactoryEmptyHint
                                             : messages.approvalsCorporateEmptyHint
                                     }
                                 />
@@ -286,6 +293,8 @@ export default function ApprovalsPage() {
                             <p className="mt-2 text-sm leading-relaxed text-[var(--color-muted)]">
                                 {education
                                     ? messages.approvalsTrustRailEducation
+                                    : factory
+                                      ? messages.approvalsTrustRailFactory
                                     : messages.approvalsTrustRailCorporate}
                             </p>
                             <dl className="mt-4 space-y-3">
@@ -294,6 +303,8 @@ export default function ApprovalsPage() {
                                     detail={
                                         education
                                             ? messages.approvalsTrustPointEducationScopeDetail
+                                            : factory
+                                              ? messages.approvalsTrustPointFactoryScopeDetail
                                             : messages.approvalsTrustPointCorporateScopeDetail
                                     }
                                 />

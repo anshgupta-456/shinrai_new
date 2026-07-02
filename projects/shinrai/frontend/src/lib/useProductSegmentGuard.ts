@@ -6,8 +6,10 @@ import { slugToProduct } from "./product-routes";
 
 /** Returns true when the URL product does not match the required SKU.
  *  Pages should render an "unavailable" state instead of their normal content. */
-export function useProductSegmentGuard(required: Product): boolean {
+export function useProductSegmentGuard(required: Product | readonly Product[]): boolean {
     const params = useParams();
     const urlProduct = slugToProduct(String(params.product ?? ""));
-    return !!(urlProduct && urlProduct !== required);
+    if (!urlProduct) return false;
+    const allowed = Array.isArray(required) ? required : [required];
+    return !allowed.includes(urlProduct);
 }

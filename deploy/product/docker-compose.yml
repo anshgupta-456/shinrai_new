@@ -20,6 +20,7 @@ networks:
 
 volumes:
   gbrain-data:
+  factory-gbrain-data:
   be-data:
   factory-jobs:
   factory-render:
@@ -46,6 +47,27 @@ services:
       retries: 5
       start_period: 20s
 
+  gbrain-factory:
+    build:
+      context: ../../projects/shinrai/brain
+      dockerfile: Dockerfile
+    container_name: shinrai-gbrain-factory
+    restart: unless-stopped
+    networks: [shinrai-net, llm-stack-net]
+    ports: ["127.0.0.1:8212:8210"]
+    environment:
+      SHINRAI_EMBED_URL: http://llm-embed:8080
+      SHINRAI_RERANK_URL: http://llm-rerank:8080
+      SHINRAI_GBRAIN_DATA: /data/gbrain
+    volumes:
+      - factory-gbrain-data:/data/gbrain
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8210/health')\""]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
   core-be:
     build:
       context: ../..
@@ -59,7 +81,9 @@ services:
     environment:
       PORT: "3001"
       SHINRAI_DB_PATH: /data/shinrai.db
+      SHINRAI_FACTORY_DB_PATH: /data/factory/shinrai.db
       SHINRAI_BRAIN_URL: http://gbrain:8210
+      SHINRAI_FACTORY_BRAIN_URL: http://gbrain-factory:8210
       SHINRAI_INGEST_URL: http://ingest:8209
       # On-prem inference: BE reaches the llama-server genius directly via the
       # host gateway (the sarkaar :8090 AI gateway hangs on OpenAI tool_calls,
@@ -92,6 +116,8 @@ services:
       SHINRAI_AGENT_RUNTIME_KEY_CORPORATE_FAST: ${RUNTIME_KEY_CORPORATE_FAST:-}
       SHINRAI_AGENT_RUNTIME_URL_EDUCATION_FAST: http://host.docker.internal:${RUNTIME_PORT_EDUCATION_FAST:-8804}
       SHINRAI_AGENT_RUNTIME_KEY_EDUCATION_FAST: ${RUNTIME_KEY_EDUCATION_FAST:-}
+      SHINRAI_AGENT_RUNTIME_URL_FACTORY: http://host.docker.internal:${RUNTIME_PORT_FACTORY:-8805}
+      SHINRAI_AGENT_RUNTIME_KEY_FACTORY: ${RUNTIME_KEY_FACTORY:-${RUNTIME_KEY_CORPORATE:?set RUNTIME_KEY_CORPORATE}}
       GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
       GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
       GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-}
@@ -105,6 +131,8 @@ services:
       - be-data:/data
     depends_on:
       gbrain:
+        condition: service_healthy
+      gbrain-factory:
         condition: service_healthy
 
   factory-render:

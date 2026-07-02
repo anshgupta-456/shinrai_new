@@ -27,6 +27,7 @@ import {
     executeEmailSendReply as gmailSendReply,
 } from "./googleExecutors.ts";
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import { decryptSecret } from "./google/tokenStore.ts";
 import { smtpSendNew, smtpSendReply } from "./imap/smtpSend.ts";
 import { ExecutorPrecondition } from "./actionExecutors.ts";
@@ -34,8 +35,8 @@ import { ExecutorPrecondition } from "./actionExecutors.ts";
 type Provider = "google" | "imap";
 
 /** Decide which connected provider sends for this landing's namespace. */
-function resolveProvider(tenantId: string, product: "corporate" | "education"): Provider | null {
-    const h = getDb().open(tenantId, product);
+function resolveProvider(tenantId: string, product: "corporate" | "education" | "factory"): Provider | null {
+    const h = openNs(tenantId, product);
     if (h.getGoogleAccount()) return "google"; // back-compat precedence
     if (h.getImapAccount()) return "imap";
     return null;
@@ -49,7 +50,7 @@ export async function executeEmailSendNew(payload: VerifiedApprovalPayload): Pro
         return;
     }
     if (provider === "imap") {
-        const account = getDb().open(tenantId, product).getImapAccount();
+        const account = openNs(tenantId, product).getImapAccount();
         if (!account) throw new Error("imap account vanished (fail-closed)");
         const body = parseBody(payload);
         await smtpSendNew(account, decryptSecret(account.encrypted_password), {
@@ -75,7 +76,7 @@ export async function executeEmailSendReply(payload: VerifiedApprovalPayload): P
         return;
     }
     if (provider === "imap") {
-        const account = getDb().open(tenantId, product).getImapAccount();
+        const account = openNs(tenantId, product).getImapAccount();
         if (!account) throw new Error("imap account vanished (fail-closed)");
         const body = parseBody(payload);
         await smtpSendReply(account, decryptSecret(account.encrypted_password), {

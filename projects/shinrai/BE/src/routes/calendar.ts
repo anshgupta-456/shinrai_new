@@ -5,6 +5,7 @@
 import { Router, type Request, type Response } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 
 export function calendarRouter(): Router {
     const router = Router();
@@ -19,7 +20,7 @@ export function calendarRouter(): Router {
             res.status(400).json({ error: "from_and_to_required" });
             return;
         }
-        const h = getDb().open(tenantOf(res), product);
+        const h = openNs(tenantOf(res), product);
         const account = h.getGoogleAccount();
         res.json({
             events: h.listCalendarEvents(from, to),

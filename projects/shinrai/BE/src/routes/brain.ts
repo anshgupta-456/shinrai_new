@@ -18,7 +18,7 @@ export function brainRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return;
         res.setHeader("Cache-Control", "no-store");
-        if (brainBaseUrl() === null) {
+        if (brainBaseUrl(product) === null) {
             res.status(503).json({ error: "brain_unavailable" });
             return;
         }
@@ -48,7 +48,7 @@ export function brainRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return;
         res.setHeader("Cache-Control", "no-store");
-        if (brainBaseUrl() === null) {
+        if (brainBaseUrl(product) === null) {
             res.status(503).json({ error: "brain_unavailable" });
             return;
         }

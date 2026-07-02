@@ -1,9 +1,10 @@
 /**
- * Drawings cockpit — deck Use case ① corporate entry (M2).
+ * Drawings cockpit — deck Use case ① (FACTORY only).
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { Router } from "express";
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import { DRAWING_THREAD_LABEL } from "../lib/drawingEmailHook.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 
@@ -13,14 +14,14 @@ export function drawingsRouter(): Router {
     router.get("/drawings/threads", requireAuth, (req, res) => {
         const product = productOf(req, res);
         if (!product) return;
-        if (product !== "corporate") {
-            res.status(403).json({ error: "product_mismatch", message: "Drawings require product=corporate" });
+        if (product !== "factory") {
+            res.status(403).json({ error: "product_mismatch", message: "Drawings require product=factory" });
             return;
         }
 
         const tenantId = tenantOf(res);
         const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 50);
-        const h = getDb().open(tenantId, product);
+        const h = openNs(tenantId, product);
         const threads = h.listInboxThreadsByLabel(DRAWING_THREAD_LABEL, limit);
 
         res.json({

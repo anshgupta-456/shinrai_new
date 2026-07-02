@@ -25,6 +25,19 @@ function requireFactoryProduct(req: Request, res: Response): boolean {
     return true;
 }
 
+/** Job IDs are sidecar-minted uuid4 hex (32 lowercase hex). Validate BEFORE
+ *  interpolating into the sidecar URL so a crafted `:id` can never traverse
+ *  paths or reach an unintended sidecar endpoint (SSRF/path-traversal guard). */
+const JOB_ID_RE = /^[0-9a-f]{32}$/;
+function validJobId(req: Request, res: Response): string | null {
+    const id = req.params.id ?? "";
+    if (!JOB_ID_RE.test(id)) {
+        res.status(400).json({ error: "bad_request", message: "invalid job id" });
+        return null;
+    }
+    return id;
+}
+
 export function factoryRouter(): Router {
     const router = Router();
 
@@ -90,9 +103,11 @@ export function factoryRouter(): Router {
 
     router.patch("/factory/jobs/:id/ir", requireAuth, async (req, res) => {
         if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
         const tenantId = tenantOf(res);
         try {
-            const upstream = await fetch(`${factoryUrl()}/jobs/${req.params.id}/ir`, {
+            const upstream = await fetch(`${factoryUrl()}/jobs/${jobId}/ir`, {
                 method: "PATCH",
                 headers: {
                     "Content-Type": "application/json",
@@ -112,23 +127,32 @@ export function factoryRouter(): Router {
 
     router.get("/factory/jobs/:id", requireAuth, async (req, res) => {
         if (!requireFactoryProduct(req, res)) return;
-        await proxyGet(req, res, `/jobs/${req.params.id}`);
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        await proxyGet(req, res, `/jobs/${jobId}`, "application/json", tenantOf(res));
     });
 
     router.get("/factory/jobs/:id/scad", requireAuth, async (req, res) => {
         if (!requireFactoryProduct(req, res)) return;
-        await proxyGet(req, res, `/jobs/${req.params.id}/scad`, "text/plain");
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        await proxyGet(req, res, `/jobs/${jobId}/scad`, "text/plain", tenantOf(res));
     });
 
     router.get("/factory/jobs/:id/ir", requireAuth, async (req, res) => {
         if (!requireFactoryProduct(req, res)) return;
-        await proxyGet(req, res, `/jobs/${req.params.id}/ir`);
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        await proxyGet(req, res, `/jobs/${jobId}/ir`, "application/json", tenantOf(res));
     });
 
     router.get("/factory/jobs/:id/preview", requireAuth, async (req, res) => {
         if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
         try {
-            const upstream = await fetch(`${factoryUrl()}/jobs/${req.params.id}/preview`, {
+            const upstream = await fetch(`${factoryUrl()}/jobs/${jobId}/preview`, {
+                headers: { "X-Shinrai-Tenant": tenantOf(res), "X-Shinrai-Product": "factory" },
                 signal: AbortSignal.timeout(60_000),
             });
             const buf = Buffer.from(await upstream.arrayBuffer());
@@ -142,9 +166,15 @@ export function factoryRouter(): Router {
     return router;
 }
 
-async function proxyGet(req: Request, res: Response, path: string, type = "application/json") {
+async function proxyGet(req: Request, res: Response, path: string, type = "application/json", tenantId?: string) {
     try {
-        const upstream = await fetch(`${factoryUrl()}${path}`, { signal: AbortSignal.timeout(60_000) });
+        const headers: Record<string, string> = tenantId
+            ? { "X-Shinrai-Tenant": tenantId, "X-Shinrai-Product": "factory" }
+            : {};
+        const upstream = await fetch(`${factoryUrl()}${path}`, {
+            headers,
+            signal: AbortSignal.timeout(60_000),
+        });
         const body = await upstream.text();
         res.status(upstream.status).type(upstream.headers.get("content-type") || type).send(body);
     } catch (err) {

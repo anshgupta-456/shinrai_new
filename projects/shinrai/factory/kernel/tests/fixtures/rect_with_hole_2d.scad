@@ -16,7 +16,7 @@ hole_d_h = 8;  // hole h
 hcx_h = 30;
 hcy_h = 20;
 
-extrude_h_r = 2;  // preview thin solid (2D sketch → 3D viewer)
+extrude_h_r = 7.2;  // preview thin solid (2D sketch → 3D viewer)
 
 module part() {
   linear_extrude(height=extrude_h_r) profile_r();

@@ -4,6 +4,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "../lib/google/client.ts";
 import * as gmail from "../lib/google/gmail.ts";
@@ -81,7 +82,7 @@ export function inboxRouter(): Router {
         if (folder !== "inbox") return false;
         const product = productOf(req, res);
         if (product === null) return true; // response already sent
-        const h = getDb().open(tenantOf(res), product);
+        const h = openNs(tenantOf(res), product);
         const rows = h.listInboxThreads(max);
         if (rows.length === 0) return false;
         const uiLocale = parseUiLocale(req.query.locale ?? req.query.lang);
@@ -130,7 +131,7 @@ export function inboxRouter(): Router {
     function storeThread(req: Request, res: Response, threadId: string): boolean {
         const product = productOf(req, res);
         if (product === null) return true;
-        const h = getDb().open(tenantOf(res), product);
+        const h = openNs(tenantOf(res), product);
         const t = h.getInboxThread(threadId);
         if (t === null) return false;
         const msgs = h.listThreadMessages(threadId);
@@ -180,7 +181,7 @@ export function inboxRouter(): Router {
     }
 
     function threadNeedsHtmlBackfill(threadId: string, tenant: string, product: NonNullable<ReturnType<typeof productOf>>): boolean {
-        const h = getDb().open(tenant, product);
+        const h = openNs(tenant, product);
         const msgs = h.listThreadMessages(threadId);
         return msgs.length > 0 && msgs.some((m) => !m.body_html?.trim());
     }
@@ -190,7 +191,7 @@ export function inboxRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return;
         const tenant = tenantOf(res);
-        const h = getDb().open(tenant, product);
+        const h = openNs(tenant, product);
         const hasStore =
             h.getInboxThread(threadId) !== null && h.listThreadMessages(threadId).length > 0;
 
@@ -199,7 +200,10 @@ export function inboxRouter(): Router {
             const accessToken = await googleTokenSilent(tenant, product);
             if (accessToken) {
                 try {
-                    upsertThreadDetail(h, await gmail.getThread(accessToken, threadId));
+                    upsertThreadDetail(h, await gmail.getThread(accessToken, threadId), {
+                        tenantId: tenant,
+                        product,
+                    });
                 } catch (err) {
                     // eslint-disable-next-line no-console
                     console.error("[inbox] html backfill failed:", err);
@@ -212,7 +216,7 @@ export function inboxRouter(): Router {
         if (!tok) return;
         try {
             const detail = await gmail.getThread(tok.accessToken, threadId);
-            upsertThreadDetail(h, detail);
+            upsertThreadDetail(h, detail, { tenantId: tenant, product });
             if (storeThread(req, res, threadId)) return;
             res.json({ thread: detail });
         } catch (err) {
@@ -234,7 +238,7 @@ export function inboxRouter(): Router {
         if (!tok) return;
         try {
             await mutate(tok.accessToken);
-            const h = getDb().open(tenant, product);
+            const h = openNs(tenant, product);
             if (storePatch) storePatch(h);
             res.setHeader("Cache-Control", "no-store");
             res.json({ ok: true });

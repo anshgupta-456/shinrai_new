@@ -2,8 +2,6 @@
 
 import { TextInput } from "@astryxdesign/core/TextInput";
 import type { TextInputProps } from "@astryxdesign/core/TextInput";
-import { Field } from "@astryxdesign/core/Field";
-import type { FieldProps } from "@astryxdesign/core/Field";
 
 export type InputProps = TextInputProps;
 
@@ -15,11 +13,4 @@ export function Input({ className, ...props }: InputProps) {
             {...props}
         />
     );
-}
-
-export type FormFieldProps = FieldProps;
-
-/** SHINRAI labeled field wrapper. */
-export function FormField(props: FormFieldProps) {
-    return <Field {...props} />;
 }

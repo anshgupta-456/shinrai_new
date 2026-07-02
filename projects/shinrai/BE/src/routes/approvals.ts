@@ -27,6 +27,7 @@
 import { Router, type Request, type Response } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import { moatSecret, verifyApprovalToken } from "../lib/moat.ts";
 import {
     dispatchAction,
@@ -45,7 +46,7 @@ export function approvalsRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return null;
         res.setHeader("Cache-Control", "no-store");
-        return { h: getDb().open(tenantOf(res), product), product };
+        return { h: openNs(tenantOf(res), product), product };
     }
 
     function draftIdOf(req: Request, res: Response): string | null {

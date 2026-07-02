@@ -19,6 +19,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import type { Product } from "../lib/product.ts";
 
 const BODY_CAP = 4000;
@@ -57,7 +58,7 @@ function requireServiceNs(req: Request, res: Response, next: NextFunction): void
     }
     const tenant = req.header("x-shinrai-tenant") ?? "";
     const product = req.header("x-shinrai-product") ?? "";
-    if (!tenant || (product !== "corporate" && product !== "education")) {
+    if (!tenant || (product !== "corporate" && product !== "education" && product !== "factory")) {
         res.status(422).json({ error: "tenant/product headers required" });
         return;
     }
@@ -67,7 +68,7 @@ function requireServiceNs(req: Request, res: Response, next: NextFunction): void
 
 function handleOf(res: Response) {
     const { tenant, product } = res.locals.ns as { tenant: string; product: Product };
-    return getDb().open(tenant, product);
+    return openNs(tenant, product);
 }
 
 function cap(s: string): string {

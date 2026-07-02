@@ -11,6 +11,7 @@
 import { Router, type Request, type Response } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import type { FileRow } from "../types/shinraiDb.d.ts";
 import { blobInfo, blobStream, deleteBlob, MIME_BY_EXT } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
@@ -36,7 +37,7 @@ export function filesRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return null;
         res.setHeader("Cache-Control", "no-store");
-        return getDb().open(tenantOf(res), product);
+        return openNs(tenantOf(res), product);
     }
 
     // GET /agent/files — list all files in this ns (newest first).
@@ -267,8 +268,10 @@ export function filesRouter(): Router {
         const body = (req.body ?? {}) as Record<string, unknown>;
         const fileId = body.file_id;
         const name = body.name;
-        if (typeof fileId !== "string" || fileId.length === 0) {
-            res.status(400).json({ error: "bad_request", message: "file_id required" });
+        // Same charset the blob layer enforces — reject ids that could later
+        // become an unsafe blob path (defense-in-depth; keeps ids clean).
+        if (typeof fileId !== "string" || !/^[a-z0-9_:-]{1,64}$/i.test(fileId)) {
+            res.status(400).json({ error: "bad_request", message: "valid file_id required" });
             return;
         }
         if (typeof name !== "string" || name.length === 0) {

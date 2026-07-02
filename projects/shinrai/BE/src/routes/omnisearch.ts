@@ -5,6 +5,7 @@
 import { Router, type Request, type Response } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import type { Product } from "../lib/product.ts";
 import { search } from "../lib/gbrainClient.ts";
 
@@ -16,7 +17,7 @@ function handleFor(req: Request, res: Response) {
     const product = productOf(req, res);
     if (product === null) return null;
     res.setHeader("Cache-Control", "no-store");
-    return getDb().open(tenantOf(res), product);
+    return openNs(tenantOf(res), product);
 }
 
 async function searchBrain(

@@ -13,7 +13,7 @@ export default function DrawingsPage() {
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
-        if (product !== "corporate" || !session) {
+        if (product !== "factory" || !session) {
             setLoading(false);
             return;
         }
@@ -33,7 +33,7 @@ export default function DrawingsPage() {
         };
     }, [product, session]);
 
-    if (product !== "corporate") {
+    if (product !== "factory") {
         return (
             <div className="p-6 text-[var(--fg)]">
                 <p>{messages.featureUnavailableDesc}</p>
@@ -46,7 +46,7 @@ export default function DrawingsPage() {
             <PageHeader title={messages.drawings} subtitle={messages.drawingsSubtitle} />
             <p className="max-w-2xl text-sm text-[var(--color-muted)]">{messages.drawingsFlowHint}</p>
             <Link className="shinrai-btn shinrai-btn-primary w-fit" href={productPath("factory", "sketch")}>
-                {messages.drawingsOpenFactory}
+                {messages.drawingsOpenSketch}
             </Link>
             {loading ? (
                 <p className="text-sm text-[var(--color-muted)]">{messages.drawingsLoading}</p>
@@ -59,7 +59,7 @@ export default function DrawingsPage() {
                         >
                             <Link
                                 className="font-medium text-[var(--fg)] hover:underline"
-                                href={productPath("corporate", `email?thread=${encodeURIComponent(t.thread_id)}`)}
+                                href={productPath("factory", "sketch")}
                             >
                                 {t.subject}
                             </Link>

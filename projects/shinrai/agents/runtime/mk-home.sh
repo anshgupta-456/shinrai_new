@@ -30,7 +30,7 @@ SERVICE_KEY="${7:-${SHINRAI_RUNTIME_SERVICE_KEY:-}}"
 MODEL_NAME="${8:-${SHINRAI_RUNTIME_MODEL:-shinrai-genius}}"
 CORE_INTERNAL_URL="${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}"
 
-case "$PRODUCT" in corporate|education) ;; *) echo "invalid product: $PRODUCT" >&2; exit 1;; esac
+case "$PRODUCT" in corporate|education|factory) ;; *) echo "invalid product: $PRODUCT" >&2; exit 1;; esac
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SHINRAI_DIR="$(dirname "$HERE")/shinrai"
@@ -40,6 +40,10 @@ mkdir -p "$HOME_DIR"
 # home never lists grading/exams toolsets and vice versa). All mint-only.
 if [[ "$PRODUCT" == "corporate" ]]; then
   TOOLSET_LINES=(shinrai_inbox shinrai_inbox_read shinrai_calendar shinrai_calendar_read shinrai_meetings shinrai_files shinrai_brain shinrai_mesh shinrai_web_read)
+elif [[ "$PRODUCT" == "factory" ]]; then
+  # FACTORY: email intake (drawings/RFQ) + files + brain + web. No calendar/
+  # meetings/grading/exams — those are other products' surfaces (separation).
+  TOOLSET_LINES=(shinrai_inbox shinrai_inbox_read shinrai_files shinrai_brain shinrai_mesh shinrai_web_read)
 else
   TOOLSET_LINES=(shinrai_files shinrai_brain shinrai_grading shinrai_exams shinrai_mesh shinrai_web_read)
 fi

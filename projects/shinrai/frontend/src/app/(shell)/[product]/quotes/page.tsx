@@ -12,7 +12,7 @@ export default function QuotesPage() {
     const [matches, setMatches] = useState<QuoteMatchRow[]>([]);
     const [note, setNote] = useState<string | null>(null);
 
-    if (product !== "corporate") {
+    if (product !== "factory") {
         return (
             <div className="p-6 text-[var(--fg)]">
                 <p>{messages.featureUnavailableDesc}</p>

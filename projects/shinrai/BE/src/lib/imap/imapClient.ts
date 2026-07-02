@@ -20,6 +20,7 @@ import type { Product } from "../product.ts";
 import type { ImapAccountConfig } from "./imapConfig.ts";
 import type { ImapAccountRow } from "../../types/shinraiDb.d.ts";
 import { getDb } from "../../db/shinraiDb.ts";
+import { openNs } from "../nsDb.ts";
 import { decryptSecret } from "../google/tokenStore.ts";
 
 /** Newest messages fetched per sync tick (bounds latency + memory). */
@@ -92,7 +93,7 @@ export async function syncImapInboxOnce(
     tenantId: string,
     product: Product,
 ): Promise<{ mode: "bootstrap" | "delta"; messages_synced: number }> {
-    const h = getDb().open(tenantId, product);
+    const h = openNs(tenantId, product);
     const account: ImapAccountRow | null = h.getImapAccount();
     if (!account) return { mode: "bootstrap", messages_synced: 0 };
 

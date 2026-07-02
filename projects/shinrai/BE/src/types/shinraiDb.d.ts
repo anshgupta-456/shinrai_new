@@ -526,4 +526,5 @@ export interface ShinraiDB {
     listUserMemberships(userId: string): UserTenantRow[];
     /** Grant a membership (for signup / bootstrap). */
     addUserMembership(userId: string, tenantId: string, product: Product, role?: string): void;
+    /** Emails for users with membership in a tenant×product (cross-product handoff). */
 }

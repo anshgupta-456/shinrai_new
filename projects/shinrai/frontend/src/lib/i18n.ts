@@ -41,10 +41,10 @@ const en = {
     factoryScadPlaceholder: "// OpenSCAD script appears here after generation",
     factorySourceSketch: "Source sketch",
     factoryDesignOutput: "Design output",
-    factoryTabRender: "Render",
+    factoryTabRender: "3D View",
     factoryTabScript: "Script",
     factoryDropHint: "Upload a dimensioned sketch — PNG, JPEG, or WebP",
-    factoryEmptyViewport: "Your generated 2D/3D design will appear here",
+    factoryEmptyViewport: "Your generated 3D design will appear here",
     factorySampleNoSketch: "Sample geometry — no source sketch",
     factoryJobReady: "Ready",
     factoryJobProcessing: "Processing",
@@ -68,13 +68,13 @@ const en = {
     factorySpecTitle: "Extracted spec (editable)",
     factorySpecHint: "AI-generated dimensions and instructions — confirm before generating.",
     drawings: "Drawings",
-    drawingsSubtitle: "Email → digitize sketches → operator review (Use case ①).",
-    drawingsOpenFactory: "Open FACTORY sketch cockpit",
-    drawingsFlowHint: "Partner emails with drawing attachments will auto-route here in Phase M2. Upload sketches in FACTORY today.",
-    drawingsEmpty: "No drawing emails detected yet. Connect Gmail and sync, or upload sketches in FACTORY.",
+    drawingsSubtitle: "Partner sketch emails → digitize → operator review.",
+    drawingsOpenSketch: "Open sketch cockpit",
+    drawingsFlowHint: "Connect Gmail in Settings to receive partner sketch emails. Upload directly in Sketch anytime.",
+    drawingsEmpty: "No drawing intakes yet. Connect Gmail in Settings or upload in Sketch.",
     drawingsLoading: "Loading drawing threads…",
     quotes: "Quotes",
-    quotesSubtitle: "Match past quotes and draft new estimates (Use case ②).",
+    quotesSubtitle: "Match past quotes and draft new estimates.",
     quotesBriefPlaceholder: "e.g. Aluminum machining, qty 500, 4-week delivery…",
     quotesMatch: "Find similar quotes",
     quotesMatching: "Searching…",
@@ -223,10 +223,13 @@ const en = {
     brainHint: "Search everything the assistant knows — every result traces to a source.",
     brainCorporateHint: "Search company documents, mail context, meetings, and durable memory with source evidence.",
     brainEducationHint: "Search course sources, rubrics, submissions, exam records, and durable teaching memory.",
+    brainFactoryHint: "Search drawing emails, sketches, quote history, specs, and Factory memory with source evidence.",
     brainCorporatePreSearchBody:
         "Search policies, contracts, business documents, and meeting notes. Every hit opens the source with the quoted excerpt highlighted.",
     brainEducationPreSearchBody:
         "Search source materials, rubrics, submissions, and exam records. Every hit opens the source with the quoted excerpt highlighted.",
+    brainFactoryPreSearchBody:
+        "Search drawing packets, past quotes, part specs, materials, tolerances, and factory notes. Every hit stays in the FACTORY Brain.",
     brainSearch: "Search",
     noResults: "No results — try different terms",
     memoryPanelTitle: "What the assistant remembers about you",
@@ -281,10 +284,13 @@ const en = {
     assistantCommandWorkspace: "Workspace",
     assistantCommandWorkspaceCorporateValue: "Corporate agent",
     assistantCommandWorkspaceEducationValue: "Education agent",
+    assistantCommandWorkspaceFactoryValue: "Factory agent",
     assistantCommandWorkspaceCorporateDetail:
         "Coordinates mail, calendar, meetings, files, Brain, and approvals without crossing product boundaries.",
     assistantCommandWorkspaceEducationDetail:
         "Coordinates grading, exams, source materials, Brain, and approvals without crossing product boundaries.",
+    assistantCommandWorkspaceFactoryDetail:
+        "Coordinates RFQ email, sketches, specs, quotes, files, Brain, and approvals without crossing product boundaries.",
     assistantCommandGrounding: "Grounding",
     assistantCommandGroundingValue: "Cited memory",
     assistantCommandGroundingDetail:
@@ -293,6 +299,8 @@ const en = {
     assistantCommandMoatValue: "Approval moat",
     assistantCommandMoatDetail:
         "Email, calendar, grades, exams, and minutes stay as drafts until the HMAC approval gate commits them.",
+    assistantCommandMoatFactoryDetail:
+        "Factory emails, quote actions, file operations, and operator commits stay as drafts until the HMAC approval gate commits them.",
     heroCorp1: "Summarize my latest emails",
     heroCorp1Prompt:
         "Summarize my latest unread emails. For each thread give a one-line summary, urgency (high/medium/low), and flag anything that needs a reply today.",
@@ -311,6 +319,15 @@ const en = {
     heroEdu3: "Search the knowledge base",
     heroEdu3Prompt:
         "Search the knowledge base for material relevant to upcoming exams and grading. Cite sources with [n] references.",
+    heroFactory1: "Find drawing RFQs",
+    heroFactory1Prompt:
+        "Review my FACTORY inbox for drawing or RFQ emails. Summarize the part, quantity, material, and what needs operator review.",
+    heroFactory2: "Turn a sketch into CAD",
+    heroFactory2Prompt:
+        "Open the sketch workflow and explain what dimensions, tolerances, and review checks are needed before generating OpenSCAD.",
+    heroFactory3: "Match past quotes",
+    heroFactory3Prompt:
+        "Search the FACTORY Brain for similar quote history and cite the closest matches with material, quantity, process, and delivery terms.",
     thought: "Thought before answering",
     thoughtFor: "Thought for {s}s",
     retryAnswer: "Retry",
@@ -339,10 +356,13 @@ const en = {
     settingsCommandWorkspace: "Workspace",
     settingsCommandWorkspaceCorporateValue: "Corporate",
     settingsCommandWorkspaceEducationValue: "Education",
+    settingsCommandWorkspaceFactoryValue: "FACTORY",
     settingsCommandWorkspaceCorporateDetail:
         "Mail, calendar, meetings, approvals, files, and Brain stay scoped to Corporate.",
     settingsCommandWorkspaceEducationDetail:
         "Rubrics, submissions, exams, files, and Brain stay scoped to Education.",
+    settingsCommandWorkspaceFactoryDetail:
+        "RFQ mail, drawings, quotes, files, approvals, and Brain stay scoped to FACTORY.",
     settingsCommandConnectors: "Connectors",
     settingsCommandConnectorsConnectedValue: "Connected",
     settingsCommandConnectorsReadyValue: "Ready to connect",
@@ -354,6 +374,8 @@ const en = {
         "Enable Gmail, Calendar, or on-prem IMAP only when the client test needs live data.",
     settingsCommandConnectorsEducationDetail:
         "Education can run from uploaded source materials; mail/calendar remain optional.",
+    settingsCommandConnectorsFactoryDetail:
+        "Connect the FACTORY mailbox for RFQ and drawing intake. It stays separate from Corporate mail.",
     settingsCommandData: "Data posture",
     settingsCommandDataValue: "On-prem",
     settingsCommandDataDetail:
@@ -495,14 +517,18 @@ const en = {
     filesSubtitle: "Upload documents — every page becomes verifiable knowledge.",
     filesCorporateSubtitle: "Contracts, PDFs, meeting material, and business files become cited company knowledge.",
     filesEducationSubtitle: "Source materials, rubrics, submissions, and answer keys become cited teaching knowledge.",
+    filesFactorySubtitle: "Drawings, specs, RFQs, and quote history become cited FACTORY knowledge.",
     approvalsSubtitle: "Your seal — nothing the AI drafts lands without it.",
     approvalsCorporateSubtitle: "Review email drafts, calendar changes, and meeting minutes before anything lands.",
     approvalsEducationSubtitle: "Review grade commits, feedback releases, and exam publishes before students see them.",
+    approvalsFactorySubtitle: "Review factory email drafts, quote actions, file actions, and operator commits before anything lands.",
     approvalsEmptyHint: "When the assistant drafts an email, event, or grade, it appears here for your decision.",
     approvalsCorporateEmptyHint:
         "When SHINRAI drafts an email, event, meeting minute, or file action, it waits here for your seal.",
     approvalsEducationEmptyHint:
         "When SHINRAI drafts a grade, exam, or student-facing feedback, it waits here for your seal.",
+    approvalsFactoryEmptyHint:
+        "When SHINRAI drafts a factory email, quote action, or file operation, it waits here for your seal.",
     approvalsCommandCenter: "Approval command center",
     approvalsCommandPending: "Decision queue",
     approvalsCommandPendingValue: "{count} pending",
@@ -523,11 +549,15 @@ const en = {
         "Corporate writes, schedule changes, and meeting minutes stop here until a human decision is recorded.",
     approvalsTrustRailEducation:
         "Student-visible grades, feedback, and exams stop here until a human decision is recorded.",
+    approvalsTrustRailFactory:
+        "Factory emails, quote actions, and operator-facing commits stop here until a human decision is recorded.",
     approvalsTrustPointScope: "Product scope",
     approvalsTrustPointCorporateScopeDetail:
         "Corporate approvals can only resolve Corporate drafts for this tenant session.",
     approvalsTrustPointEducationScopeDetail:
         "Education approvals can only resolve Education drafts for this tenant session.",
+    approvalsTrustPointFactoryScopeDetail:
+        "FACTORY approvals can only resolve FACTORY drafts for this tenant session.",
     approvalsTrustPointExecution: "Execution",
     approvalsTrustPointExecutionDetail:
         "Approve performs the exact minted action once; reject records no side effect.",
@@ -614,6 +644,7 @@ const en = {
     agentFilesStatus: "{n} documents indexed",
     agentFilesCorporateStatus: "{n} company documents indexed",
     agentFilesEducationStatus: "{n} education files indexed",
+    agentFilesFactoryStatus: "{n} factory files indexed",
     agentFilesBrief: "Brief on recent uploads",
     agentFilesBriefPrompt:
         "Summarize what was uploaded recently and flag anything that needs my attention or follow-up.",
@@ -623,6 +654,9 @@ const en = {
     agentFilesEducationBrief: "Brief teaching files",
     agentFilesEducationBriefPrompt:
         "Summarize recent education uploads by source material, rubric, submission, or answer key, and flag what can be graded or turned into an exam.",
+    agentFilesFactoryBrief: "Brief factory files",
+    agentFilesFactoryBriefPrompt:
+        "Summarize recent factory uploads by drawing, quote, material, process, tolerance, and anything that needs operator review.",
     filesCommandCenter: "Files command center",
     filesCommandLibraryCorporate: "Company library",
     filesCommandLibraryCorporateValue: "{n} documents",
@@ -632,6 +666,10 @@ const en = {
     filesCommandLibraryEducationValue: "{n} files",
     filesCommandLibraryEducationDetail:
         "Source readings, rubrics, submissions, and answer keys stay separate from Corporate.",
+    filesCommandLibraryFactory: "Factory library",
+    filesCommandLibraryFactoryValue: "{n} files",
+    filesCommandLibraryFactoryDetail:
+        "Drawings, sketches, quote sheets, specs, and RFQ attachments stay separate from Corporate.",
     filesCommandEvidence: "Evidence preview",
     filesCommandEvidenceValue: "Select a file",
     filesCommandEvidenceDetail: "Open a document to inspect extracted text and ask grounded questions.",
@@ -644,14 +682,20 @@ const en = {
     filesCommandAgentEducationValue: "Prepare teaching work",
     filesCommandAgentEducationDetail:
         "Ask SHINRAI to connect source material to rubrics, grading, and exam drafting.",
+    filesCommandAgentFactoryValue: "Prepare RFQ work",
+    filesCommandAgentFactoryDetail:
+        "Ask SHINRAI to extract part specs, quote context, missing dimensions, and manufacturing follow-ups.",
     agentBrainStatus: "Knowledge base ready",
     agentBrainCorporateStatus: "Company knowledge ready",
     agentBrainEducationStatus: "Education knowledge ready",
+    agentBrainFactoryStatus: "Factory knowledge ready",
     agentBrainGap: "What am I missing?",
     agentBrainGapPrompt:
         "Based on recent emails, calendar, and files, what knowledge gaps might affect my work this week? Cite sources where possible.",
     agentBrainEducationGapPrompt:
         "Based on uploaded sources, rubrics, submissions, and exams, what teaching or assessment gaps should I fix next? Cite sources where possible.",
+    agentBrainFactoryGapPrompt:
+        "Based on factory emails, drawings, specs, and quote history, what missing dimensions, materials, tolerances, or quote inputs should I resolve next? Cite sources where possible.",
     brainCommandCenter: "Knowledge command center",
     brainCommandCorpusCorporate: "Company corpus",
     brainCommandCorpusCorporateValue: "Documents + memory",
@@ -661,6 +705,10 @@ const en = {
     brainCommandCorpusEducationValue: "Sources + rubrics",
     brainCommandCorpusEducationDetail:
         "Search teaching materials, rubrics, submissions, and generated education records.",
+    brainCommandCorpusFactory: "Factory corpus",
+    brainCommandCorpusFactoryValue: "Drawings + quotes",
+    brainCommandCorpusFactoryDetail:
+        "Search drawing packets, sketches, quote history, specs, and saved factory memory.",
     brainCommandSearch: "Search focus",
     brainCommandSearchEmpty: "Enter a query",
     brainCommandSearchEmptyDetail:
@@ -752,10 +800,10 @@ const ja: Messages = {
     factoryScadPlaceholder: "// 生成後に OpenSCAD スクリプトがここに表示されます",
     factorySourceSketch: "元スケッチ",
     factoryDesignOutput: "設計出力",
-    factoryTabRender: "レンダー",
+    factoryTabRender: "3D表示",
     factoryTabScript: "スクリプト",
     factoryDropHint: "寸法付きスケッチをアップロード — PNG / JPEG / WebP",
-    factoryEmptyViewport: "生成された 2D/3D 設計がここに表示されます",
+    factoryEmptyViewport: "生成された3D設計がここに表示されます",
     factorySampleNoSketch: "サンプル形状 — 元スケッチなし",
     factoryJobReady: "完了",
     factoryJobProcessing: "処理中",
@@ -779,13 +827,13 @@ const ja: Messages = {
     factorySpecTitle: "抽出仕様（編集可）",
     factorySpecHint: "AIが読み取った寸法・指示 — 生成前に確認してください。",
     drawings: "図面",
-    drawingsSubtitle: "メール → 図面デジタル化 → オペレーター確認（ユースケース①）",
-    drawingsOpenFactory: "FACTORYスケッチを開く",
-    drawingsFlowHint: "取引先メールの図面添付はM2で自動連携予定。今はFACTORYでアップロードできます。",
-    drawingsEmpty: "図面メールはまだ検出されていません。Gmail連携後に同期するか、FACTORYでアップロードしてください。",
+    drawingsSubtitle: "取引先スケッチメール → デジタル化 → オペレーター確認",
+    drawingsOpenSketch: "スケッチを開く",
+    drawingsFlowHint: "設定でGmailを連携すると取引先スケッチメールが表示されます。Sketchから直接アップロードも可能です。",
+    drawingsEmpty: "図面受付はまだありません。設定でGmail連携するか、Sketchでアップロードしてください。",
     drawingsLoading: "図面スレッドを読み込み中…",
     quotes: "見積",
-    quotesSubtitle: "過去見積マッチングと見積ドラフト（ユースケース②）",
+    quotesSubtitle: "過去見積マッチングと見積ドラフト",
     quotesBriefPlaceholder: "例：アルミ切削、数量500、納期4週間…",
     quotesMatch: "類似見積を検索",
     quotesMatching: "検索中…",
@@ -934,10 +982,13 @@ const ja: Messages = {
     brainHint: "アシスタントの知識をすべて検索 — どの結果も出典まで遡れます。",
     brainCorporateHint: "社内文書、メール文脈、会議、継続メモリーを、根拠付きで検索します。",
     brainEducationHint: "教材、ルーブリック、答案、試験記録、授業メモリーを検索します。",
+    brainFactoryHint: "図面メール、スケッチ、見積履歴、仕様、FACTORYメモリーを根拠付きで検索します。",
     brainCorporatePreSearchBody:
         "規程、契約書、業務文書、議事録を横断検索します。各結果は引用箇所のハイライトまで遡れます。",
     brainEducationPreSearchBody:
         "教材、ルーブリック、答案、試験記録を横断検索します。各結果は引用箇所のハイライトまで遡れます。",
+    brainFactoryPreSearchBody:
+        "図面一式、過去見積、部品仕様、材質、公差、工場メモを検索します。結果はFACTORY Brain内に閉じます。",
     brainSearch: "検索",
     noResults: "結果がありません — 別の語句でお試しください",
     memoryPanelTitle: "アシスタントが覚えていること",
@@ -992,10 +1043,13 @@ const ja: Messages = {
     assistantCommandWorkspace: "ワークスペース",
     assistantCommandWorkspaceCorporateValue: "コーポレートエージェント",
     assistantCommandWorkspaceEducationValue: "教育エージェント",
+    assistantCommandWorkspaceFactoryValue: "FACTORYエージェント",
     assistantCommandWorkspaceCorporateDetail:
         "メール・カレンダー・会議・ファイル・Brain・承認を、プロダクト境界を越えずに連携します。",
     assistantCommandWorkspaceEducationDetail:
         "採点・試験・教材・Brain・承認を、プロダクト境界を越えずに連携します。",
+    assistantCommandWorkspaceFactoryDetail:
+        "RFQメール・スケッチ・仕様・見積・ファイル・Brain・承認を、プロダクト境界を越えずに連携します。",
     assistantCommandGrounding: "根拠付け",
     assistantCommandGroundingValue: "引用付きメモリ",
     assistantCommandGroundingDetail:
@@ -1004,6 +1058,8 @@ const ja: Messages = {
     assistantCommandMoatValue: "承認の堀",
     assistantCommandMoatDetail:
         "メール・予定・成績・試験・議事録は、HMAC承認ゲートで確定するまでドラフトのまま保持します。",
+    assistantCommandMoatFactoryDetail:
+        "FACTORYメール、見積アクション、ファイル操作、オペレーター確定は、HMAC承認ゲートで確定するまでドラフトのまま保持します。",
     heroCorp1: "最新のメールを要約して",
     heroCorp1Prompt:
         "未読メールを要約してください。各スレッドについて一行要約、緊急度（高/中/低）、本日返信が必要かを示してください。",
@@ -1022,6 +1078,15 @@ const ja: Messages = {
     heroEdu3: "ナレッジベースを検索",
     heroEdu3Prompt:
         "試験・採点に関連する資料をナレッジベースで検索し、[n] 形式で出典を引用してください。",
+    heroFactory1: "図面RFQを探して",
+    heroFactory1Prompt:
+        "FACTORY受信トレイから図面またはRFQメールを確認し、部品、数量、材質、オペレーター確認が必要な点を要約してください。",
+    heroFactory2: "スケッチをCAD化",
+    heroFactory2Prompt:
+        "スケッチワークフローを開き、OpenSCAD生成前に必要な寸法、公差、確認項目を説明してください。",
+    heroFactory3: "過去見積と照合",
+    heroFactory3Prompt:
+        "FACTORY Brainで類似の見積履歴を検索し、材質、数量、加工、納期条件を含めて近い候補を引用してください。",
     thought: "回答前に思考しました",
     thoughtFor: "{s}秒間思考しました",
     retryAnswer: "再試行",
@@ -1050,10 +1115,13 @@ const ja: Messages = {
     settingsCommandWorkspace: "ワークスペース",
     settingsCommandWorkspaceCorporateValue: "コーポレート",
     settingsCommandWorkspaceEducationValue: "教育",
+    settingsCommandWorkspaceFactoryValue: "FACTORY",
     settingsCommandWorkspaceCorporateDetail:
         "メール、カレンダー、会議、承認、ファイル、Brain はコーポレート範囲に限定されます。",
     settingsCommandWorkspaceEducationDetail:
         "ルーブリック、答案、試験、ファイル、Brain は教育範囲に限定されます。",
+    settingsCommandWorkspaceFactoryDetail:
+        "RFQメール、図面、見積、ファイル、承認、Brain はFACTORY範囲に限定されます。",
     settingsCommandConnectors: "連携",
     settingsCommandConnectorsConnectedValue: "連携済み",
     settingsCommandConnectorsReadyValue: "連携可能",
@@ -1066,6 +1134,8 @@ const ja: Messages = {
         "クライアントテストでライブデータが必要な場合のみ Gmail、カレンダー、オンプレ IMAP を有効化します。",
     settingsCommandConnectorsEducationDetail:
         "教育はアップロード済み教材だけで運用できます。メール・カレンダー連携は任意です。",
+    settingsCommandConnectorsFactoryDetail:
+        "図面・RFQ受付用のFACTORYメールボックスを連携します。コーポレートメールとは分離されます。",
     settingsCommandData: "データ姿勢",
     settingsCommandDataValue: "オンプレミス",
     settingsCommandDataDetail:
@@ -1206,14 +1276,18 @@ const ja: Messages = {
     filesSubtitle: "文書をアップロード — 全ページが検証可能なナレッジになります。",
     filesCorporateSubtitle: "契約書、PDF、会議資料、業務ファイルを、引用可能な社内ナレッジにします。",
     filesEducationSubtitle: "教材、ルーブリック、答案、解答キーを、引用可能な教育ナレッジにします。",
+    filesFactorySubtitle: "図面、仕様、RFQ、見積履歴を、引用可能なFACTORYナレッジにします。",
     approvalsSubtitle: "あなたの印鑑 — AI の下書きは承認なしでは実行されません。",
     approvalsCorporateSubtitle: "メール下書き、予定変更、議事録を実行前に確認します。",
     approvalsEducationSubtitle: "成績確定、フィードバック公開、試験公開を学生に見せる前に確認します。",
+    approvalsFactorySubtitle: "FACTORYメール下書き、見積アクション、ファイル操作、オペレーター確定を実行前に確認します。",
     approvalsEmptyHint: "アシスタントがメール・予定・採点を下書きすると、ここに承認待ちとして表示されます。",
     approvalsCorporateEmptyHint:
         "SHINRAI がメール、予定、議事録、ファイル操作を下書きすると、あなたの印鑑待ちでここに表示されます。",
     approvalsEducationEmptyHint:
         "SHINRAI が成績、試験、学生向けフィードバックを下書きすると、あなたの印鑑待ちでここに表示されます。",
+    approvalsFactoryEmptyHint:
+        "SHINRAI がFACTORYメール、見積アクション、ファイル操作を下書きすると、あなたの印鑑待ちでここに表示されます。",
     approvalsCommandCenter: "承認コマンドセンター",
     approvalsCommandPending: "判断キュー",
     approvalsCommandPendingValue: "承認待ち {count} 件",
@@ -1234,11 +1308,15 @@ const ja: Messages = {
         "コーポレートの送信、予定変更、議事録は、人間の判断が記録されるまでここで止まります。",
     approvalsTrustRailEducation:
         "学生に見える成績、フィードバック、試験は、人間の判断が記録されるまでここで止まります。",
+    approvalsTrustRailFactory:
+        "FACTORYメール、見積アクション、オペレーター向け確定は、人間の判断が記録されるまでここで止まります。",
     approvalsTrustPointScope: "プロダクト範囲",
     approvalsTrustPointCorporateScopeDetail:
         "コーポレート承認は、このテナントセッションのコーポレート下書きだけを処理します。",
     approvalsTrustPointEducationScopeDetail:
         "教育承認は、このテナントセッションの教育下書きだけを処理します。",
+    approvalsTrustPointFactoryScopeDetail:
+        "FACTORY承認は、このテナントセッションのFACTORY下書きだけを処理します。",
     approvalsTrustPointExecution: "実行",
     approvalsTrustPointExecutionDetail:
         "承認は mint 済みアクションを一度だけ実行します。却下は副作用を起こしません。",
@@ -1325,6 +1403,7 @@ const ja: Messages = {
     agentFilesStatus: "{n} 件の文書を索引済み",
     agentFilesCorporateStatus: "社内文書 {n} 件を索引済み",
     agentFilesEducationStatus: "教育ファイル {n} 件を索引済み",
+    agentFilesFactoryStatus: "FACTORYファイル {n} 件を索引済み",
     agentFilesBrief: "最近のアップロード",
     agentFilesBriefPrompt:
         "最近アップロードされた文書を要約し、注意やフォローアップが必要なものを挙げてください。",
@@ -1334,6 +1413,9 @@ const ja: Messages = {
     agentFilesEducationBrief: "教材ファイルを要約",
     agentFilesEducationBriefPrompt:
         "最近アップロードされた教育ファイルを、教材・ルーブリック・答案・解答キー別に要約し、採点や試験作成に使えるものを挙げてください。",
+    agentFilesFactoryBrief: "FACTORYファイルを要約",
+    agentFilesFactoryBriefPrompt:
+        "最近アップロードされたFACTORYファイルを、図面・見積・材質・加工・公差・オペレーター確認事項別に要約してください。",
     filesCommandCenter: "ファイルコマンドセンター",
     filesCommandLibraryCorporate: "社内ライブラリ",
     filesCommandLibraryCorporateValue: "文書 {n} 件",
@@ -1343,6 +1425,10 @@ const ja: Messages = {
     filesCommandLibraryEducationValue: "ファイル {n} 件",
     filesCommandLibraryEducationDetail:
         "教材、ルーブリック、答案、解答キーをコーポレートから分離して扱います。",
+    filesCommandLibraryFactory: "FACTORYライブラリ",
+    filesCommandLibraryFactoryValue: "ファイル {n} 件",
+    filesCommandLibraryFactoryDetail:
+        "図面、スケッチ、見積表、仕様、RFQ添付をコーポレートから分離して扱います。",
     filesCommandEvidence: "根拠プレビュー",
     filesCommandEvidenceValue: "ファイルを選択",
     filesCommandEvidenceDetail: "文書を開くと、抽出テキストを確認し、根拠付きで質問できます。",
@@ -1355,14 +1441,20 @@ const ja: Messages = {
     filesCommandAgentEducationValue: "授業準備",
     filesCommandAgentEducationDetail:
         "教材をルーブリック、採点、試験作成につなげて確認できます。",
+    filesCommandAgentFactoryValue: "RFQ作業を準備",
+    filesCommandAgentFactoryDetail:
+        "部品仕様、見積文脈、不足寸法、製造フォローアップの抽出を SHINRAI に依頼します。",
     agentBrainStatus: "ナレッジベース準備完了",
     agentBrainCorporateStatus: "社内ナレッジ準備完了",
     agentBrainEducationStatus: "教育ナレッジ準備完了",
+    agentBrainFactoryStatus: "FACTORYナレッジ準備完了",
     agentBrainGap: "不足している知識は？",
     agentBrainGapPrompt:
         "最近のメール、カレンダー、ファイルに基づき、今週の業務に影響する知識のギャップは何ですか？可能なら出典を引用してください。",
     agentBrainEducationGapPrompt:
         "アップロード済みの教材、ルーブリック、答案、試験に基づき、次に修正すべき授業・評価上のギャップは何ですか？可能なら出典を引用してください。",
+    agentBrainFactoryGapPrompt:
+        "FACTORYメール、図面、仕様、見積履歴から、次に解消すべき不足寸法、材質、公差、見積入力を挙げてください。可能なら出典も引用してください。",
     brainCommandCenter: "ナレッジコマンドセンター",
     brainCommandCorpusCorporate: "社内コーパス",
     brainCommandCorpusCorporateValue: "文書 + メモリ",
@@ -1372,6 +1464,10 @@ const ja: Messages = {
     brainCommandCorpusEducationValue: "教材 + ルーブリック",
     brainCommandCorpusEducationDetail:
         "教材、ルーブリック、答案、生成済み教育記録を検索します。",
+    brainCommandCorpusFactory: "FACTORYコーパス",
+    brainCommandCorpusFactoryValue: "図面 + 見積",
+    brainCommandCorpusFactoryDetail:
+        "図面一式、スケッチ、見積履歴、仕様、保存されたFACTORYメモリーを検索します。",
     brainCommandSearch: "検索フォーカス",
     brainCommandSearchEmpty: "クエリを入力",
     brainCommandSearchEmptyDetail:

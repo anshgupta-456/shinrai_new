@@ -23,8 +23,8 @@ export function quotesRouter(): Router {
     router.post("/quotes/match", requireAuth, async (req, res) => {
         const product = productOf(req, res);
         if (!product) return;
-        if (product !== "corporate") {
-            res.status(403).json({ error: "product_mismatch", message: "Quotes require product=corporate" });
+        if (product !== "factory") {
+            res.status(403).json({ error: "product_mismatch", message: "Quotes require product=factory" });
             return;
         }
 

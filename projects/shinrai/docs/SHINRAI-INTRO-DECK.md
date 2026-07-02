@@ -32,7 +32,7 @@
 | 3 | Extract dimensions/symbols | FACTORY hybrid OCR + 12B vision + verify-redo | ▶ Plates OK; shafts M1.4+ |
 | 4 | Instruction text export | `factory_kernel/spec_text.py` + `FactorySpecPanel` | ✅ Shipped 2026-07-01 |
 | 5 | Sketch + text side-by-side review | `/factory/sketch` + spec panel | ✅ Shipped |
-| Corporate entry | Drawings nav | `/corporate/drawings` → FACTORY | ✅ Shipped |
+| Corporate entry | Drawings nav | `/factory/drawings` (FACTORY only) | ✅ Shipped |
 
 ---
 
@@ -40,7 +40,7 @@
 
 | Step | Deck | Module | Status |
 |------|------|--------|--------|
-| 1 | Job brief input | `/corporate/quotes` textarea | ✅ Shipped |
+| 1 | Job brief input | `/factory/quotes` textarea | ✅ Shipped |
 | 2 | Search past quotes | `POST /agent/quotes/match` → GBrain | ✅ Shipped (Brain corpus) |
 | 3 | Similar cases list | Quotes UI match cards | ✅ Shipped |
 | 4 | Quote draft DOCX/PDF | Genius + template | ⏳ M3.4 |

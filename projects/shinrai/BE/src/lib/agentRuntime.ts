@@ -50,6 +50,7 @@ import type { SseEmitter } from "../events/emitter.ts";
 import type { ApprovalActionKind } from "../../../moat/hmac/agentApprovals.types.ts";
 import { APPROVAL_ACTION_KINDS } from "./moat.ts";
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import { verifyCitations } from "./citationLadder.ts";
 
 /** Lightweight promptware / injection defense (adopted from hermes-agent 2026 patterns).
@@ -369,7 +370,7 @@ export function runChatTurn(opts: {
     // frames is moat-safe (invariant #1). Best-effort: a journal write NEVER breaks
     // the live wire. Row-cap is fail-soft (pauses persistence, does not kill the run
     // in this additive slice — abort/terminate semantics are unchanged here).
-    const runDb = getDb().open(tenant, product);
+    const runDb = openNs(tenant, product);
     const JOURNAL_ROW_CAP = 20000;
     let journalRows = 0;
     let journalOverflow = false;
@@ -650,7 +651,7 @@ export function runChatTurn(opts: {
                                 reason,
                             });
                             try {
-                                const h2 = getDb().open(tenant, product);
+                                const h2 = openNs(tenant, product);
                                 const targetChat = `dock-${to}`;
                                 h2.upsertChat({ chat_id: targetChat, title: `✦ ${to}` });
                                 h2.appendTurn(targetChat, {
@@ -685,7 +686,7 @@ ${note}` : ""),
                         const draft = validateApprovalDraft(ev.approval_draft);
                         if (draft === null) break;
                         try {
-                            getDb().open(tenant, product).insertDraft({
+                            openNs(tenant, product).insertDraft({
                                 draft_id: draft.draft_id,
                                 action_kind: draft.action_kind,
                                 token: draft.token,

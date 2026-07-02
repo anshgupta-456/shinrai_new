@@ -77,9 +77,12 @@ const LIST_MEMORY_TIMEOUT_MS = 8000;
 export const TOP_K = 8;
 const DEFAULT_TOP_K = TOP_K;
 
-/** Resolve the GBrain base URL (trailing-slash trimmed) or null when OFF. */
-export function brainBaseUrl(): string | null {
-    const url = process.env.SHINRAI_BRAIN_URL;
+/** Resolve the GBrain base URL for a product plane (trailing-slash trimmed) or null when OFF. */
+export function brainBaseUrl(product?: Product): string | null {
+    const url =
+        product === "factory"
+            ? process.env.SHINRAI_FACTORY_BRAIN_URL || process.env.SHINRAI_BRAIN_URL
+            : process.env.SHINRAI_BRAIN_URL;
     return url ? url.replace(/\/+$/, "") : null;
 }
 
@@ -153,7 +156,7 @@ export async function search(
     query: string,
     opts: SearchOpts = {},
 ): Promise<BrainResult[]> {
-    const base = brainBaseUrl();
+    const base = brainBaseUrl(product);
     if (base === null) return [];
     const topK = opts.topK ?? DEFAULT_TOP_K;
     const timeoutMs = opts.timeoutMs ?? SEARCH_TIMEOUT_MS;
@@ -224,7 +227,7 @@ export async function index(
         keptNoun?: string;
     } = {},
 ): Promise<{ ok: boolean; chunks_indexed: number } | null> {
-    const base = brainBaseUrl();
+    const base = brainBaseUrl(product);
     if (base === null) return null;
     const warnTag = opts.warnTag ?? "gbrain";
     const keptNoun = opts.keptNoun ?? "file kept";
@@ -276,7 +279,7 @@ export async function documentText(
     product: Product,
     documentId: string,
 ): Promise<string> {
-    const base = brainBaseUrl();
+    const base = brainBaseUrl(product);
     if (base === null) return "";
     try {
         const res = await fetch(`${base}/document/text`, {
@@ -306,7 +309,7 @@ export async function documentText(
  * is off.
  */
 export function deleteDocument(tenant: string, product: Product, documentId: string): void {
-    const base = brainBaseUrl();
+    const base = brainBaseUrl(product);
     if (base === null) return;
     void fetch(`${base}/documents/delete`, {
         method: "POST",
@@ -329,7 +332,7 @@ export async function remember(
     product: Product,
     facts: Array<{ content: string; source_ref?: string; fact_id?: string }>,
 ): Promise<void> {
-    const base = brainBaseUrl();
+    const base = brainBaseUrl(product);
     if (base === null) return;
     try {
         const res = await fetch(`${base}/memory/remember`, {
@@ -363,7 +366,7 @@ export async function recall(
     query: string,
     k = DEFAULT_TOP_K,
 ): Promise<RecalledFact[] | null> {
-    const base = brainBaseUrl();
+    const base = brainBaseUrl(product);
     if (base === null) return null;
     try {
         const res = await fetch(`${base}/memory/recall`, {
@@ -400,7 +403,7 @@ export async function listMemoryFacts(
     product: Product,
     limit = 100,
 ): Promise<ListedMemoryFact[] | null> {
-    const base = brainBaseUrl();
+    const base = brainBaseUrl(product);
     if (base === null) return null;
     try {
         const res = await fetch(`${base}/memory/list`, {
@@ -451,7 +454,7 @@ export async function searchRaw(
     product: Product,
     query: string,
 ): Promise<ProxyOutcome> {
-    const base = brainBaseUrl();
+    const base = brainBaseUrl(product);
     if (base === null) return { ok: false };
     try {
         const res = await fetch(`${base}/search`, {
@@ -481,7 +484,7 @@ export async function listMemory(
     product: Product,
     limit = 100,
 ): Promise<ProxyOutcome> {
-    const base = brainBaseUrl();
+    const base = brainBaseUrl(product);
     if (base === null) return { ok: false };
     try {
         const res = await fetch(`${base}/memory/list`, {

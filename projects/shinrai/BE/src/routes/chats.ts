@@ -15,6 +15,7 @@
 import { Router, type Request, type Response } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import { sse } from "../events/emitter.ts";
 import {
     AgentRuntimeUnavailable,
@@ -117,7 +118,7 @@ export function chatsRouter(): Router {
         const product = productOf(req, res);
         if (product === null) return null;
         res.setHeader("Cache-Control", "no-store");
-        return getDb().open(tenantOf(res), product);
+        return openNs(tenantOf(res), product);
     }
 
     // GET /agent/chats — list all chats in this ns (newest first).

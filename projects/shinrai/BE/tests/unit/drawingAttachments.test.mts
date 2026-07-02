@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import {
     filterDrawingAttachments,
     isDrawingAttachment,
@@ -7,7 +8,7 @@ import {
 
 describe("drawingAttachments", () => {
     it("detects png sketch attachments", () => {
-        expect(isDrawingAttachment("sketch.png", "application/octet-stream")).toBe(true);
+        assert.equal(isDrawingAttachment("sketch.png", "application/octet-stream"), true);
     });
 
     it("filters drawing files from email attachments", () => {
@@ -18,11 +19,11 @@ describe("drawingAttachments", () => {
             ],
             "Vendor <sales@acme.co.jp>",
         );
-        expect(out).toHaveLength(2);
-        expect(out[1]?.partnerHint).toBe("acme-co-jp");
+        assert.equal(out.length, 2);
+        assert.equal(out[1]?.partnerHint, "acme-co-jp");
     });
 
     it("derives partner folder slug", () => {
-        expect(partnerFolderFromEmail("Partner <info@example.com>")).toBe("example-com");
+        assert.equal(partnerFolderFromEmail("Partner <info@example.com>"), "example-com");
     });
 });

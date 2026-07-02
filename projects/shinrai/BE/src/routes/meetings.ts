@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import { raw, Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import type { Product } from "../lib/product.ts";
 import { putBlob } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET, resolveMeetingAudioExt, extOfFilename } from "../lib/audioFormats.ts";
@@ -63,7 +64,7 @@ async function transcribeJob(opts: {
     language?: "ja" | "en";
 }): Promise<void> {
     const { tenant, product, meetingId, recordingId, filename, bytes, language } = opts;
-    const h = getDb().open(tenant, product);
+    const h = openNs(tenant, product);
     const fail = (reason: string) => {
         try {
             const row = h.getFile(recordingId);
@@ -141,7 +142,7 @@ async function transcribeJob(opts: {
         });
 
         // Node-owned brain indexing (honest-skip; index() owns the base-off no-op)
-        if (brainBaseUrl() !== null && out.text.trim()) {
+        if (brainBaseUrl(product) !== null && out.text.trim()) {
             // group segments into ~900-char chunks with timestamps preserved
             const chunks: { index: number; content: string; page_start: number; page_end: number; char_start: number; char_end: number }[] = [];
             let buf = "";
@@ -217,7 +218,7 @@ export function meetingsRouter(): Router {
                 (typeof (req.body as { title?: string })?.title === "string" &&
                     (req.body as { title: string }).title.trim()) ||
                 meetingId;
-            const h = getDb().open(tenant, product);
+            const h = openNs(tenant, product);
             const found = transcriptForMeeting(h, meetingId);
             if (!found) {
                 res.status(404).json({ error: "not_found", message: "transcript not ready" });
@@ -260,7 +261,7 @@ export function meetingsRouter(): Router {
                 res.status(400).json({ error: "bad_request", message: "audio bytes required" });
                 return;
             }
-            const h = getDb().open(tenant, product);
+            const h = openNs(tenant, product);
             const recordingId = `recording_${randomUUID().replace(/-/g, "").slice(0, 18)}`;
             const ext = resolveMeetingAudioExt(
                 filename,

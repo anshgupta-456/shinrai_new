@@ -35,11 +35,23 @@ interface FlatHit {
 
 const CORP_PAGES = ["assistant", "email", "calendar", "meetings", "files", "brain", "approvals", "settings"] as const;
 const EDU_PAGES = ["assistant", "grading", "exams", "files", "brain", "approvals", "settings"] as const;
+const FACTORY_PAGES = [
+    "assistant",
+    "email",
+    "drawings",
+    "sketch",
+    "quotes",
+    "files",
+    "brain",
+    "approvals",
+    "settings",
+] as const;
 
 function matchPages(product: Product, query: string, messages: Messages): FlatHit[] {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    const segments = product === "education" ? EDU_PAGES : CORP_PAGES;
+    const segments =
+        product === "education" ? EDU_PAGES : product === "factory" ? FACTORY_PAGES : CORP_PAGES;
     return segments
         .filter((seg) => {
             const label = messages[seg as keyof Messages]?.toLowerCase() ?? seg;
@@ -87,7 +99,7 @@ function flattenResults(
     }));
 
     const email: FlatHit[] =
-        product === "corporate"
+        product === "corporate" || product === "factory"
             ? data.email.map((m: OmnisearchEmailHit) => ({
                   kind: "email",
                   id: m.thread_id,
@@ -257,7 +269,7 @@ export function GlobalSearch() {
                 key: "email" as const,
                 label: messages.searchColumnEmail,
                 items: grouped.email,
-                show: product === "corporate",
+                show: product === "corporate" || product === "factory",
             },
             {
                 key: "calendar" as const,

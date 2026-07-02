@@ -10,7 +10,7 @@
  * - bootstrap = metadata listing + bodies for the newest few threads only.
  * Fail-soft per namespace: one tenant's quota burn never stops another's sync.
  */
-import { getDb } from "../../db/shinraiDb.ts";
+import { openNs, listAllGoogleAccountNamespaces, listAllImapAccountNamespaces } from "../nsDb.ts";
 import type { Product } from "../product.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "./client.ts";
 import * as gmail from "./gmail.ts";
@@ -18,6 +18,7 @@ import * as gcal from "./calendar.ts";
 import { triageInboxOnce } from "./triage.ts";
 import { syncImapInboxOnce } from "../imap/imapClient.ts";
 import { mergeDrawingLabel, scanThreadForDrawings } from "../drawingEmailHook.ts";
+import type { ShinraiHandle } from "../../types/shinraiDb.d.ts";
 
 const ACCOUNT_ID = "google-primary";
 const CAL_ID = "google-primary";
@@ -35,13 +36,17 @@ function toJson(v: unknown): string {
 
 /** Persist a full Gmail thread (text + HTML bodies) into the ns store. */
 export function upsertThreadDetail(
-    h: ReturnType<ReturnType<typeof getDb>["open"]>,
+    h: ShinraiHandle,
     detail: gmail.InboxThreadDetail,
+    ctx?: { tenantId: string; product: Product },
 ): void {
     const msgs = detail.messages;
     const last = msgs.at(-1);
-    const drawingHint = scanThreadForDrawings(detail);
-    const labels = mergeDrawingLabel(detail.label_ids, drawingHint !== null);
+    const drawingHint = ctx?.product === "factory" ? scanThreadForDrawings(detail) : null;
+    const labels =
+        ctx?.product === "factory"
+            ? mergeDrawingLabel(detail.label_ids, drawingHint !== null)
+            : detail.label_ids;
     h.upsertInboxThread({
         thread_id: detail.thread_id,
         account_id: ACCOUNT_ID,
@@ -54,7 +59,9 @@ export function upsertThreadDetail(
         last_message_at: last?.date ?? new Date(0).toISOString(),
     });
     if (drawingHint) {
-        log(`drawing detected: ${detail.thread_id} partner=${drawingHint.partner_folder} files=${drawingHint.attachments.length}`);
+        log(
+            `factory drawing intake: ${detail.thread_id} partner=${drawingHint.partner_folder} files=${drawingHint.attachments.length}`,
+        );
     }
     for (const m of msgs) {
         h.upsertInboxMessage({
@@ -77,7 +84,7 @@ export async function syncInboxOnce(
     opts?: { token?: string },
 ): Promise<{ mode: "bootstrap" | "delta"; threads_synced: number; history_id: string }> {
     const token = opts?.token ?? (await getGoogleAccessToken(tenantId, product)).accessToken;
-    const h = getDb().open(tenantId, product);
+    const h = openNs(tenantId, product);
     const account = h.getEmailAccount(ACCOUNT_ID);
     const state = (() => {
         try {
@@ -120,7 +127,7 @@ export async function syncInboxOnce(
     }
 
     for (const tid of threadIds) {
-        upsertThreadDetail(h, await gmail.getThread(token, tid));
+        upsertThreadDetail(h, await gmail.getThread(token, tid), { tenantId, product });
     }
 
     const profile = await gmail.getProfile(token);
@@ -140,7 +147,7 @@ export async function syncCalendarOnce(
     opts?: { token?: string },
 ): Promise<number> {
     const token = opts?.token ?? (await getGoogleAccessToken(tenantId, product)).accessToken;
-    const h = getDb().open(tenantId, product);
+    const h = openNs(tenantId, product);
     h.upsertCalendarCal({ cal_id: CAL_ID, title: "Google primary", source: "google" });
     const now = Date.now();
     const from = new Date(now - 7 * 86400e3).toISOString();
@@ -175,7 +182,7 @@ export function startSyncLoop(): void {
     }
     const baseS = Math.max(60, Number(process.env.SHINRAI_SYNC_INTERVAL_S) || 180);
     const tick = async () => {
-        for (const ns of getDb().listGoogleAccountNamespaces()) {
+        for (const ns of listAllGoogleAccountNamespaces()) {
             try {
                 const r = await syncInboxOnce(ns.tenant_id, ns.product);
                 const n = await syncCalendarOnce(ns.tenant_id, ns.product);
@@ -193,7 +200,7 @@ export function startSyncLoop(): void {
             }
         }
         // On-prem IMAP namespaces (separate vault); fail-soft + triage like Gmail.
-        for (const ns of getDb().listImapAccountNamespaces()) {
+        for (const ns of listAllImapAccountNamespaces()) {
             try {
                 const r = await syncImapInboxOnce(ns.tenant_id, ns.product);
                 let tri = "";

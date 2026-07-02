@@ -14,6 +14,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import { buildImapAccountConfig, ImapConfigError } from "../lib/imap/imapConfig.ts";
 import { testImapConnection, syncImapInboxOnce } from "../lib/imap/imapClient.ts";
@@ -23,7 +24,7 @@ function handleFor(req: Request, res: Response) {
     const product = productOf(req, res);
     if (product === null) return null;
     res.setHeader("Cache-Control", "no-store");
-    return { h: getDb().open(tenantOf(res), product), product };
+    return { h: openNs(tenantOf(res), product), product };
 }
 
 export function imapRouter(): Router {

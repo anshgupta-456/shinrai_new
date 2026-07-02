@@ -7,21 +7,27 @@
  * VERIFIED principal + a server-generated file_id — never from user input.
  */
 import { createReadStream, existsSync, mkdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join, dirname } from "node:path";
+import { blobRootForProduct } from "./dbPaths.ts";
 
 const SAFE_ID = /^[a-z0-9_:-]{1,64}$/i;
 const SAFE_EXT = /^\.[a-z0-9]{1,8}$/i;
-
-function dataDir(): string {
-    const dbPath = process.env.SHINRAI_DB_PATH || "./.dev-data/shinrai.db";
-    return join(dirname(dbPath), "blobs");
-}
+// Tenant ids are minted by us (perUserTenant / seed constants): lowercase
+// alnum, dot, underscore, colon, hyphen. Defense-in-depth so a malformed/hostile
+// `tid` claim can never escape the blob root via `..` or an absolute segment.
+const SAFE_TENANT = /^[a-z0-9._:-]{1,128}$/i;
 
 function blobPath(tenant: string, product: string, fileId: string, ext: string): string {
     if (!SAFE_ID.test(fileId) || (ext !== "" && !SAFE_EXT.test(ext))) {
         throw new Error("blobStore: unsafe id/ext");
     }
-    return join(dataDir(), tenant, product, `${fileId}${ext.toLowerCase()}`);
+    if (!SAFE_TENANT.test(tenant) || tenant.includes("..")) {
+        throw new Error("blobStore: unsafe tenant");
+    }
+    if (product !== "corporate" && product !== "education" && product !== "factory") {
+        throw new Error("blobStore: unsafe product");
+    }
+    return join(blobRootForProduct(product), tenant, product, `${fileId}${ext.toLowerCase()}`);
 }
 
 export function extOf(filename: string): string {

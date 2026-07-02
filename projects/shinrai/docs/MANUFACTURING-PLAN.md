@@ -135,7 +135,7 @@ Email (IMAP) → detect drawing attachment → partner folder (Files)
 | M2.1 Drawing attachment classifier | Email triage (fast lane) + mime/extension rules | ✅ `drawingAttachments.ts` |
 | M2.2 Partner → folder routing | Files metadata + tenant rules table | ⏳ |
 | M2.3 Async FACTORY job from email | BE executor after moat / factory enqueue | ⏳ |
-| M2.4 Operator review surface | `/corporate/drawings` + `/factory/sketch` spec panel | ▶ Nav + spec shipped |
+| M2.4 Operator review surface | `/factory/drawings` + `/factory/sketch` spec panel | ✅ |
 | M2.5 Spec text synthesis | `spec_text.py` + editable panel | ✅ |
 
 **Exit gate:** Live demo — Gmail test message with sketch PNG → appears in partner folder → operator opens side-by-side review → approved spec + SCAD stored in Brain.

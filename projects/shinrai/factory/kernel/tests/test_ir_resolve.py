@@ -59,7 +59,7 @@ def test_2d_only_profile_gets_preview_extrude() -> None:
     model = resolve(ir)
     assert model.preview_solidified is True
     assert model.extrude_profile == "r"
-    assert model.extrude_height == 2.0
+    assert model.extrude_height == 5.4
 
 
 def test_hole_diameter_dimension_override() -> None:

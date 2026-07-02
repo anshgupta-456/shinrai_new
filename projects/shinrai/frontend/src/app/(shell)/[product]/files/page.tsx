@@ -28,6 +28,7 @@ function FilesPageInner() {
     const [fileCount, setFileCount] = useState(0);
     const [loading, setLoading] = useState(true);
     const education = product === "education";
+    const factory = product === "factory";
 
     const refreshCount = useCallback(async () => {
         if (!session) return;
@@ -48,11 +49,15 @@ function FilesPageInner() {
 
     const statusLine = (education
         ? messages.agentFilesEducationStatus
-        : messages.agentFilesCorporateStatus
+        : factory
+          ? messages.agentFilesFactoryStatus
+          : messages.agentFilesCorporateStatus
     ).replace("{n}", String(fileCount));
     const briefAction = education
         ? { label: messages.agentFilesEducationBrief, prompt: messages.agentFilesEducationBriefPrompt }
-        : { label: messages.agentFilesCorporateBrief, prompt: messages.agentFilesCorporateBriefPrompt };
+        : factory
+          ? { label: messages.agentFilesFactoryBrief, prompt: messages.agentFilesFactoryBriefPrompt }
+          : { label: messages.agentFilesCorporateBrief, prompt: messages.agentFilesCorporateBriefPrompt };
     const inspectAction = education
         ? { label: messages.dockAskEducationFile, prompt: messages.dockAskEducationFilePrompt }
         : { label: messages.dockAskFile, prompt: messages.dockAskFilePrompt };
@@ -61,7 +66,13 @@ function FilesPageInner() {
         <div className="flex h-full min-h-0 flex-col">
             <PageHeader
                 title={messages.files}
-                subtitle={education ? messages.filesEducationSubtitle : messages.filesCorporateSubtitle}
+                subtitle={
+                    education
+                        ? messages.filesEducationSubtitle
+                        : factory
+                          ? messages.filesFactorySubtitle
+                          : messages.filesCorporateSubtitle
+                }
             />
             <div className="shrink-0 px-4 pt-3 md:px-5">
                 <AgentBriefing
@@ -80,13 +91,19 @@ function FilesPageInner() {
                         {
                             label: education
                                 ? messages.filesCommandLibraryEducation
-                                : messages.filesCommandLibraryCorporate,
+                                : factory
+                                  ? messages.filesCommandLibraryFactory
+                                  : messages.filesCommandLibraryCorporate,
                             value: (education
                                 ? messages.filesCommandLibraryEducationValue
+                                : factory
+                                  ? messages.filesCommandLibraryFactoryValue
                                 : messages.filesCommandLibraryCorporateValue
                             ).replace("{n}", String(fileCount)),
                             detail: education
                                 ? messages.filesCommandLibraryEducationDetail
+                                : factory
+                                  ? messages.filesCommandLibraryFactoryDetail
                                 : messages.filesCommandLibraryCorporateDetail,
                             state: fileCount > 0 ? "ready" : "attention",
                         },
@@ -107,9 +124,13 @@ function FilesPageInner() {
                             label: messages.filesCommandAgent,
                             value: education
                                 ? messages.filesCommandAgentEducationValue
+                                : factory
+                                  ? messages.filesCommandAgentFactoryValue
                                 : messages.filesCommandAgentCorporateValue,
                             detail: education
                                 ? messages.filesCommandAgentEducationDetail
+                                : factory
+                                  ? messages.filesCommandAgentFactoryDetail
                                 : messages.filesCommandAgentCorporateDetail,
                             state: fileCount > 0 ? "ready" : "waiting",
                         },

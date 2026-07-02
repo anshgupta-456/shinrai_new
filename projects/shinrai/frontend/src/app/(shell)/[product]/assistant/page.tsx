@@ -158,11 +158,15 @@ export default function AssistantPage() {
                 value:
                     product === "corporate"
                         ? messages.assistantCommandWorkspaceCorporateValue
-                        : messages.assistantCommandWorkspaceEducationValue,
+                        : product === "factory"
+                          ? messages.assistantCommandWorkspaceFactoryValue
+                          : messages.assistantCommandWorkspaceEducationValue,
                 detail:
                     product === "corporate"
                         ? messages.assistantCommandWorkspaceCorporateDetail
-                        : messages.assistantCommandWorkspaceEducationDetail,
+                        : product === "factory"
+                          ? messages.assistantCommandWorkspaceFactoryDetail
+                          : messages.assistantCommandWorkspaceEducationDetail,
                 state: "ready" as const,
             },
             {
@@ -174,7 +178,10 @@ export default function AssistantPage() {
             {
                 label: messages.assistantCommandMoat,
                 value: messages.assistantCommandMoatValue,
-                detail: messages.assistantCommandMoatDetail,
+                detail:
+                    product === "factory"
+                        ? messages.assistantCommandMoatFactoryDetail
+                        : messages.assistantCommandMoatDetail,
                 state: "ready" as const,
             },
         ],
@@ -444,7 +451,13 @@ export default function AssistantPage() {
             />
             <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
                 <PageHeader
-                    title={`${product === "corporate" ? messages.corporate : messages.education} ${messages.assistant}`}
+                    title={`${
+                        product === "corporate"
+                            ? messages.corporate
+                            : product === "factory"
+                              ? messages.factory
+                              : messages.education
+                    } ${messages.assistant}`}
                     subtitle={
                         product === "corporate"
                             ? messages.assistantCorporateSubtitle

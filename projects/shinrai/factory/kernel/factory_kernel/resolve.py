@@ -46,8 +46,13 @@ class ResolvedHole:
     diameter: float
 
 
-DEFAULT_PREVIEW_HEIGHT_MM = 2.0
-DEFAULT_PREVIEW_HEIGHT_IN = 0.08
+DEFAULT_PREVIEW_HEIGHT_MM = 6.0
+DEFAULT_PREVIEW_HEIGHT_IN = 0.24
+PREVIEW_HEIGHT_RATIO = 0.18
+MIN_PREVIEW_HEIGHT_MM = 3.0
+MAX_PREVIEW_HEIGHT_MM = 12.0
+MIN_PREVIEW_HEIGHT_IN = 0.125
+MAX_PREVIEW_HEIGHT_IN = 0.5
 
 
 @dataclass
@@ -73,7 +78,31 @@ def _primary_profile_id(ir: SketchIR) -> str | None:
     return None
 
 
-def _infer_preview_extrude_height(ir: SketchIR) -> float:
+def _profile_span(ir: SketchIR, profile_id: str | None) -> float | None:
+    """Return the smaller XY span of the primary profile, for visible 3D previews."""
+    if not profile_id:
+        return None
+    ent = ir.entity_by_id(profile_id)
+    if ent is None:
+        return None
+    if isinstance(ent, RectEntity):
+        return min(float(ent.width), float(ent.height))
+    if isinstance(ent, CircleEntity):
+        return float(ent.diameter)
+    if isinstance(ent, PolygonEntity):
+        xs = [float(p[0]) for p in ent.points]
+        ys = [float(p[1]) for p in ent.points]
+        if not xs or not ys:
+            return None
+        return min(max(xs) - min(xs), max(ys) - min(ys))
+    return None
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+def _infer_preview_extrude_height(ir: SketchIR, profile_id: str | None = None) -> float:
     """Default slab thickness so 2D sketches still render as 3D solids."""
     meta = ir.metadata or {}
     for key in ("preview_extrude_height", "thickness", "extrude_height"):
@@ -94,6 +123,11 @@ def _infer_preview_extrude_height(ir: SketchIR) -> float:
                 return float(dim.value)
 
     units = ir.units.value if hasattr(ir.units, "value") else str(ir.units)
+    span = _profile_span(ir, profile_id)
+    if span is not None and span > 0:
+        if units == "in":
+            return round(_clamp(span * PREVIEW_HEIGHT_RATIO, MIN_PREVIEW_HEIGHT_IN, MAX_PREVIEW_HEIGHT_IN), 3)
+        return round(_clamp(span * PREVIEW_HEIGHT_RATIO, MIN_PREVIEW_HEIGHT_MM, MAX_PREVIEW_HEIGHT_MM), 3)
     return DEFAULT_PREVIEW_HEIGHT_IN if units == "in" else DEFAULT_PREVIEW_HEIGHT_MM
 
 
@@ -105,7 +139,7 @@ def _apply_preview_solid(model: ResolvedModel, ir: SketchIR) -> None:
     if not profile_id:
         return
     model.extrude_profile = profile_id
-    model.extrude_height = _infer_preview_extrude_height(ir)
+    model.extrude_height = _infer_preview_extrude_height(ir, profile_id)
     model.preview_solidified = True
 
 

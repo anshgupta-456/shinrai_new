@@ -24,7 +24,7 @@ TIMEOUT_S = int(os.environ.get("FACTORY_RENDER_TIMEOUT", "120"))
 class RenderRequest(BaseModel):
     scad: str = Field(min_length=1)
     include_stl: bool = False
-    camera: str = Field(default="0,0,0,55,0,25,400")
+    camera: str = Field(default="0,0,0,62,0,38,520")
 
 
 def _run_openscad(scad_path: Path, out_path: Path, *, export_format: str, camera: str) -> None:

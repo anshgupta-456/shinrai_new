@@ -34,7 +34,7 @@ GENIUS_URL="${SHINRAI_GENIUS_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8003/v1}}"
 FASTLANE_URL="${SHINRAI_FASTLANE_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8004/v1}}"
 GENIUS_MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
 FASTLANE_MODEL="${SHINRAI_FASTLANE_MODEL:-shinrai-fast}"
-mkdir -p "$RUNTIME_ROOT"/{corporate,education,corporate-fast,education-fast} "$RUNTIME_ROOT/logs"
+mkdir -p "$RUNTIME_ROOT"/{corporate,education,corporate-fast,education-fast,factory} "$RUNTIME_ROOT/logs"
 
 sync_runtime() {
   local label="$1"
@@ -64,6 +64,7 @@ sync_runtime() {
 
 sync_runtime corporate 8801 corporate "$GENIUS_URL" "$GENIUS_MODEL"
 sync_runtime education 8802 education "$GENIUS_URL" "$GENIUS_MODEL"
+sync_runtime factory 8805 factory "$GENIUS_URL" "$GENIUS_MODEL"
 if curl -fsS "${FASTLANE_URL%/}/models" >/dev/null 2>&1; then
   sync_runtime corporate-fast 8803 corporate "$FASTLANE_URL" "$FASTLANE_MODEL"
   sync_runtime education-fast 8804 education "$FASTLANE_URL" "$FASTLANE_MODEL"
@@ -72,7 +73,7 @@ else
 fi
 
 log "starting gateways…"
-for label in corporate education corporate-fast education-fast; do
+for label in corporate education factory corporate-fast education-fast; do
   [[ -f "$RUNTIME_ROOT/$label/.env" ]] || continue
   setsid nohup env SHINRAI_HERMES_VENV="$SHINRAI_HERMES_VENV" \
     bash "$RUN_API" "$RUNTIME_ROOT/$label" >>"$RUNTIME_ROOT/logs/${label}.log" 2>&1 </dev/null &
@@ -104,6 +105,7 @@ verify_auth() {
 
 verify_auth corporate 8801 "$RUNTIME_KEY_CORPORATE"
 verify_auth education 8802 "$RUNTIME_KEY_EDUCATION"
+verify_auth factory 8805 "$RUNTIME_KEY_FACTORY"
 
 HOST_GW="${SHINRAI_DOCKER_HOST_GATEWAY:-172.17.0.1}"
 ensure_bridge() {
@@ -118,6 +120,7 @@ ensure_bridge 8801
 ensure_bridge 8802
 ensure_bridge 8803
 ensure_bridge 8804
+ensure_bridge 8805
 
 log "restarting core-be to pick up runtime keys + OAuth env…"
 docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" up -d --force-recreate core-be

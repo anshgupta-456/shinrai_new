@@ -16,12 +16,13 @@ export default function SettingsPage() {
     const [busy, setBusy] = useState(false);
     const [toast, setToast] = useState<string | null>(null);
     const education = product === "education";
+    const factory = product === "factory";
 
     // render-loop CLASS guard (2026-06-11/12 gotcha): apiOpts must be
     // referentially stable or every effect depending on it refetches forever
     const apiOpts = useMemo(
-        () => (session ? { token: session.token, product: session.product } : null),
-        [session?.token, session?.product],
+        () => (session ? { token: session.token, product } : null),
+        [session?.token, product],
     );
 
     const loadGoogle = useCallback(async () => {
@@ -67,9 +68,13 @@ export default function SettingsPage() {
     const googleEmail = googleConnected ? google?.email : undefined;
     const workspaceValue = education
         ? messages.settingsCommandWorkspaceEducationValue
+        : factory
+          ? messages.settingsCommandWorkspaceFactoryValue
         : messages.settingsCommandWorkspaceCorporateValue;
     const workspaceDetail = education
         ? messages.settingsCommandWorkspaceEducationDetail
+        : factory
+          ? messages.settingsCommandWorkspaceFactoryDetail
         : messages.settingsCommandWorkspaceCorporateDetail;
     const connectorValue = googleConnected
         ? messages.settingsCommandConnectorsConnectedValue
@@ -82,6 +87,8 @@ export default function SettingsPage() {
             : messages.settingsCommandConnectorsConnectedNoEmailDetail
         : education
           ? messages.settingsCommandConnectorsEducationDetail
+          : factory
+            ? messages.settingsCommandConnectorsFactoryDetail
           : messages.settingsCommandConnectorsCorporateDetail;
 
     return (

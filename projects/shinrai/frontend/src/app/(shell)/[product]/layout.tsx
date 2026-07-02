@@ -2,21 +2,34 @@
 
 import { useApp } from "@/lib/app-context";
 import { switchProduct } from "@/lib/coreClient";
-import { productPath, slugToProduct } from "@/lib/product-routes";
-import { useParams, useRouter } from "next/navigation";
+import { productPath, redirectProductForPath, pathSegment, slugToProduct } from "@/lib/product-routes";
+import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 
-/** URL is the product SKU boundary: `/corporate/*` vs `/education/*`. */
+/** URL is the product SKU boundary: `/corporate/*` vs `/education/*` vs `/factory/*`. */
 export default function ProductLayout({ children }: { children: React.ReactNode }) {
     const params = useParams();
+    const pathname = usePathname();
     const router = useRouter();
     const { session, setSession } = useApp();
     const urlProduct = slugToProduct(String(params.product ?? ""));
+    const foreignProduct = urlProduct ? redirectProductForPath(urlProduct, pathname) : null;
+    const sessionMismatch =
+        !!session &&
+        !!urlProduct &&
+        (session.product !== urlProduct || jwtProduct(session.token) !== urlProduct);
 
     useEffect(() => {
         let cancelled = false;
         if (!urlProduct) {
             router.replace(productPath("corporate", "assistant"));
+            return () => {
+                cancelled = true;
+            };
+        }
+        if (foreignProduct) {
+            const seg = pathSegment(pathname) ?? "assistant";
+            router.replace(productPath(foreignProduct, seg));
             return () => {
                 cancelled = true;
             };
@@ -39,9 +52,16 @@ export default function ProductLayout({ children }: { children: React.ReactNode 
         return () => {
             cancelled = true;
         };
-    }, [urlProduct, session, setSession, router]);
+    }, [urlProduct, pathname, foreignProduct, session, setSession, router]);
 
     if (!urlProduct) return null;
+    if (foreignProduct || sessionMismatch) {
+        return (
+            <div className="flex h-full min-h-0 flex-1 items-center justify-center text-sm text-[var(--color-muted)]">
+                SHINRAI
+            </div>
+        );
+    }
     return children;
 }
 

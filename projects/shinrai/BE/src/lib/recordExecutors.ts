@@ -9,6 +9,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import type { Product } from "./product.ts";
 import type { VerifiedApprovalPayload } from "./actionExecutors.ts";
 
@@ -45,7 +46,7 @@ function persistRecord(
 ): void {
     const { tenantId, product } = ctx(payload);
     const body = bodyOf(payload);
-    const h = getDb().open(tenantId, product);
+    const h = openNs(tenantId, product);
     h.insertFile({
         file_id: `${kind}_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
         name,

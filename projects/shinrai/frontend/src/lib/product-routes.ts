@@ -31,6 +31,30 @@ export function parseProductFromPath(pathname: string): Product | null {
     return m ? slugToProduct(m[1]) : null;
 }
 
-export const CORP_ONLY_SEGMENTS = new Set(["email", "calendar", "meetings", "drawings", "quotes"]);
+export const CORP_ONLY_SEGMENTS = new Set(["calendar", "meetings"]);
 export const EDU_ONLY_SEGMENTS = new Set(["grading", "exams"]);
-export const FACTORY_ONLY_SEGMENTS = new Set(["sketch"]);
+export const FACTORY_ONLY_SEGMENTS = new Set(["drawings", "sketch", "quotes"]);
+
+/** App route segment immediately after `/{product}/`. */
+export function pathSegment(pathname: string): string | null {
+    const parts = pathname.split("/").filter(Boolean);
+    return parts[1] ?? null;
+}
+
+/** Which product owns an exclusive segment (`null` = shared or unknown). */
+export function ownerProductForSegment(segment: string): Product | null {
+    if (FACTORY_ONLY_SEGMENTS.has(segment)) return "factory";
+    if (EDU_ONLY_SEGMENTS.has(segment)) return "education";
+    // Email exists on both Corporate and Factory — not corp-exclusive for redirects.
+    if (segment === "calendar" || segment === "meetings") return "corporate";
+    return null;
+}
+
+/** When the URL product and segment disagree, return the product that should serve it. */
+export function redirectProductForPath(product: Product, pathname: string): Product | null {
+    const seg = pathSegment(pathname);
+    if (!seg) return null;
+    const owner = ownerProductForSegment(seg);
+    if (owner === null || owner === product) return null;
+    return owner;
+}

@@ -10,6 +10,7 @@
  * mints and never re-signs (sacred invariant #1); it only starts the turn.
  */
 import { getDb } from "../../db/shinraiDb.ts";
+import { openNs } from "../nsDb.ts";
 import { SseEmitter } from "../../events/emitter.ts";
 import { runChatTurn } from "../agentRuntime.ts";
 import type { Product } from "../product.ts";
@@ -82,7 +83,7 @@ export async function driveCalendarSuggestion(
     email: { subject: string; from_addr: string; snippet: string },
     candidate: EventCandidate,
 ): Promise<void> {
-    const h = getDb().open(tenantId, product);
+    const h = openNs(tenantId, product);
     const chatId = "dock-calendar";
     h.upsertChat({ chat_id: chatId, title: "✦ calendar" });
 

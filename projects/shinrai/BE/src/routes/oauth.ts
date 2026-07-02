@@ -4,6 +4,7 @@
  */
 import { Router, type Request, type Response } from "express";
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 import type { Product } from "../lib/product.ts";
 import {
@@ -26,7 +27,7 @@ function handleFor(req: Request, res: Response) {
     const product = productOf(req, res);
     if (product === null) return null;
     res.setHeader("Cache-Control", "no-store");
-    return { h: getDb().open(tenantOf(res), product), product };
+    return { h: openNs(tenantOf(res), product), product };
 }
 
 export function oauthRouter(): Router {
@@ -95,24 +96,24 @@ export function oauthRouter(): Router {
             return;
         }
         const product = state.product as Product;
-        if (product !== "corporate" && product !== "education") {
+        if (product !== "corporate" && product !== "education" && product !== "factory") {
             res.redirect(`${feOrigin()}/settings?oauth=error&reason=invalid_product`);
             return;
         }
         try {
             const tokens = await exchangeCode(code);
             if (!tokens.refresh_token) {
-                res.redirect(`${feOrigin()}/settings?oauth=error&reason=no_refresh_token`);
+                res.redirect(`${feOrigin()}/${product}/settings?oauth=error&reason=no_refresh_token`);
                 return;
             }
             const email = await fetchGoogleEmail(tokens.access_token);
-            const h = getDb().open(state.tenant_id, product);
+            const h = openNs(state.tenant_id, product);
             h.upsertGoogleAccount({
                 email,
                 encrypted_refresh: encryptSecret(tokens.refresh_token),
                 scopes: tokens.scope ?? GOOGLE_SCOPES,
             });
-            res.redirect(`${feOrigin()}/settings?oauth=ok`);
+            res.redirect(`${feOrigin()}/${product}/settings?oauth=ok`);
         } catch (e) {
             // eslint-disable-next-line no-console
             console.error("[oauth] callback failed:", e);

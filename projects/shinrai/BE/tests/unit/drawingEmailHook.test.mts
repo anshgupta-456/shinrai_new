@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
 import { mergeDrawingLabel, scanThreadForDrawings } from "../../src/lib/drawingEmailHook.ts";
 import type { InboxThreadDetail } from "../../src/lib/google/gmail.ts";
 
@@ -29,8 +30,8 @@ describe("drawingEmailHook", () => {
             ],
         };
         const hint = scanThreadForDrawings(detail);
-        expect(hint?.partner_folder).toBe("acme-co-jp");
-        expect(hint?.attachments).toHaveLength(1);
-        expect(mergeDrawingLabel(detail.label_ids, true)).toContain("drawing");
+        assert.equal(hint?.partner_folder, "acme-co-jp");
+        assert.equal(hint?.attachments.length, 1);
+        assert.equal(mergeDrawingLabel(detail.label_ids, true).includes("drawing"), true);
     });
 });

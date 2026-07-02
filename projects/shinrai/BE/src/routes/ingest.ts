@@ -12,7 +12,7 @@
 import { randomUUID } from "node:crypto";
 import { raw, Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
-import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import { extOf, putBlob } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
 import { warmPlaybackCache } from "../lib/audioPlayback.ts";
@@ -99,7 +99,7 @@ async function audioIngestJob(opts: {
     blobOk: boolean;
 }): Promise<void> {
     const { tenant, product, fileId, filename, bytes, blobOk } = opts;
-    const h = getDb().open(tenant, product as never);
+    const h = openNs(tenant, product as never);
     const setMeta = (meta: Record<string, unknown>) => {
         try {
             const row = h.getFile(fileId);
@@ -147,7 +147,7 @@ async function audioIngestJob(opts: {
         });
         // pre-flight gate: skip building chunks entirely when grounding is off
         // (index() also no-ops, but this avoids the wasted work).
-        if (brainBaseUrl() !== null && out.text.trim()) {
+        if (brainBaseUrl(product as Product) !== null && out.text.trim()) {
             const chunks: { index: number; content: string }[] = [];
             let buf = "";
             for (const seg of out.segments) {
@@ -222,7 +222,7 @@ export function ingestRouter(): Router {
                 } catch {
                     /* transcript still lands; original just won't be replayable */
                 }
-                const h = getDb().open(tenant, product);
+                const h = openNs(tenant, product);
                 const file = h.insertFile({
                     file_id: fileId,
                     name: filename,
@@ -345,7 +345,7 @@ export function ingestRouter(): Router {
 
                 // 2. Node-owned brain indexing (honest-skip when grounding is off)
                 // pre-flight gate (index() also no-ops when grounding is off).
-                if (brainBaseUrl() !== null && chunks.length > 0) {
+                if (brainBaseUrl(product) !== null && chunks.length > 0) {
                     const idxChunks = chunks
                         .slice(0, MAX_INDEX_CHUNKS)
                         .map((c, i) => {
@@ -393,7 +393,7 @@ export function ingestRouter(): Router {
                 }
 
                 // 4. metadata row (ns from the handle, as always)
-                const h = getDb().open(tenant, product);
+                const h = openNs(tenant, product);
                 const file = h.insertFile({
                     file_id: fileId,
                     name: filename,

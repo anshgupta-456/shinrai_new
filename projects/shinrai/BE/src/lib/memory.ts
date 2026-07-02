@@ -20,6 +20,7 @@
  * binding the namespace in Core keeps it tenant-correct.
  */
 import { getDb } from "../db/shinraiDb.ts";
+import { openNs } from "../lib/nsDb.ts";
 import type { Product } from "./product.ts";
 import { llmComplete } from "./llm.ts";
 import { listMemoryFacts, recall, remember } from "./gbrainClient.ts";
@@ -42,7 +43,7 @@ function enqueue(job: () => Promise<void>): void {
 /** Post-turn hook: schedule a summary refresh when enough new turns landed. */
 export function maybeSummarize(tenant: string, product: Product, chatId: string): void {
     enqueue(async () => {
-        const h = getDb().open(tenant, product);
+        const h = openNs(tenant, product);
         const turns = h.listTurns(chatId);
         if (turns.length === 0) return;
         const lastSeq = turns[turns.length - 1].seq;
@@ -156,7 +157,7 @@ export function episodicBlock(tenant: string, product: Product, chatId: string):
     count: number;
     preview: string;
 } | null {
-    const row = getDb().open(tenant, product).getChatSummary(chatId);
+    const row = openNs(tenant, product).getChatSummary(chatId);
     if (!row || !row.summary) return null;
     let facts: string[] = [];
     try {
@@ -178,7 +179,7 @@ export function handoverBlock(tenant: string, product: Product, toPersona: strin
     preview: string;
 } | null {
     try {
-        const items = getDb().open(tenant, product).listRecentHandovers(toPersona, 4);
+        const items = openNs(tenant, product).listRecentHandovers(toPersona, 4);
         if (!items.length) return null;
         const lines = items.map((i) => `• from ${i.from}: ${i.reason}${i.note ? " — " + i.note.slice(0, 120) : ""}`);
         const block =

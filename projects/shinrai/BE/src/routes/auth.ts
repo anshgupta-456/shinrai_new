@@ -58,6 +58,40 @@ function bearerIdentity(req: Request): { userId: string; email: string } | null 
     }
 }
 
+/**
+ * Dependency-free fixed-window rate limiter for the credential endpoints.
+ * On-prem single-node deployment → in-process Map is sufficient (no Redis).
+ * Keyed by client IP; fail-open only on a missing IP (never blocks legit users),
+ * fail-closed on the count. Protects against password-spray / signup-flood.
+ */
+const RL_WINDOW_MS = 60_000;
+const RL_MAX = 10;
+const rlHits = new Map<string, { count: number; resetAt: number }>();
+
+function rateLimited(req: Request, res: Response): boolean {
+    // Behind cloudflared → core-fe → core-be, so the socket peer is the internal
+    // proxy for everyone. Prefer the real client IP the tunnel forwards.
+    const cf = req.header("cf-connecting-ip");
+    const fwd = req.header("x-forwarded-for")?.split(",")[0]?.trim();
+    const ip = (cf || fwd || req.ip || req.socket.remoteAddress || "unknown").toString();
+    const now = Date.now();
+    const rec = rlHits.get(ip);
+    if (!rec || now > rec.resetAt) {
+        rlHits.set(ip, { count: 1, resetAt: now + RL_WINDOW_MS });
+        if (rlHits.size > 10_000) {
+            for (const [k, v] of rlHits) if (now > v.resetAt) rlHits.delete(k);
+        }
+        return false;
+    }
+    rec.count += 1;
+    if (rec.count > RL_MAX) {
+        res.setHeader("Retry-After", String(Math.ceil((rec.resetAt - now) / 1000)));
+        res.status(429).json({ error: "rate_limited", message: "too many attempts, try again shortly" });
+        return true;
+    }
+    return false;
+}
+
 export function authRouter(): Router {
     const router = Router();
     const signupDisabled = process.env.SHINRAI_DISABLE_SIGNUP === "1";
@@ -75,6 +109,7 @@ export function authRouter(): Router {
 
     // POST /auth/login — the primary path for the new landing page.
     router.post("/login", (req, res) => {
+        if (rateLimited(req, res)) return;
         const body = (req.body || {}) as { email?: string; password?: string; product?: string };
         const email = (body.email || "").trim().toLowerCase();
         const password = body.password || "";
@@ -133,6 +168,7 @@ export function authRouter(): Router {
     // In real GA this will be invite + IdP; here it lets visitors use their own
     // email+pass against the shared demo workspace.
     router.post("/signup", (req, res) => {
+        if (rateLimited(req, res)) return;
         if (signupDisabled) {
             res.setHeader("Cache-Control", "no-store");
             res.status(403).json({ error: "signup_disabled", message: "signup is disabled for this deployment" });

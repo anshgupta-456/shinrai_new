@@ -16,8 +16,6 @@ const CORP_NAV = [
     { segment: "email", key: "email" as const },
     { segment: "calendar", key: "calendar" as const },
     { segment: "meetings", key: "meetings" as const },
-    { segment: "drawings", key: "drawings" as const },
-    { segment: "quotes", key: "quotes" as const },
     { segment: "files", key: "files" as const },
     { segment: "brain", key: "brain" as const },
     { segment: "approvals", key: "approvals" as const },
@@ -34,7 +32,10 @@ const EDU_NAV = [
 
 const FACTORY_NAV = [
     { segment: "assistant", key: "assistant" as const },
+    { segment: "email", key: "email" as const },
+    { segment: "drawings", key: "drawings" as const },
     { segment: "sketch", key: "sketch" as const },
+    { segment: "quotes", key: "quotes" as const },
     { segment: "files", key: "files" as const },
     { segment: "brain", key: "brain" as const },
     { segment: "approvals", key: "approvals" as const },
