@@ -119,6 +119,30 @@ def _coerce_kind(obj: dict[str, Any], aliases: dict[str, str]) -> str | None:
     return aliases.get(str(raw).strip().lower())
 
 
+def _coerce_rect_points(item: dict[str, Any]) -> None:
+    """Rects often arrive as a `points` corner list (2 corners or 4 vertices)
+    instead of the strict corner/width/height — derive the strict fields so a
+    geometrically-correct extraction doesn't fail validation (and silently
+    drop the model's hole features with it)."""
+    if "width" in item and "height" in item:
+        return
+    pts = item.get("points")
+    if not isinstance(pts, list) or len(pts) < 2:
+        return
+    try:
+        xs = [float(p[0]) for p in pts]
+        ys = [float(p[1]) for p in pts]
+    except (TypeError, ValueError, IndexError):
+        return
+    width, height = max(xs) - min(xs), max(ys) - min(ys)
+    if width <= 0 or height <= 0:
+        return
+    item.setdefault("corner", [min(xs), min(ys)])
+    item["width"] = width
+    item["height"] = height
+    item.pop("points", None)
+
+
 def _normalize_vision_ir(data: Any) -> Any:
     """Coerce a vision model's near-SketchIR JSON into the strict schema."""
     if not isinstance(data, dict):
@@ -139,38 +163,11 @@ def _normalize_vision_ir(data: Any) -> Any:
         if kind == "circle" and not isinstance(item.get("center"), list):
             item["center"] = [0.0, 0.0]
         if kind == "rect":
+            _coerce_rect_points(item)
             rects.append(item)
         entities_out.append(item)
 
-    # default hole position = centre of the first rect profile (single-plate case)
-    hole_center: list[float] | None = None
-    if rects:
-        try:
-            r = rects[0]
-            cx, cy = (r.get("corner") or [0.0, 0.0])[:2]
-            hole_center = [float(cx) + float(r["width"]) / 2, float(cy) + float(r["height"]) / 2]
-        except Exception:  # noqa: BLE001
-            hole_center = None
-
-    # ── features (holes) ─────────────────────────────────────────────────────
-    features_out: list[dict[str, Any]] = []
-    for i, f in enumerate(data.get("features") or []):
-        if not isinstance(f, dict):
-            continue
-        item = dict(f)
-        item["kind"] = "hole"
-        item["id"] = str(item.get("id") or f"h{i + 1}")
-        if not isinstance(item.get("center"), list):
-            item["center"] = list(hole_center) if hole_center else [0.0, 0.0]
-        features_out.append(item)
-
-    # drop circle entities that merely duplicate a declared hole feature
-    hole_ids = {f["id"] for f in features_out}
-    entities_out = [e for e in entities_out if not (e["kind"] == "circle" and e["id"] in hole_ids)]
-    data["entities"] = entities_out
-    data["features"] = features_out
-
-    # ── dimensions ───────────────────────────────────────────────────────────
+    # ── dimensions (processed early: entity geometry backfill reads them) ───
     dimensions_out: list[dict[str, Any]] = []
     for i, d in enumerate(data.get("dimensions") or []):
         if not isinstance(d, dict):
@@ -184,6 +181,145 @@ def _normalize_vision_ir(data: Any) -> Any:
         item["target"] = str(item.get("target") or "")
         dimensions_out.append(item)
     data["dimensions"] = dimensions_out
+
+    # backfill entity geometry from the model's own dimension list — the model
+    # frequently emits a bare entity ({"id":"plate","kind":"rect"}) and puts every
+    # number in dimensions[]. Vision owns topology; dimensions carry the values.
+    def _linears_for(target: str) -> list[float]:
+        vals = [
+            float(d["value"])
+            for d in dimensions_out
+            if d["type"] == "linear" and d.get("value") is not None
+            and (d["target"] == target or d["target"].startswith(f"{target}."))
+        ]
+        return sorted(set(vals), reverse=True)
+
+    all_linears = sorted(
+        {float(d["value"]) for d in dimensions_out if d["type"] == "linear" and d.get("value") is not None},
+        reverse=True,
+    )
+    for e in entities_out:
+        if e["kind"] == "rect" and not ("width" in e and "height" in e):
+            vals = _linears_for(e["id"]) or all_linears
+            if len(vals) >= 2:
+                e.setdefault("corner", [0.0, 0.0])
+                e["width"], e["height"] = vals[0], vals[1]
+        if e["kind"] == "circle" and e.get("diameter") is None:
+            dia = next(
+                (float(d["value"]) for d in dimensions_out
+                 if d["type"] == "diameter" and d["target"] == e["id"] and d.get("value") is not None),
+                None,
+            )
+            if dia is None:
+                rad = next(
+                    (float(d["value"]) for d in dimensions_out
+                     if d["type"] == "radius" and d["target"] == e["id"] and d.get("value") is not None),
+                    None,
+                )
+                dia = rad * 2 if rad is not None else None
+            if dia is None:
+                dia = next(
+                    (float(d["value"]) for d in dimensions_out
+                     if d["type"] == "diameter" and d.get("value") is not None),
+                    None,
+                )
+            if dia is not None:
+                e["diameter"] = dia
+
+    # default hole position = centre of the first rect profile (single-plate case)
+    hole_center: list[float] | None = None
+    if rects:
+        try:
+            r = rects[0]
+            cx, cy = (r.get("corner") or [0.0, 0.0])[:2]
+            hole_center = [float(cx) + float(r["width"]) / 2, float(cy) + float(r["height"]) / 2]
+        except Exception:  # noqa: BLE001
+            hole_center = None
+
+    # ── features (holes) ─────────────────────────────────────────────────────
+    features_out: list[dict[str, Any]] = []
+    unplaced: list[dict[str, Any]] = []  # holes with no meaningful position
+    for i, f in enumerate(data.get("features") or []):
+        if not isinstance(f, dict):
+            continue
+        item = dict(f)
+        item["kind"] = "hole"
+        item["id"] = str(item.get("id") or f"h{i + 1}")
+        if not isinstance(item.get("center"), list):
+            item["center"] = list(hole_center) if hole_center else [0.0, 0.0]
+            unplaced.append(item)
+        features_out.append(item)
+
+    # Hand sketches rarely label hole POSITIONS, so the model emits no center or
+    # a filler like [0,0] (the plate corner — geometrically impossible). Treat
+    # corner-coincident and mutually-overlapping holes as unplaced, distribute
+    # them evenly along the plate midline (deterministic, visible), and flag for
+    # operator review; never silently drop the topology.
+    if rects and features_out:
+        try:
+            r = rects[0]
+            cx, cy = [float(v) for v in (r.get("corner") or [0.0, 0.0])[:2]]
+            rw, rh = float(r["width"]), float(r["height"])
+            for f in features_out:
+                if f in unplaced:
+                    continue
+                if [float(f["center"][0]), float(f["center"][1])] == [cx, cy]:
+                    unplaced.append(f)
+            seen_centers: set[tuple[float, float]] = set()
+            for f in features_out:
+                if f in unplaced:
+                    continue
+                key = (float(f["center"][0]), float(f["center"][1]))
+                if key in seen_centers:
+                    unplaced.append(f)
+                else:
+                    seen_centers.add(key)
+            # keep the whole group symmetric: if any hole is unplaced, place ALL
+            # of them as one even midline row (a half-guessed layout reads worse)
+            if unplaced and len(unplaced) == len(features_out):
+                n = len(features_out)
+                for j, f in enumerate(features_out):
+                    f["center"] = [cx + rw * (j + 1) / (n + 1), cy + rh / 2]
+            elif unplaced:
+                n = len(unplaced)
+                for j, f in enumerate(unplaced):
+                    f["center"] = [cx + rw * (j + 1) / (n + 1), cy + rh / 2]
+            if unplaced:
+                clarify = list(data.get("clarify") or [])
+                if not any(isinstance(c, dict) and c.get("code") == "hole_position" for c in clarify):
+                    clarify.append({
+                        "code": "hole_position",
+                        "message_en": "Hole positions were not labeled on the sketch — holes were placed evenly on the plate midline. Review and adjust.",
+                        "message_ja": "スケッチに穴位置の記載がないため、中心線上に等間隔で配置しました。確認・修正してください。",
+                    })
+                data["clarify"] = clarify
+        except (KeyError, TypeError, ValueError, IndexError):
+            pass
+
+    # drop circle entities that merely duplicate a declared hole feature —
+    # matched by id, or (on plate sketches) by equal diameter with no real
+    # position of their own: those are the holes' outlines drawn twice.
+    hole_ids = {f["id"] for f in features_out}
+    hole_diameters = {float(f["diameter"]) for f in features_out if f.get("diameter") is not None}
+
+    def _is_dup_circle(e: dict[str, Any]) -> bool:
+        if e["kind"] != "circle":
+            return False
+        if e["id"] in hole_ids:
+            return True
+        if not rects or not hole_diameters:
+            return False
+        try:
+            dia = float(e["diameter"]) if e.get("diameter") is not None else None
+        except (TypeError, ValueError):
+            dia = None
+        center = e.get("center")
+        degenerate_center = not isinstance(center, list) or [float(center[0]), float(center[1])] == [0.0, 0.0]
+        return degenerate_center and (dia is None or dia in hole_diameters)
+
+    entities_out = [e for e in entities_out if not _is_dup_circle(e)]
+    data["entities"] = entities_out
+    data["features"] = features_out
 
     # ── ops (extrude / revolve) ──────────────────────────────────────────────
     ops_out: list[dict[str, Any]] = []

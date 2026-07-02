@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import tempfile
 import threading
 
@@ -98,6 +99,27 @@ def _image_to_path(data: bytes, ext: str) -> list[str]:
     return [out]
 
 
+# The model emits grounding tags inline — <|ref|>label<|/ref|><|det|>[box]<|/det|>
+# and bare <|det|>label [box]<|/det|> prefixes. infer_multi only strips these in
+# its save_results branch (which we don't use — it also writes cropped images to
+# disk). Reproduce the strip here so /v1/parse returns clean Markdown/text: drop
+# the tag spans (keep the surrounding content), then the model's LaTeX fixups.
+_REF_DET = re.compile(r"<\|ref\|>.*?<\|/ref\|><\|det\|>.*?<\|/det\|>", re.DOTALL)
+_DET = re.compile(r"<\|det\|>.*?<\|/det\|>", re.DOTALL)
+
+
+def _clean_markdown(md: str) -> str:
+    if not md:
+        return md
+    md = _REF_DET.sub("", md)
+    md = _DET.sub("", md)
+    md = md.replace("\\coloneqq", ":=").replace("\\eqqcolon", "=:")
+    # collapse the blank lines the tag removal can leave behind, per page block
+    md = re.sub(r"[ \t]+\n", "\n", md)
+    md = re.sub(r"\n{3,}", "\n\n", md)
+    return md.strip()
+
+
 def _parse(data: bytes, filename: str) -> str:
     _load()
     lower = (filename or "").lower()
@@ -130,10 +152,16 @@ def _parse(data: bytes, filename: str) -> str:
             save_results=False,
         )
     md = outputs or ""
-    # The BE adapter (unlimited_ocr.py) splits on <PAGE>; guarantee at least one
-    # marker so a single-image parse still lands as page 1.
-    if "<PAGE>" not in md and md.strip():
-        md = "<PAGE>\n" + md.strip()
+    # Strip grounding tags per page so downstream chunking sees clean text (the
+    # BE adapter splits on <PAGE>, so clean each page block and rejoin).
+    if "<PAGE>" in md:
+        pages = [p for p in md.split("<PAGE>")]
+        cleaned = [_clean_markdown(p) for p in pages]
+        md = "<PAGE>\n" + "\n<PAGE>\n".join(c for c in cleaned if c)
+    else:
+        md = _clean_markdown(md)
+        if md:
+            md = "<PAGE>\n" + md
     return md
 
 

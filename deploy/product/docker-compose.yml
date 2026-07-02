@@ -185,12 +185,14 @@ services:
     environment:
       FACTORY_RENDER_URL: http://factory-render:8421
       FACTORY_INGEST_URL: http://ingest:8209
-      # Sketch vision: dedicated Gemma-4 12B + mmproj on :8005 (factory-vision).
-      # NOT the BE text genius (:8003) or the E4B fastlane (:8004). Start with
-      # ops/ws-factory-vision-12b.sh on the WS. Override per deployment via
-      # SHINRAI_FACTORY_VISION_URL / SHINRAI_FACTORY_VISION_MODEL.
-      FACTORY_GENIUS_URL: ${SHINRAI_FACTORY_VISION_URL:-http://host.docker.internal:8005/v1}
-      FACTORY_VISION_MODEL: ${SHINRAI_FACTORY_VISION_MODEL:-factory-vision}
+      # Sketch vision: the SINGLE GENIUS (26B-A4B QAT + mmproj on :8003) reads sketches.
+      # A/B-proven 2026-07-02 vs the dedicated 12B (:8005): 26B found plate+holes,
+      # was faster, and parsed the JA phi-disk the 12B broke on — so the extra 12B
+      # server was retired (~8GB VRAM back). ops/ws-factory-vision-12b.sh remains
+      # as an escape hatch if a deployment's genius ever lacks an mmproj. Override
+      # per deployment via SHINRAI_FACTORY_VISION_URL / SHINRAI_FACTORY_VISION_MODEL.
+      FACTORY_GENIUS_URL: ${SHINRAI_FACTORY_VISION_URL:-http://host.docker.internal:8003/v1}
+      FACTORY_VISION_MODEL: ${SHINRAI_FACTORY_VISION_MODEL:-shinrai-genius}
       FACTORY_VERIFY_REDO: ${FACTORY_VERIFY_REDO:-1}
       FACTORY_VERIFY_MAX_REDO: ${FACTORY_VERIFY_MAX_REDO:-1}
       FACTORY_DATA_DIR: /data/jobs
