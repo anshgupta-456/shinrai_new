@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# ws-factory-vision-12b.sh — dedicated Gemma-4 12B + mmproj vision server (:8005)
-# for FACTORY sketch → SketchIR extraction. Producer: SHRISTYVERSE G.K (JAPAN).
+# ws-factory-vision-12b.sh — ESCAPE HATCH: dedicated Gemma-4 12B + mmproj vision
+# server (:8005) for FACTORY sketch → SketchIR. Producer: SHRISTYVERSE G.K (JAPAN).
 #
-# The BE genius on :8003 (sarkaar-genius, 12B) runs WITHOUT a projector and 500s
-# on image input. This stands up a separate, non-disruptive multimodal server so
-# FACTORY vision has a strong (12B) model. Point the factory sidecar at it via
-# SHINRAI_FACTORY_VISION_URL / SHINRAI_FACTORY_VISION_MODEL in ~/.shinrai/product.env:
+# RETIRED AS THE DEFAULT 2026-07-02: the restored 26B-A4B genius (:8003) carries
+# its own mmproj and A/B-beat this 12B on real sketches (plate+holes, JA phi-disk),
+# so factory vision now points at the genius (compose default). Use this script
+# ONLY when a deployment's genius lacks an mmproj; then set in ~/.shinrai/product.env:
 #   SHINRAI_FACTORY_VISION_URL=http://host.docker.internal:8005/v1
 #   SHINRAI_FACTORY_VISION_MODEL=factory-vision
 #

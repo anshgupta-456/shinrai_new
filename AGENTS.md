@@ -15,6 +15,21 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-02 (later) SINGLE-GENIUS RESTORED + FACTORY VISION CONSOLIDATED — the brain is repo-owned + restart-safe again, with real VRAM headroom.**
+> The 26B-A4B QAT GGUFs were restored to `/mnt/d/models/gemma4-qat/` and the stack flipped back to the compose-managed
+> single-genius doctrine: **`llm-genius` = 26B + mmproj on :8003** (image `llama-cpp-turboquant:cuda`, **turbo4 KV**, 256K×2
+> kv-unified, ~145 tok/s — the MoE ~4B-active is FAST) + **`llm-qwopus` fast-lane on :8004** (Conductor Worker rides it,
+> unchanged code), both `restart: unless-stopped`. **`ops/ws-llm-switch.sh product` is VALID again** (it always encoded this
+> exact topology); the interim sibling-served 12B+E4B stack is gone. `.env` phase-2 config documented in
+> `deploy/llm-stack/.env.example`. **FACTORY vision consolidated onto the genius** (A/B on real sketches: 26B found
+> plate+holes, was faster, and parsed the JA φ-disk the 12B broke on) → the manual 12B server on :8005 RETIRED
+> (`ops/ws-factory-vision-12b.sh` = escape hatch only; compose default now `:8003`/`shinrai-genius`). That freed ~8GB:
+> **GPU now ~39.7/49GB (~9.4GB headroom)** with everything live (genius, qwopus, embed, rerank, Unlimited-OCR).
+> `extract_sketch._normalize_vision_ir` hardened: rect `points`→corner/w/h coercion, geometry backfill from the model's own
+> dimensions[], position-unlabeled holes placed on the plate midline + `hole_position` clarify (operator round-trip →
+> ready SCAD + rendered holes — verified live e2e), duplicate circle-outline drop. Git reconciled: the WS's 5 FACTORY M1
+> commits were already in Mac history (no divergence — WS was just behind); WS fast-forwarded to main.
+
 > 🟢 **2026-07-02 CONDUCTOR (Fugu-Ultra-style role orchestration) LIVE for all 3 products + OCR container decoupled.**
 > **Conductor** (`BE/src/lib/conductor.ts`, wired in `routes/chats.ts`): the **E4B Worker** (fast lane :8004) plans every
 > turn in one cheap JSON call — `{web, ground, complexity}` — replacing the brittle keyword regexes with a real classifier;
@@ -576,4 +591,4 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
 - FACTORY is its own product data plane: core users/memberships stay in core DB, but factory product data uses `SHINRAI_FACTORY_DB_PATH` (default `{core_dir}/factory/shinrai.db`), separate blob storage, separate `gbrain-factory:8210` volume/service, factory-scoped Gmail OAuth/email sync, and `SHINRAI_AGENT_RUNTIME_URL_FACTORY` (runtime `:8805`).
 - P8·4 Google OAuth live (four Gmail/Calendar moat executors; inline Connect on Settings/Email/Calendar; callback `https://shinrai-api.shristyverse.com/agent/oauth/google/callback`). App creds live in WS `~/.shinrai/product.env`; mailbox linking requires manual Connect Google in a normal browser — Google blocks automated sign-in. Gotchas: `redirect_uri_mismatch` = GCP Authorized redirect URIs; `invalid_client` = refresh client secret + restart `core-be`.
 - Email/meetings pipeline: sandboxed email iframe CSP must allow `https:` passive img/font/style loads (sandbox still blocks scripts); Gmail parser compares `mimeBase()` only so `text/html; charset=UTF-8` matches; email triage/overview cache keys on `output_locale` and re-generates on UI-locale mismatch; BE classify/triage/overview use signature prompts in `prompts.ts` via `buildMessages`; meeting ASR upload passes UI locale and minutes follow session language; empty calendar window opens ad-hoc meeting workspace; `GET /agent/files/:id/audio` ffmpeg-transcodes exotic recording formats (incl. iPhone `.qta`) for HTML5 playback.
-- FACTORY sketch VISION needs a MULTIMODAL endpoint (mmproj): the BE genius on `:8003` has no projector and returns `vision_request_failed`; `ops/ws-factory-vision-12b.sh` stands up dedicated 12B+mmproj on `:8005` (alias `factory-vision`, ~10GB VRAM, manual after WS reboot) and factory points there via `SHINRAI_FACTORY_VISION_URL=http://host.docker.internal:8005/v1` + `SHINRAI_FACTORY_VISION_MODEL=factory-vision`. `extract_sketch.py::_normalize_vision_ir` coerces VLM dimension aliases (`width`/`height`/`length`) to SketchIR `linear|diameter|radius`, defaults hole ids/kinds, and returns `ValidationResult` so OCR fallback remains reachable.
+- FACTORY sketch VISION needs a MULTIMODAL endpoint (mmproj). Since 2026-07-02 the 26B genius on `:8003` carries its mmproj and IS the default factory vision endpoint (compose default `SHINRAI_FACTORY_VISION_URL=http://host.docker.internal:8003/v1`, model `shinrai-genius`) — A/B-proven ≥ the dedicated 12B on real sketches. `ops/ws-factory-vision-12b.sh` (:8005, alias `factory-vision`) is the ESCAPE HATCH for deployments whose genius lacks a projector. `extract_sketch.py::_normalize_vision_ir` coerces VLM dimension aliases to SketchIR `linear|diameter|radius`, coerces rect `points`→corner/width/height, backfills entity geometry from the model's dimensions[], places position-unlabeled holes on the plate midline (+ `hole_position` clarify for operator review), drops duplicate circle outlines of holes, and returns `ValidationResult` so OCR fallback remains reachable.
