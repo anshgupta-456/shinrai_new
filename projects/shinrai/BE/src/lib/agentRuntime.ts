@@ -337,10 +337,14 @@ export function runChatTurn(opts: {
             console.warn(`[agent-runtime] extraInstructions (memory/handover) threat flagged: ${t.reason}`);
         }
     }
-    // Option B: orchestrate web-research turns on the qwopus fast lane (falls back
-    // to the genius runtime if the fast lane isn't deployed). Non-web turns
-    // (grading/exams/legal-JA) stay on the 26B genius for full-depth reasoning.
-    const target = runtimeFor(product, { fast: opts.webEnabled === true }); // throws AgentRuntimeUnavailable pre-stream
+    // ONE brain per product for chat turns. Previously web-enabled turns were
+    // rerouted to a separate fast-lane runtime (8803/8804) — but that runtime
+    // keeps its OWN hermes SessionDB, so toggling web mid-conversation split the
+    // thread across two session stores and the model "forgot" everything (the
+    // 2026-07-02 memory bug). Chat continuity + JA-deep quality both require a
+    // single per-product runtime; the fast lane stays for BE utility calls
+    // (triage/summaries) via llm.ts, never for the conversational agent.
+    const target = runtimeFor(product); // throws AgentRuntimeUnavailable pre-stream
     const persona = loadPersona(personaKey);
 
     const controller = new AbortController();

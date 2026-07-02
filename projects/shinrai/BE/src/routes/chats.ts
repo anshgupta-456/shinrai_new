@@ -76,6 +76,25 @@ function localeGate(locale: "en" | "ja"): string {
     );
 }
 
+/**
+ * Web-intent auto-detect (founder directive 2026-07-02: "web should be always
+ * enabled or auto-enabled whenever the query needs it"). Chat now defaults web
+ * ON; this additionally rescues an explicit-OFF turn whose query CLEARLY needs
+ * current/external info, so the assistant never dead-ends on "turn on the globe
+ * and resend." web_research only ever sends the QUERY (never tenant data), and
+ * all fetched content stays UNTRUSTED per the persona — so auto-enable is safe.
+ */
+function detectWebIntent(message: string): boolean {
+    const m = message.toLowerCase();
+    // Explicit web asks (EN + JA).
+    if (/\b(search|google|look up|browse|online|internet|web)\b/.test(m)) return true;
+    if (/検索|調べ|ネット|オンライン|ウェブ|web/i.test(message)) return true;
+    // Current/live/external-world signals the on-prem brain cannot hold.
+    if (/\b(latest|current|today|todays|right now|live|breaking|news|stock|stocks|price|prices|weather|exchange rate|forecast|score|release|released|version|recent)\b/.test(m)) return true;
+    if (/最新|現在|今日|ニュース|株価|為替|天気|相場|レート/.test(message)) return true;
+    return false;
+}
+
 function shouldPreGroundInBrain(chatId: string, message: string): boolean {
     if (/^dock-(files|brain)(?:-|$)/.test(chatId)) return true;
 
@@ -221,9 +240,12 @@ export function chatsRouter(): Router {
             res.status(400).json({ error: "bad_request", message: "message required" });
             return;
         }
-        // Web access is OPT-IN per turn (the 🌐 globe toggle). Default OFF —
-        // on-prem-first: nothing reaches the public internet unless the user asked.
-        const webEnabled = body.web_enabled === true;
+        // Web access (founder directive 2026-07-02): the FE now defaults the globe
+        // ON, and the BE additionally AUTO-enables when the query clearly needs
+        // current/external info — so the assistant never dead-ends asking the user
+        // to toggle the globe and resend. Only the query is ever sent to the web;
+        // fetched content stays UNTRUSTED and tenant data never leaves the box.
+        const webEnabled = body.web_enabled === true || detectWebIntent(message);
         // FE chrome locale (EN/JA toggle) — for the UI-locale override case only
         // (email/calendar/file READOUTS); the model's default per-turn language
         // still mirrors the current message (see localeGate + persona policy).
