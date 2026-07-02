@@ -15,7 +15,32 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-02 CONDUCTOR (Fugu-Ultra-style role orchestration) LIVE for all 3 products + OCR container decoupled.**
+> **Conductor** (`BE/src/lib/conductor.ts`, wired in `routes/chats.ts`): the **E4B Worker** (fast lane :8004) plans every
+> turn in one cheap JSON call — `{web, ground, complexity}` — replacing the brittle keyword regexes with a real classifier;
+> the **26B/12B Thinker** (the hermes agentic runtime) is UNCHANGED and still owns tools + the moat mint + the streamed
+> answer (the plan only shapes its web-gate + grounding inputs, never its authority). **Verifier** role is reserved for the
+> next eval-gated slice (a grounded-faithfulness trust signal, NOT a blocking rewrite — post-answer reflexion measured
+> net-negative here). FAIL-SOFT: any error/timeout/non-JSON → the deterministic regex heuristics; `SHINRAI_CONDUCTOR=0`
+> forces pure-heuristic. Signals are UNION-biased (classifier OR heuristic says web/ground → honour it) so the founder's
+> "always/auto web" intent holds even if the tiny router is unsure. **Eval gate PASSED** (`BE/tests/conductor.eval.mjs`,
+> 16 labeled turns vs live E4B): web 14/16 (heuristic 13/16 — Conductor ≥ heuristic), ground 16/16. **Live-verified all 3
+> products:** memory continuity (corporate recalled a fact across turns), auto-web (factory "latest LME price", globe OFF →
+> `web_research` fired), Conductor plans logged `source=conductor`, moat intact (email tool → `approval_draft` in the pending
+> queue, nothing sent), Edu⟂Corp/Factory separation intact (corporate token + factory header → 403). Commit: <fill>.
+> **⚠ GPU SERVING RESTORED:** the genius stack (:8003/:8004) had DIED 4 days ago (llm-genius exited: the compose command
+> still pointed at a removed 26B GGUF path). The intended live brain is now the **12B (:8003 sarkaar-genius) + E4B
+> (:8004 sarkaar-basic)** stack, restored via the sibling `shristyverse-train/scripts/ws_gemma_stack_serve.sh` (VRAM-only
+> dual Gemma-4 QAT+MTP, TurboQuant KV). So the founder's "e4B+12B" IS the live topology now — but served by the sibling's
+> stack, NOT `ops/ws-llm-switch.sh product` (which still references the missing 26B GGUF; **TODO: reconcile ws-llm-switch to
+> the 12B+E4B reality or the 26B path**). `llm-genius`/`llm-qwopus` compose containers are the stale 26B path — leave stopped.
+
 > 🟢 **2026-07-02 UNLIMITED-OCR = THE DOC-PROCESSING LANE FOR ALL 3 PRODUCTS (founder directive, LIVE).**
+> **CUTOVER (2026-07-02):** SHINRAI now runs its OWN `unlimited-ocr` container (repo: `projects/shinrai/ingest/unlimited-ocr/`,
+> in `deploy/product/docker-compose.yml`, host :9011, reached by core-be as `http://shinrai-unlimited-ocr:9010`), decoupled
+> from the SHARED :9010 MCP that Hamro Sarkaar also uses (do NOT seize :9010). The container cleans the model's
+> `<|ref|>/<|det|>` grounding tags → plain `<PAGE>` Markdown. `SHINRAI_UNLIMITED_OCR_URL=http://shinrai-unlimited-ocr:9010`
+> in `~/.shinrai/product.env`. All 3 products verified through it.
 > **baidu/Unlimited-OCR** (3B MoE R-SWA long-doc parser, MIT, OmniDocBench 93.9, beats DeepSeek-OCR) is now the on-prem
 > doc→Markdown MCP feeding corporate + education + factory. The plumbing already existed (`routes/ingest.ts`
 > `unlimitedOcrChunks` → `SHINRAI_UNLIMITED_OCR_URL/v1/parse` → sidecar `/chunk-markdown`); it was just OFF. Wired

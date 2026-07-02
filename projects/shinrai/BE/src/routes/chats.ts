@@ -26,6 +26,7 @@ import {
 import { groundInBrain } from "../lib/brainClient.ts";
 import { episodicBlock, handoverBlock, workspaceBlock, maybeSummarize, recallSemantic } from "../lib/memory.ts";
 import { llmComplete } from "../lib/llm.ts";
+import { planTurn } from "../lib/conductor.ts";
 
 function webGate(enabled: boolean): string {
     if (enabled) {
@@ -245,7 +246,19 @@ export function chatsRouter(): Router {
         // current/external info — so the assistant never dead-ends asking the user
         // to toggle the globe and resend. Only the query is ever sent to the web;
         // fetched content stays UNTRUSTED and tenant data never leaves the box.
-        const webEnabled = body.web_enabled === true || detectWebIntent(message);
+        //
+        // CONDUCTOR (Fugu-style): the E4B Worker plans the turn (web + grounding +
+        // complexity) in one cheap call, upgrading the brittle keyword regexes to a
+        // real classifier. Fail-soft — on any error it returns the regex heuristics.
+        // An explicit globe ON always forces web; the plan can only ADD web/ground.
+        const heuristicWeb = detectWebIntent(message);
+        const heuristicGround = shouldPreGroundInBrain(chatId, message);
+        const plan = await planTurn(message, { web: heuristicWeb, ground: heuristicGround });
+        const webEnabled = body.web_enabled === true || plan.web;
+        // eslint-disable-next-line no-console
+        console.log(
+            `[conductor] plan source=${plan.source} web=${plan.web} ground=${plan.ground} complexity=${plan.complexity} (globe=${body.web_enabled === true})`,
+        );
         // FE chrome locale (EN/JA toggle) — for the UI-locale override case only
         // (email/calendar/file READOUTS); the model's default per-turn language
         // still mirrors the current message (see localeGate + persona policy).
@@ -272,7 +285,7 @@ export function chatsRouter(): Router {
         // They share no mutable state and are fail-soft, so run them together
         // to keep pre-stream latency bounded.
         const [grounding, semantic, workspace] = await Promise.all([
-            shouldPreGroundInBrain(chatId, message)
+            plan.ground
                 ? groundInBrain(tenantOf(res), product, message)
                 : Promise.resolve(null),
             recallSemantic(tenantOf(res), product, message),
