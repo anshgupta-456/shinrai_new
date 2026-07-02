@@ -27,7 +27,7 @@
 > 16 labeled turns vs live E4B): web 14/16 (heuristic 13/16 — Conductor ≥ heuristic), ground 16/16. **Live-verified all 3
 > products:** memory continuity (corporate recalled a fact across turns), auto-web (factory "latest LME price", globe OFF →
 > `web_research` fired), Conductor plans logged `source=conductor`, moat intact (email tool → `approval_draft` in the pending
-> queue, nothing sent), Edu⟂Corp/Factory separation intact (corporate token + factory header → 403). Commit: <fill>.
+> queue, nothing sent), Edu⟂Corp/Factory separation intact (corporate token + factory header → 403). Commit: bfa2e90.
 > **⚠ GPU SERVING RESTORED:** the genius stack (:8003/:8004) had DIED 4 days ago (llm-genius exited: the compose command
 > still pointed at a removed 26B GGUF path). The intended live brain is now the **12B (:8003 sarkaar-genius) + E4B
 > (:8004 sarkaar-basic)** stack, restored via the sibling `shristyverse-train/scripts/ws_gemma_stack_serve.sh` (VRAM-only
