@@ -86,11 +86,13 @@ services:
       SHINRAI_FACTORY_BRAIN_URL: http://gbrain-factory:8210
       SHINRAI_INGEST_URL: http://ingest:8209
       # Unlimited-OCR doc-processing MCP (baidu/Unlimited-OCR, GPU, on-prem) — the
-      # SHARED doc lane for ALL 3 products. core-be owns /agent/ingest for every
-      # product, so wiring it here upgrades corporate + education + factory doc
-      # processing at once. Opt-in + FAIL-SOFT: unset OR unreachable → the BE
-      # silently falls back to the deterministic LiteParse/ODL/PaddleOCR chunks
-      # (routes/ingest.ts unlimitedOcrChunks), so a down MCP never breaks ingest.
+      # doc lane for ALL 3 products via SHINRAI's OWN `unlimited-ocr` service
+      # (below), reached by name. core-be owns /agent/ingest for every product,
+      # so this upgrades corporate + education + factory doc processing at once.
+      # FAIL-SOFT: unset OR unreachable → the BE silently falls back to the
+      # deterministic LiteParse/ODL/PaddleOCR chunks (routes/ingest.ts
+      # unlimitedOcrChunks), so a down MCP never breaks ingest. Set to
+      # http://shinrai-unlimited-ocr:9010 in ~/.shinrai/product.env.
       SHINRAI_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-}
       # On-prem inference: BE reaches the llama-server genius directly via the
       # host gateway (the sarkaar :8090 AI gateway hangs on OpenAI tool_calls,
@@ -141,6 +143,24 @@ services:
         condition: service_healthy
       gbrain-factory:
         condition: service_healthy
+
+  # Unlimited-OCR doc-processing MCP — SHINRAI-OWNED (baidu/Unlimited-OCR, GPU).
+  # SHINRAI runs its OWN container (not the shared :9010 that Hamro Sarkaar also
+  # uses) so the product owns its doc lane end-to-end. core-be reaches it by
+  # service name (SHINRAI_UNLIMITED_OCR_URL=http://shinrai-unlimited-ocr:9010).
+  # Weights are mounted read-only from the D: drive (no 6GB image layer, zero
+  # runtime egress). Published on host :9011 to avoid the shared :9010.
+  unlimited-ocr:
+    build:
+      context: ../../projects/shinrai/ingest/unlimited-ocr
+    image: shinrai-unlimited-ocr:latest
+    container_name: shinrai-unlimited-ocr
+    restart: unless-stopped
+    networks: [shinrai-net, llm-stack-net]
+    gpus: all
+    ports: ["127.0.0.1:9011:9010"]
+    volumes:
+      - ${SHINRAI_UOCR_MODEL_DIR:-/mnt/d/models/unlimited-ocr}:/models/unlimited-ocr:ro
 
   factory-render:
     build:
