@@ -85,6 +85,13 @@ services:
       SHINRAI_BRAIN_URL: http://gbrain:8210
       SHINRAI_FACTORY_BRAIN_URL: http://gbrain-factory:8210
       SHINRAI_INGEST_URL: http://ingest:8209
+      # Unlimited-OCR doc-processing MCP (baidu/Unlimited-OCR, GPU, on-prem) — the
+      # SHARED doc lane for ALL 3 products. core-be owns /agent/ingest for every
+      # product, so wiring it here upgrades corporate + education + factory doc
+      # processing at once. Opt-in + FAIL-SOFT: unset OR unreachable → the BE
+      # silently falls back to the deterministic LiteParse/ODL/PaddleOCR chunks
+      # (routes/ingest.ts unlimitedOcrChunks), so a down MCP never breaks ingest.
+      SHINRAI_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-}
       # On-prem inference: BE reaches the llama-server genius directly via the
       # host gateway (the sarkaar :8090 AI gateway hangs on OpenAI tool_calls,
       # verified 2026-07-01 — unsuitable for the agentic runtime). Model-name

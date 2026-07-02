@@ -15,6 +15,22 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-02 UNLIMITED-OCR = THE DOC-PROCESSING LANE FOR ALL 3 PRODUCTS (founder directive, LIVE).**
+> **baidu/Unlimited-OCR** (3B MoE R-SWA long-doc parser, MIT, OmniDocBench 93.9, beats DeepSeek-OCR) is now the on-prem
+> doc→Markdown MCP feeding corporate + education + factory. The plumbing already existed (`routes/ingest.ts`
+> `unlimitedOcrChunks` → `SHINRAI_UNLIMITED_OCR_URL/v1/parse` → sidecar `/chunk-markdown`); it was just OFF. Wired
+> `SHINRAI_UNLIMITED_OCR_URL=http://host.docker.internal:9010` in `deploy/product/docker-compose.yml` + core-be. Because
+> core-be owns `/agent/ingest` for EVERY product, one env flip upgraded all three at once; each still indexes into its OWN
+> per-(tenant,product) GBrain (separation unchanged). **Proven live:** a doc ingested for all 3 → core-be logs
+> `[ingest] unlimited-ocr lane: N chunks` ×3. **FAIL-SOFT:** unset/unreachable MCP → BE silently falls back to the
+> deterministic LiteParse/ODL/PaddleOCR-jpn chunks, so a down MCP never breaks ingest. **Weights:** `/mnt/d/models/unlimited-ocr`
+> (6.4GB, HF snapshot). **Serving:** the live :9010 is a manual venv process in the sibling `shristyverse-train`
+> (`shared.mcp.doc_processing_server`, backend=local, GPU). **Hardened replacement committed:** `projects/shinrai/ingest/
+> unlimited-ocr/` (Dockerfile + FastAPI `/v1/parse` wrapping `model.infer_multi` → `<PAGE>` markdown; CUDA 12.9 base;
+> eager/SDPA attn — no flash-attn, runs on the Ada sm_89 card). Cutover of :9010 to the container = low-risk follow-up (do
+> in a window; don't kill the sibling process blind). 12B vision (:8005) stays the FACTORY sketch path; Unlimited-OCR owns
+> generic doc parsing. mmproj on the E4B (:8004) present but unused for docs.
+
 > 🟢 **2026-07-02 PA-GRADE FIXES LIVE + BRAIN-TOPOLOGY MEASURED (founder session).** Two ship-and-verified fixes (commit
 > `de93524`): **(1) conversation memory no longer fractures** — chat turns previously rerouted to the fast-lane runtime
 > (:8803/8804) when web toggled ON, and that runtime keeps its OWN hermes SessionDB → toggling web mid-thread split the
