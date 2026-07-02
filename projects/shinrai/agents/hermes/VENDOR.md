@@ -112,6 +112,15 @@ security property may depend on hermes internals.
     A SEPARATE overlay ContextVar (not hermes `_VAR_MAP`) keeps it fully additive. Same fail-closed
     shape as #10/#11: ImportError or ANY throw → vanilla (web enabled, identical to upstream).
     Absent body field → enabled (backward-compatible for cron/kaizen/extraction runs).
+11e. (2026-07-02 memory incident) `gateway/platforms/api_server.py` — `POST /v1/runs` session
+    RESUME: when the caller supplies a `session_id` that already exists in SessionDB and sends
+    no explicit `conversation_history`/`previous_response_id`, hydrate the persisted transcript
+    via `_conversation_history_for_session` (the exact loader `/v1/chat/completions` already
+    uses). Upstream runs always started with history=0 — hermes PERSISTED every turn but never
+    REPLAYED it on the runs API, so Core-BE chat turns (stable per-(tenant,chat) session ids)
+    had no in-context memory; the model either denied knowing or confabulated. Explicit
+    history/previous_response_id still take precedence; `_flush_messages_to_session_db`'s
+    `start_idx = len(conversation_history)` guarantees hydrated rows are never re-persisted.
 12. `pyproject.toml` — cloud extras removed (anthropic/exa/firecrawl/parallel-web/fal/edge-tts/
     bedrock/azure-identity/acp/computer-use/messaging-SDKs/…); `messaging` extra = aiohttp only
     (api_server's HTTP server); `hermes-acp` script dropped; py-modules/packages.find pruned.

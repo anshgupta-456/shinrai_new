@@ -1,0 +1,27 @@
+# shinrai-runtimes.service — bring the hermes agent runtimes (corporate :8801,
+# education :8802, factory :8805) up after boot. Producer: SHRISTYVERSE G.K (JAPAN).
+#
+# The docker planes (llm-stack, product, OCR) self-heal via restart policies;
+# the hermes gateways are host processes and need this unit. It runs the same
+# repo-owned resync script an operator would (key sync + gateway start + verify),
+# so a reboot converges to the exact operator-blessed state.
+#
+# Install (as root on the WS):
+#   cp /home/dev/projects/shinrai-ws/ops/systemd/shinrai-runtimes.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now shinrai-runtimes.service
+[Unit]
+Description=SHINRAI hermes agent runtimes (corporate/education/factory)
+After=docker.service network-online.target
+Wants=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=dev
+Environment=SHINRAI_WS_ROOT=/home/dev/projects/shinrai-ws
+ExecStartPre=/bin/sleep 20
+ExecStart=/usr/bin/bash /home/dev/projects/shinrai-ws/ops/ws-runtime-resync.sh
+TimeoutStartSec=600
+
+[Install]
+WantedBy=multi-user.target

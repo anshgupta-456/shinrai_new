@@ -29,6 +29,14 @@
 > dimensions[], position-unlabeled holes placed on the plate midline + `hole_position` clarify (operator round-trip →
 > ready SCAD + rendered holes — verified live e2e), duplicate circle-outline drop. Git reconciled: the WS's 5 FACTORY M1
 > commits were already in Mac history (no divergence — WS was just behind); WS fast-forwarded to main.
+> 🔑 **THE REAL MEMORY ROOT CAUSE FOUND + FIXED (VENDOR.md #11e):** hermes `POST /v1/runs` PERSISTED every turn to
+> SessionDB but NEVER REPLAYED it — every turn ran `history=0` (agent.log proof), so in-chat memory was broken at the
+> runtime layer regardless of the earlier BE single-runtime fix (necessary but not sufficient; the model denied knowing
+> or CONFABULATED, e.g. invented "KITSUNE-7" for a codename it was told was HOSHIZORA). Fix: `_handle_runs` now hydrates
+> `conversation_history` from SessionDB for existing caller-supplied session ids — the exact loader `/v1/chat/completions`
+> always used. Explicit history/previous_response_id still win; flush `start_idx` guarantees no re-persist duplication.
+> VERIFIED live: corporate + factory follow-up turns answer from history (`history=2` in agent.log). The BE-side rolling
+> summary (every 6 turns) is now the compression layer on top, not the sole memory.
 
 > 🟢 **2026-07-02 CONDUCTOR (Fugu-Ultra-style role orchestration) LIVE for all 3 products + OCR container decoupled.**
 > **Conductor** (`BE/src/lib/conductor.ts`, wired in `routes/chats.ts`): the **E4B Worker** (fast lane :8004) plans every
