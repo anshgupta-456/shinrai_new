@@ -378,7 +378,7 @@ export async function fetchFactoryJob(opts: ApiOptions, jobId: string): Promise<
 const FACTORY_TERMINAL = new Set(["ready", "failed", "needs_clarify"]);
 
 async function pollFactoryJob(opts: ApiOptions, jobId: string): Promise<FactoryJob> {
-    const deadline = Date.now() + 240_000;
+    const deadline = Date.now() + 480_000;
     while (Date.now() < deadline) {
         const job = await fetchFactoryJob(opts, jobId);
         if (FACTORY_TERMINAL.has(job.status)) {
@@ -410,6 +410,21 @@ export async function createFactoryJob(opts: ApiOptions, file: File): Promise<Fa
     }
     if (!res.ok) throw body;
     return body;
+}
+
+/** FACTORY — run sketch pipeline on a file already in the Factory Files library. */
+export async function createFactoryJobFromFile(
+    opts: ApiOptions,
+    fileId: string,
+    filename: string,
+): Promise<FactoryJob> {
+    const blob = await getFileContent(opts, fileId);
+    if (!blob) throw new Error("file_not_found");
+    const type =
+        blob.type ||
+        (filename.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream");
+    const file = new File([blob], filename, { type });
+    return createFactoryJob(opts, file);
 }
 
 export async function createFactoryJobFromIr(opts: ApiOptions, ir: Record<string, unknown>): Promise<FactoryJob> {

@@ -5534,3 +5534,133 @@ body {
   opacity: 0.92;
   border: 1px dashed color-mix(in srgb, var(--color-warning) 45%, transparent);
 }
+
+.factory-eval-wrap {
+  position: relative;
+  width: 100%;
+}
+
+.factory-eval-count {
+  margin-left: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.factory-eval-panel {
+  margin-top: 0.5rem;
+  padding: 0.75rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  max-height: 280px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.factory-eval-hint {
+  font-size: 0.8125rem;
+  color: var(--color-muted);
+  margin: 0;
+}
+
+.factory-eval-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.factory-eval-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.factory-eval-summary {
+  font-size: 0.75rem;
+  color: var(--color-muted);
+  flex: 1;
+  min-width: 12rem;
+}
+
+.factory-eval-table-wrap {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+}
+
+.factory-eval-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+
+.factory-eval-table th,
+.factory-eval-table td {
+  padding: 0.35rem 0.5rem;
+  text-align: left;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}
+
+.factory-eval-name {
+  max-width: 14rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.factory-eval-row-active {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.factory-eval-tier {
+  display: inline-block;
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.25rem;
+  font-size: 0.6875rem;
+  text-transform: uppercase;
+  background: color-mix(in srgb, var(--line) 40%, transparent);
+}
+
+.factory-eval-tier-easy {
+  color: var(--color-success);
+}
+
+.factory-eval-tier-standard {
+  color: var(--color-gold);
+}
+
+.factory-eval-tier-complex {
+  color: var(--color-warning);
+}
+
+.factory-eval-status {
+  display: inline-block;
+  font-weight: 500;
+}
+
+.factory-eval-status-ready {
+  color: var(--color-success);
+}
+
+.factory-eval-status-clarify {
+  color: var(--color-warning);
+}
+
+.factory-eval-status-failed {
+  color: var(--color-danger);
+}
+
+.factory-eval-status-running {
+  color: var(--color-gold);
+}
+
+.factory-eval-clarify-codes {
+  display: block;
+  font-size: 0.6875rem;
+  color: var(--color-muted);
+}

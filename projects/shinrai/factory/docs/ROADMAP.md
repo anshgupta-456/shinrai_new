@@ -23,7 +23,7 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 | P6.1 polygon clarify | Codex | `factoryIr.ts` + `FactoryClarifyPanel` — polygon/revolve, no 100×60 overwrite | Live API: 8-point revolve IR preserved; PATCH → `rotate_extrude` SCAD |
 | P6.2 contrast | Codex | Light surface cards for clarify + tolerance on dark viewport | Deployed WS `core-fe --no-cache` |
 | P6.3 draft preview | Codex | `_try_clarify_preview` + FE stack (preview above clarify panel) | Backend emits draft SCAD/PNG while `needs_clarify` |
-| P8.0 adapter seam | Codex | `factory/adapters/` compile-verify scaffold (text-to-cad pattern) | `kernel/tests/test_compile_verify.py` green |
+| **P11.0 in-app corpus eval** | Codex | `FactoryEvalPanel` on `/factory/sketch` — run Files library PDFs one-by-one, tier badges, localStorage status | Live: 280 PDFs in library → dedupe+manifest filter → 69 corpus |
 
 ### ▶ In progress / next (claimed — do not overlap)
 
@@ -238,7 +238,7 @@ Aligns with deck **STEP 1–5** and main Corporate email stack.
 
 ## P11 — End-to-end eval & GA
 
-- [ ] **P11.1 AIテストデータ full corpus gate** — 69 PDFs; metrics: wrong-CAD=0, ready rate by tier, clarify precision
+- [ ] **P11.1 AIテストデータ full corpus gate** — 69 PDFs via **Sketch → Corpus eval** panel + `run_ai_test_eval.py`; metrics: wrong-CAD=0, ready rate by tier
 - [ ] **P11.2 Customer pilot checklist** — 飯田製作所-class bent plate, flange, shaft fixtures
 - [ ] **P11.3 Operator time study** — deck claim: hours → tens of minutes (measure, don't assert)
 - [ ] **P11.4 Brand + SKU** — FACTORY sellable separate from Corporate/Education

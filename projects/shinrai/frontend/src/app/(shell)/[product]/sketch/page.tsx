@@ -1,6 +1,7 @@
 "use client";
 
 import { FactoryClarifyPanel } from "@/components/factory/FactoryClarifyPanel";
+import { FactoryEvalPanel } from "@/components/factory/FactoryEvalPanel";
 import { FactorySpecPanel } from "@/components/factory/FactorySpecPanel";
 import { FactoryToleranceTable } from "@/components/factory/FactoryToleranceTable";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -10,6 +11,7 @@ import {
     createFactoryJob,
     createFactoryJobFromIr,
     fetchFactoryScad,
+    getFileContent,
     renderFactorySourcePages,
     updateFactoryJobIr,
     type FactoryJob,
@@ -266,6 +268,67 @@ export default function FactorySketchPage() {
         [applyJobResult, handleJobError, job?.id, opts],
     );
 
+    const onEvalJobComplete = useCallback(
+        async (result: FactoryJob, meta: { filename: string; fileId: string }) => {
+            try {
+                if (isClarifyJob(result)) {
+                    await handleJobError(result);
+                } else {
+                    await applyJobResult(result);
+                }
+            } catch {
+                await handleJobError(result);
+            }
+            setSourceSample(false);
+            setSourceName(meta.filename);
+            const isPdf = meta.filename.toLowerCase().endsWith(".pdf");
+            setSourceKind(isPdf ? "pdf" : "image");
+            if (!opts) return;
+            const blob = await getFileContent(opts, meta.fileId);
+            if (!blob) return;
+            if (isPdf) {
+                try {
+                    const file = new File([blob], meta.filename, { type: "application/pdf" });
+                    const rendered = await renderFactorySourcePages(opts, file);
+                    setSourcePages(rendered.pages);
+                    setSourcePageCount(rendered.pageCount);
+                    setSourcePagesTruncated(rendered.truncated);
+                    setSourceUrl(null);
+                } catch {
+                    setSourcePages([]);
+                    setSourceUrl(URL.createObjectURL(blob));
+                }
+            } else {
+                setSourcePages([]);
+                setSourceUrl(URL.createObjectURL(blob));
+            }
+        },
+        [applyJobResult, handleJobError, opts, setSourceUrl],
+    );
+
+    const evalLabels = useMemo(
+        () => ({
+            title: messages.factoryEvalTitle,
+            hint: messages.factoryEvalHint,
+            emptyFiles: messages.factoryEvalEmptyFiles,
+            openFiles: messages.factoryEvalOpenFiles,
+            tier: messages.factoryEvalTier,
+            name: messages.factoryEvalName,
+            status: messages.factoryEvalStatus,
+            run: messages.factoryEvalRun,
+            runNext: messages.factoryEvalRunNext,
+            runAll: messages.factoryEvalRunAll,
+            running: messages.factoryEvalRunning,
+            summary: messages.factoryEvalSummary,
+            openSketch: messages.factoryEvalOpenSketch,
+            pending: messages.factoryEvalPending,
+            ready: messages.factoryEvalReady,
+            clarify: messages.factoryEvalClarify,
+            failed: messages.factoryEvalFailed,
+        }),
+        [messages],
+    );
+
     const copyScad = useCallback(async () => {
         const text = scad || (job?.id && opts ? await fetchFactoryScad(opts, job.id) : "");
         if (!text) return;
@@ -401,6 +464,16 @@ export default function FactorySketchPage() {
                         ))}
                     </ul>
                 ) : null}
+                {opts && (
+                    <FactoryEvalPanel
+                        opts={opts}
+                        locale={locale}
+                        busy={busy}
+                        labels={evalLabels}
+                        onJobComplete={(job, meta) => void onEvalJobComplete(job, meta)}
+                        setBusy={setBusy}
+                    />
+                )}
             </div>
 
             <div className="factory-split min-h-0 flex-1">
