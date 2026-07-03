@@ -33,7 +33,7 @@ _THINKING_ON = os.environ.get("FACTORY_VISION_THINKING", "0") == "1"
 def _thinking_kwargs() -> dict[str, Any]:
     return {} if _THINKING_ON else {"chat_template_kwargs": {"enable_thinking": False}}
 
-SYSTEM_PROMPT = """You extract structured geometry from hand-drawn dimensioned sketches.
+_EMBEDDED_SYSTEM_PROMPT = """You extract structured geometry from hand-drawn dimensioned sketches.
 Return ONLY valid JSON matching SketchIR v1:
 {
   "units": "mm" | "in",
@@ -76,6 +76,15 @@ OUTPUT DISCIPLINE (critical — you have a limited token budget):
   (best-estimate positions), never collapse a hole pattern into a single circle.
 - Keep the JSON compact so it fits well within the token budget.
 """
+
+# The genius CAD skill (drawing-reading playbook) is the system prompt when
+# present; the embedded prompt above is the fail-soft fallback if the skill file
+# is missing. This is the "skills.md that goes into the model" — structured
+# domain knowledge applied in ONE compact pass (no free-form deliberation, which
+# was measured to make the genius spiral without ever emitting JSON).
+from skill import load_skill  # noqa: E402
+
+SYSTEM_PROMPT = load_skill("cad_extraction", _EMBEDDED_SYSTEM_PROMPT)
 
 USER_PROMPT = "Extract SketchIR JSON from this dimensioned sketch image."
 

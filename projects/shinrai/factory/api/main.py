@@ -28,6 +28,7 @@ if str(_VISION_ROOT) not in sys.path:
 from extract_sketch import extract_sketch_ir  # noqa: E402
 from extract_hybrid import extract_sketch_hybrid, extract_sketch_hybrid_verified  # noqa: E402
 
+from factory_kernel.clarify_policy import is_blocking
 from factory_kernel.emit_openscad import emit_openscad
 from factory_kernel.ir import parse_sketch_ir
 from factory_kernel.tolerance import build_tolerance_report
@@ -251,6 +252,37 @@ async def _run_upload_pipeline(job_id: str, tenant_id: str, product: str) -> Non
             if isinstance(meta, dict) and meta.get("verify_report"):
                 job.verify_report = meta["verify_report"]
         if not result.ok:
+            # Soft-only clarifies (hole positions estimated, finish/material notes,
+            # corner radius, through-vs-tapped) do NOT block: a genius still emits a
+            # best-estimate model and attaches the notes for operator confirmation.
+            # Hard blockers (bend, wrong part type, ambiguous units, multi-part,
+            # verify-gate failure) still stop at needs_clarify.
+            advisory = [c.model_dump() for c in (result.clarify or [])]
+            codes = [str(c.get("code") or "") for c in advisory]
+            emittable = (
+                result.ir is not None
+                and bool(result.ir.entities)
+                and any(getattr(o, "kind", "") in ("extrude", "revolve") for o in result.ir.ops)
+            )
+            if result.ir is not None and advisory and emittable and not is_blocking(codes):
+                ir_dict = result.ir.model_dump()
+                ir_dict["clarify"] = []
+                await _finalize_job_from_ir_inplace(job, job_dir, ir_dict)
+                if job.status == JobStatus.READY:
+                    job.clarify = advisory  # advisory review notes on a ready model
+                    if job.ir is not None:
+                        job.ir.setdefault("metadata", {})
+                        if isinstance(job.ir["metadata"], dict):
+                            job.ir["metadata"]["review_notes"] = True
+                    _save_job(job)
+                    print(
+                        f"[factory] job={job_id} best-estimate ready with {len(advisory)} advisory note(s)",
+                        flush=True,
+                    )
+                    return
+                # finalize could not produce a solid → fall back to clarify
+                _apply_extraction_result(job, result)
+                return
             _apply_extraction_result(job, result)
             return
         await _finalize_job_from_ir_inplace(job, job_dir, result.ir.model_dump())

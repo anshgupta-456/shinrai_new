@@ -18,8 +18,32 @@ from factory_kernel.verify import (
     build_shaft_ir_from_ocr,
     verify_sketch_ir,
 )
+from factory_kernel.clarify_policy import is_blocking, is_soft
+from qa_review import qa_enabled, qa_reverify
 from extract_sketch import extract_sketch_ir, extract_sketch_ir_redo
 from critique_sketch import critique_sketch_ir
+
+
+def _merge_notes(ir_dict: dict[str, Any], notes: list[dict[str, Any]]) -> dict[str, Any]:
+    """Append advisory (soft) clarify notes to an IR dict, de-duped by code."""
+    if not notes:
+        return ir_dict
+    clarify = list(ir_dict.get("clarify") or [])
+    codes = {c.get("code") for c in clarify if isinstance(c, dict)}
+    for n in notes:
+        if isinstance(n, dict) and n.get("code") not in codes:
+            clarify.append(n)
+            codes.add(n.get("code"))
+    ir_dict["clarify"] = clarify
+    return ir_dict
+
+
+def _with_notes(result: ValidationResult, notes: list[dict[str, Any]]) -> ValidationResult:
+    """Re-attach soft notes to a ValidationResult (parsing through the IR)."""
+    if not notes or result.ir is None:
+        return result
+    merged = _merge_notes(result.ir.model_dump(), notes)
+    return parse_sketch_ir(merged)
 
 DEFAULT_INGEST_URL = os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209")
 INGEST_TIMEOUT = float(os.environ.get("FACTORY_INGEST_TIMEOUT", "120"))
@@ -194,15 +218,27 @@ async def extract_sketch_hybrid_verified(
         vision_images=vision_images,
     )
 
-    if not result.ok or result.ir is None:
+    if result.ir is None:
+        return result
+
+    # The model may attach its own clarifies. HARD ones (bend, wrong part type,
+    # ambiguous units, multi-part) short-circuit to review. SOFT ones (hole
+    # positions, finish/material notes, corner radius) must NOT skip the
+    # deterministic verify + grounded QA — carry them and re-merge at the end so a
+    # best-estimate solid still gets fully checked.
+    model_clarify = [c.model_dump() for c in (result.ir.clarify or [])]
+    soft_notes = [c for c in model_clarify if is_soft(str(c.get("code") or ""))]
+    if not result.ok and is_blocking([str(c.get("code") or "") for c in model_clarify]):
         return result
 
     ir_dict = _attach_document_context(
         result.ir.model_dump(), ingest_payload, source_path=str(image_path)
     )
+    ir_dict["clarify"] = []  # verify/QA run on the geometry; soft notes re-merged below
     result = parse_sketch_ir(ir_dict)
     if not result.ok or result.ir is None:
-        return result
+        # geometry itself is incomplete (e.g. no ops) — return with any soft notes
+        return _with_notes(result, soft_notes)
     ir_dict = result.ir.model_dump()
     vision_degraded = bool((ir_dict.get("metadata") or {}).get("vision_degraded"))
     report = verify_sketch_ir(result.ir, ocr_text=ocr_text, vision_degraded=vision_degraded)
@@ -265,6 +301,7 @@ async def extract_sketch_hybrid_verified(
     ir_dict = _attach_verify_metadata(ir_dict, report.to_dict())
     if not report.ok:
         ir_dict = _clarify_from_verify(ir_dict, report.to_dict())
+        ir_dict = _merge_notes(ir_dict, soft_notes)
         parsed = parse_sketch_ir(ir_dict)
         if parsed.ir:
             return ValidationResult(
@@ -282,6 +319,33 @@ async def extract_sketch_hybrid_verified(
         ir_dict.setdefault("metadata", {})
         if isinstance(ir_dict["metadata"], dict):
             ir_dict["metadata"]["ingest_degraded"] = ingest_error
+
+    # REVERIFY (grounded genius QA): deterministic gates passed — now cross-check
+    # the resolved spec against the drawing + OCR facts. Flag-only: real mismatches
+    # DOWNGRADE ready → needs_clarify; it never rewrites geometry. Fail-soft (any
+    # error → no mismatches → the extraction stays ready).
+    if qa_enabled() and not bool((ir_dict.get("metadata") or {}).get("vision_degraded")):
+        try:
+            qa_items = await qa_reverify(
+                vision_images or image_path,
+                ir_dict,
+                ocr_text,
+                genius_url=genius_url,
+                model=model,
+            )
+        except Exception:  # noqa: BLE001 — QA never breaks the pipeline
+            qa_items = []
+        if qa_items:
+            ir_dict = _merge_notes(ir_dict, qa_items)
+            ir_dict.setdefault("metadata", {})
+            if isinstance(ir_dict["metadata"], dict):
+                ir_dict["metadata"]["qa_reverify"] = {"consistent": False, "count": len(qa_items)}
+            return parse_sketch_ir(ir_dict)  # non-empty clarify → ok=False
+        ir_dict.setdefault("metadata", {})
+        if isinstance(ir_dict["metadata"], dict):
+            ir_dict["metadata"]["qa_reverify"] = {"consistent": True, "count": 0}
+
+    ir_dict = _merge_notes(ir_dict, soft_notes)
     return parse_sketch_ir(ir_dict)
 
 
