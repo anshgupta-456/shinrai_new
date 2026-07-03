@@ -18,7 +18,20 @@ DEFAULT_GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", "http://127.0.0.1:8090
 DEFAULT_MODEL = os.environ.get("FACTORY_VISION_MODEL", "gemma-4-26b")
 TIMEOUT_S = float(os.environ.get("FACTORY_VISION_TIMEOUT", "180"))
 MAX_VISION_IMAGES = int(os.environ.get("FACTORY_VISION_MAX_IMAGES", "8"))
-MAX_OUTPUT_TOKENS = int(os.environ.get("FACTORY_VISION_MAX_TOKENS", "3072"))
+MAX_OUTPUT_TOKENS = int(os.environ.get("FACTORY_VISION_MAX_TOKENS", "4096"))
+
+# The 26B genius emits its chain-of-thought as CONTENT on hard multi-view drawings
+# and burns the whole token budget before ever reaching the JSON (finish=length) —
+# on this llama.cpp build response_format:json_object is NOT grammar-enforced, so
+# the reasoning leaks. Disabling thinking via chat_template_kwargs makes it emit
+# clean compact JSON directly (~800 tokens, finish=stop) — measured across the
+# customer AIテストデータ corpus. Env-toggle FACTORY_VISION_THINKING=1 to restore
+# thinking for a deployment whose genius build ignores/rejects the kwarg.
+_THINKING_ON = os.environ.get("FACTORY_VISION_THINKING", "0") == "1"
+
+
+def _thinking_kwargs() -> dict[str, Any]:
+    return {} if _THINKING_ON else {"chat_template_kwargs": {"enable_thinking": False}}
 
 SYSTEM_PROMPT = """You extract structured geometry from hand-drawn dimensioned sketches.
 Return ONLY valid JSON matching SketchIR v1:
@@ -197,6 +210,24 @@ def _normalize_vision_ir(data: Any) -> Any:
         if kind == "rect":
             _coerce_rect_points(item)
             rects.append(item)
+        elif kind == "arc":
+            # Corner-radius callouts (8-R1, 4-R2) often arrive as bare arcs without
+            # angles. Dropping them is correct — we don't emit fillets yet — but
+            # letting them through validation kills the ENTIRE IR (plate + holes lost
+            # → OCR disk fallback). Skip incomplete arcs; keep the rest.
+            try:
+                radius = float(item.get("radius"))
+            except (TypeError, ValueError):
+                continue
+            if radius <= 0:
+                continue
+            if item.get("start_angle") is None or item.get("end_angle") is None:
+                continue
+            if not isinstance(item.get("center"), list):
+                item["center"] = [0.0, 0.0]
+            item["radius"] = radius
+            item["start_angle"] = float(item["start_angle"])
+            item["end_angle"] = float(item["end_angle"])
         entities_out.append(item)
 
     # ── dimensions (processed early: entity geometry backfill reads them) ───
@@ -404,6 +435,7 @@ async def extract_sketch_ir(
         "reasoning_effort": "none",
         "temperature": 0.1,
         "max_tokens": MAX_OUTPUT_TOKENS,
+        **_thinking_kwargs(),
     }
 
     try:
@@ -497,6 +529,7 @@ async def extract_sketch_ir_redo(
         "reasoning_effort": "none",
         "temperature": 0.1,
         "max_tokens": MAX_OUTPUT_TOKENS,
+        **_thinking_kwargs(),
     }
 
     try:

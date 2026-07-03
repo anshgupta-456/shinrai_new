@@ -77,6 +77,7 @@ async def critique_sketch_ir(
         "reasoning_effort": "none",
         "temperature": 0.1,
         "max_tokens": MAX_OUTPUT_TOKENS,
+        **({} if os.environ.get("FACTORY_VISION_THINKING", "0") == "1" else {"chat_template_kwargs": {"enable_thinking": False}}),
     }
 
     async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
