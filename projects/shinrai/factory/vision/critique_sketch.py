@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from extract_sketch import _extract_assistant_text, _parse_json_content
+from extract_sketch import _extract_assistant_text, _parse_json_content, _stability_kwargs
 
 DEFAULT_CRITIQUE_URL = os.environ.get(
     "FACTORY_CRITIQUE_URL",
@@ -78,6 +78,7 @@ async def critique_sketch_ir(
         "temperature": 0.1,
         "max_tokens": MAX_OUTPUT_TOKENS,
         **({} if os.environ.get("FACTORY_VISION_THINKING", "0") == "1" else {"chat_template_kwargs": {"enable_thinking": False}}),
+        **_stability_kwargs(),
     }
 
     async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:

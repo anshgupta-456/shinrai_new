@@ -25,6 +25,7 @@ from extract_sketch import (
     _extract_assistant_text,
     _image_to_data_url,
     _parse_json_content,
+    _stability_kwargs,
     _thinking_kwargs,
 )
 from skill import load_skill
@@ -143,6 +144,7 @@ async def qa_reverify(
         "temperature": 0.0,
         "max_tokens": MAX_OUTPUT_TOKENS,
         **_thinking_kwargs(),
+        **_stability_kwargs(),
     }
 
     try:

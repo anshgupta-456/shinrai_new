@@ -33,6 +33,20 @@ _THINKING_ON = os.environ.get("FACTORY_VISION_THINKING", "0") == "1"
 def _thinking_kwargs() -> dict[str, Any]:
     return {} if _THINKING_ON else {"chat_template_kwargs": {"enable_thinking": False}}
 
+
+# The shared 26B genius runs with llama.cpp prompt-cache checkpoints (--cache-reuse).
+# That checkpoint path is incompatible with Gemma's iSWA (sliding-window) KV and
+# crashes the server on restore ("state_seq_set_data: failed to restore kv cache /
+# checkpoint size mismatch"), which the client sees as a bare disconnect. Factory
+# vision prompts are large multi-image payloads that reliably hit it under batch
+# load, degrading every job to the OCR-only/needs_clarify fallback. Opt these
+# requests out of the KV cache entirely — correctness over a marginal reuse speedup.
+_CACHE_PROMPT = os.environ.get("FACTORY_VISION_CACHE_PROMPT", "0") == "1"
+
+
+def _stability_kwargs() -> dict[str, Any]:
+    return {} if _CACHE_PROMPT else {"cache_prompt": False}
+
 _EMBEDDED_SYSTEM_PROMPT = """You extract structured geometry from hand-drawn dimensioned sketches.
 Return ONLY valid JSON matching SketchIR v1:
 {
@@ -445,6 +459,7 @@ async def extract_sketch_ir(
         "temperature": 0.1,
         "max_tokens": MAX_OUTPUT_TOKENS,
         **_thinking_kwargs(),
+        **_stability_kwargs(),
     }
 
     try:
@@ -539,6 +554,7 @@ async def extract_sketch_ir_redo(
         "temperature": 0.1,
         "max_tokens": MAX_OUTPUT_TOKENS,
         **_thinking_kwargs(),
+        **_stability_kwargs(),
     }
 
     try:
