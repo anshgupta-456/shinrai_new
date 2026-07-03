@@ -10,9 +10,14 @@ from typing import Any
 
 import httpx
 
+from factory_kernel.document_context import parse_document_context
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.merge import merge_sketch_ir, parse_ocr_dimensions
-from factory_kernel.verify import build_shaft_ir_from_ocr, verify_sketch_ir
+from factory_kernel.verify import (
+    _expected_feature_count,
+    build_shaft_ir_from_ocr,
+    verify_sketch_ir,
+)
 from extract_sketch import extract_sketch_ir, extract_sketch_ir_redo
 from critique_sketch import critique_sketch_ir
 
@@ -46,6 +51,7 @@ async def extract_sketch_hybrid(
     ingest_url: str | None = None,
     model: str | None = None,
     ingest_payload: dict[str, Any] | None = None,
+    vision_images: list[Path] | None = None,
 ) -> ValidationResult:
     """Run ingest OCR + vision; merge with OCR-trusted dimensions."""
     payload = ingest_payload
@@ -61,7 +67,7 @@ async def extract_sketch_hybrid(
     else:
         payload = dict(payload)
 
-    vision_result = await extract_sketch_ir(image_path, genius_url=genius_url, model=model)
+    vision_result = await extract_sketch_ir(vision_images or image_path, genius_url=genius_url, model=model)
     if not vision_result.ok:
         if vision_result.ir is not None:
             base = vision_result.ir.model_dump()
@@ -81,6 +87,7 @@ async def extract_sketch_hybrid(
 
     base = vision_result.ir.model_dump() if vision_result.ir else {"units": "mm", "entities": [], "clarify": []}
     merged = merge_sketch_ir(base, payload)
+    merged = _attach_document_context(merged, payload, source_path=str(image_path))
     if ingest_error:
         merged.setdefault("metadata", {})
         if isinstance(merged["metadata"], dict):
@@ -92,6 +99,26 @@ async def extract_sketch_hybrid(
 def _ocr_text_from_ingest(ingest_payload: dict[str, Any]) -> str:
     chunks = ingest_payload.get("chunks") or []
     return "\n".join(str(c.get("content") or "") for c in chunks)
+
+
+def _attach_document_context(
+    ir_dict: dict[str, Any],
+    ingest_payload: dict[str, Any],
+    *,
+    source_path: str = "",
+) -> dict[str, Any]:
+    """Enrich IR metadata with quote-form / title-block fields from OCR."""
+    ocr_text = _ocr_text_from_ingest(ingest_payload)
+    if not ocr_text.strip():
+        return ir_dict
+    ctx = parse_document_context(ocr_text, source_path=source_path)
+    ir_dict.setdefault("metadata", {})
+    if isinstance(ir_dict["metadata"], dict):
+        ir_dict["metadata"].update(ctx.to_metadata())
+        spec = ctx.spec_context()
+        if spec:
+            ir_dict["metadata"]["document_context_text"] = spec
+    return ir_dict
 
 
 def _attach_verify_metadata(ir_dict: dict[str, Any], report: dict[str, Any]) -> dict[str, Any]:
@@ -143,6 +170,7 @@ async def extract_sketch_hybrid_verified(
     critique_url: str | None = None,
     critique_model: str | None = None,
     max_redo: int = 1,
+    vision_images: list[Path] | None = None,
 ) -> ValidationResult:
     """Hybrid extract → verify → optional OCR shaft builder → critique redo → verify."""
     ingest_payload: dict[str, Any] = {"chunks": [], "regions": []}
@@ -163,11 +191,18 @@ async def extract_sketch_hybrid_verified(
         ingest_url=ingest_url,
         model=model,
         ingest_payload=ingest_payload,
+        vision_images=vision_images,
     )
 
     if not result.ok or result.ir is None:
         return result
 
+    ir_dict = _attach_document_context(
+        result.ir.model_dump(), ingest_payload, source_path=str(image_path)
+    )
+    result = parse_sketch_ir(ir_dict)
+    if not result.ok or result.ir is None:
+        return result
     ir_dict = result.ir.model_dump()
     vision_degraded = bool((ir_dict.get("metadata") or {}).get("vision_degraded"))
     report = verify_sketch_ir(result.ir, ocr_text=ocr_text, vision_degraded=vision_degraded)
@@ -200,15 +235,16 @@ async def extract_sketch_hybrid_verified(
             }
             for i in report.issues
         ]
+        critique_image = (vision_images or [image_path])[0]
         critique = await critique_sketch_ir(
-            image_path,
+            critique_image,
             ir_dict,
             issue_dicts,
             genius_url=critique_url or genius_url,
             model=critique_model or model,
         )
         redo = await extract_sketch_ir_redo(
-            image_path,
+            vision_images or image_path,
             prior_ir=ir_dict,
             verify_issues=issue_dicts,
             critique=critique,
@@ -249,12 +285,71 @@ async def extract_sketch_hybrid_verified(
     return parse_sketch_ir(ir_dict)
 
 
+import re as _re
+
+# Bare dimension numbers on JA technical drawings frequently carry no "mm" suffix
+# (e.g. "272", "200"). The strict OCR parser ignores these unless there are no
+# other dims; harvest them here (fallback only) so a complex plate reads as a
+# plate outline, not a lone hole-diameter disk. Excludes date/phone/qty context.
+_BARE_NUM = _re.compile(r"(?<![\d.\-])(\d{2,4}(?:\.\d+)?)(?![\d.])")
+_NOISE_LINE = _re.compile(
+    r"(年|月|日|時|分|TEL|FAX|No\.?|〒|\d{3}-\d{4}|数量|個|枚|見積|注文|株式会社|有限会社)",
+    _re.IGNORECASE,
+)
+
+
+def _harvest_plate_dims(text: str) -> list[float]:
+    """Two largest plausible outline dimensions from bare numbers on the drawing."""
+    vals: set[float] = set()
+    for line in (text or "").splitlines():
+        if _NOISE_LINE.search(line):
+            continue
+        for m in _BARE_NUM.finditer(line):
+            try:
+                v = float(m.group(1))
+            except ValueError:
+                continue
+            if 10.0 <= v <= 3000.0:
+                vals.add(v)
+    return sorted(vals, reverse=True)
+
+
+def _stamp_complexity_clarify(ir: dict[str, Any], text: str) -> dict[str, Any]:
+    """When OCR shows more holes/features than the simple fallback can represent,
+    force operator review instead of shipping an under-modeled part.
+    """
+    expected = _expected_feature_count(text)
+    produced = len(ir.get("features") or []) + sum(
+        1 for e in ir.get("entities") or [] if e.get("kind") == "circle"
+    )
+    if expected >= 2 and produced + 1 < expected:
+        clarify = list(ir.get("clarify") or [])
+        if not any(isinstance(c, dict) and c.get("code") == "complex_drawing" for c in clarify):
+            clarify.append(
+                {
+                    "code": "complex_drawing",
+                    "message_en": (
+                        f"Drawing calls out ~{expected} holes/features but automatic reading "
+                        f"produced only {produced}. Review and complete the geometry before generating."
+                    ),
+                    "message_ja": (
+                        f"図面には約{expected}個の穴/特徴の指示がありますが、自動読取では{produced}個"
+                        "のみでした。生成前に形状を確認・補完してください。"
+                    ),
+                }
+            )
+        ir["clarify"] = clarify
+    return ir
+
+
 def _fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | None:
     """Best-effort OCR-only fallback when the vision endpoint is text-only.
 
     It keeps uploads useful on appliance configurations where the genius mmproj
     is not currently mounted. OCR still owns numeric labels; topology is marked
-    degraded and intentionally limited to common plates/disks.
+    degraded and intentionally limited to common plates/disks. Complex drawings
+    (multi-hole callouts beyond what the fallback can model) are stamped with a
+    clarify item so the pipeline routes to operator review, never ships wrong CAD.
     """
     chunks = ingest_payload.get("chunks") or []
     text = "\n".join(str(c.get("content") or "") for c in chunks)
@@ -266,6 +361,16 @@ def _fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | No
     diameters = [d.value for d in dims if d.kind == "diameter"]
     linears = sorted({d.value for d in dims if d.kind == "linear"}, reverse=True)
     thicknesses = [d.value for d in dims if d.kind == "thickness"]
+
+    # If OCR only found diameters (common when a plate's outline dims are printed
+    # as bare numbers), harvest the outline from bare numbers so we build a plate
+    # with holes for review — not a disk mistaken for the whole part.
+    if len(linears) < 2 and diameters:
+        harvested = [v for v in _harvest_plate_dims(text) if v not in thicknesses]
+        for v in harvested:
+            if v not in linears:
+                linears.append(v)
+        linears = sorted(set(linears), reverse=True)
 
     if len(linears) >= 2:
         width, height = linears[0], linears[1]
@@ -288,7 +393,7 @@ def _fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | No
             ir["dimensions"].append({"type": "diameter", "id": "ocr_hole_d", "value": diameters[0], "target": "h1"})
         if thicknesses:
             ir["ops"].append({"kind": "extrude", "profile": "plate", "height": thicknesses[0]})
-        return ir
+        return _stamp_complexity_clarify(ir, text)
 
     if diameters:
         diameter = diameters[0]
@@ -302,12 +407,12 @@ def _fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | No
         }
         if thicknesses:
             ir["ops"].append({"kind": "extrude", "profile": "disk", "height": thicknesses[0]})
-        return ir
+        return _stamp_complexity_clarify(ir, text)
 
     if linears:
         width = linears[0]
         height = max(width / 2, 1.0)
-        return {
+        ir = {
             "units": units,
             "view": "front",
             "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": width, "height": height}],
@@ -315,6 +420,7 @@ def _fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | No
             "ops": [{"kind": "extrude", "profile": "plate", "height": thicknesses[0]}] if thicknesses else [],
             "metadata": {"ocr_text": text[:4000], "hybrid": True, "vision_degraded": True},
         }
+        return _stamp_complexity_clarify(ir, text)
     return None
 
 

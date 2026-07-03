@@ -25,6 +25,35 @@ python3 projects/shinrai/factory/eval/sketch_synth.py /mnt/e/ai/datasets/factory
 dimension OCR crops (rotated/noisy). Used to verify the ingest OCR lane reads
 dimension strings; not full geometry sketches.
 
+### 3. `ai-test-data` (customer PDFs — Shinrai-Factory AIテストデータ)
+
+Real Japanese manufacturing PDFs staged from the customer corpus:
+
+- `easy/` — 簡単 (~30 quote-request forms with embedded drawings)
+- `standard/` — 普通 (~26 fax/order hand-sketches)
+- `complex/` — 複雑 (~12 multi-view technical drawings)
+- `guide/` — 図面をもとにした入力例.pdf (input format reference)
+
+Build manifest (Mac or WS):
+
+```bash
+python3 projects/shinrai/factory/eval/build_ai_test_manifest.py \
+  ~/Documents/shristyverse/projects/Shinrai-Factory/AIテストデータ \
+  -o /mnt/e/ai/datasets/factory/ai-test-data --copy
+```
+
+Eval (WS — requires genius + ingest):
+
+```bash
+cd projects/shinrai/factory/kernel
+uv run python ../eval/run_ai_test_eval.py \
+  --dataset /mnt/e/ai/datasets/factory/ai-test-data \
+  --gate hybrid --tier easy --limit 5
+```
+
+Gates report per-tier `ready` / `needs_clarify` / `verify_failed` with deterministic verify scores.
+No ground-truth SketchIR — the engineer workflow is OCR context → vision → verify → OpenSCAD.
+
 ## WS staging
 
 ```bash

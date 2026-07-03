@@ -20,6 +20,9 @@ export FACTORY_TROCR_MIN_PASS="${FACTORY_TROCR_MIN_PASS:-0.10}"
 export FACTORY_TROCR_LIMIT="${FACTORY_TROCR_LIMIT:-50}"
 export FACTORY_EVAL_GATE="${FACTORY_EVAL_GATE:-ir,ocr,api}"
 export FACTORY_OCR_URL="${FACTORY_OCR_URL:-http://127.0.0.1:8829}"
+AI_TEST_DIR="$DEST/ai-test-data"
+export FACTORY_AI_TEST_LIMIT="${FACTORY_AI_TEST_LIMIT:-0}"
+export FACTORY_AI_TEST_TIER="${FACTORY_AI_TEST_TIER:-}"
 
 log() { printf '[ws-factory-sketch-verify] %s\n' "$*"; }
 die() { printf '[ws-factory-sketch-verify] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -40,5 +43,16 @@ uv run python ../eval/run_sketch_eval.py \
   --gate "$FACTORY_EVAL_GATE" \
   ${FACTORY_TROCR_VAL_DIR:+--trocr-val "$TROCR_DIR"} \
   --trocr-limit "$FACTORY_TROCR_LIMIT"
+
+if [[ -f "$AI_TEST_DIR/manifest.json" && "${FACTORY_SKIP_AI_TEST:-0}" != "1" ]]; then
+  log "ai-test-data tier eval (customer PDFs)"
+  extra=()
+  [[ -n "$FACTORY_AI_TEST_TIER" ]] && extra+=(--tier "$FACTORY_AI_TEST_TIER")
+  [[ "$FACTORY_AI_TEST_LIMIT" != "0" ]] && extra+=(--limit "$FACTORY_AI_TEST_LIMIT")
+  uv run python ../eval/run_ai_test_eval.py \
+    --dataset "$AI_TEST_DIR" \
+    --gate hybrid \
+    "${extra[@]}"
+fi
 
 log "all FACTORY sketch verification gates passed"

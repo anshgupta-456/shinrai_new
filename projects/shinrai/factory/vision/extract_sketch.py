@@ -17,6 +17,8 @@ from factory_kernel.ir import ValidationResult, parse_sketch_ir
 DEFAULT_GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", "http://127.0.0.1:8090/v1")
 DEFAULT_MODEL = os.environ.get("FACTORY_VISION_MODEL", "gemma-4-26b")
 TIMEOUT_S = float(os.environ.get("FACTORY_VISION_TIMEOUT", "180"))
+MAX_VISION_IMAGES = int(os.environ.get("FACTORY_VISION_MAX_IMAGES", "8"))
+MAX_OUTPUT_TOKENS = int(os.environ.get("FACTORY_VISION_MAX_TOKENS", "3072"))
 
 SYSTEM_PROMPT = """You extract structured geometry from hand-drawn dimensioned sketches.
 Return ONLY valid JSON matching SketchIR v1:
@@ -38,15 +40,45 @@ Rules:
 - If unit ambiguous, add clarify item code=units.
 - If radius vs diameter unclear, add clarify item code=radius_diameter.
 - Prefer rect+circle+hole+linear_extrude for prismatic plates.
+- Mechanical drawing PDFs often contain multiple orthographic views, title blocks,
+  dates, order numbers, TEL/FAX, and company names. Ignore title-block/business
+  numbers. Use only dimensions attached to geometry leader/dimension lines.
+- If the image contains multiple views of one part, fuse the views into one
+  3D part; do NOT model the whole page or each view as a flat plate.
+- If you cannot identify the actual part profile/topology from the drawing
+  views, return clarify[] instead of a generic rectangle.
 - For shafts / stepped cylinders / hollow shafts (Welle, Hohlwelle): use a polygon half-profile
   in the X=radius, Y=axis plane (points like [[0,0],[r1,0],[r1,h1],[r2,h1],[r2,h2],[0,h2]])
   plus ops: [{"kind":"revolve","profile":"<polygon_id>","angle":360}]. Do NOT use rect+extrude for shafts.
 - Use mm unless sketch shows inches.
 - entity ids: short alphanumeric (e1, plate, h1).
 - Never output OpenSCAD or coordinates you cannot justify from labels.
+
+OUTPUT DISCIPLINE (critical — you have a limited token budget):
+- Respond with the JSON object ONLY. Start your reply with "{" and end with "}".
+- Do NOT narrate your analysis or think step-by-step in the reply. Decide, then emit JSON.
+- Do NOT loop over ambiguous hole coordinates. Use your single best estimate for each
+  position and add ONE clarify item {code:"hole_position", ...}; the operator will adjust.
+- Every hole callout like "4-ø7" means that many holes — emit one feature per hole
+  (best-estimate positions), never collapse a hole pattern into a single circle.
+- Keep the JSON compact so it fits well within the token budget.
 """
 
 USER_PROMPT = "Extract SketchIR JSON from this dimensioned sketch image."
+
+
+def _as_image_paths(image_path: Path | list[Path]) -> list[Path]:
+    if isinstance(image_path, list):
+        return image_path[:MAX_VISION_IMAGES]
+    return [image_path]
+
+
+def _vision_content(prompt: str, image_path: Path | list[Path]) -> list[dict[str, Any]]:
+    parts: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
+    for i, path in enumerate(_as_image_paths(image_path), start=1):
+        parts.append({"type": "text", "text": f"Drawing page {i}"})
+        parts.append({"type": "image_url", "image_url": {"url": _image_to_data_url(path)}})
+    return parts
 
 
 def _image_to_data_url(path: Path) -> str:
@@ -349,11 +381,15 @@ def _normalize_vision_ir(data: Any) -> Any:
     return data
 
 
-async def extract_sketch_ir(image_path: Path, *, genius_url: str | None = None, model: str | None = None) -> ValidationResult:
+async def extract_sketch_ir(
+    image_path: Path | list[Path],
+    *,
+    genius_url: str | None = None,
+    model: str | None = None,
+) -> ValidationResult:
     """Call on-prem vision model; validate SketchIR fail-closed."""
     url = (genius_url or DEFAULT_GENIUS_URL).rstrip("/") + "/chat/completions"
     model_name = model or DEFAULT_MODEL
-    data_url = _image_to_data_url(image_path)
 
     payload = {
         "model": model_name,
@@ -361,16 +397,13 @@ async def extract_sketch_ir(image_path: Path, *, genius_url: str | None = None, 
             {"role": "system", "content": SYSTEM_PROMPT},
             {
                 "role": "user",
-                "content": [
-                    {"type": "text", "text": USER_PROMPT},
-                    {"type": "image_url", "image_url": {"url": data_url}},
-                ],
+                "content": _vision_content(USER_PROMPT, image_path),
             },
         ],
         "response_format": {"type": "json_object"},
         "reasoning_effort": "none",
         "temperature": 0.1,
-        "max_tokens": 8192,
+        "max_tokens": MAX_OUTPUT_TOKENS,
     }
 
     try:
@@ -378,15 +411,38 @@ async def extract_sketch_ir(image_path: Path, *, genius_url: str | None = None, 
             resp = await client.post(url, json=payload)
             resp.raise_for_status()
             body = resp.json()
+    except httpx.HTTPStatusError as exc:
+        paths = _as_image_paths(image_path)
+        if len(paths) > 1:
+            first_page = await extract_sketch_ir(paths[0], genius_url=genius_url, model=model)
+            if first_page.errors:
+                first_page.errors.insert(0, f"vision_multi_page_failed: {exc.response.status_code}")
+            return first_page
+        detail = exc.response.text[:500] if exc.response is not None else str(exc)
+        return ValidationResult(ok=False, errors=[f"vision_request_failed: {exc.response.status_code} {detail}"])
     except Exception as exc:  # noqa: BLE001
         return ValidationResult(ok=False, errors=[f"vision_request_failed: {exc}"])
 
+    choice = body["choices"][0]
+    finish_reason = choice.get("finish_reason")
+    message = choice.get("message", {})
+    content = _extract_assistant_text(message)
+
+    # The 26B genius deliberates on hard multi-view drawings and can burn the whole
+    # token budget on reasoning without ever emitting the JSON (finish_reason=length,
+    # content = chain-of-thought). Treat that as an explicit vision failure so the
+    # pipeline routes to operator clarify — NOT the OCR-only disk fallback that
+    # silently produced a wrong part. Still try to parse in case JSON did land.
     try:
-        content = _extract_assistant_text(body["choices"][0]["message"])
         if not content:
             return ValidationResult(ok=False, errors=["vision_parse_failed: empty model response"])
         data = _normalize_vision_ir(_parse_json_content(content))
     except Exception as exc:  # noqa: BLE001
+        if finish_reason == "length":
+            return ValidationResult(
+                ok=False,
+                errors=["vision_truncated: model exceeded token budget before emitting JSON"],
+            )
         return ValidationResult(ok=False, errors=[f"vision_parse_failed: {exc}"])
 
     return parse_sketch_ir(data)
@@ -408,7 +464,7 @@ Return ONLY valid SketchIR JSON."""
 
 
 async def extract_sketch_ir_redo(
-    image_path: Path,
+    image_path: Path | list[Path],
     *,
     prior_ir: dict[str, Any],
     verify_issues: list[dict[str, Any]],
@@ -419,8 +475,6 @@ async def extract_sketch_ir_redo(
     """Second-pass vision extract guided by verify report + genius critique."""
     url = (genius_url or DEFAULT_GENIUS_URL).rstrip("/") + "/chat/completions"
     model_name = model or DEFAULT_MODEL
-    data_url = _image_to_data_url(image_path)
-
     fixes = (critique or {}).get("fixes") or []
     if isinstance(fixes, str):
         fixes = [fixes]
@@ -436,16 +490,13 @@ async def extract_sketch_ir_redo(
             {"role": "system", "content": SYSTEM_PROMPT},
             {
                 "role": "user",
-                "content": [
-                    {"type": "text", "text": user_text},
-                    {"type": "image_url", "image_url": {"url": data_url}},
-                ],
+                "content": _vision_content(user_text, image_path),
             },
         ],
         "response_format": {"type": "json_object"},
         "reasoning_effort": "none",
         "temperature": 0.1,
-        "max_tokens": 8192,
+        "max_tokens": MAX_OUTPUT_TOKENS,
     }
 
     try:
@@ -453,6 +504,22 @@ async def extract_sketch_ir_redo(
             resp = await client.post(url, json=payload)
             resp.raise_for_status()
             body = resp.json()
+    except httpx.HTTPStatusError as exc:
+        paths = _as_image_paths(image_path)
+        if len(paths) > 1:
+            first_page = await extract_sketch_ir_redo(
+                paths[0],
+                prior_ir=prior_ir,
+                verify_issues=verify_issues,
+                critique=critique,
+                genius_url=genius_url,
+                model=model,
+            )
+            if first_page.errors:
+                first_page.errors.insert(0, f"vision_redo_multi_page_failed: {exc.response.status_code}")
+            return first_page
+        detail = exc.response.text[:500] if exc.response is not None else str(exc)
+        return ValidationResult(ok=False, errors=[f"vision_redo_failed: {exc.response.status_code} {detail}"])
     except Exception as exc:  # noqa: BLE001
         return ValidationResult(ok=False, errors=[f"vision_redo_failed: {exc}"])
 
@@ -470,7 +537,7 @@ async def extract_sketch_ir_redo(
     return parse_sketch_ir(data)
 
 
-def extract_sketch_ir_sync(image_path: Path, **kwargs: Any) -> ValidationResult:
+def extract_sketch_ir_sync(image_path: Path | list[Path], **kwargs: Any) -> ValidationResult:
     """Sync wrapper for CLI/tests."""
     import asyncio
 

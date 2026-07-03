@@ -1,0 +1,44 @@
+"""Unit tests for manufacturing document context parsing."""
+from factory_kernel.document_context import (
+    infer_doc_kind,
+    parse_document_context,
+    score_page_for_drawing,
+    tier_from_path,
+)
+
+
+def test_tier_from_path():
+    assert tier_from_path("/AIテストデータ/簡単/foo.pdf") == "easy"
+    assert tier_from_path("/普通/bar.pdf") == "standard"
+    assert tier_from_path("/複雑/baz.pdf") == "complex"
+
+
+def test_quote_request_context():
+    text = """
+    部品見積依頼書
+    品名: 25A 自動弁用フランジ板
+    材質: SUS304 No.1
+    t8
+    数量: 1
+    客先名: アサヒプリテック
+    注意事項: 角部はバリ取りの事
+    80  62  φ12  4-M8
+    """
+    ctx = parse_document_context(text, source_path="/簡単/x.pdf")
+    assert ctx.tier == "easy"
+    assert ctx.doc_kind in ("quote_request", "mixed")
+    assert "SUS304" in ctx.material
+    assert ctx.thickness_mm == 8.0
+    assert ctx.quantity == 1
+    assert "フランジ" in ctx.part_name or "25A" in ctx.part_name
+
+
+def test_order_form_kind():
+    text = "連絡書 注文 SUS304 t=1 150 90 φ25.4"
+    assert infer_doc_kind(text) == "order_form"
+
+
+def test_drawing_page_scores_higher():
+    form = "株式会社テスト TEL 03-1234 部品見積依頼書 客先名"
+    drawing = "図番 FC-001 部品名称 カバー φ6.5 M5 t1.6 300 395 R27 C40"
+    assert score_page_for_drawing(drawing) > score_page_for_drawing(form)

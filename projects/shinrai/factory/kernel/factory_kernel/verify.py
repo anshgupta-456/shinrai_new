@@ -85,6 +85,50 @@ def _ir_has_revolve(ir: SketchIR) -> bool:
     return any(op.kind == "revolve" for op in ir.ops)
 
 
+def _is_single_flat_plate(ir: SketchIR) -> bool:
+    return (
+        len(ir.entities) == 1
+        and ir.entities[0].kind == "rect"
+        and not ir.features
+        and not any(op.kind == "revolve" for op in ir.ops)
+    )
+
+
+def _is_single_disk(ir: SketchIR) -> bool:
+    return (
+        len(ir.entities) == 1
+        and ir.entities[0].kind == "circle"
+        and not ir.features
+        and not any(op.kind == "revolve" for op in ir.ops)
+    )
+
+
+# Multi-instance feature callouts: "4-ø7", "2-M8", "3-Φ12", "4 x φ6" — a strong
+# signal the drawing has a hole pattern the model must reproduce.
+_MULTI_FEATURE_CALLOUT = re.compile(
+    r"(\d+)\s*[-xX×]\s*(?:[øØΦφ]|M\d|R\d|\d)",
+)
+
+
+def _expected_feature_count(ocr_text: str) -> int:
+    """Sum of multi-instance hole/feature callouts read from the drawing."""
+    total = 0
+    for m in _MULTI_FEATURE_CALLOUT.finditer(ocr_text or ""):
+        try:
+            n = int(m.group(1))
+        except (TypeError, ValueError):
+            continue
+        if 2 <= n <= 64:
+            total += n
+    return total
+
+
+def _ir_feature_count(ir: SketchIR) -> int:
+    holes = len(ir.features)
+    circles = sum(1 for e in ir.entities if e.kind == "circle")
+    return holes + circles
+
+
 def build_shaft_ir_from_ocr(ocr_text: str, *, units: str = "mm") -> dict[str, Any] | None:
     """Build a stepped shaft revolve IR from OCR diameter/length labels."""
     dims = parse_ocr_dimensions(ocr_text)
@@ -163,6 +207,26 @@ def verify_sketch_ir(
             )
         )
 
+    # Hole-pattern underfit: the drawing calls out N holes (e.g. "4-ø7") but the
+    # model reproduced far fewer. A single ø11 disk standing in for a 6-hole plate
+    # is exactly this failure — block it rather than ship the wrong part.
+    expected_features = _expected_feature_count(ocr_text)
+    actual_features = _ir_feature_count(working)
+    if expected_features >= 2 and actual_features + 1 < expected_features:
+        issues.append(
+            VerifyIssue(
+                code="feature_count_underfit",
+                message_en=(
+                    f"Drawing calls out ~{expected_features} holes/features but only "
+                    f"{actual_features} were modeled. Trace the hole pattern before generating."
+                ),
+                message_ja=(
+                    f"図面には約{expected_features}個の穴/特徴の指示がありますが、モデルは"
+                    f"{actual_features}個のみです。穴配置をトレースしてから生成してください。"
+                ),
+            )
+        )
+
     tol_rows = build_tolerance_report(working)
     bad_tol = [r for r in tol_rows if not r.get("ok")]
     if bad_tol:
@@ -199,6 +263,27 @@ def verify_sketch_ir(
                 code="degraded_shaft",
                 message_en="Vision degraded on a shaft drawing — revolve profile required.",
                 message_ja="軸部品の図面でビジョンが劣化しました。回転プロファイルが必要です。",
+            )
+        )
+
+    if vision_degraded and _is_single_flat_plate(working):
+        issues.append(
+            VerifyIssue(
+                code="degraded_flat_plate",
+                message_en="Vision degraded and the model is only a flat rectangle. Review the drawing views and trace the real part before generating.",
+                message_ja="ビジョンが劣化し、モデルが単なる平板になっています。図面ビューを確認し、実形状をトレースしてから生成してください。",
+            )
+        )
+
+    # A lone disk from the OCR-only fallback (vision produced no usable geometry)
+    # is almost never the real part on a dimensioned mechanical drawing — a single
+    # ø callout is usually a hole, not the outline. Fail closed to operator review.
+    if vision_degraded and _is_single_disk(working):
+        issues.append(
+            VerifyIssue(
+                code="degraded_disk",
+                message_en="Vision degraded and the model is only a single disk (likely a hole diameter, not the part outline). Review the drawing and trace the real part before generating.",
+                message_ja="ビジョンが劣化し、モデルが単一の円板になっています（穴径を部品外形と誤認した可能性）。図面を確認し、実形状をトレースしてから生成してください。",
             )
         )
 

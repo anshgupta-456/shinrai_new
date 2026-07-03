@@ -4,6 +4,7 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sys
@@ -50,6 +51,9 @@ GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", os.environ.get("SHINRAI_GENIUS
 FACTORY_VERIFY_REDO = os.environ.get("FACTORY_VERIFY_REDO", "1") == "1"
 FACTORY_VERIFY_MAX_REDO = int(os.environ.get("FACTORY_VERIFY_MAX_REDO", "1"))
 MAX_UPLOAD = int(os.environ.get("FACTORY_MAX_UPLOAD", str(10 * 1024 * 1024)))
+PIPELINE_TIMEOUT_S = float(os.environ.get("FACTORY_PIPELINE_TIMEOUT", "420"))
+FACTORY_MAX_SKETCH_PAGES = int(os.environ.get("FACTORY_MAX_SKETCH_PAGES", "8"))
+FACTORY_SKETCH_RENDER_DPI = int(os.environ.get("FACTORY_SKETCH_RENDER_DPI", "200"))
 
 
 class JobStatus(str, Enum):
@@ -111,7 +115,12 @@ async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: 
     job.clarify = []
     job.tolerance = build_tolerance_report(result.ir)
     ctx = job.email_context or ""
-    job.spec_text = build_spec_text(result.ir, email_context=ctx, locale="ja")
+    doc_ctx = ""
+    meta = result.ir.metadata or {}
+    if isinstance(meta, dict):
+        doc_ctx = str(meta.get("document_context_text") or "")
+    combined_ctx = "\n\n".join(x for x in (ctx, doc_ctx) if x.strip())
+    job.spec_text = build_spec_text(result.ir, email_context=combined_ctx, locale="ja")
     job.status = JobStatus.EMITTING
     _save_job(job)
 
@@ -148,20 +157,56 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
             if isinstance(meta, dict) and meta.get("verify_report"):
                 job.verify_report = meta["verify_report"]
             ctx = job.email_context or ""
-            job.spec_text = build_spec_text(result.ir, email_context=ctx, locale="ja")
+            doc_ctx = ""
+            if isinstance(meta, dict):
+                doc_ctx = str(meta.get("document_context_text") or "")
+            combined_ctx = "\n\n".join(x for x in (ctx, doc_ctx) if x.strip())
+            job.spec_text = build_spec_text(result.ir, email_context=combined_ctx, locale="ja")
         _save_job(job)
         return
     assert result.ir is not None
     job.ir = result.ir.model_dump()
 
 
-def _image_path_for_job(job_dir: Path, filename: str | None) -> Path:
+async def _render_pdf_pages_for_job(job_dir: Path, pdf_path: Path) -> list[Path]:
+    """Render a PDF into per-page PNGs for vision. Keeps original PDF for OCR."""
+    data = pdf_path.read_bytes()
+    paths: list[Path] = []
+    page_count = 1
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        for page in range(1, FACTORY_MAX_SKETCH_PAGES + 1):
+            files = {"file": (pdf_path.name, data, "application/pdf")}
+            resp = await client.post(
+                f"{INGEST_URL}/render",
+                data={"page": str(page), "dpi": str(FACTORY_SKETCH_RENDER_DPI)},
+                files=files,
+            )
+            if resp.status_code >= 400:
+                if page == 1:
+                    raise RuntimeError(f"pdf_render_failed: {resp.text[:300]}")
+                break
+            if page == 1:
+                try:
+                    page_count = int(resp.headers.get("x-page-count") or "1")
+                except ValueError:
+                    page_count = 1
+            out = job_dir / f"{pdf_path.stem}-page{page}.png"
+            out.write_bytes(resp.content)
+            paths.append(out)
+            if page >= page_count:
+                break
+    return paths
+
+
+async def _image_paths_for_job(job_dir: Path, filename: str | None) -> tuple[Path, list[Path]]:
     candidate = job_dir / (filename or "sketch.png")
     if candidate.exists():
-        return candidate
+        if candidate.suffix.lower() == ".pdf":
+            return candidate, await _render_pdf_pages_for_job(job_dir, candidate)
+        return candidate, [candidate]
     for path in job_dir.iterdir():
         if path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
-            return path
+            return path, [path]
     raise FileNotFoundError("sketch image missing for job")
 
 
@@ -170,24 +215,37 @@ async def _run_upload_pipeline(job_id: str, tenant_id: str, product: str) -> Non
     job = _load_job(job_id)
     job_dir = _job_path(job_id)
     try:
-        image_path = _image_path_for_job(job_dir, job.source_filename)
+        document_path, vision_images = await _image_paths_for_job(job_dir, job.source_filename)
+        print(
+            f"[factory] job={job_id} extract start source={document_path.name} vision_pages={len(vision_images)}",
+            flush=True,
+        )
         if FACTORY_VERIFY_REDO:
-            result = await extract_sketch_hybrid_verified(
-                image_path,
-                tenant_id=tenant_id,
-                product=product,
-                genius_url=GENIUS_URL,
-                ingest_url=INGEST_URL,
-                max_redo=FACTORY_VERIFY_MAX_REDO,
+            result = await asyncio.wait_for(
+                extract_sketch_hybrid_verified(
+                    document_path,
+                    tenant_id=tenant_id,
+                    product=product,
+                    genius_url=GENIUS_URL,
+                    ingest_url=INGEST_URL,
+                    vision_images=vision_images,
+                    max_redo=FACTORY_VERIFY_MAX_REDO,
+                ),
+                timeout=PIPELINE_TIMEOUT_S,
             )
         else:
-            result = await extract_sketch_hybrid(
-                image_path,
-                tenant_id=tenant_id,
-                product=product,
-                genius_url=GENIUS_URL,
-                ingest_url=INGEST_URL,
+            result = await asyncio.wait_for(
+                extract_sketch_hybrid(
+                    document_path,
+                    tenant_id=tenant_id,
+                    product=product,
+                    genius_url=GENIUS_URL,
+                    ingest_url=INGEST_URL,
+                    vision_images=vision_images,
+                ),
+                timeout=PIPELINE_TIMEOUT_S,
             )
+        print(f"[factory] job={job_id} extract done ok={result.ok}", flush=True)
         if result.ir:
             meta = result.ir.metadata or {}
             if isinstance(meta, dict) and meta.get("verify_report"):
@@ -196,10 +254,17 @@ async def _run_upload_pipeline(job_id: str, tenant_id: str, product: str) -> Non
             _apply_extraction_result(job, result)
             return
         await _finalize_job_from_ir_inplace(job, job_dir, result.ir.model_dump())
+        print(f"[factory] job={job_id} finalized status={job.status}", flush=True)
+    except TimeoutError:
+        job.status = JobStatus.FAILED
+        job.errors = [f"pipeline_timeout: exceeded {PIPELINE_TIMEOUT_S:.0f}s"]
+        _save_job(job)
+        print(f"[factory] job={job_id} timeout after {PIPELINE_TIMEOUT_S:.0f}s", flush=True)
     except Exception as exc:  # noqa: BLE001
         job.status = JobStatus.FAILED
         job.errors = [f"pipeline_failed: {exc}"]
         _save_job(job)
+        print(f"[factory] job={job_id} failed: {exc}", flush=True)
 
 
 def _job_path(job_id: str) -> Path:
@@ -230,6 +295,36 @@ def _save_job(job: JobRecord) -> None:
     d.mkdir(parents=True, exist_ok=True)
     job.updated_at = datetime.now(timezone.utc).isoformat()
     (_job_path(job.id) / "job.json").write_text(job.model_dump_json(indent=2))
+
+
+def _fail_orphaned_jobs() -> int:
+    """BackgroundTasks are process-local; after a restart, in-flight jobs are dead."""
+    count = 0
+    for path in DATA_DIR.glob("*/job.json"):
+        try:
+            job = JobRecord.model_validate_json(path.read_text())
+        except Exception:  # noqa: BLE001
+            continue
+        if job.status not in {
+            JobStatus.PENDING,
+            JobStatus.EXTRACTING,
+            JobStatus.EMITTING,
+            JobStatus.RENDERING,
+        }:
+            continue
+        previous_status = job.status
+        job.status = JobStatus.FAILED
+        job.errors = [f"worker_restarted_before_completion: previous status was {previous_status}"]
+        _save_job(job)
+        count += 1
+    return count
+
+
+@app.on_event("startup")
+def startup_cleanup() -> None:
+    marked = _fail_orphaned_jobs()
+    if marked:
+        print(f"[factory] marked {marked} orphaned in-flight jobs as failed", flush=True)
 
 
 async def _render_scad(scad: str, *, include_stl: bool = False) -> dict[str, Any]:

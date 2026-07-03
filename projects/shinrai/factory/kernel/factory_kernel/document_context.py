@@ -1,0 +1,171 @@
+"""Manufacturing document context from OCR — quote forms, order sheets, title blocks.
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+DocTier = Literal["easy", "standard", "complex", "guide", "unknown"]
+DocKind = Literal[
+    "quote_request",
+    "order_form",
+    "technical_drawing",
+    "hand_sketch",
+    "mixed",
+    "unknown",
+]
+
+_TIER_DIRS = {
+    "簡単": "easy",
+    "普通": "standard",
+    "複雑": "complex",
+}
+
+_FORM_KIND_PATTERNS: list[tuple[DocKind, re.Pattern[str]]] = [
+    ("quote_request", re.compile(r"部品見積依頼|見積依頼|見積書", re.I)),
+    ("order_form", re.compile(r"連絡書|製作依頼|注文|発注", re.I)),
+    ("technical_drawing", re.compile(r"図番|部品名称|材質|尺度|製図", re.I)),
+    ("hand_sketch", re.compile(r"手書|ラフ|スケッチ", re.I)),
+]
+
+_MATERIAL = re.compile(
+    r"(SUS\d{3}|SS\d{3,4}|A5052|アルミ|ステンレス|ミガキ|SS400|SCM\d{3})",
+    re.I,
+)
+_THICKNESS = re.compile(r"(?:t\s*[=＝]?\s*|厚\s*[=＝]?\s*|板厚\s*)(\d+(?:\.\d+)?)\s*(?:mm)?", re.I)
+_QTY = re.compile(r"(?:数量|個数|Qty)\s*[:：]?\s*(\d+)", re.I)
+_PART_NAME = re.compile(r"(?:品名|部品名称|部品名)\s*[:：]?\s*([^\n\r]{2,80})")
+_CUSTOMER = re.compile(r"(?:客先名|納入先|得意先)\s*[:：]?\s*([^\n\r]{2,60})")
+_NOTES = re.compile(r"(?:注意事項|備考|特記)\s*[:：]?\s*([^\n\r]{2,120})")
+_DRAWING_NO = re.compile(r"(?:図番|Drawing\s*No\.?)\s*[:：]?\s*([A-Za-z0-9\-_/]+)")
+_DIM_DENSITY = re.compile(
+    r"(?:φ|Ø|Φ|ø|\d+\s*mm|t\s*=|M\d+|R\d+|C\d+|\d+-\s*φ|\d+-\s*M\d+)",
+    re.I,
+)
+_FORM_NOISE = re.compile(r"(TEL|FAX|株式会社|有限会社|〒\d{3})", re.I)
+
+
+@dataclass
+class DocumentContext:
+    tier: DocTier = "unknown"
+    doc_kind: DocKind = "unknown"
+    part_name: str = ""
+    material: str = ""
+    thickness_mm: float | None = None
+    quantity: int | None = None
+    customer: str = ""
+    drawing_number: str = ""
+    notes: str = ""
+    raw_snippets: list[str] = field(default_factory=list)
+
+    def to_metadata(self) -> dict[str, Any]:
+        return {
+            "document_tier": self.tier,
+            "document_kind": self.doc_kind,
+            "part_name": self.part_name,
+            "material": self.material,
+            "thickness_mm": self.thickness_mm,
+            "quantity": self.quantity,
+            "customer": self.customer,
+            "drawing_number": self.drawing_number,
+            "notes": self.notes,
+        }
+
+    def spec_context(self) -> str:
+        """Human-readable block for spec_text / operator review."""
+        lines: list[str] = []
+        if self.part_name:
+            lines.append(f"品名: {self.part_name}")
+        if self.material:
+            lines.append(f"材質: {self.material}")
+        if self.thickness_mm is not None:
+            lines.append(f"板厚: t={self.thickness_mm}mm")
+        if self.quantity is not None:
+            lines.append(f"数量: {self.quantity}")
+        if self.customer:
+            lines.append(f"客先: {self.customer}")
+        if self.drawing_number:
+            lines.append(f"図番: {self.drawing_number}")
+        if self.notes:
+            lines.append(f"注意: {self.notes}")
+        return "\n".join(lines)
+
+
+def tier_from_path(path: str) -> DocTier:
+    for ja, en in _TIER_DIRS.items():
+        if ja in path:
+            return en  # type: ignore[return-value]
+    if "図面をもとにした入力例" in path:
+        return "guide"
+    return "unknown"
+
+
+def infer_doc_kind(text: str) -> DocKind:
+    hits: list[DocKind] = []
+    for kind, pat in _FORM_KIND_PATTERNS:
+        if pat.search(text):
+            hits.append(kind)
+    if not hits:
+        dim_hits = len(_DIM_DENSITY.findall(text))
+        if dim_hits >= 8:
+            return "technical_drawing"
+        if dim_hits >= 3:
+            return "hand_sketch"
+        return "unknown"
+    if len(hits) == 1:
+        return hits[0]
+    return "mixed"
+
+
+def parse_document_context(ocr_text: str, *, source_path: str = "") -> DocumentContext:
+    """Extract manufacturing metadata an engineer would read before modeling."""
+    text = (ocr_text or "").replace("\r", "\n")
+    ctx = DocumentContext(tier=tier_from_path(source_path), doc_kind=infer_doc_kind(text))
+
+    if m := _PART_NAME.search(text):
+        ctx.part_name = m.group(1).strip()
+    if m := _MATERIAL.search(text):
+        ctx.material = m.group(1).strip()
+    if m := _THICKNESS.search(text):
+        try:
+            ctx.thickness_mm = float(m.group(1))
+        except ValueError:
+            pass
+    if m := _QTY.search(text):
+        try:
+            ctx.quantity = int(m.group(1))
+        except ValueError:
+            pass
+    if m := _CUSTOMER.search(text):
+        ctx.customer = m.group(1).strip()
+    if m := _DRAWING_NO.search(text):
+        ctx.drawing_number = m.group(1).strip()
+    if m := _NOTES.search(text):
+        ctx.notes = m.group(1).strip()
+
+    for pat in (_PART_NAME, _MATERIAL, _CUSTOMER, _NOTES):
+        if m := pat.search(text):
+            snippet = m.group(0).strip()
+            if snippet and snippet not in ctx.raw_snippets:
+                ctx.raw_snippets.append(snippet[:160])
+
+    return ctx
+
+
+def score_page_for_drawing(ocr_text: str) -> float:
+    """Higher = more likely a geometry-bearing drawing page (not cover letter)."""
+    text = ocr_text or ""
+    dim_score = len(_DIM_DENSITY.findall(text)) * 2.0
+    form_penalty = len(_FORM_NOISE.findall(text)) * 0.5
+    if re.search(r"見積依頼|連絡書", text):
+        form_penalty += 3.0
+    if re.search(r"図番|尺度|部品名称", text):
+        dim_score += 4.0
+    return max(0.0, dim_score - form_penalty)
+
+
+def merge_page_texts(page_texts: list[str]) -> str:
+    return "\n\n--- page ---\n\n".join(t for t in page_texts if t.strip())

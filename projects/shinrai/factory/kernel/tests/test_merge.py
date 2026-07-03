@@ -11,6 +11,11 @@ def test_parse_ocr_phi_and_mm() -> None:
     assert "linear" in kinds
 
 
+def test_business_form_bare_numbers_are_not_dimensions() -> None:
+    text = "見積回答 2026年 3月3日 No.1332-0011 TEL 048-222-9830 FAX 048-225-9846"
+    assert parse_ocr_dimensions(text) == []
+
+
 def test_merge_applies_ocr_dims_to_vision_ir() -> None:
     vision = {
         "units": "mm",

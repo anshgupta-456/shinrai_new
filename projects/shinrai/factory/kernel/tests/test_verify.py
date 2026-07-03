@@ -60,3 +60,89 @@ def test_plate_passes_verify():
     report = verify_sketch_ir(parsed.ir, ocr_text="plate 100 x 50 t=10")
     assert report.ok
     assert report.part_family in {"plate", "unknown"}
+
+
+def test_degraded_single_flat_plate_fails_verify():
+    ir_dict = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 2507, "height": 2026}],
+        "dimensions": [
+            {"type": "linear", "id": "ocr_w", "value": 2507, "target": "plate.w"},
+            {"type": "linear", "id": "ocr_h", "value": 2026, "target": "plate.h"},
+        ],
+        "features": [],
+        "ops": [],
+    }
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ir is not None
+    report = verify_sketch_ir(
+        parsed.ir,
+        ocr_text="見積回答 2026年 3月3日 No.1332-0011 TEL 048-222-9830",
+        vision_degraded=True,
+    )
+    assert not report.ok
+    assert any(i.code == "degraded_flat_plate" for i in report.issues)
+
+
+def test_degraded_single_disk_fails_verify():
+    """A lone disk from the OCR fallback (the ø11-counterbore-as-part bug) must fail."""
+    ir_dict = {
+        "units": "mm",
+        "entities": [{"kind": "circle", "id": "disk", "center": [0, 0], "diameter": 11.0}],
+        "dimensions": [{"type": "diameter", "id": "ocr_d", "value": 11.0, "target": "disk"}],
+        "features": [],
+        "ops": [{"kind": "extrude", "profile": "disk", "height": 3.0}],
+    }
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ir is not None
+    report = verify_sketch_ir(
+        parsed.ir,
+        ocr_text="2-ø7 キリ通し ø11 ザグリ深さ2 4-ø7 キリ通し ø11 272 200",
+        vision_degraded=True,
+    )
+    assert not report.ok
+    assert any(i.code == "degraded_disk" for i in report.issues)
+
+
+def test_feature_count_underfit_fails_even_when_not_degraded():
+    """Drawing calls out 2-ø7 + 4-ø7 = 6 holes; a 1-hole model must be blocked."""
+    ir_dict = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 272, "height": 200}],
+        "dimensions": [
+            {"type": "linear", "id": "w", "value": 272, "target": "plate.w"},
+            {"type": "linear", "id": "h", "value": 200, "target": "plate.h"},
+        ],
+        "features": [{"kind": "hole", "id": "h1", "center": [136, 100], "diameter": 7.0}],
+        "ops": [{"kind": "extrude", "profile": "plate", "height": 9}],
+    }
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ir is not None
+    report = verify_sketch_ir(
+        parsed.ir,
+        ocr_text="2-ø7 キリ通し 4-ø7 キリ通し ø11 ザグリ",
+    )
+    assert not report.ok
+    assert any(i.code == "feature_count_underfit" for i in report.issues)
+
+
+def test_plate_with_full_hole_pattern_passes():
+    """Same drawing but all 6 holes modeled — must not trip the underfit gate."""
+    holes = [
+        {"kind": "hole", "id": f"h{i}", "center": [40 + i * 30, 100], "diameter": 7.0}
+        for i in range(6)
+    ]
+    ir_dict = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 272, "height": 200}],
+        "dimensions": [
+            {"type": "linear", "id": "w", "value": 272, "target": "plate.w"},
+            {"type": "linear", "id": "h", "value": 200, "target": "plate.h"},
+        ],
+        "features": holes,
+        "ops": [{"kind": "extrude", "profile": "plate", "height": 9}],
+    }
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ir is not None
+    report = verify_sketch_ir(parsed.ir, ocr_text="2-ø7 4-ø7")
+    assert not any(i.code == "feature_count_underfit" for i in report.issues)

@@ -1,0 +1,450 @@
+#!/usr/bin/env python3
+"""FACTORY AIテストデータ eval — customer PDF tiers → SketchIR → verify → 3D CAD.
+
+Runs the engineer workflow on real manufacturing PDFs (簡単/普通/複雑):
+  PDF → OCR document context → multi-page vision → SketchIR → verify/redo → OpenSCAD
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+WS example:
+  cd projects/shinrai/factory/kernel
+  uv run python ../eval/run_ai_test_eval.py \\
+    --dataset /mnt/e/ai/datasets/factory/ai-test-data \\
+    --gate hybrid --limit 3 --tier easy
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+ROOT = Path(__file__).resolve().parent
+KERNEL = ROOT.parent / "kernel"
+VISION = ROOT.parent / "vision"
+for p in (KERNEL, VISION):
+    if str(p) not in sys.path:
+        sys.path.insert(0, str(p))
+
+from factory_kernel.document_context import parse_document_context, score_page_for_drawing  # noqa: E402
+from factory_kernel.emit_openscad import emit_openscad  # noqa: E402
+from factory_kernel.ir import parse_sketch_ir  # noqa: E402
+from factory_kernel.verify import verify_sketch_ir  # noqa: E402
+
+try:
+    from extract_hybrid import extract_sketch_hybrid_verified  # noqa: E402
+except ImportError:
+    extract_sketch_hybrid_verified = None  # type: ignore[misc, assignment]
+
+
+def _load_manifest(dataset: Path) -> dict[str, Any]:
+    path = dataset / "manifest.json"
+    if not path.is_file():
+        raise FileNotFoundError(f"missing manifest: {path} — run build_ai_test_manifest.py")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _render_pdf_local(pdf: Path, out_dir: Path, *, dpi: int = 200, max_pages: int = 8) -> list[Path]:
+    import fitz  # type: ignore[import-untyped]
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    doc = fitz.open(pdf)
+    paths: list[Path] = []
+    scale = dpi / 72.0
+    for i in range(min(doc.page_count, max_pages)):
+        page = doc[i]
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
+        out = out_dir / f"{pdf.stem}-page{i + 1}.png"
+        pix.save(str(out))
+        paths.append(out)
+    doc.close()
+    return paths
+
+
+async def _render_pdf_ingest(
+    pdf: Path,
+    out_dir: Path,
+    *,
+    ingest_url: str,
+    dpi: int,
+    max_pages: int,
+) -> list[Path]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    data = pdf.read_bytes()
+    paths: list[Path] = []
+    page_count = 1
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        for page in range(1, max_pages + 1):
+            files = {"file": (pdf.name, data, "application/pdf")}
+            resp = await client.post(
+                f"{ingest_url.rstrip('/')}/render",
+                data={"page": str(page), "dpi": str(dpi)},
+                files=files,
+            )
+            if resp.status_code >= 400:
+                if page == 1:
+                    raise RuntimeError(f"pdf_render_failed: {resp.text[:300]}")
+                break
+            if page == 1:
+                try:
+                    page_count = int(resp.headers.get("x-page-count") or "1")
+                except ValueError:
+                    page_count = 1
+            out = out_dir / f"{pdf.stem}-page{page}.png"
+            out.write_bytes(resp.content)
+            paths.append(out)
+            if page >= page_count:
+                break
+    return paths
+
+
+async def _ingest_pdf(pdf: Path, *, ingest_url: str, tenant_id: str, product: str) -> dict[str, Any]:
+    url = ingest_url.rstrip("/") + "/ingest"
+    data = pdf.read_bytes()
+    files = {"file": (pdf.name, data, "application/pdf")}
+    form = {"tenant_id": tenant_id, "product": product}
+    async with httpx.AsyncClient(timeout=180.0) as client:
+        resp = await client.post(url, data=form, files=files)
+        resp.raise_for_status()
+        return resp.json()
+
+
+def _ocr_text(payload: dict[str, Any]) -> str:
+    return "\n".join(str(c.get("content") or "") for c in payload.get("chunks") or [])
+
+
+def _status_label(result: Any, report: Any | None) -> str:
+    if result.ok and report and report.ok:
+        return "ready"
+    if result.clarify or (result.ir and getattr(result.ir, "clarify", None)):
+        return "needs_clarify"
+    if report and not report.ok:
+        return "verify_failed"
+    return "failed"
+
+
+async def eval_sample_hybrid(
+    pdf: Path,
+    sample: dict[str, Any],
+    *,
+    tenant_id: str,
+    product: str,
+    genius_url: str | None,
+    ingest_url: str,
+    work_dir: Path,
+    dpi: int,
+    max_pages: int,
+    max_redo: int,
+    local_render: bool,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    notes: list[str] = []
+    sample_id = sample["id"]
+    job_dir = work_dir / sample_id
+    job_dir.mkdir(parents=True, exist_ok=True)
+
+    if extract_sketch_hybrid_verified is None:
+        return {"id": sample_id, "ok": False, "status": "failed", "notes": ["extract_hybrid not importable"]}
+
+    ingest_payload: dict[str, Any] = {"chunks": [], "regions": []}
+    ingest_error: str | None = None
+    try:
+        ingest_payload = await _ingest_pdf(
+            pdf, ingest_url=ingest_url, tenant_id=tenant_id, product=product
+        )
+    except Exception as exc:  # noqa: BLE001
+        ingest_error = str(exc)
+        notes.append(f"ingest: {exc}")
+
+    ocr_text = _ocr_text(ingest_payload)
+    doc_ctx = parse_document_context(ocr_text, source_path=str(pdf))
+    (job_dir / "document_context.json").write_text(
+        json.dumps(doc_ctx.to_metadata(), indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+
+    try:
+        if local_render:
+            vision_images = _render_pdf_local(pdf, job_dir / "pages", dpi=dpi, max_pages=max_pages)
+        else:
+            vision_images = await _render_pdf_ingest(
+                pdf, job_dir / "pages", ingest_url=ingest_url, dpi=dpi, max_pages=max_pages
+            )
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "id": sample_id,
+            "tier": sample.get("tier"),
+            "ok": False,
+            "status": "failed",
+            "notes": [f"render: {exc}"],
+            "elapsed_s": round(time.monotonic() - t0, 2),
+        }
+
+    page_scores = []
+    for i, img in enumerate(vision_images):
+        # Per-page OCR is not available without re-ingest; use filename order + full-doc OCR density
+        page_scores.append({"page": i + 1, "path": img.name, "score": score_page_for_drawing(ocr_text) / max(len(vision_images), 1)})
+
+    result = await extract_sketch_hybrid_verified(
+        pdf,
+        tenant_id=tenant_id,
+        product=product,
+        genius_url=genius_url,
+        ingest_url=ingest_url,
+        vision_images=vision_images,
+        max_redo=max_redo,
+    )
+
+    report = None
+    scad_len = 0
+    part_family = "unknown"
+    verify_score = 0.0
+    if result.ir is not None:
+        ir_dict = result.ir.model_dump()
+        meta = ir_dict.setdefault("metadata", {})
+        if isinstance(meta, dict):
+            meta.update(doc_ctx.to_metadata())
+            if doc_ctx.spec_context():
+                meta["document_context_text"] = doc_ctx.spec_context()
+        report = verify_sketch_ir(result.ir, ocr_text=ocr_text)
+        part_family = report.part_family
+        verify_score = report.score
+        (job_dir / "ir.json").write_text(json.dumps(ir_dict, indent=2), encoding="utf-8")
+        if report.to_dict():
+            (job_dir / "verify_report.json").write_text(
+                json.dumps(report.to_dict(), indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+        if result.ok:
+            try:
+                scad = emit_openscad(result.ir)
+                scad_len = len(scad)
+                (job_dir / "model.scad").write_text(scad, encoding="utf-8")
+            except Exception as exc:  # noqa: BLE001
+                notes.append(f"scad: {exc}")
+
+    status = _status_label(result, report)
+    ok = status == "ready" and scad_len >= 40
+    if ingest_error:
+        notes.append(f"ingest_degraded: {ingest_error}")
+    if not result.ok:
+        notes.extend([str(e) for e in (result.errors or [])[:5]])
+        for c in result.clarify or []:
+            code = c.get("code", "?") if isinstance(c, dict) else getattr(c, "code", "?")
+            notes.append(f"clarify:{code}")
+
+    return {
+        "id": sample_id,
+        "tier": sample.get("tier"),
+        "filename": sample.get("filename"),
+        "pages": sample.get("pages"),
+        "doc_kind": doc_ctx.doc_kind,
+        "part_name": doc_ctx.part_name,
+        "material": doc_ctx.material,
+        "thickness_mm": doc_ctx.thickness_mm,
+        "ok": ok,
+        "status": status,
+        "part_family": part_family,
+        "verify_score": round(verify_score, 3),
+        "scad_bytes": scad_len,
+        "vision_pages": len(vision_images),
+        "page_scores": page_scores,
+        "notes": notes[:8],
+        "elapsed_s": round(time.monotonic() - t0, 2),
+    }
+
+
+async def eval_sample_api(
+    pdf: Path,
+    sample: dict[str, Any],
+    *,
+    factory_url: str,
+    tenant_id: str,
+    poll_s: float = 2.0,
+    timeout_s: float = 420.0,
+) -> dict[str, Any]:
+    t0 = time.monotonic()
+    sample_id = sample["id"]
+    headers = {"X-Shinrai-Tenant": tenant_id, "X-Shinrai-Product": "factory"}
+    async with httpx.AsyncClient(timeout=timeout_s) as client:
+        data = pdf.read_bytes()
+        files = {"file": (pdf.name, data, "application/pdf")}
+        resp = await client.post(f"{factory_url.rstrip('/')}/jobs", headers=headers, files=files)
+        if resp.status_code not in (200, 202):
+            return {
+                "id": sample_id,
+                "tier": sample.get("tier"),
+                "ok": False,
+                "status": "failed",
+                "notes": [f"api {resp.status_code}: {resp.text[:200]}"],
+                "elapsed_s": round(time.monotonic() - t0, 2),
+            }
+        job = resp.json()
+        job_id = job["id"]
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            g = await client.get(f"{factory_url.rstrip('/')}/jobs/{job_id}", headers=headers)
+            g.raise_for_status()
+            job = g.json()
+            st = job.get("status")
+            if st in {"ready", "failed", "needs_clarify"}:
+                break
+            await asyncio.sleep(poll_s)
+        verify = job.get("verify_report") or {}
+        scad = job.get("scad") or ""
+        ok = st == "ready" and len(scad) >= 40
+        return {
+            "id": sample_id,
+            "tier": sample.get("tier"),
+            "filename": sample.get("filename"),
+            "ok": ok,
+            "status": st,
+            "part_family": verify.get("part_family", "unknown"),
+            "verify_score": verify.get("score", 0),
+            "scad_bytes": len(scad),
+            "notes": (job.get("errors") or [])[:5],
+            "job_id": job_id,
+            "elapsed_s": round(time.monotonic() - t0, 2),
+        }
+
+
+def _tier_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
+    by_tier: dict[str, list[dict[str, Any]]] = {}
+    for r in results:
+        by_tier.setdefault(str(r.get("tier") or "unknown"), []).append(r)
+
+    summary: dict[str, Any] = {}
+    for tier, rows in sorted(by_tier.items()):
+        n = len(rows)
+        ready = sum(1 for r in rows if r.get("status") == "ready")
+        clarify = sum(1 for r in rows if r.get("status") == "needs_clarify")
+        failed = n - ready - clarify
+        summary[tier] = {
+            "total": n,
+            "ready": ready,
+            "needs_clarify": clarify,
+            "failed": failed,
+            "ready_rate": round(ready / n, 3) if n else 0.0,
+            "avg_verify_score": round(
+                sum(float(r.get("verify_score") or 0) for r in rows) / n, 3
+            )
+            if n
+            else 0.0,
+        }
+    return summary
+
+
+async def run_eval(args: argparse.Namespace) -> int:
+    dataset = args.dataset.expanduser().resolve()
+    manifest = _load_manifest(dataset)
+    samples = manifest.get("samples") or []
+
+    if args.tier:
+        tiers = {t.strip() for t in args.tier.split(",")}
+        samples = [s for s in samples if s.get("tier") in tiers]
+    if args.limit:
+        samples = samples[: args.limit]
+
+    work_dir = Path(args.work_dir).expanduser().resolve()
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    results: list[dict[str, Any]] = []
+    for sample in samples:
+        rel = sample.get("path") or ""
+        pdf = dataset / rel
+        if not pdf.is_file():
+            pdf = dataset / sample.get("tier", "") / sample.get("filename", "")
+        if not pdf.is_file():
+            results.append(
+                {
+                    "id": sample.get("id"),
+                    "tier": sample.get("tier"),
+                    "ok": False,
+                    "status": "failed",
+                    "notes": [f"missing pdf: {rel}"],
+                }
+            )
+            continue
+
+        print(f"[ai-test] {sample.get('tier')}/{sample.get('filename')} …", flush=True)
+        if args.gate == "api":
+            row = await eval_sample_api(
+                pdf,
+                sample,
+                factory_url=args.factory_url,
+                tenant_id=args.tenant_id,
+            )
+        else:
+            row = await eval_sample_hybrid(
+                pdf,
+                sample,
+                tenant_id=args.tenant_id,
+                product=args.product,
+                genius_url=args.genius_url,
+                ingest_url=args.ingest_url,
+                work_dir=work_dir,
+                dpi=args.dpi,
+                max_pages=args.max_pages,
+                max_redo=args.max_redo,
+                local_render=args.local_render,
+            )
+        results.append(row)
+        mark = "OK" if row.get("ok") else row.get("status", "FAIL")
+        print(f"  → {mark} family={row.get('part_family')} score={row.get('verify_score')}", flush=True)
+
+    report = {
+        "corpus": "ai-test-data",
+        "gate": args.gate,
+        "dataset": str(dataset),
+        "sample_count": len(results),
+        "summary": _tier_summary(results),
+        "results": results,
+    }
+    out_path = work_dir / "ai_test_report.json"
+    out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    print(f"\nwrote {out_path}")
+    for tier, s in report["summary"].items():
+        print(
+            f"  {tier}: {s['ready']}/{s['total']} ready "
+            f"(clarify={s['needs_clarify']} fail={s['failed']} avg_score={s['avg_verify_score']})"
+        )
+
+    if args.require_ready_rate > 0:
+        total = len(results)
+        ready = sum(1 for r in results if r.get("ok"))
+        rate = ready / total if total else 0.0
+        if rate < args.require_ready_rate:
+            print(f"FAIL ready_rate {rate:.2%} < {args.require_ready_rate:.2%}", file=sys.stderr)
+            return 1
+    return 0
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="FACTORY AIテストデータ tier eval")
+    ap.add_argument("--dataset", type=Path, required=True)
+    ap.add_argument("--gate", choices=["hybrid", "api"], default="hybrid")
+    ap.add_argument("--tier", default="", help="Comma filter: easy,standard,complex,guide")
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--work-dir", default="/tmp/factory-ai-test-eval")
+    ap.add_argument("--tenant-id", default="factory-eval")
+    ap.add_argument("--product", default="factory")
+    ap.add_argument("--ingest-url", default=os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209"))
+    ap.add_argument("--genius-url", default=os.environ.get("FACTORY_GENIUS_URL"))
+    ap.add_argument("--factory-url", default=os.environ.get("FACTORY_URL", "http://127.0.0.1:8420"))
+    ap.add_argument("--dpi", type=int, default=int(os.environ.get("FACTORY_SKETCH_RENDER_DPI", "200")))
+    ap.add_argument("--max-pages", type=int, default=8)
+    ap.add_argument("--max-redo", type=int, default=int(os.environ.get("FACTORY_VERIFY_MAX_REDO", "1")))
+    ap.add_argument("--local-render", action="store_true", help="Use PyMuPDF instead of ingest /render")
+    ap.add_argument("--require-ready-rate", type=float, default=0.0)
+    args = ap.parse_args()
+    return asyncio.run(run_eval(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,6 +1,6 @@
 /** Direct API base — long renders bypass FE dev proxy when set. */
 export function apiBase(): string {
-  const direct = import.meta.env.VITE_DIMDRAFT_API_URL as string | undefined;
+  const direct = import.meta.env.VITE_FACTORY_API_URL ?? import.meta.env.VITE_DIMDRAFT_API_URL;
   if (direct) return direct.replace(/\/+$/, "");
   return "/api";
 }

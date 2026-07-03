@@ -32,6 +32,10 @@ _RE_LINEAR = re.compile(
     re.IGNORECASE,
 )
 _RE_BARE_NUMBER = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])")
+_BUSINESS_FORM_RE = re.compile(
+    r"見積|回答|注文|発注|連絡書|株式会社|有限会社|TEL|FAX|E-?mail|No\.?|依頼|納期|御中",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -76,7 +80,7 @@ def parse_ocr_dimensions(text: str) -> list[OcrDimension]:
     for m in _RE_LINEAR.finditer(normalized):
         add("linear", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
 
-    if not dims:
+    if not dims and not _BUSINESS_FORM_RE.search(normalized):
         for m in _RE_BARE_NUMBER.finditer(normalized):
             val = float(m.group(1))
             if 0.5 <= val <= 5000:

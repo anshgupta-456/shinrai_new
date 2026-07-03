@@ -19,6 +19,7 @@ DEFAULT_CRITIQUE_URL = os.environ.get(
 )
 DEFAULT_CRITIQUE_MODEL = os.environ.get("FACTORY_CRITIQUE_MODEL", os.environ.get("FACTORY_VISION_MODEL", "gemma-4-26b"))
 TIMEOUT_S = float(os.environ.get("FACTORY_CRITIQUE_TIMEOUT", "120"))
+MAX_OUTPUT_TOKENS = int(os.environ.get("FACTORY_CRITIQUE_MAX_TOKENS", "1024"))
 
 CRITIQUE_SYSTEM = """You critique FACTORY SketchIR extractions against engineering drawings.
 Return ONLY JSON:
@@ -75,7 +76,7 @@ async def critique_sketch_ir(
         "response_format": {"type": "json_object"},
         "reasoning_effort": "none",
         "temperature": 0.1,
-        "max_tokens": 2048,
+        "max_tokens": MAX_OUTPUT_TOKENS,
     }
 
     async with httpx.AsyncClient(timeout=TIMEOUT_S) as client:
