@@ -33,7 +33,7 @@ export function parseProductFromPath(pathname: string): Product | null {
 
 export const CORP_ONLY_SEGMENTS = new Set(["calendar", "meetings"]);
 export const EDU_ONLY_SEGMENTS = new Set(["grading", "exams"]);
-export const FACTORY_ONLY_SEGMENTS = new Set(["drawings", "sketch", "quotes"]);
+export const FACTORY_ONLY_SEGMENTS = new Set(["cases", "drawings", "sketch", "quotes"]);
 
 /** App route segment immediately after `/{product}/`. */
 export function pathSegment(pathname: string): string | null {

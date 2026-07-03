@@ -47,6 +47,49 @@ def _with_notes(result: ValidationResult, notes: list[dict[str, Any]]) -> Valida
 
 DEFAULT_INGEST_URL = os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209")
 INGEST_TIMEOUT = float(os.environ.get("FACTORY_INGEST_TIMEOUT", "120"))
+UNLIMITED_OCR_URL = os.environ.get("FACTORY_UNLIMITED_OCR_URL", os.environ.get("SHINRAI_UNLIMITED_OCR_URL", "")).strip().rstrip("/")
+UNLIMITED_OCR_TIMEOUT = float(os.environ.get("FACTORY_UNLIMITED_OCR_TIMEOUT", "180"))
+
+
+async def _unlimited_ocr_markdown(image_path: Path) -> str | None:
+    """Fetch structured markdown from SHINRAI Unlimited-OCR (all-products doc lane). Fail-soft."""
+    if not UNLIMITED_OCR_URL:
+        return None
+    data = image_path.read_bytes()
+    files = {"file": (image_path.name, data, "application/octet-stream")}
+    try:
+        async with httpx.AsyncClient(timeout=UNLIMITED_OCR_TIMEOUT) as client:
+            resp = await client.post(
+                f"{UNLIMITED_OCR_URL}/v1/parse",
+                params={"filename": image_path.name},
+                files=files,
+            )
+            if resp.status_code >= 400:
+                return None
+            body = resp.json()
+            md = str(body.get("markdown") or "").strip()
+            return md or None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _enrich_payload_with_uocr(payload: dict[str, Any], markdown: str) -> dict[str, Any]:
+    """Merge Unlimited-OCR markdown into ingest chunks for OCR dimension merge."""
+    out = dict(payload)
+    chunks = list(out.get("chunks") or [])
+    uocr_chunk = {
+        "text": markdown,
+        "page_start": 1,
+        "page_end": max(1, markdown.count("<PAGE>") + 1),
+        "source": "unlimited-ocr",
+    }
+    chunks.insert(0, uocr_chunk)
+    out["chunks"] = chunks
+    out.setdefault("metadata", {})
+    if isinstance(out["metadata"], dict):
+        out["metadata"]["unlimited_ocr"] = True
+        out["metadata"]["unlimited_ocr_chars"] = len(markdown)
+    return out
 
 
 async def _ingest_sketch(
@@ -90,6 +133,12 @@ async def extract_sketch_hybrid(
             ingest_error = str(exc)
     else:
         payload = dict(payload)
+
+    # Unlimited-OCR (baidu/Unlimited-OCR) — shared doc lane for all 3 products.
+    # Richer JA dimension text than PaddleOCR alone on dense quote-form PDFs.
+    uocr_md = await _unlimited_ocr_markdown(image_path)
+    if uocr_md:
+        payload = _enrich_payload_with_uocr(payload, uocr_md)
 
     vision_result = await extract_sketch_ir(vision_images or image_path, genius_url=genius_url, model=model)
     if not vision_result.ok:

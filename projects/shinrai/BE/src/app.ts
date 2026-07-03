@@ -26,6 +26,7 @@ import { omnisearchRouter } from "./routes/omnisearch.ts";
 import { oauthRouter } from "./routes/oauth.ts";
 import { imapRouter } from "./routes/imap.ts";
 import { factoryRouter } from "./routes/factory.ts";
+import { factoryCasesRouter } from "./routes/factoryCases.ts";
 import { quotesRouter } from "./routes/quotes.ts";
 import { drawingsRouter } from "./routes/drawings.ts";
 import { PRODUCT_HEADER } from "./lib/product.ts";
@@ -105,6 +106,7 @@ export function buildApp(): express.Express {
     app.use("/agent", approvalsRouter());
     app.use("/agent", clarifyRouter());
     app.use("/agent", factoryRouter());
+    app.use("/agent", factoryCasesRouter());
     app.use("/agent", quotesRouter());
     app.use("/agent", drawingsRouter());
     // runtime→BE read channel (service-key gated, fail-closed; P9·4 task 3).

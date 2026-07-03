@@ -8,6 +8,8 @@ import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { ComposeModal, type ComposeSeed } from "@/components/email/ComposeModal";
 import { EmailShell } from "@/components/email/EmailShell";
+import { FactoryWorkflowBanner } from "@/components/factory/FactoryWorkflow";
+import { factoryPageText } from "@/lib/factoryWorkflow";
 import type { EmailFolderId } from "@/components/email/FolderSidebar";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -277,6 +279,33 @@ function EmailPageInner() {
                     </span>
                 }
             />
+            {product === "factory" && (
+                <div className="factory-email-workflow">
+                    <FactoryWorkflowBanner
+                        active="email"
+                        locale={locale}
+                        title={factoryPageText(locale, "email", "bannerTitle")}
+                        subtitle={factoryPageText(locale, "email", "bannerSubtitle")}
+                        metrics={[
+                            {
+                                label: factoryPageText(locale, "email", "metricThreads"),
+                                value: connected ? String(threads.length) : "0",
+                                tone: connected ? "ready" : "attention",
+                            },
+                            {
+                                label: factoryPageText(locale, "email", "metricUnread"),
+                                value: String(unreadCount),
+                                tone: unreadCount > 0 ? "waiting" : "ready",
+                            },
+                            {
+                                label: factoryPageText(locale, "email", "metricPendingSeal"),
+                                value: String(pending.length),
+                                tone: pending.length > 0 ? "waiting" : "ready",
+                            },
+                        ]}
+                    />
+                </div>
+            )}
             {rateLimited && (
                 <p className="shrink-0 border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--color-gold)_10%,transparent)] px-3 py-2 text-sm">
                     {messages.gmailRateLimited}

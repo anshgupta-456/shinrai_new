@@ -136,6 +136,7 @@ const NAV_ICONS = {
     exams: NavIconExams,
     sketch: NavIconSketch,
     drawings: NavIconSketch,
+    rfqCockpit: NavIconSketch,
     quotes: NavIconFiles,
 } as const;
 

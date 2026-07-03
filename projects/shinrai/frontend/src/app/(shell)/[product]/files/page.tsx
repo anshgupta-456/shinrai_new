@@ -5,6 +5,8 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { AgentBriefing } from "@/components/agent/AgentBriefing";
 import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { AssistantDock } from "@/components/dock/AssistantDock";
+import { FactoryWorkflowBanner } from "@/components/factory/FactoryWorkflow";
+import { factoryPageText } from "@/lib/factoryWorkflow";
 import { FilesView } from "@/components/files/FilesView";
 import { FileViewer } from "@/components/files/FileViewer";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -21,7 +23,7 @@ export default function FilesPage() {
 }
 
 function FilesPageInner() {
-    const { messages, session, product } = useApp();
+    const { messages, session, product, locale } = useApp();
     const params = useSearchParams();
     const fileParam = params.get("file");
     const [selected, setSelected] = useState<FileRow | null>(null);
@@ -74,6 +76,33 @@ function FilesPageInner() {
                           : messages.filesCorporateSubtitle
                 }
             />
+            {factory && (
+                <div className="factory-files-workflow">
+                    <FactoryWorkflowBanner
+                        active="files"
+                        locale={locale}
+                        title={factoryPageText(locale, "files", "bannerTitle")}
+                        subtitle={factoryPageText(locale, "files", "bannerSubtitle")}
+                        metrics={[
+                            {
+                                label: factoryPageText(locale, "files", "metricIndexed"),
+                                value: loading ? "..." : String(fileCount),
+                                tone: fileCount > 0 ? "ready" : "waiting",
+                            },
+                            {
+                                label: factoryPageText(locale, "files", "metricOcr"),
+                                value: "Unlimited",
+                                tone: "ready",
+                            },
+                            {
+                                label: factoryPageText(locale, "files", "metricBoundary"),
+                                value: "FACTORY",
+                                tone: "ready",
+                            },
+                        ]}
+                    />
+                </div>
+            )}
             <div className="shrink-0 px-4 pt-3 md:px-5">
                 <AgentBriefing
                     page="files"

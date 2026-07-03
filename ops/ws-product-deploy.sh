@@ -87,6 +87,17 @@ if ! grep -q '^SHINRAI_ALLOW_DEV_LOGIN=' "$ENV_FILE" 2>/dev/null; then
   echo "SHINRAI_ALLOW_DEV_LOGIN=0" >> "$ENV_FILE"
   log "set SHINRAI_ALLOW_DEV_LOGIN=0 (dev login disabled by default)"
 fi
+if grep -q '^SHINRAI_DISABLE_SIGNUP=' "$ENV_FILE" 2>/dev/null; then
+  sed -i 's|^SHINRAI_DISABLE_SIGNUP=.*|SHINRAI_DISABLE_SIGNUP=1|' "$ENV_FILE"
+else
+  echo "SHINRAI_DISABLE_SIGNUP=1" >> "$ENV_FILE"
+fi
+if grep -q '^SHINRAI_DEMO_ONLY_AUTH=' "$ENV_FILE" 2>/dev/null; then
+  sed -i 's|^SHINRAI_DEMO_ONLY_AUTH=.*|SHINRAI_DEMO_ONLY_AUTH=1|' "$ENV_FILE"
+else
+  echo "SHINRAI_DEMO_ONLY_AUTH=1" >> "$ENV_FILE"
+fi
+log "auth: demo-only user@shinrai.shristyverse.com / password123 (signup disabled)"
 
 RUNTIME_PORT_CORPORATE="${RUNTIME_PORT_CORPORATE:-8801}"
 RUNTIME_PORT_EDUCATION="${RUNTIME_PORT_EDUCATION:-8802}"

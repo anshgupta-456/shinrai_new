@@ -22,11 +22,15 @@ from pydantic import BaseModel, Field
 
 # Vision lives in sibling directory per plan layout.
 _VISION_ROOT = Path(__file__).resolve().parent.parent / "vision"
+_ADAPTERS_ROOT = Path(__file__).resolve().parent.parent / "adapters"
 if str(_VISION_ROOT) not in sys.path:
     sys.path.insert(0, str(_VISION_ROOT))
+if str(_ADAPTERS_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ADAPTERS_ROOT))
 
 from extract_sketch import extract_sketch_ir  # noqa: E402
 from extract_hybrid import extract_sketch_hybrid, extract_sketch_hybrid_verified  # noqa: E402
+from mesh_preview import request_mesh_preview  # noqa: E402
 
 from factory_kernel.clarify_policy import is_blocking
 from factory_kernel.emit_openscad import emit_openscad
@@ -49,6 +53,8 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 RENDER_URL = os.environ.get("FACTORY_RENDER_URL", "http://127.0.0.1:8421").rstrip("/")
 INGEST_URL = os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209").rstrip("/")
 GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", os.environ.get("SHINRAI_GENIUS_URL", "http://127.0.0.1:8090/v1"))
+MESH_URL = os.environ.get("FACTORY_MESH_URL", "").strip().rstrip("/")
+FACTORY_MESH_ENABLED = bool(MESH_URL)
 FACTORY_VERIFY_REDO = os.environ.get("FACTORY_VERIFY_REDO", "1") == "1"
 FACTORY_VERIFY_MAX_REDO = int(os.environ.get("FACTORY_VERIFY_MAX_REDO", "1"))
 MAX_UPLOAD = int(os.environ.get("FACTORY_MAX_UPLOAD", str(10 * 1024 * 1024)))
@@ -86,6 +92,7 @@ class JobRecord(BaseModel):
     verify_report: dict[str, Any] | None = None
     spec_text: dict[str, str] | None = None
     email_context: str | None = None
+    mesh_available: bool = False
 
 
 async def _finalize_job_from_ir(job: JobRecord, job_dir: Path, ir_dict: dict[str, Any]) -> JSONResponse:
@@ -96,6 +103,26 @@ async def _finalize_job_from_ir(job: JobRecord, job_dir: Path, ir_dict: dict[str
     if job.status == JobStatus.FAILED:
         return JSONResponse(status_code=400, content=job.model_dump())
     return JSONResponse(content=job.model_dump())
+
+
+async def _try_mesh_preview(job: JobRecord, job_dir: Path, vision_image: Path | None) -> None:
+    """Optional TRELLIS GLB reference mesh (P8.5). Fail-soft; never blocks job status."""
+    if not FACTORY_MESH_ENABLED or not vision_image or not vision_image.is_file():
+        return
+    glb_path = job_dir / "preview_mesh.glb"
+    result = await request_mesh_preview(vision_image, out_glb=glb_path)
+    if result.get("ok"):
+        job.mesh_available = True
+        job.errors = [e for e in (job.errors or []) if not e.startswith("mesh_preview_")]
+        print(f"[factory] job={job.id} mesh preview OK ({glb_path.stat().st_size} bytes)", flush=True)
+    else:
+        job.mesh_available = False
+        note = str(result.get("stderr") or "mesh_preview_failed")
+        job.errors = list(job.errors or [])
+        if not any(e.startswith("mesh_preview_") for e in job.errors):
+            job.errors.append(note if note.startswith("mesh_preview_") else f"mesh_preview_unavailable: {note}")
+        print(f"[factory] job={job.id} mesh skipped: {note[:120]}", flush=True)
+    _save_job(job)
 
 
 async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: dict[str, Any]) -> None:
@@ -316,13 +343,19 @@ async def _run_upload_pipeline(job_id: str, tenant_id: str, product: str) -> Non
                 _apply_extraction_result(job, result)
                 if job.status == JobStatus.NEEDS_CLARIFY and job.ir:
                     await _try_clarify_preview(job, job_dir, job.ir)
+                if vision_images:
+                    await _try_mesh_preview(job, job_dir, vision_images[0])
                 return
             _apply_extraction_result(job, result)
             if job.status == JobStatus.NEEDS_CLARIFY and job.ir:
                 await _try_clarify_preview(job, job_dir, job.ir)
+            if vision_images:
+                await _try_mesh_preview(job, job_dir, vision_images[0])
             return
         await _finalize_job_from_ir_inplace(job, job_dir, result.ir.model_dump())
         print(f"[factory] job={job_id} finalized status={job.status}", flush=True)
+        if vision_images:
+            await _try_mesh_preview(job, job_dir, vision_images[0])
     except TimeoutError:
         job.status = JobStatus.FAILED
         job.errors = [f"pipeline_timeout: exceeded {PIPELINE_TIMEOUT_S:.0f}s"]
@@ -407,8 +440,13 @@ async def _render_scad(scad: str, *, include_stl: bool = False) -> dict[str, Any
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def health() -> dict[str, str | bool]:
+    return {
+        "status": "ok",
+        "mesh_enabled": FACTORY_MESH_ENABLED,
+        "mesh_url": MESH_URL or "",
+        "genius_url": GENIUS_URL,
+    }
 
 
 @app.post("/jobs")
@@ -518,3 +556,12 @@ async def get_preview(job_id: str, x_shinrai_tenant: str | None = Header(default
             raise HTTPException(status_code=502, detail="render sidecar preview failed")
         local.write_bytes(resp.content)
     return FileResponse(local, media_type="image/png")
+
+
+@app.get("/jobs/{job_id}/mesh")
+def get_mesh(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> FileResponse:
+    job = _load_job(job_id, x_shinrai_tenant)
+    local = _job_path(job_id) / "preview_mesh.glb"
+    if not local.is_file():
+        raise HTTPException(status_code=404, detail="mesh preview not ready")
+    return FileResponse(local, media_type="model/gltf-binary", filename="preview_mesh.glb")

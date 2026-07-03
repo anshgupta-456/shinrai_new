@@ -136,6 +136,7 @@ services:
       SHINRAI_ALLOW_DEV_LOGIN: ${SHINRAI_ALLOW_DEV_LOGIN:-0}
       # Test/demo deployments can lock auth to the seeded account only.
       SHINRAI_DISABLE_SIGNUP: ${SHINRAI_DISABLE_SIGNUP:-0}
+      SHINRAI_DEMO_ONLY_AUTH: ${SHINRAI_DEMO_ONLY_AUTH:-0}
     volumes:
       - be-data:/data
     depends_on:
@@ -193,6 +194,18 @@ services:
       # per deployment via SHINRAI_FACTORY_VISION_URL / SHINRAI_FACTORY_VISION_MODEL.
       FACTORY_GENIUS_URL: ${SHINRAI_FACTORY_VISION_URL:-http://host.docker.internal:8003/v1}
       FACTORY_VISION_MODEL: ${SHINRAI_FACTORY_VISION_MODEL:-shinrai-genius}
+      # Neural mesh preview (TRELLIS.2) — opt-in via SHINRAI_FACTORY_MESH_URL in product.env
+      # during GPU eval window (bash ops/ws-gpu-mesh-window.sh start). Unset = disabled.
+      FACTORY_MESH_URL: ${SHINRAI_FACTORY_MESH_URL:-}
+      # Unlimited-OCR doc lane (baidu/Unlimited-OCR) — same stack as Corporate/Education ingest.
+      FACTORY_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-http://shinrai-unlimited-ocr:9010}
+      # Vision backend: gemma (default 26B genius :8003) | ernie (eval window :8007)
+      FACTORY_VISION_BACKEND: ${FACTORY_VISION_BACKEND:-gemma}
+      FACTORY_ERNIE_VL_URL: ${FACTORY_ERNIE_VL_URL:-http://host.docker.internal:8007/v1}
+      FACTORY_ERNIE_VL_MODEL: ${FACTORY_ERNIE_VL_MODEL:-baidu/ERNIE-4.5-VL-28B-A3B-Thinking}
+      # Genie Sim C-lane (AgiBot InternVL2.5) — eval only :8008
+      FACTORY_GENIE_VL_URL: ${FACTORY_GENIE_VL_URL:-http://host.docker.internal:8008/v1}
+      FACTORY_GENIE_VL_MODEL: ${FACTORY_GENIE_VL_MODEL:-OpenGVLab/InternVL2_5-8B-Instruct}
       FACTORY_VERIFY_REDO: ${FACTORY_VERIFY_REDO:-1}
       FACTORY_VERIFY_MAX_REDO: ${FACTORY_VERIFY_MAX_REDO:-1}
       FACTORY_DATA_DIR: /data/jobs

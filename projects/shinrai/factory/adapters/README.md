@@ -14,6 +14,9 @@ Pattern-steal only (MIT/Apache where license-clean). Production path stays:
 | CadQuery | parametric kernel + STEP | `kernel/factory_kernel/emit_cadquery.py` (P8) |
 | OpenSCAD (current) | fast preview | `kernel/factory_kernel/emit_openscad.py` ✅ |
 | CAD-Coder / Qwen-VL OpenSCAD / C3D-v0 | SketchIR Worker eval | `vision/workers/` (P8, eval-gated) |
+| **microsoft/TRELLIS.2-4B** (MIT) | mesh preview only (GLB viewport) | `adapters/mesh_preview.py` (P8.5) |
+| tencent/Hunyuan3D-2.1 | alt mesh preview backend | P8.5 optional |
+| Seed3D 2.0 | ❌ **NOT open weights** — Volcengine API only; GitHub repo is demo README | do not wire to production |
 
 ## Rules
 

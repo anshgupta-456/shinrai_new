@@ -25,6 +25,7 @@ import Database from "better-sqlite3";
 import type { Product } from "../lib/product.ts";
 import { perUserTenant } from "../lib/tenancy.ts";
 import { factoryDbPath } from "../lib/dbPaths.ts";
+import { ensureFactoryCaseSchema } from "../lib/factoryCaseSchema.ts";
 import type {
     ApprovalDraftInsert,
     ChatSummaryRow,
@@ -1378,13 +1379,17 @@ class ShinraiDatabase implements ShinraiDB {
         // if a second reader/WAL checkpoint ever contends.
         this.db.pragma("busy_timeout = 5000");
         ensureSchema(this.db);
-        // Seed the public DEMO credential ONLY when dev-login is explicitly enabled.
-        // The deploy path and compose default keep SHINRAI_ALLOW_DEV_LOGIN off. A
-        // committed password hash that authenticates against a prod DB
-        // and grants BOTH products from one login violates sacred invariants #3 + #5;
-        // gating the seed to dev means the credential simply never exists by default.
-        if (process.env.SHINRAI_ALLOW_DEV_LOGIN === "1" && this.plane === "core") {
+        if (plane === "factory") {
+            ensureFactoryCaseSchema(this.db);
+        }
+        // Exhibition/demo: always seed the single demo principal (idempotent).
+        // Login is gated by SHINRAI_DEMO_ONLY_AUTH when set; memberships cover all SKUs.
+        if (plane === "core") {
             this.ensureDemoUser();
+        }
+        // Legacy: dev-login flag kept for ops escape hatch only (tenant-only tokens).
+        if (process.env.SHINRAI_ALLOW_DEV_LOGIN === "1" && this.plane === "core") {
+            // ensureDemoUser already ran above.
         }
         // DURABLE-RUN lifecycle hygiene at boot (the adversarial-review must-fixes):
         // (1) reap orphaned 'active' runs — on a fresh boot the BE owns no in-process

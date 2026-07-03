@@ -92,9 +92,12 @@ function rateLimited(req: Request, res: Response): boolean {
     return false;
 }
 
+const DEMO_EMAIL = "user@shinrai.shristyverse.com";
+
 export function authRouter(): Router {
     const router = Router();
     const signupDisabled = process.env.SHINRAI_DISABLE_SIGNUP === "1";
+    const demoOnlyAuth = process.env.SHINRAI_DEMO_ONLY_AUTH === "1";
 
     /** Validate the product header/body choice and map to the canonical demo tenant. */
     function resolveMembership(email: string, product: Product): { userId: string; tenantId: string; product: Product } | null {
@@ -115,6 +118,10 @@ export function authRouter(): Router {
         const password = body.password || "";
         if (!email || !password) {
             res.status(400).json({ error: "bad_request", message: "email and password required" });
+            return;
+        }
+        if (demoOnlyAuth && email !== DEMO_EMAIL) {
+            res.status(401).json({ error: "invalid_credentials" });
             return;
         }
 

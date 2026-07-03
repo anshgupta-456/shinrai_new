@@ -251,6 +251,7 @@ export type FactoryJob = {
     ir?: Record<string, unknown> | null;
     tolerance?: FactoryToleranceRow[] | null;
     spec_text?: { ja?: string; en?: string; text?: string } | null;
+    mesh_available?: boolean;
 };
 
 export type FactorySourcePage = {
@@ -344,6 +345,189 @@ export type DrawingThreadRow = {
     last_message_at: string;
     unread: boolean;
 };
+
+export type FactoryCaseStage =
+    | "email"
+    | "drawings"
+    | "files"
+    | "sketch"
+    | "quotes"
+    | "approvals";
+
+export type FactoryCaseSummary = {
+    case_id: string;
+    customer_en: string;
+    customer_ja: string;
+    title_en: string;
+    title_ja: string;
+    tier: "easy" | "standard" | "complex";
+    stage: FactoryCaseStage;
+    priority: "low" | "normal" | "high";
+    due: string;
+    progress_en: string;
+    progress_ja: string;
+    file_count: number;
+    thread_id: string | null;
+    job_id: string | null;
+    updated_at: string;
+};
+
+export type FactoryQuoteLine = {
+    key: string;
+    label_en: string;
+    label_ja: string;
+    amount: number;
+};
+
+export type FactoryQuoteEstimate = {
+    lines: FactoryQuoteLine[];
+    subtotal: number;
+    tax: number;
+    total: number;
+    lead_time_days: number;
+    currency: "JPY";
+};
+
+export type FactoryCaseFile = {
+    case_id: string;
+    file_id: string;
+    folder_slot: string;
+    name: string;
+    kind: string;
+    created_at: string;
+};
+
+export type FactoryCaseEvent = {
+    event_id: string;
+    kind: string;
+    detail_en: string;
+    detail_ja: string;
+    created_at: string;
+};
+
+export type FactoryCaseDetail = FactoryCaseSummary & {
+    owner_en: string;
+    owner_ja: string;
+    quote_brief: string | null;
+    quote_draft_md: string | null;
+    quote_estimate: FactoryQuoteEstimate | null;
+    files: FactoryCaseFile[];
+    events: FactoryCaseEvent[];
+    created_at: string;
+};
+
+export type FactoryWorkflowStats = {
+    stages: Record<FactoryCaseStage, number>;
+    drawing_threads_unlinked: number;
+    pending_approvals: number;
+};
+
+export async function listFactoryCases(
+    opts: ApiOptions,
+    limit = 50,
+): Promise<{ cases: FactoryCaseSummary[] }> {
+    const res = await apiFetch(`/agent/factory/cases?limit=${limit}`, {
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+        },
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as { cases: FactoryCaseSummary[] };
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function fetchFactoryCaseStats(opts: ApiOptions): Promise<{ stats: FactoryWorkflowStats }> {
+    const res = await apiFetch("/agent/factory/cases/stats", {
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+        },
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as { stats: FactoryWorkflowStats };
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function getFactoryCase(opts: ApiOptions, caseId: string): Promise<{ case: FactoryCaseDetail }> {
+    const res = await apiFetch(`/agent/factory/cases/${encodeURIComponent(caseId)}`, {
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+        },
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as { case: FactoryCaseDetail };
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function createFactoryCaseFromThread(
+    opts: ApiOptions,
+    thread: Pick<DrawingThreadRow, "thread_id" | "subject">,
+): Promise<{ case: FactoryCaseDetail }> {
+    const res = await apiFetch("/agent/factory/cases/from-thread", {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ thread_id: thread.thread_id, subject: thread.subject }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as { case: FactoryCaseDetail };
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function patchFactoryCase(
+    opts: ApiOptions,
+    caseId: string,
+    patch: Partial<{
+        stage: FactoryCaseStage;
+        job_id: string | null;
+        progress_en: string;
+        progress_ja: string;
+    }>,
+): Promise<{ case: FactoryCaseDetail }> {
+    const res = await apiFetch(`/agent/factory/cases/${encodeURIComponent(caseId)}`, {
+        method: "PATCH",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify(patch),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as { case: FactoryCaseDetail };
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function draftFactoryCaseQuote(
+    opts: ApiOptions,
+    caseId: string,
+    locale: Locale,
+    brief?: string,
+): Promise<{ case: FactoryCaseDetail; estimate: FactoryQuoteEstimate }> {
+    const res = await apiFetch(`/agent/factory/cases/${encodeURIComponent(caseId)}/quote/draft`, {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ locale, brief }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as { case: FactoryCaseDetail; estimate: FactoryQuoteEstimate };
+    if (!res.ok) throw body;
+    return body;
+}
 
 export async function listDrawingThreads(
     opts: ApiOptions,
@@ -466,6 +650,10 @@ export async function updateFactoryJobIr(
 
 export function factoryPreviewUrl(_opts: ApiOptions, jobId: string): string {
     return `${agentApiBase()}/agent/factory/jobs/${jobId}/preview`;
+}
+
+export function factoryMeshUrl(_opts: ApiOptions, jobId: string): string {
+    return `${agentApiBase()}/agent/factory/jobs/${jobId}/mesh`;
 }
 
 export async function fetchFactoryScad(opts: ApiOptions, jobId: string): Promise<string> {

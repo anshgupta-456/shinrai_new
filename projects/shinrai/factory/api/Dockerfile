@@ -5,6 +5,7 @@ WORKDIR /app
 
 COPY kernel/ ./kernel/
 COPY vision/ ./vision/
+COPY adapters/ ./adapters/
 COPY api/ ./api/
 
 RUN pip install --no-cache-dir ./kernel ./api

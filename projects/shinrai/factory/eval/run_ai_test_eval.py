@@ -42,6 +42,25 @@ try:
 except ImportError:
     extract_sketch_hybrid_verified = None  # type: ignore[misc, assignment]
 
+VISION_BACKENDS = ("gemma", "ernie", "genie")
+
+
+def _backend_url(backend: str) -> str | None:
+    b = backend.strip().lower()
+    if b == "gemma":
+        return os.environ.get("FACTORY_GENIUS_URL")
+    if b == "ernie":
+        return os.environ.get("FACTORY_ERNIE_VL_URL", "http://127.0.0.1:8007/v1")
+    if b == "genie":
+        return os.environ.get("FACTORY_GENIE_VL_URL", "http://127.0.0.1:8008/v1")
+    return None
+
+
+def _apply_vision_backend(backend: str) -> str | None:
+    """Set FACTORY_VISION_BACKEND for this process; return vision URL for hybrid eval."""
+    os.environ["FACTORY_VISION_BACKEND"] = backend.strip().lower()
+    return _backend_url(backend)
+
 
 def _load_manifest(dataset: Path) -> dict[str, Any]:
     path = dataset / "manifest.json"
@@ -244,6 +263,7 @@ async def eval_sample_hybrid(
         "tier": sample.get("tier"),
         "filename": sample.get("filename"),
         "pages": sample.get("pages"),
+        "vision_backend": os.environ.get("FACTORY_VISION_BACKEND", "gemma"),
         "doc_kind": doc_ctx.doc_kind,
         "part_name": doc_ctx.part_name,
         "material": doc_ctx.material,
@@ -354,70 +374,122 @@ async def run_eval(args: argparse.Namespace) -> int:
     work_dir = Path(args.work_dir).expanduser().resolve()
     work_dir.mkdir(parents=True, exist_ok=True)
 
-    results: list[dict[str, Any]] = []
-    for sample in samples:
-        rel = sample.get("path") or ""
-        pdf = dataset / rel
-        if not pdf.is_file():
-            pdf = dataset / sample.get("tier", "") / sample.get("filename", "")
-        if not pdf.is_file():
-            results.append(
-                {
-                    "id": sample.get("id"),
-                    "tier": sample.get("tier"),
-                    "ok": False,
-                    "status": "failed",
-                    "notes": [f"missing pdf: {rel}"],
-                }
-            )
+    backends: list[str]
+    if args.abc:
+        raw = args.backends or "gemma,ernie,genie"
+        backends = [b.strip().lower() for b in raw.split(",") if b.strip()]
+    elif args.vision_backend:
+        backends = [args.vision_backend.strip().lower()]
+    else:
+        backends = [os.environ.get("FACTORY_VISION_BACKEND", "gemma").strip().lower()]
+
+    all_backend_reports: dict[str, Any] = {}
+
+    for backend in backends:
+        if backend not in VISION_BACKENDS:
+            print(f"WARN: unknown backend {backend!r} — skip", file=sys.stderr)
             continue
+        vision_url = _apply_vision_backend(backend)
+        backend_dir = work_dir / backend if len(backends) > 1 else work_dir
+        backend_dir.mkdir(parents=True, exist_ok=True)
+        if len(backends) > 1:
+            print(f"\n=== vision backend: {backend} ({vision_url or 'default'}) ===", flush=True)
 
-        print(f"[ai-test] {sample.get('tier')}/{sample.get('filename')} …", flush=True)
-        if args.gate == "api":
-            row = await eval_sample_api(
-                pdf,
-                sample,
-                factory_url=args.factory_url,
-                tenant_id=args.tenant_id,
-            )
-        else:
-            row = await eval_sample_hybrid(
-                pdf,
-                sample,
-                tenant_id=args.tenant_id,
-                product=args.product,
-                genius_url=args.genius_url,
-                ingest_url=args.ingest_url,
-                work_dir=work_dir,
-                dpi=args.dpi,
-                max_pages=args.max_pages,
-                max_redo=args.max_redo,
-                local_render=args.local_render,
-            )
-        results.append(row)
-        mark = "OK" if row.get("ok") else row.get("status", "FAIL")
-        print(f"  → {mark} family={row.get('part_family')} score={row.get('verify_score')}", flush=True)
+        results: list[dict[str, Any]] = []
+        for sample in samples:
+            rel = sample.get("path") or ""
+            pdf = dataset / rel
+            if not pdf.is_file():
+                pdf = dataset / sample.get("tier", "") / sample.get("filename", "")
+            if not pdf.is_file():
+                results.append(
+                    {
+                        "id": sample.get("id"),
+                        "tier": sample.get("tier"),
+                        "ok": False,
+                        "status": "failed",
+                        "notes": [f"missing pdf: {rel}"],
+                    }
+                )
+                continue
 
-    report = {
-        "corpus": "ai-test-data",
-        "gate": args.gate,
-        "dataset": str(dataset),
-        "sample_count": len(results),
-        "summary": _tier_summary(results),
-        "results": results,
-    }
-    out_path = work_dir / "ai_test_report.json"
-    out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"\nwrote {out_path}")
-    for tier, s in report["summary"].items():
-        print(
-            f"  {tier}: {s['ready']}/{s['total']} ready "
-            f"(clarify={s['needs_clarify']} fail={s['failed']} avg_score={s['avg_verify_score']})"
-        )
+            print(f"[ai-test/{backend}] {sample.get('tier')}/{sample.get('filename')} …", flush=True)
+            if args.gate == "api":
+                row = await eval_sample_api(
+                    pdf,
+                    sample,
+                    factory_url=args.factory_url,
+                    tenant_id=args.tenant_id,
+                )
+            else:
+                row = await eval_sample_hybrid(
+                    pdf,
+                    sample,
+                    tenant_id=args.tenant_id,
+                    product=args.product,
+                    genius_url=vision_url or args.genius_url,
+                    ingest_url=args.ingest_url,
+                    work_dir=backend_dir,
+                    dpi=args.dpi,
+                    max_pages=args.max_pages,
+                    max_redo=args.max_redo,
+                    local_render=args.local_render,
+                )
+            results.append(row)
+            mark = "OK" if row.get("ok") else row.get("status", "FAIL")
+            print(f"  → {mark} family={row.get('part_family')} score={row.get('verify_score')}", flush=True)
+
+        report = {
+            "corpus": "ai-test-data",
+            "gate": args.gate,
+            "vision_backend": backend,
+            "dataset": str(dataset),
+            "sample_count": len(results),
+            "summary": _tier_summary(results),
+            "results": results,
+        }
+        out_name = "ai_test_report.json" if len(backends) == 1 else f"ai_test_report_{backend}.json"
+        out_path = backend_dir / out_name
+        out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"\nwrote {out_path}")
+        for tier, s in report["summary"].items():
+            print(
+                f"  {tier}: {s['ready']}/{s['total']} ready "
+                f"(clarify={s['needs_clarify']} fail={s['failed']} avg_score={s['avg_verify_score']})"
+            )
+        all_backend_reports[backend] = report["summary"]
+
+    last_results: list[dict[str, Any]] = []
+    if len(backends) == 1:
+        p = work_dir / "ai_test_report.json"
+        if p.is_file():
+            last_results = json.loads(p.read_text(encoding="utf-8")).get("results") or []
+    elif backends:
+        last = backends[-1]
+        p = work_dir / last / f"ai_test_report_{last}.json"
+        if p.is_file():
+            last_results = json.loads(p.read_text(encoding="utf-8")).get("results") or []
+
+    if len(backends) > 1:
+        abc = {
+            "corpus": "ai-test-data",
+            "mode": "abc",
+            "backends": backends,
+            "dataset": str(dataset),
+            "summary_by_backend": all_backend_reports,
+        }
+        abc_path = work_dir / "vision_abc_report.json"
+        abc_path.write_text(json.dumps(abc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        print(f"\n=== A/B/C summary → {abc_path} ===")
+        for b, summ in all_backend_reports.items():
+            total = sum(v.get("total", 0) for v in summ.values())
+            ready = sum(v.get("ready", 0) for v in summ.values())
+            rate = ready / total if total else 0.0
+            print(f"  {b}: {ready}/{total} ready ({rate:.1%})")
 
     if args.require_ready_rate > 0:
-        total = len(results)
-        ready = sum(1 for r in results if r.get("ok"))
+        total = len(last_results)
+        ready = sum(1 for r in last_results if r.get("ok"))
         rate = ready / total if total else 0.0
         if rate < args.require_ready_rate:
             print(f"FAIL ready_rate {rate:.2%} < {args.require_ready_rate:.2%}", file=sys.stderr)
@@ -442,6 +514,22 @@ def main() -> int:
     ap.add_argument("--max-redo", type=int, default=int(os.environ.get("FACTORY_VERIFY_MAX_REDO", "1")))
     ap.add_argument("--local-render", action="store_true", help="Use PyMuPDF instead of ingest /render")
     ap.add_argument("--require-ready-rate", type=float, default=0.0)
+    ap.add_argument(
+        "--vision-backend",
+        choices=list(VISION_BACKENDS),
+        default="",
+        help="Single backend override: gemma (26B), ernie (ERNIE 4.5 VL), genie (AgiBot/InternVL lane)",
+    )
+    ap.add_argument(
+        "--abc",
+        action="store_true",
+        help="Run A/B/C eval across vision backends (writes vision_abc_report.json)",
+    )
+    ap.add_argument(
+        "--backends",
+        default="gemma,ernie,genie",
+        help="Comma list for --abc (default: gemma,ernie,genie)",
+    )
     args = ap.parse_args()
     return asyncio.run(run_eval(args))
 

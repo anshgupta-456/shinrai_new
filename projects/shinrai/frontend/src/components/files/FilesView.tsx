@@ -87,6 +87,94 @@ function kindLabel(key: FileKindKey, locale: string): string {
     return locale === "ja" ? labels[key].ja : labels[key].en;
 }
 
+type FactoryFolderId = "all" | "inbox" | "drawings" | "specs" | "quotes" | "cad" | "benchmark";
+
+const FACTORY_FOLDERS: Array<{
+    id: FactoryFolderId;
+    path: string;
+    label: { en: string; ja: string };
+    detail: { en: string; ja: string };
+}> = [
+    {
+        id: "all",
+        path: "/Factory",
+        label: { en: "All factory files", ja: "全Factoryファイル" },
+        detail: { en: "Everything visible to the Factory product", ja: "Factoryプロダクトで見える全資料" },
+    },
+    {
+        id: "inbox",
+        path: "/Factory/01_RFQ_Inbox",
+        label: { en: "RFQ inbox", ja: "RFQ受付" },
+        detail: { en: "Emails, order sheets, and fresh attachments", ja: "メール、注文書、新規添付" },
+    },
+    {
+        id: "drawings",
+        path: "/Factory/02_Drawings",
+        label: { en: "Drawings", ja: "図面" },
+        detail: { en: "PDF scans, sketches, and image drawings", ja: "PDFスキャン、スケッチ、画像図面" },
+    },
+    {
+        id: "specs",
+        path: "/Factory/03_Specs",
+        label: { en: "Specs", ja: "仕様" },
+        detail: { en: "Materials, tolerances, process notes", ja: "材質、公差、工程メモ" },
+    },
+    {
+        id: "quotes",
+        path: "/Factory/04_Quotes",
+        label: { en: "Quote history", ja: "見積履歴" },
+        detail: { en: "Past mitsumori PDFs, XLSX, and evidence", ja: "過去見積PDF/XLSXと根拠" },
+    },
+    {
+        id: "cad",
+        path: "/Factory/05_CAD_Output",
+        label: { en: "CAD output", ja: "CAD成果物" },
+        detail: { en: "OpenSCAD, STEP, STL, and generated previews", ja: "OpenSCAD、STEP、STL、生成プレビュー" },
+    },
+    {
+        id: "benchmark",
+        path: "/Factory/99_AI_Test_Data",
+        label: { en: "AI test corpus", ja: "AIテストデータ" },
+        detail: { en: "Easy, standard, complex client corpus", ja: "簡単・普通・複雑の顧客コーパス" },
+    },
+];
+
+function factoryFolderLabel(locale: string, folder: (typeof FACTORY_FOLDERS)[number]): string {
+    return locale === "ja" ? folder.label.ja : folder.label.en;
+}
+
+function factoryFolderDetail(locale: string, folder: (typeof FACTORY_FOLDERS)[number]): string {
+    return locale === "ja" ? folder.detail.ja : folder.detail.en;
+}
+
+function factoryFoldersFor(row: FileRow): FactoryFolderId[] {
+    const meta = metaOf(row);
+    const text = `${row.name} ${row.kind} ${row.folder} ${row.meta}`.toLowerCase();
+    const ext = String(meta.blob_ext ?? row.name.split(".").pop() ?? "")
+        .toLowerCase()
+        .replace(/^\./, "");
+    const folders = new Set<FactoryFolderId>();
+
+    if (/aiテスト|テストデータ|簡単|普通|複雑|benchmark|eval|corpus/.test(text)) folders.add("benchmark");
+    if (/rfq|order|注文|依頼|inbox|mail|email/.test(text)) folders.add("inbox");
+    if (/quote|mitsumori|見積|quotation|estimate/.test(text)) folders.add("quotes");
+    if (/scad|openscad|step|stp|stl|glb|cad|model|mesh/.test(text) || /^(scad|step|stp|stl|glb)$/.test(ext)) {
+        folders.add("cad");
+    }
+    if (
+        row.kind === "pdf" ||
+        row.kind === "image" ||
+        /drawing|drawings|sketch|図面|製図|pdf|png|jpe?g|webp/.test(text) ||
+        /^(pdf|png|jpe?g|webp|tiff?)$/.test(ext)
+    ) {
+        folders.add("drawings");
+    }
+    if (folders.size === 0 || /spec|仕様|material|材質|tolerance|公差|process|工程/.test(text)) {
+        folders.add("specs");
+    }
+    return Array.from(folders);
+}
+
 function FileKindIcon({ kind }: { kind: FileKindKey }) {
     const cls = "files-kind-icon";
     switch (kind) {
@@ -213,10 +301,12 @@ export function FilesView({
     viewerOpen?: boolean;
 }) {
     const { session, product, locale, messages } = useApp();
+    const factoryMode = product === "factory" && !kindFilter;
     const [rows, setRows] = useState<FileRow[]>([]);
     const [loading, setLoading] = useState(true);
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [focusIndex, setFocusIndex] = useState<number | null>(null);
+    const [factoryFolder, setFactoryFolder] = useState<FactoryFolderId>("all");
     const [upload, setUpload] = useState<{
         name: string;
         progress: number;
@@ -268,6 +358,30 @@ export function FilesView({
         [kindFilter?.join(",")], // eslint-disable-line react-hooks/exhaustive-deps
     );
 
+    const displayedRows = useMemo(
+        () =>
+            factoryMode && factoryFolder !== "all"
+                ? rows.filter((row) => factoryFoldersFor(row).includes(factoryFolder))
+                : rows,
+        [factoryFolder, factoryMode, rows],
+    );
+
+    const factoryFolderCounts = useMemo(() => {
+        const counts = new Map<FactoryFolderId, number>();
+        for (const folder of FACTORY_FOLDERS) counts.set(folder.id, folder.id === "all" ? rows.length : 0);
+        for (const row of rows) {
+            for (const folderId of factoryFoldersFor(row)) {
+                counts.set(folderId, (counts.get(folderId) ?? 0) + 1);
+            }
+        }
+        return counts;
+    }, [rows]);
+
+    const activeFactoryFolder = useMemo(
+        () => FACTORY_FOLDERS.find((folder) => folder.id === factoryFolder) ?? FACTORY_FOLDERS[0],
+        [factoryFolder],
+    );
+
     const refresh = useCallback(async () => {
         if (!opts) return;
         setLoading(true);
@@ -301,6 +415,10 @@ export function FilesView({
         const t = window.setTimeout(() => setIngestSuccess(null), 6000);
         return () => window.clearTimeout(t);
     }, [ingestSuccess]);
+
+    useEffect(() => {
+        setFocusIndex(null);
+    }, [factoryFolder]);
 
     const selectRow = useCallback(
         (row: FileRow, index: number) => {
@@ -395,23 +513,23 @@ export function FilesView({
 
     const moveFocus = useCallback(
         (delta: number) => {
-            if (rows.length === 0) return;
+            if (displayedRows.length === 0) return;
             setFocusIndex((prev) => {
-                const idx = prev ?? (delta > 0 ? -1 : rows.length);
-                const next = Math.max(0, Math.min(rows.length - 1, idx + delta));
-                document.getElementById(`files-row-${rows[next].file_id}`)?.scrollIntoView({
+                const idx = prev ?? (delta > 0 ? -1 : displayedRows.length);
+                const next = Math.max(0, Math.min(displayedRows.length - 1, idx + delta));
+                document.getElementById(`files-row-${displayedRows[next].file_id}`)?.scrollIntoView({
                     block: "nearest",
                 });
                 return next;
             });
         },
-        [rows],
+        [displayedRows],
     );
 
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
             if (viewerOpen || pendingDeleteId || isTypingTarget(document.activeElement)) return;
-            if (rows.length === 0) return;
+            if (displayedRows.length === 0) return;
 
             if (e.key === "ArrowDown") {
                 e.preventDefault();
@@ -425,7 +543,7 @@ export function FilesView({
             }
             if (e.key === "Enter" && focusIndex !== null) {
                 e.preventDefault();
-                const row = rows[focusIndex];
+                const row = displayedRows[focusIndex];
                 if (row) selectRow(row, focusIndex);
             }
             if (e.key === "Escape" && selectedId) {
@@ -438,22 +556,150 @@ export function FilesView({
         };
         window.addEventListener("keydown", onKeyDown);
         return () => window.removeEventListener("keydown", onKeyDown);
-    }, [viewerOpen, pendingDeleteId, rows, focusIndex, selectedId, moveFocus, selectRow, onSelect]);
+    }, [viewerOpen, pendingDeleteId, displayedRows, focusIndex, selectedId, moveFocus, selectRow, onSelect]);
 
     useEffect(() => {
-        if (focusIndex === null || rows.length === 0) return;
-        const row = rows[focusIndex];
+        if (focusIndex === null || displayedRows.length === 0) return;
+        const row = displayedRows[focusIndex];
         if (!row) return;
         document
             .getElementById(`files-row-${row.file_id}`)
             ?.querySelector<HTMLElement>('[role="option"]')
             ?.focus({ preventScroll: true });
-    }, [focusIndex, rows]);
+    }, [focusIndex, displayedRows]);
 
-    const focusedId = focusIndex !== null && rows[focusIndex] ? rows[focusIndex].file_id : null;
+    const focusedId = focusIndex !== null && displayedRows[focusIndex] ? displayedRows[focusIndex].file_id : null;
+    const fileList = loading ? (
+        <SkeletonFileList count={6} />
+    ) : rows.length === 0 ? (
+        <EmptyState
+            icon={<NavIconFiles className="h-7 w-7" />}
+            title={copy.emptyTitle}
+            description={copy.emptyBody}
+            className="files-empty"
+        />
+    ) : displayedRows.length === 0 ? (
+        <div className="factory-folder-empty">
+            <NavIconFiles className="h-7 w-7" />
+            <h3>{locale === "ja" ? "このフォルダは空です" : "This folder is empty"}</h3>
+            <p>
+                {locale === "ja"
+                    ? "ファイル名、種類、メタデータから自動分類しています。必要ならAll factory filesで確認してください。"
+                    : "Files are classified from name, type, and metadata. Use All factory files if you need to see everything."}
+            </p>
+        </div>
+    ) : (
+        <div className="files-table-wrap shinrai-card">
+            <ul
+                ref={listRef}
+                className="files-file-list stagger-in"
+                role="listbox"
+                aria-label={messages.files}
+                tabIndex={-1}
+            >
+                {displayedRows.map((r, index) => {
+                    const chunks = chunksOf(r);
+                    const status = statusOf(r);
+                    const kind = fileKindKey(r);
+                    const isSelected = selectedId === r.file_id;
+                    const isFocused = focusedId === r.file_id;
+                    const confirming = pendingDeleteId === r.file_id;
+
+                    return (
+                        <li key={r.file_id} id={`files-row-${r.file_id}`} role="presentation">
+                            <div
+                                role="option"
+                                aria-selected={isSelected || isFocused}
+                                className={`files-file-row ${isSelected ? "files-file-row-selected" : ""} ${
+                                    isFocused ? "files-file-row-focused" : ""
+                                }`}
+                                onClick={() => selectRow(r, index)}
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                        e.preventDefault();
+                                        selectRow(r, index);
+                                    }
+                                }}
+                                tabIndex={isFocused ? 0 : -1}
+                            >
+                                <span className="files-file-icon-wrap" aria-hidden="true">
+                                    <FileKindIcon kind={kind} />
+                                </span>
+                                <div className="files-file-main">
+                                    <span className="files-file-name">{displayName(r)}</span>
+                                    <span className="files-file-meta">
+                                        <span className="files-file-kind">{kindLabel(kind, locale)}</span>
+                                        <span className="files-file-sep" aria-hidden="true">
+                                            ·
+                                        </span>
+                                        <span className="files-file-size tabular">
+                                            {fmtBytes(r.size_bytes)}
+                                        </span>
+                                        {factoryMode && (
+                                            <>
+                                                <span className="files-file-sep" aria-hidden="true">
+                                                    ·
+                                                </span>
+                                                <span>{factoryFoldersFor(r).map((id) => FACTORY_FOLDERS.find((f) => f.id === id)?.path.split("/").pop()).filter(Boolean).join(", ")}</span>
+                                            </>
+                                        )}
+                                    </span>
+                                </div>
+                                {chunks !== null && chunks > 0 && (
+                                    <span className="files-chunks-badge">{copy.indexedBadge(chunks)}</span>
+                                )}
+                                {status === "processing" && (
+                                    <span className="files-chunks-badge">{copy.processingBadge}</span>
+                                )}
+                                {status === "failed" && (
+                                    <span className="files-chunks-badge">{copy.failedBadge}</span>
+                                )}
+                                <div className="files-file-actions">
+                                    {confirming ? (
+                                        <div className="files-delete-confirm" onClick={(e) => e.stopPropagation()}>
+                                            <p className="files-delete-confirm-text">{copy.deleteConfirm}</p>
+                                            <p className="files-delete-confirm-warn">{copy.deleteWarn}</p>
+                                            <div className="files-delete-confirm-btns">
+                                                <button
+                                                    type="button"
+                                                    className="shinrai-btn shinrai-btn-ghost files-delete-cancel"
+                                                    onClick={() => setPendingDeleteId(null)}
+                                                >
+                                                    {copy.cancel}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="shinrai-btn files-delete-confirm-btn"
+                                                    onClick={() => void remove(r.file_id)}
+                                                >
+                                                    {copy.confirmDelete}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <button
+                                            type="button"
+                                            className="files-delete-btn"
+                                            aria-label={messages.deleteFile}
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                setPendingDeleteId(r.file_id);
+                                            }}
+                                        >
+                                            ✕
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        </li>
+                    );
+                })}
+            </ul>
+        </div>
+    );
 
     return (
-        <div className="files-view space-y-4">
+        <div className={`files-view space-y-4 ${factoryMode ? "files-view-factory" : ""}`}>
             <div
                 className={`files-upload-zone ${dragOver ? "files-upload-zone-active" : ""} ${
                     upload ? "files-upload-zone-busy" : ""
@@ -528,126 +774,43 @@ export function FilesView({
                 </p>
             )}
 
-            {loading ? (
-                <SkeletonFileList count={6} />
-            ) : rows.length === 0 ? (
-                <EmptyState
-                    icon={<NavIconFiles className="h-7 w-7" />}
-                    title={copy.emptyTitle}
-                    description={copy.emptyBody}
-                    className="files-empty"
-                />
-            ) : (
-                <div className="files-table-wrap shinrai-card">
-                    <ul
-                        ref={listRef}
-                        className="files-file-list stagger-in"
-                        role="listbox"
-                        aria-label={messages.files}
-                        tabIndex={-1}
-                    >
-                        {rows.map((r, index) => {
-                            const chunks = chunksOf(r);
-                            const status = statusOf(r);
-                            const kind = fileKindKey(r);
-                            const isSelected = selectedId === r.file_id;
-                            const isFocused = focusedId === r.file_id;
-                            const confirming = pendingDeleteId === r.file_id;
-
-                            return (
-                                <li key={r.file_id} id={`files-row-${r.file_id}`} role="presentation">
-                                    <div
-                                        role="option"
-                                        aria-selected={isSelected || isFocused}
-                                        className={`files-file-row ${isSelected ? "files-file-row-selected" : ""} ${
-                                            isFocused ? "files-file-row-focused" : ""
-                                        }`}
-                                        onClick={() => selectRow(r, index)}
-                                        onKeyDown={(e) => {
-                                            if (e.key === "Enter" || e.key === " ") {
-                                                e.preventDefault();
-                                                selectRow(r, index);
-                                            }
-                                        }}
-                                        tabIndex={isFocused ? 0 : -1}
-                                    >
-                                        <span className="files-file-icon-wrap" aria-hidden="true">
-                                            <FileKindIcon kind={kind} />
-                                        </span>
-                                        <div className="files-file-main">
-                                            <span className="files-file-name">{displayName(r)}</span>
-                                            <span className="files-file-meta">
-                                                <span className="files-file-kind">{kindLabel(kind, locale)}</span>
-                                                <span className="files-file-sep" aria-hidden="true">
-                                                    ·
-                                                </span>
-                                                <span className="files-file-size tabular">
-                                                    {fmtBytes(r.size_bytes)}
-                                                </span>
-                                            </span>
-                                        </div>
-                                        {chunks !== null && chunks > 0 && (
-                                            <span className="files-chunks-badge">
-                                                {copy.indexedBadge(chunks)}
-                                            </span>
-                                        )}
-                                        {status === "processing" && (
-                                            <span className="files-chunks-badge">
-                                                {copy.processingBadge}
-                                            </span>
-                                        )}
-                                        {status === "failed" && (
-                                            <span className="files-chunks-badge">{copy.failedBadge}</span>
-                                        )}
-                                        <div className="files-file-actions">
-                                            {confirming ? (
-                                                <div
-                                                    className="files-delete-confirm"
-                                                    onClick={(e) => e.stopPropagation()}
-                                                >
-                                                    <p className="files-delete-confirm-text">
-                                                        {copy.deleteConfirm}
-                                                    </p>
-                                                    <p className="files-delete-confirm-warn">
-                                                        {copy.deleteWarn}
-                                                    </p>
-                                                    <div className="files-delete-confirm-btns">
-                                                        <button
-                                                            type="button"
-                                                            className="shinrai-btn shinrai-btn-ghost files-delete-cancel"
-                                                            onClick={() => setPendingDeleteId(null)}
-                                                        >
-                                                            {copy.cancel}
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="shinrai-btn files-delete-confirm-btn"
-                                                            onClick={() => void remove(r.file_id)}
-                                                        >
-                                                            {copy.confirmDelete}
-                                                        </button>
-                                                    </div>
-                                                </div>
-                                            ) : (
-                                                <button
-                                                    type="button"
-                                                    className="files-delete-btn"
-                                                    aria-label={messages.deleteFile}
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setPendingDeleteId(r.file_id);
-                                                    }}
-                                                >
-                                                    ✕
-                                                </button>
-                                            )}
-                                        </div>
-                                    </div>
-                                </li>
-                            );
-                        })}
-                    </ul>
+            {factoryMode ? (
+                <div className="factory-files-explorer">
+                    <aside className="factory-files-tree" aria-label={locale === "ja" ? "Factoryフォルダ" : "Factory folders"}>
+                        <div className="factory-files-tree-heading">
+                            <span className="factory-section-kicker">{locale === "ja" ? "Folders" : "Folders"}</span>
+                            <strong>/Factory</strong>
+                        </div>
+                        <div className="factory-files-tree-list">
+                            {FACTORY_FOLDERS.map((folder) => (
+                                <button
+                                    key={folder.id}
+                                    type="button"
+                                    className={`factory-folder-node ${factoryFolder === folder.id ? "factory-folder-node-active" : ""}`}
+                                    onClick={() => setFactoryFolder(folder.id)}
+                                >
+                                    <span className="factory-folder-glyph" aria-hidden="true" />
+                                    <span className="factory-folder-copy">
+                                        <span>{factoryFolderLabel(locale, folder)}</span>
+                                        <small>{factoryFolderDetail(locale, folder)}</small>
+                                    </span>
+                                    <span className="factory-folder-count tabular">
+                                        {factoryFolderCounts.get(folder.id) ?? 0}
+                                    </span>
+                                </button>
+                            ))}
+                        </div>
+                    </aside>
+                    <section className="factory-files-main">
+                        <div className="factory-files-pathbar">
+                            <span>{locale === "ja" ? "現在の場所" : "Current location"}</span>
+                            <strong>{activeFactoryFolder.path}</strong>
+                        </div>
+                        {fileList}
+                    </section>
                 </div>
+            ) : (
+                fileList
             )}
         </div>
     );

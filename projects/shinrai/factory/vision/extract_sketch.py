@@ -442,6 +442,16 @@ async def extract_sketch_ir(
     model: str | None = None,
 ) -> ValidationResult:
     """Call on-prem vision model; validate SketchIR fail-closed."""
+    backend = os.environ.get("FACTORY_VISION_BACKEND", "gemma").strip().lower()
+    if backend in ("ernie", "ernie-vl", "ernie4.5"):
+        from extract_sketch_ernie import extract_sketch_ir_ernie
+
+        return await extract_sketch_ir_ernie(image_path, ernie_url=genius_url, model=model)
+    if backend in ("genie", "geniesim", "genie-sim"):
+        from extract_sketch_genie import extract_sketch_ir_genie
+
+        return await extract_sketch_ir_genie(image_path, genie_url=genius_url, model=model)
+
     url = (genius_url or DEFAULT_GENIUS_URL).rstrip("/") + "/chat/completions"
     model_name = model or DEFAULT_MODEL
 

@@ -1043,9 +1043,10 @@ describe("ShinraiDB — identity layer (users + memberships)", () => {
     });
     afterEach(() => db.close());
 
-    it("getUserByEmail null when no user (no demo seed by default)", () => {
-        // openDbAt does not set SHINRAI_ALLOW_DEV_LOGIN, so no demo user is seeded.
-        assert.equal(db.getUserByEmail("user@shinrai.shristyverse.com"), null);
+    it("getUserByEmail finds the always-seeded demo user on core boot", () => {
+        const u = db.getUserByEmail("user@shinrai.shristyverse.com");
+        assert.ok(u);
+        assert.equal(u?.user_id, "demo-user-0001");
     });
 
     it("ensureDemoUser seeds the demo user + corp/edu/factory memberships, idempotently", () => {
@@ -1102,40 +1103,20 @@ describe("ShinraiDB — identity layer (users + memberships)", () => {
 
 // ── demo-user seeding on construction (SHINRAI_ALLOW_DEV_LOGIN) ─────────────────
 
-describe("ShinraiDatabase construction — demo seed gated by SHINRAI_ALLOW_DEV_LOGIN", () => {
-    let saved: string | undefined;
+describe("ShinraiDatabase construction — demo user always seeded on core plane", () => {
     let tmp: string;
     beforeEach(() => {
-        saved = process.env.SHINRAI_ALLOW_DEV_LOGIN;
         tmp = mkdtempSync(join(tmpdir(), "shinrai-seed-"));
     });
     afterEach(() => {
-        if (saved === undefined) delete process.env.SHINRAI_ALLOW_DEV_LOGIN;
-        else process.env.SHINRAI_ALLOW_DEV_LOGIN = saved;
         rmSync(tmp, { recursive: true, force: true });
     });
 
-    it("does NOT seed the demo user when the flag is unset (GA default)", () => {
-        delete process.env.SHINRAI_ALLOW_DEV_LOGIN;
-        const db = openDbAt(join(tmp, "noseed.db"));
-        assert.equal(db.getUserByEmail("user@shinrai.shristyverse.com"), null);
-        db.close();
-    });
-
-    it("seeds the demo user when SHINRAI_ALLOW_DEV_LOGIN=1", () => {
-        process.env.SHINRAI_ALLOW_DEV_LOGIN = "1";
+    it("always seeds the demo user on core DB open (idempotent)", () => {
         const db = openDbAt(join(tmp, "seeded.db"));
         const u = db.getUserByEmail("user@shinrai.shristyverse.com");
-        assert.ok(u, "demo user must exist when dev-login is enabled");
-        // and the seeded credential verifies
+        assert.ok(u, "demo user must exist on core boot");
         assert.ok(db.verifyUserPassword("user@shinrai.shristyverse.com", "password123"));
-        db.close();
-    });
-
-    it("does NOT seed when the flag is any value other than exactly '1'", () => {
-        process.env.SHINRAI_ALLOW_DEV_LOGIN = "true";
-        const db = openDbAt(join(tmp, "notrue.db"));
-        assert.equal(db.getUserByEmail("user@shinrai.shristyverse.com"), null);
         db.close();
     });
 
