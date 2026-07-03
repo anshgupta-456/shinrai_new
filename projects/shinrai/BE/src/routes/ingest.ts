@@ -23,11 +23,77 @@ const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const SIDECAR_TIMEOUT_MS = 300_000;
 const BRAIN_TIMEOUT_MS = 120_000;
 const MAX_INDEX_CHUNKS = 400;
+const SUPPORTED_DOCUMENT_EXTS = new Set([
+    ".csv",
+    ".doc",
+    ".docx",
+    ".htm",
+    ".html",
+    ".jpeg",
+    ".jpg",
+    ".json",
+    ".md",
+    ".pdf",
+    ".png",
+    ".ppt",
+    ".pptx",
+    ".txt",
+    ".webp",
+    ".xls",
+    ".xlsx",
+    ".xml",
+    ".yaml",
+    ".yml",
+]);
+const DOCUMENT_INGEST_CONCURRENCY = Math.max(
+    1,
+    Math.min(Number(process.env.SHINRAI_DOCUMENT_INGEST_CONCURRENCY) || 1, 4),
+);
 
 // ONE ingest entry across modalities (the OmniParse pattern, natively):
 // audio routes to the on-prem ASR sidecar instead of the doc sidecar.
 const AUDIO_EXTS = MEETING_AUDIO_EXT_SET;
 const ASR_TIMEOUT_MS = 30 * 60 * 1000;
+
+type QueuedDocumentJob = {
+    tenant: string;
+    product: Product;
+    fileId: string;
+    filename: string;
+    kind: string;
+    folder: string;
+    bytes: Buffer;
+    blobExt: string;
+};
+
+const documentQueue: QueuedDocumentJob[] = [];
+let documentJobsRunning = 0;
+let unlimitedOcrChain: Promise<void> = Promise.resolve();
+
+function enqueueDocumentIngestJob(job: QueuedDocumentJob): void {
+    documentQueue.push(job);
+    drainDocumentIngestQueue();
+}
+
+function drainDocumentIngestQueue(): void {
+    while (documentJobsRunning < DOCUMENT_INGEST_CONCURRENCY) {
+        const job = documentQueue.shift();
+        if (!job) return;
+        documentJobsRunning += 1;
+        void documentIngestJob(job).finally(() => {
+            documentJobsRunning = Math.max(0, documentJobsRunning - 1);
+            drainDocumentIngestQueue();
+        });
+    }
+}
+
+function enqueueUnlimitedOcrEnrichment(job: QueuedDocumentJob): void {
+    unlimitedOcrChain = unlimitedOcrChain
+        .catch(() => {
+            /* keep the enrichment queue alive */
+        })
+        .then(() => enrichDocumentWithUnlimitedOcr(job));
+}
 
 function asrUrl(): string {
     return (process.env.SHINRAI_ASR_URL || "http://asr:8211").replace(/\/+$/, "");
@@ -180,6 +246,203 @@ async function audioIngestJob(opts: {
     }
 }
 
+async function documentIngestJob(opts: {
+    tenant: string;
+    product: Product;
+    fileId: string;
+    filename: string;
+    kind: string;
+    folder: string;
+    bytes: Buffer;
+    blobExt: string;
+}): Promise<void> {
+    const { tenant, product, fileId, filename, kind, folder, bytes, blobExt } = opts;
+    const h = openNs(tenant, product);
+    const updateRow = (meta: Record<string, unknown>) => {
+        const row = h.getFile(fileId);
+        if (!row) return;
+        h.deleteFile(fileId);
+        h.insertFile({
+            ...row,
+            name: filename,
+            kind,
+            folder,
+            size_bytes: bytes.length,
+            meta: JSON.stringify(meta),
+        });
+    };
+    try {
+        const form = new FormData();
+        form.set("tenant_id", tenant);
+        form.set("product", product);
+        form.set("file", new Blob([new Uint8Array(bytes)]), filename);
+        const r = await fetch(`${sidecarUrl()}/ingest`, {
+            method: "POST",
+            body: form,
+            signal: AbortSignal.timeout(SIDECAR_TIMEOUT_MS),
+        });
+        if (!r.ok) {
+            updateRow({ status: "failed", blob_ext: blobExt, reason: `ingest ${r.status}` });
+            return;
+        }
+        const parsed = (await r.json()) as {
+            chunks?: unknown[];
+            regions?: unknown[];
+            page_count?: unknown;
+            ocr_used?: unknown;
+            source_kind?: unknown;
+        };
+        const chunks = Array.isArray(parsed.chunks) ? parsed.chunks : [];
+
+        const norm = (s: string) => s.replace(/\s+/g, "");
+        const regions = (Array.isArray(parsed.regions) ? parsed.regions : [])
+            .map((region) => (region ?? {}) as Record<string, unknown>)
+            .filter(
+                (region) =>
+                    typeof region.page_number === "number" &&
+                    Array.isArray(region.bbox) &&
+                    region.bbox.length === 4 &&
+                    typeof region.content === "string" &&
+                    norm(region.content).length >= 8,
+            );
+        const bboxFor = (content: string, page: number): number[] | null => {
+            const hay = norm(content);
+            let box: number[] | null = null;
+            for (const region of regions) {
+                if (region.page_number !== page) continue;
+                if (!hay.includes(norm(region.content as string).slice(0, 30))) continue;
+                const b = (region.bbox as number[]).map(Number);
+                box = box
+                    ? [
+                          Math.min(box[0], b[0]),
+                          Math.min(box[1], b[1]),
+                          Math.max(box[2], b[2]),
+                          Math.max(box[3], b[3]),
+                      ]
+                    : b;
+            }
+            if (box) return box;
+            let pageBox: number[] | null = null;
+            for (const region of regions) {
+                if (region.page_number !== page) continue;
+                const b = (region.bbox as number[]).map(Number);
+                pageBox = pageBox
+                    ? [
+                          Math.min(pageBox[0], b[0]),
+                          Math.min(pageBox[1], b[1]),
+                          Math.max(pageBox[2], b[2]),
+                          Math.max(pageBox[3], b[3]),
+                      ]
+                    : b;
+            }
+            return pageBox;
+        };
+
+        let chunksIndexed = 0;
+        if (brainBaseUrl(product) !== null && chunks.length > 0) {
+            const idxChunks = chunks
+                .slice(0, MAX_INDEX_CHUNKS)
+                .map((chunk, i) => {
+                    const o = (chunk ?? {}) as Record<string, unknown>;
+                    const content =
+                        typeof o.text === "string"
+                            ? o.text
+                            : typeof o.content === "string"
+                              ? o.content
+                              : "";
+                    const page = typeof o.page_start === "number" ? o.page_start : 1;
+                    return {
+                        index: i,
+                        content,
+                        char_start: typeof o.char_start === "number" ? o.char_start : 0,
+                        char_end: typeof o.char_end === "number" ? o.char_end : 0,
+                        page_start: page,
+                        page_end: typeof o.page_end === "number" ? o.page_end : page,
+                        bbox: content ? bboxFor(content, page) : null,
+                    };
+                })
+                .filter((chunk) => chunk.content.trim().length > 0);
+            if (idxChunks.length > 0) {
+                const indexed = await index(
+                    tenant,
+                    product,
+                    { document_id: fileId, title: filename, chunks: idxChunks },
+                    { warnTag: "ingest-proxy", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
+                );
+                if (indexed) chunksIndexed = indexed.chunks_indexed;
+            }
+        }
+        updateRow({
+            status: "done",
+            ...(chunksIndexed > 0 ? { chunks_indexed: chunksIndexed } : {}),
+            blob_ext: blobExt,
+            ...(typeof parsed.page_count === "number" ? { page_count: parsed.page_count } : {}),
+            ...(typeof parsed.ocr_used === "boolean" ? { ocr_used: parsed.ocr_used } : {}),
+            ...(typeof parsed.source_kind === "string" ? { source_kind: parsed.source_kind } : {}),
+        });
+        enqueueUnlimitedOcrEnrichment(opts);
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.error("[ingest-proxy] async document job failed:", err);
+        updateRow({
+            status: "failed",
+            blob_ext: blobExt,
+            reason: err instanceof Error ? err.message.slice(0, 200) : "processing error",
+        });
+    }
+}
+
+async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<void> {
+    const { tenant, product, fileId, filename, bytes } = opts;
+    if (brainBaseUrl(product) === null) return;
+    const chunks = await unlimitedOcrChunks(bytes, filename);
+    if (!chunks?.length) return;
+    const idxChunks = chunks
+        .slice(0, MAX_INDEX_CHUNKS)
+        .map((chunk, i) => {
+            const o = (chunk ?? {}) as Record<string, unknown>;
+            const content =
+                typeof o.text === "string" ? o.text : typeof o.content === "string" ? o.content : "";
+            const page = typeof o.page_start === "number" ? o.page_start : 1;
+            return {
+                index: i,
+                content,
+                char_start: typeof o.char_start === "number" ? o.char_start : 0,
+                char_end: typeof o.char_end === "number" ? o.char_end : 0,
+                page_start: page,
+                page_end: typeof o.page_end === "number" ? o.page_end : page,
+                bbox: null,
+            };
+        })
+        .filter((chunk) => chunk.content.trim().length > 0);
+    if (!idxChunks.length) return;
+    const indexed = await index(
+        tenant,
+        product,
+        { document_id: fileId, title: filename, chunks: idxChunks },
+        { warnTag: "ingest-unlimited-ocr", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
+    );
+    if (!indexed) return;
+    const h = openNs(tenant, product);
+    const row = h.getFile(fileId);
+    if (!row) return;
+    let meta: Record<string, unknown> = {};
+    try {
+        meta = JSON.parse(row.meta || "{}") as Record<string, unknown>;
+    } catch {
+        meta = {};
+    }
+    h.deleteFile(fileId);
+    h.insertFile({
+        ...row,
+        meta: JSON.stringify({
+            ...meta,
+            chunks_indexed: indexed.chunks_indexed,
+            unlimited_ocr_enriched: true,
+        }),
+    });
+}
+
 export function ingestRouter(): Router {
     const router = Router();
 
@@ -236,6 +499,41 @@ export function ingestRouter(): Router {
                 });
                 void audioIngestJob({ tenant, product, fileId, filename, bytes, blobOk });
                 res.status(201).json({ file, chunks_indexed: 0, transcribing: true });
+                return;
+            }
+            if (!SUPPORTED_DOCUMENT_EXTS.has(earlyExt)) {
+                res.status(415).json({
+                    error: "unsupported_file_type",
+                    message: `${earlyExt || "extensionless"} uploads are not supported`,
+                });
+                return;
+            }
+
+            if (req.query.async === "1") {
+                const fileId = `file_${randomUUID().replace(/-/g, "").slice(0, 20)}`;
+                const ext = earlyExt;
+                let blobStored = false;
+                try {
+                    putBlob(tenant, product, fileId, ext, bytes);
+                    blobStored = true;
+                } catch (err) {
+                    // eslint-disable-next-line no-console
+                    console.warn("[ingest-proxy] blob store failed before async parse:", err);
+                }
+                const h = openNs(tenant, product);
+                const file = h.insertFile({
+                    file_id: fileId,
+                    name: filename,
+                    kind,
+                    folder,
+                    size_bytes: bytes.length,
+                    meta: JSON.stringify({
+                        status: "processing",
+                        ...(blobStored ? { blob_ext: ext } : {}),
+                    }),
+                });
+                enqueueDocumentIngestJob({ tenant, product, fileId, filename, kind, folder, bytes, blobExt: ext });
+                res.status(202).json({ file, chunks_indexed: 0, processing: true });
                 return;
             }
 

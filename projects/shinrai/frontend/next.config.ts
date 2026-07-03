@@ -13,6 +13,7 @@ const securityHeaders = [
             "font-src 'self' data:",
             "connect-src 'self' https://shinrai-api.shristyverse.com http://localhost:3001 http://127.0.0.1:3001",
             "frame-src 'self' blob:",
+            "object-src 'self' blob:",
             "frame-ancestors 'none'",
             "media-src 'self' blob: data:",
             "worker-src 'self' blob:",

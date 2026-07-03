@@ -10,9 +10,67 @@ import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 const FACTORY_TIMEOUT_MS = 180_000;
+const RENDER_TIMEOUT_MS = 60_000;
+const MAX_SOURCE_PREVIEW_PAGES = Number.parseInt(process.env.SHINRAI_FACTORY_SOURCE_PREVIEW_PAGES || "50", 10);
+const SOURCE_PREVIEW_DPI = Number.parseInt(process.env.SHINRAI_FACTORY_SOURCE_PREVIEW_DPI || "300", 10);
 
 function factoryUrl(): string {
     return (process.env.SHINRAI_FACTORY_URL || "http://factory:8420").replace(/\/+$/, "");
+}
+
+function ingestUrl(): string {
+    return (process.env.SHINRAI_INGEST_URL || "http://127.0.0.1:8209").replace(/\/+$/, "");
+}
+
+async function renderPdfPage(
+    bytes: Buffer,
+    filename: string,
+    page: number,
+): Promise<{ bytes: Buffer; widthPts: number; heightPts: number; pageCount: number }> {
+    const form = new FormData();
+    form.set("page", String(page));
+    form.set("dpi", String(SOURCE_PREVIEW_DPI));
+    form.set("file", new Blob([new Uint8Array(bytes)]), filename);
+    const rendered = await fetch(`${ingestUrl()}/render`, {
+        method: "POST",
+        body: form,
+        signal: AbortSignal.timeout(RENDER_TIMEOUT_MS),
+    });
+    if (!rendered.ok) {
+        const detail = await rendered.text();
+        throw new Error(`pdf render ${rendered.status}: ${detail.slice(0, 200)}`);
+    }
+    return {
+        bytes: Buffer.from(await rendered.arrayBuffer()),
+        widthPts: Number.parseFloat(rendered.headers.get("x-page-width-pts") || "0"),
+        heightPts: Number.parseFloat(rendered.headers.get("x-page-height-pts") || "0"),
+        pageCount: Number.parseInt(rendered.headers.get("x-page-count") || "1", 10),
+    };
+}
+
+async function renderSourcePages(bytes: Buffer, filename: string) {
+    const first = await renderPdfPage(bytes, filename, 1);
+    const total = Math.max(1, first.pageCount || 1);
+    const limit = Math.max(1, MAX_SOURCE_PREVIEW_PAGES);
+    const pageTotal = Math.min(total, limit);
+    const pages = [
+        {
+            page: 1,
+            widthPts: first.widthPts,
+            heightPts: first.heightPts,
+            dataUrl: `data:image/png;base64,${first.bytes.toString("base64")}`,
+        },
+    ];
+    for (let page = 2; page <= pageTotal; page += 1) {
+        const rendered = await renderPdfPage(bytes, filename, page);
+        pages.push({
+            page,
+            widthPts: rendered.widthPts,
+            heightPts: rendered.heightPts,
+            dataUrl: `data:image/png;base64,${rendered.bytes.toString("base64")}`,
+        });
+    }
+    return { pageCount: total, truncated: total > pageTotal, pages };
 }
 
 function requireFactoryProduct(req: Request, res: Response): boolean {
@@ -40,6 +98,34 @@ function validJobId(req: Request, res: Response): string | null {
 
 export function factoryRouter(): Router {
     const router = Router();
+
+    router.post(
+        "/factory/source-pages",
+        requireAuth,
+        raw({ type: () => true, limit: MAX_UPLOAD_BYTES }),
+        async (req, res) => {
+            if (!requireFactoryProduct(req, res)) return;
+            const filename =
+                typeof req.query.filename === "string" && req.query.filename.trim()
+                    ? req.query.filename.trim()
+                    : "sketch.pdf";
+            const bytes = req.body as Buffer;
+            if (!bytes?.length) {
+                res.status(400).json({ error: "bad_request", message: "empty upload" });
+                return;
+            }
+            if (!filename.toLowerCase().endsWith(".pdf")) {
+                res.status(415).json({ error: "unsupported_media_type", message: "source preview pages require PDF" });
+                return;
+            }
+            try {
+                res.json(await renderSourcePages(bytes, filename));
+            } catch (err) {
+                console.error("[factory-source-preview]", err);
+                res.status(502).json({ error: "source_preview_failed" });
+            }
+        },
+    );
 
     router.post(
         "/factory/jobs",

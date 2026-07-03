@@ -42,7 +42,7 @@ from shinrai_gbrain.guards import (
 # Module constants / contract surface                                          #
 # --------------------------------------------------------------------------- #
 def test_module_constants_are_the_frozen_contract():
-    assert VALID_PRODUCTS == frozenset({"corporate", "education"})
+    assert VALID_PRODUCTS == frozenset({"corporate", "education", "factory"})
     assert isinstance(VALID_PRODUCTS, frozenset)  # immutable contract
     assert MAX_TENANT_LEN == 256
     assert MAX_DOC_ID_LEN == 256
@@ -127,11 +127,12 @@ def test_has_control_chars_boundary_exact():
 
 
 # --------------------------------------------------------------------------- #
-# require_ns — Edu⟂Corp separation primitive; exact strings only, fail-closed  #
+# require_ns — product separation primitive; exact strings only, fail-closed   #
 # --------------------------------------------------------------------------- #
-def test_require_ns_happy_both_products():
+def test_require_ns_happy_all_products():
     assert require_ns("tenant-corp-0001", "corporate") == ("tenant-corp-0001", "corporate")
     assert require_ns("tenant-edu-0001", "education") == ("tenant-edu-0001", "education")
+    assert require_ns("tenant-factory-0001", "factory") == ("tenant-factory-0001", "factory")
 
 
 def test_require_ns_accepts_japanese_tenant():
@@ -207,8 +208,8 @@ def test_require_ns_rejects_bad_product(product):
     with pytest.raises(GuardRejection) as e:
         require_ns("tenant-a", product)
     assert e.value.status_code == 422
-    assert e.value.detail_en == "product must be exactly 'corporate' or 'education'"
-    assert e.value.detail_ja == "product は 'corporate' または 'education' のみ有効です"
+    assert e.value.detail_en == "product must be exactly 'corporate', 'education', or 'factory'"
+    assert e.value.detail_ja == "product は 'corporate' / 'education' / 'factory' のみ有効です"
 
 
 def test_require_ns_tenant_checked_before_product():

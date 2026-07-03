@@ -109,6 +109,8 @@ async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: 
         if result.ir:
             job.ir = result.ir.model_dump()
         _save_job(job)
+        if job.status == JobStatus.NEEDS_CLARIFY and job.ir:
+            await _try_clarify_preview(job, job_dir, job.ir)
         return
 
     assert result.ir is not None
@@ -143,6 +145,36 @@ async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: 
         job.errors = [f"preview_unavailable: {exc}"]
 
     job.status = JobStatus.READY
+    _save_job(job)
+
+
+async def _try_clarify_preview(job: JobRecord, job_dir: Path, ir_dict: dict[str, Any] | None) -> None:
+    """Best-effort draft SCAD + PNG while job stays needs_clarify (P6.3). Fail-soft."""
+    if not ir_dict:
+        return
+    emit_ir = {**ir_dict, "clarify": []}
+    parsed = parse_sketch_ir(emit_ir)
+    if not parsed.ok or parsed.ir is None:
+        return
+    has_solid_op = any(getattr(op, "kind", "") in ("extrude", "revolve") for op in parsed.ir.ops)
+    if not has_solid_op and not parsed.ir.entities:
+        return
+    try:
+        scad = emit_openscad(parsed.ir)
+    except Exception:  # noqa: BLE001
+        return
+    job.scad = scad
+    (job_dir / "model.scad").write_text(scad, encoding="utf-8")
+    preview_path = job_dir / "preview.png"
+    if preview_path.exists():
+        preview_path.unlink()
+    try:
+        render_info = await _render_scad(scad, include_stl=False)
+        job.render_job_id = render_info.get("job_id")
+        if job.errors:
+            job.errors = [e for e in job.errors if not e.startswith("preview_unavailable:")]
+    except Exception as exc:  # noqa: BLE001
+        job.errors = list(job.errors or []) + [f"preview_unavailable: {exc}"]
     _save_job(job)
 
 
@@ -282,8 +314,12 @@ async def _run_upload_pipeline(job_id: str, tenant_id: str, product: str) -> Non
                     return
                 # finalize could not produce a solid → fall back to clarify
                 _apply_extraction_result(job, result)
+                if job.status == JobStatus.NEEDS_CLARIFY and job.ir:
+                    await _try_clarify_preview(job, job_dir, job.ir)
                 return
             _apply_extraction_result(job, result)
+            if job.status == JobStatus.NEEDS_CLARIFY and job.ir:
+                await _try_clarify_preview(job, job_dir, job.ir)
             return
         await _finalize_job_from_ir_inplace(job, job_dir, result.ir.model_dump())
         print(f"[factory] job={job_id} finalized status={job.status}", flush=True)

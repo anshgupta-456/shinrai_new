@@ -10,8 +10,10 @@ import {
     createFactoryJob,
     createFactoryJobFromIr,
     fetchFactoryScad,
+    renderFactorySourcePages,
     updateFactoryJobIr,
     type FactoryJob,
+    type FactorySourcePage,
 } from "@/lib/coreClient";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -49,7 +51,11 @@ export default function FactorySketchPage() {
     const [copied, setCopied] = useState(false);
     const [previewBlob, setPreviewBlob] = useState<string | null>(null);
     const [sourceBlob, setSourceBlob] = useState<string | null>(null);
+    const [sourcePages, setSourcePages] = useState<FactorySourcePage[]>([]);
+    const [sourcePageCount, setSourcePageCount] = useState(0);
+    const [sourcePagesTruncated, setSourcePagesTruncated] = useState(false);
     const [sourceName, setSourceName] = useState<string | null>(null);
+    const [sourceKind, setSourceKind] = useState<"image" | "pdf" | null>(null);
     const [sourceSample, setSourceSample] = useState(false);
     const [outputTab, setOutputTab] = useState<OutputTab>("render");
     const [showClarify, setShowClarify] = useState(false);
@@ -109,9 +115,13 @@ export default function FactorySketchPage() {
             if (isClarifyJob(result)) {
                 setError(null);
                 setShowClarify(true);
-                setScad("");
-                setPreviewUrl(null);
+                setScad(result.scad ?? "");
                 setOutputTab("render");
+                if (result.id) {
+                    await loadPreview(result.id);
+                } else {
+                    setPreviewUrl(null);
+                }
                 return;
             }
 
@@ -138,7 +148,11 @@ export default function FactorySketchPage() {
             if (isClarifyJob(body)) {
                 setError(null);
                 setShowClarify(true);
-                if (body.scad) setScad(body.scad);
+                setScad(body.scad ?? "");
+                setOutputTab("render");
+                if (body.id) {
+                    await loadPreview(body.id);
+                }
                 return;
             }
             setShowClarify(false);
@@ -152,7 +166,7 @@ export default function FactorySketchPage() {
                 setOutputTab("script");
             }
         },
-        [locale, messages.factoryUploadFailed],
+        [loadPreview, locale, messages.factoryUploadFailed, setPreviewUrl],
     );
 
     const resetOutput = useCallback(() => {
@@ -172,9 +186,26 @@ export default function FactorySketchPage() {
             resetOutput();
             setSourceSample(false);
             setSourceName(file.name);
-            setSourceUrl(URL.createObjectURL(file));
+            const isPdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+            setSourceKind(isPdf ? "pdf" : "image");
+            setSourcePages([]);
+            setSourcePageCount(0);
+            setSourcePagesTruncated(false);
             setBusy(true);
             try {
+                if (isPdf) {
+                    try {
+                        const rendered = await renderFactorySourcePages(opts, file);
+                        setSourcePages(rendered.pages);
+                        setSourcePageCount(rendered.pageCount);
+                        setSourcePagesTruncated(rendered.truncated);
+                        setSourceUrl(null);
+                    } catch {
+                        setSourceUrl(URL.createObjectURL(file));
+                    }
+                } else {
+                    setSourceUrl(URL.createObjectURL(file));
+                }
                 await applyJobResult(await createFactoryJob(opts, file));
             } catch (err) {
                 if (err && typeof err === "object" && "status" in err) {
@@ -193,7 +224,11 @@ export default function FactorySketchPage() {
         if (!opts) return;
         resetOutput();
         setSourceUrl(null);
+        setSourcePages([]);
+        setSourcePageCount(0);
+        setSourcePagesTruncated(false);
         setSourceName(null);
+        setSourceKind(null);
         setSourceSample(true);
         setBusy(true);
         try {
@@ -242,6 +277,7 @@ export default function FactorySketchPage() {
         () => ({
             title: messages.factoryClarifyTitle,
             submit: messages.factoryClarifySubmit,
+            confirmExtracted: messages.factoryClarifyConfirmExtracted,
             units: messages.factoryClarifyUnits,
             width: messages.factoryClarifyWidth,
             height: messages.factoryClarifyHeight,
@@ -249,6 +285,16 @@ export default function FactorySketchPage() {
             hole: messages.factoryClarifyHole,
             holeDiameter: messages.factoryClarifyHoleDiameter,
             holeCenter: messages.factoryClarifyHoleCenter,
+            modePlate: messages.factoryClarifyModePlate,
+            modeRevolve: messages.factoryClarifyModeRevolve,
+            modeExtrude: messages.factoryClarifyModeExtrude,
+            profileId: messages.factoryClarifyProfileId,
+            revolveAngle: messages.factoryClarifyRevolveAngle,
+            polygonPoints: messages.factoryClarifyPolygonPoints,
+            pointIndex: messages.factoryClarifyPointIndex,
+            pointX: messages.factoryClarifyPointX,
+            pointY: messages.factoryClarifyPointY,
+            holesCount: messages.factoryClarifyHolesCount,
         }),
         [messages],
     );
@@ -304,7 +350,7 @@ export default function FactorySketchPage() {
                     {messages.factoryUploadSketch}
                     <input
                         type="file"
-                        accept="image/png,image/jpeg,image/webp"
+                        accept="image/png,image/jpeg,image/webp,application/pdf,.pdf"
                         hidden
                         disabled={busy || !opts}
                         onChange={(e) => {
@@ -364,15 +410,46 @@ export default function FactorySketchPage() {
                         {sourceName && <span className="factory-pane-meta">{sourceName}</span>}
                     </header>
                     <div className="factory-source-body">
-                        {sourceBlob ? (
+                        {sourceKind === "pdf" && sourcePages.length > 0 ? (
+                            <div className="factory-source-pages" aria-label={messages.factorySourceSketch}>
+                                {sourcePages.map((page) => (
+                                    <figure className="factory-source-page" key={page.page}>
+                                        <figcaption>
+                                            {locale === "ja" ? `${page.page}ページ` : `Page ${page.page}`}
+                                        </figcaption>
+                                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                                        <img src={page.dataUrl} alt={`${messages.factorySourceSketch} ${page.page}`} />
+                                    </figure>
+                                ))}
+                                {sourcePagesTruncated && (
+                                    <p className="factory-source-pages-note">
+                                        {locale === "ja"
+                                            ? `${sourcePageCount}ページ中 ${sourcePages.length}ページを表示しています。`
+                                            : `Showing ${sourcePages.length} of ${sourcePageCount} pages.`}
+                                    </p>
+                                )}
+                                {busy && (
+                                    <div className="factory-source-overlay">{messages.factoryProcessing}</div>
+                                )}
+                            </div>
+                        ) : sourceBlob ? (
                             <>
                                 <div className="factory-source-image-wrap">
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img
-                                        src={sourceBlob}
-                                        alt={messages.factorySourceSketch}
-                                        className="factory-source-image"
-                                    />
+                                    {sourceKind === "pdf" ? (
+                                        <object
+                                            data={sourceBlob}
+                                            type="application/pdf"
+                                            aria-label={messages.factorySourceSketch}
+                                            className="factory-source-pdf"
+                                        />
+                                    ) : (
+                                        /* eslint-disable-next-line @next/next/no-img-element */
+                                        <img
+                                            src={sourceBlob}
+                                            alt={messages.factorySourceSketch}
+                                            className="factory-source-image"
+                                        />
+                                    )}
                                     {busy && (
                                         <div className="factory-source-overlay">{messages.factoryProcessing}</div>
                                     )}
@@ -445,14 +522,23 @@ export default function FactorySketchPage() {
                     <div className="factory-viewport-body">
                         {outputTab === "render" ? (
                             showClarifyPanel ? (
-                                <FactoryClarifyPanel
-                                    ir={job.ir!}
-                                    clarify={job.clarify ?? []}
-                                    locale={locale}
-                                    busy={busy}
-                                    labels={clarifyLabels}
-                                    onSubmit={(ir) => void submitClarify(ir)}
-                                />
+                                <div className="factory-viewport-clarify-stack">
+                                    {previewBlob ? (
+                                        <div className="factory-viewport-render factory-viewport-render-draft">
+                                            <div className="factory-viewport-3d-badge">{messages.factoryPreviewDraft}</div>
+                                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                                            <img src={previewBlob} alt={messages.factoryPreview} />
+                                        </div>
+                                    ) : null}
+                                    <FactoryClarifyPanel
+                                        ir={job.ir!}
+                                        clarify={job.clarify ?? []}
+                                        locale={locale}
+                                        busy={busy}
+                                        labels={clarifyLabels}
+                                        onSubmit={(ir) => void submitClarify(ir)}
+                                    />
+                                </div>
                             ) : previewBlob && job?.status === "ready" ? (
                                 <div className="factory-viewport-render-stack">
                                     <div className="factory-viewport-render">

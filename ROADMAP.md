@@ -214,6 +214,22 @@ deep-research 3-4× speedup, full IMAP verify. Live on the public domains.
 - [ ] Vision-assist OCR (await upstream per-request thinking budget).
 - [ ] PII-masking defense-in-depth on web egress (internal-rag pattern; tenant data never hits cloud, so this is hardening not a gap).
 
+### FACTORY SKU — sketch → parametric CAD → quote (manufacturing vertical)
+
+> **Detail:** `projects/shinrai/factory/docs/ROADMAP.md` (authoritative for FACTORY phases).
+> **Founder deck:** `Shinrai-Factory/SHINRAI_Secure_Local_AI_JP.pdf` · `Shinrai_Secure_Local_AI_EN.pptx`.
+> End-to-end highway: scan/email → AI read → **CAD** → past-quote match → moat-gated send.
+
+- [x] **F0 P0–P3 kernel + vision + genius skill** — SketchIR, OpenSCAD emit, hybrid OCR+26B vision,
+      `cad_extraction.md` think→verify→act→reverify, soft/hard clarify, AIテストデータ eval harness (2026-07-03).
+- [ ] **F1 P4 handwriting harness** — annotations (notes/corrections) + Factory assistant chat verify loop. **▶ Codex claimed 2026-07-03**
+- [ ] **F2 P5 geometry** — polygon L-profiles, multi-hole patterns, honest bend/sheet-metal clarify.
+- [x] **F3 P6 sketch cockpit** — polygon/revolve clarify panel, tolerance contrast, draft preview while review (2026-07-03).
+- [ ] **F4 P7 Fugu orchestrator** — Conductor-style factory job DAG (Worker plan / Thinker read / kernel act).
+- [ ] **F5 P8 CAD Worker eval** — on-prem CAD-Coder / Qwen-VL-OpenSCAD / C3D-v0 → SketchIR behind verify;
+      CadQuery/build123d + STEP export path; `adapters/compile_verify.py` scaffold ✅.
+- [ ] **F6 P9–P10 email highway + quote RAG** — UC①② from founder deck; moat-gated quote send (FE partial).
+
 **Recommended order** (quick wins + founder-unblocks first): D1 + B1 (founder) → C1 (recall lever) → A2 + A3
 (states + a11y) → B2 (office rectangles) → D2–D4 (meeting action-engine) → C2–C5 → D5–D8 → A4–A6 → P11.
 

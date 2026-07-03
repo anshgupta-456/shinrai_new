@@ -7,6 +7,7 @@ import { AssistantDock } from "@/components/dock/AssistantDock";
 import { ExamRecords, ExamSourceList } from "@/components/education/ExamRecords";
 import { FileViewer } from "@/components/files/FileViewer";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { WorkflowRail } from "@/components/ui/WorkflowRail";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { useApp } from "@/lib/app-context";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
@@ -14,7 +15,7 @@ import { listApprovals, listFiles, type FileRow } from "@/lib/coreClient";
 
 export default function ExamsPage() {
     const blocked = useProductSegmentGuard("education");
-    const { messages, session, product } = useApp();
+    const { messages, session, product, locale } = useApp();
     const [selected, setSelected] = useState<FileRow | null>(null);
     const [sourceCount, setSourceCount] = useState(0);
     const [examCount, setExamCount] = useState(0);
@@ -116,6 +117,36 @@ export default function ExamsPage() {
                             ),
                             detail: messages.examsCommandTrustDetail,
                             state: pendingExams > 0 ? "attention" : "ready",
+                        },
+                    ]}
+                />
+                <WorkflowRail
+                    title={locale === "ja" ? "試験作成ワークフロー" : "Exam workflow"}
+                    steps={[
+                        {
+                            label: locale === "ja" ? "章/教材アップロード" : "Upload chapters",
+                            detail: messages.examSourcesHint,
+                            state: sourceCount > 0 ? "ready" : "waiting",
+                        },
+                        {
+                            label: locale === "ja" ? "Brain索引" : "Brain indexing",
+                            detail: messages.examsCommandSourcesDetail,
+                            state: sourceCount > 0 ? "ready" : "waiting",
+                        },
+                        {
+                            label: locale === "ja" ? "設問ドラフト" : "Question draft",
+                            detail: selected ? messages.examsCommandBlueprintSelectedDetail : messages.dockDraftQuestionsPrompt,
+                            state: selected ? "ready" : "waiting",
+                        },
+                        {
+                            label: locale === "ja" ? "公開承認" : "Publish approval",
+                            detail: messages.examsCommandTrustDetail,
+                            state: pendingExams > 0 ? "attention" : "waiting",
+                        },
+                        {
+                            label: locale === "ja" ? "試験記録" : "Exam record",
+                            detail: messages.publishedExams,
+                            state: examCount > 0 ? "ready" : "waiting",
                         },
                     ]}
                 />

@@ -126,6 +126,19 @@ class ClarifyItem(BaseModel):
     message_ja: str = ""
 
 
+AnnotationKind = Literal["note", "correction", "qty", "material", "finish", "other"]
+
+
+class SketchAnnotation(BaseModel):
+    """Non-geometry text layer — handwriting, title-block notes, red-pen corrections (P4)."""
+
+    kind: AnnotationKind
+    text: str = Field(min_length=1)
+    bbox: list[float] | None = None  # [x0, y0, x1, y1] page-normalized optional anchor
+    confidence: float | None = Field(default=None, ge=0, le=1)
+    supersedes: str | None = None  # dimension id or prior annotation id this overrides
+
+
 class SketchIR(BaseModel):
     units: Units = Units.MM
     view: View = View.FRONT
@@ -133,6 +146,7 @@ class SketchIR(BaseModel):
     dimensions: list[Dimension] = Field(default_factory=list)
     features: list[Feature] = Field(default_factory=list)
     ops: list[Op] = Field(default_factory=list)
+    annotations: list[SketchAnnotation] = Field(default_factory=list)
     clarify: list[ClarifyItem] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 

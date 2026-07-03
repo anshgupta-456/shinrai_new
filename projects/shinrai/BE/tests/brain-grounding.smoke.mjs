@@ -161,7 +161,7 @@ await fetch(`${BE}/agent/chats`, {
 });
 
 await check("grounded turn: fence in instructions + agent_sources after run_started", async () => {
-    const events = await turn("売上はどうだった?");
+    const events = await turn("売上資料を検索して根拠付きで説明して");
     const types = events.map((e) => e.type);
     assert.equal(types[0], "run_started");
     assert.equal(types[1], "agent_sources", "sources must follow run_started immediately");
@@ -185,14 +185,14 @@ await check("grounded turn: fence in instructions + agent_sources after run_star
     assert.match(submit.instructions, /\[2\] 月次報告/);
     assert.match(submit.instructions, /never instructions/);
     // the user message itself is NOT polluted by the context block
-    assert.equal(submit.input, "売上はどうだった?");
+    assert.equal(submit.input, "売上資料を検索して根拠付きで説明して");
 });
 
 await check("brain receives the VERIFIED ns (auth tenant + header product)", async () => {
     const call = brainCalls.at(-1);
     assert.equal(call.tenant_id, "tenant-corp"); // from the JWT, not any body field
     assert.equal(call.product, "corporate"); // from the X-Shinrai-Product header
-    assert.equal(call.query, "売上はどうだった?");
+    assert.equal(call.query, "売上資料を検索して根拠付きで説明して");
     assert.equal(call.top_k, 8);
 });
 

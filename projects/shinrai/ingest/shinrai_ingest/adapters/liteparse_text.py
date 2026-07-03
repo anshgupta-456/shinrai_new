@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import re
 import tempfile
+import math
 from pathlib import Path
 
 from liteparse import LiteParse
@@ -28,6 +29,7 @@ import pypdfium2 as pdfium
 from shinrai_ingest.guards import (
     GuardRejection,
     MAX_PAGES,
+    PIXEL_BUDGET_PER_PAGE,
     check_page_count,
     check_pixel_budget,
     scrub_nul,
@@ -155,11 +157,12 @@ class LiteParseTextParser:
         self.dpi = dpi
         self.max_pages = max_pages
 
-    def _engine(self) -> LiteParse:
+    def _engine(self, dpi: float | None = None) -> LiteParse:
+        render_dpi = dpi if dpi is not None else self.dpi
         kwargs: dict = {
             "quiet": True,
             "max_pages": self.max_pages,
-            "dpi": self.dpi,
+            "dpi": render_dpi,
             # furigana/ruby drops cleanly (B6) — re-evaluated at the WS eval
             "preserve_very_small_text": False,
         }
@@ -248,14 +251,15 @@ class LiteParseTextParser:
         # pages at self.dpi to OCR them — a huge-MediaBox PDF is a memory bomb
         # that the file-size cap cannot see. Reject oversized pages BEFORE the
         # native render. (Non-PDF inputs are bounded by the upload + page caps.)
+        render_dpi = self.dpi
         if ext == "pdf" or (not ext and data[:5] == b"%PDF-"):
-            self._guard_pdf_pixels(data)
+            render_dpi = self._guard_pdf_pixels(data)
 
         try:
             with tempfile.TemporaryDirectory(prefix="shinrai-ingest-") as td:
                 path = Path(td) / f"upload{_safe_suffix(filename)}"
                 path.write_bytes(data)
-                result = self._engine().parse(path)
+                result = self._engine(render_dpi).parse(path)
         except Exception as exc:  # noqa: BLE001
             if "ocr failed" in str(exc).lower():
                 # the OCR hop refused/failed the page (e.g. its transport cap)
@@ -341,22 +345,37 @@ class LiteParseTextParser:
                 "low_density_pages": [
                     i + 1 for i, c in enumerate(chars_per_page) if c < DENSITY_ANALYTICS_THRESHOLD
                 ],
+                "dpi": render_dpi,
             },
         )
 
-    def _guard_pdf_pixels(self, data: bytes) -> None:
-        """Per-page pixel-budget check at the OCR render dpi, before LiteParse
-        rasterizes. Fail-CLOSED on an oversized page; a corrupt PDF is left to
-        the parser lane to report (don't 500 here)."""
+    def _guard_pdf_pixels(self, data: bytes) -> float:
+        """Return the highest safe render DPI for this PDF.
+
+        300 DPI remains the default for normal Japanese scans, but factory CAD
+        packets can have very large MediaBoxes. If the page is safe at a lower
+        DPI, downshift instead of rejecting; if even 72 DPI exceeds the budget,
+        fail closed before rasterization.
+        """
+        effective_dpi = self.dpi
         try:
             doc = pdfium.PdfDocument(data)
         except Exception:
-            return
+            return effective_dpi
         try:
             check_page_count(len(doc))
             for i in range(len(doc)):
                 w, h = doc[i].get_size()
-                check_pixel_budget(w, h, self.dpi)
+                try:
+                    check_pixel_budget(w, h, self.dpi)
+                    continue
+                except GuardRejection as exc:
+                    if exc.status_code != 413:
+                        raise
+                check_pixel_budget(w, h, 72.0)
+                safe_dpi = math.floor(math.sqrt(PIXEL_BUDGET_PER_PAGE / (w * h)) * 72.0)
+                effective_dpi = min(effective_dpi, max(72.0, float(safe_dpi)))
+            return effective_dpi
         finally:
             doc.close()
 

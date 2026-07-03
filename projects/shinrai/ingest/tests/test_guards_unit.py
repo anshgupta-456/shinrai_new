@@ -4,7 +4,7 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
 Exhaustive, hermetic, deterministic coverage of EVERY exported function and
 branch in guards.py. Companion to test_guards.py — this file pushes boundary
-math, the fail-closed direction law, the Edu⟂Corp ns separation guard, the
+math, the fail-closed direction law, the product ns separation guard, the
 bilingual (EN+JA) error contract, and the adversarial findings baked into the
 source (control-char log-injection, tail-anchored zip sniffing, the per-page
 pixel budget memory-bomb fix).
@@ -63,7 +63,7 @@ class TestConstants:
         assert PIXEL_BUDGET_PER_PAGE == 50_000_000
         assert MAX_TENANT_LEN == 256
 
-    def test_valid_products_is_exactly_corporate_and_education(self):
+    def test_valid_products_is_exactly_the_three_skus(self):
         assert VALID_PRODUCTS == frozenset({"corporate", "education", "factory"})
         assert isinstance(VALID_PRODUCTS, frozenset)
 
@@ -95,7 +95,7 @@ class TestGuardRejection:
         assert ei.value.status_code == 422
 
 
-# ── require_ns: the Edu⟂Corp default-DENY ns separation guard ───────────────
+# ── require_ns: the product default-DENY ns separation guard ────────────────
 class TestRequireNsAccepts:
     def test_accepts_exact_valid_corporate(self):
         assert require_ns("tenant-corp-0001", "corporate") == (
@@ -107,6 +107,12 @@ class TestRequireNsAccepts:
         assert require_ns("tenant-edu-0001", "education") == (
             "tenant-edu-0001",
             "education",
+        )
+
+    def test_accepts_exact_valid_factory(self):
+        assert require_ns("tenant-factory-0001", "factory") == (
+            "tenant-factory-0001",
+            "factory",
         )
 
     def test_accepts_japanese_tenant_id(self):
@@ -236,7 +242,7 @@ class TestRequireNsProductRejections:
             require_ns("tenant-1", bad)
         assert ei.value.status_code == 422
         assert ei.value.detail_en == (
-            "product must be exactly 'corporate' or 'education'"
+            "product must be exactly 'corporate', 'education', or 'factory'"
         )
         assert ei.value.detail_ja  # bilingual
 
@@ -254,7 +260,7 @@ class TestRequireNsProductRejections:
             require_ns("tenant-1", b"corporate")
         assert ei.value.status_code == 422
         assert ei.value.detail_en == (
-            "product must be exactly 'corporate' or 'education'"
+            "product must be exactly 'corporate', 'education', or 'factory'"
         )
 
     def test_tenant_checked_before_product_order_law(self):

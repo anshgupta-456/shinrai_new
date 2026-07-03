@@ -212,6 +212,7 @@ export async function ingestFile(
 ): Promise<{ file: FileRow; chunks_indexed: number }> {
     const q = new URLSearchParams({ filename: file.name });
     if (kind) q.set("kind", kind);
+    q.set("async", "1");
     const url = `${agentApiBase()}/agent/ingest?${q}`;
     const res = await fetch(url, {
         method: "POST",
@@ -252,6 +253,33 @@ export type FactoryJob = {
     spec_text?: { ja?: string; en?: string; text?: string } | null;
 };
 
+export type FactorySourcePage = {
+    page: number;
+    widthPts: number;
+    heightPts: number;
+    dataUrl: string;
+};
+
+export async function renderFactorySourcePages(
+    opts: ApiOptions,
+    file: File,
+): Promise<{ pageCount: number; truncated: boolean; pages: FactorySourcePage[] }> {
+    const q = new URLSearchParams({ filename: file.name });
+    const res = await fetch(`${agentApiBase()}/agent/factory/source-pages?${q}`, {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+            "Content-Type": "application/octet-stream",
+        },
+        body: file,
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as { pageCount: number; truncated: boolean; pages: FactorySourcePage[] };
+    if (!res.ok) throw body;
+    return body;
+}
+
 export type QuoteMatchRow = {
     id: string;
     score: number;
@@ -276,6 +304,31 @@ export async function matchQuotes(
     });
     if (res.status === 401) notifyUnauthorized();
     const body = (await res.json()) as {
+        matches: QuoteMatchRow[];
+        note_en: string | null;
+        note_ja: string | null;
+    };
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function draftQuote(
+    opts: ApiOptions,
+    brief: string,
+    locale: Locale,
+): Promise<{ draft_md: string; matches: QuoteMatchRow[]; note_en: string | null; note_ja: string | null }> {
+    const res = await apiFetch("/agent/quotes/draft", {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ brief, locale, top_k: 5 }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as {
+        draft_md: string;
         matches: QuoteMatchRow[];
         note_en: string | null;
         note_ja: string | null;

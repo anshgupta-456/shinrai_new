@@ -53,6 +53,7 @@ function pickRecorderMime(): { mime: string; ext: string } {
 }
 
 const MIN_RECORDING_BYTES = 1024;
+const MAX_DESKTOP_AUDIO_BYTES = 240 * 1024 * 1024;
 
 function notesKey(meetingId: string) {
     return `shinrai.meeting-notes.${meetingId}`;
@@ -124,6 +125,14 @@ export function MeetingAudio({
     const speakers = (primaryMeta.speakers as string[] | undefined) ?? [];
 
     const upload = async (blob: Blob, filename: string) => {
+        if (blob.size > MAX_DESKTOP_AUDIO_BYTES) {
+            setUploadError(
+                locale === "ja"
+                    ? "音声ファイルが大きすぎます。240MB以下のm4a/mp3に圧縮してからアップロードしてください。"
+                    : "Audio file is too large. Compress or export it as m4a/mp3 under 240 MB before uploading.",
+            );
+            return;
+        }
         setUploading(true);
         setMinutesPreview(null);
         setUploadError(null);

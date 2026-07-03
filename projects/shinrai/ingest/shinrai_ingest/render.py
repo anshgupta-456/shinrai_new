@@ -16,6 +16,8 @@ import io
 from shinrai_ingest.guards import GuardRejection, check_pixel_budget
 
 RENDER_DPI = 150
+MIN_RENDER_DPI = 72
+MAX_RENDER_DPI = 300
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".tif", ".tiff", ".bmp"}
 
 
@@ -24,12 +26,12 @@ def _ext_of(filename: str) -> str:
     return filename[dot:].lower() if dot >= 0 else ""
 
 
-def render_page(data: bytes, filename: str, page: int) -> tuple[bytes, float, float, int]:
+def render_page(data: bytes, filename: str, page: int, dpi: int | None = None) -> tuple[bytes, float, float, int]:
     """Render 1-based ``page`` to PNG. 422 on bad input — never crashes."""
     ext = _ext_of(filename)
     if ext in IMAGE_EXTS:
         return _render_image(data)
-    return _render_pdf(data, page)
+    return _render_pdf(data, page, dpi or RENDER_DPI)
 
 
 def _render_image(data: bytes) -> tuple[bytes, float, float, int]:
@@ -47,7 +49,7 @@ def _render_image(data: bytes) -> tuple[bytes, float, float, int]:
     return out.getvalue(), float(img.width), float(img.height), 1
 
 
-def _render_pdf(data: bytes, page: int) -> tuple[bytes, float, float, int]:
+def _render_pdf(data: bytes, page: int, dpi: int) -> tuple[bytes, float, float, int]:
     import pypdfium2 as pdfium
 
     try:
@@ -62,8 +64,9 @@ def _render_pdf(data: bytes, page: int) -> tuple[bytes, float, float, int]:
             )
         p = doc[page - 1]
         w_pt, h_pt = float(p.get_width()), float(p.get_height())
-        check_pixel_budget(w_pt, h_pt, RENDER_DPI)
-        bitmap = p.render(scale=RENDER_DPI / 72.0)
+        render_dpi = max(MIN_RENDER_DPI, min(MAX_RENDER_DPI, int(dpi)))
+        check_pixel_budget(w_pt, h_pt, render_dpi)
+        bitmap = p.render(scale=render_dpi / 72.0)
         pil = bitmap.to_pil()
         out = io.BytesIO()
         pil.save(out, format="PNG")

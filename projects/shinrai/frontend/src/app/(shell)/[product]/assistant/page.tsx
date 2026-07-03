@@ -87,7 +87,7 @@ function ingestFileWithProgress(
     onProgress: (pct: number) => void,
 ): Promise<{ file: FileRow; chunks_indexed: number }> {
     return new Promise((resolve, reject) => {
-        const q = new URLSearchParams({ filename: file.name });
+        const q = new URLSearchParams({ filename: file.name, async: "1" });
         const xhr = new XMLHttpRequest();
         xhr.open("POST", `${agentApiBase()}/agent/ingest?${q}`);
         xhr.setRequestHeader("Authorization", `Bearer ${token}`);

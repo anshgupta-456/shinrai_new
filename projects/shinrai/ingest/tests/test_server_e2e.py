@@ -123,14 +123,21 @@ def test_tables_lane_joins_chunks_when_injected():
     assert any("売上高" in c["content"] for c in body["chunks"])
 
 
-def test_huge_mediabox_rejected_on_live_ingest_path(app):
-    """The HIGH pixel-budget fix is now WIRED into /ingest (was dead in
-    screenshot_pages). A huge-MediaBox PDF dies 413 at the route, before
-    LiteParse rasterizes it for OCR."""
+def test_huge_mediabox_downshifts_dpi_before_live_ingest(app):
+    """Huge-but-safe MediaBox PDFs downshift render DPI instead of dying 413.
+
+    This keeps factory CAD packets ingestible while still applying the
+    per-page pixel budget before LiteParse rasterizes.
+    """
     from tests.fixtures.build_fixtures import build_huge_mediabox_pdf
 
+    from shinrai_ingest.adapters.liteparse_text import DEFAULT_DPI, LiteParseTextParser
+
+    dpi = LiteParseTextParser("http://ocr.invalid")._guard_pdf_pixels(build_huge_mediabox_pdf())
+    assert 72.0 <= dpi < DEFAULT_DPI
+
     r = _post_ingest(app, files={"file": ("huge.pdf", build_huge_mediabox_pdf())}, data=NS)
-    assert r.status_code == 413
+    assert r.status_code == 503
 
 
 def test_scan_without_ocr_is_503(app, monkeypatch):

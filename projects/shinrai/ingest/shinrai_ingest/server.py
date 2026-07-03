@@ -164,7 +164,11 @@ def build_app(
             page = int(str(form.get("page") or "1"))
         except ValueError:
             raise GuardRejection(422, "bad page", "page が不正です") from None
-        png, w_pt, h_pt, count = await run_in_threadpool(render_page, data, filename, page)
+        try:
+            dpi = int(str(form.get("dpi") or "150"))
+        except ValueError:
+            raise GuardRejection(422, "bad dpi", "dpi が不正です") from None
+        png, w_pt, h_pt, count = await run_in_threadpool(render_page, data, filename, page, dpi)
         return Response(
             content=png,
             media_type="image/png",

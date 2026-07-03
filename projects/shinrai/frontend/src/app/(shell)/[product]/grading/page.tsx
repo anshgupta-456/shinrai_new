@@ -7,6 +7,7 @@ import { AssistantDock } from "@/components/dock/AssistantDock";
 import { GradingCockpit, SubmissionList } from "@/components/education/GradingCockpit";
 import { FileViewer } from "@/components/files/FileViewer";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { WorkflowRail } from "@/components/ui/WorkflowRail";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { useApp } from "@/lib/app-context";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
@@ -14,7 +15,7 @@ import { listApprovals, listFiles, type FileRow } from "@/lib/coreClient";
 
 export default function GradingPage() {
     const blocked = useProductSegmentGuard("education");
-    const { messages, session, product } = useApp();
+    const { messages, session, product, locale } = useApp();
     const [selected, setSelected] = useState<FileRow | null>(null);
     const [submissionCount, setSubmissionCount] = useState(0);
     const [pendingGrades, setPendingGrades] = useState(0);
@@ -122,6 +123,39 @@ export default function GradingPage() {
                             ),
                             detail: messages.gradingCommandTrustDetail,
                             state: pendingGrades > 0 ? "attention" : "ready",
+                        },
+                    ]}
+                />
+                <WorkflowRail
+                    title={locale === "ja" ? "採点ワークフロー" : "Grading workflow"}
+                    steps={[
+                        {
+                            label: locale === "ja" ? "答案アップロード" : "Upload submissions",
+                            detail: messages.submissionsHint,
+                            state: submissionCount > 0 ? "ready" : "waiting",
+                        },
+                        {
+                            label: locale === "ja" ? "教材/ルーブリック参照" : "Rubric evidence",
+                            detail:
+                                locale === "ja"
+                                    ? "Files/Brainの教材と採点基準を根拠にする"
+                                    : "Use uploaded materials and rubrics from Files/Brain as evidence.",
+                            state: selected ? "ready" : "waiting",
+                        },
+                        {
+                            label: locale === "ja" ? "AI採点ドラフト" : "AI grade draft",
+                            detail: selected ? messages.gradingCommandEvidenceSelectedDetail : messages.dockGradePromptGeneric,
+                            state: selected ? "ready" : "waiting",
+                        },
+                        {
+                            label: locale === "ja" ? "教師承認" : "Teacher seal",
+                            detail: messages.gradingCommandTrustDetail,
+                            state: pendingGrades > 0 ? "attention" : "waiting",
+                        },
+                        {
+                            label: locale === "ja" ? "成績記録" : "Grade record",
+                            detail: messages.committedGrades,
+                            state: pendingGrades === 0 && submissionCount > 0 ? "ready" : "waiting",
                         },
                     ]}
                 />

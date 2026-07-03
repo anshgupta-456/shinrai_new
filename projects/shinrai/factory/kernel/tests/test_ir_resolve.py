@@ -73,3 +73,29 @@ def test_hole_diameter_dimension_override() -> None:
     ir = parse_sketch_ir(data).ir
     model = resolve(ir)
     assert model.holes[0].diameter == 12
+
+
+def test_annotations_round_trip() -> None:
+    data = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "r", "corner": [0, 0], "width": 50, "height": 50}],
+        "ops": [{"kind": "extrude", "profile": "r", "height": 5}],
+        "annotations": [
+            {
+                "kind": "material",
+                "text": "SS400",
+                "confidence": 0.9,
+            },
+            {
+                "kind": "correction",
+                "text": "t=12 (crossed out t=10)",
+                "supersedes": "d_thickness",
+            },
+        ],
+    }
+    result = parse_sketch_ir(data)
+    assert result.ok
+    assert result.ir is not None
+    assert len(result.ir.annotations) == 2
+    assert result.ir.annotations[0].kind == "material"
+    assert result.ir.annotations[1].supersedes == "d_thickness"

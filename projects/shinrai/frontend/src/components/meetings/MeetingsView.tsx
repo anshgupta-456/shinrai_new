@@ -11,6 +11,7 @@ import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { Markdown } from "@/components/trace/Markdown";
 import { MeetingAudio } from "@/components/meetings/MeetingAudio";
 import { SkeletonThreadList } from "@/components/ui/Skeleton";
+import { WorkflowRail } from "@/components/ui/WorkflowRail";
 import { useApp } from "@/lib/app-context";
 import {
     listApprovals,
@@ -43,6 +44,18 @@ function minutesFor(files: FileRow[], eventId: string): FileRow[] {
             return m.meeting_id === eventId;
         } catch {
             return f.name.includes(eventId);
+        }
+    });
+}
+
+function filesForMeeting(files: FileRow[], eventId: string, kind: string): FileRow[] {
+    return files.filter((f) => {
+        if (f.kind !== kind) return false;
+        try {
+            const m = JSON.parse(f.meta) as { meeting_id?: string };
+            return m.meeting_id === eventId;
+        } catch {
+            return false;
         }
     });
 }
@@ -284,6 +297,88 @@ export function MeetingsView({
                         {selected.description && (
                             <p className="text-sm whitespace-pre-wrap">{selected.description}</p>
                         )}
+                        <WorkflowRail
+                            title={locale === "ja" ? "会議ワークフロー" : "Meeting workflow"}
+                            steps={[
+                                {
+                                    label: locale === "ja" ? "予定/ワークスペース" : "Workspace",
+                                    detail:
+                                        selected.event_id === ADHOC_MEETING_ID
+                                            ? messages.adhocMeetingHint
+                                            : selected.title,
+                                },
+                                {
+                                    label: messages.recordings,
+                                    detail:
+                                        filesForMeeting(allFiles, selected.event_id, "recording").length > 0
+                                            ? `${filesForMeeting(allFiles, selected.event_id, "recording").length} ${messages.recordings.toLowerCase()}`
+                                            : messages.uploadAudio,
+                                    state:
+                                        filesForMeeting(allFiles, selected.event_id, "recording").some((f) => {
+                                            try {
+                                                return JSON.parse(f.meta).status === "failed";
+                                            } catch {
+                                                return false;
+                                            }
+                                        })
+                                            ? "attention"
+                                            : filesForMeeting(allFiles, selected.event_id, "recording").length > 0
+                                              ? "ready"
+                                              : "waiting",
+                                },
+                                {
+                                    label: messages.transcript,
+                                    detail:
+                                        filesForMeeting(allFiles, selected.event_id, "transcript").length > 0
+                                            ? locale === "ja"
+                                                ? "Brainへ索引済み"
+                                                : "Indexed into Brain"
+                                            : messages.transcribing,
+                                    state:
+                                        filesForMeeting(allFiles, selected.event_id, "transcript").length > 0
+                                            ? "ready"
+                                            : "waiting",
+                                },
+                                {
+                                    label: messages.minutesPreview,
+                                    detail:
+                                        pending.filter((d) => {
+                                            try {
+                                                const m = JSON.parse(d.meta || "{}") as { meeting_id?: string };
+                                                return m.meeting_id === selected.event_id;
+                                            } catch {
+                                                return d.summary.includes(selected.event_id);
+                                            }
+                                        }).length > 0
+                                            ? messages.pendingApproval
+                                            : messages.generateMinutes,
+                                    state:
+                                        pending.some((d) => {
+                                            try {
+                                                const m = JSON.parse(d.meta || "{}") as { meeting_id?: string };
+                                                return m.meeting_id === selected.event_id;
+                                            } catch {
+                                                return d.summary.includes(selected.event_id);
+                                            }
+                                        })
+                                            ? "attention"
+                                            : filesForMeeting(allFiles, selected.event_id, "transcript").length > 0
+                                              ? "ready"
+                                              : "waiting",
+                                },
+                                {
+                                    label: messages.minutes,
+                                    detail:
+                                        minutesFor(minutes, selected.event_id).length > 0
+                                            ? locale === "ja"
+                                                ? "Files / Meetings に保存済み"
+                                                : "Saved in Files and Meetings"
+                                            : messages.noMinutes,
+                                    state:
+                                        minutesFor(minutes, selected.event_id).length > 0 ? "ready" : "waiting",
+                                },
+                            ]}
+                        />
                         <MeetingAudio
                             meetingId={selected.event_id}
                             meetingTitle={selected.title}

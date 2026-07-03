@@ -47,9 +47,16 @@ function chunksOf(row: FileRow): number | null {
     return null;
 }
 
+function statusOf(row: FileRow): string | null {
+    const status = metaOf(row).status;
+    return typeof status === "string" ? status : null;
+}
+
 function fileKindKey(row: FileRow): FileKindKey {
     const m = metaOf(row);
-    const ext = String(m.blob_ext ?? row.name.split(".").pop() ?? "").toLowerCase();
+    const ext = String(m.blob_ext ?? row.name.split(".").pop() ?? "")
+        .toLowerCase()
+        .replace(/^\./, "");
     if (
         row.kind === "recording" ||
         row.kind === "minutes" ||
@@ -153,9 +160,9 @@ function ingestFileWithProgress(
     file: File,
     onProgress: (pct: number) => void,
     kind?: string,
-): Promise<{ file: FileRow; chunks_indexed: number }> {
+): Promise<{ file: FileRow; chunks_indexed: number; processing?: boolean; transcribing?: boolean }> {
     return new Promise((resolve, reject) => {
-        const q = new URLSearchParams({ filename: file.name });
+        const q = new URLSearchParams({ filename: file.name, async: "1" });
         if (kind) q.set("kind", kind);
         const xhr = new XMLHttpRequest();
         xhr.open("POST", `${agentApiBase()}/agent/ingest?${q}`);
@@ -172,7 +179,14 @@ function ingestFileWithProgress(
             if (xhr.status >= 200 && xhr.status < 300) {
                 try {
                     onProgress(100);
-                    resolve(JSON.parse(xhr.responseText) as { file: FileRow; chunks_indexed: number });
+                    resolve(
+                        JSON.parse(xhr.responseText) as {
+                            file: FileRow;
+                            chunks_indexed: number;
+                            processing?: boolean;
+                            transcribing?: boolean;
+                        },
+                    );
                 } catch {
                     reject(new Error("ingest parse error"));
                 }
@@ -203,7 +217,11 @@ export function FilesView({
     const [loading, setLoading] = useState(true);
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [focusIndex, setFocusIndex] = useState<number | null>(null);
-    const [upload, setUpload] = useState<{ name: string; progress: number } | null>(null);
+    const [upload, setUpload] = useState<{
+        name: string;
+        progress: number;
+        stage: "uploading" | "processing";
+    } | null>(null);
     const [ingestSuccess, setIngestSuccess] = useState<{ name: string; chunks: number } | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [dragOver, setDragOver] = useState(false);
@@ -222,6 +240,10 @@ export function FilesView({
                     : "Upload documents to build the knowledge base.",
             uploading: (name: string, pct: number) =>
                 locale === "ja" ? `取り込み中 ${name}… ${pct}%` : `Ingesting ${name}… ${pct}%`,
+            processing: (name: string) =>
+                locale === "ja" ? `解析・索引中 ${name}…` : `Parsing and indexing ${name}…`,
+            processingBadge: locale === "ja" ? "解析中" : "Processing",
+            failedBadge: locale === "ja" ? "失敗" : "Failed",
             indexedBadge: (n: number) =>
                 locale === "ja"
                     ? `${n}チャンク索引済み`
@@ -238,22 +260,26 @@ export function FilesView({
         [locale],
     );
 
+    const visibleRows = useCallback(
+        (all: FileRow[]) =>
+            kindFilter
+                ? all.filter((r) => kindFilter.includes(r.kind))
+                : all.filter((r) => !FILES_INTERNAL_KINDS.has(r.kind)),
+        [kindFilter?.join(",")], // eslint-disable-line react-hooks/exhaustive-deps
+    );
+
     const refresh = useCallback(async () => {
         if (!opts) return;
         setLoading(true);
         try {
             const all = await listFiles(opts);
-            setRows(
-                kindFilter
-                    ? all.filter((r) => kindFilter.includes(r.kind))
-                    : all.filter((r) => !FILES_INTERNAL_KINDS.has(r.kind)),
-            );
+            setRows(visibleRows(all));
         } catch {
             setRows([]);
         } finally {
             setLoading(false);
         }
-    }, [session, product, kindFilter?.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [session, product, visibleRows]); // eslint-disable-line react-hooks/exhaustive-deps
 
     useEffect(() => {
         void refresh();
@@ -285,21 +311,64 @@ export function FilesView({
         [onSelect],
     );
 
+    const pollFileUntilReady = async (fileId: string, name: string): Promise<FileRow> => {
+        if (!opts) throw new Error(messages.ingestFailed);
+        const deadline = Date.now() + 180_000;
+        let lastSeen: FileRow | null = null;
+        while (Date.now() < deadline) {
+            const all = await listFiles(opts);
+            setRows(visibleRows(all));
+            const row = all.find((r) => r.file_id === fileId) ?? null;
+            if (row) {
+                lastSeen = row;
+                const status = statusOf(row);
+                if (status === "done" || status === null) return row;
+                if (status === "failed") {
+                    const reason = metaOf(row).reason;
+                    throw new Error(
+                        typeof reason === "string"
+                            ? reason
+                            : locale === "ja"
+                              ? `${name} の解析に失敗しました。`
+                              : `Failed to process ${name}.`,
+                    );
+                }
+            }
+            await new Promise((resolve) => window.setTimeout(resolve, 2000));
+        }
+        return (
+            lastSeen ?? {
+                file_id: fileId,
+                name,
+                kind: "doc",
+                folder: "/",
+                size_bytes: 0,
+                created_at: "",
+                meta: "{}",
+            }
+        );
+    };
+
     const runUpload = async (files: FileList | File[]) => {
         if (!opts) return;
         setError(null);
         setIngestSuccess(null);
         for (const f of Array.from(files)) {
-            setUpload({ name: f.name, progress: 0 });
+            setUpload({ name: f.name, progress: 0, stage: "uploading" });
             try {
                 const result = await ingestFileWithProgress(
                     opts.token,
                     opts.product,
                     f,
-                    (pct) => setUpload({ name: f.name, progress: pct }),
+                    (pct) => setUpload({ name: f.name, progress: pct, stage: "uploading" }),
                     kindFilter?.[0],
                 );
-                setIngestSuccess({ name: f.name, chunks: result.chunks_indexed });
+                let finalRow = result.file;
+                if (result.processing || result.transcribing || statusOf(result.file) === "processing") {
+                    setUpload({ name: f.name, progress: 100, stage: "processing" });
+                    finalRow = await pollFileUntilReady(result.file.file_id, f.name);
+                }
+                setIngestSuccess({ name: f.name, chunks: chunksOf(finalRow) ?? result.chunks_indexed });
             } catch (err) {
                 setError(err instanceof Error ? err.message : messages.ingestFailed);
             }
@@ -418,7 +487,9 @@ export function FilesView({
                 {upload && (
                     <div className="files-upload-progress-wrap" role="status" aria-live="polite">
                         <p className="files-upload-status">
-                            {copy.uploading(upload.name, upload.progress)}
+                            {upload.stage === "processing"
+                                ? copy.processing(upload.name)
+                                : copy.uploading(upload.name, upload.progress)}
                         </p>
                         <div
                             className="files-upload-progress"
@@ -477,6 +548,7 @@ export function FilesView({
                     >
                         {rows.map((r, index) => {
                             const chunks = chunksOf(r);
+                            const status = statusOf(r);
                             const kind = fileKindKey(r);
                             const isSelected = selectedId === r.file_id;
                             const isFocused = focusedId === r.file_id;
@@ -518,6 +590,14 @@ export function FilesView({
                                             <span className="files-chunks-badge">
                                                 {copy.indexedBadge(chunks)}
                                             </span>
+                                        )}
+                                        {status === "processing" && (
+                                            <span className="files-chunks-badge">
+                                                {copy.processingBadge}
+                                            </span>
+                                        )}
+                                        {status === "failed" && (
+                                            <span className="files-chunks-badge">{copy.failedBadge}</span>
                                         )}
                                         <div className="files-file-actions">
                                             {confirming ? (

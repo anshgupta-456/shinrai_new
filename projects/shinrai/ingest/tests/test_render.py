@@ -39,6 +39,17 @@ def test_render_pdf_page_png_with_dims(client):
     assert abs(img.width - round(200 * 150 / 72)) <= 2
 
 
+def test_render_pdf_page_honors_bounded_dpi(client):
+    r = client.post(
+        "/render",
+        files={"file": ("t.pdf", _one_page_pdf(), "application/pdf")},
+        data={"page": "1", "dpi": "300"},
+    )
+    assert r.status_code == 200
+    img = Image.open(io.BytesIO(r.content))
+    assert abs(img.width - round(200 * 300 / 72)) <= 2
+
+
 def test_render_page_out_of_range_422(client):
     r = client.post(
         "/render",
@@ -130,7 +141,7 @@ def test_ingest_image_via_ocr_lane(monkeypatch):
             return FakeResult()
 
     parser = LiteParseTextParser(ocr_server_url="http://ocr-test:8829/ocr")
-    monkeypatch.setattr(LiteParseTextParser, "_engine", lambda self: FakeEngine())
+    monkeypatch.setattr(LiteParseTextParser, "_engine", lambda self, dpi=None: FakeEngine())
     buf = io.BytesIO()
     Image.new("RGB", (200, 100), "white").save(buf, format="PNG")
     doc = parser.parse(buf.getvalue(), "receipt.png")
@@ -148,5 +159,3 @@ def test_ingest_unsupported_binary_415(client):
     )
     assert r.status_code in (415, 422)
     assert "ja" in r.json()["error"]
-
-
