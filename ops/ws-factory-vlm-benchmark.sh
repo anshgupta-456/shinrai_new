@@ -125,9 +125,17 @@ case "${1:-status}" in
     cd "$REPO/projects/shinrai/factory/kernel"
     uv run python ../eval/compare_vlm_benchmark.py --work-dir "$WORK_DIR" --backends "$BACKENDS"
     ;;
+  compare-all)
+    cd "$REPO/projects/shinrai/factory/kernel"
+    uv run python ../eval/compare_vlm_benchmark.py \
+      --work-dir "$WORK_DIR" \
+      --backends "gemma,ernie,genie" \
+      -o "$WORK_DIR/vlm_benchmark_leaderboard.json"
+    log "full A/B/C leaderboard → $WORK_DIR/vlm_benchmark_leaderboard.json"
+    ;;
   status) status ;;
   *)
-    echo "Usage: $0 {stage|download|run|run-gemma|run-ernie|run-genie|leaderboard|status}"
+    echo "Usage: $0 {stage|download|run|run-gemma|run-ernie|run-genie|leaderboard|compare-all|status}"
     exit 2
     ;;
 esac

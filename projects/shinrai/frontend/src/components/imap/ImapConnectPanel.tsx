@@ -19,6 +19,7 @@ import {
 interface Props {
     onConnected?: () => void;
     variant?: "card" | "page";
+    minimal?: boolean;
 }
 
 const T = {
@@ -64,7 +65,7 @@ const T = {
     },
 };
 
-export function ImapConnectPanel({ onConnected, variant = "page" }: Props) {
+export function ImapConnectPanel({ onConnected, variant = "page", minimal = false }: Props) {
     const { session, locale } = useApp();
     const t = T[locale === "ja" ? "ja" : "en"];
 
@@ -151,7 +152,7 @@ export function ImapConnectPanel({ onConnected, variant = "page" }: Props) {
     if (status?.connected) {
         return (
             <div className={wrapClass}>
-                <h2 className="font-display mb-2 text-lg font-semibold">{t.title}</h2>
+                {!minimal && <h2 className="font-display mb-2 text-lg font-semibold">{t.title}</h2>}
                 <p className="text-sm">
                     {t.connected}: <span className="font-medium">{status.address}</span>
                 </p>
@@ -177,8 +178,8 @@ export function ImapConnectPanel({ onConnected, variant = "page" }: Props) {
 
     return (
         <div className={wrapClass}>
-            <h2 className="font-display mb-2 text-lg font-semibold">{t.title}</h2>
-            <p className="text-sm text-[var(--color-muted)]">{t.desc}</p>
+            {!minimal && <h2 className="font-display mb-2 text-lg font-semibold">{t.title}</h2>}
+            {!minimal && <p className="text-sm text-[var(--color-muted)]">{t.desc}</p>}
 
             <div className="mt-4 space-y-3">
                 <label className="block text-left">
@@ -256,7 +257,7 @@ export function ImapConnectPanel({ onConnected, variant = "page" }: Props) {
                     {busy ? t.connecting : t.connect}
                 </button>
 
-                <p className="text-xs text-[var(--color-muted)]">{t.hint}</p>
+                {!minimal && <p className="text-xs text-[var(--color-muted)]">{t.hint}</p>}
                 {notice && <p className="text-sm text-[var(--color-accent)]">{notice}</p>}
                 {error && (
                     <p className="text-sm text-[var(--color-danger)]" role="alert">

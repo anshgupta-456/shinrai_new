@@ -27,7 +27,7 @@ export default function FactoryCaseDetailPage({
 
     return (
         <div className="factory-command-page flex h-full min-h-0 flex-col">
-            <PageHeader title={messages.rfqCockpit} subtitle={decodeURIComponent(caseId)} />
+            <PageHeader title={messages.rfqCockpit} subtitle={decodeURIComponent(caseId)} variant="compact" />
             <div className="factory-command-scroll min-h-0 flex-1">
                 <FactoryRfqCockpit caseId={decodeURIComponent(caseId)} locale={locale} product={product} token={session.token} />
             </div>

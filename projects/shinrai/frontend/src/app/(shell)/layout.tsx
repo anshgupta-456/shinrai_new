@@ -2,6 +2,8 @@
 
 import { Sidebar, TopBar } from "@/components/shell/AppChrome";
 import { ToastHost } from "@/components/shell/Toast";
+import { PageAgentBar } from "@/components/pageAgent/PageAgentBar";
+import { ShellAssistantDock } from "@/components/dock/ShellAssistantDock";
 import { useApp } from "@/lib/app-context";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -63,6 +65,8 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
                 />
                 <div className="flex min-w-0 flex-1 flex-col">
                     <div id="shinrai-main" className="washi min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
+                    <PageAgentBar />
+                    <ShellAssistantDock />
                     <ToastHost />
                 </div>
             </div>

@@ -11,6 +11,13 @@ def test_parse_ocr_phi_and_mm() -> None:
     assert "linear" in kinds
 
 
+def test_parse_ocr_phi_misread_as_o_space() -> None:
+    dims = parse_ocr_dimensions("O 10 80mm\n120mm\nt=15")
+    assert any(d.kind == "diameter" and d.value == 10 for d in dims)
+    assert any(d.kind == "linear" and d.value == 120 for d in dims)
+    assert any(d.kind == "thickness" and d.value == 15 for d in dims)
+
+
 def test_business_form_bare_numbers_are_not_dimensions() -> None:
     text = "見積回答 2026年 3月3日 No.1332-0011 TEL 048-222-9830 FAX 048-225-9846"
     assert parse_ocr_dimensions(text) == []

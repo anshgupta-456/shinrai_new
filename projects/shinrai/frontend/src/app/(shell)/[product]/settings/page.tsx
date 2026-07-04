@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
 import type { ThemeMode } from "@/lib/app-context";
 import type { Locale } from "@/lib/i18n";
+import { languageName } from "@/lib/localeNames";
 import { disconnectGoogle, getGoogleStatus, type GoogleStatus } from "@/lib/coreClient";
 
 export default function SettingsPage() {
@@ -93,7 +94,7 @@ export default function SettingsPage() {
 
     return (
         <div className="flex h-full min-h-0 flex-col">
-            <PageHeader title={messages.settings} subtitle={messages.settingsSubtitle} />
+            <PageHeader title={messages.settings} subtitle={factory ? undefined : messages.settingsSubtitle} />
             <div className="min-h-0 flex-1 overflow-y-auto">
                 <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:p-5">
                     {toast && (
@@ -102,29 +103,31 @@ export default function SettingsPage() {
                         </p>
                     )}
 
-                    <PageCommandCenter
-                        title={messages.settingsCommandCenter}
-                        items={[
-                            {
-                                label: messages.settingsCommandWorkspace,
-                                value: workspaceValue,
-                                detail: workspaceDetail,
-                                state: "ready",
-                            },
-                            {
-                                label: messages.settingsCommandConnectors,
-                                value: connectorValue,
-                                detail: connectorDetail,
-                                state: googleConnected ? "ready" : education ? "waiting" : "attention",
-                            },
-                            {
-                                label: messages.settingsCommandData,
-                                value: messages.settingsCommandDataValue,
-                                detail: messages.settingsCommandDataDetail,
-                                state: "ready",
-                            },
-                        ]}
-                    />
+                    {!factory && (
+                        <PageCommandCenter
+                            title={messages.settingsCommandCenter}
+                            items={[
+                                {
+                                    label: messages.settingsCommandWorkspace,
+                                    value: workspaceValue,
+                                    detail: workspaceDetail,
+                                    state: "ready",
+                                },
+                                {
+                                    label: messages.settingsCommandConnectors,
+                                    value: connectorValue,
+                                    detail: connectorDetail,
+                                    state: googleConnected ? "ready" : education ? "waiting" : "attention",
+                                },
+                                {
+                                    label: messages.settingsCommandData,
+                                    value: messages.settingsCommandDataValue,
+                                    detail: messages.settingsCommandDataDetail,
+                                    state: "ready",
+                                },
+                            ]}
+                        />
+                    )}
 
                     <section className="grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(320px,0.65fr)]">
                         <div className="shinrai-card min-w-0 p-4 md:p-5">
@@ -133,17 +136,23 @@ export default function SettingsPage() {
                                     <h2 className="text-sm font-semibold">
                                         {education
                                             ? messages.settingsEducationIntegrations
+                                            : factory
+                                              ? messages.settingsFactoryIntegrations
                                             : messages.settingsCorporateIntegrations}
                                     </h2>
-                                    <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--color-muted)]">
-                                        {education
-                                            ? messages.educationIntegrationHint
-                                            : messages.corporateIntegrationHint}
-                                    </p>
+                                    {!factory && (
+                                        <p className="mt-1 max-w-2xl text-sm leading-relaxed text-[var(--color-muted)]">
+                                            {education
+                                                ? messages.educationIntegrationHint
+                                                : messages.corporateIntegrationHint}
+                                        </p>
+                                    )}
                                 </div>
                                 <span className="w-fit rounded-full border border-[var(--line)] px-2.5 py-1 text-xs font-medium text-[var(--color-muted)]">
                                     {education
                                         ? messages.settingsWorkspaceBadgeEducation
+                                        : factory
+                                          ? messages.settingsWorkspaceBadgeFactory
                                         : messages.settingsWorkspaceBadgeCorporate}
                                 </span>
                             </div>
@@ -153,7 +162,7 @@ export default function SettingsPage() {
                                     <section className="rounded-lg border border-[var(--line)] bg-[var(--bg)] p-4">
                                         <ConnectorHeader
                                             title={messages.settingsConnectorGoogle}
-                                            detail={messages.settingsGoogleCardDetail}
+                                            detail={factory ? undefined : messages.settingsGoogleCardDetail}
                                             status={
                                                 googleConnected
                                                     ? messages.googleConnected
@@ -170,17 +179,18 @@ export default function SettingsPage() {
                                             />
                                         ) : (
                                             <GoogleConnectPanel
-                                                description={messages.connectGoogleCta}
+                                                description={factory ? "" : messages.connectGoogleCta}
                                                 variant="card"
+                                                minimal={factory}
                                             />
                                         )}
                                     </section>
                                     <section className="rounded-lg border border-[var(--line)] bg-[var(--bg)] p-4">
                                         <ConnectorHeader
                                             title={messages.settingsConnectorImap}
-                                            detail={messages.settingsImapCardDetail}
+                                            detail={factory ? undefined : messages.settingsImapCardDetail}
                                         />
-                                        <ImapConnectPanel variant="card" />
+                                        <ImapConnectPanel variant="card" minimal={factory} />
                                     </section>
                                 </div>
                             )}
@@ -229,33 +239,37 @@ export default function SettingsPage() {
                         </div>
 
                         <div className="flex min-w-0 flex-col gap-4">
-                            <section className="shinrai-card p-4 md:p-5">
-                                <h2 className="text-sm font-semibold">{messages.settingsPrivacyTitle}</h2>
-                                <p className="mt-2 text-sm leading-relaxed text-[var(--color-muted)]">
-                                    {messages.settingsPrivacyNote}
-                                </p>
-                                <dl className="mt-4 space-y-3 text-sm">
-                                    <SettingProof
-                                        label={messages.settingsPrivacyDataLocal}
-                                        detail={messages.settingsPrivacyDataLocalDetail}
-                                    />
-                                    <SettingProof
-                                        label={messages.settingsPrivacyMoatTitle}
-                                        detail={messages.settingsPrivacyMoatDetail}
-                                    />
-                                    <SettingProof
-                                        label={messages.settingsPrivacySeparationTitle}
-                                        detail={messages.settingsPrivacySeparationDetail}
-                                    />
-                                </dl>
-                            </section>
+                            {!factory && (
+                                <section className="shinrai-card p-4 md:p-5">
+                                    <h2 className="text-sm font-semibold">{messages.settingsPrivacyTitle}</h2>
+                                    <p className="mt-2 text-sm leading-relaxed text-[var(--color-muted)]">
+                                        {messages.settingsPrivacyNote}
+                                    </p>
+                                    <dl className="mt-4 space-y-3 text-sm">
+                                        <SettingProof
+                                            label={messages.settingsPrivacyDataLocal}
+                                            detail={messages.settingsPrivacyDataLocalDetail}
+                                        />
+                                        <SettingProof
+                                            label={messages.settingsPrivacyMoatTitle}
+                                            detail={messages.settingsPrivacyMoatDetail}
+                                        />
+                                        <SettingProof
+                                            label={messages.settingsPrivacySeparationTitle}
+                                            detail={messages.settingsPrivacySeparationDetail}
+                                        />
+                                    </dl>
+                                </section>
+                            )}
 
                             <section className="shinrai-card p-4 md:p-5">
                                 <div className="mb-4">
                                     <h2 className="text-sm font-semibold">{messages.settingsPreferences}</h2>
-                                    <p className="mt-1 text-sm text-[var(--color-muted)]">
-                                        {messages.settingsPreferencesDetail}
-                                    </p>
+                                    {!factory && (
+                                        <p className="mt-1 text-sm text-[var(--color-muted)]">
+                                            {messages.settingsPreferencesDetail}
+                                        </p>
+                                    )}
                                 </div>
                                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
                                     <label className="block text-sm">
@@ -265,12 +279,14 @@ export default function SettingsPage() {
                                             value={locale}
                                             onChange={(e) => setLocale(e.target.value as Locale)}
                                         >
-                                            <option value="en">English</option>
-                                            <option value="ja">日本語</option>
+                                            <option value="en">{languageName(locale, "en")}</option>
+                                            <option value="ja">{languageName(locale, "ja")}</option>
                                         </select>
-                                        <span className="mt-1.5 block text-xs text-[var(--color-muted)]">
-                                            {messages.settingsLanguageDetail}
-                                        </span>
+                                        {!factory && (
+                                            <span className="mt-1.5 block text-xs text-[var(--color-muted)]">
+                                                {messages.settingsLanguageDetail}
+                                            </span>
+                                        )}
                                     </label>
                                     <label className="block text-sm">
                                         <span className="mb-1.5 block font-medium">{messages.theme}</span>
@@ -283,9 +299,11 @@ export default function SettingsPage() {
                                             <option value="dark">{messages.themeDark}</option>
                                             <option value="system">{messages.themeSystem}</option>
                                         </select>
-                                        <span className="mt-1.5 block text-xs text-[var(--color-muted)]">
-                                            {messages.settingsThemeDetail}
-                                        </span>
+                                        {!factory && (
+                                            <span className="mt-1.5 block text-xs text-[var(--color-muted)]">
+                                                {messages.settingsThemeDetail}
+                                            </span>
+                                        )}
                                     </label>
                                 </div>
                             </section>
@@ -304,7 +322,7 @@ function ConnectorHeader({
     connected = false,
 }: {
     title: string;
-    detail: string;
+    detail?: string;
     status?: string;
     connected?: boolean;
 }) {
@@ -312,7 +330,9 @@ function ConnectorHeader({
         <div className="mb-3 flex items-start justify-between gap-3">
             <div className="min-w-0">
                 <h3 className="text-sm font-semibold">{title}</h3>
-                <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted)]">{detail}</p>
+                {detail && (
+                    <p className="mt-1 text-xs leading-relaxed text-[var(--color-muted)]">{detail}</p>
+                )}
             </div>
             {status && (
                 <span

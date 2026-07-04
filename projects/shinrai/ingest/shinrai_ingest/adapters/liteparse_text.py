@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 import math
 from pathlib import Path
@@ -53,6 +55,9 @@ _TEXT_EXTENSIONS = frozenset(
 )
 _SAFE_EXT = re.compile(r"^[a-z0-9]{1,8}$")
 _IMAGE_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"})
+_TESSERACT_FALLBACK = os.environ.get("SHINRAI_TESSERACT_FALLBACK", "0") == "1"
+_TESSERACT_LANG = os.environ.get("SHINRAI_TESSERACT_LANG", "eng")
+_TESSERACT_TIMEOUT_S = float(os.environ.get("SHINRAI_TESSERACT_TIMEOUT", "20"))
 
 
 def _strip_html(markup: str) -> str:
@@ -182,6 +187,8 @@ class LiteParseTextParser:
         ImageMagick/ghostscript detour, no network code in this tree, and
         OCR bboxes come back in the image's own pixel space."""
         if not self.ocr_server_url:
+            if _TESSERACT_FALLBACK:
+                return self._parse_image_via_tesseract(data)
             raise OcrUnavailable()
         import io as _io
 
@@ -215,6 +222,56 @@ class LiteParseTextParser:
         parsed = self._native_image_parser().parse(buf.getvalue(), "wrapped-image.pdf")
         parsed.parser_meta["image_px"] = [pil.width, pil.height]
         return parsed
+
+    def _parse_image_via_tesseract(self, data: bytes) -> ParsedDocument:
+        """Opt-in local image OCR fallback for development / appliance recovery.
+
+        The default production path still requires the on-prem OCR server. This
+        fallback only runs when SHINRAI_TESSERACT_FALLBACK=1 and a local binary
+        already exists, so it never downloads traineddata or silently changes the
+        client deployment contract.
+        """
+        exe = shutil.which("tesseract")
+        if not exe:
+            raise OcrUnavailable()
+
+        import io as _io
+
+        import PIL.Image
+
+        try:
+            pil = PIL.Image.open(_io.BytesIO(data))
+            pil.load()
+        except Exception as exc:  # noqa: BLE001
+            raise GuardRejection(422, "unreadable image", "画像を読み込めません") from exc
+        check_pixel_budget(pil.width, pil.height, 72.0)
+
+        with tempfile.TemporaryDirectory(prefix="shinrai-tess-") as td:
+            img_path = Path(td) / "image.png"
+            pil.convert("RGB").save(img_path)
+            proc = subprocess.run(
+                [exe, str(img_path), "stdout", "-l", _TESSERACT_LANG, "--psm", "6"],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=_TESSERACT_TIMEOUT_S,
+            )
+        if proc.returncode != 0:
+            raise OcrUnavailable()
+
+        text = scrub_nul(proc.stdout or "").strip()
+        return ParsedDocument(
+            text=text,
+            segments=[TextSegment("page", 0, 0, len(text))],
+            source_kind="image_ocr",
+            page_count=1,
+            ocr_used=True,
+            parser_meta={
+                "ocr_engine": "tesseract",
+                "ocr_lang": _TESSERACT_LANG,
+                "image_px": [pil.width, pil.height],
+            },
+        )
 
     def _native_image_parser(self) -> "LiteParseTextParser":
         """Sibling parser that rasterizes wrapped images at native (72 dpi on

@@ -119,6 +119,32 @@ def test_scan_without_ocr_server_fails_closed(parser):
     assert e.value.status_code == 503
 
 
+def test_image_tesseract_fallback_is_explicit(monkeypatch):
+    import io
+
+    import PIL.Image
+    import shinrai_ingest.adapters.liteparse_text as liteparse_text
+
+    class Proc:
+        returncode = 0
+        stdout = "O 10 80mm\n120mm\nt=15\n"
+        stderr = ""
+
+    monkeypatch.setattr(liteparse_text, "_TESSERACT_FALLBACK", True)
+    monkeypatch.setattr(liteparse_text.shutil, "which", lambda name: "/usr/bin/tesseract")
+    monkeypatch.setattr(liteparse_text.subprocess, "run", lambda *args, **kwargs: Proc())
+
+    img = PIL.Image.new("RGB", (120, 80), "white")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+
+    doc = LiteParseTextParser(ocr_server_url=None).parse(buf.getvalue(), "sketch.png")
+    assert doc.source_kind == "image_ocr"
+    assert doc.ocr_used is True
+    assert "120mm" in doc.text
+    assert doc.parser_meta["ocr_engine"] == "tesseract"
+
+
 def test_filename_never_touches_the_filesystem():
     assert _safe_suffix("../../etc/passwd.pdf") == ".pdf"
     assert _safe_suffix("evil/../name.PDF") == ".pdf"

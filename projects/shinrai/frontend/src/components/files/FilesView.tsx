@@ -14,6 +14,7 @@ import { useApp } from "@/lib/app-context";
 import {
     agentApiBase,
     deleteFile,
+    linkFactoryCaseFile,
     listFiles,
     type FileRow,
 } from "@/lib/coreClient";
@@ -93,58 +94,46 @@ const FACTORY_FOLDERS: Array<{
     id: FactoryFolderId;
     path: string;
     label: { en: string; ja: string };
-    detail: { en: string; ja: string };
 }> = [
     {
         id: "all",
         path: "/Factory",
         label: { en: "All factory files", ja: "全Factoryファイル" },
-        detail: { en: "Everything visible to the Factory product", ja: "Factoryプロダクトで見える全資料" },
     },
     {
         id: "inbox",
         path: "/Factory/01_RFQ_Inbox",
         label: { en: "RFQ inbox", ja: "RFQ受付" },
-        detail: { en: "Emails, order sheets, and fresh attachments", ja: "メール、注文書、新規添付" },
     },
     {
         id: "drawings",
         path: "/Factory/02_Drawings",
         label: { en: "Drawings", ja: "図面" },
-        detail: { en: "PDF scans, sketches, and image drawings", ja: "PDFスキャン、スケッチ、画像図面" },
     },
     {
         id: "specs",
         path: "/Factory/03_Specs",
         label: { en: "Specs", ja: "仕様" },
-        detail: { en: "Materials, tolerances, process notes", ja: "材質、公差、工程メモ" },
     },
     {
         id: "quotes",
         path: "/Factory/04_Quotes",
         label: { en: "Quote history", ja: "見積履歴" },
-        detail: { en: "Past mitsumori PDFs, XLSX, and evidence", ja: "過去見積PDF/XLSXと根拠" },
     },
     {
         id: "cad",
         path: "/Factory/05_CAD_Output",
         label: { en: "CAD output", ja: "CAD成果物" },
-        detail: { en: "OpenSCAD, STEP, STL, and generated previews", ja: "OpenSCAD、STEP、STL、生成プレビュー" },
     },
     {
         id: "benchmark",
         path: "/Factory/99_AI_Test_Data",
         label: { en: "AI test corpus", ja: "AIテストデータ" },
-        detail: { en: "Easy, standard, complex client corpus", ja: "簡単・普通・複雑の顧客コーパス" },
     },
 ];
 
 function factoryFolderLabel(locale: string, folder: (typeof FACTORY_FOLDERS)[number]): string {
     return locale === "ja" ? folder.label.ja : folder.label.en;
-}
-
-function factoryFolderDetail(locale: string, folder: (typeof FACTORY_FOLDERS)[number]): string {
-    return locale === "ja" ? folder.detail.ja : folder.detail.en;
 }
 
 function factoryFoldersFor(row: FileRow): FactoryFolderId[] {
@@ -173,6 +162,17 @@ function factoryFoldersFor(row: FileRow): FactoryFolderId[] {
         folders.add("specs");
     }
     return Array.from(folders);
+}
+
+function factoryFolderSlotFor(folder: FactoryFolderId, row: FileRow): string {
+    if (folder === "inbox") return "01_inquiry";
+    if (folder === "quotes") return "05_quote";
+    if (folder === "cad") return "04_cad";
+    if (folder === "benchmark") return "03_analysis";
+    if (folder === "specs") return "02_documents";
+    const primary = factoryFoldersFor(row)[0];
+    if (primary && primary !== "all" && primary !== "drawings") return factoryFolderSlotFor(primary, row);
+    return "02_drawings";
 }
 
 function FileKindIcon({ kind }: { kind: FileKindKey }) {
@@ -293,12 +293,15 @@ export function FilesView({
     kindFilter,
     initialFileId,
     viewerOpen = false,
+    caseId,
 }: {
     onSelect?: (row: FileRow | null) => void;
     kindFilter?: string[];
     initialFileId?: string | null;
     /** When the file viewer pane is open — suppress list keyboard shortcuts. */
     viewerOpen?: boolean;
+    /** Factory RFQ case id. When present, uploads/rows can be linked into the case folder. */
+    caseId?: string | null;
 }) {
     const { session, product, locale, messages } = useApp();
     const factoryMode = product === "factory" && !kindFilter;
@@ -326,8 +329,8 @@ export function FilesView({
             emptyTitle: locale === "ja" ? "ファイルがありません" : "No files yet",
             emptyBody:
                 locale === "ja"
-                    ? "文書をアップロードしてナレッジベースを構築しましょう。"
-                    : "Upload documents to build the knowledge base.",
+                    ? "この場所にファイルはありません。"
+                    : "This location has no files.",
             uploading: (name: string, pct: number) =>
                 locale === "ja" ? `取り込み中 ${name}… ${pct}%` : `Ingesting ${name}… ${pct}%`,
             processing: (name: string) =>
@@ -346,6 +349,11 @@ export function FilesView({
             confirmDelete: locale === "ja" ? "削除" : "Delete",
             cancel: locale === "ja" ? "キャンセル" : "Cancel",
             openFile: locale === "ja" ? "ファイルを開く" : "Open file",
+            linkToCase: locale === "ja" ? "案件へ追加" : "Add to case",
+            linkedToCase: locale === "ja" ? "案件へ追加しました" : "Added to case",
+            linkFailed: locale === "ja" ? "案件へ追加できませんでした。" : "Could not add file to case.",
+            caseMode: (id: string) =>
+                locale === "ja" ? `案件 ${id} に追加` : `Adding to case ${id}`,
         }),
         [locale],
     );
@@ -486,6 +494,14 @@ export function FilesView({
                     setUpload({ name: f.name, progress: 100, stage: "processing" });
                     finalRow = await pollFileUntilReady(result.file.file_id, f.name);
                 }
+                if (factoryMode && caseId) {
+                    await linkFactoryCaseFile(opts, caseId, {
+                        file_id: finalRow.file_id,
+                        name: finalRow.name,
+                        kind: finalRow.kind,
+                        folder_slot: factoryFolderSlotFor(factoryFolder, finalRow),
+                    });
+                }
                 setIngestSuccess({ name: f.name, chunks: chunksOf(finalRow) ?? result.chunks_indexed });
             } catch (err) {
                 setError(err instanceof Error ? err.message : messages.ingestFailed);
@@ -493,6 +509,22 @@ export function FilesView({
         }
         setUpload(null);
         void refresh();
+    };
+
+    const linkExistingToCase = async (row: FileRow) => {
+        if (!opts || !caseId) return;
+        setError(null);
+        try {
+            await linkFactoryCaseFile(opts, caseId, {
+                file_id: row.file_id,
+                name: row.name,
+                kind: row.kind,
+                folder_slot: factoryFolderSlotFor(factoryFolder, row),
+            });
+            setIngestSuccess({ name: row.name, chunks: chunksOf(row) ?? 0 });
+        } catch {
+            setError(copy.linkFailed);
+        }
     };
 
     const remove = async (fileId: string) => {
@@ -582,11 +614,6 @@ export function FilesView({
         <div className="factory-folder-empty">
             <NavIconFiles className="h-7 w-7" />
             <h3>{locale === "ja" ? "このフォルダは空です" : "This folder is empty"}</h3>
-            <p>
-                {locale === "ja"
-                    ? "ファイル名、種類、メタデータから自動分類しています。必要ならAll factory filesで確認してください。"
-                    : "Files are classified from name, type, and metadata. Use All factory files if you need to see everything."}
-            </p>
         </div>
     ) : (
         <div className="files-table-wrap shinrai-card">
@@ -655,6 +682,18 @@ export function FilesView({
                                     <span className="files-chunks-badge">{copy.failedBadge}</span>
                                 )}
                                 <div className="files-file-actions">
+                                    {factoryMode && caseId && !confirming && (
+                                        <button
+                                            type="button"
+                                            className="shinrai-btn shinrai-btn-ghost factory-file-link-btn"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                void linkExistingToCase(r);
+                                            }}
+                                        >
+                                            {copy.linkToCase}
+                                        </button>
+                                    )}
                                     {confirming ? (
                                         <div className="files-delete-confirm" onClick={(e) => e.stopPropagation()}>
                                             <p className="files-delete-confirm-text">{copy.deleteConfirm}</p>
@@ -729,7 +768,9 @@ export function FilesView({
                 <span className="files-upload-icon" aria-hidden="true">
                     <NavIconFiles className="h-6 w-6" />
                 </span>
-                <p className="files-upload-title">{messages.dropFilesHint}</p>
+                <p className="files-upload-title">
+                    {factoryMode ? messages.uploadFiles : messages.dropFilesHint}
+                </p>
                 {upload && (
                     <div className="files-upload-progress-wrap" role="status" aria-live="polite">
                         <p className="files-upload-status">
@@ -778,8 +819,9 @@ export function FilesView({
                 <div className="factory-files-explorer">
                     <aside className="factory-files-tree" aria-label={locale === "ja" ? "Factoryフォルダ" : "Factory folders"}>
                         <div className="factory-files-tree-heading">
-                            <span className="factory-section-kicker">{locale === "ja" ? "Folders" : "Folders"}</span>
+                            <span className="factory-section-kicker">{locale === "ja" ? "フォルダ" : "Folders"}</span>
                             <strong>/Factory</strong>
+                            {caseId && <small>{copy.caseMode(caseId)}</small>}
                         </div>
                         <div className="factory-files-tree-list">
                             {FACTORY_FOLDERS.map((folder) => (
@@ -792,7 +834,6 @@ export function FilesView({
                                     <span className="factory-folder-glyph" aria-hidden="true" />
                                     <span className="factory-folder-copy">
                                         <span>{factoryFolderLabel(locale, folder)}</span>
-                                        <small>{factoryFolderDetail(locale, folder)}</small>
                                     </span>
                                     <span className="factory-folder-count tabular">
                                         {factoryFolderCounts.get(folder.id) ?? 0}

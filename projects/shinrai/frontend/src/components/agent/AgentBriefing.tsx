@@ -35,7 +35,7 @@ export function AgentBriefing({
     if (loading) {
         return (
             <div
-                className="shinrai-card mb-3 flex items-center gap-3 px-4 py-3"
+                className="shinrai-card shinrai-card-interactive mb-4 flex items-center gap-3 px-4 py-3.5"
                 aria-busy="true"
                 aria-label={messages.agentLabel}
             >
@@ -46,7 +46,7 @@ export function AgentBriefing({
     }
 
     return (
-        <div className="shinrai-card mb-3 flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3">
+        <div className="shinrai-card shinrai-card-interactive mb-4 flex flex-wrap items-center gap-x-4 gap-y-2.5 px-4 py-3.5">
             <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
                 <NavIconAssistant className="mt-0.5 h-5 w-5 shrink-0 text-[var(--accent)] opacity-80 sm:mt-0" />
                 <p className="min-w-0 text-sm leading-snug">

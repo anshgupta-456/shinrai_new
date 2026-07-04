@@ -17,6 +17,8 @@ interface GoogleConnectPanelProps {
     onConnected?: () => void;
     /** Compact layout for Settings card vs full-page empty state. */
     variant?: "card" | "page";
+    /** Hide explanatory setup copy for workflow pages that only need the action. */
+    minimal?: boolean;
 }
 
 const FALLBACK_HINT: GoogleOAuthSetupHint = {
@@ -63,6 +65,7 @@ export function GoogleConnectPanel({
     description,
     title,
     variant = "page",
+    minimal = false,
 }: GoogleConnectPanelProps) {
     const { messages, session } = useApp();
     const [hint, setHint] = useState<GoogleOAuthSetupHint | null>(null);
@@ -110,10 +113,12 @@ export function GoogleConnectPanel({
             {title && variant !== "page" && (
                 <h2 className="font-display mb-2 text-lg font-semibold">{title}</h2>
             )}
-            <p className="text-sm text-[var(--color-muted)]">{description}</p>
+            {!minimal && description && (
+                <p className="text-sm text-[var(--color-muted)]">{description}</p>
+            )}
             <button
                 type="button"
-                className="shinrai-btn shinrai-btn-primary mt-4"
+                className={`shinrai-btn shinrai-btn-primary ${minimal ? "" : "mt-4"}`}
                 disabled={busy || !apiOpts}
                 onClick={() => void connect()}
             >
@@ -127,6 +132,7 @@ export function GoogleConnectPanel({
             {/* The GCP/OAuth setup detail is ADMIN config, not day-to-day end-user
                 content — collapse it behind a disclosure so the empty state stays
                 clean (UI audit 2026-06-15 HIGH). One click for whoever sets up OAuth. */}
+            {!minimal && (
             <details className="mt-6 text-left">
                 <summary className="cursor-pointer select-none text-xs text-[var(--color-muted)]">
                     {messages.googleOAuthSetupHelp}
@@ -165,6 +171,7 @@ export function GoogleConnectPanel({
                     )}
                 </div>
             </details>
+            )}
         </div>
     );
 }

@@ -185,11 +185,11 @@ export default function FactorySketchPage() {
                     stage: "sketch",
                     progress_en:
                         result.status === "ready"
-                            ? "CAD review complete — confirm before mitsumori."
+                            ? "CAD review complete."
                             : "CAD review in progress.",
                     progress_ja:
                         result.status === "ready"
-                            ? "CAD確認完了 — 見積前に確認してください。"
+                            ? "CAD確認完了。"
                             : "CAD確認中。",
                 });
             }
@@ -467,13 +467,12 @@ export default function FactorySketchPage() {
 
     return (
         <div className="factory-cockpit flex h-full min-h-0 flex-col">
-            <PageHeader title={messages.sketch} subtitle={messages.assistantFactorySubtitle} />
+            <PageHeader title={messages.sketch} variant="compact" />
             <div className="factory-sketch-workflow">
                 <FactoryWorkflowBanner
                     active="sketch"
                     locale={locale}
                     title={factoryPageText(locale, "sketch", "bannerTitle")}
-                    subtitle={factoryPageText(locale, "sketch", "bannerSubtitle")}
                     metrics={[
                         {
                             label: factoryPageText(locale, "sketch", "metricStatus"),

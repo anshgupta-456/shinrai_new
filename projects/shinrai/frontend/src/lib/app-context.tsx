@@ -17,6 +17,11 @@ interface SessionState {
 
 const SESSION_STORAGE_KEY = "shinrai.session";
 const PREFS_STORAGE_KEY = "shinrai.prefs";
+const DEFAULT_PREFS: Pick<SessionState, "locale" | "theme" | "product"> = {
+    locale: "en",
+    theme: "system",
+    product: "corporate",
+};
 
 interface AppContextValue {
     session: SessionState | null;
@@ -94,14 +99,16 @@ function applyTheme(mode: ThemeMode) {
 
 export function AppProvider({ children }: { children: ReactNode }) {
     const [session, setSessionState] = useState<SessionState | null>(null);
+    const [prefs, setPrefs] = useState<Pick<SessionState, "locale" | "theme" | "product">>(DEFAULT_PREFS);
     const [hydrated, setHydrated] = useState(false);
 
     useEffect(() => {
         const s = readSession();
-        const prefs = s ?? readPrefs();
+        const storedPrefs = s ?? readPrefs() ?? DEFAULT_PREFS;
         setSessionState(s);
-        if (prefs) {
-            applyTheme(prefs.theme ?? "system");
+        setPrefs(storedPrefs);
+        if (storedPrefs) {
+            applyTheme(storedPrefs.theme ?? "system");
             resetAuthBlock();
         } else {
             applyTheme("system");
@@ -130,18 +137,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setSessionState(s);
         if (s) {
             sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(s));
+            setPrefs({ locale: s.locale, theme: s.theme, product: s.product });
             writePrefs(s);
             applyTheme(s.theme ?? "system");
             resetAuthBlock();
         } else {
             sessionStorage.removeItem(SESSION_STORAGE_KEY);
-            applyTheme("system");
         }
     };
 
-    const locale = session?.locale ?? "en";
-    const theme = session?.theme ?? "system";
-    const product = session?.product ?? "corporate";
+    const locale = session?.locale ?? prefs.locale;
+    const theme = session?.theme ?? prefs.theme;
+    const product = session?.product ?? prefs.product;
 
     // <html lang> must track the locale: JA typography (:lang(ja) rules),
     // UA font selection, and screen-reader language all depend on it.
@@ -150,18 +157,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, [locale]);
 
     const setLocale = (l: Locale) => {
-        if (!session) return;
-        setSession({ ...session, locale: l });
+        if (session) {
+            setSession({ ...session, locale: l });
+            return;
+        }
+        const next = { ...prefs, locale: l };
+        setPrefs(next);
+        writePrefs(next);
     };
 
     const setTheme = (t: ThemeMode) => {
         applyTheme(t);
-        if (session) setSession({ ...session, theme: t });
+        if (session) {
+            setSession({ ...session, theme: t });
+            return;
+        }
+        const next = { ...prefs, theme: t };
+        setPrefs(next);
+        writePrefs(next);
     };
 
     const setProduct = (p: Product) => {
-        if (!session) return;
-        setSession({ ...session, product: p });
+        if (session) {
+            setSession({ ...session, product: p });
+            return;
+        }
+        const next = { ...prefs, product: p };
+        setPrefs(next);
+        writePrefs(next);
     };
 
     const value = useMemo<AppContextValue>(
@@ -176,7 +199,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             setProduct,
             messages: catalogs[locale],
         }),
-        [session, locale, theme, product],
+        [session, locale, theme, product, prefs],
     );
 
     if (!hydrated) {

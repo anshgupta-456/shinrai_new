@@ -321,21 +321,27 @@ async def extract_sketch_hybrid_verified(
             for i in report.issues
         ]
         critique_image = (vision_images or [image_path])[0]
-        critique = await critique_sketch_ir(
-            critique_image,
-            ir_dict,
-            issue_dicts,
-            genius_url=critique_url or genius_url,
-            model=critique_model or model,
-        )
-        redo = await extract_sketch_ir_redo(
-            vision_images or image_path,
-            prior_ir=ir_dict,
-            verify_issues=issue_dicts,
-            critique=critique,
-            genius_url=genius_url,
-            model=model,
-        )
+        try:
+            critique = await critique_sketch_ir(
+                critique_image,
+                ir_dict,
+                issue_dicts,
+                genius_url=critique_url or genius_url,
+                model=critique_model or model,
+            )
+            redo = await extract_sketch_ir_redo(
+                vision_images or image_path,
+                prior_ir=ir_dict,
+                verify_issues=issue_dicts,
+                critique=critique,
+                genius_url=genius_url,
+                model=model,
+            )
+        except Exception as exc:  # noqa: BLE001 — missing VLM downgrades to operator review
+            ir_dict.setdefault("metadata", {})
+            if isinstance(ir_dict["metadata"], dict):
+                ir_dict["metadata"]["redo_degraded"] = str(exc)[:300]
+            break
         redo_count += 1
         if not redo.ok or redo.ir is None:
             break

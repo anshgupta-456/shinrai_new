@@ -3,22 +3,33 @@ import type { ReactNode } from "react";
 interface PageHeaderProps {
     title: string;
     subtitle?: string;
+    kicker?: string;
     actions?: ReactNode;
     className?: string;
+    /** `compact` = thinner rail when a page hero/banner carries the main story (Factory workflow). */
+    variant?: "default" | "compact";
 }
 
-export function PageHeader({ title, subtitle, actions, className = "" }: PageHeaderProps) {
+export function PageHeader({
+    title,
+    subtitle,
+    kicker,
+    actions,
+    className = "",
+    variant = "default",
+}: PageHeaderProps) {
     return (
         <header
-            className={`flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-[var(--glass-border)] px-4 py-3 md:px-5 ${className}`.trim()}
+            className={`page-header page-header-${variant} shrink-0 ${className}`.trim()}
         >
-            <div className="min-w-0">
-                <h1 className="font-display text-2xl font-semibold leading-tight tracking-[-0.01em] text-[var(--fg)]">{title}</h1>
-                {subtitle && (
-                    <p className="mt-1 text-sm leading-snug text-[var(--color-muted)]">{subtitle}</p>
-                )}
+            <div className="page-header-inner">
+                <div className="page-header-copy min-w-0">
+                    {kicker && <p className="page-header-kicker">{kicker}</p>}
+                    <h1 className="page-header-title">{title}</h1>
+                    {subtitle && <p className="page-header-subtitle">{subtitle}</p>}
+                </div>
+                {actions && <div className="page-header-actions">{actions}</div>}
             </div>
-            {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
     );
 }

@@ -29,6 +29,7 @@ import { factoryRouter } from "./routes/factory.ts";
 import { factoryCasesRouter } from "./routes/factoryCases.ts";
 import { quotesRouter } from "./routes/quotes.ts";
 import { drawingsRouter } from "./routes/drawings.ts";
+import { pageAgentRouter } from "./routes/pageAgent.ts";
 import { PRODUCT_HEADER } from "./lib/product.ts";
 import { createRequire } from "node:module";
 
@@ -109,6 +110,7 @@ export function buildApp(): express.Express {
     app.use("/agent", factoryCasesRouter());
     app.use("/agent", quotesRouter());
     app.use("/agent", drawingsRouter());
+    app.use("/agent", pageAgentRouter());
     // runtime→BE read channel (service-key gated, fail-closed; P9·4 task 3).
     // NOT under /agent: never exposed through the public ingress route map.
     app.use("/internal/read", internalReadRouter());

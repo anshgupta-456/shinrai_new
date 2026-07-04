@@ -16,7 +16,7 @@ from factory_kernel.ir import ClarifyItem, parse_sketch_ir
 
 # JA + EN dimension label patterns (hand-drawn sketches)
 _RE_DIAMETER = re.compile(
-    r"(?:φ|Φ|ø|Ø|直径|DIA\.?|D\s*[=:]?\s*)(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
+    r"(?:φ|Φ|ø|Ø|直径|DIA\.?|D\s*[=:]?\s*|[O0]\s+(?=\d))(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
     re.IGNORECASE,
 )
 _RE_RADIUS = re.compile(

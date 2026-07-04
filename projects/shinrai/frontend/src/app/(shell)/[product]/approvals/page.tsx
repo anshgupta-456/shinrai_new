@@ -118,48 +118,55 @@ export default function ApprovalsPage() {
         <div className="flex h-full min-h-0 flex-col">
             <PageHeader
                 title={messages.pendingApprovals}
+                variant={factory ? "compact" : "default"}
                 subtitle={
-                    education
+                    factory
+                        ? undefined
+                        : education
                         ? messages.approvalsEducationSubtitle
-                        : factory
-                          ? messages.approvalsFactorySubtitle
                         : messages.approvalsCorporateSubtitle
                 }
             />
-            <div className="min-h-0 flex-1 overflow-y-auto">
-                <div className="mx-auto flex w-full max-w-6xl flex-col gap-4 p-4 md:p-5">
-                    <PageCommandCenter
-                        title={messages.approvalsCommandCenter}
-                        items={[
-                            {
-                                label: messages.approvalsCommandPending,
-                                value: pendingValue,
-                                detail:
-                                    counts.pending > 0
-                                        ? messages.approvalsCommandPendingDetailActive
-                                        : education
-                                          ? messages.approvalsEducationEmptyHint
-                                          : factory
-                                            ? messages.approvalsFactoryEmptyHint
-                                          : messages.approvalsCorporateEmptyHint,
-                                state: counts.pending > 0 ? "attention" : "ready",
-                            },
-                            {
-                                label: messages.approvalsCommandMoat,
-                                value: messages.approvalsCommandMoatValue,
-                                detail: messages.approvalsCommandMoatDetail,
-                                state: "ready",
-                            },
-                            {
-                                label: messages.approvalsCommandAudit,
-                                value: auditValue,
-                                detail: messages.approvalsCommandAuditDetail,
-                                state: counts.rejected > 0 ? "waiting" : "ready",
-                            },
-                        ]}
-                    />
+            <div className="page-cockpit-scroll min-h-0 flex-1">
+                <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
+                    {!factory && (
+                        <PageCommandCenter
+                            title={messages.approvalsCommandCenter}
+                            items={[
+                                {
+                                    label: messages.approvalsCommandPending,
+                                    value: pendingValue,
+                                    detail:
+                                        counts.pending > 0
+                                            ? messages.approvalsCommandPendingDetailActive
+                                            : education
+                                              ? messages.approvalsEducationEmptyHint
+                                              : messages.approvalsCorporateEmptyHint,
+                                    state: counts.pending > 0 ? "attention" : "ready",
+                                },
+                                {
+                                    label: messages.approvalsCommandMoat,
+                                    value: messages.approvalsCommandMoatValue,
+                                    detail: messages.approvalsCommandMoatDetail,
+                                    state: "ready",
+                                },
+                                {
+                                    label: messages.approvalsCommandAudit,
+                                    value: auditValue,
+                                    detail: messages.approvalsCommandAuditDetail,
+                                    state: counts.rejected > 0 ? "waiting" : "ready",
+                                },
+                            ]}
+                        />
+                    )}
 
-                    <section className="grid min-h-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">
+                    <section
+                        className={
+                            factory
+                                ? "grid min-h-0 gap-4"
+                                : "grid min-h-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]"
+                        }
+                    >
                         <div className="min-w-0">
                             <div
                                 className="approvals-tabs mb-4"
@@ -197,10 +204,10 @@ export default function ApprovalsPage() {
                                     icon={<NavIconApprovals className="h-7 w-7" />}
                                     title={messages.noApprovals}
                                     description={
-                                        education
+                                        factory
+                                            ? undefined
+                                            : education
                                             ? messages.approvalsEducationEmptyHint
-                                            : factory
-                                              ? messages.approvalsFactoryEmptyHint
                                             : messages.approvalsCorporateEmptyHint
                                     }
                                 />
@@ -286,38 +293,36 @@ export default function ApprovalsPage() {
                             )}
                         </div>
 
-                        <aside className="shinrai-card h-fit p-4 md:p-5">
-                            <h2 className="text-sm font-semibold">
-                                {messages.approvalsTrustRailTitle}
-                            </h2>
-                            <p className="mt-2 text-sm leading-relaxed text-[var(--color-muted)]">
-                                {education
-                                    ? messages.approvalsTrustRailEducation
-                                    : factory
-                                      ? messages.approvalsTrustRailFactory
-                                    : messages.approvalsTrustRailCorporate}
-                            </p>
-                            <dl className="mt-4 space-y-3">
-                                <TrustPoint
-                                    label={messages.approvalsTrustPointScope}
-                                    detail={
-                                        education
-                                            ? messages.approvalsTrustPointEducationScopeDetail
-                                            : factory
-                                              ? messages.approvalsTrustPointFactoryScopeDetail
-                                            : messages.approvalsTrustPointCorporateScopeDetail
-                                    }
-                                />
-                                <TrustPoint
-                                    label={messages.approvalsTrustPointExecution}
-                                    detail={messages.approvalsTrustPointExecutionDetail}
-                                />
-                                <TrustPoint
-                                    label={messages.approvalsTrustPointAudit}
-                                    detail={messages.approvalsTrustPointAuditDetail}
-                                />
-                            </dl>
-                        </aside>
+                        {!factory && (
+                            <aside className="shinrai-card h-fit p-4 md:p-5">
+                                <h2 className="text-sm font-semibold">
+                                    {messages.approvalsTrustRailTitle}
+                                </h2>
+                                <p className="mt-2 text-sm leading-relaxed text-[var(--color-muted)]">
+                                    {education
+                                        ? messages.approvalsTrustRailEducation
+                                        : messages.approvalsTrustRailCorporate}
+                                </p>
+                                <dl className="mt-4 space-y-3">
+                                    <TrustPoint
+                                        label={messages.approvalsTrustPointScope}
+                                        detail={
+                                            education
+                                                ? messages.approvalsTrustPointEducationScopeDetail
+                                                : messages.approvalsTrustPointCorporateScopeDetail
+                                        }
+                                    />
+                                    <TrustPoint
+                                        label={messages.approvalsTrustPointExecution}
+                                        detail={messages.approvalsTrustPointExecutionDetail}
+                                    />
+                                    <TrustPoint
+                                        label={messages.approvalsTrustPointAudit}
+                                        detail={messages.approvalsTrustPointAuditDetail}
+                                    />
+                                </dl>
+                            </aside>
+                        )}
                     </section>
                 </div>
             </div>

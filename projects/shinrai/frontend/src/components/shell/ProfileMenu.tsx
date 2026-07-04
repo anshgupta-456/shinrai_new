@@ -8,6 +8,7 @@
  */
 import { useApp } from "@/lib/app-context";
 import { switchProduct } from "@/lib/coreClient";
+import { languageName } from "@/lib/localeNames";
 import { productPath } from "@/lib/product-routes";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -95,10 +96,27 @@ export function ProfileMenu() {
                         {messages.appearance}:{" "}
                         {theme === "dark" ? messages.themeDark : messages.themeLight}
                     </Row>
-                    <Row onClick={() => setLocale(locale === "ja" ? "en" : "ja")}>
-                        <span aria-hidden>文A</span>
-                        {messages.displayLanguage}: {locale === "ja" ? "日本語" : "English"}
-                    </Row>
+                    <div className="profile-language-control px-4 py-2">
+                        <div className="mb-2 flex items-center gap-3 text-sm">
+                            <span aria-hidden>文A</span>
+                            <span>{messages.displayLanguage}</span>
+                        </div>
+                        <div className="profile-language-options" role="group" aria-label={messages.displayLanguage}>
+                            {(["en", "ja"] as const).map((option) => (
+                                <button
+                                    key={option}
+                                    type="button"
+                                    className={`profile-language-option ${
+                                        locale === option ? "profile-language-option-active" : ""
+                                    }`}
+                                    aria-pressed={locale === option}
+                                    onClick={() => setLocale(option)}
+                                >
+                                    {languageName(locale, option)}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
                     <Row
                         onClick={() => {
                             void (async () => {

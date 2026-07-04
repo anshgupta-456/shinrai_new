@@ -265,7 +265,8 @@ function EmailPageInner() {
         <div className="workspace-page flex h-full min-h-0 flex-col">
             <PageHeader
                 title={messages.email}
-                subtitle={messages.emailSubtitle}
+                variant={product === "factory" ? "compact" : "default"}
+                subtitle={product === "factory" ? undefined : messages.emailSubtitle}
                 actions={
                     <span className="shinrai-badge shinrai-badge-muted">
                         {connected
@@ -285,7 +286,6 @@ function EmailPageInner() {
                         active="email"
                         locale={locale}
                         title={factoryPageText(locale, "email", "bannerTitle")}
-                        subtitle={factoryPageText(locale, "email", "bannerSubtitle")}
                         metrics={[
                             {
                                 label: factoryPageText(locale, "email", "metricThreads"),
@@ -331,6 +331,7 @@ function EmailPageInner() {
                     ))}
                 </div>
             )}
+            {product !== "factory" && (
             <div className="shrink-0 border-b border-[var(--line)] px-3 py-2">
                 <PageCommandCenter
                     title={messages.emailCommandCenter}
@@ -378,6 +379,7 @@ function EmailPageInner() {
                     ]}
                 />
             </div>
+            )}
             <div className="min-h-0 flex-1">
                 <EmailShell
                     threads={threads}

@@ -3,27 +3,40 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/app-context";
+import { languageName } from "@/lib/localeNames";
 import { productPath } from "@/lib/product-routes";
 import { PRODUCT_LOGO, type Product } from "@/lib/i18n";
 
 type AuthMode = "signin" | "signup";
 
+const DEV_TENANT_BY_PRODUCT: Record<Product, string> = {
+    corporate: "tenant-corp-0001",
+    education: "tenant-edu-0001",
+    factory: "tenant-factory-0001",
+};
+
 export default function LoginPage() {
-    const { setSession, messages } = useApp();
+    const { setSession, messages, locale, setLocale, product: preferredProduct } = useApp();
     const router = useRouter();
 
     const [mode, setMode] = useState<AuthMode>("signin");
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
-    const [product, setProduct] = useState<Product>("corporate");
+    const [product, setProduct] = useState<Product>(preferredProduct);
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
     // Dev tenant form (ops escape hatch, kept for continuity with SHINRAI_ALLOW_DEV_LOGIN).
     const [showDev, setShowDev] = useState(false);
-    const [devTenantId, setDevTenantId] = useState("tenant-corp-0001");
-    const [devProduct, setDevProduct] = useState<Product>("corporate");
+    const [devTenantId, setDevTenantId] = useState(DEV_TENANT_BY_PRODUCT[preferredProduct]);
+    const [devProduct, setDevProduct] = useState<Product>(preferredProduct);
     const signupDisabled = process.env.NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP === "1";
+
+    const selectProduct = (next: Product) => {
+        setProduct(next);
+        setDevProduct(next);
+        setDevTenantId(DEV_TENANT_BY_PRODUCT[next]);
+    };
 
     const authBase = (() => {
         if (typeof window !== "undefined") {
@@ -53,7 +66,7 @@ export default function LoginPage() {
                 token: data.token,
                 tenantId: data.tenantId,
                 product: data.product,
-                locale: "en",
+                locale,
                 theme: "system",
             });
             router.replace(productPath(data.product, "assistant"));
@@ -80,7 +93,7 @@ export default function LoginPage() {
                 token: data.token,
                 tenantId: devTenantId,
                 product: devProduct,
-                locale: "en",
+                locale,
                 theme: "system",
             });
             router.replace(productPath(devProduct, "assistant"));
@@ -94,7 +107,7 @@ export default function LoginPage() {
     const ProductPill = ({ p, label }: { p: Product; label: string }) => (
         <button
             type="button"
-            onClick={() => setProduct(p)}
+            onClick={() => selectProduct(p)}
             className={`login-segment flex-1 rounded-xl border px-4 py-2.5 text-sm font-medium transition ${
                 product === p ? "login-segment-active" : ""
             }`}
@@ -134,6 +147,27 @@ export default function LoginPage() {
                 <p className="mb-6 text-center text-sm tracking-wide text-[var(--color-muted)]">
                     {messages.tagline}
                 </p>
+
+                <div className="login-language mb-5">
+                    <div className="mb-1.5 text-center text-xs font-medium text-[var(--color-muted)]">
+                        {messages.locale}
+                    </div>
+                    <div className="login-language-options" role="group" aria-label={messages.locale}>
+                        {(["en", "ja"] as const).map((option) => (
+                            <button
+                                key={option}
+                                type="button"
+                                className={`login-language-option ${
+                                    locale === option ? "login-language-option-active" : ""
+                                }`}
+                                aria-pressed={locale === option}
+                                onClick={() => setLocale(option)}
+                            >
+                                {languageName(locale, option)}
+                            </button>
+                        ))}
+                    </div>
+                </div>
 
                 {/* Mode tabs */}
                 {!signupDisabled && (
@@ -242,10 +276,14 @@ export default function LoginPage() {
                                 <select
                                     className="shinrai-field glass-input w-full text-sm"
                                     value={devProduct}
-                                    onChange={(e) => setDevProduct(e.target.value as Product)}
+                                    onChange={(e) => {
+                                        const next = e.target.value as Product;
+                                        selectProduct(next);
+                                    }}
                                 >
                                     <option value="corporate">{messages.corporate}</option>
                                     <option value="education">{messages.education}</option>
+                                    <option value="factory">{messages.factory}</option>
                                 </select>
                             </label>
                             <button type="submit" className="shinrai-btn w-full py-1.5 text-sm" disabled={busy}>

@@ -483,6 +483,26 @@ export async function createFactoryCaseFromThread(
     return body;
 }
 
+export async function linkFactoryCaseFile(
+    opts: ApiOptions,
+    caseId: string,
+    file: Pick<FactoryCaseFile, "file_id" | "name" | "kind"> & { folder_slot?: string },
+): Promise<{ case: FactoryCaseDetail }> {
+    const res = await apiFetch(`/agent/factory/cases/${encodeURIComponent(caseId)}/files`, {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify(file),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as { case: FactoryCaseDetail };
+    if (!res.ok) throw body;
+    return body;
+}
+
 export async function patchFactoryCase(
     opts: ApiOptions,
     caseId: string,
@@ -491,6 +511,8 @@ export async function patchFactoryCase(
         job_id: string | null;
         progress_en: string;
         progress_ja: string;
+        quote_brief: string | null;
+        quote_draft_md: string | null;
     }>,
 ): Promise<{ case: FactoryCaseDetail }> {
     const res = await apiFetch(`/agent/factory/cases/${encodeURIComponent(caseId)}`, {
@@ -1405,4 +1427,42 @@ export async function answerClarify(
         body: JSON.stringify({ run_id: runId, clarify_id: clarifyId, response }),
     });
     if (!res.ok) throw new Error(`answerClarify ${res.status}`);
+}
+
+export interface UiPlanPayload {
+    instruction: string;
+    page: string;
+    locale: "en" | "ja";
+    elements: Array<{
+        id: string;
+        role: string;
+        label: string;
+        value?: string;
+        moat?: string;
+        href?: string;
+    }>;
+    history: string[];
+}
+
+export interface UiPlanResponse {
+    action: string;
+    target_id?: string;
+    value?: string;
+    reason: string;
+    moat_kind?: string;
+}
+
+/** PageAgent lane — one planned DOM step via on-prem fast-lane (BE /agent/ui/plan). */
+export async function planUiStep(opts: ApiOptions, payload: UiPlanPayload): Promise<UiPlanResponse> {
+    const res = await apiFetch("/agent/ui/plan", {
+        method: "POST",
+        headers: { ...headers(opts), "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: opts.signal,
+    });
+    if (res.status === 503) throw new Error("page_agent_disabled");
+    if (!res.ok) throw new Error(`ui/plan ${res.status}`);
+    const data = (await res.json()) as { plan?: UiPlanResponse };
+    if (!data.plan) throw new Error("ui/plan_empty");
+    return data.plan;
 }

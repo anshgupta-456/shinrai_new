@@ -16,6 +16,10 @@
 #   bash ops/ws-factory-ernie-setup.sh status
 set -euo pipefail
 
+REPO="${SHINRAI_WS_ROOT:-/home/dev/projects/shinrai-ws}"
+# shellcheck source=/dev/null
+source "$REPO/ops/ws-hf-auth.sh" 2>/dev/null || true
+
 MODELS_ROOT="${SHINRAI_ERNIE_MODELS:-/mnt/e/models/ernie45}"
 HF_VL="baidu/ERNIE-4.5-VL-28B-A3B-Thinking"
 HF_TEXT="baidu/ERNIE-4.5-21B-A3B-PT"
@@ -25,6 +29,13 @@ TEXT_DIR="${MODELS_ROOT}/ERNIE-4.5-21B-A3B-PT"
 log() { printf '[ernie-setup] %s\n' "$*"; }
 
 ensure_hf() {
+  # shellcheck source=/dev/null
+  source "$REPO/ops/ws-hf-auth.sh" 2>/dev/null || true
+  if [[ -z "${HF_TOKEN:-}" && -f "${HOME}/.shinrai/hf.token" ]]; then
+    HF_TOKEN="$(python3 -c "print(open('${HOME}/.shinrai/hf.token', encoding='utf-8').read().strip())")"
+    export HF_TOKEN HUGGING_FACE_HUB_TOKEN="$HF_TOKEN"
+  fi
+  if command -v hf >/dev/null 2>&1; then return; fi
   if command -v huggingface-cli >/dev/null 2>&1; then return; fi
   if command -v uv >/dev/null 2>&1; then
     uv pip install --system huggingface_hub 2>/dev/null || uv tool install huggingface_hub
@@ -39,14 +50,22 @@ download_vl() {
   ensure_hf
   mkdir -p "$VL_DIR"
   log "Downloading ${HF_VL} → ${VL_DIR} …"
-  huggingface-cli download "$HF_VL" --local-dir "$VL_DIR" --local-dir-use-symlinks False
+  if command -v hf >/dev/null 2>&1; then
+    hf download "$HF_VL" --local-dir "$VL_DIR"
+  else
+    huggingface-cli download "$HF_VL" --local-dir "$VL_DIR" --local-dir-use-symlinks False
+  fi
 }
 
 download_text() {
   ensure_hf
   mkdir -p "$TEXT_DIR"
   log "Downloading ${HF_TEXT} → ${TEXT_DIR} …"
-  huggingface-cli download "$HF_TEXT" --local-dir "$TEXT_DIR" --local-dir-use-symlinks False
+  if command -v hf >/dev/null 2>&1; then
+    hf download "$HF_TEXT" --local-dir "$TEXT_DIR"
+  else
+    huggingface-cli download "$HF_TEXT" --local-dir "$TEXT_DIR" --local-dir-use-symlinks False
+  fi
 }
 
 status() {

@@ -224,10 +224,11 @@ test("parseProductFromPath round-trips with productBase", () => {
 // ---------------------------------------------------------------------------
 
 test("FACTORY_ONLY_SEGMENTS holds exactly the factory-only surfaces", () => {
+    assert.equal(FACTORY_ONLY_SEGMENTS.has("cases"), true);
     assert.equal(FACTORY_ONLY_SEGMENTS.has("drawings"), true);
     assert.equal(FACTORY_ONLY_SEGMENTS.has("sketch"), true);
     assert.equal(FACTORY_ONLY_SEGMENTS.has("quotes"), true);
-    assert.equal(FACTORY_ONLY_SEGMENTS.size, 3);
+    assert.equal(FACTORY_ONLY_SEGMENTS.size, 4);
 });
 
 test("CORP_ONLY_SEGMENTS holds exactly the corporate-only surfaces", () => {

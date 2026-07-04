@@ -4,10 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import {
-    FACTORY_AGENTS,
-    FACTORY_DEMO_CASES,
     FACTORY_WORKFLOW_STAGES,
-    factoryAgentStatusLabel,
     factoryPageText,
     factoryStageIndex,
     factoryText,
@@ -19,16 +16,25 @@ export function FactoryStageRail({
     active,
     locale,
     compact = false,
+    caseId,
 }: {
     active: FactoryWorkflowStageId;
     locale: string;
     compact?: boolean;
+    caseId?: string | null;
 }) {
     const activeIndex = factoryStageIndex(active);
     return (
         <ol className={`factory-flow-rail ${compact ? "factory-flow-rail-compact" : ""}`}>
             {FACTORY_WORKFLOW_STAGES.map((stage, index) => {
-                const href = productPath("factory", stage.segment);
+                const baseHref =
+                    caseId && stage.segment === "cases"
+                        ? productPath("factory", `cases/${encodeURIComponent(caseId)}`)
+                        : productPath("factory", stage.segment);
+                const href =
+                    caseId && ["email", "files", "sketch", "quotes", "approvals"].includes(stage.segment)
+                        ? `${baseHref}?case=${encodeURIComponent(caseId)}`
+                        : baseHref;
                 const current = stage.id === active;
                 const completed = index < activeIndex;
                 return (
@@ -91,76 +97,39 @@ export function FactorySidebarFlow({
     );
 }
 
-export function FactoryAgentRoster({
-    active,
-    locale,
-}: {
-    active: FactoryWorkflowStageId;
-    locale: string;
-}) {
-    return (
-        <section className="factory-agent-roster" aria-label={factoryPageText(locale, "workflow", "agentsKicker")}>
-            <div className="factory-agent-roster-header">
-                <p className="factory-section-kicker">{factoryPageText(locale, "workflow", "agentsKicker")}</p>
-                <p>{factoryPageText(locale, "workflow", "agentsSubtitle")}</p>
-            </div>
-            <div className="factory-agent-grid">
-                {FACTORY_AGENTS.map((agent) => (
-                    <article
-                        key={agent.id}
-                        className={`factory-agent-card ${agent.stage === active ? "factory-agent-card-active" : ""}`}
-                    >
-                        <div className="factory-agent-card-top">
-                            <span className={`factory-agent-status factory-agent-status-${agent.status}`}>
-                                {factoryAgentStatusLabel(locale, agent.status)}
-                            </span>
-                            <span className="factory-agent-stage">
-                                {factoryText(
-                                    locale,
-                                    FACTORY_WORKFLOW_STAGES.find((s) => s.id === agent.stage)?.shortLabel ?? {
-                                        en: agent.stage,
-                                        ja: agent.stage,
-                                    },
-                                )}
-                            </span>
-                        </div>
-                        <h3>{factoryText(locale, agent.name)}</h3>
-                        <p className="factory-agent-role">{factoryText(locale, agent.role)}</p>
-                        <p className="factory-agent-responsibility">
-                            {factoryText(locale, agent.responsibility)}
-                        </p>
-                    </article>
-                ))}
-            </div>
-        </section>
-    );
-}
-
 export function FactoryWorkflowBanner({
     active,
     locale,
     title,
-    subtitle,
+    kicker,
     metrics = [],
     actions,
+    caseId,
 }: {
     active: FactoryWorkflowStageId;
     locale: string;
     title: string;
-    subtitle: string;
+    kicker?: string;
     metrics?: Array<{ label: string; value: string; tone?: "ready" | "waiting" | "attention" }>;
     actions?: ReactNode;
+    caseId?: string | null;
 }) {
+    const stageLabel = FACTORY_WORKFLOW_STAGES.find((s) => s.id === active);
+    const resolvedKicker =
+        kicker ??
+        (stageLabel
+            ? factoryText(locale, stageLabel.shortLabel)
+            : factoryPageText(locale, "workflow", "sidebarFlowTitle"));
+
     return (
-        <section className="factory-workflow-banner">
+        <section className="factory-workflow-banner shinrai-card">
             <div className="factory-workflow-banner-main">
-                <p className="factory-section-kicker">SHINRAI FACTORY</p>
-                <h2>{title}</h2>
-                <p>{subtitle}</p>
+                <p className="factory-section-kicker">{resolvedKicker}</p>
+                <h2 className="factory-workflow-banner-title">{title}</h2>
                 {actions && <div className="factory-workflow-actions">{actions}</div>}
             </div>
             <div className="factory-workflow-banner-side">
-                <FactoryStageRail active={active} locale={locale} compact />
+                <FactoryStageRail active={active} locale={locale} compact caseId={caseId} />
                 {metrics.length > 0 && (
                     <div className="factory-metric-strip">
                         {metrics.map((metric) => (
@@ -174,76 +143,6 @@ export function FactoryWorkflowBanner({
                         ))}
                     </div>
                 )}
-            </div>
-        </section>
-    );
-}
-
-export function FactoryCaseBoard({
-    locale,
-    active,
-    threadCount = 0,
-}: {
-    locale: string;
-    active: FactoryWorkflowStageId;
-    threadCount?: number;
-}) {
-    const cases = threadCount > 0
-        ? FACTORY_DEMO_CASES.map((c, index) =>
-              index === 0
-                  ? {
-                        ...c,
-                        files: Math.max(c.files, threadCount),
-                        attention: {
-                            en: factoryPageText("en", "workflow", threadCount === 1 ? "drawingEmailsWaiting" : "drawingEmailsWaitingPlural", {
-                                count: String(threadCount),
-                            }),
-                            ja: factoryPageText("ja", "workflow", threadCount === 1 ? "drawingEmailsWaiting" : "drawingEmailsWaitingPlural", {
-                                count: String(threadCount),
-                            }),
-                        },
-                    }
-                  : c,
-          )
-        : FACTORY_DEMO_CASES;
-
-    return (
-        <section className="factory-case-board" aria-label={factoryPageText(locale, "workflow", "caseBoardTitle")}>
-            <div className="factory-case-board-header">
-                <div>
-                    <p className="factory-section-kicker">{factoryPageText(locale, "workflow", "caseBoardKicker")}</p>
-                    <h2>{factoryPageText(locale, "workflow", "caseBoardTitle")}</h2>
-                </div>
-                <Link className="shinrai-btn shinrai-btn-ghost" href={productPath("factory", "files")}>
-                    {factoryPageText(locale, "workflow", "openCaseFiles")}
-                </Link>
-            </div>
-            <div className="factory-case-grid">
-                {cases.map((item) => {
-                    const selected = item.status === active;
-                    return (
-                        <article
-                            key={item.id}
-                            className={`factory-case-card ${selected ? "factory-case-card-active" : ""}`}
-                        >
-                            <div className="factory-case-card-top">
-                                <span className={`factory-tier factory-tier-${item.tier}`}>{item.tier}</span>
-                                <span className="tabular">{item.id}</span>
-                            </div>
-                            <h3>{factoryText(locale, item.title)}</h3>
-                            <p className="factory-case-customer">{factoryText(locale, item.customer)}</p>
-                            <div className="factory-case-meta">
-                                <span>
-                                    {factoryPageText(locale, "workflow", "dueLabel")} {item.due}
-                                </span>
-                                <span>
-                                    {item.files} {factoryPageText(locale, "workflow", "filesLabel")}
-                                </span>
-                            </div>
-                            <p className="factory-case-attention">{factoryText(locale, item.attention)}</p>
-                        </article>
-                    );
-                })}
             </div>
         </section>
     );

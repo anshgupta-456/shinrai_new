@@ -64,10 +64,13 @@ function degradeNote(
 export function BrainSearch({
     onSelect,
     initialQuery,
+    minimal = false,
 }: {
     onSelect?: (r: BrainSearchResult | null) => void;
     /** Pre-filled query (the header GlobalSearch deep-link) — runs once. */
     initialQuery?: string;
+    /** Hide teaching copy on workflow-first pages. */
+    minimal?: boolean;
 }) {
     const { session, product, messages, locale } = useApp();
     const router = useRouter();
@@ -126,6 +129,7 @@ export function BrainSearch({
     }, [results]);
 
     const degradeMessage = degradeNote(degrade?.dense_used, degrade?.rerank_used, locale);
+    const showHints = !minimal;
 
     const setExpanded = useCallback(
         (r: BrainSearchResult | null) => {
@@ -319,9 +323,11 @@ export function BrainSearch({
                     {copy.search}
                 </button>
             </form>
-            <p className="brain-search-hint" aria-hidden="true">
-                {copy.keyboardHint}
-            </p>
+            {showHints && (
+                <p className="brain-search-hint" aria-hidden="true">
+                    {copy.keyboardHint}
+                </p>
+            )}
 
             {error && (
                 <p className="brain-error" role="alert">
@@ -335,7 +341,7 @@ export function BrainSearch({
                 <EmptyState
                     icon={<NavIconBrain className="h-7 w-7" />}
                     title={copy.preSearchTitle}
-                    description={copy.preSearchBody}
+                    description={showHints ? copy.preSearchBody : undefined}
                     className="brain-empty-presearch"
                 />
             )}
@@ -357,7 +363,7 @@ export function BrainSearch({
                         </svg>
                     }
                     title={messages.noResults}
-                    description={messages.brainHint}
+                    description={showHints ? messages.brainHint : undefined}
                 />
             )}
 

@@ -61,7 +61,7 @@ export default function ExamsPage() {
     return (
         <div className="flex h-full min-h-0 flex-col">
             <PageHeader title={messages.educationExamsTitle} subtitle={messages.examsSubtitle} />
-            <div className="shrink-0 px-4 pt-3 md:px-5">
+            <div className="page-cockpit-rail shrink-0">
                 <AgentBriefing
                     page="exams"
                     status={statusLine}

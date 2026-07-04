@@ -14,34 +14,19 @@ interface PageCommandCenterProps {
 
 export function PageCommandCenter({ title, items }: PageCommandCenterProps) {
     return (
-        <section aria-label={title} className="grid gap-2 md:grid-cols-3">
+        <section aria-label={title} className="page-command-center">
             {items.map((item) => (
                 <article
                     key={item.label}
-                    className="shinrai-card min-w-0 px-3.5 py-3"
+                    className="page-command-card shinrai-card shinrai-card-interactive"
                     data-state={item.state ?? "ready"}
                 >
-                    <div className="mb-2 flex items-center justify-between gap-3">
-                        <h2 className="truncate text-xs font-medium uppercase tracking-wide text-[var(--color-muted)]">
-                            {item.label}
-                        </h2>
-                        <span
-                            className={`h-2 w-2 shrink-0 rounded-full ${
-                                item.state === "attention"
-                                    ? "bg-[var(--color-danger)]"
-                                    : item.state === "waiting"
-                                      ? "bg-[var(--color-gold)]"
-                                      : "bg-[var(--accent)]"
-                            }`}
-                            aria-hidden="true"
-                        />
+                    <div className="page-command-card-head">
+                        <h2 className="page-command-card-label">{item.label}</h2>
+                        <span className="page-command-card-dot" aria-hidden="true" />
                     </div>
-                    <p className="truncate font-display text-lg font-semibold text-[var(--fg)]">
-                        {item.value}
-                    </p>
-                    <p className="mt-1 line-clamp-2 text-sm leading-snug text-[var(--color-muted)]">
-                        {item.detail}
-                    </p>
+                    <p className="page-command-card-value">{item.value}</p>
+                    <p className="page-command-card-detail">{item.detail}</p>
                 </article>
             ))}
         </section>

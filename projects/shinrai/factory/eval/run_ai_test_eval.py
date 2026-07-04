@@ -422,6 +422,10 @@ async def run_eval(args: argparse.Namespace) -> int:
                     tenant_id=args.tenant_id,
                 )
             else:
+                max_redo = args.max_redo
+                if backend != "gemma" and max_redo > 0 and os.environ.get("FACTORY_EVAL_CRITIQUE_WITH_VISION", "") != "1":
+                    # B/C vision lanes: skip genius critique redo (genius GPU is off; fair VLM compare).
+                    max_redo = 0
                 row = await eval_sample_hybrid(
                     pdf,
                     sample,
@@ -432,7 +436,7 @@ async def run_eval(args: argparse.Namespace) -> int:
                     work_dir=backend_dir,
                     dpi=args.dpi,
                     max_pages=args.max_pages,
-                    max_redo=args.max_redo,
+                    max_redo=max_redo,
                     local_render=args.local_render,
                 )
             results.append(row)

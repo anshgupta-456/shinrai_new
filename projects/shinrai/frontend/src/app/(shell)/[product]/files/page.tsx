@@ -26,6 +26,7 @@ function FilesPageInner() {
     const { messages, session, product, locale } = useApp();
     const params = useSearchParams();
     const fileParam = params.get("file");
+    const caseParam = params.get("case");
     const [selected, setSelected] = useState<FileRow | null>(null);
     const [fileCount, setFileCount] = useState(0);
     const [loading, setLoading] = useState(true);
@@ -57,22 +58,30 @@ function FilesPageInner() {
     ).replace("{n}", String(fileCount));
     const briefAction = education
         ? { label: messages.agentFilesEducationBrief, prompt: messages.agentFilesEducationBriefPrompt }
-        : factory
-          ? { label: messages.agentFilesFactoryBrief, prompt: messages.agentFilesFactoryBriefPrompt }
-          : { label: messages.agentFilesCorporateBrief, prompt: messages.agentFilesCorporateBriefPrompt };
+        : { label: messages.agentFilesCorporateBrief, prompt: messages.agentFilesCorporateBriefPrompt };
     const inspectAction = education
         ? { label: messages.dockAskEducationFile, prompt: messages.dockAskEducationFilePrompt }
         : { label: messages.dockAskFile, prompt: messages.dockAskFilePrompt };
+    const dockSuggestions = factory
+        ? selected
+            ? [inspectAction]
+            : []
+        : [
+              briefAction,
+              { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
+              inspectAction,
+          ];
 
     return (
         <div className="flex h-full min-h-0 flex-col">
             <PageHeader
                 title={messages.files}
+                variant={factory ? "compact" : "default"}
                 subtitle={
-                    education
+                    factory
+                        ? undefined
+                        : education
                         ? messages.filesEducationSubtitle
-                        : factory
-                          ? messages.filesFactorySubtitle
                           : messages.filesCorporateSubtitle
                 }
             />
@@ -82,7 +91,6 @@ function FilesPageInner() {
                         active="files"
                         locale={locale}
                         title={factoryPageText(locale, "files", "bannerTitle")}
-                        subtitle={factoryPageText(locale, "files", "bannerSubtitle")}
                         metrics={[
                             {
                                 label: factoryPageText(locale, "files", "metricIndexed"),
@@ -103,69 +111,61 @@ function FilesPageInner() {
                     />
                 </div>
             )}
-            <div className="shrink-0 px-4 pt-3 md:px-5">
-                <AgentBriefing
-                    page="files"
-                    status={statusLine}
-                    loading={loading}
-                    actions={[
-                        briefAction,
-                        { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
-                        inspectAction,
-                    ]}
-                />
-                <PageCommandCenter
-                    title={messages.filesCommandCenter}
-                    items={[
-                        {
-                            label: education
-                                ? messages.filesCommandLibraryEducation
-                                : factory
-                                  ? messages.filesCommandLibraryFactory
-                                  : messages.filesCommandLibraryCorporate,
-                            value: (education
-                                ? messages.filesCommandLibraryEducationValue
-                                : factory
-                                  ? messages.filesCommandLibraryFactoryValue
-                                : messages.filesCommandLibraryCorporateValue
-                            ).replace("{n}", String(fileCount)),
-                            detail: education
-                                ? messages.filesCommandLibraryEducationDetail
-                                : factory
-                                  ? messages.filesCommandLibraryFactoryDetail
-                                : messages.filesCommandLibraryCorporateDetail,
-                            state: fileCount > 0 ? "ready" : "attention",
-                        },
-                        {
-                            label: messages.filesCommandEvidence,
-                            value: selected
-                                ? messages.filesCommandEvidenceSelected
-                                : messages.filesCommandEvidenceValue,
-                            detail: selected
-                                ? messages.filesCommandEvidenceSelectedDetail.replace(
-                                      "{name}",
-                                      selected.name,
-                                  )
-                                : messages.filesCommandEvidenceDetail,
-                            state: selected ? "ready" : "waiting",
-                        },
-                        {
-                            label: messages.filesCommandAgent,
-                            value: education
-                                ? messages.filesCommandAgentEducationValue
-                                : factory
-                                  ? messages.filesCommandAgentFactoryValue
-                                : messages.filesCommandAgentCorporateValue,
-                            detail: education
-                                ? messages.filesCommandAgentEducationDetail
-                                : factory
-                                  ? messages.filesCommandAgentFactoryDetail
-                                : messages.filesCommandAgentCorporateDetail,
-                            state: fileCount > 0 ? "ready" : "waiting",
-                        },
-                    ]}
-                />
-            </div>
+            {!factory && (
+                <div className="page-cockpit-rail shrink-0">
+                    <AgentBriefing
+                        page="files"
+                        status={statusLine}
+                        loading={loading}
+                        actions={[
+                            briefAction,
+                            { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
+                            inspectAction,
+                        ]}
+                    />
+                    <PageCommandCenter
+                        title={messages.filesCommandCenter}
+                        items={[
+                            {
+                                label: education
+                                    ? messages.filesCommandLibraryEducation
+                                    : messages.filesCommandLibraryCorporate,
+                                value: (education
+                                    ? messages.filesCommandLibraryEducationValue
+                                    : messages.filesCommandLibraryCorporateValue
+                                ).replace("{n}", String(fileCount)),
+                                detail: education
+                                    ? messages.filesCommandLibraryEducationDetail
+                                    : messages.filesCommandLibraryCorporateDetail,
+                                state: fileCount > 0 ? "ready" : "attention",
+                            },
+                            {
+                                label: messages.filesCommandEvidence,
+                                value: selected
+                                    ? messages.filesCommandEvidenceSelected
+                                    : messages.filesCommandEvidenceValue,
+                                detail: selected
+                                    ? messages.filesCommandEvidenceSelectedDetail.replace(
+                                          "{name}",
+                                          selected.name,
+                                      )
+                                    : messages.filesCommandEvidenceDetail,
+                                state: selected ? "ready" : "waiting",
+                            },
+                            {
+                                label: messages.filesCommandAgent,
+                                value: education
+                                    ? messages.filesCommandAgentEducationValue
+                                    : messages.filesCommandAgentCorporateValue,
+                                detail: education
+                                    ? messages.filesCommandAgentEducationDetail
+                                    : messages.filesCommandAgentCorporateDetail,
+                                state: fileCount > 0 ? "ready" : "waiting",
+                            },
+                        ]}
+                    />
+                </div>
+            )}
             <div className="files-page-layout flex min-h-0 flex-1 gap-4 p-4 md:px-5">
                 <div
                     className={`files-page-list min-h-0 overflow-y-auto ${
@@ -176,6 +176,7 @@ function FilesPageInner() {
                         onSelect={setSelected}
                         initialFileId={fileParam}
                         viewerOpen={selected !== null}
+                        caseId={caseParam}
                     />
                 </div>
                 {selected && (
@@ -190,14 +191,10 @@ function FilesPageInner() {
                     selected
                         ? `Selected file: ${selected.name} (kind: ${selected.kind}, ${selected.size_bytes} bytes, uploaded ${selected.created_at})`
                         : fileCount > 0
-                          ? `${fileCount} ${education ? "education files" : "company files"} indexed in the knowledge base.`
+                          ? `${fileCount} ${factory ? "factory files" : education ? "education files" : "company files"} indexed.`
                           : null
                 }
-                suggestions={[
-                    briefAction,
-                    { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
-                    inspectAction,
-                ]}
+                suggestions={dockSuggestions}
             />
         </div>
     );

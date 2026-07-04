@@ -9,7 +9,15 @@ describe("factoryCases", () => {
         const tmp = mkdtempSync(join(tmpdir(), "shinrai-factory-"));
         process.env.SHINRAI_FACTORY_DB_PATH = join(tmp, "factory.db");
 
-        const { buildQuoteEstimate, createFactoryCase, getFactoryCase, listFactoryCases, patchFactoryCase } =
+        const {
+            buildQuoteEstimate,
+            createFactoryCase,
+            factoryWorkflowStats,
+            getFactoryCase,
+            linkFactoryCaseFile,
+            listFactoryCases,
+            patchFactoryCase,
+        } =
             await import("../../src/lib/factoryCases.ts");
 
         const created = createFactoryCase("tenant-a", "factory", {
@@ -23,6 +31,24 @@ describe("factoryCases", () => {
 
         const listed = listFactoryCases("tenant-a", "factory");
         assert.equal(listed.length, 1);
+
+        const withFile = linkFactoryCaseFile("tenant-a", "factory", created.case_id, {
+            file_id: "file-1",
+            name: "drawing.pdf",
+            kind: "pdf",
+            folder_slot: "02_drawings",
+        });
+        assert.equal(withFile?.files.length, 1);
+        assert.equal(withFile?.stage, "files");
+
+        const stats = factoryWorkflowStats("tenant-a", "factory", {
+            drawingThreads: 2,
+            linkedThreadIds: [],
+            pendingApprovals: 1,
+        });
+        assert.equal(stats.stages.files, 1);
+        assert.equal(stats.drawing_threads_unlinked, 2);
+        assert.equal(stats.pending_approvals, 1);
 
         const estimate = buildQuoteEstimate("SS400 plate qty 50");
         assert.ok(estimate.total > estimate.subtotal);

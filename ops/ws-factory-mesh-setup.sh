@@ -20,6 +20,10 @@
 #   bash ops/ws-factory-mesh-setup.sh status
 set -euo pipefail
 
+REPO="${SHINRAI_WS_ROOT:-/home/dev/projects/shinrai-ws}"
+# shellcheck source=/dev/null
+source "$REPO/ops/ws-hf-auth.sh" 2>/dev/null || true
+
 MODELS_ROOT="${SHINRAI_MESH_MODELS:-/mnt/e/models}"
 TRELLIS_DIR="${MODELS_ROOT}/trellis2/TRELLIS.2"
 HF_MODEL="microsoft/TRELLIS.2-4B"

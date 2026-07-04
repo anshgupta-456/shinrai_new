@@ -275,6 +275,7 @@ export function ApprovalCard({ draft, onResolved }: ApprovalCardProps) {
                     disabled={busy !== null || stamped}
                     aria-label={messages.approve}
                     aria-busy={busy === "approve"}
+                    data-shinrai-moat="approve"
                     onClick={() => void act("approve")}
                 >
                     {busy === "approve" ? (

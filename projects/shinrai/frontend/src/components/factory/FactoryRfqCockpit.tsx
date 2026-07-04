@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
-    FactoryAgentRoster,
     FactoryStageRail,
 } from "@/components/factory/FactoryWorkflow";
 import {
@@ -117,7 +116,17 @@ export function FactoryRfqCockpit({
     }
 
     if (loading) {
-        return <p className="factory-command-muted p-6">{locale === "ja" ? "読み込み中…" : "Loading…"}</p>;
+        return (
+            <div className="factory-rfq-cockpit" aria-busy="true">
+                <div className="factory-rfq-rail p-4">
+                    <div className="shinrai-skeleton h-24 w-full rounded-lg" />
+                </div>
+                <div className="factory-rfq-main p-6">
+                    <div className="shinrai-skeleton mb-4 h-8 w-2/3 max-w-md rounded" />
+                    <div className="shinrai-skeleton h-4 w-full max-w-lg rounded" />
+                </div>
+            </div>
+        );
     }
     if (!detail || error) {
         return <p className="factory-command-muted p-6">{error ?? "Not found"}</p>;
@@ -129,7 +138,7 @@ export function FactoryRfqCockpit({
     return (
         <div className="factory-rfq-cockpit">
             <aside className="factory-rfq-rail" aria-label={factoryPageText(locale, "cockpit", "folderTree")}>
-                <FactoryStageRail active={activeStage} locale={locale} compact />
+                <FactoryStageRail active={activeStage} locale={locale} compact caseId={caseId} />
                 <div className="factory-rfq-rail-counts">
                     {FACTORY_WORKFLOW_STAGES.map((stage) => {
                         const count =
@@ -149,7 +158,6 @@ export function FactoryRfqCockpit({
             <div className="factory-rfq-main">
                 <header className="factory-rfq-header">
                     <div>
-                        <p className="factory-section-kicker">SHINRAI FACTORY</p>
                         <h1 className="factory-rfq-title">
                             <span className="tabular">{detail.case_id}</span>{" "}
                             {factoryText(locale, { en: detail.customer_en, ja: detail.customer_ja })}
@@ -191,6 +199,12 @@ export function FactoryRfqCockpit({
                         >
                             {factoryPageText(locale, "cockpit", "openSketch")}
                         </Link>
+                        <Link
+                            className="shinrai-btn shinrai-btn-ghost"
+                            href={`${productPath("factory", "quotes")}?case=${encodeURIComponent(caseId)}`}
+                        >
+                            {factoryPageText(locale, "cockpit", "previewQuote")}
+                        </Link>
                     </div>
                 </header>
 
@@ -229,19 +243,16 @@ export function FactoryRfqCockpit({
                         </ul>
                     </section>
 
-                    <aside className="factory-rfq-agents">
-                        <FactoryAgentRoster active={activeStage} locale={locale} />
-                        <section className="factory-rfq-timeline">
-                            <h2 className="factory-pane-title">{factoryPageText(locale, "cockpit", "timeline")}</h2>
-                            <ul className="factory-rfq-event-list">
-                                {detail.events.slice(0, 8).map((ev) => (
-                                    <li key={ev.event_id}>
-                                        <time className="tabular">{ev.created_at.slice(0, 16).replace("T", " ")}</time>
-                                        <p>{factoryText(locale, { en: ev.detail_en, ja: ev.detail_ja })}</p>
-                                    </li>
-                                ))}
-                            </ul>
-                        </section>
+                    <aside className="factory-rfq-side">
+                        <h2 className="factory-pane-title">{factoryPageText(locale, "cockpit", "timeline")}</h2>
+                        <ul className="factory-rfq-event-list">
+                            {detail.events.slice(0, 8).map((ev) => (
+                                <li key={ev.event_id}>
+                                    <time className="tabular">{ev.created_at.slice(0, 16).replace("T", " ")}</time>
+                                    <p>{factoryText(locale, { en: ev.detail_en, ja: ev.detail_ja })}</p>
+                                </li>
+                            ))}
+                        </ul>
                     </aside>
                 </div>
 
@@ -320,9 +331,7 @@ export function FactoryRfqCockpit({
                                     </p>
                                 </>
                             ) : (
-                                <p className="factory-command-muted">
-                                    {locale === "ja" ? "見積ドラフトを作成してください。" : "Create a mitsumori draft for this case."}
-                                </p>
+                                <p className="factory-command-muted">{factoryPageText(locale, "cockpit", "noQuote")}</p>
                             )}
                             <div className="factory-workflow-actions">
                                 <button
@@ -335,7 +344,10 @@ export function FactoryRfqCockpit({
                                         ? factoryPageText(locale, "quotes", "drafting")
                                         : factoryPageText(locale, "cockpit", "draftQuote")}
                                 </button>
-                                <Link className="shinrai-btn shinrai-btn-ghost" href={productPath("factory", "approvals")}>
+                                <Link
+                                    className="shinrai-btn shinrai-btn-ghost"
+                                    href={`${productPath("factory", "approvals")}?case=${encodeURIComponent(caseId)}`}
+                                >
                                     {factoryPageText(locale, "cockpit", "openApprovals")}
                                 </Link>
                             </div>
@@ -388,7 +400,17 @@ export function FactoryRfqCaseList({
     }
 
     if (loading) {
-        return <p className="factory-command-muted p-6">{locale === "ja" ? "読み込み中…" : "Loading…"}</p>;
+        return (
+            <div className="factory-case-grid" aria-busy="true" aria-label={locale === "ja" ? "読み込み中" : "Loading"}>
+                {[0, 1, 2].map((i) => (
+                    <div key={i} className="factory-case-card">
+                        <div className="shinrai-skeleton mb-3 h-3 w-24 rounded" />
+                        <div className="shinrai-skeleton mb-2 h-5 w-full max-w-[16rem] rounded" />
+                        <div className="shinrai-skeleton h-3 w-32 rounded" />
+                    </div>
+                ))}
+            </div>
+        );
     }
 
     return (

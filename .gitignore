@@ -14,6 +14,15 @@ research/
 **/.env
 # local test cache
 .pytest-cache/
+# WS-local secrets mirror (hf.token etc.) — never commit
+.shinrai/
+# local test output / datasets / screenshots
+output/
+# Playwright CLI logs / dumps
+.playwright-cli/
+# macOS metadata
+.DS_Store
+._*
 # asr sidecar local env
 projects/shinrai/asr/.venv/
 projects/shinrai/agents/hermes/.venv
