@@ -108,6 +108,7 @@ export function Sidebar({
 
             {/* Mobile drawer — full labels, no mini mode */}
             <aside
+                aria-hidden={!open}
                 className={`fixed top-[var(--shell-topbar-h)] bottom-0 left-0 z-40 flex w-[var(--shell-sidebar-w)] shrink-0 flex-col overflow-hidden glass-panel border-r border-[var(--glass-border)] transition-transform duration-200 md:hidden ${
                     open ? "translate-x-0 shadow-[var(--shadow-3)]" : "-translate-x-full"
                 }`}
