@@ -73,7 +73,7 @@ export function FactorySidebarFlow({
     pathname: string;
 }) {
     return (
-        <div className="factory-sidebar-flow" aria-label={factoryPageText(locale, "workflow", "sidebarFlowTitle")}>
+        <div className="factory-sidebar-flow">
             <p className="factory-sidebar-flow-title">{factoryPageText(locale, "workflow", "sidebarFlowTitle")}</p>
             <div className="factory-sidebar-flow-list">
                 {FACTORY_WORKFLOW_STAGES.map((stage, index) => {

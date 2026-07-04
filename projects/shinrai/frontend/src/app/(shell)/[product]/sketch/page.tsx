@@ -9,6 +9,10 @@ import { FactoryWorkflowBanner } from "@/components/factory/FactoryWorkflow";
 import { factoryPageText } from "@/lib/factoryWorkflow";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
+
+function showFactoryEvalPanel(): boolean {
+    return process.env.NEXT_PUBLIC_SHINRAI_FACTORY_EVAL_PANEL === "1";
+}
 import {
     agentApiBase,
     createFactoryJob,
@@ -549,7 +553,7 @@ export default function FactorySketchPage() {
                         ))}
                     </ul>
                 ) : null}
-                {opts && (
+                {opts && showFactoryEvalPanel() && (
                     <FactoryEvalPanel
                         opts={opts}
                         locale={locale}
