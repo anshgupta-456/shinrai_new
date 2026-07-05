@@ -652,10 +652,28 @@ export async function fetchFactoryJob(opts: ApiOptions, jobId: string): Promise<
 
 const FACTORY_TERMINAL = new Set(["ready", "failed", "needs_clarify"]);
 
-async function pollFactoryJob(opts: ApiOptions, jobId: string): Promise<FactoryJob> {
-    const deadline = Date.now() + 480_000;
+export type FactoryJobPollCallbacks = {
+    onAccepted?: (job: FactoryJob) => void;
+    onProgress?: (job: FactoryJob, elapsedMs: number) => void;
+};
+
+/** Poll until terminal status — reports stage on each tick (for live progress UI). */
+export async function waitForFactoryJob(
+    opts: ApiOptions,
+    jobId: string,
+    callbacks?: FactoryJobPollCallbacks,
+): Promise<FactoryJob> {
+    const started = Date.now();
+    const deadline = started + 480_000;
+    let first = true;
     while (Date.now() < deadline) {
         const job = await fetchFactoryJob(opts, jobId);
+        const elapsedMs = Date.now() - started;
+        if (first) {
+            first = false;
+            callbacks?.onAccepted?.(job);
+        }
+        callbacks?.onProgress?.(job, elapsedMs);
         if (FACTORY_TERMINAL.has(job.status)) {
             if (job.status === "failed") throw job;
             return job;
@@ -665,8 +683,16 @@ async function pollFactoryJob(opts: ApiOptions, jobId: string): Promise<FactoryJ
     throw new Error("factory job timed out");
 }
 
+async function pollFactoryJob(opts: ApiOptions, jobId: string, callbacks?: FactoryJobPollCallbacks): Promise<FactoryJob> {
+    return waitForFactoryJob(opts, jobId, callbacks);
+}
+
 /** FACTORY — hybrid OCR + vision sketch → OpenSCAD job (direct API, long renders). */
-export async function createFactoryJob(opts: ApiOptions, file: File): Promise<FactoryJob> {
+export async function createFactoryJob(
+    opts: ApiOptions,
+    file: File,
+    callbacks?: FactoryJobPollCallbacks,
+): Promise<FactoryJob> {
     const q = new URLSearchParams({ filename: file.name });
     const res = await factoryFetch(opts, `/jobs?${q}`, {
         method: "POST",
@@ -675,7 +701,8 @@ export async function createFactoryJob(opts: ApiOptions, file: File): Promise<Fa
     });
     const body = await readFactoryJson<FactoryJob>(res);
     if (res.status === 202 && body.id) {
-        return pollFactoryJob(opts, body.id);
+        callbacks?.onAccepted?.(body);
+        return pollFactoryJob(opts, body.id, callbacks);
     }
     if (!res.ok) throw body;
     return body;
@@ -709,10 +736,20 @@ export async function fetchFactorySampleImage(opts: ApiOptions, sampleId: string
     return res.blob();
 }
 
-export async function createFactoryJobFromSample(opts: ApiOptions, sampleId: string): Promise<FactoryJob> {
+export async function createFactoryJobFromSample(
+    opts: ApiOptions,
+    sampleId: string,
+    callbacks?: FactoryJobPollCallbacks,
+): Promise<FactoryJob> {
     const res = await factoryFetch(opts, `/samples/${encodeURIComponent(sampleId)}/job`, { method: "POST" });
     const body = await readFactoryJson<FactoryJob>(res);
+    if (res.status === 202 && body.id) {
+        callbacks?.onAccepted?.(body);
+        return pollFactoryJob(opts, body.id, callbacks);
+    }
     if (!res.ok) throw body;
+    callbacks?.onAccepted?.(body);
+    callbacks?.onProgress?.(body, 0);
     return body;
 }
 

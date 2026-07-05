@@ -4,6 +4,7 @@ import { FactoryClarifyPanel } from "@/components/factory/FactoryClarifyPanel";
 import { FactoryEvalPanel } from "@/components/factory/FactoryEvalPanel";
 import { FactoryProvenancePanel } from "@/components/factory/FactoryProvenancePanel";
 import { FactorySketchToolbar } from "@/components/factory/FactorySketchToolbar";
+import { SketchPipelineDock } from "@/components/factory/SketchPipelineDock";
 import { FactoryMeshViewer } from "@/components/factory/FactoryMeshViewer";
 import { FactorySpecPanel } from "@/components/factory/FactorySpecPanel";
 import { FactoryToleranceTable } from "@/components/factory/FactoryToleranceTable";
@@ -30,9 +31,16 @@ import {
     renderFactorySourcePages,
     updateFactoryJobIr,
     type FactoryJob,
+    type FactoryJobPollCallbacks,
     type FactorySample,
     type FactorySourcePage,
 } from "@/lib/coreClient";
+import {
+    publishSketchPipelineEnd,
+    publishSketchPipelineProgress,
+    publishSketchPipelineStart,
+    pipelineStageFromStatus,
+} from "@/lib/factoryPipeline";
 import {
     publishSketchCopilotContext,
     SKETCH_JOB_UPDATED_EVENT,
@@ -96,6 +104,7 @@ export default function FactorySketchPage() {
     const [selectedSampleId, setSelectedSampleId] = useState<string>("");
     const [outputTab, setOutputTab] = useState<OutputTab>("render");
     const [showClarify, setShowClarify] = useState(false);
+    const [pipelineStage, setPipelineStage] = useState<string | null>(null);
     const previewRef = useRef<string | null>(null);
     const meshRef = useRef<string | null>(null);
     const sourceRef = useRef<string | null>(null);
@@ -310,6 +319,21 @@ export default function FactorySketchPage() {
         return () => window.removeEventListener(SKETCH_JOB_UPDATED_EVENT, onUpdated);
     }, [job?.id, opts, hydrateJob]);
 
+    const pipelineCallbacks = useCallback(
+        (source: string | null, startedRef: { t: number }): FactoryJobPollCallbacks => ({
+            onAccepted: (j) => {
+                startedRef.t = Date.now();
+                publishSketchPipelineStart(j.id, source);
+                setPipelineStage("accepted");
+            },
+            onProgress: (j, elapsedMs) => {
+                publishSketchPipelineProgress(j, elapsedMs, source);
+                setPipelineStage(pipelineStageFromStatus(j.status));
+            },
+        }),
+        [],
+    );
+
     const handleJobError = useCallback(
         async (body: FactoryJob) => {
             setJob(body);
@@ -361,6 +385,10 @@ export default function FactorySketchPage() {
             setSourcePageCount(0);
             setSourcePagesTruncated(false);
             setBusy(true);
+            const startedRef = { t: Date.now() };
+            const pipelineCb = pipelineCallbacks(file.name, startedRef);
+            publishSketchPipelineStart("…", file.name);
+            setPipelineStage("accepted");
             try {
                 if (isPdf) {
                     try {
@@ -375,18 +403,34 @@ export default function FactorySketchPage() {
                 } else {
                     setSourceUrl(URL.createObjectURL(file));
                 }
-                await applyJobResult(await createFactoryJob(opts, file));
+                const result = await createFactoryJob(opts, file, pipelineCb);
+                publishSketchPipelineEnd(result, Date.now() - startedRef.t, file.name);
+                setPipelineStage(result.status);
+                await applyJobResult(result);
             } catch (err) {
-                if (err && typeof err === "object" && "status" in err) {
-                    await handleJobError(err as FactoryJob);
+                if (err && typeof err === "object" && "id" in err) {
+                    const body = err as FactoryJob;
+                    publishSketchPipelineEnd(body, Date.now() - startedRef.t, file.name);
+                    setPipelineStage(body.status);
+                    await handleJobError(body);
                 } else {
+                    publishSketchPipelineEnd(
+                        {
+                            id: "…",
+                            status: "failed",
+                            errors: [err instanceof Error ? err.message : messages.factoryUploadFailed],
+                        } as FactoryJob,
+                        Date.now() - startedRef.t,
+                        file.name,
+                    );
+                    setPipelineStage("failed");
                     setError(err instanceof Error ? err.message : messages.factoryUploadFailed);
                 }
             } finally {
                 setBusy(false);
             }
         },
-        [applyJobResult, handleJobError, opts, resetOutput, setSourceUrl],
+        [applyJobResult, handleJobError, messages.factoryUploadFailed, opts, pipelineCallbacks, resetOutput, setSourceUrl],
     );
 
     const runSample = useCallback(async () => {
@@ -400,12 +444,24 @@ export default function FactorySketchPage() {
         const sampleMeta = sampleCatalog.find((s) => s.id === selectedSampleId);
         setSourceName(sampleMeta?.id ?? selectedSampleId);
         setBusy(true);
+        const startedRef = { t: Date.now() };
+        const src = sampleMeta?.id ?? selectedSampleId;
+        const pipelineCb = pipelineCallbacks(src, startedRef);
+        publishSketchPipelineStart("…", src);
+        setPipelineStage("accepted");
         try {
             const imageBlob = await fetchFactorySampleImage(opts, selectedSampleId);
             setSourceUrl(URL.createObjectURL(imageBlob));
-            await applyJobResult(await createFactoryJobFromSample(opts, selectedSampleId));
+            const result = await createFactoryJobFromSample(opts, selectedSampleId, pipelineCb);
+            publishSketchPipelineEnd(result, Date.now() - startedRef.t, src);
+            setPipelineStage(result.status);
+            await applyJobResult(result);
         } catch (err) {
             const body = err as FactoryJob;
+            if (body?.id) {
+                publishSketchPipelineEnd(body, Date.now() - startedRef.t, src);
+                setPipelineStage(body.status);
+            }
             if (isClarifyJob(body)) {
                 await handleJobError(body);
             } else {
@@ -424,6 +480,7 @@ export default function FactorySketchPage() {
         handleJobError,
         messages.factorySampleFailed,
         opts,
+        pipelineCallbacks,
         resetOutput,
         sampleCatalog,
         selectedSampleId,
@@ -562,7 +619,13 @@ export default function FactorySketchPage() {
     }, [outputTab, showMesh]);
 
     const statusText = busy
-        ? messages.factoryProcessing
+        ? pipelineStage === "extracting"
+            ? messages.factoryPipelineExtracting
+            : pipelineStage === "emitting"
+              ? messages.factoryPipelineEmitting
+              : pipelineStage === "rendering"
+                ? messages.factoryPipelineRendering
+                : messages.factoryProcessing
         : isClarifyJob(job)
           ? messages.factoryJobClarify
           : error
@@ -840,6 +903,7 @@ export default function FactorySketchPage() {
                     </div>
                 </section>
             </div>
+            <SketchPipelineDock messages={messages} locale={locale} />
         </div>
     );
 }
