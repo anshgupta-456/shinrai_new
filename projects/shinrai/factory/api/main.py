@@ -34,6 +34,7 @@ from mesh_preview import request_mesh_preview  # noqa: E402
 
 from factory_kernel.clarify_policy import is_blocking
 from factory_kernel.emit_openscad import emit_openscad
+from factory_kernel.instruct import plan_instruction
 from factory_kernel.ir import parse_sketch_ir
 from factory_kernel.tolerance import build_tolerance_report
 from factory_kernel.spec_text import build_spec_text
@@ -484,8 +485,11 @@ async def create_job_from_sample(
     if not SAMPLE_ID_RE.match(sample_id):
         raise HTTPException(status_code=400, detail="invalid sample id")
     try:
-        get_sample(sample_id)
+        sample = get_sample(sample_id)
         ir_dict = load_sample_ir(sample_id)
+        ir_dict.setdefault("metadata", {})
+        if isinstance(ir_dict["metadata"], dict) and sample.ocr_labels:
+            ir_dict["metadata"]["source_labels"] = " ".join(sample.ocr_labels)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="sample not found") from exc
 
@@ -594,6 +598,53 @@ def get_ir(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> 
     if not job.ir:
         raise HTTPException(status_code=404, detail="ir not found")
     return JSONResponse(job.ir)
+
+
+class InstructBody(BaseModel):
+    instruction: str = Field(min_length=1, max_length=2000)
+    locale: str = "en"
+    confirm: bool = False
+
+
+@app.post("/jobs/{job_id}/instruct")
+async def instruct_job(
+    job_id: str,
+    body: InstructBody,
+    x_shinrai_tenant: str | None = Header(default=None),
+) -> JSONResponse:
+    """Sketch copilot — classify source correction vs operator addition, patch IR."""
+    job = _load_job(job_id, x_shinrai_tenant)
+    job_dir = _job_path(job_id)
+    if not job.ir:
+        raise HTTPException(status_code=409, detail="job has no ir yet")
+    plan = plan_instruction(
+        body.instruction,
+        job.ir,
+        spec_text=job.spec_text,
+        locale=body.locale,
+        confirm=body.confirm,
+    )
+    if plan.get("status") == "confirm_required":
+        return JSONResponse(status_code=409, content=plan)
+    if plan.get("status") != "apply":
+        return JSONResponse(status_code=422, content=plan)
+    ir_dict = plan["ir"]
+    return await _finalize_job_from_ir(job, job_dir, ir_dict)
+
+
+@app.get("/jobs/{job_id}/source")
+async def get_source_image(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> FileResponse:
+    job = _load_job(job_id, x_shinrai_tenant)
+    job_dir = _job_path(job_id)
+    try:
+        _doc, images = await _image_paths_for_job(job_dir, job.source_filename)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="source not found") from exc
+    path = images[0] if images else job_dir / (job.source_filename or "sketch.png")
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="source not found")
+    media = "application/pdf" if path.suffix.lower() == ".pdf" else "image/png"
+    return FileResponse(path, media_type=media, filename=path.name)
 
 
 @app.get("/jobs/{job_id}/preview")

@@ -252,6 +252,24 @@ export type FactoryJob = {
     tolerance?: FactoryToleranceRow[] | null;
     spec_text?: { ja?: string; en?: string; text?: string } | null;
     mesh_available?: boolean;
+    source_filename?: string | null;
+};
+
+export type FactoryInstructResult = {
+    status: "apply" | "confirm_required" | "unhandled" | "error";
+    message_en?: string;
+    message_ja?: string;
+    instruction?: string;
+    pending?: Array<{
+        field: string;
+        field_key: string;
+        kind: string;
+        from: unknown;
+        to: unknown;
+        needs_confirm: boolean;
+    }>;
+    applied?: Array<{ field: string; kind: string; from: unknown; to: unknown }>;
+    ir?: Record<string, unknown>;
 };
 
 export type FactorySample = {
@@ -721,6 +739,43 @@ export async function updateFactoryJobIr(
     const body = (await res.json()) as FactoryJob;
     if (!res.ok) throw body;
     return body;
+}
+
+/** Sketch copilot — natural-language dimension edit with source vs addition provenance. */
+export async function instructFactoryJob(
+    opts: ApiOptions,
+    jobId: string,
+    instruction: string,
+    confirm = false,
+): Promise<FactoryInstructResult | FactoryJob> {
+    const res = await apiFetch(`/agent/factory/jobs/${jobId}/instruct`, {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+            "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ instruction, locale: opts.locale ?? "en", confirm }),
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as FactoryInstructResult | FactoryJob;
+    if (res.status === 409 && "status" in body && body.status === "confirm_required") {
+        return body as FactoryInstructResult;
+    }
+    if (!res.ok) throw body;
+    return body as FactoryJob;
+}
+
+export async function fetchFactoryJobSource(opts: ApiOptions, jobId: string): Promise<Blob> {
+    const res = await fetch(`${agentApiBase()}/agent/factory/jobs/${jobId}/source`, {
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+        },
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error("source_not_found");
+    return res.blob();
 }
 
 export function factoryPreviewUrl(_opts: ApiOptions, jobId: string): string {

@@ -2,6 +2,7 @@
 
 import { FactoryClarifyPanel } from "@/components/factory/FactoryClarifyPanel";
 import { FactoryEvalPanel } from "@/components/factory/FactoryEvalPanel";
+import { FactoryProvenancePanel } from "@/components/factory/FactoryProvenancePanel";
 import { FactorySketchToolbar } from "@/components/factory/FactorySketchToolbar";
 import { FactoryMeshViewer } from "@/components/factory/FactoryMeshViewer";
 import { FactorySpecPanel } from "@/components/factory/FactorySpecPanel";
@@ -18,8 +19,11 @@ import {
     createFactoryJob,
     createFactoryJobFromFile,
     createFactoryJobFromSample,
+    fetchFactoryJob,
+    fetchFactoryJobSource,
     fetchFactorySampleImage,
     fetchFactoryScad,
+    getFactoryCase,
     getFileContent,
     listFactorySamples,
     patchFactoryCase,
@@ -29,6 +33,11 @@ import {
     type FactorySample,
     type FactorySourcePage,
 } from "@/lib/coreClient";
+import {
+    publishSketchCopilotContext,
+    SKETCH_JOB_UPDATED_EVENT,
+    type SketchProvenanceNote,
+} from "@/lib/sketchCopilot";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
@@ -46,6 +55,22 @@ function isClarifyJob(job: FactoryJob | null): boolean {
 
 function revokeIfBlob(url: string | null) {
     if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
+}
+
+function provenanceFromIr(ir: Record<string, unknown> | null | undefined): SketchProvenanceNote[] {
+    if (!ir || typeof ir.metadata !== "object" || !ir.metadata) return [];
+    const meta = ir.metadata as Record<string, unknown>;
+    const raw = meta.provenance;
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((n): n is SketchProvenanceNote => Boolean(n && typeof n === "object" && "kind" in n));
+}
+
+function specLineFromJob(job: FactoryJob | null, locale: string): string {
+    if (!job?.spec_text) return "";
+    const st = job.spec_text;
+    if (locale === "ja" && st.ja) return st.ja;
+    if (st.en) return st.en;
+    return st.text ?? "";
 }
 
 export default function FactorySketchPage() {
@@ -107,6 +132,27 @@ export default function FactorySketchPage() {
             cancelled = true;
         };
     }, [opts, product]);
+
+    const provenanceNotes = useMemo(() => provenanceFromIr(job?.ir ?? null), [job?.ir]);
+
+    useEffect(() => {
+        if (product !== "factory") {
+            publishSketchCopilotContext(null);
+            return;
+        }
+        if (!job?.id) {
+            publishSketchCopilotContext(null);
+            return;
+        }
+        publishSketchCopilotContext({
+            jobId: job.id,
+            status: job.status,
+            sourceName,
+            specLine: specLineFromJob(job, locale),
+            provenance: provenanceNotes,
+        });
+        return () => publishSketchCopilotContext(null);
+    }, [job?.id, job?.status, job?.spec_text, sourceName, locale, product, provenanceNotes]);
 
     const setPreviewUrl = useCallback((next: string | null) => {
         setPreviewBlob((prev) => {
@@ -215,6 +261,54 @@ export default function FactorySketchPage() {
         },
         [linkedCaseId, loadMesh, loadPreview, messages.factoryPreviewUnavailable, opts, setMeshUrl, setPreviewUrl],
     );
+
+    const hydrateJob = useCallback(
+        async (jobId: string, meta?: { sourceName?: string | null }) => {
+            if (!opts) return;
+            setBusy(true);
+            setError(null);
+            try {
+                const result = await fetchFactoryJob(opts, jobId);
+                if (meta?.sourceName) setSourceName(meta.sourceName);
+                try {
+                    const blob = await fetchFactoryJobSource(opts, jobId);
+                    const isPdf = blob.type === "application/pdf";
+                    setSourceKind(isPdf ? "pdf" : "image");
+                    setSourceUrl(URL.createObjectURL(blob));
+                } catch {
+                    /* source preview optional */
+                }
+                await applyJobResult(result);
+            } catch (err) {
+                setError(err instanceof Error ? err.message : messages.factoryUploadFailed);
+            } finally {
+                setBusy(false);
+            }
+        },
+        [applyJobResult, messages.factoryUploadFailed, opts, setSourceUrl],
+    );
+
+    useEffect(() => {
+        if (!opts || !linkedCaseId) return;
+        let cancelled = false;
+        void getFactoryCase(opts, linkedCaseId)
+            .then(({ case: detail }) => {
+                if (cancelled || !detail.job_id || job?.id === detail.job_id) return;
+                return hydrateJob(detail.job_id, { sourceName: detail.case_id });
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, [opts, linkedCaseId, hydrateJob]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    useEffect(() => {
+        const onUpdated = () => {
+            if (job?.id && opts) void hydrateJob(job.id);
+        };
+        window.addEventListener(SKETCH_JOB_UPDATED_EVENT, onUpdated);
+        return () => window.removeEventListener(SKETCH_JOB_UPDATED_EVENT, onUpdated);
+    }, [job?.id, opts, hydrateJob]);
 
     const handleJobError = useCallback(
         async (body: FactoryJob) => {
@@ -630,6 +724,14 @@ export default function FactorySketchPage() {
                                 hint={messages.factorySpecHint}
                             />
                         )}
+                        <FactoryProvenancePanel
+                            notes={provenanceNotes}
+                            locale={locale}
+                            title={messages.factoryProvenanceTitle}
+                            sourceLabel={messages.factoryProvenanceSource}
+                            additionLabel={messages.factoryProvenanceAddition}
+                            empty={messages.factoryProvenanceEmpty}
+                        />
                     </div>
                 </section>
 

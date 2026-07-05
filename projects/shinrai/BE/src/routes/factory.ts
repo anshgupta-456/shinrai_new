@@ -264,6 +264,47 @@ export function factoryRouter(): Router {
         }
     });
 
+    router.post("/factory/jobs/:id/instruct", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        const tenantId = tenantOf(res);
+        try {
+            const upstream = await fetch(`${factoryUrl()}/jobs/${jobId}/instruct`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "X-Shinrai-Tenant": tenantId,
+                    "X-Shinrai-Product": "factory",
+                },
+                body: JSON.stringify(req.body ?? {}),
+                signal: AbortSignal.timeout(FACTORY_TIMEOUT_MS),
+            });
+            const body = await upstream.text();
+            res.status(upstream.status).type(upstream.headers.get("content-type") || "application/json").send(body);
+        } catch (err) {
+            console.error("[factory-proxy]", err);
+            res.status(502).json({ error: "factory_failed" });
+        }
+    });
+
+    router.get("/factory/jobs/:id/source", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        try {
+            const upstream = await fetch(`${factoryUrl()}/jobs/${jobId}/source`, {
+                headers: { "X-Shinrai-Tenant": tenantOf(res), "X-Shinrai-Product": "factory" },
+                signal: AbortSignal.timeout(60_000),
+            });
+            const buf = Buffer.from(await upstream.arrayBuffer());
+            res.status(upstream.status).type(upstream.headers.get("content-type") || "application/octet-stream").send(buf);
+        } catch (err) {
+            console.error("[factory-proxy]", err);
+            res.status(502).json({ error: "factory_failed" });
+        }
+    });
+
     router.get("/factory/jobs/:id", requireAuth, async (req, res) => {
         if (!requireFactoryProduct(req, res)) return;
         const jobId = validJobId(req, res);

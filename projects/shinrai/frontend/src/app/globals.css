@@ -5849,6 +5849,83 @@ body {
   resize: vertical;
 }
 
+.factory-provenance-panel {
+  flex-shrink: 0;
+  margin-top: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  background: color-mix(in srgb, var(--color-gold) 6%, var(--surface));
+}
+
+.factory-provenance-title {
+  margin: 0 0 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-muted);
+}
+
+.factory-provenance-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+
+.factory-provenance-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.375rem 0.5rem;
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.factory-provenance-badge {
+  padding: 0.0625rem 0.375rem;
+  border-radius: 999px;
+  font-size: 0.625rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.factory-provenance-badge-src {
+  background: color-mix(in srgb, var(--accent) 15%, transparent);
+  color: var(--accent);
+}
+
+.factory-provenance-badge-add {
+  background: color-mix(in srgb, var(--color-gold) 20%, transparent);
+  color: var(--color-gold);
+}
+
+.factory-provenance-field {
+  font-weight: 600;
+}
+
+.factory-provenance-delta {
+  color: var(--fg);
+}
+
+.factory-provenance-instruction {
+  flex-basis: 100%;
+  color: var(--color-muted);
+  font-style: italic;
+}
+
+.page-agent-bar-sketch-meta {
+  margin: 0 0 0.25rem;
+}
+
+.page-agent-bar-confirm {
+  border-top: 1px solid var(--line);
+}
+
 .factory-source-image-wrap {
   position: relative;
   display: flex;
