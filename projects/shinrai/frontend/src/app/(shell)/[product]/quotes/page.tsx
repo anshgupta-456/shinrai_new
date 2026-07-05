@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-    FactoryWorkflowBanner,
     FactoryWorkflowSurface,
 } from "@/components/factory/FactoryWorkflow";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -106,33 +105,6 @@ export default function QuotesPage() {
         <div className="factory-command-page flex h-full min-h-0 flex-col">
             <PageHeader title={messages.quotes} variant="compact" />
             <div className="factory-command-scroll">
-                <FactoryWorkflowBanner
-                    active="quotes"
-                    locale={locale}
-                    caseId={caseId}
-                    title={factoryPageText(locale, "quotes", "bannerTitle")}
-                    metrics={[
-                        {
-                            label: factoryPageText(locale, "quotes", "metricSpecInput"),
-                            value: brief.trim()
-                                ? factoryPageText(locale, "quotes", "metricReady")
-                                : factoryPageText(locale, "quotes", "metricMissing"),
-                            tone: brief.trim() ? "ready" : "waiting",
-                        },
-                        {
-                            label: factoryPageText(locale, "quotes", "metricMatches"),
-                            value: String(matches.length),
-                            tone: matches.length > 0 ? "ready" : "waiting",
-                        },
-                        {
-                            label: factoryPageText(locale, "quotes", "metricDraft"),
-                            value: draft
-                                ? factoryPageText(locale, "quotes", "metricDraftReady")
-                                : factoryPageText(locale, "quotes", "metricNotYet"),
-                            tone: draft ? "ready" : "waiting",
-                        },
-                    ]}
-                />
                 <FactoryWorkflowSurface>
                     {caseDetail ? (
                         <section className="factory-command-section factory-linked-case-panel">

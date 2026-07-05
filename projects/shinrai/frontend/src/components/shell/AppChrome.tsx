@@ -10,7 +10,6 @@ import { DockLauncher } from "@/components/shell/DockLauncher";
 import { GlobalSearch } from "@/components/shell/GlobalSearch";
 import { ProfileMenu } from "@/components/shell/ProfileMenu";
 import { NavIcon } from "@/components/ui/NavIcons";
-import { FactorySidebarFlow } from "@/components/factory/FactoryWorkflow";
 
 const CORP_NAV = [
     { segment: "assistant", key: "assistant" as const },
@@ -92,7 +91,7 @@ export function Sidebar({
     onToggleMini?: () => void;
 }) {
     const pathname = usePathname();
-    const { messages, product, locale } = useApp();
+    const { messages, product } = useApp();
     const nav = product === "education" ? EDU_NAV : product === "factory" ? FACTORY_NAV : CORP_NAV;
 
     return (
@@ -115,7 +114,6 @@ export function Sidebar({
             >
                 <nav className="flex flex-1 flex-col gap-1 overflow-y-auto px-2.5 py-4">
                     <SidebarNav nav={nav} product={product} pathname={pathname} messages={messages} onNavigate={onClose} />
-                    {product === "factory" && <FactorySidebarFlow locale={locale} pathname={pathname} />}
                 </nav>
             </aside>
 
@@ -131,7 +129,6 @@ export function Sidebar({
                 >
                     <nav className="flex flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden px-2 py-3.5">
                         <SidebarNav nav={nav} product={product} pathname={pathname} messages={messages} />
-                        {product === "factory" && <FactorySidebarFlow locale={locale} pathname={pathname} />}
                     </nav>
                     {onToggleMini && (
                         <button
