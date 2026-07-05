@@ -5594,6 +5594,19 @@ body {
   gap: 0.5rem;
 }
 
+.factory-sketch-bar-sample-select {
+  display: flex;
+  align-items: center;
+}
+
+.factory-sketch-bar-select {
+  min-width: 11rem;
+  max-width: 16rem;
+  height: 2.25rem;
+  padding: 0 0.5rem;
+  font-size: 0.8125rem;
+}
+
 .factory-sketch-bar-trail {
   display: flex;
   min-width: 0;

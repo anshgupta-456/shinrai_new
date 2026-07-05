@@ -39,6 +39,14 @@ from factory_kernel.tolerance import build_tolerance_report
 from factory_kernel.spec_text import build_spec_text
 from fastapi import Header
 
+from samples import (  # noqa: E402
+    SAMPLE_ID_RE,
+    get_sample,
+    list_samples_payload,
+    load_sample_ir,
+    stage_sample_source,
+)
+
 app = FastAPI(title="FACTORY API", version="0.1.0")
 
 app.add_middleware(
@@ -440,13 +448,59 @@ async def _render_scad(scad: str, *, include_stl: bool = False) -> dict[str, Any
 
 
 @app.get("/health")
-def health() -> dict[str, str | bool]:
+def health() -> dict[str, str | bool | int]:
+    samples = list_samples_payload()
     return {
         "status": "ok",
         "mesh_enabled": FACTORY_MESH_ENABLED,
         "mesh_url": MESH_URL or "",
         "genius_url": GENIUS_URL,
+        "samples_available": samples["sample_count"],
     }
+
+
+@app.get("/samples")
+def list_samples() -> dict[str, Any]:
+    return list_samples_payload()
+
+
+@app.get("/samples/{sample_id}/image")
+def get_sample_image(sample_id: str) -> FileResponse:
+    if not SAMPLE_ID_RE.match(sample_id):
+        raise HTTPException(status_code=400, detail="invalid sample id")
+    try:
+        sample = get_sample(sample_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="sample not found") from exc
+    return FileResponse(sample.image_path, media_type="image/png", filename=sample.image_path.name)
+
+
+@app.post("/samples/{sample_id}/job")
+async def create_job_from_sample(
+    sample_id: str,
+    x_shinrai_tenant: str = Header(default="factory-local"),
+) -> JSONResponse:
+    """Create a ready job from a verified corpus sample (ground-truth IR + sketch PNG)."""
+    if not SAMPLE_ID_RE.match(sample_id):
+        raise HTTPException(status_code=400, detail="invalid sample id")
+    try:
+        get_sample(sample_id)
+        ir_dict = load_sample_ir(sample_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="sample not found") from exc
+
+    job_id = uuid.uuid4().hex
+    job_dir = _job_path(job_id)
+    job_dir.mkdir(parents=True, exist_ok=True)
+    job = JobRecord(
+        id=job_id,
+        status=JobStatus.PENDING,
+        created_at=datetime.now(timezone.utc).isoformat(),
+        updated_at=datetime.now(timezone.utc).isoformat(),
+        tenant_id=x_shinrai_tenant,
+        source_filename=stage_sample_source(job_dir, sample_id),
+    )
+    return await _finalize_job_from_ir(job, job_dir, ir_dict)
 
 
 @app.post("/jobs")

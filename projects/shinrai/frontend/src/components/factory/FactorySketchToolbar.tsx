@@ -10,6 +10,10 @@ interface FactorySketchToolbarProps {
     sourceName: string | null;
     uploadLabel: string;
     sampleLabel: string;
+    sampleSelectLabel: string;
+    sampleOptions: Array<{ id: string; label: string }>;
+    selectedSampleId: string;
+    onSampleChange: (sampleId: string) => void;
     editLabel: string;
     uploadDisabled: boolean;
     sampleDisabled: boolean;
@@ -32,6 +36,10 @@ export function FactorySketchToolbar({
     sourceName,
     uploadLabel,
     sampleLabel,
+    sampleSelectLabel,
+    sampleOptions,
+    selectedSampleId,
+    onSampleChange,
     editLabel,
     uploadDisabled,
     sampleDisabled,
@@ -67,6 +75,23 @@ export function FactorySketchToolbar({
                             }}
                         />
                     </label>
+                    {sampleOptions.length > 0 && (
+                        <label className="factory-sketch-bar-sample-select">
+                            <span className="sr-only">{sampleSelectLabel}</span>
+                            <select
+                                className="shinrai-input factory-sketch-bar-select"
+                                value={selectedSampleId}
+                                disabled={sampleDisabled}
+                                onChange={(e) => onSampleChange(e.target.value)}
+                            >
+                                {sampleOptions.map((opt) => (
+                                    <option key={opt.id} value={opt.id}>
+                                        {opt.label}
+                                    </option>
+                                ))}
+                            </select>
+                        </label>
+                    )}
                     <button
                         type="button"
                         className="shinrai-btn shinrai-btn-ghost"

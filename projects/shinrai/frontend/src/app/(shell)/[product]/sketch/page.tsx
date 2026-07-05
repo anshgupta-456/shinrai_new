@@ -16,25 +16,21 @@ function showFactoryEvalPanel(): boolean {
 import {
     agentApiBase,
     createFactoryJob,
-    createFactoryJobFromIr,
+    createFactoryJobFromFile,
+    createFactoryJobFromSample,
+    fetchFactorySampleImage,
     fetchFactoryScad,
     getFileContent,
+    listFactorySamples,
     patchFactoryCase,
     renderFactorySourcePages,
     updateFactoryJobIr,
     type FactoryJob,
+    type FactorySample,
     type FactorySourcePage,
 } from "@/lib/coreClient";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
-
-const SAMPLE_IR = {
-    units: "mm",
-    view: "front",
-    entities: [{ kind: "rect", id: "plate", corner: [0, 0], width: 100, height: 60 }],
-    features: [{ kind: "hole", id: "h1", center: [50, 30], diameter: 8 }],
-    ops: [{ kind: "extrude", profile: "plate", height: 12 }],
-};
 
 type OutputTab = "render" | "mesh" | "script";
 
@@ -71,6 +67,8 @@ export default function FactorySketchPage() {
     const [sourceName, setSourceName] = useState<string | null>(null);
     const [sourceKind, setSourceKind] = useState<"image" | "pdf" | null>(null);
     const [sourceSample, setSourceSample] = useState(false);
+    const [sampleCatalog, setSampleCatalog] = useState<FactorySample[]>([]);
+    const [selectedSampleId, setSelectedSampleId] = useState<string>("");
     const [outputTab, setOutputTab] = useState<OutputTab>("render");
     const [showClarify, setShowClarify] = useState(false);
     const previewRef = useRef<string | null>(null);
@@ -92,6 +90,23 @@ export default function FactorySketchPage() {
             revokeIfBlob(sourceRef.current);
         };
     }, [previewBlob, meshBlob, sourceBlob]);
+
+    useEffect(() => {
+        if (!opts || product !== "factory") return;
+        let cancelled = false;
+        void listFactorySamples(opts)
+            .then((catalog) => {
+                if (cancelled) return;
+                setSampleCatalog(catalog.samples);
+                setSelectedSampleId((prev) => prev || catalog.default_id || catalog.samples[0]?.id || "");
+            })
+            .catch(() => {
+                if (!cancelled) setSampleCatalog([]);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [opts, product]);
 
     const setPreviewUrl = useCallback((next: string | null) => {
         setPreviewBlob((prev) => {
@@ -281,18 +296,20 @@ export default function FactorySketchPage() {
     );
 
     const runSample = useCallback(async () => {
-        if (!opts) return;
+        if (!opts || !selectedSampleId) return;
         resetOutput();
-        setSourceUrl(null);
         setSourcePages([]);
         setSourcePageCount(0);
         setSourcePagesTruncated(false);
-        setSourceName(null);
-        setSourceKind(null);
+        setSourceKind("image");
         setSourceSample(true);
+        const sampleMeta = sampleCatalog.find((s) => s.id === selectedSampleId);
+        setSourceName(sampleMeta?.id ?? selectedSampleId);
         setBusy(true);
         try {
-            await applyJobResult(await createFactoryJobFromIr(opts, SAMPLE_IR));
+            const imageBlob = await fetchFactorySampleImage(opts, selectedSampleId);
+            setSourceUrl(URL.createObjectURL(imageBlob));
+            await applyJobResult(await createFactoryJobFromSample(opts, selectedSampleId));
         } catch (err) {
             const body = err as FactoryJob;
             if (isClarifyJob(body)) {
@@ -308,7 +325,16 @@ export default function FactorySketchPage() {
         } finally {
             setBusy(false);
         }
-    }, [applyJobResult, handleJobError, messages.factorySampleFailed, opts, resetOutput, setSourceUrl]);
+    }, [
+        applyJobResult,
+        handleJobError,
+        messages.factorySampleFailed,
+        opts,
+        resetOutput,
+        sampleCatalog,
+        selectedSampleId,
+        setSourceUrl,
+    ]);
 
     const submitClarify = useCallback(
         async (ir: Record<string, unknown>) => {
@@ -461,6 +487,15 @@ export default function FactorySketchPage() {
               ? "factory-status-pill-ready"
               : "";
 
+    const sampleOptions = useMemo(
+        () =>
+            sampleCatalog.map((sample) => ({
+                id: sample.id,
+                label: locale === "ja" ? sample.title_ja : sample.title_en,
+            })),
+        [locale, sampleCatalog],
+    );
+
     if (product !== "factory") {
         return (
             <div className="p-6 text-[var(--fg)]">
@@ -479,9 +514,13 @@ export default function FactorySketchPage() {
                 sourceName={sourceName}
                 uploadLabel={messages.factoryUploadSketch}
                 sampleLabel={messages.factorySampleIr}
+                sampleSelectLabel={messages.factorySampleSelect}
+                sampleOptions={sampleOptions}
+                selectedSampleId={selectedSampleId}
+                onSampleChange={setSelectedSampleId}
                 editLabel={messages.factoryEditDimensions}
                 uploadDisabled={busy || !opts}
-                sampleDisabled={busy || !opts}
+                sampleDisabled={busy || !opts || !selectedSampleId}
                 showEdit={Boolean(job?.status === "ready" && job.ir)}
                 editDisabled={busy}
                 onUpload={(file) => void handleFile(file)}
@@ -568,12 +607,12 @@ export default function FactorySketchPage() {
                                     )}
                                 </div>
                             </>
-                        ) : sourceSample ? (
+                        ) : sourceSample && !sourceBlob ? (
                             <div className="factory-source-empty">
                                 <span className="factory-source-empty-icon" aria-hidden>
                                     ◫
                                 </span>
-                                <p className="text-sm">{messages.factorySampleNoSketch}</p>
+                                <p className="text-sm">{messages.factorySampleCorpusHint}</p>
                             </div>
                         ) : (
                             <div className="factory-source-empty">

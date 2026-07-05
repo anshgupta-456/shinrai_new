@@ -254,6 +254,20 @@ export type FactoryJob = {
     mesh_available?: boolean;
 };
 
+export type FactorySample = {
+    id: string;
+    title_en: string;
+    title_ja: string;
+    ocr_labels: string[];
+};
+
+export type FactorySampleCatalog = {
+    corpus: string;
+    default_id: string;
+    sample_count: number;
+    samples: FactorySample[];
+};
+
 export type FactorySourcePage = {
     page: number;
     widthPts: number;
@@ -631,6 +645,45 @@ export async function createFactoryJobFromFile(
         (filename.toLowerCase().endsWith(".pdf") ? "application/pdf" : "application/octet-stream");
     const file = new File([blob], filename, { type });
     return createFactoryJob(opts, file);
+}
+
+export async function listFactorySamples(opts: ApiOptions): Promise<FactorySampleCatalog> {
+    const res = await apiFetch("/agent/factory/samples", {
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+        },
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as FactorySampleCatalog;
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function fetchFactorySampleImage(opts: ApiOptions, sampleId: string): Promise<Blob> {
+    const res = await fetch(`${agentApiBase()}/agent/factory/samples/${encodeURIComponent(sampleId)}/image`, {
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+        },
+    });
+    if (res.status === 401) notifyUnauthorized();
+    if (!res.ok) throw new Error(`factory sample image ${res.status}`);
+    return res.blob();
+}
+
+export async function createFactoryJobFromSample(opts: ApiOptions, sampleId: string): Promise<FactoryJob> {
+    const res = await apiFetch(`/agent/factory/samples/${encodeURIComponent(sampleId)}/job`, {
+        method: "POST",
+        headers: {
+            Authorization: `Bearer ${opts.token}`,
+            [PRODUCT_HEADER]: opts.product,
+        },
+    });
+    if (res.status === 401) notifyUnauthorized();
+    const body = (await res.json()) as FactoryJob;
+    if (!res.ok) throw body;
+    return body;
 }
 
 export async function createFactoryJobFromIr(opts: ApiOptions, ir: Record<string, unknown>): Promise<FactoryJob> {

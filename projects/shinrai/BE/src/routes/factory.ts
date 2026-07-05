@@ -87,10 +87,20 @@ function requireFactoryProduct(req: Request, res: Response): boolean {
  *  interpolating into the sidecar URL so a crafted `:id` can never traverse
  *  paths or reach an unintended sidecar endpoint (SSRF/path-traversal guard). */
 const JOB_ID_RE = /^[0-9a-f]{32}$/;
+const SAMPLE_ID_RE = /^[a-z0-9_]+$/;
 function validJobId(req: Request, res: Response): string | null {
     const id = req.params.id ?? "";
     if (!JOB_ID_RE.test(id)) {
         res.status(400).json({ error: "bad_request", message: "invalid job id" });
+        return null;
+    }
+    return id;
+}
+
+function validSampleId(req: Request, res: Response): string | null {
+    const id = req.params.id ?? "";
+    if (!SAMPLE_ID_RE.test(id)) {
+        res.status(400).json({ error: "bad_request", message: "invalid sample id" });
         return null;
     }
     return id;
@@ -126,6 +136,49 @@ export function factoryRouter(): Router {
             }
         },
     );
+
+    router.get("/factory/samples", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        await proxyGet(req, res, "/samples", "application/json", tenantOf(res));
+    });
+
+    router.get("/factory/samples/:id/image", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const sampleId = validSampleId(req, res);
+        if (!sampleId) return;
+        try {
+            const upstream = await fetch(`${factoryUrl()}/samples/${sampleId}/image`, {
+                signal: AbortSignal.timeout(60_000),
+            });
+            const buf = Buffer.from(await upstream.arrayBuffer());
+            res.status(upstream.status).type(upstream.headers.get("content-type") || "image/png").send(buf);
+        } catch (err) {
+            console.error("[factory-proxy]", err);
+            res.status(502).json({ error: "factory_failed" });
+        }
+    });
+
+    router.post("/factory/samples/:id/job", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const sampleId = validSampleId(req, res);
+        if (!sampleId) return;
+        const tenantId = tenantOf(res);
+        try {
+            const upstream = await fetch(`${factoryUrl()}/samples/${sampleId}/job`, {
+                method: "POST",
+                headers: {
+                    "X-Shinrai-Tenant": tenantId,
+                    "X-Shinrai-Product": "factory",
+                },
+                signal: AbortSignal.timeout(FACTORY_TIMEOUT_MS),
+            });
+            const body = await upstream.text();
+            res.status(upstream.status).type(upstream.headers.get("content-type") || "application/json").send(body);
+        } catch (err) {
+            console.error("[factory-proxy]", err);
+            res.status(502).json({ error: "factory_failed" });
+        }
+    });
 
     router.post(
         "/factory/jobs",
