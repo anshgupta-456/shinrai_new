@@ -204,6 +204,54 @@ export function agentApiBase(): string {
     return process.env.NEXT_PUBLIC_SHINRAI_API_BASE || "https://shinrai-api.shristyverse.com";
 }
 
+/** Factory sketch routes — always hit core-be directly (poll can run 7+ min). */
+function factoryApiUrl(path: string): string {
+    const base = agentApiBase().replace(/\/+$/, "");
+    const suffix = path.startsWith("/") ? path : `/${path}`;
+    return `${base}/agent/factory${suffix}`;
+}
+
+async function factoryAuthHeaders(opts: ApiOptions, extra?: HeadersInit): Promise<Headers> {
+    const headers = new Headers(extra);
+    headers.set("Authorization", `Bearer ${opts.token}`);
+    headers.set(PRODUCT_HEADER, opts.product);
+    return headers;
+}
+
+async function factoryFetch(opts: ApiOptions, path: string, init?: RequestInit): Promise<Response> {
+    if (authBlocked) {
+        return new Response(JSON.stringify({ error: "unauthorized" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+        });
+    }
+    const token = opts.token;
+    if (token && isJwtExpired(token)) {
+        notifyUnauthorized();
+        return new Response(JSON.stringify({ error: "unauthorized", message: "expired token" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" },
+        });
+    }
+    const headers = await factoryAuthHeaders(opts, init?.headers);
+    const res = await fetch(factoryApiUrl(path), { ...init, headers });
+    if (res.status === 401) notifyUnauthorized();
+    return res;
+}
+
+async function readFactoryJson<T>(res: Response): Promise<T> {
+    const ct = res.headers.get("content-type") || "";
+    if (!ct.includes("json")) {
+        const snippet = (await res.text()).slice(0, 160);
+        throw new Error(
+            snippet.trimStart().startsWith("<")
+                ? `API returned HTML instead of JSON (${res.status}) — session or API base may be wrong`
+                : `API error ${res.status}: ${snippet}`,
+        );
+    }
+    return (await res.json()) as T;
+}
+
 /** Upload raw bytes → BE parses via the ingest sidecar + indexes GBrain. */
 export async function ingestFile(
     opts: ApiOptions,
@@ -298,17 +346,12 @@ export async function renderFactorySourcePages(
     file: File,
 ): Promise<{ pageCount: number; truncated: boolean; pages: FactorySourcePage[] }> {
     const q = new URLSearchParams({ filename: file.name });
-    const res = await fetch(`${agentApiBase()}/agent/factory/source-pages?${q}`, {
+    const res = await factoryFetch(opts, `/source-pages?${q}`, {
         method: "POST",
-        headers: {
-            Authorization: `Bearer ${opts.token}`,
-            [PRODUCT_HEADER]: opts.product,
-            "Content-Type": "application/octet-stream",
-        },
+        headers: { "Content-Type": "application/octet-stream" },
         body: file,
     });
-    if (res.status === 401) notifyUnauthorized();
-    const body = (await res.json()) as { pageCount: number; truncated: boolean; pages: FactorySourcePage[] };
+    const body = await readFactoryJson<{ pageCount: number; truncated: boolean; pages: FactorySourcePage[] }>(res);
     if (!res.ok) throw body;
     return body;
 }
@@ -601,14 +644,8 @@ export async function listDrawingThreads(
 
 /** FACTORY — poll until job reaches a terminal state. */
 export async function fetchFactoryJob(opts: ApiOptions, jobId: string): Promise<FactoryJob> {
-    const res = await apiFetch(`/agent/factory/jobs/${jobId}`, {
-        headers: {
-            Authorization: `Bearer ${opts.token}`,
-            [PRODUCT_HEADER]: opts.product,
-        },
-    });
-    if (res.status === 401) notifyUnauthorized();
-    const body = (await res.json()) as FactoryJob;
+    const res = await factoryFetch(opts, `/jobs/${jobId}`);
+    const body = await readFactoryJson<FactoryJob>(res);
     if (!res.ok) throw body;
     return body;
 }
@@ -631,18 +668,12 @@ async function pollFactoryJob(opts: ApiOptions, jobId: string): Promise<FactoryJ
 /** FACTORY — hybrid OCR + vision sketch → OpenSCAD job (direct API, long renders). */
 export async function createFactoryJob(opts: ApiOptions, file: File): Promise<FactoryJob> {
     const q = new URLSearchParams({ filename: file.name });
-    const url = `${agentApiBase()}/agent/factory/jobs?${q}`;
-    const res = await fetch(url, {
+    const res = await factoryFetch(opts, `/jobs?${q}`, {
         method: "POST",
-        headers: {
-            Authorization: `Bearer ${opts.token}`,
-            [PRODUCT_HEADER]: opts.product,
-            "Content-Type": "application/octet-stream",
-        },
+        headers: { "Content-Type": "application/octet-stream" },
         body: file,
     });
-    if (res.status === 401) notifyUnauthorized();
-    const body = (await res.json()) as FactoryJob;
+    const body = await readFactoryJson<FactoryJob>(res);
     if (res.status === 202 && body.id) {
         return pollFactoryJob(opts, body.id);
     }
@@ -666,56 +697,32 @@ export async function createFactoryJobFromFile(
 }
 
 export async function listFactorySamples(opts: ApiOptions): Promise<FactorySampleCatalog> {
-    const res = await apiFetch("/agent/factory/samples", {
-        headers: {
-            Authorization: `Bearer ${opts.token}`,
-            [PRODUCT_HEADER]: opts.product,
-        },
-    });
-    if (res.status === 401) notifyUnauthorized();
-    const body = (await res.json()) as FactorySampleCatalog;
+    const res = await factoryFetch(opts, "/samples");
+    const body = await readFactoryJson<FactorySampleCatalog>(res);
     if (!res.ok) throw body;
     return body;
 }
 
 export async function fetchFactorySampleImage(opts: ApiOptions, sampleId: string): Promise<Blob> {
-    const res = await fetch(`${agentApiBase()}/agent/factory/samples/${encodeURIComponent(sampleId)}/image`, {
-        headers: {
-            Authorization: `Bearer ${opts.token}`,
-            [PRODUCT_HEADER]: opts.product,
-        },
-    });
-    if (res.status === 401) notifyUnauthorized();
+    const res = await factoryFetch(opts, `/samples/${encodeURIComponent(sampleId)}/image`);
     if (!res.ok) throw new Error(`factory sample image ${res.status}`);
     return res.blob();
 }
 
 export async function createFactoryJobFromSample(opts: ApiOptions, sampleId: string): Promise<FactoryJob> {
-    const res = await apiFetch(`/agent/factory/samples/${encodeURIComponent(sampleId)}/job`, {
-        method: "POST",
-        headers: {
-            Authorization: `Bearer ${opts.token}`,
-            [PRODUCT_HEADER]: opts.product,
-        },
-    });
-    if (res.status === 401) notifyUnauthorized();
-    const body = (await res.json()) as FactoryJob;
+    const res = await factoryFetch(opts, `/samples/${encodeURIComponent(sampleId)}/job`, { method: "POST" });
+    const body = await readFactoryJson<FactoryJob>(res);
     if (!res.ok) throw body;
     return body;
 }
 
 export async function createFactoryJobFromIr(opts: ApiOptions, ir: Record<string, unknown>): Promise<FactoryJob> {
-    const res = await apiFetch("/agent/factory/jobs/from-ir", {
+    const res = await factoryFetch(opts, "/jobs/from-ir", {
         method: "POST",
-        headers: {
-            Authorization: `Bearer ${opts.token}`,
-            [PRODUCT_HEADER]: opts.product,
-            "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(ir),
     });
-    if (res.status === 401) notifyUnauthorized();
-    const body = (await res.json()) as FactoryJob;
+    const body = await readFactoryJson<FactoryJob>(res);
     if (!res.ok) throw body;
     return body;
 }
@@ -726,17 +733,12 @@ export async function updateFactoryJobIr(
     jobId: string,
     ir: Record<string, unknown>,
 ): Promise<FactoryJob> {
-    const res = await apiFetch(`/agent/factory/jobs/${jobId}/ir`, {
+    const res = await factoryFetch(opts, `/jobs/${jobId}/ir`, {
         method: "PATCH",
-        headers: {
-            Authorization: `Bearer ${opts.token}`,
-            [PRODUCT_HEADER]: opts.product,
-            "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(ir),
     });
-    if (res.status === 401) notifyUnauthorized();
-    const body = (await res.json()) as FactoryJob;
+    const body = await readFactoryJson<FactoryJob>(res);
     if (!res.ok) throw body;
     return body;
 }
@@ -748,17 +750,12 @@ export async function instructFactoryJob(
     instruction: string,
     confirm = false,
 ): Promise<FactoryInstructResult | FactoryJob> {
-    const res = await apiFetch(`/agent/factory/jobs/${jobId}/instruct`, {
+    const res = await factoryFetch(opts, `/jobs/${jobId}/instruct`, {
         method: "POST",
-        headers: {
-            Authorization: `Bearer ${opts.token}`,
-            [PRODUCT_HEADER]: opts.product,
-            "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ instruction, locale: opts.locale ?? "en", confirm }),
     });
-    if (res.status === 401) notifyUnauthorized();
-    const body = (await res.json()) as FactoryInstructResult | FactoryJob;
+    const body = await readFactoryJson<FactoryInstructResult | FactoryJob>(res);
     if (res.status === 409 && "status" in body && body.status === "confirm_required") {
         return body as FactoryInstructResult;
     }
@@ -767,13 +764,7 @@ export async function instructFactoryJob(
 }
 
 export async function fetchFactoryJobSource(opts: ApiOptions, jobId: string): Promise<Blob> {
-    const res = await fetch(`${agentApiBase()}/agent/factory/jobs/${jobId}/source`, {
-        headers: {
-            Authorization: `Bearer ${opts.token}`,
-            [PRODUCT_HEADER]: opts.product,
-        },
-    });
-    if (res.status === 401) notifyUnauthorized();
+    const res = await factoryFetch(opts, `/jobs/${jobId}/source`);
     if (!res.ok) throw new Error("source_not_found");
     return res.blob();
 }
@@ -787,13 +778,7 @@ export function factoryMeshUrl(_opts: ApiOptions, jobId: string): string {
 }
 
 export async function fetchFactoryScad(opts: ApiOptions, jobId: string): Promise<string> {
-    const res = await apiFetch(`/agent/factory/jobs/${jobId}/scad`, {
-        headers: {
-            Authorization: `Bearer ${opts.token}`,
-            [PRODUCT_HEADER]: opts.product,
-        },
-    });
-    if (res.status === 401) notifyUnauthorized();
+    const res = await factoryFetch(opts, `/jobs/${jobId}/scad`);
     if (!res.ok) throw new Error(`factory scad ${res.status}`);
     return res.text();
 }
