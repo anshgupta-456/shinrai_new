@@ -5,10 +5,11 @@ import { FactoryEvalPanel } from "@/components/factory/FactoryEvalPanel";
 import { FactoryMeshViewer } from "@/components/factory/FactoryMeshViewer";
 import { FactorySpecPanel } from "@/components/factory/FactorySpecPanel";
 import { FactoryToleranceTable } from "@/components/factory/FactoryToleranceTable";
-import { FactoryWorkflowBanner } from "@/components/factory/FactoryWorkflow";
 import { factoryPageText } from "@/lib/factoryWorkflow";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
+import Link from "next/link";
+import { productPath } from "@/lib/product-routes";
 
 function showFactoryEvalPanel(): boolean {
     return process.env.NEXT_PUBLIC_SHINRAI_FACTORY_EVAL_PANEL === "1";
@@ -472,32 +473,16 @@ export default function FactorySketchPage() {
     return (
         <div className="factory-cockpit flex h-full min-h-0 flex-col">
             <PageHeader title={messages.sketch} variant="compact" />
-            <div className="factory-sketch-workflow">
-                <FactoryWorkflowBanner
-                    active="sketch"
-                    locale={locale}
-                    title={factoryPageText(locale, "sketch", "bannerTitle")}
-                    metrics={[
-                        {
-                            label: factoryPageText(locale, "sketch", "metricStatus"),
-                            value: statusLabel ?? factoryPageText(locale, "sketch", "metricIdle"),
-                            tone: error ? "attention" : job?.status === "ready" ? "ready" : "waiting",
-                        },
-                        {
-                            label: factoryPageText(locale, "sketch", "metricSourcePages"),
-                            value: sourcePageCount > 0 ? String(sourcePageCount) : "0",
-                            tone: sourcePageCount > 0 ? "ready" : "waiting",
-                        },
-                        {
-                            label: factoryPageText(locale, "sketch", "metricOutput"),
-                            value: showMesh ? "CAD + mesh" : "OpenSCAD",
-                            tone: "ready",
-                        },
-                    ]}
-                />
-            </div>
 
             <div className="factory-toolbar shrink-0">
+                {linkedCaseId && (
+                    <Link
+                        href={productPath("factory", `cases/${linkedCaseId}`)}
+                        className="factory-toolbar-case text-xs text-[var(--color-muted)] hover:text-[var(--fg)]"
+                    >
+                        {linkedCaseId}
+                    </Link>
+                )}
                 <label className="shinrai-btn shinrai-btn-primary cursor-pointer">
                     {messages.factoryUploadSketch}
                     <input
