@@ -2,14 +2,13 @@
 
 import { FactoryClarifyPanel } from "@/components/factory/FactoryClarifyPanel";
 import { FactoryEvalPanel } from "@/components/factory/FactoryEvalPanel";
+import { FactorySketchToolbar } from "@/components/factory/FactorySketchToolbar";
 import { FactoryMeshViewer } from "@/components/factory/FactoryMeshViewer";
 import { FactorySpecPanel } from "@/components/factory/FactorySpecPanel";
 import { FactoryToleranceTable } from "@/components/factory/FactoryToleranceTable";
 import { factoryPageText } from "@/lib/factoryWorkflow";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
-import Link from "next/link";
-import { productPath } from "@/lib/product-routes";
 
 function showFactoryEvalPanel(): boolean {
     return process.env.NEXT_PUBLIC_SHINRAI_FACTORY_EVAL_PANEL === "1";
@@ -442,8 +441,8 @@ export default function FactorySketchPage() {
         }
     }, [outputTab, showMesh]);
 
-    const statusLabel = busy
-        ? messages.factoryJobProcessing
+    const statusText = busy
+        ? messages.factoryProcessing
         : isClarifyJob(job)
           ? messages.factoryJobClarify
           : error
@@ -474,81 +473,47 @@ export default function FactorySketchPage() {
         <div className="factory-cockpit flex h-full min-h-0 flex-col">
             <PageHeader title={messages.sketch} variant="compact" />
 
-            <div className="factory-toolbar shrink-0">
-                {linkedCaseId && (
-                    <Link
-                        href={productPath("factory", `cases/${linkedCaseId}`)}
-                        className="factory-toolbar-case text-xs text-[var(--color-muted)] hover:text-[var(--fg)]"
-                    >
-                        {linkedCaseId}
-                    </Link>
-                )}
-                <label className="shinrai-btn shinrai-btn-primary cursor-pointer">
-                    {messages.factoryUploadSketch}
-                    <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp,application/pdf,.pdf"
-                        hidden
-                        disabled={busy || !opts}
-                        onChange={(e) => {
-                            void handleFile(e.target.files?.[0] ?? null);
-                            e.target.value = "";
-                        }}
-                    />
-                </label>
-                <button
-                    type="button"
-                    className="shinrai-btn shinrai-btn-ghost"
-                    disabled={busy || !opts}
-                    onClick={() => void runSample()}
-                >
-                    {messages.factorySampleIr}
-                </button>
-                {job?.status === "ready" && job.ir && (
-                    <button
-                        type="button"
-                        className="shinrai-btn shinrai-btn-ghost"
-                        disabled={busy}
-                        onClick={() => setShowClarify((v) => !v)}
-                    >
-                        {messages.factoryEditDimensions}
-                    </button>
-                )}
-                {statusLabel && (
-                    <span className={`factory-status-pill ${statusClass}`}>
-                        <span className="factory-status-dot" aria-hidden />
-                        {statusLabel}
-                    </span>
-                )}
-                {busy && (
-                    <span className="text-sm text-[var(--color-muted)]">{messages.factoryProcessing}</span>
-                )}
-                {error && !isClarifyJob(job) && (
-                    <p className="w-full text-sm font-medium text-[var(--color-danger)]">{error}</p>
-                )}
-                {previewNote && !error && (
-                    <p className="w-full text-sm text-[var(--color-gold)]">{previewNote}</p>
-                )}
-                {job?.clarify?.length && !showClarifyPanel ? (
-                    <ul className="w-full list-disc pl-5 text-sm text-[var(--color-warning)]">
-                        {job.clarify.map((c) => (
-                            <li key={c.code}>
-                                {locale === "ja" && c.message_ja ? c.message_ja : c.message_en}
-                            </li>
-                        ))}
-                    </ul>
-                ) : null}
-                {opts && showFactoryEvalPanel() && (
-                    <FactoryEvalPanel
-                        opts={opts}
-                        locale={locale}
-                        busy={busy}
-                        labels={evalLabels}
-                        onJobComplete={(job, meta) => void onEvalJobComplete(job, meta)}
-                        setBusy={setBusy}
-                    />
-                )}
-            </div>
+            <FactorySketchToolbar
+                linkedCaseId={linkedCaseId}
+                sourcePageCount={sourcePageCount}
+                sourceName={sourceName}
+                uploadLabel={messages.factoryUploadSketch}
+                sampleLabel={messages.factorySampleIr}
+                editLabel={messages.factoryEditDimensions}
+                uploadDisabled={busy || !opts}
+                sampleDisabled={busy || !opts}
+                showEdit={Boolean(job?.status === "ready" && job.ir)}
+                editDisabled={busy}
+                onUpload={(file) => void handleFile(file)}
+                onRunSample={() => void runSample()}
+                onToggleEdit={() => setShowClarify((v) => !v)}
+                statusText={statusText}
+                statusClass={statusClass}
+                error={error && !isClarifyJob(job) ? error : null}
+                previewNote={previewNote && !error ? previewNote : null}
+                clarifyNotes={
+                    job?.clarify?.length && !showClarifyPanel
+                        ? job.clarify.map((c) => ({
+                              code: c.code,
+                              message: locale === "ja" && c.message_ja ? c.message_ja : c.message_en,
+                          }))
+                        : []
+                }
+                evalSlot={
+                    opts && showFactoryEvalPanel() ? (
+                        <div className="factory-sketch-bar-eval">
+                            <FactoryEvalPanel
+                                opts={opts}
+                                locale={locale}
+                                busy={busy}
+                                labels={evalLabels}
+                                onJobComplete={(job, meta) => void onEvalJobComplete(job, meta)}
+                                setBusy={setBusy}
+                            />
+                        </div>
+                    ) : undefined
+                }
+            />
 
             <div className="factory-split min-h-0 flex-1">
                 <section className="factory-pane">

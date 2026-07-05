@@ -5574,6 +5574,120 @@ body {
   background: color-mix(in srgb, var(--surface) 92%, transparent);
 }
 
+.factory-sketch-bar {
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+}
+
+.factory-sketch-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 3rem;
+  padding: 0.5rem 1rem;
+}
+
+.factory-sketch-bar-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.factory-sketch-bar-trail {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+}
+
+.factory-sketch-bar-meta {
+  display: flex;
+  max-width: min(28rem, 42vw);
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.625rem;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-muted);
+}
+
+.factory-sketch-bar-meta-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.factory-sketch-bar-meta-stat {
+  flex-shrink: 0;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  padding: 0.125rem 0.5rem;
+  font-size: 0.6875rem;
+  font-weight: 500;
+}
+
+.factory-sketch-bar-case {
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.6875rem;
+  color: var(--color-muted);
+  text-decoration: none;
+}
+
+.factory-sketch-bar-case:hover {
+  color: var(--fg);
+}
+
+.factory-sketch-bar-eval {
+  flex-shrink: 0;
+  padding-left: 0.625rem;
+  border-left: 1px solid var(--line);
+}
+
+.factory-sketch-bar-eval .factory-eval-wrap button {
+  min-height: 2rem;
+  padding-inline: 0.625rem;
+  font-size: 0.75rem;
+}
+
+.factory-sketch-bar-alerts {
+  display: grid;
+  gap: 0.375rem;
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
+  padding: 0.5rem 1rem 0.625rem;
+}
+
+.factory-sketch-bar-alert {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.factory-sketch-bar-alert-danger {
+  color: var(--color-danger);
+}
+
+.factory-sketch-bar-alert-note {
+  color: var(--color-gold);
+}
+
+.factory-sketch-bar-alert-clarify {
+  margin: 0;
+  padding-left: 1rem;
+  color: var(--color-warning);
+  list-style: disc;
+}
+
+.factory-sketch-bar-alert-clarify li + li {
+  margin-top: 0.125rem;
+}
+
 .factory-status-pill {
   display: inline-flex;
   align-items: center;
@@ -7177,6 +7291,13 @@ body {
     backdrop-filter: blur(var(--glass-blur));
   }
 
+  .factory-sketch-bar {
+    border-bottom-color: var(--glass-border);
+    background: color-mix(in srgb, var(--glass-bg) 70%, transparent);
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    backdrop-filter: blur(var(--glass-blur));
+  }
+
   .factory-pane-header {
     background: color-mix(in srgb, var(--surface) 88%, var(--glass-bg) 12%);
   }
@@ -7218,7 +7339,8 @@ body {
     .factory-email-workflow,
     .factory-files-workflow,
     .factory-sketch-workflow,
-    .factory-toolbar {
+    .factory-toolbar,
+    .factory-sketch-bar {
       -webkit-backdrop-filter: none;
       backdrop-filter: none;
       background: var(--surface);
