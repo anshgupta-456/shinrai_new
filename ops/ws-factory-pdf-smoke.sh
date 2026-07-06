@@ -12,12 +12,13 @@ print("job_id", d.get("id"))
 print("status", d.get("status"))
 ir = d.get("ir") or {}
 ents = ir.get("entities") or []
-holes = [e for e in ents if e.get("kind") == "hole"]
+feats = ir.get("features") or []
+holes = [f for f in feats if f.get("kind") == "hole"]
 rects = [e for e in ents if e.get("kind") == "rect"]
 for r in rects[:2]:
-    print("rect", r.get("id"), r.get("width_mm"), "x", r.get("height_mm"))
+    print("rect", r.get("id"), r.get("width"), "x", r.get("height"))
 for h in holes[:10]:
-    print("hole", h.get("id"), "d", h.get("diameter_mm"), "@", h.get("center_x_mm"), h.get("center_y_mm"))
+    print("hole", h.get("id"), "d", h.get("diameter"), "@", h.get("center"))
 print("holes", len(holes))
 ops = ir.get("ops") or []
 for op in ops[:3]:
