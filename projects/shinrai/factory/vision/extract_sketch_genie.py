@@ -31,7 +31,7 @@ from factory_kernel.ir import ValidationResult, parse_sketch_ir
 
 DEFAULT_GENIE_URL = os.environ.get("FACTORY_GENIE_VL_URL", "http://127.0.0.1:8008/v1")
 DEFAULT_GENIE_MODEL = os.environ.get(
-    "FACTORY_GENIE_VL_MODEL", "OpenGVLab/InternVL2_5-8B"
+    "FACTORY_GENIE_VL_MODEL", "/mnt/e/models/genie/InternVL2_5-8B-AWQ"
 )
 TIMEOUT_S = float(os.environ.get("FACTORY_GENIE_VL_TIMEOUT", "240"))
 MAX_OUTPUT_TOKENS = int(os.environ.get("FACTORY_GENIE_VL_MAX_TOKENS", "4096"))

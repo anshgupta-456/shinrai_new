@@ -205,7 +205,7 @@ services:
       FACTORY_ERNIE_VL_MODEL: ${FACTORY_ERNIE_VL_MODEL:-baidu/ERNIE-4.5-VL-28B-A3B-Thinking}
       # Genie Sim C-lane (AgiBot InternVL2.5) — eval only :8008
       FACTORY_GENIE_VL_URL: ${FACTORY_GENIE_VL_URL:-http://host.docker.internal:8008/v1}
-      FACTORY_GENIE_VL_MODEL: ${FACTORY_GENIE_VL_MODEL:-OpenGVLab/InternVL2_5-8B}
+      FACTORY_GENIE_VL_MODEL: ${FACTORY_GENIE_VL_MODEL:-/mnt/e/models/genie/InternVL2_5-8B-AWQ}
       FACTORY_VERIFY_REDO: ${FACTORY_VERIFY_REDO:-1}
       FACTORY_VERIFY_MAX_REDO: ${FACTORY_VERIFY_MAX_REDO:-1}
       FACTORY_DATA_DIR: /data/jobs

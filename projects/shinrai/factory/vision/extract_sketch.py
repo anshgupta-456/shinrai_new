@@ -38,7 +38,9 @@ def resolve_vision_url(override_url: str | None = None) -> str:
 def resolve_vision_model(override_model: str | None = None) -> str:
     backend = vision_backend()
     if backend in ("genie", "geniesim", "genie-sim"):
-        return override_model or os.environ.get("FACTORY_GENIE_VL_MODEL", "OpenGVLab/InternVL2_5-8B")
+        return override_model or os.environ.get(
+            "FACTORY_GENIE_VL_MODEL", "/mnt/e/models/genie/InternVL2_5-8B-AWQ"
+        )
     if backend in ("ernie", "ernie-vl", "ernie4.5"):
         return override_model or os.environ.get(
             "FACTORY_ERNIE_VL_MODEL", "baidu/ERNIE-4.5-VL-28B-A3B-Thinking"
