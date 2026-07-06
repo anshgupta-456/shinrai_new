@@ -188,6 +188,14 @@ async def _try_clarify_preview(job: JobRecord, job_dir: Path, ir_dict: dict[str,
     """Best-effort draft SCAD + PNG while job stays needs_clarify (P6.3). Fail-soft."""
     if not ir_dict:
         return
+    meta = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
+    if meta.get("vision_degraded") and not (ir_dict.get("ops") or []):
+        return
+    clarify = ir_dict.get("clarify") or []
+    if meta.get("vision_degraded") and any(
+        isinstance(c, dict) and c.get("code") == "complex_drawing" for c in clarify
+    ):
+        return
     emit_ir = {**ir_dict, "clarify": []}
     parsed = parse_sketch_ir(emit_ir)
     if not parsed.ok or parsed.ir is None:

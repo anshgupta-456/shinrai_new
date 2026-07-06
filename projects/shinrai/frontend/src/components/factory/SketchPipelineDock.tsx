@@ -120,8 +120,17 @@ export function SketchPipelineDock({ messages, locale }: { messages: Messages; l
 
             <ol className="sketch-pipeline-steps">
                 {STEPS.map((step, i) => {
-                    const done = currentIdx > i || snap.stage === "ready";
-                    const active = currentIdx === i && snap.active && snap.stage !== "ready" && snap.stage !== "failed";
+                    const done =
+                        currentIdx > i ||
+                        snap.stage === "ready" ||
+                        (snap.stage === "clarify" && i <= currentIdx) ||
+                        (snap.stage === "failed" && i <= currentIdx);
+                    const active =
+                        currentIdx === i &&
+                        snap.active &&
+                        snap.stage !== "ready" &&
+                        snap.stage !== "failed" &&
+                        snap.stage !== "clarify";
                     return (
                         <li
                             key={step}

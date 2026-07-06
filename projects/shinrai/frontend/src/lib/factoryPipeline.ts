@@ -42,6 +42,9 @@ export function pipelineStageFromStatus(status: string): SketchPipelineStage {
 }
 
 export function stageIndex(stage: SketchPipelineStage): number {
+    if (stage === "clarify" || stage === "failed") {
+        return STAGE_ORDER.indexOf("extracting");
+    }
     const i = STAGE_ORDER.indexOf(stage);
     return i >= 0 ? i : 0;
 }

@@ -62,6 +62,29 @@ function isClarifyJob(job: FactoryJob | null): boolean {
     return job?.status === "needs_clarify" && Boolean(job.ir);
 }
 
+function isVisionDegradedStub(job: FactoryJob | null): boolean {
+    if (!job?.ir || typeof job.ir !== "object") return false;
+    const ir = job.ir as Record<string, unknown>;
+    const meta = ir.metadata;
+    const ops = ir.ops;
+    return (
+        Boolean(meta && typeof meta === "object" && (meta as Record<string, unknown>).vision_degraded) &&
+        (!Array.isArray(ops) || ops.length === 0)
+    );
+}
+
+function visionFailureNote(job: FactoryJob | null, fallback: string): string | null {
+    if (!job?.ir || typeof job.ir !== "object") return null;
+    const meta = (job.ir as Record<string, unknown>).metadata;
+    if (!meta || typeof meta !== "object") return null;
+    const errors = (meta as Record<string, unknown>).vision_errors;
+    if (Array.isArray(errors) && errors.some((e) => String(e).trim())) {
+        return errors.map(String).join("; ");
+    }
+    if ((meta as Record<string, unknown>).vision_degraded) return fallback;
+    return null;
+}
+
 function revokeIfBlob(url: string | null) {
     if (url?.startsWith("blob:")) URL.revokeObjectURL(url);
 }
@@ -225,11 +248,11 @@ export default function FactorySketchPage() {
             setPreviewNote(previewWarning(result.errors));
 
             if (isClarifyJob(result)) {
-                setError(null);
+                setError(visionFailureNote(result, messages.factoryVisionFailed));
                 setShowClarify(true);
                 setScad(result.scad ?? "");
                 setOutputTab("render");
-                if (result.id) {
+                if (result.id && !isVisionDegradedStub(result)) {
                     await loadPreview(result.id);
                     if (result.mesh_available) await loadMesh(result.id);
                 } else {
@@ -239,6 +262,7 @@ export default function FactorySketchPage() {
                 return;
             }
 
+            setError(null);
             setShowClarify(false);
             if (result.scad) setScad(result.scad);
             else if (result.id && opts && result.status === "ready") {
@@ -269,7 +293,7 @@ export default function FactorySketchPage() {
                 });
             }
         },
-        [linkedCaseId, loadMesh, loadPreview, messages.factoryPreviewUnavailable, opts, setMeshUrl, setPreviewUrl],
+        [linkedCaseId, loadMesh, loadPreview, messages.factoryPreviewUnavailable, messages.factoryVisionFailed, opts, setMeshUrl, setPreviewUrl],
     );
 
     const hydrateJob = useCallback(

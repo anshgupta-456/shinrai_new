@@ -12,10 +12,9 @@ def test_clarify_stub_when_vision_failed():
     assert ir["entities"][0]["width"] == 120
 
 
-def test_clarify_stub_with_no_ocr_text_still_reviews_on_vision_fail():
+def test_clarify_stub_with_no_ocr_text_returns_none():
     ir = _fallback_clarify_stub({"chunks": []}, ["vision_parse_failed: empty"])
-    assert ir is not None
-    assert ir["clarify"][0]["code"] == "complex_drawing"
+    assert ir is None
 
 
 def test_clarify_stub_with_no_signal():

@@ -51,6 +51,13 @@ UNLIMITED_OCR_URL = os.environ.get("FACTORY_UNLIMITED_OCR_URL", os.environ.get("
 UNLIMITED_OCR_TIMEOUT = float(os.environ.get("FACTORY_UNLIMITED_OCR_TIMEOUT", "180"))
 
 
+def _ocr_source_path(image_path: Path, vision_images: list[Path] | None) -> Path:
+    """OCR/Unlimited-OCR on rendered PNG pages when a PDF was rasterized for vision."""
+    if vision_images:
+        return vision_images[0]
+    return image_path
+
+
 async def _unlimited_ocr_markdown(image_path: Path) -> str | None:
     """Fetch structured markdown from SHINRAI Unlimited-OCR (all-products doc lane). Fail-soft."""
     if not UNLIMITED_OCR_URL:
@@ -121,13 +128,14 @@ async def extract_sketch_hybrid(
     vision_images: list[Path] | None = None,
 ) -> ValidationResult:
     """Run ingest OCR + vision; merge with OCR-trusted dimensions."""
+    ocr_path = _ocr_source_path(image_path, vision_images)
     payload = ingest_payload
     ingest_error: str | None = None
     if payload is None:
         payload = {"chunks": [], "regions": []}
         try:
             payload = await _ingest_sketch(
-                image_path, tenant_id=tenant_id, product=product, ingest_url=ingest_url
+                ocr_path, tenant_id=tenant_id, product=product, ingest_url=ingest_url
             )
         except Exception as exc:  # noqa: BLE001 — vision-only fallback
             ingest_error = str(exc)
@@ -136,7 +144,7 @@ async def extract_sketch_hybrid(
 
     # Unlimited-OCR (baidu/Unlimited-OCR) — shared doc lane for all 3 products.
     # Richer JA dimension text than PaddleOCR alone on dense quote-form PDFs.
-    uocr_md = await _unlimited_ocr_markdown(image_path)
+    uocr_md = await _unlimited_ocr_markdown(ocr_path)
     if uocr_md:
         payload = _enrich_payload_with_uocr(payload, uocr_md)
 
@@ -246,14 +254,19 @@ async def extract_sketch_hybrid_verified(
     vision_images: list[Path] | None = None,
 ) -> ValidationResult:
     """Hybrid extract → verify → optional OCR shaft builder → critique redo → verify."""
+    ocr_path = _ocr_source_path(image_path, vision_images)
     ingest_payload: dict[str, Any] = {"chunks": [], "regions": []}
     ingest_error: str | None = None
     try:
         ingest_payload = await _ingest_sketch(
-            image_path, tenant_id=tenant_id, product=product, ingest_url=ingest_url
+            ocr_path, tenant_id=tenant_id, product=product, ingest_url=ingest_url
         )
     except Exception as exc:  # noqa: BLE001
         ingest_error = str(exc)
+
+    uocr_md = await _unlimited_ocr_markdown(ocr_path)
+    if uocr_md:
+        ingest_payload = _enrich_payload_with_uocr(ingest_payload, uocr_md)
 
     ocr_text = _ocr_text_from_ingest(ingest_payload)
     result = await extract_sketch_hybrid(
@@ -549,7 +562,7 @@ def _fallback_clarify_stub(
     """Last-resort operator review IR when vision fails and OCR cannot infer topology."""
     chunks = ingest_payload.get("chunks") or []
     text = "\n".join(str(c.get("content") or "") for c in chunks)
-    if not text.strip() and not vision_errors:
+    if not text.strip():
         return None
 
     dims = parse_ocr_dimensions(text)

@@ -11,13 +11,12 @@ from typing import Any
 
 import httpx
 
-from extract_sketch import _extract_assistant_text, _parse_json_content, _stability_kwargs
+from extract_sketch import _extract_assistant_text, _parse_json_content, _stability_kwargs, resolve_vision_model, resolve_vision_url
 
-DEFAULT_CRITIQUE_URL = os.environ.get(
-    "FACTORY_CRITIQUE_URL",
-    os.environ.get("FACTORY_GENIUS_URL", "http://127.0.0.1:8090/v1"),
+DEFAULT_CRITIQUE_URL = resolve_vision_url(
+    os.environ.get("FACTORY_CRITIQUE_URL") or os.environ.get("FACTORY_GENIUS_URL")
 )
-DEFAULT_CRITIQUE_MODEL = os.environ.get("FACTORY_CRITIQUE_MODEL", os.environ.get("FACTORY_VISION_MODEL", "gemma-4-26b"))
+DEFAULT_CRITIQUE_MODEL = os.environ.get("FACTORY_CRITIQUE_MODEL") or resolve_vision_model()
 TIMEOUT_S = float(os.environ.get("FACTORY_CRITIQUE_TIMEOUT", "120"))
 MAX_OUTPUT_TOKENS = int(os.environ.get("FACTORY_CRITIQUE_MAX_TOKENS", "1024"))
 

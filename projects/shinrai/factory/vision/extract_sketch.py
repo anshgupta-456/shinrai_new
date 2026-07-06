@@ -20,6 +20,31 @@ TIMEOUT_S = float(os.environ.get("FACTORY_VISION_TIMEOUT", "180"))
 MAX_VISION_IMAGES = int(os.environ.get("FACTORY_VISION_MAX_IMAGES", "8"))
 MAX_OUTPUT_TOKENS = int(os.environ.get("FACTORY_VISION_MAX_TOKENS", "4096"))
 
+
+def vision_backend() -> str:
+    return os.environ.get("FACTORY_VISION_BACKEND", "gemma").strip().lower()
+
+
+def resolve_vision_url(override_url: str | None = None) -> str:
+    """Pick the VLM endpoint for the configured backend — not always FACTORY_GENIUS_URL."""
+    backend = vision_backend()
+    if backend in ("genie", "geniesim", "genie-sim"):
+        return os.environ.get("FACTORY_GENIE_VL_URL", "http://127.0.0.1:8008/v1").rstrip("/")
+    if backend in ("ernie", "ernie-vl", "ernie4.5"):
+        return os.environ.get("FACTORY_ERNIE_VL_URL", "http://127.0.0.1:8007/v1").rstrip("/")
+    return (override_url or DEFAULT_GENIUS_URL).rstrip("/")
+
+
+def resolve_vision_model(override_model: str | None = None) -> str:
+    backend = vision_backend()
+    if backend in ("genie", "geniesim", "genie-sim"):
+        return override_model or os.environ.get("FACTORY_GENIE_VL_MODEL", "OpenGVLab/InternVL2_5-8B")
+    if backend in ("ernie", "ernie-vl", "ernie4.5"):
+        return override_model or os.environ.get(
+            "FACTORY_ERNIE_VL_MODEL", "baidu/ERNIE-4.5-VL-28B-A3B-Thinking"
+        )
+    return override_model or DEFAULT_MODEL
+
 # The 26B genius emits its chain-of-thought as CONTENT on hard multi-view drawings
 # and burns the whole token budget before ever reaching the JSON (finish=length) —
 # on this llama.cpp build response_format:json_object is NOT grammar-enforced, so
@@ -442,18 +467,26 @@ async def extract_sketch_ir(
     model: str | None = None,
 ) -> ValidationResult:
     """Call on-prem vision model; validate SketchIR fail-closed."""
-    backend = os.environ.get("FACTORY_VISION_BACKEND", "gemma").strip().lower()
+    backend = vision_backend()
     if backend in ("ernie", "ernie-vl", "ernie4.5"):
         from extract_sketch_ernie import extract_sketch_ir_ernie
 
-        return await extract_sketch_ir_ernie(image_path, ernie_url=genius_url, model=model)
+        return await extract_sketch_ir_ernie(
+            image_path,
+            ernie_url=resolve_vision_url(genius_url),
+            model=resolve_vision_model(model),
+        )
     if backend in ("genie", "geniesim", "genie-sim"):
         from extract_sketch_genie import extract_sketch_ir_genie
 
-        return await extract_sketch_ir_genie(image_path, genie_url=genius_url, model=model)
+        return await extract_sketch_ir_genie(
+            image_path,
+            genie_url=resolve_vision_url(genius_url),
+            model=resolve_vision_model(model),
+        )
 
-    url = (genius_url or DEFAULT_GENIUS_URL).rstrip("/") + "/chat/completions"
-    model_name = model or DEFAULT_MODEL
+    url = resolve_vision_url(genius_url) + "/chat/completions"
+    model_name = resolve_vision_model(model)
 
     payload = {
         "model": model_name,
