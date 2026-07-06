@@ -304,6 +304,13 @@ ensure_bridge "$RUNTIME_PORT_CORPORATE"
 ensure_bridge "$RUNTIME_PORT_EDUCATION"
 ensure_bridge "$RUNTIME_PORT_CORPORATE_FAST"
 ensure_bridge "$RUNTIME_PORT_EDUCATION_FAST"
+# Factory VLM eval lanes (127.0.0.1 bind) — factory container reaches via host.docker.internal.
+if [[ "${FACTORY_VISION_BACKEND:-gemma}" == "genie" ]]; then
+  ensure_bridge "${FACTORY_GENIE_PORT:-8008}"
+fi
+if [[ "${FACTORY_VISION_BACKEND:-}" == "ernie" ]]; then
+  ensure_bridge "${FACTORY_ERNIE_PORT:-8007}"
+fi
 
 # ── docker product stack ────────────────────────────────────────────────────
 log "building + starting product compose (gbrain, core-be, core-fe)…"

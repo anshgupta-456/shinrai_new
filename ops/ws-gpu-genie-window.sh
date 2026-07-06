@@ -143,6 +143,7 @@ wait_genie_up() {
   for i in $(seq 1 48); do
     if curl -sf "http://127.0.0.1:${GENIE_PORT}/v1/models" >/dev/null 2>&1; then
       log "Genie VLM UP on :${GENIE_PORT} (${label})"
+      ensure_genie_bridge
       return 0
     fi
     sleep 5
@@ -150,6 +151,20 @@ wait_genie_up() {
   log "Genie VLM failed — see $LOG_FILE"
   tail -30 "$LOG_FILE" 2>/dev/null || true
   return 1
+}
+
+ensure_genie_bridge() {
+  # vLLM binds 127.0.0.1 only; shinrai-factory reaches host GPUs via host.docker.internal
+  # → the docker-bridge gateway (172.17.0.1). Without this bridge, factory gets
+  # genie_vision_failed: All connection attempts failed.
+  local host_gw="${SHINRAI_DOCKER_HOST_GATEWAY:-172.17.0.1}"
+  if ss -tlnp 2>/dev/null | grep -q "${host_gw}:${GENIE_PORT} "; then return; fi
+  if ! command -v socat >/dev/null; then
+    log "WARN: socat missing — factory container cannot reach :${GENIE_PORT} (install socat)"
+    return
+  fi
+  setsid nohup socat "TCP-LISTEN:${GENIE_PORT},bind=${host_gw},fork,reuseaddr" "TCP:127.0.0.1:${GENIE_PORT}" >/dev/null 2>&1 < /dev/null &
+  log "bridged ${host_gw}:${GENIE_PORT} → 127.0.0.1:${GENIE_PORT} (factory container reachability)"
 }
 
 start_genie() {
