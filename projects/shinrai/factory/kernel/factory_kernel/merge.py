@@ -135,9 +135,10 @@ def _apply_ocr_to_ir(data: dict[str, Any], ocr_dims: list[OcrDimension]) -> tupl
                 ]
             )
 
-    # Hole / circle diameters from φ labels — OCR owns the number (TRUST)
+    # Hole / circle diameters from φ labels — OCR owns the number (TRUST); prefer smallest plausible φ.
     if diameters:
-        dval = diameters[0].value
+        plausible = [d.value for d in diameters if 0.8 <= d.value <= 50.0]
+        dval = min(plausible) if plausible else diameters[0].value
         holes = [f for f in features if f.get("kind") == "hole"]
         if holes:
             holes[0]["diameter"] = dval

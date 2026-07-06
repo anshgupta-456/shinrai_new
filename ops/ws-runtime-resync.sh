@@ -34,6 +34,7 @@ GENIUS_URL="${SHINRAI_GENIUS_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8003/v1}}"
 FASTLANE_URL="${SHINRAI_FASTLANE_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8004/v1}}"
 GENIUS_MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
 FASTLANE_MODEL="${SHINRAI_FASTLANE_MODEL:-shinrai-fast}"
+export SHINRAI_RUNTIME_BIND_HOST="${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}"
 mkdir -p "$RUNTIME_ROOT"/{corporate,education,corporate-fast,education-fast,factory} "$RUNTIME_ROOT/logs"
 
 sync_runtime() {
@@ -48,7 +49,7 @@ sync_runtime() {
   eval "key=\${${key_var}:-}"
 
   if [[ -z "$key" ]]; then
-    key="$(bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "" "${SHINRAI_MOAT_SECRET:-}" "${SHINRAI_RUNTIME_SERVICE_KEY:-}" "$model_name")"
+    key="$(SHINRAI_RUNTIME_BIND_HOST="${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "" "${SHINRAI_MOAT_SECRET:-}" "${SHINRAI_RUNTIME_SERVICE_KEY:-}" "$model_name")"
     if grep -q "^${key_var}=" "$ENV_FILE"; then
       sed -i "s|^${key_var}=.*|${key_var}=${key}|" "$ENV_FILE"
     else
@@ -56,7 +57,7 @@ sync_runtime() {
     fi
     log "minted ${key_var}"
   else
-    bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$key" "${SHINRAI_MOAT_SECRET:-}" "${SHINRAI_RUNTIME_SERVICE_KEY:-}" "$model_name" >/dev/null
+    SHINRAI_RUNTIME_BIND_HOST="${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$key" "${SHINRAI_MOAT_SECRET:-}" "${SHINRAI_RUNTIME_SERVICE_KEY:-}" "$model_name" >/dev/null
     log "synced ${key_var} → home .env"
   fi
   rm -f "$home/gateway.pid" "$home/gateway.lock"
@@ -108,19 +109,24 @@ verify_auth education 8802 "$RUNTIME_KEY_EDUCATION"
 verify_auth factory 8805 "$RUNTIME_KEY_FACTORY"
 
 HOST_GW="${SHINRAI_DOCKER_HOST_GATEWAY:-172.17.0.1}"
-ensure_bridge() {
-  local port="$1"
-  if ss -tlnp 2>/dev/null | grep -q "${HOST_GW}:${port} "; then return; fi
-  if command -v socat >/dev/null; then
-    setsid nohup socat "TCP-LISTEN:${port},bind=${HOST_GW},fork,reuseaddr" "TCP:127.0.0.1:${port}" >/dev/null 2>&1 &
-    log "bridged ${HOST_GW}:${port} → 127.0.0.1:${port}"
-  fi
-}
-ensure_bridge 8801
-ensure_bridge 8802
-ensure_bridge 8803
-ensure_bridge 8804
-ensure_bridge 8805
+if [[ "${SHINRAI_RUNTIME_BIND_HOST}" == "0.0.0.0" ]]; then
+  pkill -f 'socat TCP-LISTEN:880[1-5],bind=172.17.0.1' 2>/dev/null || true
+  log "runtime bind-all — socat bridges on 8801-8805 not needed"
+else
+  ensure_bridge() {
+    local port="$1"
+    if ss -tlnp 2>/dev/null | grep -q "${HOST_GW}:${port} "; then return; fi
+    if command -v socat >/dev/null; then
+      setsid nohup socat "TCP-LISTEN:${port},bind=${HOST_GW},fork,reuseaddr" "TCP:127.0.0.1:${port}" >/dev/null 2>&1 &
+      log "bridged ${HOST_GW}:${port} → 127.0.0.1:${port}"
+    fi
+  }
+  ensure_bridge 8801
+  ensure_bridge 8802
+  ensure_bridge 8803
+  ensure_bridge 8804
+  ensure_bridge 8805
+fi
 
 log "restarting core-be to pick up runtime keys + OAuth env…"
 docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" up -d --force-recreate core-be

@@ -67,11 +67,14 @@ if [[ -d "$SHINRAI_DIR/skills" ]]; then
   cp -R "$SHINRAI_DIR/skills/." "$HOME_DIR/skills/"
 fi
 
-# .env is loaded into the process env by hermes (override=true). Loopback bind:
-# the runtime is reachable ONLY by the Core BE on the same host/compose net.
+# .env is loaded into the process env by hermes (override=true). Default bind is
+# 0.0.0.0 so containerized core-be (host.docker.internal / bridge gateway) reaches
+# the gateway; key-required auth is the access gate. Override with
+# SHINRAI_RUNTIME_BIND_HOST=127.0.0.1 for loopback-only dev.
+RUNTIME_BIND_HOST="${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}"
 cat > "$HOME_DIR/.env" <<EOF
 API_SERVER_ENABLED=true
-API_SERVER_HOST=127.0.0.1
+API_SERVER_HOST=${RUNTIME_BIND_HOST}
 API_SERVER_PORT=${API_PORT}
 API_SERVER_KEY=${API_KEY}
 SHINRAI_PRODUCT=${PRODUCT}

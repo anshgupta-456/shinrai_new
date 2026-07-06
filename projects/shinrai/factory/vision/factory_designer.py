@@ -35,12 +35,53 @@ _HOLE_COUNT = re.compile(
 )
 _HOLE_DIA = re.compile(r"(?:φ|Ø|Φ|ø|直径)\s*(\d+(?:\.\d+)?)", re.IGNORECASE)
 
+HOLE_DIA_MM_MIN = 0.8
+HOLE_DIA_MM_MAX = 50.0
+PLATE_DIM_MM_MIN = 5.0
+PLATE_DIM_MM_MAX = 3000.0
+
 
 @dataclass
 class PageCatalogEntry:
     page: int
     score: float
     excerpt: str
+
+
+def _plausible_hole_dia(val: float | None) -> bool:
+    return val is not None and HOLE_DIA_MM_MIN <= val <= HOLE_DIA_MM_MAX
+
+
+def _plausible_plate_dim(val: float | None) -> bool:
+    return val is not None and PLATE_DIM_MM_MIN <= val <= PLATE_DIM_MM_MAX
+
+
+def _primary_page_text(catalog: list[PageCatalogEntry], page: int) -> str:
+    for entry in catalog:
+        if entry.page == page:
+            return entry.excerpt
+    return catalog[0].excerpt if catalog else ""
+
+
+def _dims_from_page_text(text: str) -> tuple[list[float], list[float], list[float], float | None]:
+    """Return (linears desc, thicknesses, hole_dias asc, best hole dia) from one page."""
+    dims = parse_ocr_dimensions(text)
+    linears = sorted(
+        {d.value for d in dims if d.kind == "linear" and _plausible_plate_dim(d.value)},
+        reverse=True,
+    )
+    thicknesses = [d.value for d in dims if d.kind == "thickness" and _plausible_plate_dim(d.value)]
+    hole_dias = sorted(
+        d.value for d in dims if d.kind == "diameter" and _plausible_hole_dia(d.value)
+    )
+    hole_dia = hole_dias[0] if hole_dias else None
+    if hole_dia is None:
+        for dm in _HOLE_DIA.finditer(text or ""):
+            cand = float(dm.group(1))
+            if _plausible_hole_dia(cand):
+                hole_dia = cand
+                break
+    return linears, thicknesses, hole_dias, hole_dia
 
 
 @dataclass
@@ -92,6 +133,10 @@ def build_page_catalog(ocr_text: str, page_count: int) -> list[PageCatalogEntry]
     import re as _re
 
     parts = _re.split(r"<PAGE>\s*", ocr_text or "", flags=_re.IGNORECASE)
+    # OCR output starts with <PAGE>, so split() yields a leading "" — drop it or
+    # every page's text shifts by one (page 1 would read as empty).
+    if parts and not parts[0].strip():
+        parts = parts[1:]
     if len(parts) < page_count:
         parts = [ocr_text or ""] * page_count
     catalog: list[PageCatalogEntry] = []
@@ -116,28 +161,20 @@ def _heuristic_brief(
 ) -> ManufacturingBrief:
     catalog = build_page_catalog(ocr_text, page_count)
     best = catalog[0] if catalog else PageCatalogEntry(page=1, score=0.0, excerpt="")
+    primary_text = _primary_page_text(catalog, best.page)
     ctx = parse_document_context(ocr_text, source_path=source_name)
-    dims = parse_ocr_dimensions(ocr_text)
-    linears = sorted({d.value for d in dims if d.kind == "linear"}, reverse=True)
-    thicknesses = [d.value for d in dims if d.kind == "thickness"]
-    diameters = [d.value for d in dims if d.kind == "diameter"]
+    linears, thicknesses, _, hole_dia = _dims_from_page_text(primary_text)
 
     hole_count: int | None = None
-    for m in _HOLE_COUNT.finditer(ocr_text or ""):
+    for m in _HOLE_COUNT.finditer(primary_text or ""):
         try:
             hole_count = int(m.group(1) or m.group(3) or 0) or hole_count
         except (TypeError, ValueError):
             pass
     if hole_count is None:
-        hole_count = len(_HOLE_DIA.findall(ocr_text or "")) or None
+        hole_count = len(_HOLE_DIA.findall(primary_text or "")) or None
         if hole_count is not None and hole_count < 2:
             hole_count = None
-
-    hole_dia = diameters[0] if diameters else None
-    if hole_dia is None:
-        dm = _HOLE_DIA.search(ocr_text or "")
-        if dm:
-            hole_dia = float(dm.group(1))
 
     pw = linears[0] if len(linears) >= 1 else None
     ph = linears[1] if len(linears) >= 2 else None
@@ -287,17 +324,19 @@ def apply_designer_fusion(
                 "height": brief.plate_height_mm,
             }
         )
-        rects = entities[-1:]
-    elif rects:
-        r = rects[0]
-        if brief.plate_width_mm:
-            r["width"] = brief.plate_width_mm
-        if brief.plate_height_mm:
-            r["height"] = brief.plate_height_mm
+        rects = [entities[-1]]
+    # Vision owns plate outline when present — brief plate dims are hints only for missing rects.
 
     holes = [f for f in features if isinstance(f, dict) and f.get("kind") == "hole"]
     target_n = brief.hole_count
-    dia = brief.hole_diameter_mm
+    dia = brief.hole_diameter_mm if _plausible_hole_dia(brief.hole_diameter_mm) else None
+    for h in holes:
+        try:
+            hd = float(h.get("diameter") or 0)
+        except (TypeError, ValueError):
+            hd = 0.0
+        if not _plausible_hole_dia(hd):
+            h["diameter"] = dia or 7.0
     if target_n and target_n > 0:
         while len(holes) < target_n:
             hid = f"h{len(holes) + 1}"
