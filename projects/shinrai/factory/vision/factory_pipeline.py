@@ -19,7 +19,7 @@ from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.merge import merge_sketch_ir
 from factory_kernel.verify import build_shaft_ir_from_ocr, verify_sketch_ir
 
-from extract_sketch import extract_sketch_ir
+from extract_sketch import extract_sketch_ir, vision_backend
 from factory_conductor import FactoryExtractionPlan, plan_factory_extraction, resolve_worker_backend
 from factory_designer import (
     apply_designer_fusion,
@@ -44,6 +44,19 @@ DEFAULT_QA_URL = os.environ.get(
     "FACTORY_QA_URL", os.environ.get("FACTORY_GENIUS_URL", "http://127.0.0.1:8003/v1")
 ).rstrip("/")
 DEFAULT_QA_MODEL = os.environ.get("FACTORY_QA_MODEL", "shinrai-genius")
+
+# Small-VLM eval lanes (Fugu Worker). Production extraction uses gemma (26B+mmproj).
+_EVAL_VLM_BACKENDS = frozenset(
+    {"genie", "ernie", "geniesim", "genie-sim", "ernie-vl", "ernie4.5"}
+)
+
+
+def _extraction_backend(resolved_worker: str) -> str:
+    """Honor FACTORY_VISION_BACKEND=gemma for production; conductor worker for eval VLMs."""
+    configured = vision_backend()
+    if configured not in _EVAL_VLM_BACKENDS:
+        return configured
+    return resolved_worker
 
 
 def _merge_soft_notes(ir_dict: dict[str, Any], notes: list[dict[str, Any]]) -> dict[str, Any]:
@@ -153,7 +166,12 @@ async def run_factory_fugu_pipeline(
         pages = _vision_pages(vision_images, plan, ocr_text=ocr_text)
     vision_input: Path | list[Path] = pages if pages else image_path
 
-    vision_result = await extract_sketch_ir(vision_input, backend=worker)
+    extract_backend = _extraction_backend(worker)
+    vision_result = await extract_sketch_ir(vision_input, backend=extract_backend)
+    if not vision_result.ok and extract_backend in _EVAL_VLM_BACKENDS:
+        gemma_retry = await extract_sketch_ir(vision_input, backend="gemma")
+        if gemma_retry.ok or gemma_retry.ir is not None:
+            vision_result = gemma_retry
     if not vision_result.ok:
         if vision_result.ir is not None:
             merged = merge_sketch_ir(vision_result.ir.model_dump(), payload)
@@ -166,7 +184,8 @@ async def run_factory_fugu_pipeline(
         if stub is not None:
             return parse_sketch_ir(stub)
         errors = list(vision_result.errors)
-        if ingest_error:
+        # Ingest is fail-soft — only surface when we have zero OCR text to recover from.
+        if ingest_error and not ocr_text.strip():
             errors.insert(0, f"ingest_failed: {ingest_error}")
         return ValidationResult(ok=False, errors=errors)
 

@@ -199,7 +199,7 @@ services:
       # Neural mesh preview (TRELLIS.2) — opt-in via SHINRAI_FACTORY_MESH_URL in product.env
       FACTORY_MESH_URL: ${SHINRAI_FACTORY_MESH_URL:-}
       FACTORY_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-http://shinrai-unlimited-ocr:9010}
-      FACTORY_VISION_BACKEND: ${FACTORY_VISION_BACKEND:-genie}
+      FACTORY_VISION_BACKEND: ${FACTORY_VISION_BACKEND:-gemma}
       FACTORY_ERNIE_VL_URL: ${FACTORY_ERNIE_VL_URL:-http://host.docker.internal:8007/v1}
       FACTORY_ERNIE_VL_MODEL: ${FACTORY_ERNIE_VL_MODEL:-baidu/ERNIE-4.5-VL-28B-A3B-Thinking}
       FACTORY_GENIE_VL_URL: ${FACTORY_GENIE_VL_URL:-http://host.docker.internal:8008/v1}

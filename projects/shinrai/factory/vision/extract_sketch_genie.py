@@ -105,6 +105,19 @@ async def extract_sketch_ir_genie(
         data = _normalize_vision_ir(_parse_json_content(content))
     except Exception as exc:  # noqa: BLE001
         if finish_reason == "length":
+            paths = _as_image_paths(image_path)
+            if len(paths) > 1:
+                for candidate in reversed(paths):
+                    retry = await extract_sketch_ir_genie(
+                        candidate, genie_url=genie_url, model=model
+                    )
+                    if retry.ok or not any("truncated" in e for e in retry.errors):
+                        if not retry.ok:
+                            retry.errors.insert(
+                                0,
+                                "genie_vision_single_page_fallback: retried one drawing page",
+                            )
+                        return retry
             return ValidationResult(
                 ok=False,
                 errors=["genie_vision_truncated: model exceeded token budget before emitting JSON"],
