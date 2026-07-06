@@ -417,7 +417,7 @@ export function FactoryRfqCaseList({
         <div className="factory-rfq-list">
             {threads.length > 0 && (
                 <section className="factory-command-section">
-                    <h2>{factoryPageText(locale, "drawings", "intakeTitle")}</h2>
+                    <h2>{factoryPageText(locale, "cockpit", "intakeTitle")}</h2>
                     <ul className="factory-intake-list">
                         {threads.map((t) => (
                             <li key={t.thread_id} className="factory-intake-row">

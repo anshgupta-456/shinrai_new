@@ -19,48 +19,12 @@ export type FactoryWorkflowStage = {
     detail: FactoryLocalized;
 };
 
-/** Factory cockpit chrome — one locale at a time via factoryPageText(). */
+/** Factory cockpit copy — only strings referenced via factoryPageText(). */
 export const FACTORY_PAGE_COPY = {
     workflow: {
-        sidebarFlowTitle: { en: "RFQ Flow", ja: "RFQフロー" },
         dueLabel: { en: "Due", ja: "納期" },
-        filesLabel: { en: "files", ja: "ファイル" },
-    },
-    drawings: {
-        bannerTitle: { en: "RFQ cockpit", ja: "RFQコックピット" },
-        metricDrawingMail: { en: "Drawing mail", ja: "図面メール" },
-        metricVlmEval: { en: "VLM eval", ja: "VLM評価" },
-        metricVlmRunning: { en: "running", ja: "実行中" },
-        metricCadTruth: { en: "CAD truth", ja: "製造正データ" },
-        flowKicker: { en: "Operating flow", ja: "運用フロー" },
-        flowTitle: { en: "Exhibition-ready standard flow", ja: "展示用の標準フロー" },
-        intakeKicker: { en: "Live intake", ja: "ライブ受付" },
-        intakeTitle: { en: "Drawing emails and case candidates", ja: "図面メールと案件候補" },
-        openEmail: { en: "Open email", ja: "メールへ" },
-        unread: { en: "Unread", ja: "未読" },
-        createCase: { en: "Create case", ja: "案件化" },
-    },
-    email: {
-        bannerTitle: { en: "RFQ email intake", ja: "RFQメール受付" },
-        metricThreads: { en: "Threads", ja: "スレッド" },
-        metricUnread: { en: "Unread", ja: "未読" },
-        metricPendingSeal: { en: "Pending seal", ja: "承認待ち" },
-    },
-    files: {
-        bannerTitle: { en: "Case files and GBrain", ja: "案件ファイルとGBrain" },
-        metricIndexed: { en: "Indexed", ja: "索引済み" },
-        metricOcr: { en: "OCR", ja: "OCR" },
-        metricBoundary: { en: "Boundary", ja: "境界" },
     },
     sketch: {
-        bannerTitle: {
-            en: "Drawing understanding to CAD review",
-            ja: "図面理解からCAD確認へ",
-        },
-        metricStatus: { en: "Status", ja: "状態" },
-        metricIdle: { en: "idle", ja: "待機" },
-        metricSourcePages: { en: "Source pages", ja: "ソースページ" },
-        metricOutput: { en: "Output", ja: "出力" },
         pageCaption: { en: "Page {n}", ja: "{n}ページ" },
         pagesTruncated: {
             en: "Showing {shown} of {total} pages.",
@@ -68,17 +32,6 @@ export const FACTORY_PAGE_COPY = {
         },
     },
     quotes: {
-        bannerTitle: {
-            en: "Mitsumori draft and evidence review",
-            ja: "見積ドラフトと根拠確認",
-        },
-        metricSpecInput: { en: "Spec input", ja: "仕様入力" },
-        metricReady: { en: "ready", ja: "あり" },
-        metricMissing: { en: "missing", ja: "未入力" },
-        metricMatches: { en: "Matches", ja: "類似見積" },
-        metricDraft: { en: "Draft", ja: "ドラフト" },
-        metricDraftReady: { en: "ready", ja: "作成済み" },
-        metricNotYet: { en: "not yet", ja: "未作成" },
         workbenchTitle: { en: "Quote input", ja: "見積入力" },
         draftQuote: { en: "Draft quote", ja: "見積ドラフトを作成" },
         drafting: { en: "Drafting…", ja: "ドラフト作成中…" },
@@ -92,6 +45,7 @@ export const FACTORY_PAGE_COPY = {
     },
     cockpit: {
         listTitle: { en: "RFQ cases", ja: "RFQ案件一覧" },
+        intakeTitle: { en: "Drawing emails and case candidates", ja: "図面メールと案件候補" },
         openCase: { en: "Open cockpit", ja: "コックピットを開く" },
         priorityHigh: { en: "High", ja: "高" },
         priorityNormal: { en: "Normal", ja: "通常" },

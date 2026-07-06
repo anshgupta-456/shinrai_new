@@ -16,7 +16,6 @@ function showFactoryEvalPanel(): boolean {
     return process.env.NEXT_PUBLIC_SHINRAI_FACTORY_EVAL_PANEL === "1";
 }
 import {
-    agentApiBase,
     createFactoryJob,
     createFactoryJobFromFile,
     createFactoryJobFromSample,
@@ -24,6 +23,8 @@ import {
     fetchFactoryJobSource,
     fetchFactorySampleImage,
     fetchFactoryScad,
+    factoryMeshUrl,
+    factoryPreviewUrl,
     getFactoryCase,
     getFileContent,
     listFactorySamples,
@@ -187,7 +188,7 @@ export default function FactorySketchPage() {
     const loadPreview = useCallback(
         async (jobId: string) => {
             if (!opts) return false;
-            const res = await fetch(`${agentApiBase()}/agent/factory/jobs/${jobId}/preview`, {
+            const res = await fetch(factoryPreviewUrl(opts, jobId), {
                 headers: {
                     Authorization: `Bearer ${opts.token}`,
                     "x-shinrai-product": opts.product,
@@ -204,7 +205,7 @@ export default function FactorySketchPage() {
     const loadMesh = useCallback(
         async (jobId: string) => {
             if (!opts) return false;
-            const res = await fetch(`${agentApiBase()}/agent/factory/jobs/${jobId}/mesh`, {
+            const res = await fetch(factoryMeshUrl(opts, jobId), {
                 headers: {
                     Authorization: `Bearer ${opts.token}`,
                     "x-shinrai-product": opts.product,

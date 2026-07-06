@@ -135,9 +135,12 @@ export default function QuotesPage() {
                     ) : (
                         <section className="factory-command-section factory-linked-case-panel">
                             <div className="factory-command-section-header">
-                                <h2>{factoryPageText(locale, "cockpit", "listTitle")}</h2>
+                                <div>
+                                    <h2>{factoryPageText(locale, "quotes", "workbenchTitle")}</h2>
+                                    <p className="factory-command-muted">{messages.rfqCockpitSubtitle}</p>
+                                </div>
                                 <Link className="shinrai-btn shinrai-btn-primary" href={productPath("factory", "cases")}>
-                                    {factoryPageText(locale, "cockpit", "listTitle")}
+                                    {messages.rfqCockpit}
                                 </Link>
                             </div>
                         </section>

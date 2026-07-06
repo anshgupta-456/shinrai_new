@@ -21,7 +21,7 @@ export default function FactoryCasesPage() {
 
     return (
         <div className="factory-command-page flex h-full min-h-0 flex-col">
-            <PageHeader title={messages.rfqCockpit} variant="compact" />
+            <PageHeader title={messages.rfqCockpit} subtitle={messages.rfqCockpitSubtitle} variant="compact" />
             <div className="factory-command-scroll">
                 <FactoryRfqCaseList locale={locale} product={product} token={session.token} />
             </div>

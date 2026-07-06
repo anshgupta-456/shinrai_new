@@ -97,7 +97,3 @@ export function publishSketchPipelineEnd(job: FactoryJob, elapsedMs: number, sou
     };
     window.dispatchEvent(new CustomEvent(SKETCH_PIPELINE_END, { detail: snapshot }));
 }
-
-export function clearSketchPipeline(): void {
-    snapshot = null;
-}

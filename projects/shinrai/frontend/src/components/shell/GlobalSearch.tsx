@@ -35,23 +35,33 @@ interface FlatHit {
 
 const CORP_PAGES = ["assistant", "email", "calendar", "meetings", "files", "brain", "approvals", "settings"] as const;
 const EDU_PAGES = ["assistant", "grading", "exams", "files", "brain", "approvals", "settings"] as const;
-const FACTORY_PAGES = [
-    "assistant",
-    "email",
-    "drawings",
-    "sketch",
-    "quotes",
-    "files",
-    "brain",
-    "approvals",
-    "settings",
-] as const;
+const FACTORY_PAGE_ROUTES: Array<{ segment: string; labelKey: keyof Messages }> = [
+    { segment: "assistant", labelKey: "assistant" },
+    { segment: "email", labelKey: "email" },
+    { segment: "cases", labelKey: "rfqCockpit" },
+    { segment: "sketch", labelKey: "sketch" },
+    { segment: "quotes", labelKey: "quotes" },
+    { segment: "files", labelKey: "files" },
+    { segment: "brain", labelKey: "brain" },
+    { segment: "approvals", labelKey: "approvals" },
+    { segment: "settings", labelKey: "settings" },
+];
 
 function matchPages(product: Product, query: string, messages: Messages): FlatHit[] {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    const segments =
-        product === "education" ? EDU_PAGES : product === "factory" ? FACTORY_PAGES : CORP_PAGES;
+    if (product === "factory") {
+        return FACTORY_PAGE_ROUTES.filter(({ segment, labelKey }) => {
+            const label = messages[labelKey]?.toLowerCase() ?? segment;
+            return label.includes(q) || segment.includes(q);
+        }).map(({ segment, labelKey }) => ({
+            kind: "page" as const,
+            id: segment,
+            title: messages[labelKey] ?? segment,
+            href: productPath(product, segment),
+        }));
+    }
+    const segments = product === "education" ? EDU_PAGES : CORP_PAGES;
     return segments
         .filter((seg) => {
             const label = messages[seg as keyof Messages]?.toLowerCase() ?? seg;

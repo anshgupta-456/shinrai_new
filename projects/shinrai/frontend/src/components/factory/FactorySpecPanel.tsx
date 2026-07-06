@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 
 type SpecText = { ja?: string; en?: string; text?: string };
 
@@ -11,16 +11,15 @@ type Props = {
     hint: string;
 };
 
+/** Read-only extracted spec from the pipeline — edits belong in the clarify panel or copilot. */
 export function FactorySpecPanel({ spec, locale, title, hint }: Props) {
-    const initial = useMemo(() => {
+    const text = useMemo(() => {
         if (!spec) return "";
         if (locale === "ja") return spec.ja ?? spec.text ?? "";
         return spec.en ?? spec.text ?? "";
     }, [spec, locale]);
 
-    const [draft, setDraft] = useState(initial);
-
-    if (!spec && !draft) return null;
+    if (!text) return null;
 
     return (
         <section className="factory-spec-panel">
@@ -28,13 +27,7 @@ export function FactorySpecPanel({ spec, locale, title, hint }: Props) {
                 <h4 className="factory-spec-title">{title}</h4>
                 <p className="factory-spec-hint text-xs text-[var(--color-muted)]">{hint}</p>
             </header>
-            <textarea
-                className="factory-spec-textarea"
-                rows={8}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                spellCheck={false}
-            />
+            <pre className="factory-spec-text">{text}</pre>
         </section>
     );
 }

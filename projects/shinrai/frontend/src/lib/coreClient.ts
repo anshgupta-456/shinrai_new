@@ -753,17 +753,6 @@ export async function createFactoryJobFromSample(
     return body;
 }
 
-export async function createFactoryJobFromIr(opts: ApiOptions, ir: Record<string, unknown>): Promise<FactoryJob> {
-    const res = await factoryFetch(opts, "/jobs/from-ir", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(ir),
-    });
-    const body = await readFactoryJson<FactoryJob>(res);
-    if (!res.ok) throw body;
-    return body;
-}
-
 /** Operator clarify round-trip — update SketchIR on an existing job and re-render. */
 export async function updateFactoryJobIr(
     opts: ApiOptions,
