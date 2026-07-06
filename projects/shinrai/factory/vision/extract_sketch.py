@@ -200,7 +200,7 @@ _DIM_TYPE_ALIASES = {
     "rad": "radius", "r": "radius",
 }
 _ENTITY_KIND_ALIASES = {
-    "rect": "rect", "rectangle": "rect", "square": "rect", "plate": "rect", "box": "rect",
+    "rect": "rect", "rectangle": "rect", "square": "rect", "plate": "rect",
     "circle": "circle", "disk": "circle", "round": "circle", "hole": "circle",
     "polygon": "polygon", "poly": "polygon", "triangle": "polygon",
     "line": "line", "arc": "arc",

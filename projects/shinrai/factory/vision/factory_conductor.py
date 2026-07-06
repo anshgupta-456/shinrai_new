@@ -18,6 +18,17 @@ DEFAULT_CONDUCTOR_URL = os.environ.get(
 ).rstrip("/")
 DEFAULT_CONDUCTOR_MODEL = os.environ.get("FACTORY_CONDUCTOR_MODEL", "shinrai-fast")
 CONDUCTOR_TIMEOUT = float(os.environ.get("FACTORY_CONDUCTOR_TIMEOUT", "12"))
+# InternVL2.5-8B-AWQ is capped at 8192 by vLLM regardless of --max-model-len.
+GENIE_CTX_BUDGET = int(os.environ.get("FACTORY_GENIE_MAX_LEN", "8192"))
+
+
+def _cap_vision_pages(max_pages: int, page_count: int) -> int:
+    """Keep VLM page fan-in inside the served context window."""
+    if GENIE_CTX_BUDGET <= 8192:
+        return min(max_pages, 1)
+    if GENIE_CTX_BUDGET <= 16384:
+        return min(max_pages, 2)
+    return min(max_pages, page_count or 1, 4)
 
 
 @dataclass(frozen=True)
@@ -55,7 +66,7 @@ def _heuristic_plan(ocr_text: str, page_count: int, source_name: str) -> Factory
         family = "plate"
     else:
         family = "unknown"
-    max_pages = min(page_count, 4 if is_complex else 2)
+    max_pages = _cap_vision_pages(4 if is_complex else 2, page_count)
     return FactoryExtractionPlan(
         worker=os.environ.get("FACTORY_WORKER_DEFAULT", "genie"),
         complexity="complex" if is_complex else "simple",
@@ -118,7 +129,7 @@ async def plan_factory_extraction(
         if family not in ("plate", "shaft", "bracket", "unknown"):
             family = fallback.part_family
         max_pages = int(parsed.get("max_vision_pages") or fallback.max_vision_pages)
-        max_pages = max(1, min(max_pages, page_count or 1, 4))
+        max_pages = max(1, _cap_vision_pages(max_pages, page_count or 1))
         return FactoryExtractionPlan(
             worker=worker,
             complexity=complexity,

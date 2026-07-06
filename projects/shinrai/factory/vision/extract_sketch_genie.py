@@ -21,6 +21,7 @@ import httpx
 from extract_sketch import (
     SYSTEM_PROMPT,
     USER_PROMPT,
+    _as_image_paths,
     _extract_assistant_text,
     _normalize_vision_ir,
     _parse_json_content,
@@ -37,6 +38,13 @@ TIMEOUT_S = float(os.environ.get("FACTORY_GENIE_VL_TIMEOUT", "240"))
 MAX_OUTPUT_TOKENS = int(os.environ.get("FACTORY_GENIE_VL_MAX_TOKENS", "4096"))
 
 
+def _context_length_error(exc: httpx.HTTPStatusError) -> bool:
+    if exc.response is None:
+        return False
+    body = exc.response.text or ""
+    return exc.response.status_code == 400 and "maximum context length" in body
+
+
 async def extract_sketch_ir_genie(
     image_path: Path | list[Path],
     *,
@@ -44,6 +52,7 @@ async def extract_sketch_ir_genie(
     model: str | None = None,
 ) -> ValidationResult:
     """Call on-prem Genie-lane VLM (InternVL2.5-class) for SketchIR JSON."""
+    paths = _as_image_paths(image_path)
     url = (genie_url or DEFAULT_GENIE_URL).rstrip("/") + "/chat/completions"
     model_name = model or DEFAULT_GENIE_MODEL
 
@@ -65,6 +74,19 @@ async def extract_sketch_ir_genie(
             resp.raise_for_status()
             body = resp.json()
     except httpx.HTTPStatusError as exc:
+        if len(paths) > 1 and _context_length_error(exc):
+            # Multi-page quote forms: cover letter is page 1, geometry is usually later.
+            for candidate in reversed(paths):
+                retry = await extract_sketch_ir_genie(
+                    candidate, genie_url=genie_url, model=model
+                )
+                if retry.ok or not any("maximum context length" in e for e in retry.errors):
+                    if not retry.ok:
+                        retry.errors.insert(
+                            0,
+                            "genie_vision_multi_page_fallback: retried single drawing page",
+                        )
+                    return retry
         detail = exc.response.text[:500] if exc.response is not None else str(exc)
         return ValidationResult(
             ok=False,

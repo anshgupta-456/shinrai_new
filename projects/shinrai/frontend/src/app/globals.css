@@ -5757,6 +5757,76 @@ body {
   grid-template-columns: 1fr;
 }
 
+.factory-workspace {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  position: relative;
+}
+
+@media (min-width: 1024px) {
+  .factory-workspace {
+    grid-template-columns: minmax(220px, 30%) minmax(0, 1fr);
+  }
+
+  .factory-workspace-source-collapsed {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .factory-workspace-source-collapsed .factory-source-rail {
+    display: none;
+  }
+}
+
+.factory-source-rail {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  border-bottom: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 98%, transparent);
+}
+
+.factory-source-rail-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.factory-source-collapse-btn {
+  flex-shrink: 0;
+}
+
+.factory-source-expand-btn {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 5;
+}
+
+.factory-playground {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  position: relative;
+}
+
+.factory-playground-body {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+}
+
+.factory-playground-body .factory-viewport-render-stack,
+.factory-playground-body .factory-viewport-clarify-stack {
+  flex: 1;
+  min-height: 0;
+}
+
 @media (min-width: 1024px) {
   .factory-split {
     grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
@@ -6444,10 +6514,13 @@ body {
 }
 
 .factory-viewport-render-stack {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 0.5rem;
   width: 100%;
   max-width: 100%;
+  min-height: 0;
+  flex: 1;
 }
 
 .factory-viewport-clarify-stack {
@@ -6473,6 +6546,131 @@ body {
   width: 100%;
   min-height: 320px;
   flex: 1;
+}
+
+.factory-cad-viewport {
+  position: relative;
+  display: flex;
+  min-height: min(72vh, 640px);
+  height: 100%;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 42%, rgb(255 255 255 / 0.06), transparent 38rem),
+    linear-gradient(180deg, color-mix(in srgb, var(--factory-viewport-bg) 88%, #12151c 12%), var(--factory-viewport-bg));
+}
+
+.factory-cad-viewport-empty {
+  align-items: center;
+  justify-content: center;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  text-align: center;
+  padding: 2rem;
+}
+
+.factory-cad-canvas-host {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+.factory-cad-canvas-host canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.factory-cad-badge {
+  position: absolute;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 3;
+  border: 1px solid rgb(255 255 255 / 0.16);
+  border-radius: 999px;
+  background: rgb(0 0 0 / 0.32);
+  padding: 0.25rem 0.625rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgb(255 255 255 / 0.82);
+  backdrop-filter: blur(8px);
+}
+
+.factory-cad-toolbar {
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 3;
+  display: flex;
+  gap: 0.25rem;
+  border-radius: 0.5rem;
+  padding: 0.25rem;
+  background: rgb(0 0 0 / 0.34);
+  backdrop-filter: blur(10px);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+}
+
+.factory-cad-tool {
+  border: none;
+  border-radius: 0.375rem;
+  background: transparent;
+  padding: 0.3rem 0.55rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: rgb(255 255 255 / 0.72);
+  cursor: pointer;
+}
+
+.factory-cad-tool:hover {
+  background: rgb(255 255 255 / 0.1);
+  color: #fff;
+}
+
+.factory-cad-tool:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.factory-cad-hud {
+  position: absolute;
+  bottom: 0.75rem;
+  left: 0.75rem;
+  z-index: 3;
+  margin: 0;
+  max-width: min(28rem, 80%);
+  border-radius: 0.5rem;
+  background: rgb(0 0 0 / 0.34);
+  padding: 0.4rem 0.65rem;
+  font-size: 0.6875rem;
+  color: rgb(255 255 255 / 0.72);
+  backdrop-filter: blur(8px);
+}
+
+.factory-cad-hud-error {
+  color: #ffb4a8;
+  border: 1px solid rgb(255 120 100 / 0.35);
+}
+
+.factory-cad-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  background: rgb(0 0 0 / 0.18);
+  font-size: 0.8125rem;
+  color: rgb(255 255 255 / 0.78);
+}
+
+.factory-viewport-clarify-stack .factory-cad-viewport {
+  min-height: 280px;
+  max-height: 48vh;
 }
 
 .factory-mesh-hint {

@@ -126,6 +126,44 @@ def test_feature_count_underfit_fails_even_when_not_degraded():
     assert any(i.code == "feature_count_underfit" for i in report.issues)
 
 
+def test_bend_keywords_block_flat_plate():
+    ir_dict = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 230, "height": 230}],
+        "dimensions": [
+            {"type": "linear", "id": "w", "value": 230, "target": "plate.w"},
+            {"type": "linear", "id": "h", "value": 230, "target": "plate.h"},
+        ],
+        "features": [{"kind": "hole", "id": "h1", "center": [115, 115], "diameter": 10}],
+        "ops": [{"kind": "extrude", "profile": "plate", "height": 20}],
+    }
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ir is not None
+    report = verify_sketch_ir(
+        parsed.ir,
+        ocr_text="1. 77 ブラケット 曲げ 板金\n2. BOX 230 x 160",
+    )
+    assert not report.ok
+    assert any(i.code == "bend_geometry" for i in report.issues)
+    assert any(i.code == "multi_part_drawing" for i in report.issues)
+
+
+def test_simple_plate_without_bend_keywords_passes():
+    ir_dict = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 100, "height": 50}],
+        "dimensions": [
+            {"type": "linear", "id": "w", "value": 100, "target": "plate.w"},
+            {"type": "linear", "id": "h", "value": 50, "target": "plate.h"},
+        ],
+        "features": [],
+        "ops": [{"kind": "extrude", "profile": "plate", "height": 10}],
+    }
+    parsed = parse_sketch_ir(ir_dict)
+    report = verify_sketch_ir(parsed.ir, ocr_text="flat plate 100 x 50 t=10")
+    assert report.ok
+
+
 def test_plate_with_full_hole_pattern_passes():
     """Same drawing but all 6 holes modeled — must not trip the underfit gate."""
     holes = [

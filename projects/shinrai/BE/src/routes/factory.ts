@@ -360,6 +360,23 @@ export function factoryRouter(): Router {
         }
     });
 
+    router.get("/factory/jobs/:id/stl", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        try {
+            const upstream = await fetch(`${factoryUrl()}/jobs/${jobId}/stl`, {
+                headers: { "X-Shinrai-Tenant": tenantOf(res), "X-Shinrai-Product": "factory" },
+                signal: AbortSignal.timeout(120_000),
+            });
+            const buf = Buffer.from(await upstream.arrayBuffer());
+            res.status(upstream.status).type(upstream.headers.get("content-type") || "model/stl").send(buf);
+        } catch (err) {
+            console.error("[factory-proxy]", err);
+            res.status(502).json({ error: "factory_failed" });
+        }
+    });
+
     return router;
 }
 

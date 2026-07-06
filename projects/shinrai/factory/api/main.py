@@ -112,6 +112,24 @@ async def _finalize_job_from_ir(job: JobRecord, job_dir: Path, ir_dict: dict[str
     return JSONResponse(content=job.model_dump())
 
 
+def _hero_vision_image(vision_images: list[Path], ir_dict: dict[str, Any] | None) -> Path | None:
+    if not vision_images:
+        return None
+    if ir_dict:
+        meta = ir_dict.get("metadata") or {}
+        if isinstance(meta, dict):
+            page = meta.get("designer_hero_page")
+            if page is None and isinstance(meta.get("designer_brief"), dict):
+                page = meta["designer_brief"].get("primary_geometry_page")
+            try:
+                idx = int(page) - 1
+                if 0 <= idx < len(vision_images):
+                    return vision_images[idx]
+            except (TypeError, ValueError):
+                pass
+    return vision_images[0]
+
+
 async def _try_mesh_preview(job: JobRecord, job_dir: Path, vision_image: Path | None) -> None:
     """Optional TRELLIS GLB reference mesh (P8.5). Fail-soft; never blocks job status."""
     if not FACTORY_MESH_ENABLED or not vision_image or not vision_image.is_file():
@@ -190,6 +208,11 @@ async def _try_clarify_preview(job: JobRecord, job_dir: Path, ir_dict: dict[str,
     if meta.get("vision_degraded") and not (ir_dict.get("ops") or []):
         return
     clarify = ir_dict.get("clarify") or []
+    _NO_PREVIEW_CODES = frozenset(
+        {"complex_drawing", "bend_geometry", "multi_part_drawing", "topology_mismatch"}
+    )
+    if any(isinstance(c, dict) and c.get("code") in _NO_PREVIEW_CODES for c in clarify):
+        return
     if meta.get("vision_degraded") and any(
         isinstance(c, dict) and c.get("code") == "complex_drawing" for c in clarify
     ):
@@ -211,7 +234,7 @@ async def _try_clarify_preview(job: JobRecord, job_dir: Path, ir_dict: dict[str,
     if preview_path.exists():
         preview_path.unlink()
     try:
-        render_info = await _render_scad(scad, include_stl=False)
+        render_info = await _render_scad(scad, include_stl=True)
         job.render_job_id = render_info.get("job_id")
         if job.errors:
             job.errors = [e for e in job.errors if not e.startswith("preview_unavailable:")]
@@ -345,18 +368,21 @@ async def _run_upload_pipeline(job_id: str, tenant_id: str, product: str) -> Non
                 if job.status == JobStatus.NEEDS_CLARIFY and job.ir:
                     await _try_clarify_preview(job, job_dir, job.ir)
                 if vision_images:
-                    await _try_mesh_preview(job, job_dir, vision_images[0])
+                    hero = _hero_vision_image(vision_images, job.ir)
+                    await _try_mesh_preview(job, job_dir, hero)
                 return
             _apply_extraction_result(job, result)
             if job.status == JobStatus.NEEDS_CLARIFY and job.ir:
                 await _try_clarify_preview(job, job_dir, job.ir)
             if vision_images:
-                await _try_mesh_preview(job, job_dir, vision_images[0])
+                hero = _hero_vision_image(vision_images, job.ir)
+                await _try_mesh_preview(job, job_dir, hero)
             return
         await _finalize_job_from_ir_inplace(job, job_dir, result.ir.model_dump())
         print(f"[factory] job={job_id} finalized status={job.status}", flush=True)
         if vision_images:
-            await _try_mesh_preview(job, job_dir, vision_images[0])
+            hero = _hero_vision_image(vision_images, job.ir)
+            await _try_mesh_preview(job, job_dir, hero)
     except TimeoutError:
         job.status = JobStatus.FAILED
         job.errors = [f"pipeline_timeout: exceeded {PIPELINE_TIMEOUT_S:.0f}s"]
@@ -662,3 +688,19 @@ def get_mesh(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -
     if not local.is_file():
         raise HTTPException(status_code=404, detail="mesh preview not ready")
     return FileResponse(local, media_type="model/gltf-binary", filename="preview_mesh.glb")
+
+
+@app.get("/jobs/{job_id}/stl")
+async def get_stl(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> FileResponse:
+    job = _load_job(job_id, x_shinrai_tenant)
+    local = _job_path(job_id) / "model.stl"
+    if local.exists():
+        return FileResponse(local, media_type="model/stl", filename="model.stl")
+    if not job.render_job_id:
+        raise HTTPException(status_code=404, detail="stl not ready")
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        resp = await client.get(f"{RENDER_URL}/stl/{job.render_job_id}")
+        if resp.status_code >= 400:
+            raise HTTPException(status_code=502, detail="render sidecar stl failed")
+        local.write_bytes(resp.content)
+    return FileResponse(local, media_type="model/stl", filename="model.stl")

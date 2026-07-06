@@ -11,6 +11,7 @@ from typing import Any, Literal
 from factory_kernel.emit_openscad import emit_openscad
 from factory_kernel.ir import SketchIR, parse_sketch_ir
 from factory_kernel.merge import parse_ocr_dimensions
+from factory_kernel.hole_normalize import holes_off_plate_count
 from factory_kernel.tolerance import build_tolerance_report
 
 PartFamily = Literal["shaft", "plate", "disk", "unknown"]
@@ -108,6 +109,32 @@ def _is_single_disk(ir: SketchIR) -> bool:
 _MULTI_FEATURE_CALLOUT = re.compile(
     r"(\d+)\s*[-xX×]\s*(?:[øØΦφ]|M\d|R\d|\d)",
 )
+
+# Sheet-metal / bend signals — flat rect+extrude must not pass as the formed part.
+_SHEET_METAL_KEYWORDS = re.compile(
+    r"曲げ|ベンド|板金|展開図|展開|L型|ブラケット|リブ|溶接|"
+    r"\bbend(?:ing)?\b|\bunfold\b|sheet\s*metal|formed\s*part|bracket|flange",
+    re.IGNORECASE,
+)
+
+# Numbered part callouts on one sheet: "1. 77", "2. BOX", "① 部品"
+_LABELED_PART_LINE = re.compile(
+    r"(?:^|\n)\s*(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2})\s*[\.\)、]\s*[^\n]{1,40}",
+    re.MULTILINE,
+)
+
+
+def _count_labeled_parts(ocr_text: str) -> int:
+    return len(_LABELED_PART_LINE.findall(ocr_text or ""))
+
+
+def _ir_is_flat_rect_solid(ir: SketchIR) -> bool:
+    """True when the model is a simple flat plate extrusion (no polygon/revolve)."""
+    if any(op.kind == "revolve" for op in ir.ops):
+        return False
+    if any(e.kind == "polygon" for e in ir.entities):
+        return False
+    return _ir_has_plate_extrude(ir) or _is_single_flat_plate(ir)
 
 
 def _expected_feature_count(ocr_text: str) -> int:
@@ -284,6 +311,53 @@ def verify_sketch_ir(
                 code="degraded_disk",
                 message_en="Vision degraded and the model is only a single disk (likely a hole diameter, not the part outline). Review the drawing and trace the real part before generating.",
                 message_ja="ビジョンが劣化し、モデルが単一の円板になっています（穴径を部品外形と誤認した可能性）。図面を確認し、実形状をトレースしてから生成してください。",
+            )
+        )
+
+    ocr_blob = ocr_text or ""
+    if _SHEET_METAL_KEYWORDS.search(ocr_blob) and _ir_is_flat_rect_solid(working):
+        issues.append(
+            VerifyIssue(
+                code="bend_geometry",
+                message_en=(
+                    "Drawing indicates sheet-metal bends or formed geometry, but the model is a "
+                    "flat plate. Bend/unfold kernel is required — confirm dimensions or trace the profile."
+                ),
+                message_ja=(
+                    "図面は曲げ/板金/成形部品を示していますが、モデルは平板です。"
+                    "曲げ展開カーネルが必要です — 寸法を確認するかプロファイルをトレースしてください。"
+                ),
+            )
+        )
+
+    if _count_labeled_parts(ocr_blob) >= 2 and len(working.entities) <= 1:
+        issues.append(
+            VerifyIssue(
+                code="multi_part_drawing",
+                message_en=(
+                    "Drawing lists multiple parts on one sheet but only one solid was modeled. "
+                    "Select which part to generate or split the sheet."
+                ),
+                message_ja=(
+                    "1枚の図面に複数部品がありますが、モデルは1つだけです。"
+                    "生成する部品を選ぶか、図面を分割してください。"
+                ),
+            )
+        )
+
+    off_plate = holes_off_plate_count(working.model_dump())
+    if off_plate > 0:
+        issues.append(
+            VerifyIssue(
+                code="holes_off_plate",
+                message_en=(
+                    f"{off_plate} hole(s) lie outside the plate outline after normalization. "
+                    "Edit hole centers before generating."
+                ),
+                message_ja=(
+                    f"{off_plate}個の穴が平板外にあります。"
+                    "生成前に穴位置を編集してください。"
+                ),
             )
         )
 

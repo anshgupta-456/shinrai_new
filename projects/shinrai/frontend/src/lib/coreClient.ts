@@ -803,6 +803,10 @@ export function factoryMeshUrl(_opts: ApiOptions, jobId: string): string {
     return `${agentApiBase()}/agent/factory/jobs/${jobId}/mesh`;
 }
 
+export function factoryStlUrl(_opts: ApiOptions, jobId: string): string {
+    return `${agentApiBase()}/agent/factory/jobs/${jobId}/stl`;
+}
+
 export async function fetchFactoryScad(opts: ApiOptions, jobId: string): Promise<string> {
     const res = await factoryFetch(opts, `/jobs/${jobId}/scad`);
     if (!res.ok) throw new Error(`factory scad ${res.status}`);

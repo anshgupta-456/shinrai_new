@@ -13,7 +13,7 @@ import httpx
 
 from factory_kernel.document_context import parse_document_context
 from factory_kernel.merge import parse_ocr_dimensions
-from factory_kernel.verify import _expected_feature_count
+from factory_kernel.verify import _expected_feature_count, _count_labeled_parts, _SHEET_METAL_KEYWORDS
 
 DEFAULT_INGEST_URL = os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209")
 INGEST_TIMEOUT = float(os.environ.get("FACTORY_INGEST_TIMEOUT", "120"))
@@ -24,6 +24,9 @@ UNLIMITED_OCR_TIMEOUT = float(os.environ.get("FACTORY_UNLIMITED_OCR_TIMEOUT", "1
 
 
 def ocr_source_path(image_path: Path, vision_images: list[Path] | None) -> Path:
+    # Full PDF for OCR (all pages); per-page PNGs are vision-only.
+    if image_path.suffix.lower() == ".pdf":
+        return image_path
     if vision_images:
         return vision_images[0]
     return image_path
@@ -159,6 +162,52 @@ def stamp_complexity_clarify(ir: dict[str, Any], text: str) -> dict[str, Any]:
     return ir
 
 
+def stamp_drawing_complexity(ir: dict[str, Any], text: str) -> dict[str, Any]:
+    """Stamp hard clarify codes when OCR signals exceed flat-plate kernel capability."""
+    ir = stamp_complexity_clarify(ir, text)
+    clarify = list(ir.get("clarify") or [])
+    codes = {c.get("code") for c in clarify if isinstance(c, dict)}
+
+    entities = ir.get("entities") or []
+    is_flat = (
+        not any(e.get("kind") == "polygon" for e in entities if isinstance(e, dict))
+        and not any(isinstance(op, dict) and op.get("kind") == "revolve" for op in ir.get("ops") or [])
+    )
+
+    if _SHEET_METAL_KEYWORDS.search(text or "") and is_flat and "bend_geometry" not in codes:
+        clarify.append(
+            {
+                "code": "bend_geometry",
+                "message_en": (
+                    "Sheet-metal bends or formed geometry detected in the drawing. "
+                    "Automatic flat-plate CAD cannot represent this part yet — review required."
+                ),
+                "message_ja": (
+                    "図面に曲げ/板金/成形の指示があります。"
+                    "自動平板CADではこの部品を表現できません — 確認が必要です。"
+                ),
+            }
+        )
+
+    if _count_labeled_parts(text or "") >= 2 and len(entities) <= 1 and "multi_part_drawing" not in codes:
+        clarify.append(
+            {
+                "code": "multi_part_drawing",
+                "message_en": (
+                    "Multiple numbered parts appear on this sheet. "
+                    "Choose which part to model before generating CAD."
+                ),
+                "message_ja": (
+                    "この図面には複数の部品番号があります。"
+                    "CAD生成前に対象部品を選んでください。"
+                ),
+            }
+        )
+
+    ir["clarify"] = clarify
+    return ir
+
+
 def fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | None:
     text = ocr_text_from_ingest(ingest_payload)
     dims = parse_ocr_dimensions(text)
@@ -193,7 +242,7 @@ def fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | Non
             )
         if thicknesses:
             ir["ops"].append({"kind": "extrude", "profile": "plate", "height": thicknesses[0]})
-        return stamp_complexity_clarify(ir, text)
+        return stamp_drawing_complexity(ir, text)
     return None
 
 

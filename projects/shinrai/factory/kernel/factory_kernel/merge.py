@@ -188,7 +188,7 @@ def _apply_ocr_to_ir(data: dict[str, Any], ocr_dims: list[OcrDimension]) -> tupl
 def merge_sketch_ir(vision_data: dict[str, Any], ingest_payload: dict[str, Any]) -> dict[str, Any]:
     """Combine vision SketchIR with ingest OCR text/regions."""
     chunks = ingest_payload.get("chunks") or []
-    text = "\n".join(str(c.get("content") or "") for c in chunks)
+    text = "\n".join(str(c.get("content") or c.get("text") or "") for c in chunks)
     ocr_dims = parse_ocr_dimensions(text)
     merged, _ = _apply_ocr_to_ir(vision_data, ocr_dims)
     merged.setdefault("metadata", {})

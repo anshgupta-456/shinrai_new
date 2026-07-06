@@ -5,7 +5,7 @@ import { FactoryEvalPanel } from "@/components/factory/FactoryEvalPanel";
 import { FactoryProvenancePanel } from "@/components/factory/FactoryProvenancePanel";
 import { FactorySketchToolbar } from "@/components/factory/FactorySketchToolbar";
 import { SketchPipelineDock } from "@/components/factory/SketchPipelineDock";
-import { FactoryMeshViewer } from "@/components/factory/FactoryMeshViewer";
+import { FactoryCadViewport } from "@/components/factory/FactoryCadViewport";
 import { FactorySpecPanel } from "@/components/factory/FactorySpecPanel";
 import { FactoryToleranceTable } from "@/components/factory/FactoryToleranceTable";
 import { factoryPageText } from "@/lib/factoryWorkflow";
@@ -24,7 +24,7 @@ import {
     fetchFactorySampleImage,
     fetchFactoryScad,
     factoryMeshUrl,
-    factoryPreviewUrl,
+    factoryStlUrl,
     getFactoryCase,
     getFileContent,
     listFactorySamples,
@@ -50,9 +50,9 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
-type OutputTab = "render" | "mesh" | "script";
+type OutputTab = "viewport" | "mesh" | "script";
 
-function previewWarning(errors: string[] | undefined): string | null {
+function modelWarning(errors: string[] | undefined): string | null {
     const hit = errors?.find((e) => e.startsWith("preview_unavailable:"));
     if (!hit) return null;
     return hit.replace(/^preview_unavailable:\s*/, "").trim() || null;
@@ -113,9 +113,9 @@ export default function FactorySketchPage() {
     const [scad, setScad] = useState("");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [previewNote, setPreviewNote] = useState<string | null>(null);
+    const [modelNote, setModelNote] = useState<string | null>(null);
     const [copied, setCopied] = useState(false);
-    const [previewBlob, setPreviewBlob] = useState<string | null>(null);
+    const [stlData, setStlData] = useState<ArrayBuffer | null>(null);
     const [meshBlob, setMeshBlob] = useState<string | null>(null);
     const [sourceBlob, setSourceBlob] = useState<string | null>(null);
     const [sourcePages, setSourcePages] = useState<FactorySourcePage[]>([]);
@@ -126,10 +126,11 @@ export default function FactorySketchPage() {
     const [sourceSample, setSourceSample] = useState(false);
     const [sampleCatalog, setSampleCatalog] = useState<FactorySample[]>([]);
     const [selectedSampleId, setSelectedSampleId] = useState<string>("");
-    const [outputTab, setOutputTab] = useState<OutputTab>("render");
+    const [outputTab, setOutputTab] = useState<OutputTab>("viewport");
     const [showClarify, setShowClarify] = useState(false);
+    const [sourceCollapsed, setSourceCollapsed] = useState(false);
     const [pipelineStage, setPipelineStage] = useState<string | null>(null);
-    const previewRef = useRef<string | null>(null);
+    const stlRef = useRef<ArrayBuffer | null>(null);
     const meshRef = useRef<string | null>(null);
     const sourceRef = useRef<string | null>(null);
 
@@ -139,15 +140,17 @@ export default function FactorySketchPage() {
     );
 
     useEffect(() => {
-        previewRef.current = previewBlob;
+        stlRef.current = stlData;
         meshRef.current = meshBlob;
         sourceRef.current = sourceBlob;
+    }, [stlData, meshBlob, sourceBlob]);
+
+    useEffect(() => {
         return () => {
-            revokeIfBlob(previewRef.current);
             revokeIfBlob(meshRef.current);
             revokeIfBlob(sourceRef.current);
         };
-    }, [previewBlob, meshBlob, sourceBlob]);
+    }, []);
 
     useEffect(() => {
         if (!opts || product !== "factory") return;
@@ -187,11 +190,8 @@ export default function FactorySketchPage() {
         return () => publishSketchCopilotContext(null);
     }, [job?.id, job?.status, job?.spec_text, sourceName, locale, product, provenanceNotes]);
 
-    const setPreviewUrl = useCallback((next: string | null) => {
-        setPreviewBlob((prev) => {
-            if (prev && prev !== next) revokeIfBlob(prev);
-            return next;
-        });
+    const setStlDataFromBuffer = useCallback((buf: ArrayBuffer | null) => {
+        setStlData(buf);
     }, []);
 
     const setSourceUrl = useCallback((next: string | null) => {
@@ -208,21 +208,22 @@ export default function FactorySketchPage() {
         });
     }, []);
 
-    const loadPreview = useCallback(
+    const loadStl = useCallback(
         async (jobId: string) => {
             if (!opts) return false;
-            const res = await fetch(factoryPreviewUrl(opts, jobId), {
+            const res = await fetch(factoryStlUrl(opts, jobId), {
                 headers: {
                     Authorization: `Bearer ${opts.token}`,
                     "x-shinrai-product": opts.product,
                 },
             });
             if (!res.ok) return false;
-            const blob = await res.blob();
-            setPreviewUrl(URL.createObjectURL(blob));
+            const buf = await res.arrayBuffer();
+            if (buf.byteLength < 84) return false;
+            setStlDataFromBuffer(buf);
             return true;
         },
-        [opts, setPreviewUrl],
+        [opts, setStlDataFromBuffer],
     );
 
     const loadMesh = useCallback(
@@ -245,18 +246,18 @@ export default function FactorySketchPage() {
     const applyJobResult = useCallback(
         async (result: FactoryJob) => {
             setJob(result);
-            setPreviewNote(previewWarning(result.errors));
+            setModelNote(modelWarning(result.errors));
 
             if (isClarifyJob(result)) {
                 setError(visionFailureNote(result, messages.factoryVisionFailed));
                 setShowClarify(true);
                 setScad(result.scad ?? "");
-                setOutputTab("render");
+                setOutputTab("viewport");
                 if (result.id && !isVisionDegradedStub(result)) {
-                    await loadPreview(result.id);
+                    await loadStl(result.id);
                     if (result.mesh_available) await loadMesh(result.id);
                 } else {
-                    setPreviewUrl(null);
+                    setStlDataFromBuffer(null);
                     setMeshUrl(null);
                 }
                 return;
@@ -270,12 +271,12 @@ export default function FactorySketchPage() {
             }
 
             if (result.status === "ready" && result.id) {
-                const ok = await loadPreview(result.id);
+                const ok = await loadStl(result.id);
                 if (result.mesh_available) await loadMesh(result.id);
-                if (!ok && !previewWarning(result.errors)) {
-                    setPreviewNote(messages.factoryPreviewUnavailable);
+                if (!ok && !modelWarning(result.errors)) {
+                    setModelNote(messages.factoryModelUnavailable);
                 }
-                setOutputTab("render");
+                setOutputTab("viewport");
             }
 
             if (linkedCaseId && result.id && opts?.product === "factory") {
@@ -293,7 +294,7 @@ export default function FactorySketchPage() {
                 });
             }
         },
-        [linkedCaseId, loadMesh, loadPreview, messages.factoryPreviewUnavailable, messages.factoryVisionFailed, opts, setMeshUrl, setPreviewUrl],
+        [linkedCaseId, loadMesh, loadStl, messages.factoryModelUnavailable, messages.factoryVisionFailed, opts, setMeshUrl, setStlDataFromBuffer],
     );
 
     const hydrateJob = useCallback(
@@ -366,9 +367,9 @@ export default function FactorySketchPage() {
                 setError(null);
                 setShowClarify(true);
                 setScad(body.scad ?? "");
-                setOutputTab("render");
+                setOutputTab("viewport");
                 if (body.id) {
-                    await loadPreview(body.id);
+                    await loadStl(body.id);
                 }
                 return;
             }
@@ -383,20 +384,20 @@ export default function FactorySketchPage() {
                 setOutputTab("script");
             }
         },
-        [loadPreview, locale, messages.factoryUploadFailed, setPreviewUrl],
+        [loadStl, locale, messages.factoryUploadFailed],
     );
 
     const resetOutput = useCallback(() => {
         setError(null);
-        setPreviewNote(null);
+        setModelNote(null);
         setCopied(false);
-        setPreviewUrl(null);
+        setStlDataFromBuffer(null);
         setMeshUrl(null);
         setJob(null);
         setScad("");
-        setOutputTab("render");
+        setOutputTab("viewport");
         setShowClarify(false);
-    }, [setMeshUrl, setPreviewUrl]);
+    }, [setMeshUrl, setStlDataFromBuffer]);
 
     const handleFile = useCallback(
         async (file: File | null) => {
@@ -639,7 +640,7 @@ export default function FactorySketchPage() {
 
     useEffect(() => {
         if (outputTab === "mesh" && !showMesh) {
-            setOutputTab("render");
+            setOutputTab("viewport");
         }
     }, [outputTab, showMesh]);
 
@@ -711,7 +712,7 @@ export default function FactorySketchPage() {
                 statusText={statusText}
                 statusClass={statusClass}
                 error={error && !isClarifyJob(job) ? error : null}
-                previewNote={previewNote && !error ? previewNote : null}
+                previewNote={modelNote && !error ? modelNote : null}
                 clarifyNotes={
                     job?.clarify?.length && !showClarifyPanel
                         ? job.clarify.map((c) => ({
@@ -736,11 +737,21 @@ export default function FactorySketchPage() {
                 }
             />
 
-            <div className="factory-split min-h-0 flex-1">
-                <section className="factory-pane">
+            <div className={`factory-workspace min-h-0 flex-1 ${sourceCollapsed ? "factory-workspace-source-collapsed" : ""}`}>
+                <aside className="factory-source-rail">
                     <header className="factory-pane-header">
                         <span className="factory-pane-title">{messages.factorySourceSketch}</span>
-                        {sourceName && <span className="factory-pane-meta">{sourceName}</span>}
+                        <div className="factory-source-rail-actions">
+                            {sourceName && <span className="factory-pane-meta">{sourceName}</span>}
+                            <button
+                                type="button"
+                                className="factory-source-collapse-btn shinrai-btn shinrai-btn-ghost text-xs"
+                                onClick={() => setSourceCollapsed(true)}
+                                aria-label={messages.factoryHideSource}
+                            >
+                                {messages.factoryHideSource}
+                            </button>
+                        </div>
                     </header>
                     <div className="factory-source-body">
                         {sourceKind === "pdf" && sourcePages.length > 0 ? (
@@ -821,9 +832,18 @@ export default function FactorySketchPage() {
                             empty={messages.factoryProvenanceEmpty}
                         />
                     </div>
-                </section>
+                </aside>
 
-                <section className="factory-pane">
+                <section className="factory-playground">
+                    {sourceCollapsed ? (
+                        <button
+                            type="button"
+                            className="factory-source-expand-btn shinrai-btn shinrai-btn-ghost text-xs"
+                            onClick={() => setSourceCollapsed(false)}
+                        >
+                            {messages.factoryShowSource}
+                        </button>
+                    ) : null}
                     <header className="factory-viewport-header">
                         <div
                             role="tablist"
@@ -833,11 +853,11 @@ export default function FactorySketchPage() {
                             <button
                                 type="button"
                                 role="tab"
-                                aria-selected={outputTab === "render"}
-                                className={`factory-viewport-tab ${outputTab === "render" ? "factory-viewport-tab-active" : ""}`}
-                                onClick={() => setOutputTab("render")}
+                                aria-selected={outputTab === "viewport"}
+                                className={`factory-viewport-tab ${outputTab === "viewport" ? "factory-viewport-tab-active" : ""}`}
+                                onClick={() => setOutputTab("viewport")}
                             >
-                                {messages.factoryTabRender}
+                                {messages.factoryTabViewport}
                             </button>
                             {showMesh && (
                                 <button
@@ -872,17 +892,24 @@ export default function FactorySketchPage() {
                         )}
                     </header>
 
-                    <div className="factory-viewport-body">
-                        {outputTab === "render" ? (
+                    <div className="factory-viewport-body factory-playground-body">
+                        {outputTab === "viewport" ? (
                             showClarifyPanel ? (
                                 <div className="factory-viewport-clarify-stack">
-                                    {previewBlob ? (
-                                        <div className="factory-viewport-render factory-viewport-render-draft">
-                                            <div className="factory-viewport-3d-badge">{messages.factoryPreviewDraft}</div>
-                                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                                            <img src={previewBlob} alt={messages.factoryPreview} />
-                                        </div>
-                                    ) : null}
+                                    <FactoryCadViewport
+                                        modelData={stlData}
+                                        format="stl"
+                                        empty={busy ? messages.factoryProcessing : messages.factoryEmptyViewport}
+                                        draft
+                                        draftLabel={messages.factoryPreviewDraft}
+                                        controlsHint={messages.factoryCadControls}
+                                        viewLabels={{
+                                            iso: messages.factoryViewIso,
+                                            top: messages.factoryViewTop,
+                                            front: messages.factoryViewFront,
+                                            right: messages.factoryViewRight,
+                                        }}
+                                    />
                                     <FactoryClarifyPanel
                                         ir={job.ir!}
                                         clarify={job.clarify ?? []}
@@ -892,33 +919,37 @@ export default function FactorySketchPage() {
                                         onSubmit={(ir) => void submitClarify(ir)}
                                     />
                                 </div>
-                            ) : previewBlob && job?.status === "ready" ? (
-                                <div className="factory-viewport-render-stack">
-                                    <div className="factory-viewport-render">
-                                        <div className="factory-viewport-3d-badge">3D Perspective</div>
-                                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                                        <img src={previewBlob} alt={messages.factoryPreview} />
-                                        <div className="factory-axis-gizmo" aria-hidden>
-                                            <span className="factory-axis factory-axis-z">Z</span>
-                                            <span className="factory-axis factory-axis-y">Y</span>
-                                            <span className="factory-axis factory-axis-x">X</span>
-                                        </div>
-                                    </div>
-                                    {showTolerance && (
-                                        <FactoryToleranceTable rows={job.tolerance!} labels={toleranceLabels} />
-                                    )}
-                                </div>
                             ) : (
-                                <div className="factory-viewport-empty">
-                                    {busy ? messages.factoryProcessing : messages.factoryEmptyViewport}
+                                <div className="factory-viewport-render-stack">
+                                    <FactoryCadViewport
+                                        modelData={stlData}
+                                        format="stl"
+                                        empty={busy ? messages.factoryProcessing : messages.factoryEmptyViewport}
+                                        controlsHint={messages.factoryCadControls}
+                                        viewLabels={{
+                                            iso: messages.factoryViewIso,
+                                            top: messages.factoryViewTop,
+                                            front: messages.factoryViewFront,
+                                            right: messages.factoryViewRight,
+                                        }}
+                                    />
+                                    {showTolerance && job?.tolerance ? (
+                                        <FactoryToleranceTable rows={job.tolerance} labels={toleranceLabels} />
+                                    ) : null}
                                 </div>
                             )
                         ) : outputTab === "mesh" && showMesh ? (
-                            <FactoryMeshViewer
-                                blobUrl={meshBlob}
-                                alt={messages.factoryTabMesh}
-                                hint={messages.factoryMeshHint}
+                            <FactoryCadViewport
+                                modelUrl={meshBlob}
+                                format="glb"
                                 empty={messages.factoryMeshEmpty}
+                                controlsHint={messages.factoryMeshHint}
+                                viewLabels={{
+                                    iso: messages.factoryViewIso,
+                                    top: messages.factoryViewTop,
+                                    front: messages.factoryViewFront,
+                                    right: messages.factoryViewRight,
+                                }}
                             />
                         ) : (
                             <div className="factory-viewport-script">
