@@ -1,0 +1,210 @@
+"""OCR lane helpers for the Factory Fugu pipeline.
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+"""
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from factory_kernel.document_context import parse_document_context
+from factory_kernel.merge import parse_ocr_dimensions
+from factory_kernel.verify import _expected_feature_count
+
+DEFAULT_INGEST_URL = os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209")
+INGEST_TIMEOUT = float(os.environ.get("FACTORY_INGEST_TIMEOUT", "120"))
+UNLIMITED_OCR_URL = os.environ.get(
+    "FACTORY_UNLIMITED_OCR_URL", os.environ.get("SHINRAI_UNLIMITED_OCR_URL", "")
+).strip().rstrip("/")
+UNLIMITED_OCR_TIMEOUT = float(os.environ.get("FACTORY_UNLIMITED_OCR_TIMEOUT", "180"))
+
+
+def ocr_source_path(image_path: Path, vision_images: list[Path] | None) -> Path:
+    if vision_images:
+        return vision_images[0]
+    return image_path
+
+
+async def unlimited_ocr_markdown(image_path: Path) -> str | None:
+    if not UNLIMITED_OCR_URL:
+        return None
+    data = image_path.read_bytes()
+    files = {"file": (image_path.name, data, "application/octet-stream")}
+    try:
+        async with httpx.AsyncClient(timeout=UNLIMITED_OCR_TIMEOUT) as client:
+            resp = await client.post(
+                f"{UNLIMITED_OCR_URL}/v1/parse",
+                params={"filename": image_path.name},
+                files=files,
+            )
+            if resp.status_code >= 400:
+                return None
+            md = str(resp.json().get("markdown") or "").strip()
+            return md or None
+    except Exception:
+        return None
+
+
+async def ingest_sketch(
+    image_path: Path,
+    *,
+    tenant_id: str,
+    product: str,
+    ingest_url: str | None = None,
+) -> dict[str, Any]:
+    url = (ingest_url or DEFAULT_INGEST_URL).rstrip("/") + "/ingest"
+    data = image_path.read_bytes()
+    files = {"file": (image_path.name, data, "application/octet-stream")}
+    form = {"tenant_id": tenant_id, "product": product}
+    async with httpx.AsyncClient(timeout=INGEST_TIMEOUT) as client:
+        resp = await client.post(url, data=form, files=files)
+        resp.raise_for_status()
+        return resp.json()
+
+
+def enrich_payload_with_uocr(payload: dict[str, Any], markdown: str) -> dict[str, Any]:
+    out = dict(payload)
+    chunks = list(out.get("chunks") or [])
+    chunks.insert(
+        0,
+        {
+            "text": markdown,
+            "page_start": 1,
+            "page_end": max(1, markdown.count("<PAGE>") + 1),
+            "source": "unlimited-ocr",
+        },
+    )
+    out["chunks"] = chunks
+    out.setdefault("metadata", {})
+    if isinstance(out["metadata"], dict):
+        out["metadata"]["unlimited_ocr"] = True
+    return out
+
+
+def ocr_text_from_ingest(ingest_payload: dict[str, Any]) -> str:
+    chunks = ingest_payload.get("chunks") or []
+    parts: list[str] = []
+    for c in chunks:
+        parts.append(str(c.get("content") or c.get("text") or ""))
+    return "\n".join(parts)
+
+
+def attach_document_context(
+    ir_dict: dict[str, Any],
+    ingest_payload: dict[str, Any],
+    *,
+    source_path: str = "",
+) -> dict[str, Any]:
+    ocr_text = ocr_text_from_ingest(ingest_payload)
+    if not ocr_text.strip():
+        return ir_dict
+    ctx = parse_document_context(ocr_text, source_path=source_path)
+    ir_dict.setdefault("metadata", {})
+    if isinstance(ir_dict["metadata"], dict):
+        ir_dict["metadata"].update(ctx.to_metadata())
+        spec = ctx.spec_context()
+        if spec:
+            ir_dict["metadata"]["document_context_text"] = spec
+    return ir_dict
+
+
+_BARE_NUM = re.compile(r"(?<![\d.\-])(\d{2,4}(?:\.\d+)?)(?![\d.])")
+_NOISE_LINE = re.compile(
+    r"(年|月|日|時|分|TEL|FAX|No\.?|〒|\d{3}-\d{4}|数量|個|枚|見積|注文|株式会社|有限会社)",
+    re.IGNORECASE,
+)
+
+
+def harvest_plate_dims(text: str) -> list[float]:
+    vals: set[float] = set()
+    for line in (text or "").splitlines():
+        if _NOISE_LINE.search(line):
+            continue
+        for m in _BARE_NUM.finditer(line):
+            try:
+                v = float(m.group(1))
+            except ValueError:
+                continue
+            if 10.0 <= v <= 3000.0:
+                vals.add(v)
+    return sorted(vals, reverse=True)
+
+
+def stamp_complexity_clarify(ir: dict[str, Any], text: str) -> dict[str, Any]:
+    expected = _expected_feature_count(text)
+    produced = len(ir.get("features") or []) + sum(
+        1 for e in ir.get("entities") or [] if e.get("kind") == "circle"
+    )
+    if expected >= 2 and produced + 1 < expected:
+        clarify = list(ir.get("clarify") or [])
+        if not any(isinstance(c, dict) and c.get("code") == "complex_drawing" for c in clarify):
+            clarify.append(
+                {
+                    "code": "complex_drawing",
+                    "message_en": (
+                        f"Drawing calls out ~{expected} holes/features but automatic reading "
+                        f"produced only {produced}. Review and complete the geometry before generating."
+                    ),
+                    "message_ja": (
+                        f"図面には約{expected}個の穴/特徴の指示がありますが、自動読取では{produced}個"
+                        "のみでした。生成前に形状を確認・補完してください。"
+                    ),
+                }
+            )
+        ir["clarify"] = clarify
+    return ir
+
+
+def fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | None:
+    text = ocr_text_from_ingest(ingest_payload)
+    dims = parse_ocr_dimensions(text)
+    if not dims:
+        return None
+    units = "in" if sum(1 for d in dims if d.unit == "in") > sum(1 for d in dims if d.unit == "mm") else "mm"
+    diameters = [d.value for d in dims if d.kind == "diameter"]
+    linears = sorted({d.value for d in dims if d.kind == "linear"}, reverse=True)
+    thicknesses = [d.value for d in dims if d.kind == "thickness"]
+    if len(linears) < 2 and diameters:
+        for v in harvest_plate_dims(text):
+            if v not in thicknesses and v not in linears:
+                linears.append(v)
+        linears = sorted(set(linears), reverse=True)
+    if len(linears) >= 2:
+        width, height = linears[0], linears[1]
+        ir: dict[str, Any] = {
+            "units": units,
+            "view": "front",
+            "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": width, "height": height}],
+            "dimensions": [
+                {"type": "linear", "id": "ocr_w", "value": width, "target": "plate.w"},
+                {"type": "linear", "id": "ocr_h", "value": height, "target": "plate.h"},
+            ],
+            "features": [],
+            "ops": [],
+            "metadata": {"ocr_text": text[:4000], "vision_degraded": True, "fugu": True},
+        }
+        if diameters:
+            ir["features"].append(
+                {"kind": "hole", "id": "h1", "center": [width / 2, height / 2], "diameter": diameters[0]}
+            )
+        if thicknesses:
+            ir["ops"].append({"kind": "extrude", "profile": "plate", "height": thicknesses[0]})
+        return stamp_complexity_clarify(ir, text)
+    return None
+
+
+def fallback_clarify_stub(ingest_payload: dict[str, Any], vision_errors: list[str]) -> dict[str, Any] | None:
+    text = ocr_text_from_ingest(ingest_payload)
+    if not text.strip():
+        return None
+    ir = fallback_ir_from_ocr(ingest_payload)
+    if ir is None:
+        return None
+    ir.setdefault("metadata", {})
+    if isinstance(ir["metadata"], dict):
+        ir["metadata"]["vision_errors"] = vision_errors[:3]
+    return ir

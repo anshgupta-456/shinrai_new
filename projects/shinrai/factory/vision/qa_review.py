@@ -27,15 +27,13 @@ from extract_sketch import (
     _parse_json_content,
     _stability_kwargs,
     _thinking_kwargs,
-    resolve_vision_model,
-    resolve_vision_url,
 )
 from skill import load_skill
 
-DEFAULT_QA_URL = resolve_vision_url(
-    os.environ.get("FACTORY_QA_URL") or os.environ.get("FACTORY_GENIUS_URL")
-)
-DEFAULT_QA_MODEL = os.environ.get("FACTORY_QA_MODEL") or resolve_vision_model()
+DEFAULT_QA_URL = os.environ.get(
+    "FACTORY_QA_URL", os.environ.get("FACTORY_GENIUS_URL", "http://127.0.0.1:8003/v1")
+).rstrip("/")
+DEFAULT_QA_MODEL = os.environ.get("FACTORY_QA_MODEL", "shinrai-genius")
 TIMEOUT_S = float(os.environ.get("FACTORY_QA_TIMEOUT", "90"))
 MAX_OUTPUT_TOKENS = int(os.environ.get("FACTORY_QA_MAX_TOKENS", "1024"))
 

@@ -34,9 +34,9 @@ from factory_kernel.ir import parse_sketch_ir  # noqa: E402
 from factory_kernel.merge import parse_ocr_dimensions  # noqa: E402
 
 try:
-    from extract_hybrid import extract_sketch_hybrid  # noqa: E402
+    from factory_pipeline import run_factory_fugu_pipeline  # noqa: E402
 except ImportError:
-    extract_sketch_hybrid = None  # type: ignore[misc, assignment]
+    run_factory_fugu_pipeline = None  # type: ignore[misc, assignment]
 
 
 def _dim_value(ir: dict, target: str) -> float | None:
@@ -198,14 +198,14 @@ async def eval_hybrid(
     genius_url: str | None,
     ingest_url: str,
 ) -> tuple[bool, list[str]]:
-    if extract_sketch_hybrid is None:
-        return False, ["extract_hybrid not importable"]
-    result = await extract_sketch_hybrid(
+    if run_factory_fugu_pipeline is None:
+        return False, ["factory_pipeline not importable"]
+    result = await run_factory_fugu_pipeline(
         image_path,
         tenant_id=tenant_id,
         product=product,
-        genius_url=genius_url,
         ingest_url=ingest_url,
+        source_name=image_path.name,
     )
     if not result.ok:
         return False, [f"hybrid: {result.errors or result.clarify}"]

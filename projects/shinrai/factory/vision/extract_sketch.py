@@ -467,9 +467,10 @@ async def extract_sketch_ir(
     *,
     genius_url: str | None = None,
     model: str | None = None,
+    backend: str | None = None,
 ) -> ValidationResult:
-    """Call on-prem vision model; validate SketchIR fail-closed."""
-    backend = vision_backend()
+    """Call on-prem vision Worker VLM; validate SketchIR fail-closed."""
+    backend = (backend or vision_backend()).strip().lower()
     if backend in ("ernie", "ernie-vl", "ernie4.5"):
         from extract_sketch_ernie import extract_sketch_ir_ernie
 

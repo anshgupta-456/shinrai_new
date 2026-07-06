@@ -29,7 +29,7 @@ if str(_ADAPTERS_ROOT) not in sys.path:
     sys.path.insert(0, str(_ADAPTERS_ROOT))
 
 from extract_sketch import extract_sketch_ir  # noqa: E402
-from extract_hybrid import extract_sketch_hybrid, extract_sketch_hybrid_verified  # noqa: E402
+from factory_pipeline import run_factory_fugu_pipeline  # noqa: E402
 from mesh_preview import request_mesh_preview  # noqa: E402
 
 from factory_kernel.clarify_policy import is_blocking
@@ -64,8 +64,6 @@ INGEST_URL = os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209").rstri
 GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", os.environ.get("SHINRAI_GENIUS_URL", "http://127.0.0.1:8090/v1"))
 MESH_URL = os.environ.get("FACTORY_MESH_URL", "").strip().rstrip("/")
 FACTORY_MESH_ENABLED = bool(MESH_URL)
-FACTORY_VERIFY_REDO = os.environ.get("FACTORY_VERIFY_REDO", "1") == "1"
-FACTORY_VERIFY_MAX_REDO = int(os.environ.get("FACTORY_VERIFY_MAX_REDO", "1"))
 MAX_UPLOAD = int(os.environ.get("FACTORY_MAX_UPLOAD", str(10 * 1024 * 1024)))
 PIPELINE_TIMEOUT_S = float(os.environ.get("FACTORY_PIPELINE_TIMEOUT", "420"))
 FACTORY_MAX_SKETCH_PAGES = int(os.environ.get("FACTORY_MAX_SKETCH_PAGES", "8"))
@@ -297,31 +295,17 @@ async def _run_upload_pipeline(job_id: str, tenant_id: str, product: str) -> Non
             f"[factory] job={job_id} extract start source={document_path.name} vision_pages={len(vision_images)}",
             flush=True,
         )
-        if FACTORY_VERIFY_REDO:
-            result = await asyncio.wait_for(
-                extract_sketch_hybrid_verified(
-                    document_path,
-                    tenant_id=tenant_id,
-                    product=product,
-                    genius_url=GENIUS_URL,
-                    ingest_url=INGEST_URL,
-                    vision_images=vision_images,
-                    max_redo=FACTORY_VERIFY_MAX_REDO,
-                ),
-                timeout=PIPELINE_TIMEOUT_S,
-            )
-        else:
-            result = await asyncio.wait_for(
-                extract_sketch_hybrid(
-                    document_path,
-                    tenant_id=tenant_id,
-                    product=product,
-                    genius_url=GENIUS_URL,
-                    ingest_url=INGEST_URL,
-                    vision_images=vision_images,
-                ),
-                timeout=PIPELINE_TIMEOUT_S,
-            )
+        result = await asyncio.wait_for(
+            run_factory_fugu_pipeline(
+                document_path,
+                tenant_id=tenant_id,
+                product=product,
+                ingest_url=INGEST_URL,
+                vision_images=vision_images,
+                source_name=job.source_filename or document_path.name,
+            ),
+            timeout=PIPELINE_TIMEOUT_S,
+        )
         print(f"[factory] job={job_id} extract done ok={result.ok}", flush=True)
         if result.ir:
             meta = result.ir.metadata or {}

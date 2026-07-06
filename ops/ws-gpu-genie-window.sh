@@ -181,7 +181,7 @@ start_genie() {
   local model_path
   model_path=$(resolve_model)
   log "model=${model_path}"
-  launch_vllm "$model_path" "${FACTORY_GENIE_GPU_UTIL:-0.90}" "${FACTORY_GENIE_MAX_LEN:-16384}"
+  launch_vllm "$model_path" "${FACTORY_GENIE_GPU_UTIL:-0.90}" "${FACTORY_GENIE_MAX_LEN:-32768}"
   wait_genie_up "genius OFF — run '$0 stop' when done" || exit 1
   log "A/B/C: FACTORY_VISION_BACKEND=genie or run_ai_test_eval.py --abc"
 }
@@ -208,7 +208,7 @@ start_coresident() {
   model_path=$(resolve_model 1)
   gpu_util=$(compute_coresident_util)
   log "Co-resident hybrid: genius :8003 ON, InternVL model=${model_path} util=${gpu_util}"
-  launch_vllm "$model_path" "$gpu_util" "${FACTORY_GENIE_CORESIDENT_MAX_LEN:-8192}"
+  launch_vllm "$model_path" "$gpu_util" "${FACTORY_GENIE_CORESIDENT_MAX_LEN:-32768}"
   if wait_genie_up "hybrid — genius qa + InternVL extract"; then
     log "Set FACTORY_VISION_BACKEND=genie and recreate shinrai-factory"
     return 0

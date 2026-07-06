@@ -1,0 +1,160 @@
+"""Fugu-style Factory Conductor — E4B Worker plans, small VLM extracts, 26B verifies.
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+"""
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from typing import Any
+
+import httpx
+
+WORKER_BACKENDS = ("genie", "ernie")
+
+DEFAULT_CONDUCTOR_URL = os.environ.get(
+    "FACTORY_CONDUCTOR_URL", "http://127.0.0.1:8004/v1"
+).rstrip("/")
+DEFAULT_CONDUCTOR_MODEL = os.environ.get("FACTORY_CONDUCTOR_MODEL", "shinrai-fast")
+CONDUCTOR_TIMEOUT = float(os.environ.get("FACTORY_CONDUCTOR_TIMEOUT", "12"))
+
+
+@dataclass(frozen=True)
+class FactoryExtractionPlan:
+    worker: str  # genie | ernie
+    complexity: str  # simple | complex
+    part_family: str  # plate | shaft | bracket | unknown
+    max_vision_pages: int
+    source: str  # conductor | heuristic
+
+
+def conductor_enabled() -> bool:
+    return os.environ.get("FACTORY_CONDUCTOR", "1") != "0"
+
+
+def _heuristic_plan(ocr_text: str, page_count: int, source_name: str) -> FactoryExtractionPlan:
+    text = (ocr_text or "").lower()
+    name = (source_name or "").lower()
+    complex_hints = (
+        "bend",
+        "曲げ",
+        "bracket",
+        "ブラケット",
+        "sheet",
+        "板金",
+        "l型",
+        "complex",
+    )
+    is_complex = page_count > 1 or any(h in text or h in name for h in complex_hints)
+    if "軸" in text or "welle" in text or "shaft" in text:
+        family = "shaft"
+    elif "ブラケット" in text or "bracket" in text or "曲げ" in text:
+        family = "bracket"
+    elif "板" in text or "plate" in text or "t=" in text or "厚" in text:
+        family = "plate"
+    else:
+        family = "unknown"
+    max_pages = min(page_count, 4 if is_complex else 2)
+    return FactoryExtractionPlan(
+        worker=os.environ.get("FACTORY_WORKER_DEFAULT", "genie"),
+        complexity="complex" if is_complex else "simple",
+        part_family=family,
+        max_vision_pages=max(1, max_pages),
+        source="heuristic",
+    )
+
+
+_PLAN_SYSTEM = """You are the SHINRAI Factory Conductor (Fugu-style). Classify ONE sketch upload.
+Reply with ONLY compact JSON:
+{"worker":"genie"|"ernie","complexity":"simple"|"complex","part_family":"plate"|"shaft"|"bracket"|"unknown","max_vision_pages":1-4}
+- worker=genie for typical JA manufacturing drawings (default).
+- worker=ernie only when the OCR hints at extremely dense title blocks.
+- complexity=complex for multi-page, sheet metal, bends, many holes.
+- max_vision_pages: 1 for simple single-view; up to 4 for complex (32K ctx budget).
+Judge OCR + page count only. JSON only."""
+
+
+async def plan_factory_extraction(
+    ocr_text: str,
+    *,
+    page_count: int,
+    source_name: str = "",
+) -> FactoryExtractionPlan:
+    """E4B Worker plan with deterministic heuristic fallback."""
+    fallback = _heuristic_plan(ocr_text, page_count, source_name)
+    if not conductor_enabled():
+        return fallback
+
+    snippet = (ocr_text or "")[:3500]
+    user = (
+        f"source_filename: {source_name or 'unknown'}\n"
+        f"page_count: {page_count}\n"
+        f"ocr_excerpt:\n{snippet}"
+    )
+    url = f"{DEFAULT_CONDUCTOR_URL}/chat/completions"
+    payload: dict[str, Any] = {
+        "model": DEFAULT_CONDUCTOR_MODEL,
+        "messages": [
+            {"role": "system", "content": _PLAN_SYSTEM},
+            {"role": "user", "content": user},
+        ],
+        "response_format": {"type": "json_object"},
+        "temperature": 0,
+        "max_tokens": 160,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=CONDUCTOR_TIMEOUT) as client:
+            resp = await client.post(url, json=payload)
+            resp.raise_for_status()
+            body = resp.json()
+        content = body["choices"][0]["message"].get("content") or "{}"
+        parsed = json.loads(content)
+        worker = str(parsed.get("worker") or fallback.worker).lower()
+        if worker not in WORKER_BACKENDS:
+            worker = fallback.worker
+        complexity = "complex" if parsed.get("complexity") == "complex" else "simple"
+        family = str(parsed.get("part_family") or fallback.part_family)
+        if family not in ("plate", "shaft", "bracket", "unknown"):
+            family = fallback.part_family
+        max_pages = int(parsed.get("max_vision_pages") or fallback.max_vision_pages)
+        max_pages = max(1, min(max_pages, page_count or 1, 4))
+        return FactoryExtractionPlan(
+            worker=worker,
+            complexity=complexity,
+            part_family=family,
+            max_vision_pages=max_pages,
+            source="conductor",
+        )
+    except Exception:
+        return fallback
+
+
+async def probe_worker_backend(backend: str) -> bool:
+    """Health-check a VLM worker endpoint (fail-soft)."""
+    b = backend.strip().lower()
+    if b == "genie":
+        base = os.environ.get("FACTORY_GENIE_VL_URL", "http://127.0.0.1:8008/v1").rstrip("/")
+    elif b == "ernie":
+        base = os.environ.get("FACTORY_ERNIE_VL_URL", "http://127.0.0.1:8007/v1").rstrip("/")
+    else:
+        return False
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            resp = await client.get(f"{base}/models")
+            return resp.status_code < 400
+    except Exception:
+        return False
+
+
+async def resolve_worker_backend(plan: FactoryExtractionPlan) -> str:
+    """Pick a live worker backend; prefer plan.worker then alternate."""
+    order = [plan.worker, "genie" if plan.worker == "ernie" else "ernie"]
+    seen: set[str] = set()
+    for b in order:
+        if b in seen or b not in WORKER_BACKENDS:
+            continue
+        seen.add(b)
+        if await probe_worker_backend(b):
+            return b
+    return plan.worker

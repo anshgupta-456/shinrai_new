@@ -38,9 +38,9 @@ from factory_kernel.ir import parse_sketch_ir  # noqa: E402
 from factory_kernel.verify import verify_sketch_ir  # noqa: E402
 
 try:
-    from extract_hybrid import extract_sketch_hybrid_verified  # noqa: E402
+    from factory_pipeline import run_factory_fugu_pipeline  # noqa: E402
 except ImportError:
-    extract_sketch_hybrid_verified = None  # type: ignore[misc, assignment]
+    run_factory_fugu_pipeline = None  # type: ignore[misc, assignment]
 
 VISION_BACKENDS = ("gemma", "ernie", "genie")
 
@@ -168,8 +168,8 @@ async def eval_sample_hybrid(
     job_dir = work_dir / sample_id
     job_dir.mkdir(parents=True, exist_ok=True)
 
-    if extract_sketch_hybrid_verified is None:
-        return {"id": sample_id, "ok": False, "status": "failed", "notes": ["extract_hybrid not importable"]}
+    if run_factory_fugu_pipeline is None:
+        return {"id": sample_id, "ok": False, "status": "failed", "notes": ["factory_pipeline not importable"]}
 
     ingest_payload: dict[str, Any] = {"chunks": [], "regions": []}
     ingest_error: str | None = None
@@ -210,14 +210,13 @@ async def eval_sample_hybrid(
         # Per-page OCR is not available without re-ingest; use filename order + full-doc OCR density
         page_scores.append({"page": i + 1, "path": img.name, "score": score_page_for_drawing(ocr_text) / max(len(vision_images), 1)})
 
-    result = await extract_sketch_hybrid_verified(
+    result = await run_factory_fugu_pipeline(
         pdf,
         tenant_id=tenant_id,
         product=product,
-        genius_url=genius_url,
         ingest_url=ingest_url,
         vision_images=vision_images,
-        max_redo=max_redo,
+        source_name=pdf.name,
     )
 
     report = None

@@ -186,28 +186,23 @@ services:
     environment:
       FACTORY_RENDER_URL: http://factory-render:8421
       FACTORY_INGEST_URL: http://ingest:8209
-      # Sketch vision: the SINGLE GENIUS (26B-A4B QAT + mmproj on :8003) reads sketches.
-      # A/B-proven 2026-07-02 vs the dedicated 12B (:8005): 26B found plate+holes,
-      # was faster, and parsed the JA phi-disk the 12B broke on — so the extra 12B
-      # server was retired (~8GB VRAM back). ops/ws-factory-vision-12b.sh remains
-      # as an escape hatch if a deployment's genius ever lacks an mmproj. Override
-      # per deployment via SHINRAI_FACTORY_VISION_URL / SHINRAI_FACTORY_VISION_MODEL.
+      # Fugu Factory: Worker VLM (genie/ernie) extracts; 26B on :8003 qa_reverify only.
       FACTORY_GENIUS_URL: ${SHINRAI_FACTORY_VISION_URL:-http://host.docker.internal:8003/v1}
-      FACTORY_VISION_MODEL: ${SHINRAI_FACTORY_VISION_MODEL:-shinrai-genius}
+      FACTORY_QA_URL: ${FACTORY_QA_URL:-http://host.docker.internal:8003/v1}
+      FACTORY_QA_MODEL: ${FACTORY_QA_MODEL:-shinrai-genius}
+      FACTORY_CONDUCTOR_URL: ${FACTORY_CONDUCTOR_URL:-http://host.docker.internal:8004/v1}
+      FACTORY_CONDUCTOR_MODEL: ${FACTORY_CONDUCTOR_MODEL:-shinrai-fast}
+      FACTORY_WORKER_DEFAULT: ${FACTORY_WORKER_DEFAULT:-genie}
       # Neural mesh preview (TRELLIS.2) — opt-in via SHINRAI_FACTORY_MESH_URL in product.env
-      # during GPU eval window (bash ops/ws-gpu-mesh-window.sh start). Unset = disabled.
       FACTORY_MESH_URL: ${SHINRAI_FACTORY_MESH_URL:-}
-      # Unlimited-OCR doc lane (baidu/Unlimited-OCR) — same stack as Corporate/Education ingest.
       FACTORY_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-http://shinrai-unlimited-ocr:9010}
-      # Vision backend: gemma (default 26B genius :8003) | ernie (eval window :8007)
-      FACTORY_VISION_BACKEND: ${FACTORY_VISION_BACKEND:-gemma}
+      FACTORY_VISION_BACKEND: ${FACTORY_VISION_BACKEND:-genie}
       FACTORY_ERNIE_VL_URL: ${FACTORY_ERNIE_VL_URL:-http://host.docker.internal:8007/v1}
       FACTORY_ERNIE_VL_MODEL: ${FACTORY_ERNIE_VL_MODEL:-baidu/ERNIE-4.5-VL-28B-A3B-Thinking}
-      # Genie Sim C-lane (AgiBot InternVL2.5) — eval only :8008
       FACTORY_GENIE_VL_URL: ${FACTORY_GENIE_VL_URL:-http://host.docker.internal:8008/v1}
       FACTORY_GENIE_VL_MODEL: ${FACTORY_GENIE_VL_MODEL:-/mnt/e/models/genie/InternVL2_5-8B-AWQ}
-      FACTORY_VERIFY_REDO: ${FACTORY_VERIFY_REDO:-1}
-      FACTORY_VERIFY_MAX_REDO: ${FACTORY_VERIFY_MAX_REDO:-1}
+      FACTORY_VERIFY_REDO: "0"
+      FACTORY_VERIFY_MAX_REDO: "0"
       FACTORY_DATA_DIR: /data/jobs
     volumes:
       - factory-jobs:/data/jobs
