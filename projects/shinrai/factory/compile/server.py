@@ -63,6 +63,13 @@ def compile_cad(req: CompileRequest) -> JSONResponse:
 
     step_ok = step_path.is_file() and step_path.stat().st_size > 64
     dxf_ok = dxf_path.is_file() and dxf_path.stat().st_size > 32
+    ap242 = False
+    if step_ok:
+        try:
+            head = step_path.read_text(encoding="utf-8", errors="ignore")[:4096]
+            ap242 = "AP242" in head or "ap242" in head.lower()
+        except OSError:
+            ap242 = False
     if not step_ok:
         detail = (proc.stderr or proc.stdout or "cadquery compile failed").strip()[:2000]
         raise HTTPException(status_code=422, detail=detail)
@@ -72,6 +79,9 @@ def compile_cad(req: CompileRequest) -> JSONResponse:
             "job_id": job_id,
             "step_path": str(step_path),
             "dxf_path": str(dxf_path) if dxf_ok else None,
+            "step_ok": step_ok,
+            "dxf_ok": dxf_ok,
+            "ap242": ap242,
             "stderr": (proc.stderr or "").strip()[:500] or None,
         }
     )

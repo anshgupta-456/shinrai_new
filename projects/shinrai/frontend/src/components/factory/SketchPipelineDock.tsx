@@ -117,6 +117,12 @@ export function SketchPipelineDock({ messages, locale }: { messages: Messages; l
             </header>
 
             <p className="sketch-pipeline-dock-subtitle">{subtitle}</p>
+            {snap.docLane && snap.stage === "extracting" && (
+                <p className="sketch-pipeline-dock-doclane text-xs opacity-80">
+                    {messages.factoryPipelineDocLane}: <span className="font-medium">{snap.docLane}</span>
+                    {snap.docPages != null && snap.docPages > 0 ? ` · ${snap.docPages}p` : ""}
+                </p>
+            )}
 
             <ol className="sketch-pipeline-steps">
                 {STEPS.map((step, i) => {

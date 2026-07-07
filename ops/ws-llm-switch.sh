@@ -2,18 +2,19 @@
 # ws-llm-switch.sh — the ONE place to switch which GPU chat model serves :8003 (the 48GB card).
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 #
-# WS LAW: run ONE primary GPU chat model at a time (the genius + the qwopus fast-lane are the only
-# sanctioned CO-RESIDENT pair — the live product). embed (:8220) + rerank (:8221) ALWAYS stay up.
+# WS LAW: the live product co-resides genius (:8003) + qwopus (:8004) + qwen9b vision (:8009).
+# Eval modes stop ALL chat models (mutual exclusion). embed (:8220) + rerank (:8221) ALWAYS stay up.
 # Every `switch` STOPS ALL chat models first (true mutual exclusion), then starts the chosen one.
 #
 # MODEL REGISTRY (add a model = add one case below + one line in `list`):
-#   product   Gemma-4 26B-A4B QAT genius (:8003) + Qwopus 4B fast-lane (:8004) — THE LIVE PRODUCT.
+#   product   Gemma-4 26B-A4B QAT genius (:8003) + Qwopus 4B (:8004) + Qwen3.5-9B vision (:8009).
 #   genius    Gemma-4 26B-A4B QAT genius only (:8003). The correctness brain (text+vision+voice, JA-深).
 #   qwopus    Qwopus 4B fast-lane only (:8004). Low-stakes synthesis / web-research / triage.
 #   north     Cohere North-Mini-Code (:8003). Eval alternate (coding).
 #   coder     gemma-4-12B-coder (fable5/composer2.5) (:8003). DEV/EVAL coding alternate.
 #             ⚠ NOT a product genius: English-only (no JA → fails the moat) + NOT safety-aligned.
 #             Use for kaizen/forge dev loops + coding evals ONLY — never wired to tenant surfaces.
+#   qwen9b    Qwen3.5-9B vision fast tier only (:8009). Doc OCR + Factory SketchIR Worker.
 #   dev       CO-RESIDENT: qwopus 4B in the genius slot (:8003 + alias llm-genius) + qwopus fast-lane
 #             (:8004) + the 12B coder (:8005). The 26B is OFF, so the live product keeps running on the
 #             4B (degraded JA-depth — see §4 genius-switch eval) while the coder serves open-codex on the
@@ -48,9 +49,10 @@ QWOPUS_CONTAINER=llm-qwopus
 QWOPUS_GENIUS_CONTAINER=llm-qwopus-genius   # `dev` mode: qwopus serving the GENIUS slot (:8003 + alias llm-genius)
 NORTH_CONTAINER=llm-north-code
 CODER_CONTAINER=llm-coder
+QWEN9B_CONTAINER=llm-qwen9b
 CODER_DEV_PORT="${CODER_DEV_PORT:-8005}"     # `dev` mode runs the coder here (co-resident; product owns :8003/:8004)
 # every GPU chat container the switcher owns (mutual exclusion stops them all):
-CHAT_CONTAINERS=("$GENIUS_CONTAINER" "$QWOPUS_CONTAINER" "$QWOPUS_GENIUS_CONTAINER" "$NORTH_CONTAINER" "$CODER_CONTAINER")
+CHAT_CONTAINERS=("$GENIUS_CONTAINER" "$QWOPUS_CONTAINER" "$QWOPUS_GENIUS_CONTAINER" "$NORTH_CONTAINER" "$CODER_CONTAINER" "$QWEN9B_CONTAINER")
 
 # north (eval alternate) specifics
 NORTH_ARCHIVE="${NORTH_ARCHIVE_DIR:-/mnt/e/ai/models/north-mini-code-gguf}"
@@ -74,7 +76,7 @@ ensure_retrieval_stack() {
 stop_all_chat() {
   log "stopping all chat models (mutual exclusion)…"
   docker stop "$GENIUS_CONTAINER" >/dev/null 2>&1 || true   # compose-managed 26B → stop (not rm)
-  for c in "$QWOPUS_CONTAINER" "$QWOPUS_GENIUS_CONTAINER" "$NORTH_CONTAINER" "$CODER_CONTAINER"; do
+  for c in "$QWOPUS_CONTAINER" "$QWOPUS_GENIUS_CONTAINER" "$NORTH_CONTAINER" "$CODER_CONTAINER" "$QWEN9B_CONTAINER"; do
     docker rm -f "$c" >/dev/null 2>&1 || true
   done
 }
@@ -104,6 +106,13 @@ start_qwopus() {
   # run via `bash` (it is committed 644, not +x) — require EXISTENCE, not the exec bit.
   [[ -f "$snap" ]] || die "ws-qwopus-fastlane.sh missing at $snap"
   log "starting Qwopus fast-lane (:8004) via ws-qwopus-fastlane.sh…"
+  bash "$snap"
+}
+
+start_qwen9b() {
+  local snap="$REPO/ops/ws-qwen9b-vision.sh"
+  [[ -f "$snap" ]] || die "ws-qwen9b-vision.sh missing at $snap"
+  log "starting Qwen3.5-9B vision fast tier (:8009) via ws-qwen9b-vision.sh…"
   bash "$snap"
 }
 
@@ -171,16 +180,17 @@ record() { mkdir -p "$(dirname "$ACTIVE_FILE")"; echo "$1" >"$ACTIVE_FILE"; }
 show_status() {
   echo "active (recorded): $( [[ -f "$ACTIVE_FILE" ]] && cat "$ACTIVE_FILE" || echo unknown )"
   echo "chat endpoint:     http://127.0.0.1:${CHAT_PORT}/v1"
-  docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' | grep -E "NAMES|${GENIUS_CONTAINER}|${QWOPUS_CONTAINER}|${QWOPUS_GENIUS_CONTAINER}|${NORTH_CONTAINER}|${CODER_CONTAINER}|llm-embed|llm-rerank" || true
+  docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' | grep -E "NAMES|${GENIUS_CONTAINER}|${QWOPUS_CONTAINER}|${QWOPUS_GENIUS_CONTAINER}|${NORTH_CONTAINER}|${CODER_CONTAINER}|${QWEN9B_CONTAINER}|llm-embed|llm-rerank" || true
   nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader 2>/dev/null || true
 }
 
 list_models() {
   cat <<'L'
 registered models (ws-llm-switch.sh <name>):
-  product   genius (:8003) + qwopus (:8004)            THE LIVE PRODUCT (default)
+  product   genius (:8003) + qwopus (:8004) + qwen9b (:8009)   THE LIVE PRODUCT (default)
   genius    Gemma-4 26B-A4B QAT genius (:8003)         correctness brain, JA-深, vision
   qwopus    Qwopus 4B fast-lane (:8004)                low-stakes synthesis / web-research
+  qwen9b    Qwen3.5-9B vision (:8009)                  doc OCR + Factory SketchIR Worker (TurboQuant KV)
   north     Cohere North-Mini-Code (:8003)             eval alternate (coding)
   coder     gemma-4-12B-coder (:8003)                  DEV/EVAL coding only — English, NOT safety-aligned, never product
   dev       qwopus-as-genius (:8003) + qwopus (:8004)
@@ -189,13 +199,14 @@ L
 }
 
 case "${1:-status}" in
-  product)            stop_all_chat; start_genius; start_qwopus; record product;  show_status ;;
+  product)            stop_all_chat; start_genius; start_qwopus; start_qwen9b; record product;  show_status ;;
   genius|gemma|shinrai-genius) stop_all_chat; start_genius; record genius;        show_status ;;
   qwopus|fastlane|fast)        stop_all_chat; start_qwopus; record qwopus;        show_status ;;
+  qwen9b|qwen35|qwen-9b)       stop_all_chat; start_qwen9b; record qwen9b;        show_status ;;
   north|north-mini-code)       stop_all_chat; start_north;  record north;         show_status ;;
   coder|gemma-coder|gemma4-coder) stop_all_chat; start_coder; record coder;       show_status ;;
   dev|coresident|coder-live)      stop_all_chat; start_dev;   record dev;          show_status ;;
   status)             show_status ;;
   list)               list_models ;;
-  *) die "usage: $0 {product|genius|qwopus|north|coder|dev|status|list}" ;;
+  *) die "usage: $0 {product|genius|qwopus|qwen9b|north|coder|dev|status|list}" ;;
 esac

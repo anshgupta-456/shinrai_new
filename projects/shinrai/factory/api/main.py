@@ -70,8 +70,11 @@ GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", os.environ.get("SHINRAI_GENIUS
 MESH_URL = os.environ.get("FACTORY_MESH_URL", "").strip().rstrip("/")
 FACTORY_MESH_ENABLED = bool(MESH_URL)
 MAX_UPLOAD = int(os.environ.get("FACTORY_MAX_UPLOAD", str(10 * 1024 * 1024)))
-PIPELINE_TIMEOUT_S = float(os.environ.get("FACTORY_PIPELINE_TIMEOUT", "540"))
-FACTORY_MAX_SKETCH_PAGES = int(os.environ.get("FACTORY_MAX_SKETCH_PAGES", "8"))
+PIPELINE_TIMEOUT_S = float(os.environ.get("FACTORY_PIPELINE_TIMEOUT", "1800"))
+_PIXELRAG_MAX_PAGES = int(os.environ.get("FACTORY_PIXELRAG_MAX_PAGES", "20"))
+FACTORY_MAX_SKETCH_PAGES = int(
+    os.environ.get("FACTORY_MAX_SKETCH_PAGES", str(_PIXELRAG_MAX_PAGES))
+)
 FACTORY_SKETCH_RENDER_DPI = int(os.environ.get("FACTORY_SKETCH_RENDER_DPI", "200"))
 
 
@@ -109,6 +112,40 @@ class JobRecord(BaseModel):
     spec_text: dict[str, str] | None = None
     email_context: str | None = None
     mesh_available: bool = False
+    doc_lane: str | None = None
+    doc_pages: int | None = None
+    doc_chars: int | None = None
+
+
+def _doc_provenance_from_ir(ir_dict: dict[str, Any] | None) -> dict[str, Any]:
+    if not ir_dict:
+        return {}
+    meta = ir_dict.get("metadata")
+    if not isinstance(meta, dict):
+        return {}
+    out: dict[str, Any] = {}
+    fugu = meta.get("fugu")
+    if isinstance(fugu, dict) and fugu.get("doc_lane"):
+        out["doc_lane"] = str(fugu["doc_lane"])
+    doc = meta.get("doc_markdown")
+    if isinstance(doc, dict):
+        out.update({k: v for k, v in doc.items() if k in ("lane", "page_count", "baseline_chars", "fused_pages")})
+        if doc.get("lane") and "doc_lane" not in out:
+            out["doc_lane"] = str(doc["lane"])
+    if meta.get("doc_markdown_lane"):
+        out.setdefault("doc_lane", str(meta["doc_markdown_lane"]))
+    return out
+
+
+def _apply_doc_provenance(job: JobRecord, ir_dict: dict[str, Any] | None) -> None:
+    prov = _doc_provenance_from_ir(ir_dict)
+    if not prov:
+        return
+    job.doc_lane = str(prov.get("doc_lane") or prov.get("lane") or "") or None
+    pc = prov.get("page_count")
+    job.doc_pages = int(pc) if pc is not None else None
+    bc = prov.get("baseline_chars") or prov.get("doc_chars")
+    job.doc_chars = int(bc) if bc is not None else None
 
 
 async def _finalize_job_from_ir(job: JobRecord, job_dir: Path, ir_dict: dict[str, Any]) -> JSONResponse:
@@ -334,7 +371,9 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
         job.errors = result.errors
         job.clarify = [c.model_dump() for c in result.clarify]
         if result.ir:
-            job.ir = result.ir.model_dump()
+            ir_dict = result.ir.model_dump()
+            job.ir = ir_dict
+            _apply_doc_provenance(job, ir_dict)
             meta = result.ir.metadata or {}
             if isinstance(meta, dict) and meta.get("verify_report"):
                 job.verify_report = meta["verify_report"]
@@ -347,7 +386,9 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
         _save_job(job)
         return
     assert result.ir is not None
-    job.ir = result.ir.model_dump()
+    ir_dict = result.ir.model_dump()
+    job.ir = ir_dict
+    _apply_doc_provenance(job, ir_dict)
 
 
 async def _render_pdf_pages_for_job(job_dir: Path, pdf_path: Path) -> list[Path]:
@@ -415,9 +456,19 @@ async def _run_upload_pipeline(job_id: str, tenant_id: str, product: str) -> Non
         )
         print(f"[factory] job={job_id} extract done ok={result.ok}", flush=True)
         if result.ir:
+            ir_dict = result.ir.model_dump()
+            _apply_doc_provenance(job, ir_dict)
             meta = result.ir.metadata or {}
             if isinstance(meta, dict) and meta.get("verify_report"):
                 job.verify_report = meta["verify_report"]
+            fugu = meta.get("fugu") if isinstance(meta, dict) else {}
+            if isinstance(fugu, dict) and fugu.get("doc_lane"):
+                print(
+                    f"[factory] job={job_id} doc_lane={fugu.get('doc_lane')} "
+                    f"pages={job.doc_pages} chars={job.doc_chars}",
+                    flush=True,
+                )
+            _save_job(job)
         if not result.ok:
             # Soft-only clarifies (hole positions estimated, finish/material notes,
             # corner radius, through-vs-tapped) do NOT block: a genius still emits a

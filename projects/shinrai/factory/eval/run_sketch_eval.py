@@ -223,6 +223,58 @@ async def eval_hybrid(
     return len(notes) == 0, notes
 
 
+async def eval_api_upload(
+    image_path: Path,
+    expected: dict[str, Any],
+    *,
+    factory_url: str,
+    tenant_id: str,
+    timeout_s: float = 420.0,
+) -> tuple[bool, list[str]]:
+    """Full e2e: upload PNG → Fugu pipeline → SketchIR → SCAD/STEP."""
+    headers = {"X-Shinrai-Tenant": tenant_id, "X-Shinrai-Product": "factory"}
+    notes: list[str] = []
+    async with httpx.AsyncClient(timeout=timeout_s) as client:
+        data = image_path.read_bytes()
+        files = {"file": (image_path.name, data, "image/png")}
+        resp = await client.post(f"{factory_url.rstrip('/')}/jobs", headers=headers, files=files)
+        if resp.status_code not in (200, 202):
+            return False, [f"upload {resp.status_code}: {resp.text[:200]}"]
+        job = resp.json()
+        job_id = job["id"]
+        import time as _time
+
+        deadline = _time.monotonic() + timeout_s
+        while _time.monotonic() < deadline:
+            g = await client.get(f"{factory_url.rstrip('/')}/jobs/{job_id}", headers=headers)
+            g.raise_for_status()
+            job = g.json()
+            st = job.get("status")
+            if st in {"ready", "failed", "needs_clarify"}:
+                break
+            await asyncio.sleep(2.0)
+        st = job.get("status")
+        if st != "ready":
+            notes.append(f"status={st}")
+            for c in job.get("clarify") or []:
+                if isinstance(c, dict):
+                    notes.append(f"clarify:{c.get('code', '?')}")
+        scad = job.get("scad") or ""
+        if len(scad) < 20:
+            notes.append("empty scad")
+        else:
+            notes.extend(_check_scad(scad, expected))
+        ir = job.get("ir") or {}
+        notes.extend(_check_dims(ir, expected))
+        if job.get("step_available"):
+            notes.append("step:ok")
+        if job.get("spec_text"):
+            notes.append("spec:ok")
+        hard = [n for n in notes if n not in ("step:ok", "spec:ok") and not n.startswith("spec:")]
+        ok = st == "ready" and len(scad) >= 40 and not hard
+        return ok, notes
+
+
 def eval_api_from_ir(
     ir_path: Path,
     expected: dict[str, Any],
@@ -310,10 +362,10 @@ async def run_handwritten_eval(args: argparse.Namespace) -> int:
     manifest = load_manifest(dataset_root)
     gate_raw = args.gate.strip().lower()
     if gate_raw == "all":
-        gates = {"ir", "ocr", "api", "hybrid"}
+        gates = {"ir", "ocr", "api", "hybrid", "upload"}
     else:
         gates = {g.strip() for g in gate_raw.split(",") if g.strip()}
-        allowed = {"ir", "ocr", "api", "hybrid"}
+        allowed = {"ir", "ocr", "api", "hybrid", "upload"}
         unknown = gates - allowed
         if unknown:
             raise SystemExit(f"unknown gates: {unknown}")
@@ -358,6 +410,17 @@ async def run_handwritten_eval(args: argparse.Namespace) -> int:
             ok, notes = eval_api_from_ir(ir, expected, factory_url=factory_url)
             tag = "PASS" if ok else "FAIL"
             print(f"  [{tag}] {sid}/api")
+            if not ok:
+                sample_ok = False
+                for n in notes:
+                    print(f"         {n}")
+
+        if "upload" in gates:
+            ok, notes = await eval_api_upload(
+                img, expected, factory_url=factory_url, tenant_id=tenant_id
+            )
+            tag = "PASS" if ok else "FAIL"
+            print(f"  [{tag}] {sid}/upload")
             if not ok:
                 sample_ok = False
                 for n in notes:
@@ -422,7 +485,7 @@ def main() -> int:
     parser.add_argument(
         "--gate",
         default=os.environ.get("FACTORY_EVAL_GATE", "all"),
-        help="all | ir | ocr | api | hybrid | comma list e.g. ir,ocr,api",
+        help="all | ir | ocr | api | upload | hybrid | comma list",
     )
     parser.add_argument("--ingest-url", default=None)
     parser.add_argument("--factory-url", default=None)

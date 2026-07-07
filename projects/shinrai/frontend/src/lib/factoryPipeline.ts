@@ -16,6 +16,8 @@ export type SketchPipelineSnapshot = {
     elapsedMs: number;
     errors?: string[];
     active: boolean;
+    docLane?: string | null;
+    docPages?: number | null;
 };
 
 const STAGE_ORDER: SketchPipelineStage[] = ["accepted", "extracting", "emitting", "rendering", "ready"];
@@ -84,6 +86,8 @@ export function publishSketchPipelineProgress(job: FactoryJob, elapsedMs: number
         elapsedMs,
         errors: job.errors,
         active: true,
+        docLane: job.doc_lane ?? null,
+        docPages: job.doc_pages ?? null,
     };
     window.dispatchEvent(new CustomEvent(SKETCH_PIPELINE_PROGRESS, { detail: snapshot }));
 }
@@ -97,6 +101,8 @@ export function publishSketchPipelineEnd(job: FactoryJob, elapsedMs: number, sou
         elapsedMs,
         errors: job.errors,
         active: false,
+        docLane: job.doc_lane ?? null,
+        docPages: job.doc_pages ?? null,
     };
     window.dispatchEvent(new CustomEvent(SKETCH_PIPELINE_END, { detail: snapshot }));
 }

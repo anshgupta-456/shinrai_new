@@ -32,6 +32,8 @@ def resolve_vision_url(override_url: str | None = None) -> str:
         return os.environ.get("FACTORY_GENIE_VL_URL", "http://127.0.0.1:8008/v1").rstrip("/")
     if backend in ("ernie", "ernie-vl", "ernie4.5"):
         return os.environ.get("FACTORY_ERNIE_VL_URL", "http://127.0.0.1:8007/v1").rstrip("/")
+    if backend in ("qwen9b", "qwen35", "qwen3.5", "qwen-9b"):
+        return os.environ.get("FACTORY_QWEN9B_VL_URL", "http://llm-qwen9b:8080/v1").rstrip("/")
     return (override_url or DEFAULT_GENIUS_URL).rstrip("/")
 
 
@@ -45,6 +47,8 @@ def resolve_vision_model(override_model: str | None = None) -> str:
         return override_model or os.environ.get(
             "FACTORY_ERNIE_VL_MODEL", "baidu/ERNIE-4.5-VL-28B-A3B-Thinking"
         )
+    if backend in ("qwen9b", "qwen35", "qwen3.5", "qwen-9b"):
+        return override_model or os.environ.get("FACTORY_QWEN9B_VL_MODEL", "qwen35-9b-vision")
     return override_model or DEFAULT_MODEL
 
 # The 26B genius emits its chain-of-thought as CONTENT on hard multi-view drawings
@@ -541,6 +545,14 @@ async def extract_sketch_ir(
         return await extract_sketch_ir_genie(
             image_path,
             genie_url=resolve_vision_url(genius_url),
+            model=resolve_vision_model(model),
+        )
+    if backend in ("qwen9b", "qwen35", "qwen3.5", "qwen-9b"):
+        from extract_sketch_qwen9b import extract_sketch_ir_qwen9b
+
+        return await extract_sketch_ir_qwen9b(
+            image_path,
+            qwen9b_url=resolve_vision_url(genius_url),
             model=resolve_vision_model(model),
         )
 

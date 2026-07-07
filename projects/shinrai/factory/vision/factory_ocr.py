@@ -21,6 +21,11 @@ UNLIMITED_OCR_URL = os.environ.get(
     "FACTORY_UNLIMITED_OCR_URL", os.environ.get("SHINRAI_UNLIMITED_OCR_URL", "")
 ).strip().rstrip("/")
 UNLIMITED_OCR_TIMEOUT = float(os.environ.get("FACTORY_UNLIMITED_OCR_TIMEOUT", "180"))
+QWEN9B_DOC_URL = os.environ.get(
+    "FACTORY_QWEN9B_DOC_URL", os.environ.get("SHINRAI_QWEN9B_DOC_URL", "")
+).strip().rstrip("/")
+QWEN9B_DOC_TIMEOUT = float(os.environ.get("FACTORY_QWEN9B_DOC_TIMEOUT", "300"))
+DOC_LANE = os.environ.get("FACTORY_DOC_LANE", "pixelrag").strip().lower()
 
 
 def ocr_source_path(image_path: Path, vision_images: list[Path] | None) -> Path:
@@ -52,6 +57,85 @@ async def unlimited_ocr_markdown(image_path: Path) -> str | None:
         return None
 
 
+async def qwen9b_doc_markdown(image_path: Path, *, vision_pages: list[Path] | None = None) -> str | None:
+    """Fast-tier VLM markdown (Qwen3.5-9B). Prefers rendered page PNGs for PDFs."""
+    if not QWEN9B_DOC_URL:
+        return None
+    from doc_vision_markdown import doc_to_markdown
+
+    paths = vision_pages if vision_pages else [image_path]
+    base = QWEN9B_DOC_URL if QWEN9B_DOC_URL.endswith("/v1") else f"{QWEN9B_DOC_URL}/v1"
+    try:
+        return await doc_to_markdown(paths, doc_url=base)
+    except Exception:
+        return None
+
+
+async def pixelrag_doc_markdown_lane(
+    image_path: Path,
+    *,
+    vision_pages: list[Path] | None = None,
+) -> tuple[str | None, str, dict[str, Any]]:
+    """PixelRAG lane: Unlimited-OCR baseline + per-page Qwen9B pixel fusion."""
+    from pixelrag_doc import pixelrag_doc_markdown
+
+    md, meta = await pixelrag_doc_markdown(image_path, vision_pages=vision_pages)
+    if md:
+        lane = str(meta.get("lane") or "pixelrag")
+        if meta.get("fallback") == "unlimited-ocr-only":
+            return md, "unlimited-ocr", meta
+        return md, lane, meta
+    return None, "", {}
+
+
+async def hybrid_doc_markdown(
+    image_path: Path,
+    *,
+    vision_pages: list[Path] | None = None,
+) -> tuple[str | None, str]:
+    """Return (markdown, lane).
+
+    FACTORY_DOC_LANE:
+      pixelrag (default) — UOCR baseline + per-page Qwen9B fusion
+      qwen9b           — single-call VLM markdown
+      unlimited-ocr    — verbatim OCR only
+      hybrid           — qwen9b then unlimited-ocr (legacy)
+    """
+    lane = DOC_LANE
+    if lane == "pixelrag":
+        md, used, _px_meta = await pixelrag_doc_markdown_lane(image_path, vision_pages=vision_pages)
+        if md:
+            return md, used
+        md = await qwen9b_doc_markdown(image_path, vision_pages=vision_pages)
+        if md:
+            return md, "qwen9b"
+        md = await unlimited_ocr_markdown(image_path)
+        if md:
+            return md, "unlimited-ocr"
+        return None, ""
+    if lane == "qwen9b":
+        md = await qwen9b_doc_markdown(image_path, vision_pages=vision_pages)
+        if md:
+            return md, "qwen9b"
+        md = await unlimited_ocr_markdown(image_path)
+        if md:
+            return md, "unlimited-ocr"
+        return None, ""
+    if lane == "unlimited-ocr":
+        md = await unlimited_ocr_markdown(image_path)
+        if md:
+            return md, "unlimited-ocr"
+        return None, ""
+    # legacy hybrid
+    md = await qwen9b_doc_markdown(image_path, vision_pages=vision_pages)
+    if md:
+        return md, "qwen9b"
+    md = await unlimited_ocr_markdown(image_path)
+    if md:
+        return md, "unlimited-ocr"
+    return None, ""
+
+
 async def ingest_sketch(
     image_path: Path,
     *,
@@ -69,7 +153,7 @@ async def ingest_sketch(
         return resp.json()
 
 
-def enrich_payload_with_uocr(payload: dict[str, Any], markdown: str) -> dict[str, Any]:
+def enrich_payload_with_doc_md(payload: dict[str, Any], markdown: str, lane: str) -> dict[str, Any]:
     out = dict(payload)
     chunks = list(out.get("chunks") or [])
     chunks.insert(
@@ -78,14 +162,24 @@ def enrich_payload_with_uocr(payload: dict[str, Any], markdown: str) -> dict[str
             "text": markdown,
             "page_start": 1,
             "page_end": max(1, markdown.count("<PAGE>") + 1),
-            "source": "unlimited-ocr",
+            "source": lane,
         },
     )
     out["chunks"] = chunks
     out.setdefault("metadata", {})
     if isinstance(out["metadata"], dict):
-        out["metadata"]["unlimited_ocr"] = True
+        out["metadata"]["doc_markdown_lane"] = lane
+        if lane == "unlimited-ocr":
+            out["metadata"]["unlimited_ocr"] = True
+        elif lane == "qwen9b":
+            out["metadata"]["qwen9b_doc"] = True
+        elif lane == "pixelrag":
+            out["metadata"]["pixelrag_doc"] = True
     return out
+
+
+def enrich_payload_with_uocr(payload: dict[str, Any], markdown: str) -> dict[str, Any]:
+    return enrich_payload_with_doc_md(payload, markdown, "unlimited-ocr")
 
 
 def ocr_text_from_ingest(ingest_payload: dict[str, Any]) -> str:

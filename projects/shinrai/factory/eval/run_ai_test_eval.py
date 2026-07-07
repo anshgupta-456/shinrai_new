@@ -42,13 +42,15 @@ try:
 except ImportError:
     run_factory_fugu_pipeline = None  # type: ignore[misc, assignment]
 
-VISION_BACKENDS = ("gemma", "ernie", "genie")
+VISION_BACKENDS = ("gemma", "ernie", "genie", "qwen9b")
 
 
 def _backend_url(backend: str) -> str | None:
     b = backend.strip().lower()
     if b == "gemma":
         return os.environ.get("FACTORY_GENIUS_URL")
+    if b == "qwen9b":
+        return os.environ.get("FACTORY_QWEN9B_VL_URL", "http://127.0.0.1:8009/v1")
     if b == "ernie":
         return os.environ.get("FACTORY_ERNIE_VL_URL", "http://127.0.0.1:8007/v1")
     if b == "genie":
@@ -223,6 +225,8 @@ async def eval_sample_hybrid(
     scad_len = 0
     part_family = "unknown"
     verify_score = 0.0
+    doc_lane: str | None = None
+    doc_md: dict[str, Any] | None = None
     if result.ir is not None:
         ir_dict = result.ir.model_dump()
         meta = ir_dict.setdefault("metadata", {})
@@ -230,6 +234,9 @@ async def eval_sample_hybrid(
             meta.update(doc_ctx.to_metadata())
             if doc_ctx.spec_context():
                 meta["document_context_text"] = doc_ctx.spec_context()
+        fugu = meta.get("fugu") if isinstance(meta, dict) else {}
+        doc_lane = fugu.get("doc_lane") if isinstance(fugu, dict) else None
+        doc_md = meta.get("doc_markdown") if isinstance(meta, dict) else None
         report = verify_sketch_ir(result.ir, ocr_text=ocr_text)
         part_family = report.part_family
         verify_score = report.score
@@ -273,6 +280,9 @@ async def eval_sample_hybrid(
         "verify_score": round(verify_score, 3),
         "scad_bytes": scad_len,
         "vision_pages": len(vision_images),
+        "doc_lane": doc_lane,
+        "doc_pages": doc_md.get("page_count") if isinstance(doc_md, dict) else None,
+        "doc_chars": doc_md.get("doc_chars") if isinstance(doc_md, dict) else None,
         "page_scores": page_scores,
         "notes": notes[:8],
         "elapsed_s": round(time.monotonic() - t0, 2),
@@ -286,7 +296,7 @@ async def eval_sample_api(
     factory_url: str,
     tenant_id: str,
     poll_s: float = 2.0,
-    timeout_s: float = 420.0,
+    timeout_s: float = 660.0,
 ) -> dict[str, Any]:
     t0 = time.monotonic()
     sample_id = sample["id"]
@@ -318,6 +328,9 @@ async def eval_sample_api(
         verify = job.get("verify_report") or {}
         scad = job.get("scad") or ""
         ok = st == "ready" and len(scad) >= 40
+        clarify_codes = [
+            c.get("code") for c in (job.get("clarify") or []) if isinstance(c, dict)
+        ]
         return {
             "id": sample_id,
             "tier": sample.get("tier"),
@@ -327,7 +340,13 @@ async def eval_sample_api(
             "part_family": verify.get("part_family", "unknown"),
             "verify_score": verify.get("score", 0),
             "scad_bytes": len(scad),
-            "notes": (job.get("errors") or [])[:5],
+            "doc_lane": job.get("doc_lane"),
+            "doc_pages": job.get("doc_pages"),
+            "step_available": bool(job.get("step_available")),
+            "dxf_available": bool(job.get("dxf_available")),
+            "clarify_codes": clarify_codes,
+            "has_spec_text": bool(job.get("spec_text")),
+            "notes": (job.get("errors") or [])[:5] + [f"clarify:{c}" for c in clarify_codes[:3]],
             "job_id": job_id,
             "elapsed_s": round(time.monotonic() - t0, 2),
         }
@@ -360,6 +379,8 @@ def _tier_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 async def run_eval(args: argparse.Namespace) -> int:
+    if args.doc_lane:
+        os.environ["FACTORY_DOC_LANE"] = str(args.doc_lane).strip().lower()
     dataset = args.dataset.expanduser().resolve()
     manifest = _load_manifest(dataset)
     samples = manifest.get("samples") or []
@@ -513,7 +534,16 @@ def main() -> int:
     ap.add_argument("--genius-url", default=os.environ.get("FACTORY_GENIUS_URL"))
     ap.add_argument("--factory-url", default=os.environ.get("FACTORY_URL", "http://127.0.0.1:8420"))
     ap.add_argument("--dpi", type=int, default=int(os.environ.get("FACTORY_SKETCH_RENDER_DPI", "200")))
-    ap.add_argument("--max-pages", type=int, default=8)
+    ap.add_argument(
+        "--max-pages",
+        type=int,
+        default=int(os.environ.get("FACTORY_PIXELRAG_MAX_PAGES", "20")),
+    )
+    ap.add_argument(
+        "--doc-lane",
+        default=os.environ.get("FACTORY_DOC_LANE", "pixelrag"),
+        help="Doc markdown lane: pixelrag | qwen9b | unlimited-ocr | hybrid",
+    )
     ap.add_argument("--max-redo", type=int, default=int(os.environ.get("FACTORY_VERIFY_MAX_REDO", "1")))
     ap.add_argument("--local-render", action="store_true", help="Use PyMuPDF instead of ingest /render")
     ap.add_argument("--require-ready-rate", type=float, default=0.0)
@@ -521,7 +551,7 @@ def main() -> int:
         "--vision-backend",
         choices=list(VISION_BACKENDS),
         default="",
-        help="Single backend override: gemma (26B), ernie (ERNIE 4.5 VL), genie (AgiBot/InternVL lane)",
+        help="Single backend override: gemma (26B), qwen9b (9B fast tier), ernie, genie",
     )
     ap.add_argument(
         "--abc",

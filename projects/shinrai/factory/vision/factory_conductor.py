@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-WORKER_BACKENDS = ("genie", "ernie")
+WORKER_BACKENDS = ("qwen9b", "genie", "ernie")
 
 DEFAULT_CONDUCTOR_URL = os.environ.get(
     "FACTORY_CONDUCTOR_URL", "http://127.0.0.1:8004/v1"
@@ -20,20 +20,30 @@ DEFAULT_CONDUCTOR_MODEL = os.environ.get("FACTORY_CONDUCTOR_MODEL", "shinrai-fas
 CONDUCTOR_TIMEOUT = float(os.environ.get("FACTORY_CONDUCTOR_TIMEOUT", "12"))
 # InternVL2.5-8B-AWQ is capped at 8192 by vLLM regardless of --max-model-len.
 GENIE_CTX_BUDGET = int(os.environ.get("FACTORY_GENIE_MAX_LEN", "8192"))
+QWEN9B_CTX_BUDGET = int(os.environ.get("FACTORY_QWEN9B_MAX_LEN", "65536"))
 
 
-def _cap_vision_pages(max_pages: int, page_count: int) -> int:
+def _worker_ctx_budget(worker: str) -> int:
+    if worker.strip().lower() == "qwen9b":
+        return QWEN9B_CTX_BUDGET
+    return GENIE_CTX_BUDGET
+
+
+def _cap_vision_pages(max_pages: int, page_count: int, ctx_budget: int | None = None) -> int:
     """Keep VLM page fan-in inside the served context window."""
-    if GENIE_CTX_BUDGET <= 8192:
+    budget = ctx_budget if ctx_budget is not None else GENIE_CTX_BUDGET
+    if budget <= 8192:
         return min(max_pages, 1)
-    if GENIE_CTX_BUDGET <= 16384:
+    if budget <= 16384:
         return min(max_pages, 2)
+    if budget <= 32768:
+        return min(max_pages, 3)
     return min(max_pages, page_count or 1, 4)
 
 
 @dataclass(frozen=True)
 class FactoryExtractionPlan:
-    worker: str  # genie | ernie
+    worker: str  # qwen9b | genie | ernie
     complexity: str  # simple | complex
     part_family: str  # plate | shaft | bracket | unknown
     max_vision_pages: int
@@ -66,9 +76,10 @@ def _heuristic_plan(ocr_text: str, page_count: int, source_name: str) -> Factory
         family = "plate"
     else:
         family = "unknown"
-    max_pages = _cap_vision_pages(4 if is_complex else 2, page_count)
+    max_pages = _cap_vision_pages(4 if is_complex else 2, page_count, _worker_ctx_budget("qwen9b"))
+    worker_default = os.environ.get("FACTORY_WORKER_DEFAULT", "qwen9b")
     return FactoryExtractionPlan(
-        worker=os.environ.get("FACTORY_WORKER_DEFAULT", "genie"),
+        worker=worker_default,
         complexity="complex" if is_complex else "simple",
         part_family=family,
         max_vision_pages=max(1, max_pages),
@@ -78,8 +89,9 @@ def _heuristic_plan(ocr_text: str, page_count: int, source_name: str) -> Factory
 
 _PLAN_SYSTEM = """You are the SHINRAI Factory Conductor (Fugu-style). Classify ONE sketch upload.
 Reply with ONLY compact JSON:
-{"worker":"genie"|"ernie","complexity":"simple"|"complex","part_family":"plate"|"shaft"|"bracket"|"unknown","max_vision_pages":1-4}
-- worker=genie for typical JA manufacturing drawings (default).
+{"worker":"qwen9b"|"genie"|"ernie","complexity":"simple"|"complex","part_family":"plate"|"shaft"|"bracket"|"unknown","max_vision_pages":1-4}
+- worker=qwen9b for typical JA manufacturing drawings (default fast tier on :8009).
+- worker=genie for dense multi-view sheets when qwen9b is unavailable.
 - worker=ernie only when the OCR hints at extremely dense title blocks.
 - complexity=complex for multi-page, sheet metal, bends, many holes.
 - max_vision_pages: 1 for simple single-view; up to 4 for complex (32K ctx budget).
@@ -129,7 +141,7 @@ async def plan_factory_extraction(
         if family not in ("plate", "shaft", "bracket", "unknown"):
             family = fallback.part_family
         max_pages = int(parsed.get("max_vision_pages") or fallback.max_vision_pages)
-        max_pages = max(1, _cap_vision_pages(max_pages, page_count or 1))
+        max_pages = max(1, _cap_vision_pages(max_pages, page_count or 1, _worker_ctx_budget(worker)))
         return FactoryExtractionPlan(
             worker=worker,
             complexity=complexity,
@@ -144,7 +156,9 @@ async def plan_factory_extraction(
 async def probe_worker_backend(backend: str) -> bool:
     """Health-check a VLM worker endpoint (fail-soft)."""
     b = backend.strip().lower()
-    if b == "genie":
+    if b == "qwen9b":
+        base = os.environ.get("FACTORY_QWEN9B_VL_URL", "http://127.0.0.1:8009/v1").rstrip("/")
+    elif b == "genie":
         base = os.environ.get("FACTORY_GENIE_VL_URL", "http://127.0.0.1:8008/v1").rstrip("/")
     elif b == "ernie":
         base = os.environ.get("FACTORY_ERNIE_VL_URL", "http://127.0.0.1:8007/v1").rstrip("/")
@@ -160,7 +174,7 @@ async def probe_worker_backend(backend: str) -> bool:
 
 async def resolve_worker_backend(plan: FactoryExtractionPlan) -> str:
     """Pick a live worker backend; prefer plan.worker then alternate."""
-    order = [plan.worker, "genie" if plan.worker == "ernie" else "ernie"]
+    order = [plan.worker, "qwen9b", "genie", "ernie"]
     seen: set[str] = set()
     for b in order:
         if b in seen or b not in WORKER_BACKENDS:

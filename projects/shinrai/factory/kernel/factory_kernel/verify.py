@@ -131,6 +131,16 @@ def _count_labeled_parts(ocr_text: str) -> int:
     return len(_LABELED_PART_LINE.findall(ocr_text or ""))
 
 
+def _ir_has_sheet_bend(ir: SketchIR) -> bool:
+    return any(op.kind == "sheet_bend" for op in ir.ops)
+
+
+def _ir_has_formed_profile(ir: SketchIR) -> bool:
+    return any(e.kind == "polygon" for e in ir.entities) and (
+        _ir_has_sheet_bend(ir) or any(op.kind == "extrude" for op in ir.ops)
+    )
+
+
 def _ir_is_flat_rect_solid(ir: SketchIR) -> bool:
     """True when the model is a simple flat plate extrusion (no polygon/revolve)."""
     if any(op.kind == "revolve" for op in ir.ops):
@@ -319,19 +329,20 @@ def verify_sketch_ir(
 
     ocr_blob = ocr_text or ""
     if _SHEET_METAL_KEYWORDS.search(ocr_blob) and _ir_is_flat_rect_solid(working):
-        issues.append(
-            VerifyIssue(
-                code="bend_geometry",
-                message_en=(
-                    "Drawing indicates sheet-metal bends or formed geometry, but the model is a "
-                    "flat plate. Bend/unfold kernel is required — confirm dimensions or trace the profile."
-                ),
-                message_ja=(
-                    "図面は曲げ/板金/成形部品を示していますが、モデルは平板です。"
-                    "曲げ展開カーネルが必要です — 寸法を確認するかプロファイルをトレースしてください。"
-                ),
+        if not (_ir_has_sheet_bend(working) or _ir_has_formed_profile(working)):
+            issues.append(
+                VerifyIssue(
+                    code="bend_geometry",
+                    message_en=(
+                        "Drawing indicates sheet-metal bends or formed geometry, but the model is a "
+                        "flat plate. Bend/unfold kernel is required — confirm dimensions or trace the profile."
+                    ),
+                    message_ja=(
+                        "図面は曲げ/板金/成形部品を示していますが、モデルは平板です。"
+                        "曲げ展開カーネルが必要です — 寸法を確認するかプロファイルをトレースしてください。"
+                    ),
+                )
             )
-        )
 
     if _count_labeled_parts(ocr_blob) >= 2 and len(working.entities) <= 1:
         issues.append(

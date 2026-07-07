@@ -17,6 +17,8 @@ import { extOf, putBlob } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
 import { warmPlaybackCache } from "../lib/audioPlayback.ts";
 import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
+import { qwen9bDocChunks } from "../lib/qwen9bDoc.ts";
+import { pixelragDocChunks } from "../lib/pixelragDoc.ts";
 import type { Product } from "../lib/product.ts";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -115,6 +117,24 @@ function unlimitedOcrUrl(): string | null {
  *  re-chunk it via the sidecar's pure /chunk-markdown endpoint. Returns
  *  replacement chunks (page-spanned) or null to keep the deterministic chunks.
  *  Fail-soft: any error → null (deterministic chunks stand). */
+async function hybridDocChunks(
+    bytes: Buffer,
+    filename: string,
+): Promise<unknown[] | null> {
+    const side = sidecarUrl();
+    const lane = (process.env.SHINRAI_DOC_LANE || "pixelrag").trim().toLowerCase();
+    if (lane === "pixelrag") {
+        const px = await pixelragDocChunks(bytes, filename, side);
+        if (px?.length) return px;
+    }
+    if (lane === "unlimited-ocr") {
+        return unlimitedOcrChunks(bytes, filename);
+    }
+    const qwen = await qwen9bDocChunks(bytes, filename, side);
+    if (qwen?.length) return qwen;
+    return unlimitedOcrChunks(bytes, filename);
+}
+
 async function unlimitedOcrChunks(
     bytes: Buffer,
     filename: string,
@@ -395,7 +415,7 @@ async function documentIngestJob(opts: {
 async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<void> {
     const { tenant, product, fileId, filename, bytes } = opts;
     if (brainBaseUrl(product) === null) return;
-    const chunks = await unlimitedOcrChunks(bytes, filename);
+    const chunks = await hybridDocChunks(bytes, filename);
     if (!chunks?.length) return;
     const idxChunks = chunks
         .slice(0, MAX_INDEX_CHUNKS)
@@ -576,8 +596,8 @@ export function ingestRouter(): Router {
             // bullets, tables, reading order). The deterministic regions/tables
             // are kept — the BE anchors citations to those bboxes by page
             // (page-level fallback when the VLM wording doesn't text-match).
-            const uocrChunks = await unlimitedOcrChunks(bytes, filename);
-            if (uocrChunks) parsed = { ...parsed, chunks: uocrChunks };
+            const docChunks = await hybridDocChunks(bytes, filename);
+            if (docChunks) parsed = { ...parsed, chunks: docChunks };
             const chunks = Array.isArray(parsed.chunks) ? parsed.chunks : [];
 
             // Deterministic chunk→bbox + indexing + store + metadata.

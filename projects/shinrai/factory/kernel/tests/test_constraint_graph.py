@@ -1,0 +1,46 @@
+"""Tests for constraint graph + IR synthesis (Pipeline A)."""
+
+from factory_kernel.constraint_graph import build_constraint_graph
+from factory_kernel.ir_from_constraints import ir_from_constraints
+from factory_kernel.ir import parse_sketch_ir
+from factory_kernel.verify import verify_sketch_ir
+
+
+def test_plate_ir_from_ocr_linears():
+    ocr = "120mm x 80mm t=10 4-φ7 板厚10mm"
+    graph = build_constraint_graph(ocr, part_family="plate")
+    ir_dict, conf = ir_from_constraints(graph, ocr)
+    assert ir_dict is not None
+    assert conf >= 0.7
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ok and parsed.ir is not None
+    assert parsed.ir.entities[0].kind == "rect"
+    assert len(parsed.ir.features) == 4
+    report = verify_sketch_ir(parsed.ir, ocr_text=ocr)
+    assert report.part_family in ("plate", "unknown")
+
+
+def test_l_profile_bend_ir():
+    ocr = "L型ブラケット 曲げ 90° 100mm 60mm t=2 R=2 板金"
+    graph = build_constraint_graph(
+        ocr,
+        part_family="l_profile",
+        bend={"leg_a": 100, "leg_b": 60, "thickness": 2, "radius": 2, "angle_deg": 90},
+    )
+    ir_dict, conf = ir_from_constraints(graph, ocr)
+    assert ir_dict is not None
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ok and parsed.ir is not None
+    assert any(e.kind == "polygon" for e in parsed.ir.entities)
+    assert any(op.kind == "sheet_bend" for op in parsed.ir.ops)
+    report = verify_sketch_ir(parsed.ir, ocr_text=ocr)
+    assert not any(i.code == "bend_geometry" for i in report.issues)
+
+
+def test_shaft_graph_confidence():
+    ocr = "Hohlwelle φ50 φ30 L=120mm shaft stepped"
+    graph = build_constraint_graph(ocr, part_family="shaft")
+    assert graph.confidence >= 0.8
+    ir_dict, _ = ir_from_constraints(graph, ocr)
+    assert ir_dict is not None
+    assert any(op.get("kind") == "revolve" for op in ir_dict.get("ops") or [])

@@ -1,0 +1,212 @@
+/** PixelRAG doc lane — Unlimited-OCR baseline + per-page Qwen3.5-9B pixel fusion.
+ *  Adapted from StarTrail-org/PixelRAG + baidu/Unlimited-OCR. On-prem only.
+ *  Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 */
+
+const SKILL = `You are a manufacturing document engineer with pixel-perfect reading ability.
+You receive ONE page image plus a verbatim OCR baseline for that page.
+Produce structured Markdown that reproduces the page faithfully for CAD/RFQ.
+Preserve dimensions (φ, ø, R, t=), tables, handwriting, crossed-out corrections, title blocks.
+Use markdown tables for tabular layout. Image wins over OCR on conflicts.
+Do NOT invent text. Do NOT emit <PAGE> markers — one page only.`;
+
+function qwen9bDocBase(): string | null {
+    const u = (process.env.SHINRAI_QWEN9B_DOC_URL || "").trim().replace(/\/+$/, "");
+    return u || null;
+}
+
+function qwen9bDocModel(): string {
+    return (process.env.SHINRAI_QWEN9B_DOC_MODEL || "qwen35-9b-vision").trim();
+}
+
+function unlimitedOcrBase(): string | null {
+    const u = (process.env.SHINRAI_UNLIMITED_OCR_URL || "").trim().replace(/\/+$/, "");
+    return u || null;
+}
+
+function mimeForFilename(filename: string): string {
+    const ext = filename.toLowerCase().split(".").pop() || "";
+    if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+    if (ext === "webp") return "image/webp";
+    if (ext === "png") return "image/png";
+    return "application/octet-stream";
+}
+
+async function chunkMarkdown(sidecarUrl: string, md: string): Promise<unknown[] | null> {
+    const cr = await fetch(`${sidecarUrl}/chunk-markdown`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ markdown: md }),
+        signal: AbortSignal.timeout(60_000),
+    });
+    if (!cr.ok) return null;
+    const cbody = (await cr.json()) as { chunks?: unknown[] };
+    const chunks = Array.isArray(cbody?.chunks) ? cbody.chunks : [];
+    return chunks.length ? chunks : null;
+}
+
+async function renderPdfPage(
+    sidecarUrl: string,
+    bytes: Buffer,
+    filename: string,
+    page: number,
+    dpi: number,
+): Promise<{ png: Buffer; pageCount: number }> {
+    const form = new FormData();
+    form.set("page", String(page));
+    form.set("dpi", String(dpi));
+    form.set("file", new Blob([new Uint8Array(bytes)]), filename);
+    const r = await fetch(`${sidecarUrl}/render`, {
+        method: "POST",
+        body: form,
+        signal: AbortSignal.timeout(120_000),
+    });
+    if (!r.ok) throw new Error(`render ${r.status}`);
+    const pageCount = Number.parseInt(r.headers.get("x-page-count") || "1", 10);
+    return { png: Buffer.from(await r.arrayBuffer()), pageCount: Math.max(1, pageCount) };
+}
+
+async function pageImagesForFile(
+    sidecarUrl: string,
+    bytes: Buffer,
+    filename: string,
+): Promise<Array<{ mime: string; b64: string }>> {
+    const ext = filename.toLowerCase().split(".").pop() || "";
+    const maxPages = Number.parseInt(process.env.SHINRAI_PIXELRAG_MAX_PAGES || "20", 10);
+    const dpi = Number.parseInt(process.env.SHINRAI_PIXELRAG_DPI || "200", 10);
+    if (ext === "pdf") {
+        const first = await renderPdfPage(sidecarUrl, bytes, filename, 1, dpi);
+        const total = Math.min(first.pageCount, Math.max(1, maxPages));
+        const out: Array<{ mime: string; b64: string }> = [
+            { mime: "image/png", b64: first.png.toString("base64") },
+        ];
+        for (let p = 2; p <= total; p += 1) {
+            const rendered = await renderPdfPage(sidecarUrl, bytes, filename, p, dpi);
+            out.push({ mime: "image/png", b64: rendered.png.toString("base64") });
+        }
+        return out;
+    }
+    return [{ mime: mimeForFilename(filename), b64: bytes.toString("base64") }];
+}
+
+function splitBaselinePages(md: string, pageCount: number): string[] {
+    const parts = md.split(/<PAGE>\s*/i).map((p) => p.trim()).filter(Boolean);
+    if (!parts.length) return Array.from({ length: pageCount }, () => md.trim());
+    while (parts.length < pageCount) parts.push("");
+    return parts.slice(0, pageCount);
+}
+
+async function unlimitedOcrBaseline(bytes: Buffer, filename: string): Promise<string | null> {
+    const base = unlimitedOcrBase();
+    if (!base) return null;
+    try {
+        const form = new FormData();
+        form.set("file", new Blob([new Uint8Array(bytes)]), filename);
+        const pr = await fetch(`${base}/v1/parse?filename=${encodeURIComponent(filename)}`, {
+            method: "POST",
+            body: form,
+            signal: AbortSignal.timeout(300_000),
+        });
+        if (!pr.ok) return null;
+        const body = (await pr.json()) as { markdown?: string };
+        const md = (body.markdown || "").trim();
+        return md || null;
+    } catch {
+        return null;
+    }
+}
+
+async function fusePageMarkdown(
+    pageB64: string,
+    mime: string,
+    ocrSlice: string,
+    pageNum: number,
+    total: number,
+): Promise<string | null> {
+    const base = qwen9bDocBase();
+    if (!base) return null;
+    const apiBase = base.endsWith("/v1") ? base : `${base}/v1`;
+    const prompt =
+        `Synthesize page ${pageNum} of ${total}.\n\n` +
+        `## OCR baseline (image wins on conflict)\n\n${ocrSlice || "[no OCR text]"}\n\n` +
+        "## Task\nOutput genius Markdown for this page only.";
+    const timeoutMs = Number.parseInt(process.env.SHINRAI_PIXELRAG_TIMEOUT_MS || "300000", 10);
+    const maxTokens = Number.parseInt(process.env.SHINRAI_PIXELRAG_MAX_TOKENS || "8192", 10);
+    try {
+        const pr = await fetch(`${apiBase}/chat/completions`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                model: qwen9bDocModel(),
+                messages: [
+                    { role: "system", content: SKILL },
+                    {
+                        role: "user",
+                        content: [
+                            { type: "text", text: prompt },
+                            {
+                                type: "image_url",
+                                image_url: { url: `data:${mime};base64,${pageB64}` },
+                            },
+                        ],
+                    },
+                ],
+                temperature: 0.05,
+                max_tokens: maxTokens,
+                chat_template_kwargs: { enable_thinking: false },
+            }),
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (!pr.ok) return null;
+        const body = (await pr.json()) as {
+            choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
+        };
+        const msg = body?.choices?.[0]?.message;
+        let text = (msg?.content || "").trim();
+        if (!text && msg?.reasoning_content) text = String(msg.reasoning_content).trim();
+        return text || null;
+    } catch {
+        return null;
+    }
+}
+
+/** PixelRAG lane: UOCR baseline + per-page Qwen fusion → chunked markdown. */
+export async function pixelragDocChunks(
+    bytes: Buffer,
+    filename: string,
+    sidecarUrl: string,
+): Promise<unknown[] | null> {
+    const side = sidecarUrl.replace(/\/+$/, "");
+    try {
+        const pages = await pageImagesForFile(side, bytes, filename);
+        const baseline = await unlimitedOcrBaseline(bytes, filename);
+        const slices = splitBaselinePages(baseline || "", pages.length);
+        const fused: string[] = [];
+        for (let i = 0; i < pages.length; i += 1) {
+            const page = pages[i];
+            const md =
+                (await fusePageMarkdown(page.b64, page.mime, slices[i] || "", i + 1, pages.length)) ||
+                slices[i] ||
+                `[page ${i + 1}: fusion unavailable]`;
+            fused.push(md);
+        }
+        if (!fused.some((t) => t.trim() && !t.startsWith("[page"))) {
+            if (baseline) {
+                return chunkMarkdown(side, baseline);
+            }
+            return null;
+        }
+        const stitched = fused.join("\n<PAGE>\n");
+        const chunks = await chunkMarkdown(side, stitched);
+        if (chunks) {
+            // eslint-disable-next-line no-console
+            console.log(
+                `[ingest] pixelrag-doc lane: ${chunks.length} chunks, ${pages.length} pages, baseline=${baseline?.length ?? 0}c`,
+            );
+        }
+        return chunks;
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn("[ingest] pixelrag-doc lane failed (fallback):", err);
+        return null;
+    }
+}

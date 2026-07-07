@@ -15,6 +15,14 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 > **Active lane:** Cursor/Codex agent · **WS deploy:** `shinrai.shristyverse.com/factory/*`
 > **Do NOT rebuild:** `projects/dimdraft/` (stale) · standalone `factory/frontend/` Vite SPA (dev-only)
 
+### ✅ Shipped & verified (2026-07-08)
+
+| Slice | Owner | What | Proof |
+|-------|-------|------|-------|
+| **Pipeline v2 (Pipeline A)** | Codex | `dispatch.py` + `engineering_parser/` + `constraint_graph` + `ir_from_constraints` + `pipeline_a.py`; default `FACTORY_PIPELINE_MODE=pipeline_a`; VLM fallback | WS workflow verify `ja_plate_t10.png` → ready + Pipeline A metadata |
+| **P5.4 sheet-metal bend** | Codex | `sheet_bend` SketchIR op + L-profile polygon + verify bend gate | Unit: `test_constraint_graph.py` bend fixture passes verify |
+| **P8.2 STEP AP242** | Codex | CadQuery export AP242 try + compile sidecar `ap242` flag | Compile fail-soft on older CadQuery `schema` kw |
+
 ### ✅ Shipped & verified (2026-07-03)
 
 | Slice | Owner | What | Proof |
@@ -46,7 +54,7 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
 ### Known gaps (not bugs — tracked)
 
-- Sheet-metal / L-bracket as flat plate → P5.4 (hard clarify until bend kernel)
+- Standard/complex tier **ready-rate lift** on AIテストデータ — Pipeline A shipped; full `--limit 10` tier eval in progress
 - Complex multi-view shafts → often `needs_clarify` (correct fail-closed)
 - Forgejo push needs `ops/forge-tunnel.sh` when tunnel down
 

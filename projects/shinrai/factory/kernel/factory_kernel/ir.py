@@ -127,7 +127,17 @@ class RevolveOp(BaseModel):
     angle: float = Field(default=360.0, gt=0, le=360)
 
 
-Op = Annotated[Union[ExtrudeOp, RevolveOp], Field(discriminator="kind")]
+class SheetBendOp(BaseModel):
+    """Sheet-metal bend metadata — formed solid via L-profile polygon + extrude."""
+
+    kind: Literal["sheet_bend"] = "sheet_bend"
+    profile: str
+    angle_deg: float = Field(default=90.0, gt=0, le=180)
+    radius: float = Field(default=1.0, gt=0)
+    axis: str = "edge_0"
+
+
+Op = Annotated[Union[ExtrudeOp, RevolveOp, SheetBendOp], Field(discriminator="kind")]
 
 
 class ClarifyItem(BaseModel):

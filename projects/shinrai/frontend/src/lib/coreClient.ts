@@ -303,6 +303,9 @@ export type FactoryJob = {
     step_available?: boolean;
     dxf_available?: boolean;
     source_filename?: string | null;
+    doc_lane?: string | null;
+    doc_pages?: number | null;
+    doc_chars?: number | null;
 };
 
 export type FactoryInstructResult = {
@@ -666,7 +669,7 @@ export async function waitForFactoryJob(
     callbacks?: FactoryJobPollCallbacks,
 ): Promise<FactoryJob> {
     const started = Date.now();
-    const deadline = started + 480_000;
+    const deadline = started + 1_800_000;
     let first = true;
     while (Date.now() < deadline) {
         const job = await fetchFactoryJob(opts, jobId);

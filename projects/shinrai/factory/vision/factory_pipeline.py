@@ -29,15 +29,16 @@ from factory_designer import (
 )
 from factory_ocr import (
     attach_document_context,
-    enrich_payload_with_uocr,
+    enrich_payload_with_doc_md,
+    hybrid_doc_markdown,
     fallback_clarify_stub,
     fallback_ir_from_ocr,
     ingest_sketch,
     ocr_source_path,
     ocr_text_from_ingest,
     stamp_drawing_complexity,
-    unlimited_ocr_markdown,
 )
+from pipeline_a import run_pipeline_a, should_run_pipeline_a
 from qa_review import qa_enabled, qa_reverify
 
 DEFAULT_QA_URL = os.environ.get(
@@ -143,9 +144,24 @@ async def run_factory_fugu_pipeline(
     except Exception as exc:
         ingest_error = str(exc)
 
-    uocr_md = await unlimited_ocr_markdown(ocr_path)
+    uocr_md, doc_lane = await hybrid_doc_markdown(ocr_path, vision_pages=vision_images)
+    doc_markdown_meta: dict[str, Any] = {}
     if uocr_md:
-        payload = enrich_payload_with_uocr(payload, uocr_md)
+        payload = enrich_payload_with_doc_md(payload, uocr_md, doc_lane or "pixelrag")
+        doc_markdown_meta = {
+            "lane": doc_lane or "pixelrag",
+            "page_count": max(1, uocr_md.count("<PAGE>") + 1),
+            "doc_chars": len(uocr_md),
+        }
+        if isinstance(payload.get("metadata"), dict):
+            doc_markdown_meta["unlimited_ocr"] = bool(payload["metadata"].get("unlimited_ocr"))
+            doc_markdown_meta["pixelrag_doc"] = bool(payload["metadata"].get("pixelrag_doc"))
+            payload["metadata"]["doc_markdown"] = doc_markdown_meta
+        print(
+            f"[factory] doc_lane={doc_lane} pages={doc_markdown_meta['page_count']} "
+            f"chars={doc_markdown_meta['doc_chars']} vision_pages={len(vision_images or [])}",
+            flush=True,
+        )
 
     ocr_text = ocr_text_from_ingest(payload)
     page_count = len(vision_images) if vision_images else 1
@@ -160,6 +176,62 @@ async def run_factory_fugu_pipeline(
         ocr_text, page_count=page_count, source_name=source_name or image_path.name
     )
     worker = await resolve_worker_backend(plan)
+
+    pipeline_a_confidence = 0.0
+    pipeline_a_skipped_vlm = False
+    if should_run_pipeline_a():
+        pa = await run_pipeline_a(
+            image_path,
+            ocr_text=ocr_text,
+            payload=payload,
+            vision_images=vision_images,
+        )
+        pipeline_a_confidence = pa.confidence
+        if pa.skipped_vlm and pa.validation.ir is not None:
+            pipeline_a_skipped_vlm = True
+            ir_dict = attach_document_context(
+                pa.validation.ir.model_dump(), payload, source_path=str(image_path)
+            )
+            ir_dict.setdefault("metadata", {})
+            if isinstance(ir_dict["metadata"], dict):
+                ir_dict["metadata"]["fugu"] = {
+                    "plan": {
+                        "worker": worker,
+                        "complexity": plan.complexity,
+                        "part_family": plan.part_family,
+                        "max_vision_pages": plan.max_vision_pages,
+                        "source": plan.source,
+                    },
+                    "doc_lane": doc_lane or payload.get("metadata", {}).get("doc_markdown_lane"),
+                    "pipeline_mode": "pipeline_a",
+                    "pipeline_a_confidence": pipeline_a_confidence,
+                }
+                if doc_markdown_meta:
+                    ir_dict["metadata"]["doc_markdown"] = doc_markdown_meta
+            parsed_pa = parse_sketch_ir(ir_dict)
+            if parsed_pa.ir is not None:
+                report = verify_sketch_ir(parsed_pa.ir, ocr_text=ocr_text, vision_degraded=False)
+                ir_dict = parsed_pa.ir.model_dump()
+                ir_dict.setdefault("metadata", {})
+                if isinstance(ir_dict["metadata"], dict):
+                    ir_dict["metadata"]["verify_report"] = report.to_dict()
+                if report.ok:
+                    if qa_enabled():
+                        try:
+                            qa_items = await qa_reverify(
+                                image_path,
+                                ir_dict,
+                                ocr_text,
+                                genius_url=DEFAULT_QA_URL,
+                                model=DEFAULT_QA_MODEL,
+                            )
+                        except Exception:
+                            qa_items = []
+                        if qa_items:
+                            ir_dict = _merge_soft_notes(ir_dict, qa_items)
+                            return parse_sketch_ir(ir_dict)
+                    return parse_sketch_ir(ir_dict)
+
     if brief is not None:
         pages = select_geometry_pages(vision_images, brief, max_pages=plan.max_vision_pages)
     else:
@@ -264,8 +336,14 @@ async def run_factory_fugu_pipeline(
                 "part_family": plan.part_family,
                 "max_vision_pages": plan.max_vision_pages,
                 "source": plan.source,
-            }
+            },
+            "doc_lane": doc_lane or payload.get("metadata", {}).get("doc_markdown_lane"),
+            "pipeline_mode": "pipeline_a" if should_run_pipeline_a() else "fugu_legacy",
+            "pipeline_a_confidence": pipeline_a_confidence,
+            "pipeline_a_skipped_vlm": pipeline_a_skipped_vlm,
         }
+        if doc_markdown_meta:
+            ir_dict["metadata"]["doc_markdown"] = doc_markdown_meta
         if brief is not None:
             ir_dict["metadata"]["designer_brief"] = brief.to_metadata()
             ir_dict["metadata"]["designer_hero_page"] = brief.primary_geometry_page

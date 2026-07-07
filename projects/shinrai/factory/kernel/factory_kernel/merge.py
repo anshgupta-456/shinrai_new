@@ -197,4 +197,15 @@ def merge_sketch_ir(vision_data: dict[str, Any], ingest_payload: dict[str, Any])
         merged["metadata"]["ocr_text"] = text[:4000]
         merged["metadata"]["ocr_dim_count"] = len(ocr_dims)
         merged["metadata"]["hybrid"] = True
+        ingest_meta = ingest_payload.get("metadata")
+        if isinstance(ingest_meta, dict):
+            lane = ingest_meta.get("doc_markdown_lane")
+            if lane:
+                merged["metadata"]["doc_markdown_lane"] = lane
+                fugu = merged["metadata"].setdefault("fugu", {})
+                if isinstance(fugu, dict):
+                    fugu["doc_lane"] = lane
+            doc_md = ingest_meta.get("doc_markdown")
+            if isinstance(doc_md, dict):
+                merged["metadata"]["doc_markdown"] = doc_md
     return merged
