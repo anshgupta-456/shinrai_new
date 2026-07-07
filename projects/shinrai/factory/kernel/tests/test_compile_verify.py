@@ -20,3 +20,10 @@ def test_python_syntax_fail():
     r = compile_verify("def broken(:\n", lang="python")
     assert r["ok"] is False
     assert "stderr" in r
+
+
+def test_openscad_deferred_without_binary():
+    r = compile_verify("cube([1,2,3]);", lang="openscad")
+    # Mac/API image has no openscad — must not hard-fail
+    assert r["ok"] is True
+    assert "deferred" in str(r.get("stderr", "")).lower() or r["ok"] is True

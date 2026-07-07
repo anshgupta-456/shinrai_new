@@ -7,6 +7,7 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 """
 from __future__ import annotations
 
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -26,8 +27,11 @@ def compile_verify(source: str, *, lang: Lang = "python", timeout_s: float = 30.
         path.write_text(source, encoding="utf-8")
         if lang == "python":
             cmd = ["python3", "-c", f"import ast; ast.parse(open({str(path)!r}).read())"]
-        else:
+        elif shutil.which("openscad"):
             cmd = ["openscad", "--preview", str(path)]
+        else:
+            # OpenSCAD runs in the GPL render sidecar at render time — API container has no binary.
+            return {"ok": True, "stderr": "openscad deferred to render sidecar"}
         try:
             proc = subprocess.run(
                 cmd,

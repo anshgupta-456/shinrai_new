@@ -8,7 +8,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-RUN pip install --no-cache-dir "cadquery==2.4.0" "fastapi==0.115.12" "uvicorn[standard]==0.34.0" "pydantic==2.12.5"
+RUN pip install --no-cache-dir \
+    "numpy>=1.26,<2" \
+    "cadquery==2.4.0" \
+    "fastapi==0.115.12" \
+    "uvicorn[standard]==0.34.0" \
+    "pydantic==2.12.5"
 
 COPY server.py /app/server.py
 
