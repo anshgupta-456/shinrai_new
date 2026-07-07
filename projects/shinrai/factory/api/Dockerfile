@@ -13,6 +13,7 @@ RUN pip install --no-cache-dir ./kernel ./api
 
 ENV FACTORY_DATA_DIR=/data/jobs \
     FACTORY_RENDER_URL=http://factory-render:8421 \
+    FACTORY_COMPILE_URL=http://factory-compile:8422 \
     FACTORY_INGEST_URL=http://ingest:8209 \
     FACTORY_GENIUS_URL=http://host.docker.internal:8003/v1 \
     FACTORY_SAMPLES_DIR=/app/eval/corpus/handwritten-sketch

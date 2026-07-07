@@ -25,6 +25,9 @@ import {
     fetchFactoryScad,
     factoryMeshUrl,
     factoryStlUrl,
+    factoryStepUrl,
+    factoryDxfUrl,
+    factoryCadqueryUrl,
     getFactoryCase,
     getFileContent,
     listFactorySamples,
@@ -645,6 +648,29 @@ export default function FactorySketchPage() {
         setCopied(true);
     }, [job, opts, scad]);
 
+    const downloadExport = useCallback(
+        async (url: string, filename: string) => {
+            if (!opts) return;
+            const res = await fetch(url, {
+                headers: {
+                    Authorization: `Bearer ${opts.token}`,
+                    "x-shinrai-product": opts.product,
+                },
+            });
+            if (!res.ok) return;
+            const blob = await res.blob();
+            const href = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = href;
+            a.download = filename;
+            a.click();
+            URL.revokeObjectURL(href);
+        },
+        [opts],
+    );
+
+    const showManufacturingExports = job?.status === "ready" && Boolean(job?.id) && !isClarifyJob(job);
+
     const clarifyLabels = useMemo(
         () => ({
             title: messages.factoryClarifyTitle,
@@ -943,6 +969,41 @@ export default function FactorySketchPage() {
                                 {copied ? messages.factoryCopied : messages.factoryCopyScad}
                             </button>
                         )}
+                        {showManufacturingExports && job?.id && opts ? (
+                            <div className="factory-viewport-export-actions flex gap-1">
+                                {job.step_available ? (
+                                    <button
+                                        type="button"
+                                        className="shinrai-btn shinrai-btn-ghost text-xs"
+                                        onClick={() =>
+                                            void downloadExport(factoryStepUrl(opts, job.id), "model.step")
+                                        }
+                                    >
+                                        {messages.factoryExportStep}
+                                    </button>
+                                ) : null}
+                                {job.dxf_available ? (
+                                    <button
+                                        type="button"
+                                        className="shinrai-btn shinrai-btn-ghost text-xs"
+                                        onClick={() =>
+                                            void downloadExport(factoryDxfUrl(opts, job.id), "profile.dxf")
+                                        }
+                                    >
+                                        {messages.factoryExportDxf}
+                                    </button>
+                                ) : null}
+                                <button
+                                    type="button"
+                                    className="shinrai-btn shinrai-btn-ghost text-xs"
+                                    onClick={() =>
+                                        void downloadExport(factoryCadqueryUrl(opts, job.id), "build.py")
+                                    }
+                                >
+                                    {messages.factoryExportCadquery}
+                                </button>
+                            </div>
+                        ) : null}
                     </header>
 
                     <div className="factory-viewport-body factory-playground-body">

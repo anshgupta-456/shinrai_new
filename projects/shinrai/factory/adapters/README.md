@@ -11,7 +11,8 @@ Pattern-steal only (MIT/Apache where license-clean). Production path stays:
 | Source | What we take | SHINRAI home |
 |--------|----------------|--------------|
 | [earthtojake/text-to-cad](https://github.com/earthtojake/text-to-cad) | compile-verify loop, export skills | `adapters/compile_verify.py` |
-| CadQuery | parametric kernel + STEP | `kernel/factory_kernel/emit_cadquery.py` (P8) |
+| CadQuery | parametric kernel + STEP | `kernel/factory_kernel/emit_cadquery.py` ✅ |
+| DXF (2D profile) | laser/CAM handoff | `kernel/factory_kernel/emit_dxf.py` ✅ |
 | OpenSCAD (current) | fast preview | `kernel/factory_kernel/emit_openscad.py` ✅ |
 | CAD-Coder / Qwen-VL OpenSCAD / C3D-v0 | SketchIR Worker eval | `vision/workers/` (P8, eval-gated) |
 | **microsoft/TRELLIS.2-4B** (MIT) | mesh preview only (GLB viewport) | `adapters/mesh_preview.py` (P8.5) |
@@ -27,6 +28,5 @@ Pattern-steal only (MIT/Apache where license-clean). Production path stays:
 
 ## Next
 
-- P8.1 `emit_cadquery.py` from same SketchIR resolver
-- P8.2 STEP sidecar container (OCCT + cq-cli)
+- P8.2 build123d emitter (optional second OCCT API) — eval-gated
 - P8.4 eval harness comparing Workers vs 26B+skill on `ai-test-data`

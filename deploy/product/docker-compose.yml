@@ -24,6 +24,7 @@ volumes:
   be-data:
   factory-jobs:
   factory-render:
+  factory-compile:
 
 services:
   gbrain:
@@ -173,6 +174,16 @@ services:
     volumes:
       - factory-render:/tmp/factory-render
 
+  factory-compile:
+    build:
+      context: ../../projects/shinrai/factory/compile
+    container_name: shinrai-factory-compile
+    restart: unless-stopped
+    networks: [shinrai-net]
+    ports: ["127.0.0.1:8422:8422"]
+    volumes:
+      - factory-compile:/tmp/factory-compile
+
   factory:
     build:
       context: ../../projects/shinrai/factory
@@ -185,6 +196,9 @@ services:
       - "host.docker.internal:host-gateway"
     environment:
       FACTORY_RENDER_URL: http://factory-render:8421
+      FACTORY_COMPILE_URL: http://factory-compile:8422
+      FACTORY_COMPILE_ENABLED: "1"
+      FACTORY_VISION_TIMEOUT: ${FACTORY_VISION_TIMEOUT:-300}
       FACTORY_INGEST_URL: http://ingest:8209
       # Fugu Factory: Worker VLM (genie/ernie) extracts; 26B on :8003 qa_reverify only.
       FACTORY_GENIUS_URL: ${SHINRAI_FACTORY_VISION_URL:-http://host.docker.internal:8003/v1}
@@ -211,6 +225,7 @@ services:
       - factory-jobs:/data/jobs
     depends_on:
       - factory-render
+      - factory-compile
 
   core-fe:
     build:

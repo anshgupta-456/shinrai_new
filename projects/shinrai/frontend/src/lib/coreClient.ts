@@ -300,6 +300,8 @@ export type FactoryJob = {
     tolerance?: FactoryToleranceRow[] | null;
     spec_text?: { ja?: string; en?: string; text?: string } | null;
     mesh_available?: boolean;
+    step_available?: boolean;
+    dxf_available?: boolean;
     source_filename?: string | null;
 };
 
@@ -805,6 +807,18 @@ export function factoryMeshUrl(_opts: ApiOptions, jobId: string): string {
 
 export function factoryStlUrl(_opts: ApiOptions, jobId: string): string {
     return `${agentApiBase()}/agent/factory/jobs/${jobId}/stl`;
+}
+
+export function factoryStepUrl(_opts: ApiOptions, jobId: string): string {
+    return `${agentApiBase()}/agent/factory/jobs/${jobId}/step`;
+}
+
+export function factoryDxfUrl(_opts: ApiOptions, jobId: string): string {
+    return `${agentApiBase()}/agent/factory/jobs/${jobId}/dxf`;
+}
+
+export function factoryCadqueryUrl(_opts: ApiOptions, jobId: string): string {
+    return `${agentApiBase()}/agent/factory/jobs/${jobId}/cadquery`;
 }
 
 export async function fetchFactoryScad(opts: ApiOptions, jobId: string): Promise<string> {

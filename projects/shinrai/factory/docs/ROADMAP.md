@@ -33,7 +33,8 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 | P6.4 spec↔IR sync | — | open | Editable spec textarea round-trip |
 | P6.5 advisory on Ready | — | open | Backend ships soft notes; FE polish |
 | P7 Fugu conductor | — | open | Extend Corporate Conductor to factory job DAG |
-| P8.1 CadQuery emitter | — | open | Parallel to OpenSCAD; same SketchIR input |
+| P8.1 CadQuery emitter | ✅ | `emit_cadquery.py` from SketchIR resolver |
+| P8.2 STEP + DXF export | ✅ | `factory-compile` sidecar :8422 + `emit_dxf.py` |
 | P10 quotes cockpit | partial | BE routes exist | FE `/factory/quotes` expanded — finish eval + moat send |
 
 ### Architecture locks (do not revert without founder gate)
@@ -206,8 +207,8 @@ Orchestrator = **12B/E4B Worker**; vision/QA = **26B Thinker**; deterministic ke
 | FreeCAD Python / [Artifex macro](https://github.com/islamnurdin/Artifex/) | LGPL | Optional client-site macro path; not shipped in v1 |
 | `cq-cli` / headless OCCT | — | Compile + STEP/STL export sidecar |
 
-- [ ] **P8.1 CadQuery emitter from SketchIR** — parallel to OpenSCAD; same IR input
-- [ ] **P8.2 STEP + STL export** — manufacturing handoff (deck: DXF/DWG highway)
+- [x] **P8.1 CadQuery emitter from SketchIR** — `emit_cadquery.py` + compile sidecar
+- [x] **P8.2 STEP + DXF export** — OCCT via CadQuery; kernel DXF for 2D profile
 - [ ] **P8.3 Compile-verify sandbox** — `adapters/compile_verify.py` scaffold ✅; wire into job pipeline next
 - [ ] **P8.4 CAD Worker A/B** — ws side port eval script; one GPU model at a time (`ops/ws-llm-switch.sh`)
 

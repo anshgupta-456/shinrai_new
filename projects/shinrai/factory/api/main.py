@@ -28,11 +28,14 @@ if str(_VISION_ROOT) not in sys.path:
 if str(_ADAPTERS_ROOT) not in sys.path:
     sys.path.insert(0, str(_ADAPTERS_ROOT))
 
+from compile_verify import compile_verify  # noqa: E402
 from extract_sketch import extract_sketch_ir  # noqa: E402
 from factory_pipeline import run_factory_fugu_pipeline  # noqa: E402
 from mesh_preview import request_mesh_preview  # noqa: E402
 
 from factory_kernel.clarify_policy import is_blocking
+from factory_kernel.emit_cadquery import emit_cadquery
+from factory_kernel.emit_dxf import emit_dxf
 from factory_kernel.emit_openscad import emit_openscad
 from factory_kernel.instruct import plan_instruction
 from factory_kernel.ir import parse_sketch_ir
@@ -60,6 +63,8 @@ app.add_middleware(
 DATA_DIR = Path(os.environ.get("FACTORY_DATA_DIR", "/tmp/factory-jobs"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 RENDER_URL = os.environ.get("FACTORY_RENDER_URL", "http://127.0.0.1:8421").rstrip("/")
+COMPILE_URL = os.environ.get("FACTORY_COMPILE_URL", "http://127.0.0.1:8422").rstrip("/")
+COMPILE_ENABLED = os.environ.get("FACTORY_COMPILE_ENABLED", "1").strip() not in ("0", "false", "no")
 INGEST_URL = os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209").rstrip("/")
 GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", os.environ.get("SHINRAI_GENIUS_URL", "http://127.0.0.1:8090/v1"))
 MESH_URL = os.environ.get("FACTORY_MESH_URL", "").strip().rstrip("/")
@@ -93,7 +98,11 @@ class JobRecord(BaseModel):
     clarify: list[dict[str, Any]] = Field(default_factory=list)
     ir: dict[str, Any] | None = None
     scad: str | None = None
+    cadquery: str | None = None
     render_job_id: str | None = None
+    compile_job_id: str | None = None
+    step_available: bool = False
+    dxf_available: bool = False
     source_filename: str | None = None
     tolerance: list[dict[str, Any]] | None = None
     verify_report: dict[str, Any] | None = None
@@ -198,8 +207,29 @@ async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: 
     _save_job(job)
 
     scad = emit_openscad(result.ir)
+    cadquery_src = emit_cadquery(result.ir)
+    dxf_src = emit_dxf(result.ir)
+    cv_scad = compile_verify(scad, lang="openscad")
+    cv_cq = compile_verify(cadquery_src, lang="python")
+    if not cv_scad.get("ok"):
+        job.status = JobStatus.FAILED
+        job.errors = [f"scad_compile_failed: {cv_scad.get('stderr', 'invalid scad')}"]
+        job.ir = result.ir.model_dump()
+        _save_job(job)
+        return
+    if not cv_cq.get("ok"):
+        job.status = JobStatus.FAILED
+        job.errors = [f"cadquery_compile_failed: {cv_cq.get('stderr', 'invalid cadquery')}"]
+        job.ir = result.ir.model_dump()
+        _save_job(job)
+        return
+
     job.scad = scad
+    job.cadquery = cadquery_src
     (job_dir / "model.scad").write_text(scad, encoding="utf-8")
+    (job_dir / "build.py").write_text(cadquery_src, encoding="utf-8")
+    (job_dir / "profile.dxf").write_text(dxf_src, encoding="utf-8")
+    job.dxf_available = True
     (job_dir / "ir.json").write_text(json.dumps(job.ir, indent=2), encoding="utf-8")
 
     job.status = JobStatus.RENDERING
@@ -210,9 +240,38 @@ async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: 
     try:
         render_info = await _render_scad(scad, include_stl=True)
         job.render_job_id = render_info.get("job_id")
-        job.errors = []
+        stl_remote = render_info.get("stl_path")
+        if stl_remote:
+            local_stl = job_dir / "model.stl"
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                if job.render_job_id:
+                    resp = await client.get(f"{RENDER_URL}/stl/{job.render_job_id}")
+                    if resp.status_code == 200:
+                        local_stl.write_bytes(resp.content)
     except Exception as exc:  # noqa: BLE001
         job.errors = [f"preview_unavailable: {exc}"]
+
+    if COMPILE_ENABLED:
+        try:
+            compile_info = await _compile_cadquery(cadquery_src, dxf_src=dxf_src)
+            job.compile_job_id = compile_info.get("job_id")
+            job.step_available = bool(compile_info.get("step_ok"))
+            if compile_info.get("dxf_ok"):
+                job.dxf_available = True
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                if job.compile_job_id and job.step_available:
+                    resp = await client.get(f"{COMPILE_URL}/step/{job.compile_job_id}")
+                    if resp.status_code == 200:
+                        (job_dir / "model.step").write_bytes(resp.content)
+                if job.compile_job_id and compile_info.get("dxf_ok"):
+                    resp = await client.get(f"{COMPILE_URL}/dxf/{job.compile_job_id}")
+                    if resp.status_code == 200:
+                        (job_dir / "profile.dxf").write_bytes(resp.content)
+        except Exception as exc:  # noqa: BLE001
+            if not job.errors:
+                job.errors = []
+            job.errors.append(f"step_compile_unavailable: {exc}")
+            job.step_available = False
 
     job.status = JobStatus.READY
     _save_job(job)
@@ -491,6 +550,20 @@ async def _render_scad(scad: str, *, include_stl: bool = False) -> dict[str, Any
         return resp.json()
 
 
+async def _compile_cadquery(cadquery_src: str, *, dxf_src: str | None = None) -> dict[str, Any]:
+    payload: dict[str, Any] = {"cadquery": cadquery_src}
+    if dxf_src:
+        payload["dxf"] = dxf_src
+    async with httpx.AsyncClient(timeout=180.0) as client:
+        resp = await client.post(f"{COMPILE_URL}/compile", json=payload)
+        if resp.status_code >= 400:
+            raise RuntimeError(resp.text)
+        body = resp.json()
+        body["step_ok"] = bool(body.get("step_path"))
+        body["dxf_ok"] = bool(body.get("dxf_path"))
+        return body
+
+
 @app.get("/health")
 def health() -> dict[str, str | bool | int]:
     samples = list_samples_payload()
@@ -499,6 +572,8 @@ def health() -> dict[str, str | bool | int]:
         "mesh_enabled": FACTORY_MESH_ENABLED,
         "mesh_url": MESH_URL or "",
         "genius_url": GENIUS_URL,
+        "compile_url": COMPILE_URL,
+        "compile_enabled": COMPILE_ENABLED,
         "samples_available": samples["sample_count"],
     }
 
@@ -729,3 +804,45 @@ async def get_stl(job_id: str, x_shinrai_tenant: str | None = Header(default=Non
             raise HTTPException(status_code=502, detail="render sidecar stl failed")
         local.write_bytes(resp.content)
     return FileResponse(local, media_type="model/stl", filename="model.stl")
+
+
+@app.get("/jobs/{job_id}/cadquery")
+def get_cadquery(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> PlainTextResponse:
+    job = _load_job(job_id, x_shinrai_tenant)
+    if job.cadquery:
+        return PlainTextResponse(job.cadquery, media_type="text/plain")
+    path = _job_path(job_id) / "build.py"
+    if path.is_file():
+        return PlainTextResponse(path.read_text(encoding="utf-8"), media_type="text/plain")
+    raise HTTPException(status_code=404, detail="cadquery not ready")
+
+
+@app.get("/jobs/{job_id}/step")
+async def get_step(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> FileResponse:
+    job = _load_job(job_id, x_shinrai_tenant)
+    local = _job_path(job_id) / "model.step"
+    if local.is_file():
+        return FileResponse(local, media_type="application/step", filename="model.step")
+    if not job.compile_job_id:
+        raise HTTPException(status_code=404, detail="step not ready")
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        resp = await client.get(f"{COMPILE_URL}/step/{job.compile_job_id}")
+        if resp.status_code >= 400:
+            raise HTTPException(status_code=502, detail="compile sidecar step failed")
+        local.write_bytes(resp.content)
+    return FileResponse(local, media_type="application/step", filename="model.step")
+
+
+@app.get("/jobs/{job_id}/dxf")
+async def get_dxf(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> FileResponse:
+    job = _load_job(job_id, x_shinrai_tenant)
+    local = _job_path(job_id) / "profile.dxf"
+    if local.is_file():
+        return FileResponse(local, media_type="application/dxf", filename="profile.dxf")
+    if job.compile_job_id:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            resp = await client.get(f"{COMPILE_URL}/dxf/{job.compile_job_id}")
+            if resp.status_code == 200:
+                local.write_bytes(resp.content)
+                return FileResponse(local, media_type="application/dxf", filename="profile.dxf")
+    raise HTTPException(status_code=404, detail="dxf not ready")

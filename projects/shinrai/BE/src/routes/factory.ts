@@ -377,6 +377,47 @@ export function factoryRouter(): Router {
         }
     });
 
+    router.get("/factory/jobs/:id/step", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        try {
+            const upstream = await fetch(`${factoryUrl()}/jobs/${jobId}/step`, {
+                headers: { "X-Shinrai-Tenant": tenantOf(res), "X-Shinrai-Product": "factory" },
+                signal: AbortSignal.timeout(180_000),
+            });
+            const buf = Buffer.from(await upstream.arrayBuffer());
+            res.status(upstream.status).type(upstream.headers.get("content-type") || "application/step").send(buf);
+        } catch (err) {
+            console.error("[factory-proxy]", err);
+            res.status(502).json({ error: "factory_failed" });
+        }
+    });
+
+    router.get("/factory/jobs/:id/dxf", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        try {
+            const upstream = await fetch(`${factoryUrl()}/jobs/${jobId}/dxf`, {
+                headers: { "X-Shinrai-Tenant": tenantOf(res), "X-Shinrai-Product": "factory" },
+                signal: AbortSignal.timeout(120_000),
+            });
+            const buf = Buffer.from(await upstream.arrayBuffer());
+            res.status(upstream.status).type(upstream.headers.get("content-type") || "application/dxf").send(buf);
+        } catch (err) {
+            console.error("[factory-proxy]", err);
+            res.status(502).json({ error: "factory_failed" });
+        }
+    });
+
+    router.get("/factory/jobs/:id/cadquery", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        await proxyGet(req, res, `/jobs/${jobId}/cadquery`, "text/plain", tenantOf(res));
+    });
+
     return router;
 }
 
