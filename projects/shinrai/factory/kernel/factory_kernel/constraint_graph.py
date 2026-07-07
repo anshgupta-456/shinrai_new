@@ -42,6 +42,10 @@ class ConstraintGraph:
 _MULTI_FEATURE = re.compile(
     r"(\d+)\s*[-xX×]\s*(?:[øØΦφ]|M\d|R\d+)",
 )
+_RE_WXH = re.compile(
+    r"(?<![\d.])(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)\s*(?:mm|in|\"|″)?",
+    re.IGNORECASE,
+)
 
 
 def _expected_holes(ocr_text: str) -> int:
@@ -72,6 +76,8 @@ def build_constraint_graph(
 
     confidence = 0.35
     family = part_family or "unknown"
+    expected_holes = _expected_holes(ocr_text)
+    hole_dias = [d.value for d in dims if d.kind == "diameter" and 0.8 <= d.value <= 50]
 
     if family == "shaft":
         diameters = [d.value for d in dims if d.kind == "diameter"]
@@ -91,11 +97,13 @@ def build_constraint_graph(
             confidence = 0.42
 
     elif family == "plate":
-        if len(linears) >= 2:
-            confidence = 0.75
+        if len(linears) >= 2 or _RE_WXH.search(ocr_text or ""):
+            confidence = 0.78
             thickness = [d.value for d in dims if d.kind == "thickness"]
             if thickness:
                 confidence += 0.08
+            if expected_holes >= 1 and hole_dias:
+                confidence = min(1.0, confidence + 0.12)
         elif len(linears) == 1:
             confidence = 0.55
             unresolved.append("second_linear_missing")
@@ -114,8 +122,6 @@ def build_constraint_graph(
         else:
             unresolved.append("part_family_unknown")
 
-    expected_holes = _expected_holes(ocr_text)
-    hole_dias = [d.value for d in dims if d.kind == "diameter" and 0.8 <= d.value <= 50]
     if expected_holes >= 2 and hole_dias:
         confidence = min(1.0, confidence + 0.1)
     elif expected_holes >= 2 and not hole_dias:

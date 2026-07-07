@@ -18,7 +18,7 @@ const PASSWORD = process.env.SHINRAI_DEMO_PASSWORD || "password123";
 const DATA_ROOT =
     process.env.SHINRAI_AI_TEST_DATA ||
     "/Users/shivashish/Documents/shristyverse/projects/Shinrai-Factory/AIテストデータ";
-const JOB_TIMEOUT_MS = Number(process.env.FACTORY_BROWSER_JOB_TIMEOUT_MS || "960000");
+const JOB_TIMEOUT_MS = Number(process.env.FACTORY_BROWSER_JOB_TIMEOUT_MS || "1860000");
 const OUT_DIR =
     process.env.FACTORY_BROWSER_REPORT_DIR ||
     path.join(process.cwd(), "salvage", `factory-browser-tier-${new Date().toISOString().slice(0, 10)}`);

@@ -55,7 +55,7 @@ def classify_part_family(
             return PartFamily.L_PROFILE
         return PartFamily.SHEET_METAL_BEND
     holes = len([d for d in diameters if 0.8 <= d.value <= 50])
-    if holes >= 1 or len(linears) >= 2:
+    if holes >= 1 or len(linears) >= 2 or re.search(r"[xX×]", text):
         return PartFamily.PLATE
     if view_count >= 2 and len(linears) >= 2:
         return PartFamily.PLATE

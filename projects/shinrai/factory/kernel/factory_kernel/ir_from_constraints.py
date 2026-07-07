@@ -4,12 +4,18 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 """
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from factory_kernel.constraint_graph import ConstraintGraph
 from factory_kernel.hole_normalize import redistribute_linear_holes
 from factory_kernel.merge import parse_ocr_dimensions
 from factory_kernel.verify import build_shaft_ir_from_ocr
+
+_RE_WXH = re.compile(
+    r"(?<![\d.])(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)\s*(?:mm|in|\"|″)?",
+    re.IGNORECASE,
+)
 
 
 def _units_from_graph(graph: ConstraintGraph) -> str:
@@ -19,21 +25,42 @@ def _units_from_graph(graph: ConstraintGraph) -> str:
     return "mm"
 
 
-def _plate_ir_from_graph(graph: ConstraintGraph, ocr_text: str) -> dict[str, Any] | None:
+def _plate_dims(graph: ConstraintGraph, ocr_text: str) -> tuple[float, float, float] | None:
+    """Resolve plate width, height, thickness from OCR + constraint graph."""
+    m = _RE_WXH.search(ocr_text or "")
+    if m:
+        w, h = float(m.group(1)), float(m.group(2))
+        if w > 0 and h > 0:
+            thickness = graph.thickness() or max(min(w, h) * 0.1, 2.0)
+            return w, h, thickness
+
+    thickness = graph.thickness()
     linears = graph.linear_values()
+    if thickness is not None:
+        linears = [v for v in linears if abs(v - thickness) > 0.01]
     if len(linears) < 2:
         return None
     w, h = linears[0], linears[1]
-    thickness = graph.thickness()
-    if thickness is None and len(linears) >= 3:
-        thickness = linears[2]
     if thickness is None:
-        thickness = max(min(w, h) * 0.1, 2.0)
+        thickness = linears[2] if len(linears) >= 3 else max(min(w, h) * 0.1, 2.0)
+    return w, h, thickness
+
+
+def _plate_ir_from_graph(graph: ConstraintGraph, ocr_text: str) -> dict[str, Any] | None:
+    dims = _plate_dims(graph, ocr_text)
+    if dims is None:
+        return None
+    w, h, thickness = dims
 
     diameters = [d for d in graph.diameters() if 0.8 <= d <= 50.0]
     hole_d = min(diameters) if diameters else None
-    expected = graph.expected_hole_count or (len(diameters) if len(diameters) >= 2 else 0)
-    hole_count = expected if expected >= 2 else (len(diameters) if hole_d else 0)
+    expected = graph.expected_hole_count
+    if expected >= 1:
+        hole_count = expected
+    elif hole_d:
+        hole_count = 1
+    else:
+        hole_count = 0
 
     features: list[dict[str, Any]] = []
     if hole_d and hole_count >= 1:

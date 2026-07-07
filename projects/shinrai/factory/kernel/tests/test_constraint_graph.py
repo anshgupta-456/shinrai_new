@@ -37,6 +37,15 @@ def test_l_profile_bend_ir():
     assert not any(i.code == "bend_geometry" for i in report.issues)
 
 
+def test_plate_wxh_pattern():
+    ocr = "plate 120 x 80 t=10 φ7"
+    graph = build_constraint_graph(ocr, part_family="plate")
+    ir_dict, conf = ir_from_constraints(graph, ocr)
+    assert ir_dict is not None
+    assert ir_dict["entities"][0]["width"] == 120
+    assert ir_dict["entities"][0]["height"] == 80
+
+
 def test_shaft_graph_confidence():
     ocr = "Hohlwelle φ50 φ30 L=120mm shaft stepped"
     graph = build_constraint_graph(ocr, part_family="shaft")

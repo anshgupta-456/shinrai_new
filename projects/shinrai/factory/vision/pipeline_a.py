@@ -14,6 +14,7 @@ from engineering_parser import DrawingParseResult, parse_drawing_page
 from factory_kernel.constraint_graph import build_constraint_graph
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.ir_from_constraints import ir_from_constraints
+from factory_kernel.merge import merge_sketch_ir
 from factory_kernel.qa_drawing import qa_drawing_parity
 from factory_kernel.verify import verify_sketch_ir
 
@@ -101,7 +102,7 @@ async def run_pipeline_a(
             parse=parse,
         )
 
-    ir_dict.setdefault("metadata", {})
+    ir_dict = merge_sketch_ir(ir_dict, payload)
     if isinstance(ir_dict["metadata"], dict):
         ir_dict["metadata"].update(
             {
