@@ -107,9 +107,10 @@ def _is_single_disk(ir: SketchIR) -> bool:
 
 
 # Multi-instance feature callouts: "4-ø7", "2-M8", "3-Φ12", "4 x φ6" — a strong
-# signal the drawing has a hole pattern the model must reproduce.
+# signal the drawing has a hole pattern the model must reproduce. Do NOT match bare
+# "154 x 70" plate dimensions (the trailing `\d` alternative caused ~226 false positives).
 _MULTI_FEATURE_CALLOUT = re.compile(
-    r"(\d+)\s*[-xX×]\s*(?:[øØΦφ]|M\d|R\d|\d)",
+    r"(\d+)\s*[-xX×]\s*(?:[øØΦφ]|M\d|R\d+)",
 )
 
 # Sheet-metal / bend signals — flat rect+extrude must not pass as the formed part.

@@ -46,8 +46,62 @@ type EntityLike = {
     diameter?: number;
 };
 type HoleFeature = { kind?: string; id?: string; center?: number[]; diameter?: number };
+type DimLike = { type?: string; id?: string; target?: string; value?: number };
 type ExtrudeOp = { kind?: string; profile?: string; height?: number };
 type RevolveOp = { kind?: string; profile?: string; angle?: number };
+
+const PREVIEW_HEIGHT_RATIO = 0.18;
+const MIN_PREVIEW_HEIGHT_MM = 3;
+const MAX_PREVIEW_HEIGHT_MM = 12;
+const MIN_PREVIEW_HEIGHT_IN = 0.125;
+const MAX_PREVIEW_HEIGHT_IN = 0.5;
+
+function clamp(n: number, lo: number, hi: number): number {
+    return Math.max(lo, Math.min(hi, n));
+}
+
+/** Match backend resolve._infer_preview_extrude_height for operator clarify defaults. */
+function inferExtrudeHeight(
+    ops: Array<ExtrudeOp | RevolveOp>,
+    dimensions: DimLike[] | undefined,
+    meta: Record<string, unknown>,
+    units: "mm" | "in",
+    profileSpan: number,
+    defaultExtrude: number,
+): number {
+    const extrude = ops.find((o) => o.kind === "extrude") as ExtrudeOp | undefined;
+    const fromOp = positive(extrude?.height, 0);
+    if (fromOp > 0) return fromOp;
+
+    for (const key of ["preview_extrude_height", "thickness", "extrude_height"] as const) {
+        const v = positive(meta[key], 0);
+        if (v > 0) return v;
+    }
+
+    for (const d of dimensions ?? []) {
+        const target = String(d.target ?? "").toLowerCase();
+        const id = String(d.id ?? "").toLowerCase();
+        if (
+            d.type === "thickness" ||
+            id.includes("thick") ||
+            id === "t" ||
+            ["thickness", "t", "depth", "extrude", "height"].includes(target) ||
+            target.endsWith(".t")
+        ) {
+            const v = positive(d.value, 0);
+            if (v > 0) return v;
+        }
+    }
+
+    if (profileSpan > 0) {
+        if (units === "in") {
+            return Math.round(clamp(profileSpan * PREVIEW_HEIGHT_RATIO, MIN_PREVIEW_HEIGHT_IN, MAX_PREVIEW_HEIGHT_IN) * 1000) / 1000;
+        }
+        return Math.round(clamp(profileSpan * PREVIEW_HEIGHT_RATIO, MIN_PREVIEW_HEIGHT_MM, MAX_PREVIEW_HEIGHT_MM) * 1000) / 1000;
+    }
+
+    return defaultExtrude;
+}
 
 function positive(n: unknown, fallback: number): number {
     const v = Number(n);
@@ -98,7 +152,6 @@ export function irToDraft(ir: Record<string, unknown> | null | undefined): Facto
     const ops = (ir?.ops as Array<ExtrudeOp | RevolveOp> | undefined) ?? [];
     const units = ir?.units === "in" ? "in" : "mm";
     const meta = (ir?.metadata as Record<string, unknown> | undefined) ?? {};
-    const metaHeight = positive(meta.thickness ?? meta.preview_extrude_height, 0);
     const defaultExtrude = units === "in" ? 0.08 : 2;
     const holes = holesFromIr(features);
     const hole = holes[0];
@@ -131,13 +184,24 @@ export function irToDraft(ir: Record<string, unknown> | null | undefined): Facto
         const extrude = ops.find((o) => o.kind === "extrude") as ExtrudeOp | undefined;
         const profileId = String(extrude?.profile ?? "profile");
         const poly = entities.find((e) => e.kind === "polygon" && e.id === profileId) ?? entities.find((e) => e.kind === "polygon");
+        const polyPoints = parsePoints(poly?.points);
+        const polySpan = polyPoints.length
+            ? Math.max(...polyPoints.map((p) => Math.max(Math.abs(p.x), Math.abs(p.y))))
+            : 0;
         return {
             mode,
             units,
             plateId: "plate",
             width: 100,
             height: 60,
-            extrudeHeight: positive(extrude?.height, metaHeight > 0 ? metaHeight : defaultExtrude),
+            extrudeHeight: inferExtrudeHeight(
+                ops,
+                ir?.dimensions as DimLike[] | undefined,
+                meta,
+                units,
+                polySpan,
+                defaultExtrude,
+            ),
             hasHole: holes.length > 0,
             holeId: hole?.id ?? "h1",
             holeDiameter: hole?.diameter ?? 8,
@@ -160,7 +224,14 @@ export function irToDraft(ir: Record<string, unknown> | null | undefined): Facto
         plateId: String(rect.id ?? "plate"),
         width: w,
         height: h,
-        extrudeHeight: positive(extrude?.height, metaHeight > 0 ? metaHeight : defaultExtrude),
+        extrudeHeight: inferExtrudeHeight(
+            ops,
+            ir?.dimensions as DimLike[] | undefined,
+            meta,
+            units,
+            Math.max(w, h),
+            defaultExtrude,
+        ),
         hasHole: Boolean(hole),
         holeId: hole?.id ?? "h1",
         holeDiameter: hole?.diameter ?? 8,

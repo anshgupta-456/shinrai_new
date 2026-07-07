@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from factory_kernel.ir import parse_sketch_ir
 from factory_kernel.verify import (
+    _expected_feature_count,
     build_shaft_ir_from_ocr,
     infer_part_family,
     verify_sketch_ir,
@@ -162,6 +163,12 @@ def test_simple_plate_without_bend_keywords_passes():
     parsed = parse_sketch_ir(ir_dict)
     report = verify_sketch_ir(parsed.ir, ocr_text="flat plate 100 x 50 t=10")
     assert report.ok
+
+
+def test_dimension_pairs_not_counted_as_hole_pattern():
+    """Plate size lines like 154 x 70 must not inflate expected hole count."""
+    text = "plate 154 x 70 mm\n227 x 10\nside view 154"
+    assert _expected_feature_count(text) == 0
 
 
 def test_plate_with_full_hole_pattern_passes():
