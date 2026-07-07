@@ -459,6 +459,62 @@ def _normalize_vision_ir(data: Any) -> Any:
         ops_out.append(item)
     data["ops"] = ops_out
 
+    data = _promote_inner_rects_to_cutouts(data)
+
+    return data
+
+
+def _rect_area(r: dict[str, Any]) -> float:
+    try:
+        return float(r["width"]) * float(r["height"])
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+
+
+def _rect_inside(inner: dict[str, Any], outer: dict[str, Any], *, margin: float = 1.0) -> bool:
+    try:
+        ix, iy = float(inner["corner"][0]), float(inner["corner"][1])
+        iw, ih = float(inner["width"]), float(inner["height"])
+        ox, oy = float(outer["corner"][0]), float(outer["corner"][1])
+        ow, oh = float(outer["width"]), float(outer["height"])
+    except (KeyError, TypeError, ValueError, IndexError):
+        return False
+    return (
+        ix >= ox - margin
+        and iy >= oy - margin
+        and ix + iw <= ox + ow + margin
+        and iy + ih <= oy + oh + margin
+        and _rect_area(inner) < _rect_area(outer) * 0.95
+    )
+
+
+def _promote_inner_rects_to_cutouts(data: dict[str, Any]) -> dict[str, Any]:
+    """Multiple rects on one plate → largest is profile, inners become rect_cutout features."""
+    rects = [e for e in (data.get("entities") or []) if isinstance(e, dict) and e.get("kind") == "rect"]
+    if len(rects) < 2:
+        return data
+    rects_sorted = sorted(rects, key=_rect_area, reverse=True)
+    plate = rects_sorted[0]
+    inners = [r for r in rects_sorted[1:] if _rect_inside(r, plate)]
+    if not inners:
+        return data
+    features = list(data.get("features") or [])
+    kept_entities = [e for e in (data.get("entities") or []) if e not in inners]
+    for i, r in enumerate(inners):
+        features.append(
+            {
+                "kind": "rect_cutout",
+                "id": str(r.get("id") or f"cut{i + 1}"),
+                "corner": list(r.get("corner") or [0.0, 0.0]),
+                "width": float(r["width"]),
+                "height": float(r["height"]),
+            }
+        )
+    data["entities"] = kept_entities
+    data["features"] = features
+    for op in data.get("ops") or []:
+        if isinstance(op, dict) and op.get("kind") == "extrude" and not op.get("profile"):
+            op["profile"] = plate.get("id", "plate")
     return data
 
 
@@ -523,6 +579,13 @@ async def extract_sketch_ir(
         detail = exc.response.text[:500] if exc.response is not None else str(exc)
         return ValidationResult(ok=False, errors=[f"vision_request_failed: {exc.response.status_code} {detail}"])
     except Exception as exc:  # noqa: BLE001
+        paths = _as_image_paths(image_path)
+        if len(paths) > 1:
+            first_page = await extract_sketch_ir(paths[0], genius_url=genius_url, model=model, backend=backend)
+            if first_page.ok or first_page.ir is not None:
+                if first_page.errors:
+                    first_page.errors.insert(0, f"vision_multi_page_failed: {exc}")
+                return first_page
         return ValidationResult(ok=False, errors=[f"vision_request_failed: {exc}"])
 
     choice = body["choices"][0]

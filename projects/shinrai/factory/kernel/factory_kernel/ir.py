@@ -102,7 +102,17 @@ class HoleFeature(BaseModel):
     diameter: float = Field(gt=0)
 
 
-Feature = Annotated[Union[HoleFeature], Field(discriminator="kind")]
+class RectCutoutFeature(BaseModel):
+    """Rectangular through-cut (window/slot) subtracted from the plate profile."""
+
+    kind: Literal["rect_cutout"] = "rect_cutout"
+    id: str
+    corner: Vec2 = Field(default=[0.0, 0.0])
+    width: float = Field(gt=0)
+    height: float = Field(gt=0)
+
+
+Feature = Annotated[Union[HoleFeature, RectCutoutFeature], Field(discriminator="kind")]
 
 
 class ExtrudeOp(BaseModel):
@@ -185,14 +195,79 @@ class ValidationResult(BaseModel):
     clarify: list[ClarifyItem] = Field(default_factory=list)
 
 
+def _scrub_invalid_geometry(data: dict) -> tuple[dict, list[ClarifyItem]]:
+    """Drop non-positive hole/cutout dims before Pydantic — return needs_clarify, not failed."""
+    out = dict(data)
+    extra: list[ClarifyItem] = []
+    clean_features: list[dict] = []
+    for f in out.get("features") or []:
+        if not isinstance(f, dict):
+            continue
+        kind = f.get("kind")
+        if kind == "hole":
+            try:
+                dia = float(f.get("diameter") or 0)
+            except (TypeError, ValueError):
+                dia = 0.0
+            if dia <= 0:
+                extra.append(
+                    ClarifyItem(
+                        code="hole_diameter",
+                        message_en="Hole diameter missing or invalid — enter a positive diameter.",
+                        message_ja="穴径が未設定または不正です — 正の値を入力してください。",
+                    )
+                )
+                continue
+        if kind == "rect_cutout":
+            try:
+                w, h = float(f.get("width") or 0), float(f.get("height") or 0)
+            except (TypeError, ValueError):
+                w, h = 0.0, 0.0
+            if w <= 0 or h <= 0:
+                extra.append(
+                    ClarifyItem(
+                        code="rect_cutout",
+                        message_en="Rectangular cutout dimensions invalid — review cutout width/height.",
+                        message_ja="角穴/開口の寸法が不正です — 幅と高さを確認してください。",
+                    )
+                )
+                continue
+        clean_features.append(f)
+    out["features"] = clean_features
+
+    clean_dims: list[dict] = []
+    for dim in out.get("dimensions") or []:
+        if not isinstance(dim, dict):
+            continue
+        try:
+            val = float(dim.get("value") or 0)
+        except (TypeError, ValueError):
+            val = 0.0
+        if val <= 0:
+            extra.append(
+                ClarifyItem(
+                    code="dimension_value",
+                    message_en=f"Dimension {dim.get('id', '?')} must be positive.",
+                    message_ja=f"寸法 {dim.get('id', '?')} は正の値が必要です。",
+                )
+            )
+            continue
+        clean_dims.append(dim)
+    out["dimensions"] = clean_dims
+    return out, extra
+
+
 def parse_sketch_ir(data: dict) -> ValidationResult:
     """Parse and validate SketchIR; fail-closed with error list."""
+    scrubbed, scrub_clarify = _scrub_invalid_geometry(data)
     try:
-        ir = SketchIR.model_validate(data)
+        ir = SketchIR.model_validate(scrubbed)
     except Exception as exc:  # noqa: BLE001 — surface all validation failures
+        if scrub_clarify:
+            return ValidationResult(ok=False, clarify=scrub_clarify, errors=[str(exc)])
         return ValidationResult(ok=False, errors=[str(exc)])
 
-    clarify = list(ir.clarify)
+    clarify = list(ir.clarify) + scrub_clarify
     if not ir.entities:
         clarify.append(
             ClarifyItem(

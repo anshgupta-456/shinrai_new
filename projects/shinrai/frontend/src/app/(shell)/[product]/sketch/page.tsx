@@ -58,19 +58,61 @@ function modelWarning(errors: string[] | undefined): string | null {
     return hit.replace(/^preview_unavailable:\s*/, "").trim() || null;
 }
 
-function isClarifyJob(job: FactoryJob | null): boolean {
-    return job?.status === "needs_clarify" && Boolean(job.ir);
+const HARD_CLARIFY_CODES = new Set([
+    "complex_drawing",
+    "multi_part_drawing",
+    "bend_geometry",
+    "topology_mismatch",
+    "degraded_flat_plate",
+    "degraded_disk",
+    "degraded_shaft",
+    "vision_degraded",
+    "feature_count_underfit",
+    "ocr_underfit",
+    "holes_off_plate",
+    "invalid_ir",
+    "no_entities",
+    "rect_cutout",
+]);
+
+function clarifyCodesFromJob(job: FactoryJob | null): string[] {
+    if (!job) return [];
+    const codes: string[] = [];
+    for (const c of job.clarify ?? []) {
+        if (c?.code) codes.push(String(c.code));
+    }
+    if (job.ir && typeof job.ir === "object") {
+        const irClarify = (job.ir as Record<string, unknown>).clarify;
+        if (Array.isArray(irClarify)) {
+            for (const c of irClarify) {
+                if (c && typeof c === "object" && "code" in c) codes.push(String((c as { code: unknown }).code));
+            }
+        }
+    }
+    return codes;
 }
 
-function isVisionDegradedStub(job: FactoryJob | null): boolean {
+function hasHardClarifyBlockers(job: FactoryJob | null): boolean {
+    return clarifyCodesFromJob(job).some((code) => HARD_CLARIFY_CODES.has(code));
+}
+
+function isVisionDegraded(job: FactoryJob | null): boolean {
     if (!job?.ir || typeof job.ir !== "object") return false;
-    const ir = job.ir as Record<string, unknown>;
-    const meta = ir.metadata;
-    const ops = ir.ops;
-    return (
-        Boolean(meta && typeof meta === "object" && (meta as Record<string, unknown>).vision_degraded) &&
-        (!Array.isArray(ops) || ops.length === 0)
-    );
+    const meta = (job.ir as Record<string, unknown>).metadata;
+    return Boolean(meta && typeof meta === "object" && (meta as Record<string, unknown>).vision_degraded);
+}
+
+function isClarifyJob(job: FactoryJob | null): boolean {
+    if (!job?.ir) return false;
+    if (job.status === "needs_clarify") return true;
+    return hasHardClarifyBlockers(job) || isVisionDegraded(job);
+}
+
+function shouldShow3dPreview(job: FactoryJob | null): boolean {
+    if (!job) return false;
+    if (job.status === "ready") return true;
+    if (isClarifyJob(job) && !hasHardClarifyBlockers(job) && !isVisionDegraded(job)) return true;
+    return false;
 }
 
 function visionFailureNote(job: FactoryJob | null, fallback: string): string | null {
@@ -190,6 +232,12 @@ export default function FactorySketchPage() {
         return () => publishSketchCopilotContext(null);
     }, [job?.id, job?.status, job?.spec_text, sourceName, locale, product, provenanceNotes]);
 
+    useEffect(() => {
+        if (isClarifyJob(job) && hasHardClarifyBlockers(job)) {
+            setShowClarify(true);
+        }
+    }, [job]);
+
     const setStlDataFromBuffer = useCallback((buf: ArrayBuffer | null) => {
         setStlData(buf);
     }, []);
@@ -253,7 +301,7 @@ export default function FactorySketchPage() {
                 setShowClarify(true);
                 setScad(result.scad ?? "");
                 setOutputTab("viewport");
-                if (result.id && !isVisionDegradedStub(result)) {
+                if (result.id && shouldShow3dPreview(result)) {
                     await loadStl(result.id);
                     if (result.mesh_available) await loadMesh(result.id);
                 } else {
@@ -635,7 +683,12 @@ export default function FactorySketchPage() {
     );
 
     const showClarifyPanel = showClarify && job?.ir;
-    const showTolerance = job?.status === "ready" && job.tolerance && job.tolerance.length > 0;
+    const showTolerance =
+        job?.status === "ready" &&
+        !isVisionDegraded(job) &&
+        job.tolerance &&
+        job.tolerance.length > 0 &&
+        job.tolerance.every((row) => row.ok);
     const showMesh = Boolean(job?.mesh_available && meshBlob);
 
     useEffect(() => {
@@ -704,7 +757,7 @@ export default function FactorySketchPage() {
                 editLabel={messages.factoryEditDimensions}
                 uploadDisabled={busy || !opts}
                 sampleDisabled={busy || !opts || !selectedSampleId}
-                showEdit={Boolean(job?.status === "ready" && job.ir)}
+                showEdit={Boolean(job?.status === "ready" && job.ir && !hasHardClarifyBlockers(job))}
                 editDisabled={busy}
                 onUpload={(file) => void handleFile(file)}
                 onRunSample={() => void runSample()}

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from factory_kernel.ir import (
     CircleEntity,
     HoleFeature,
+    RectCutoutFeature,
     RectEntity,
     SketchIR,
     PolygonEntity,
@@ -46,6 +47,15 @@ class ResolvedHole:
     diameter: float
 
 
+@dataclass
+class ResolvedRectCutout:
+    id: str
+    x: float
+    y: float
+    width: float
+    height: float
+
+
 DEFAULT_PREVIEW_HEIGHT_MM = 6.0
 DEFAULT_PREVIEW_HEIGHT_IN = 0.24
 PREVIEW_HEIGHT_RATIO = 0.18
@@ -62,6 +72,7 @@ class ResolvedModel:
     circles: list[ResolvedCircle] = field(default_factory=list)
     polygons: list[ResolvedPolygon] = field(default_factory=list)
     holes: list[ResolvedHole] = field(default_factory=list)
+    cutouts: list[ResolvedRectCutout] = field(default_factory=list)
     extrude_profile: str | None = None
     extrude_height: float | None = None
     revolve_profile: str | None = None
@@ -215,6 +226,16 @@ def resolve(ir: SketchIR) -> ResolvedModel:
                     cx=float(feat.center[0]),
                     cy=float(feat.center[1]),
                     diameter=float(feat.diameter),
+                )
+            )
+        elif isinstance(feat, RectCutoutFeature):
+            model.cutouts.append(
+                ResolvedRectCutout(
+                    id=feat.id,
+                    x=float(feat.corner[0]),
+                    y=float(feat.corner[1]),
+                    width=float(feat.width),
+                    height=float(feat.height),
                 )
             )
 

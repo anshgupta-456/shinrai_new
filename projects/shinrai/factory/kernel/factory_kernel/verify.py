@@ -16,6 +16,8 @@ from factory_kernel.tolerance import build_tolerance_report
 
 PartFamily = Literal["shaft", "plate", "disk", "unknown"]
 
+_SLOT_KEYWORDS = re.compile(r"長穴|スロット|slot|cutout|開口|抜き|window", re.IGNORECASE)
+
 _SHAFT_KEYWORDS = re.compile(
     r"hohlwelle|hollow\s*shaft|\bwelle\b|\bshaft\b|stepped\s*shaft|軸|空心",
     re.IGNORECASE,
@@ -357,6 +359,22 @@ def verify_sketch_ir(
                 message_ja=(
                     f"{off_plate}個の穴が平板外にあります。"
                     "生成前に穴位置を編集してください。"
+                ),
+            )
+        )
+
+    cutouts = [f for f in working.features if getattr(f, "kind", None) == "rect_cutout"]
+    if _SLOT_KEYWORDS.search(ocr_blob) and not cutouts:
+        issues.append(
+            VerifyIssue(
+                code="complex_drawing",
+                message_en=(
+                    "Drawing shows rectangular slots/cutouts but none were modeled. "
+                    "Trace cutout positions before generating."
+                ),
+                message_ja=(
+                    "図面に角穴/スロット/開口がありますが、モデルに反映されていません。"
+                    "生成前に開口位置をトレースしてください。"
                 ),
             )
         )

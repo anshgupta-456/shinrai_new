@@ -65,7 +65,7 @@ GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", os.environ.get("SHINRAI_GENIUS
 MESH_URL = os.environ.get("FACTORY_MESH_URL", "").strip().rstrip("/")
 FACTORY_MESH_ENABLED = bool(MESH_URL)
 MAX_UPLOAD = int(os.environ.get("FACTORY_MAX_UPLOAD", str(10 * 1024 * 1024)))
-PIPELINE_TIMEOUT_S = float(os.environ.get("FACTORY_PIPELINE_TIMEOUT", "420"))
+PIPELINE_TIMEOUT_S = float(os.environ.get("FACTORY_PIPELINE_TIMEOUT", "540"))
 FACTORY_MAX_SKETCH_PAGES = int(os.environ.get("FACTORY_MAX_SKETCH_PAGES", "8"))
 FACTORY_SKETCH_RENDER_DPI = int(os.environ.get("FACTORY_SKETCH_RENDER_DPI", "200"))
 
@@ -166,6 +166,24 @@ async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: 
         return
 
     assert result.ir is not None
+    meta = result.ir.metadata or {}
+    clarify_codes = [c.code for c in (result.ir.clarify or [])]
+    verify_ok = True
+    if isinstance(meta, dict):
+        vr = meta.get("verify_report")
+        if isinstance(vr, dict):
+            verify_ok = bool(vr.get("ok", True))
+    if is_blocking(clarify_codes) or (isinstance(meta, dict) and meta.get("vision_degraded")) or not verify_ok:
+        job.ir = result.ir.model_dump()
+        job.clarify = [c.model_dump() for c in result.ir.clarify]
+        job.status = JobStatus.NEEDS_CLARIFY
+        job.tolerance = build_tolerance_report(result.ir)
+        job.errors = []
+        if isinstance(meta, dict) and meta.get("verify_report"):
+            job.verify_report = meta["verify_report"]
+        _save_job(job)
+        return
+
     job.ir = result.ir.model_dump()
     job.clarify = []
     job.tolerance = build_tolerance_report(result.ir)
@@ -205,17 +223,24 @@ async def _try_clarify_preview(job: JobRecord, job_dir: Path, ir_dict: dict[str,
     if not ir_dict:
         return
     meta = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
-    if meta.get("vision_degraded") and not (ir_dict.get("ops") or []):
+    if meta.get("vision_degraded"):
         return
     clarify = ir_dict.get("clarify") or []
     _NO_PREVIEW_CODES = frozenset(
-        {"complex_drawing", "bend_geometry", "multi_part_drawing", "topology_mismatch"}
+        {
+            "complex_drawing",
+            "bend_geometry",
+            "multi_part_drawing",
+            "topology_mismatch",
+            "degraded_flat_plate",
+            "degraded_disk",
+            "degraded_shaft",
+            "vision_degraded",
+            "feature_count_underfit",
+            "ocr_underfit",
+        }
     )
     if any(isinstance(c, dict) and c.get("code") in _NO_PREVIEW_CODES for c in clarify):
-        return
-    if meta.get("vision_degraded") and any(
-        isinstance(c, dict) and c.get("code") == "complex_drawing" for c in clarify
-    ):
         return
     emit_ir = {**ir_dict, "clarify": []}
     parsed = parse_sketch_ir(emit_ir)

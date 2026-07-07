@@ -40,6 +40,9 @@ def build_tolerance_report(ir: SketchIR) -> list[dict[str, Any]]:
     """Return per-dimension requested vs resolved rows for operator TRUST."""
     resolved = resolve(ir)
     rows: list[dict[str, Any]] = []
+    degraded = False
+    if ir.metadata and isinstance(ir.metadata, dict):
+        degraded = bool(ir.metadata.get("vision_degraded"))
 
     for dim in ir.dimensions:
         actual = _resolved_value(resolved, dim.target, dim.type)
@@ -53,11 +56,12 @@ def build_tolerance_report(ir: SketchIR) -> list[dict[str, Any]]:
                     "resolved": None,
                     "delta": None,
                     "ok": False,
-                    "note": "unresolved",
+                    "note": "vision_degraded" if degraded else "unresolved",
                 }
             )
             continue
         delta = abs(actual - dim.value)
+        ok = (not degraded) and delta <= TOL_MM
         rows.append(
             {
                 "id": dim.id,
@@ -66,8 +70,8 @@ def build_tolerance_report(ir: SketchIR) -> list[dict[str, Any]]:
                 "requested": dim.value,
                 "resolved": actual,
                 "delta": delta,
-                "ok": delta <= TOL_MM,
-                "note": "match" if delta <= TOL_MM else "mismatch",
+                "ok": ok,
+                "note": "vision_degraded" if degraded else ("match" if ok else "mismatch"),
             }
         )
 
@@ -80,8 +84,8 @@ def build_tolerance_report(ir: SketchIR) -> list[dict[str, Any]]:
                 "requested": resolved.extrude_height,
                 "resolved": resolved.extrude_height,
                 "delta": 0.0,
-                "ok": True,
-                "note": "extrude",
+                "ok": not degraded,
+                "note": "vision_degraded" if degraded else "extrude",
             }
         )
 

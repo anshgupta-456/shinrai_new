@@ -104,6 +104,22 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
             )
         lines.append("")
 
+    if model.cutouts:
+        lines.append("// rectangular cutouts")
+        for c in model.cutouts:
+            cwn = _var_name("cut_w", c.id)
+            chn = _var_name("cut_h", c.id)
+            cxn, cyn = _var_name("cut_x", c.id), _var_name("cut_y", c.id)
+            lines.extend(
+                [
+                    f"{cwn} = {_fmt_num(c.width)};  // cutout {c.id}",
+                    f"{chn} = {_fmt_num(c.height)};",
+                    f"{cxn} = {_fmt_num(c.x)};",
+                    f"{cyn} = {_fmt_num(c.y)};",
+                ]
+            )
+        lines.append("")
+
     if model.revolve_profile and model.revolve_angle is not None:
         pid = model.revolve_profile
         poly = next((p for p in model.polygons if p.id == pid), None)
@@ -146,7 +162,7 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
         lines.append(f"  linear_extrude(height={hn}) profile_{pid}();")
         lines.append("}")
         lines.append("")
-        if model.holes:
+        if model.holes or model.cutouts:
             extrude_hn = _var_name("extrude_h", pid)
             lines.append("difference() {")
             lines.append("  part();")
@@ -155,6 +171,13 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
                 cxn, cyn = _var_name("hcx", h.id), _var_name("hcy", h.id)
                 lines.append(
                     f"  translate([{cxn}, {cyn}, -1]) cylinder(h={extrude_hn}+2, d={hdn}, center=false);"
+                )
+            for c in model.cutouts:
+                cwn = _var_name("cut_w", c.id)
+                chn = _var_name("cut_h", c.id)
+                cxn, cyn = _var_name("cut_x", c.id), _var_name("cut_y", c.id)
+                lines.append(
+                    f"  translate([{cxn}, {cyn}, -1]) cube([{cwn}, {chn}, {extrude_hn}+2], center=false);"
                 )
             lines.append("}")
         else:

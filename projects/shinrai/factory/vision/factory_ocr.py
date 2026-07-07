@@ -120,6 +120,9 @@ _NOISE_LINE = re.compile(
     r"(年|月|日|時|分|TEL|FAX|No\.?|〒|\d{3}-\d{4}|数量|個|枚|見積|注文|株式会社|有限会社)",
     re.IGNORECASE,
 )
+_PLATE_LINEAR_MAX = 800.0
+_PLATE_LINEAR_MIN = 10.0
+_SLOT_KEYWORDS = re.compile(r"長穴|スロット|slot|cutout|開口|抜き|window", re.IGNORECASE)
 
 
 def harvest_plate_dims(text: str) -> list[float]:
@@ -132,9 +135,26 @@ def harvest_plate_dims(text: str) -> list[float]:
                 v = float(m.group(1))
             except ValueError:
                 continue
-            if 10.0 <= v <= 3000.0:
+            if _PLATE_LINEAR_MIN <= v <= _PLATE_LINEAR_MAX:
                 vals.add(v)
     return sorted(vals, reverse=True)
+
+
+def _plausible_plate_pair(linears: list[float], harvested: list[float]) -> tuple[float, float] | None:
+    """Pick the best two plate edges — prefer labeled OCR linears over bare-number harvest."""
+    labeled = sorted(
+        {v for v in linears if _PLATE_LINEAR_MIN <= v <= _PLATE_LINEAR_MAX},
+        reverse=True,
+    )
+    if len(labeled) >= 2:
+        return labeled[0], labeled[1]
+    pool = sorted(
+        {v for v in (labeled + harvested) if _PLATE_LINEAR_MIN <= v <= _PLATE_LINEAR_MAX},
+        reverse=True,
+    )
+    if len(pool) >= 2:
+        return pool[0], pool[1]
+    return None
 
 
 def stamp_complexity_clarify(ir: dict[str, Any], text: str) -> dict[str, Any]:
@@ -204,6 +224,20 @@ def stamp_drawing_complexity(ir: dict[str, Any], text: str) -> dict[str, Any]:
             }
         )
 
+    cutouts = [f for f in (ir.get("features") or []) if isinstance(f, dict) and f.get("kind") == "rect_cutout"]
+    if _SLOT_KEYWORDS.search(text or "") and not cutouts and "complex_drawing" not in codes:
+        clarify.append(
+            {
+                "code": "complex_drawing",
+                "message_en": (
+                    "Drawing shows rectangular slots/cutouts. Confirm cutout positions and sizes before generating."
+                ),
+                "message_ja": (
+                    "図面に角穴/スロット/開口があります。生成前に位置と寸法を確認してください。"
+                ),
+            }
+        )
+
     ir["clarify"] = clarify
     return ir
 
@@ -211,39 +245,50 @@ def stamp_drawing_complexity(ir: dict[str, Any], text: str) -> dict[str, Any]:
 def fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | None:
     text = ocr_text_from_ingest(ingest_payload)
     dims = parse_ocr_dimensions(text)
-    if not dims:
+    if not dims and not harvest_plate_dims(text):
         return None
     units = "in" if sum(1 for d in dims if d.unit == "in") > sum(1 for d in dims if d.unit == "mm") else "mm"
-    diameters = [d.value for d in dims if d.kind == "diameter"]
+    diameters = sorted(
+        {d.value for d in dims if d.kind == "diameter" and 0.8 <= d.value <= 50.0}
+    )
     linears = sorted({d.value for d in dims if d.kind == "linear"}, reverse=True)
-    thicknesses = [d.value for d in dims if d.kind == "thickness"]
-    if len(linears) < 2 and diameters:
-        for v in harvest_plate_dims(text):
-            if v not in thicknesses and v not in linears:
-                linears.append(v)
-        linears = sorted(set(linears), reverse=True)
-    if len(linears) >= 2:
-        width, height = linears[0], linears[1]
-        ir: dict[str, Any] = {
-            "units": units,
-            "view": "front",
-            "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": width, "height": height}],
-            "dimensions": [
-                {"type": "linear", "id": "ocr_w", "value": width, "target": "plate.w"},
-                {"type": "linear", "id": "ocr_h", "value": height, "target": "plate.h"},
-            ],
-            "features": [],
-            "ops": [],
-            "metadata": {"ocr_text": text[:4000], "vision_degraded": True, "fugu": True},
+    thicknesses = [d.value for d in dims if d.kind == "thickness" and 0.1 <= d.value <= 100.0]
+    harvested = harvest_plate_dims(text)
+    pair = _plausible_plate_pair(linears, harvested)
+    if pair is None:
+        return None
+    width, height = pair
+    ir: dict[str, Any] = {
+        "units": units,
+        "view": "front",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": width, "height": height}],
+        "dimensions": [
+            {"type": "linear", "id": "ocr_w", "value": width, "target": "plate.w"},
+            {"type": "linear", "id": "ocr_h", "value": height, "target": "plate.h"},
+        ],
+        "features": [],
+        "ops": [],
+        "metadata": {"ocr_text": text[:4000], "vision_degraded": True, "fugu": True},
+    }
+    if diameters:
+        ir["features"].append(
+            {
+                "kind": "hole",
+                "id": "h1",
+                "center": [width / 2, height / 2],
+                "diameter": diameters[0],
+            }
+        )
+    if thicknesses:
+        ir["ops"].append({"kind": "extrude", "profile": "plate", "height": thicknesses[0]})
+    ir.setdefault("clarify", []).append(
+        {
+            "code": "vision_degraded",
+            "message_en": "Automatic vision failed — geometry was inferred from OCR only. Review every dimension before generating.",
+            "message_ja": "ビジョン読取に失敗したため、OCRのみから形状を推定しました。生成前に全寸法を確認してください。",
         }
-        if diameters:
-            ir["features"].append(
-                {"kind": "hole", "id": "h1", "center": [width / 2, height / 2], "diameter": diameters[0]}
-            )
-        if thicknesses:
-            ir["ops"].append({"kind": "extrude", "profile": "plate", "height": thicknesses[0]})
-        return stamp_drawing_complexity(ir, text)
-    return None
+    )
+    return stamp_drawing_complexity(ir, text)
 
 
 def fallback_clarify_stub(ingest_payload: dict[str, Any], vision_errors: list[str]) -> dict[str, Any] | None:

@@ -176,10 +176,42 @@ async def run_factory_fugu_pipeline(
         if vision_result.ir is not None:
             merged = merge_sketch_ir(vision_result.ir.model_dump(), payload)
             merged = stamp_drawing_complexity(merged, ocr_text)
-            return parse_sketch_ir(merged)
+            parsed = parse_sketch_ir(merged)
+            if parsed.ir is not None:
+                degraded = bool(
+                    isinstance(merged.get("metadata"), dict)
+                    and merged["metadata"].get("vision_degraded")
+                ) or any(e.startswith("vision_") for e in (vision_result.errors or []))
+                report = verify_sketch_ir(
+                    parsed.ir,
+                    ocr_text=ocr_text,
+                    vision_degraded=degraded,
+                )
+                ir_dict = parsed.ir.model_dump()
+                ir_dict.setdefault("metadata", {})
+                if isinstance(ir_dict["metadata"], dict):
+                    ir_dict["metadata"]["verify_report"] = report.to_dict()
+                    ir_dict["metadata"]["ocr_text"] = ocr_text[:4000]
+                    if degraded:
+                        ir_dict["metadata"]["vision_degraded"] = True
+                if not report.ok:
+                    ir_dict = _clarify_from_verify(ir_dict, report.to_dict())
+                return parse_sketch_ir(ir_dict)
+            return parsed
         ocr_ir = fallback_ir_from_ocr(payload)
         if ocr_ir is not None:
-            return parse_sketch_ir(ocr_ir)
+            parsed = parse_sketch_ir(ocr_ir)
+            if parsed.ir is not None:
+                report = verify_sketch_ir(parsed.ir, ocr_text=ocr_text, vision_degraded=True)
+                ir_dict = parsed.ir.model_dump()
+                ir_dict.setdefault("metadata", {})
+                if isinstance(ir_dict["metadata"], dict):
+                    ir_dict["metadata"]["verify_report"] = report.to_dict()
+                    ir_dict["metadata"]["ocr_text"] = ocr_text[:4000]
+                if not report.ok:
+                    ir_dict = _clarify_from_verify(ir_dict, report.to_dict())
+                return parse_sketch_ir(ir_dict)
+            return parsed
         stub = fallback_clarify_stub(payload, vision_result.errors)
         if stub is not None:
             return parse_sketch_ir(stub)

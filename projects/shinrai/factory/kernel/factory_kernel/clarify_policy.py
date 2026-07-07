@@ -41,11 +41,41 @@ _SOFT_STEMS: tuple[str, ...] = (
 )
 
 
+# Hard blockers — never emit quote-grade READY / misleading 3D for these.
+_HARD_CODES: frozenset[str] = frozenset(
+    {
+        "complex_drawing",
+        "multi_part_drawing",
+        "bend_geometry",
+        "topology_mismatch",
+        "degraded_flat_plate",
+        "degraded_disk",
+        "degraded_shaft",
+        "vision_degraded",
+        "rect_cutout",
+        "feature_count_underfit",
+        "ocr_underfit",
+        "holes_off_plate",
+        "invalid_ir",
+        "no_entities",
+    }
+)
+
+
 def is_soft(code: str) -> bool:
     c = (code or "").strip().lower()
     if not c:
         return False
     return any(stem in c for stem in _SOFT_STEMS)
+
+
+def is_hard(code: str) -> bool:
+    c = (code or "").strip().lower()
+    if not c:
+        return False
+    if c in _HARD_CODES:
+        return True
+    return not is_soft(c)
 
 
 def is_blocking(codes: Iterable[str]) -> bool:
@@ -54,7 +84,7 @@ def is_blocking(codes: Iterable[str]) -> bool:
     codes = [c for c in codes if c]
     if not codes:
         return False
-    return any(not is_soft(c) for c in codes)
+    return any(is_hard(c) for c in codes)
 
 
 def split_codes(codes: Iterable[str]) -> tuple[list[str], list[str]]:
