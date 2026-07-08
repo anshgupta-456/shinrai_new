@@ -1,5 +1,6 @@
 """Unit tests for manufacturing document context parsing."""
 from factory_kernel.document_context import (
+    form_without_drawing_geometry,
     infer_doc_kind,
     parse_document_context,
     score_page_for_drawing,
@@ -42,3 +43,10 @@ def test_drawing_page_scores_higher():
     form = "株式会社テスト TEL 03-1234 部品見積依頼書 客先名"
     drawing = "図番 FC-001 部品名称 カバー φ6.5 M5 t1.6 300 395 R27 C40"
     assert score_page_for_drawing(drawing) > score_page_for_drawing(form)
+
+
+def test_form_without_drawing_geometry():
+    form_only = "株式会社テスト TEL 03-1234 部品見積依頼書 客先名 アサヒ"
+    drawing_form = "部品見積依頼書 図番 FC-001 φ6.5 M5 t1.6 300 395 R27 C40"
+    assert form_without_drawing_geometry(form_only) is True
+    assert form_without_drawing_geometry(drawing_form) is False

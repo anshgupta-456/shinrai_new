@@ -38,6 +38,8 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 | Slice | Owner | Status | Notes |
 |-------|-------|--------|-------|
 | **P4.1–P4.4** | **Codex (NEXT)** | 🔒 claimed | SketchIR `annotations[]` + vision v2 + Factory assistant `:8805` verify chat |
+| **CAD-J runtime** | Codex | ✅ shipped | `cad_j_planner.py` + `metadata.cad_j` reflection; `CAD-J-PLAN.md`; `export_cad_j_traces.py` |
+| **CAD-J train** | — | open | QLoRA reflection SFT on WS; J-lens/SAE eval-gated only |
 | P6.4 spec↔IR sync | — | open | Editable spec textarea round-trip |
 | P6.5 advisory on Ready | — | open | Backend ships soft notes; FE polish |
 | P7 Fugu conductor | — | open | Extend Corporate Conductor to factory job DAG |
@@ -155,7 +157,7 @@ and multi-view pages need honest topology — not collapsed rects.
 - [ ] **P5.1 Polygon profile from dimension graph** — L/C/Z profiles from labeled dims (not 100×60 defaults)
 - [ ] **P5.2 Multi-hole patterns** — `n-øD` callouts, arrays, PCD when dimensioned
 - [ ] **P5.3 Multi-view fusion** — third-angle orthographic → single 3D profile (skill already instructs; emitter must follow)
-- [ ] **P5.4 Sheet-metal / bend** — `complex_drawing` hard clarify until bend-unfold kernel exists; no fake flat solid
+- [x] **P5.4 Sheet-metal / bend** — `sheet_bend` SketchIR op + L-profile polygon IR; verify allows formed parts (2026-07-08 Pipeline v2)
 - [ ] **P5.5 Fillets/chamfers** — R/C callouts as soft notes until kernel supports (or STEP post-process)
 
 ---

@@ -23,12 +23,17 @@ _RE_RADIUS = re.compile(
     r"(?:R\s*[=:]?\s*|半径\s*)(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
     re.IGNORECASE,
 )
+# [tłⅠ†] covers common OCR misreads of a handwritten "t" glyph
 _RE_THICKNESS = re.compile(
-    r"(?:t\s*[=:]?\s*|厚\s*[=:]?\s*)(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
+    r"(?:[tłⅠ†]\s*[=:]?\s*|厚\s*[=:]?\s*)(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
     re.IGNORECASE,
 )
 _RE_LINEAR = re.compile(
     r"(?<![\d.])(\d+(?:\.\d+)?)\s*(mm|in|\"|″)(?![\d.])",
+    re.IGNORECASE,
+)
+_RE_WXH_PLATE = re.compile(
+    r"(?<![\d.])(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)(?:\s*(?:mm|in|\"|″))?",
     re.IGNORECASE,
 )
 _RE_BARE_NUMBER = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])")
@@ -79,6 +84,10 @@ def parse_ocr_dimensions(text: str) -> list[OcrDimension]:
         add("thickness", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
     for m in _RE_LINEAR.finditer(normalized):
         add("linear", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
+    # Plate W×H callouts without explicit unit (e.g. "120 x 80" or "120×80")
+    for m in _RE_WXH_PLATE.finditer(normalized):
+        add("linear", float(m.group(1)), None, m.group(0))
+        add("linear", float(m.group(2)), None, m.group(0))
 
     if not dims and not _BUSINESS_FORM_RE.search(normalized):
         for m in _RE_BARE_NUMBER.finditer(normalized):

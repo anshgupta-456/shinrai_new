@@ -4,6 +4,7 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
@@ -393,4 +394,5 @@ def verify_sketch_ir(
 
     errors = [i for i in issues if i.severity == "error"]
     score = max(0.0, 1.0 - 0.25 * len(errors) - 0.1 * len(issues))
+
     return VerifyReport(ok=len(errors) == 0, part_family=family, issues=issues, score=score)

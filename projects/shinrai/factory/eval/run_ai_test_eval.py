@@ -317,10 +317,18 @@ async def eval_sample_api(
         job = resp.json()
         job_id = job["id"]
         deadline = time.monotonic() + timeout_s
+        st = "processing"
         while time.monotonic() < deadline:
-            g = await client.get(f"{factory_url.rstrip('/')}/jobs/{job_id}", headers=headers)
-            g.raise_for_status()
-            job = g.json()
+            for attempt in range(5):
+                try:
+                    g = await client.get(f"{factory_url.rstrip('/')}/jobs/{job_id}", headers=headers)
+                    g.raise_for_status()
+                    job = g.json()
+                    break
+                except (httpx.ReadError, httpx.ConnectError, httpx.RemoteProtocolError):
+                    if attempt >= 4:
+                        raise
+                    await asyncio.sleep(min(30, poll_s * (attempt + 1)))
             st = job.get("status")
             if st in {"ready", "failed", "needs_clarify"}:
                 break
@@ -331,10 +339,21 @@ async def eval_sample_api(
         clarify_codes = [
             c.get("code") for c in (job.get("clarify") or []) if isinstance(c, dict)
         ]
+        ir = job.get("ir") or {}
+        meta = ir.get("metadata") if isinstance(ir, dict) else {}
+        meta = meta if isinstance(meta, dict) else {}
+        fugu = meta.get("fugu") if isinstance(meta.get("fugu"), dict) else {}
+        designer = meta.get("designer_brief") if isinstance(meta.get("designer_brief"), dict) else {}
+        qa = meta.get("qa_reverify") if isinstance(meta.get("qa_reverify"), dict) else {}
+        task_plan = meta.get("drawing_task_plan") if isinstance(meta.get("drawing_task_plan"), dict) else {}
+        task_rev = meta.get("task_reverify") if isinstance(meta.get("task_reverify"), dict) else {}
+        annotations = ir.get("annotations") if isinstance(ir, dict) else []
+        ann_n = len(annotations) if isinstance(annotations, list) else 0
         return {
             "id": sample_id,
             "tier": sample.get("tier"),
             "filename": sample.get("filename"),
+            "pages": sample.get("pages"),
             "ok": ok,
             "status": st,
             "part_family": verify.get("part_family", "unknown"),
@@ -346,6 +365,24 @@ async def eval_sample_api(
             "dxf_available": bool(job.get("dxf_available")),
             "clarify_codes": clarify_codes,
             "has_spec_text": bool(job.get("spec_text")),
+            "document_kind": meta.get("document_kind"),
+            "annotation_count": ann_n,
+            "designer_summary": (designer.get("summary_en") or designer.get("summary_ja") or "")[:200],
+            "designer_page": designer.get("primary_geometry_page"),
+            "qa_reverify": qa,
+            "task_plan": {
+                "tasks_done": task_plan.get("tasks_done"),
+                "tasks_total": task_plan.get("tasks_total"),
+                "geometry_page": task_plan.get("geometry_page"),
+                "handwriting_notes": len(task_plan.get("handwriting_notes") or []),
+            },
+            "task_reverify": task_rev,
+            "pipeline": {
+                "pipeline_mode": fugu.get("pipeline_mode"),
+                "skipped_vlm": fugu.get("pipeline_a_skipped_vlm"),
+                "skipped_pixelrag": fugu.get("pipeline_a_skipped_pixelrag"),
+                "confidence": fugu.get("pipeline_a_confidence"),
+            },
             "notes": (job.get("errors") or [])[:5] + [f"clarify:{c}" for c in clarify_codes[:3]],
             "job_id": job_id,
             "elapsed_s": round(time.monotonic() - t0, 2),
@@ -440,6 +477,7 @@ async def run_eval(args: argparse.Namespace) -> int:
                     sample,
                     factory_url=args.factory_url,
                     tenant_id=args.tenant_id,
+                    timeout_s=float(args.api_timeout),
                 )
             else:
                 max_redo = args.max_redo
@@ -547,6 +585,12 @@ def main() -> int:
     ap.add_argument("--max-redo", type=int, default=int(os.environ.get("FACTORY_VERIFY_MAX_REDO", "1")))
     ap.add_argument("--local-render", action="store_true", help="Use PyMuPDF instead of ingest /render")
     ap.add_argument("--require-ready-rate", type=float, default=0.0)
+    ap.add_argument(
+        "--api-timeout",
+        type=float,
+        default=float(os.environ.get("FACTORY_PIPELINE_TIMEOUT", "660")),
+        help="API poll timeout per PDF (default FACTORY_PIPELINE_TIMEOUT or 660s)",
+    )
     ap.add_argument(
         "--vision-backend",
         choices=list(VISION_BACKENDS),

@@ -155,6 +155,19 @@ def parse_document_context(ocr_text: str, *, source_path: str = "") -> DocumentC
     return ctx
 
 
+FORM_GEOMETRY_SCORE_MIN = 4.0
+
+
+def form_without_drawing_geometry(ocr_text: str, *, source_path: str = "") -> bool:
+    """True when OCR looks like a quote/order cover sheet without dimensioned geometry."""
+    kind = infer_doc_kind(ocr_text)
+    if kind not in ("order_form", "quote_request"):
+        return False
+    if kind == "mixed":
+        return False
+    return score_page_for_drawing(ocr_text) < FORM_GEOMETRY_SCORE_MIN
+
+
 def score_page_for_drawing(ocr_text: str) -> float:
     """Higher = more likely a geometry-bearing drawing page (not cover letter)."""
     text = ocr_text or ""

@@ -12,6 +12,22 @@ from factory_kernel.merge import parse_ocr_dimensions
 
 
 @dataclass
+class ConstraintEdge:
+    """Relational constraint between two node values.
+
+    edge types: parallel, perpendicular, equal_length, concentric,
+    distance_between, offset_from, pitch, angle_between, hole_pattern
+    """
+
+    kind: str
+    a: float
+    b: float
+    value: float | None = None
+    unit: str | None = None
+    source: str = ""
+
+
+@dataclass
 class ConstraintNode:
     kind: str
     value: float
@@ -23,6 +39,7 @@ class ConstraintNode:
 class ConstraintGraph:
     part_family: str
     nodes: list[ConstraintNode] = field(default_factory=list)
+    edges: list[ConstraintEdge] = field(default_factory=list)
     unresolved: list[str] = field(default_factory=list)
     confidence: float = 0.0
     expected_hole_count: int = 0
@@ -38,12 +55,56 @@ class ConstraintGraph:
     def diameters(self) -> list[float]:
         return sorted({n.value for n in self.nodes if n.kind == "diameter"})
 
+    def distinct_linear_candidates(self) -> list[float]:
+        """Return linear candidates grouped within 0.6 mm tolerance (common plates)."""
+        vals = sorted({n.value for n in self.nodes if n.kind == "linear"}, reverse=True)
+        if not vals:
+            return []
+        groups: list[list[float]] = []
+        for v in vals:
+            if not groups:
+                groups.append([v])
+                continue
+            if abs(groups[-1][0] - v) <= 0.6:
+                groups[-1].append(v)
+            else:
+                groups.append([v])
+        return [g[0] for g in groups]
+
+    def to_metadata(self) -> dict[str, Any]:
+        return {
+            "part_family": self.part_family,
+            "nodes": [
+                {"kind": n.kind, "value": n.value, "unit": n.unit, "source": n.source}
+                for n in self.nodes
+            ],
+            "edges": [
+                {"kind": e.kind, "a": e.a, "b": e.b, "value": e.value, "unit": e.unit}
+                for e in self.edges
+            ],
+            "unresolved": list(self.unresolved),
+            "confidence": self.confidence,
+            "expected_hole_count": self.expected_hole_count,
+        }
+
 
 _MULTI_FEATURE = re.compile(
     r"(\d+)\s*[-xX×]\s*(?:[øØΦφ]|M\d|R\d+)",
 )
 _RE_WXH = re.compile(
     r"(?<![\d.])(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)\s*(?:mm|in|\"|″)?",
+    re.IGNORECASE,
+)
+_RE_PITCH = re.compile(
+    r"(?:ピッチ|pitch|P)\s*[:＝=]?\s*(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_RE_OFFSET = re.compile(
+    r"(?:C\s*=\s*|辺から|edge\s*from|offset)\s*(\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+_RE_EQUAL_HOLES = re.compile(
+    r"(?:等間隔|equal\s*pitch|eq\s*spacing)",
     re.IGNORECASE,
 )
 
@@ -58,6 +119,80 @@ def _expected_holes(ocr_text: str) -> int:
         if 2 <= n <= 64:
             total += n
     return total
+
+
+def _build_edges(
+    nodes: list[ConstraintNode], ocr_text: str, expected_holes: int, linears: list[float]
+) -> list[ConstraintEdge]:
+    """Heuristic relational edges from OCR labels and dimension nodes."""
+    edges: list[ConstraintEdge] = []
+    diameters = sorted({n.value for n in nodes if n.kind == "diameter"})
+    hole_dias = [d for d in diameters if 0.8 <= d <= 50]
+    thicknesses = [n.value for n in nodes if n.kind == "thickness"]
+
+    # Equal-hole-diameter edge (e.g. 4-φ7 means 4 holes all same diameter)
+    if len(hole_dias) >= 1 and expected_holes >= 2:
+        edges.append(
+            ConstraintEdge(
+                kind="equal_diameter",
+                a=hole_dias[0],
+                b=hole_dias[0],
+                value=expected_holes,
+                source="hole_callout",
+            )
+        )
+
+    # Pitch / equal-spacing edges
+    pitch_match = _RE_PITCH.search(ocr_text or "")
+    if pitch_match and len(hole_dias) >= 1:
+        edges.append(
+            ConstraintEdge(
+                kind="pitch",
+                a=hole_dias[0],
+                b=hole_dias[0],
+                value=float(pitch_match.group(1)),
+                unit="mm",
+                source="pitch_callout",
+            )
+        )
+    elif _RE_EQUAL_HOLES.search(ocr_text or "") and len(hole_dias) >= 1:
+        edges.append(
+            ConstraintEdge(
+                kind="pitch",
+                a=hole_dias[0],
+                b=hole_dias[0],
+                value=None,
+                unit="mm",
+                source="equal_spacing_note",
+            )
+        )
+
+    # Hole-to-edge offset (first hole from nearest edge)
+    offset_match = _RE_OFFSET.search(ocr_text or "")
+    if offset_match and linears and hole_dias:
+        edges.append(
+            ConstraintEdge(
+                kind="offset_from",
+                a=hole_dias[0],
+                b=linears[0] if linears else 0,
+                value=float(offset_match.group(1)),
+                unit="mm",
+                source="offset_callout",
+            )
+        )
+
+    # Plate thickness relates to the smallest linear dimension (edge case: t often near width)
+    if thicknesses and linears:
+        edges.append(
+            ConstraintEdge(
+                kind="thickness_to_part",
+                a=thicknesses[0],
+                b=linears[-1] if linears[-1] < thicknesses[0] * 5 else linears[0],
+                source="thickness_node",
+            )
+        )
+
+    return edges
 
 
 def build_constraint_graph(
@@ -128,9 +263,12 @@ def build_constraint_graph(
         unresolved.append("hole_diameter_missing")
         confidence = max(0.2, confidence - 0.15)
 
+    edges = _build_edges(nodes, ocr_text, expected_holes, linears)
+
     return ConstraintGraph(
         part_family=family,
         nodes=nodes,
+        edges=edges,
         unresolved=unresolved,
         confidence=round(min(1.0, max(0.0, confidence)), 3),
         expected_hole_count=expected_holes,

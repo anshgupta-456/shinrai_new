@@ -11,6 +11,7 @@ from typing import Any
 
 from dispatch import DispatchResult, InputKind, classify_input
 from engineering_parser import DrawingParseResult, parse_drawing_page
+from factory_kernel.cad_j_repair import repair_ir_from_verify
 from factory_kernel.constraint_graph import build_constraint_graph
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.ir_from_constraints import ir_from_constraints
@@ -20,6 +21,7 @@ from factory_kernel.verify import verify_sketch_ir
 
 PIPELINE_MODE = os.environ.get("FACTORY_PIPELINE_MODE", "pipeline_a").strip().lower()
 MIN_CONF = float(os.environ.get("FACTORY_PIPELINE_A_MIN_CONF", "0.72"))
+CAD_J_REPAIR = os.environ.get("FACTORY_CAD_J_REPAIR", "1").strip().lower() not in ("0", "off", "false")
 
 
 @dataclass
@@ -124,6 +126,20 @@ async def run_pipeline_a(
         )
 
     report = verify_sketch_ir(parsed.ir, ocr_text=ocr_text, vision_degraded=False)
+
+    # CAD-J repair loop: only fixable, OCR-grounded mutations (never fabricates
+    # new dimensions) — attempt before declaring the parse a clarify failure.
+    if not report.ok and CAD_J_REPAIR and parse.part_family.value == "plate":
+        repaired_dict = repair_ir_from_verify(parsed.ir.model_dump(), ocr_text)
+        repaired_parsed = parse_sketch_ir(repaired_dict)
+        if repaired_parsed.ok and repaired_parsed.ir is not None:
+            repaired_report = verify_sketch_ir(
+                repaired_parsed.ir, ocr_text=ocr_text, vision_degraded=False
+            )
+            if repaired_report.ok or repaired_report.score > report.score:
+                parsed = repaired_parsed
+                report = repaired_report
+
     qa = qa_drawing_parity(parsed.ir, ocr_text)
     ir_out = parsed.ir.model_dump()
     ir_out.setdefault("metadata", {})

@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from factory_kernel.document_context import parse_document_context
+from factory_kernel.document_context import form_without_drawing_geometry, parse_document_context
 from factory_kernel.merge import parse_ocr_dimensions
 from factory_kernel.verify import _expected_feature_count, _count_labeled_parts, _SHEET_METAL_KEYWORDS
 
@@ -188,6 +188,40 @@ def ocr_text_from_ingest(ingest_payload: dict[str, Any]) -> str:
     for c in chunks:
         parts.append(str(c.get("content") or c.get("text") or ""))
     return "\n".join(parts)
+
+
+def order_form_clarify_stub(
+    ingest_payload: dict[str, Any],
+    *,
+    source_path: str = "",
+) -> dict[str, Any]:
+    """Honest clarify when the upload is a form/cover sheet without drawable geometry."""
+    text = ocr_text_from_ingest(ingest_payload)
+    ctx = parse_document_context(text, source_path=source_path)
+    meta = ctx.to_metadata()
+    meta["form_only"] = True
+    if ctx.spec_context():
+        meta["document_context_text"] = ctx.spec_context()
+    return {
+        "units": "mm",
+        "view": "unknown",
+        "entities": [],
+        "features": [],
+        "clarify": [
+            {
+                "code": "form_only_no_drawing",
+                "message_en": (
+                    "This upload looks like a quote or order form without dimensioned geometry. "
+                    "Attach a technical drawing PDF or scan with labeled dimensions."
+                ),
+                "message_ja": (
+                    "見積・発注フォームのみで寸法付き図面が見つかりません。"
+                    "寸法のある技術図面PDFまたはスキャンを添付してください。"
+                ),
+            }
+        ],
+        "metadata": meta,
+    }
 
 
 def attach_document_context(
