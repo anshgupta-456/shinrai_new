@@ -43,7 +43,7 @@ cd "$REPO"
 log "repo=$REPO"
 
 if ! command -v docker >/dev/null; then die "docker missing — run ws-bootstrap.sh first"; fi
-campus-doctor.sh >/dev/null || die "campus-doctor failed — fix infra before product deploy"
+bash "$REPO/ops/campus-doctor.sh" >/dev/null || die "campus-doctor failed — fix infra before product deploy"
 
 log "git pull (Forgejo origin)…"
 if [[ "${SHINRAI_SKIP_GIT_PULL:-}" != "1" ]]; then

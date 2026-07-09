@@ -36,4 +36,8 @@ sudo -u git forgejo --config /etc/forgejo/app.ini admin user generate-access-tok
 sudo -u dev bash -c 'campus-backup.sh' && log "first campus snapshot OK (E:+F:)"
 
 # 5. doctor
-campus-doctor.sh || true
+if [ -f /home/dev/projects/shinrai-ws/ops/campus-doctor.sh ]; then
+  bash /home/dev/projects/shinrai-ws/ops/campus-doctor.sh || true
+else
+  campus-doctor.sh || true
+fi

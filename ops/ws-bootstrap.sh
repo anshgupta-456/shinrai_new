@@ -212,7 +212,7 @@ chk() { if eval "$2" >/dev/null 2>&1; then echo "✓ $1"; ok=$((ok+1)); else ech
 chk "systemd"                 "systemctl is-system-running --quiet || systemctl is-system-running | grep -qE 'running|degraded'"
 chk "docker"                  "docker info"
 chk "gpu in container"        "docker run --rm --gpus all nvidia/cuda:13.0.0-base-ubuntu24.04 nvidia-smi"
-chk "forgejo :3000"           "curl -fsS http://127.0.0.1:3000/api/healthz"
+chk "forgejo loopback"        "curl -fsS http://127.0.0.1:${FORGEJO_HTTP_PORT:-3000}/api/healthz || curl -fsS http://127.0.0.1:3010/api/healthz"
 chk "restic E: repo"          "restic -r /mnt/e/shristyverse/backup-repo --password-file /home/dev/.config/restic/password snapshots"
 chk "restic F: repo"          "restic -r /mnt/f/restic-snapshots-v2 --password-file /home/dev/.config/restic/password snapshots"
 chk "llm-stack-net"           "docker network inspect llm-stack-net"
