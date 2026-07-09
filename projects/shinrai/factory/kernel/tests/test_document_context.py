@@ -34,6 +34,13 @@ def test_quote_request_context():
     assert "フランジ" in ctx.part_name or "25A" in ctx.part_name
 
 
+def test_sphc_gauge_in_document_context():
+    ctx = parse_document_context("図面名称 ホッパー\n材質: SPHC 3.2t\nOverall Height: 340")
+    assert ctx.thickness_mm == 3.2
+    assert "SPHC" in ctx.material
+
+
+
 def test_order_form_kind():
     text = "連絡書 注文 SUS304 t=1 150 90 φ25.4"
     assert infer_doc_kind(text) == "order_form"

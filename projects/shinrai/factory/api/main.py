@@ -39,8 +39,9 @@ from factory_kernel.emit_dxf import emit_dxf
 from factory_kernel.emit_openscad import emit_openscad
 from factory_kernel.instruct import plan_instruction
 from factory_kernel.ir import parse_sketch_ir
-from factory_kernel.tolerance import build_tolerance_report
 from factory_kernel.spec_text import build_spec_text
+from factory_kernel.tolerance import build_tolerance_report
+from factory_kernel.verify import verify_sketch_ir
 from fastapi import Header
 
 from samples import (  # noqa: E402
@@ -196,8 +197,138 @@ async def _try_mesh_preview(job: JobRecord, job_dir: Path, vision_image: Path | 
     _save_job(job)
 
 
+def _ocr_text_from_ir_meta(meta: dict[str, Any] | None) -> str:
+    if not isinstance(meta, dict):
+        return ""
+    for key in ("ocr_text", "document_context_text"):
+        val = meta.get(key)
+        if isinstance(val, str) and val.strip():
+            return val
+    return ""
+
+
+def _refresh_verify_on_operator_ir(ir_dict: dict[str, Any]) -> dict[str, Any]:
+    """Re-run verify on operator-submitted IR; never trust a stale verify_report.
+
+    Generate design PATCHes used to merge the previous failed verify_report into
+    metadata, so even a corrected plate kept returning needs_clarify / 422 with
+    empty clarify — looking like a dead button in the UI.
+
+    When metadata.operator_confirmed is set (Confirm extracted / Generate after
+    review), underfit/false-family gates soften to warnings so a best-estimate
+    solid can emit. holes_off_plate / emit failures stay hard.
+
+    If the operator (or a stale Flat-plate Review form) submits a rect+extrude
+    while OCR says L型/bend, auto-repair to L-profile before verify so Generate
+    is not a silent 422.
+    """
+    out = dict(ir_dict)
+    meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
+    meta.pop("verify_report", None)
+    operator_confirmed = bool(meta.get("operator_confirmed"))
+    # Operator review owns the solid — clear the auto vision_degraded latch so it
+    # cannot keep blocking finalize after Confirm / Generate.
+    if operator_confirmed:
+        meta["vision_degraded"] = False
+    out["metadata"] = meta
+    out["clarify"] = []
+
+    ocr_text = _ocr_text_from_ir_meta(meta)
+    # Clamp plate extrude that equals outline W/H (Height:340 → solid cube).
+    try:
+        from factory_kernel.merge import sanitize_plate_extrude
+
+        sanitize_plate_extrude(out, ocr_text=ocr_text)
+        meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else meta
+        if operator_confirmed:
+            meta["operator_confirmed"] = True
+            meta["vision_degraded"] = False
+        out["metadata"] = meta
+    except Exception:  # noqa: BLE001 — fail-soft
+        pass
+    # Flat plate submitted on a bend/L-bracket drawing → repair before verify.
+    ops = out.get("ops") or []
+    ents = out.get("entities") or []
+    is_flat = (
+        any(isinstance(o, dict) and o.get("kind") == "extrude" for o in ops)
+        and any(isinstance(e, dict) and e.get("kind") == "rect" for e in ents)
+        and not any(isinstance(o, dict) and o.get("kind") == "sheet_bend" for o in ops)
+        and not any(isinstance(e, dict) and e.get("kind") == "polygon" for e in ents)
+    )
+    if is_flat and ocr_text:
+        try:
+            from factory_kernel.cad_j_repair import repair_ir_from_verify
+
+            repaired = repair_ir_from_verify(out, ocr_text)
+            if any(isinstance(o, dict) and o.get("kind") == "sheet_bend" for o in (repaired.get("ops") or [])):
+                out = repaired
+                meta = dict(out.get("metadata") or {})
+                if operator_confirmed:
+                    meta["operator_confirmed"] = True
+                    meta["vision_degraded"] = False
+                out["metadata"] = meta
+                out["clarify"] = []
+        except Exception:  # noqa: BLE001 — fail-soft to submitted IR
+            pass
+
+    parsed = parse_sketch_ir(out)
+    if not parsed.ok or parsed.ir is None:
+        return out
+    report = verify_sketch_ir(
+        parsed.ir,
+        ocr_text=ocr_text,
+        vision_degraded=bool(meta.get("vision_degraded")),
+        operator_confirmed=operator_confirmed,
+    )
+    report_dict = report.to_dict() if hasattr(report, "to_dict") else dict(report)
+    refreshed = parsed.ir.model_dump()
+    refreshed_meta = dict(refreshed.get("metadata") or {})
+    refreshed_meta["verify_report"] = report_dict
+    if operator_confirmed:
+        refreshed_meta["operator_confirmed"] = True
+        refreshed_meta["vision_degraded"] = False
+    refreshed["metadata"] = refreshed_meta
+    # Drop stale bend_geometry / multi_part hard codes when the solid is already formed.
+    ops_now = refreshed.get("ops") or []
+    ents_now = refreshed.get("entities") or []
+    formed = any(isinstance(o, dict) and o.get("kind") == "sheet_bend" for o in ops_now) or (
+        any(isinstance(e, dict) and e.get("kind") == "polygon" for e in ents_now)
+        and any(isinstance(o, dict) and o.get("kind") == "extrude" for o in ops_now)
+    )
+    if formed:
+        stale = {"bend_geometry", "degraded_flat_plate"}
+        refreshed["clarify"] = [
+            c
+            for c in (refreshed.get("clarify") or [])
+            if not (isinstance(c, dict) and c.get("code") in stale)
+        ]
+    if not report_dict.get("ok", True):
+        clarify = list(refreshed.get("clarify") or [])
+        codes = {c.get("code") for c in clarify if isinstance(c, dict)}
+        for issue in report_dict.get("issues") or []:
+            if not isinstance(issue, dict) or issue.get("severity") != "error":
+                continue
+            code = str(issue.get("code") or "verify_failed")
+            if formed and code in {"bend_geometry", "degraded_flat_plate"}:
+                continue
+            if code in codes:
+                continue
+            clarify.append(
+                {
+                    "code": code,
+                    "message_en": str(issue.get("message_en") or code),
+                    "message_ja": str(issue.get("message_ja") or ""),
+                }
+            )
+            codes.add(code)
+        refreshed["clarify"] = clarify
+    return refreshed
+
+
 async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: dict[str, Any]) -> None:
     """Validate IR, emit SCAD, render preview; mutate + persist job."""
+    # Operator clarify / Generate design always re-verifies the submitted IR.
+    ir_dict = _refresh_verify_on_operator_ir(ir_dict)
     result = parse_sketch_ir(ir_dict)
     if not result.ok:
         job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
@@ -225,9 +356,19 @@ async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: 
         job.status = JobStatus.NEEDS_CLARIFY
         job.tolerance = build_tolerance_report(result.ir)
         job.errors = []
-        if isinstance(meta, dict) and meta.get("verify_report"):
-            job.verify_report = meta["verify_report"]
+        # Keep Extracted Spec in sync with the IR the operator is editing
+        # (otherwise a prior ready PATCH can leave stale 360×80 text beside a broken form).
+        ctx = job.email_context or ""
+        doc_ctx = ""
+        if isinstance(meta, dict):
+            doc_ctx = str(meta.get("document_context_text") or "")
+            if meta.get("verify_report"):
+                job.verify_report = meta["verify_report"]
+        combined_ctx = "\n\n".join(x for x in (ctx, doc_ctx) if x.strip())
+        job.spec_text = build_spec_text(result.ir, email_context=combined_ctx, locale="ja")
         _save_job(job)
+        if job.ir:
+            await _try_clarify_preview(job, job_dir, job.ir)
         return
 
     job.ir = result.ir.model_dump()
@@ -322,6 +463,12 @@ async def _try_clarify_preview(job: JobRecord, job_dir: Path, ir_dict: dict[str,
     if meta.get("vision_degraded"):
         return
     clarify = ir_dict.get("clarify") or []
+    ops = ir_dict.get("ops") or []
+    ents = ir_dict.get("entities") or []
+    formed = any(isinstance(o, dict) and o.get("kind") == "sheet_bend" for o in ops) or (
+        any(isinstance(e, dict) and e.get("kind") == "polygon" for e in ents)
+        and any(isinstance(o, dict) and o.get("kind") == "extrude" for o in ops)
+    )
     _NO_PREVIEW_CODES = frozenset(
         {
             "complex_drawing",
@@ -336,7 +483,9 @@ async def _try_clarify_preview(job: JobRecord, job_dir: Path, ir_dict: dict[str,
             "ocr_underfit",
         }
     )
-    if any(isinstance(c, dict) and c.get("code") in _NO_PREVIEW_CODES for c in clarify):
+    # Formed L-profile already present — allow draft preview even if multi_part remains.
+    block_codes = _NO_PREVIEW_CODES - ({"bend_geometry", "multi_part_drawing"} if formed else set())
+    if any(isinstance(c, dict) and c.get("code") in block_codes for c in clarify):
         return
     emit_ir = {**ir_dict, "clarify": []}
     parsed = parse_sketch_ir(emit_ir)

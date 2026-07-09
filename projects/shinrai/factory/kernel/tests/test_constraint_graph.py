@@ -33,8 +33,40 @@ def test_l_profile_bend_ir():
     assert parsed.ok and parsed.ir is not None
     assert any(e.kind == "polygon" for e in parsed.ir.entities)
     assert any(op.kind == "sheet_bend" for op in parsed.ir.ops)
+    # Extrude must be bracket WIDTH (>> sheet thickness), not t=2.
+    extrude = next(op for op in parsed.ir.ops if op.kind == "extrude")
+    assert float(extrude.height) >= 20.0
     report = verify_sketch_ir(parsed.ir, ocr_text=ocr)
     assert not any(i.code == "bend_geometry" for i in report.issues)
+
+
+def test_thin_l_profile_extrude_normalized_at_resolve():
+    """Legacy IRs that extruded by sheet thickness must still render as a solid."""
+    from factory_kernel.resolve import resolve
+
+    ir_dict = {
+        "units": "mm",
+        "entities": [
+            {
+                "kind": "polygon",
+                "id": "l_profile",
+                "points": [[0, 0], [247.6, 0], [247.6, 1.6], [1.6, 1.6], [1.6, 77], [0, 77]],
+            }
+        ],
+        "dimensions": [
+            {"type": "linear", "id": "leg_a", "value": 247.6, "target": "l_profile"},
+            {"type": "linear", "id": "leg_b", "value": 77.0, "target": "l_profile"},
+        ],
+        "features": [],
+        "ops": [
+            {"kind": "extrude", "profile": "l_profile", "height": 1.6},
+            {"kind": "sheet_bend", "profile": "l_profile", "angle_deg": 90, "radius": 1, "axis": "edge_0"},
+        ],
+    }
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ir is not None
+    model = resolve(parsed.ir)
+    assert model.extrude_height is not None and model.extrude_height >= 25.0
 
 
 def test_plate_wxh_pattern():

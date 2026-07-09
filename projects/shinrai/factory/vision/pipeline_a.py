@@ -129,16 +129,25 @@ async def run_pipeline_a(
 
     # CAD-J repair loop: only fixable, OCR-grounded mutations (never fabricates
     # new dimensions) — attempt before declaring the parse a clarify failure.
-    if not report.ok and CAD_J_REPAIR and parse.part_family.value == "plate":
-        repaired_dict = repair_ir_from_verify(parsed.ir.model_dump(), ocr_text)
-        repaired_parsed = parse_sketch_ir(repaired_dict)
-        if repaired_parsed.ok and repaired_parsed.ir is not None:
-            repaired_report = verify_sketch_ir(
-                repaired_parsed.ir, ocr_text=ocr_text, vision_degraded=False
-            )
-            if repaired_report.ok or repaired_report.score > report.score:
-                parsed = repaired_parsed
-                report = repaired_report
+    # Includes bend_geometry → L-profile repair (not plate-family-only).
+    if not report.ok and CAD_J_REPAIR:
+        codes = {i.code for i in report.issues}
+        family = parse.part_family.value if parse and parse.part_family else ""
+        should_repair = (
+            family == "plate"
+            or "bend_geometry" in codes
+            or family in ("l_profile", "sheet_metal_bend")
+        )
+        if should_repair:
+            repaired_dict = repair_ir_from_verify(parsed.ir.model_dump(), ocr_text)
+            repaired_parsed = parse_sketch_ir(repaired_dict)
+            if repaired_parsed.ok and repaired_parsed.ir is not None:
+                repaired_report = verify_sketch_ir(
+                    repaired_parsed.ir, ocr_text=ocr_text, vision_degraded=False
+                )
+                if repaired_report.ok or repaired_report.score > report.score:
+                    parsed = repaired_parsed
+                    report = repaired_report
 
     qa = qa_drawing_parity(parsed.ir, ocr_text)
     ir_out = parsed.ir.model_dump()
@@ -172,6 +181,18 @@ async def run_pipeline_a(
                         "message_ja": issue.message_ja,
                     }
                 )
+        # Repair may have produced a formed solid — drop stale bend_geometry.
+        ops_out = ir_out.get("ops") or []
+        ents_out = ir_out.get("entities") or []
+        formed = any(isinstance(o, dict) and o.get("kind") == "sheet_bend" for o in ops_out) or (
+            any(isinstance(e, dict) and e.get("kind") == "polygon" for e in ents_out)
+        )
+        if formed:
+            clarify = [
+                c
+                for c in clarify
+                if not (isinstance(c, dict) and c.get("code") in {"bend_geometry", "degraded_flat_plate"})
+            ]
         ir_out["clarify"] = clarify
 
     return PipelineAResult(

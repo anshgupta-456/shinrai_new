@@ -53,7 +53,6 @@ function numPositive(v: string, fallback: number): number {
 }
 
 export function FactoryClarifyPanel({ ir, clarify, locale, busy, labels, onSubmit }: Props) {
-    const mode = useMemo(() => inferProfileMode(ir), [ir]);
     const initial = useMemo(() => irToDraft(ir), [ir]);
     const [draft, setDraft] = useState<FactoryIrDraft>(initial);
 
@@ -61,15 +60,54 @@ export function FactoryClarifyPanel({ ir, clarify, locale, busy, labels, onSubmi
         setDraft(irToDraft(ir));
     }, [ir]);
 
+    // Remount-safe: if IR topology flips plate↔polygon, force draft from IR.
+    const topologyKey = useMemo(() => {
+        const mode = inferProfileMode(ir);
+        const ents = Array.isArray(ir.entities) ? ir.entities.length : 0;
+        const ops = Array.isArray(ir.ops) ? (ir.ops as Array<{ kind?: string }>).map((o) => o.kind).join(",") : "";
+        return `${mode}:${ents}:${ops}`;
+    }, [ir]);
+
+    useEffect(() => {
+        setDraft(irToDraft(ir));
+    }, [topologyKey, ir]);
+
     const clarifyText = (c: ClarifyItem) =>
         locale === "ja" && c.message_ja ? c.message_ja : c.message_en;
 
+    const mode = draft.mode;
     const modeLabel =
         mode === "polygon_revolve"
             ? labels.modeRevolve
             : mode === "polygon_extrude"
               ? labels.modeExtrude
               : labels.modePlate;
+
+    const switchMode = (next: FactoryIrDraft["mode"]) => {
+        setDraft((d) => {
+            if (next === d.mode) return d;
+            if (next === "plate") {
+                return { ...d, mode: "plate" };
+            }
+            // Seed a simple half-profile from plate size when leaving flat-plate mode.
+            const points =
+                d.points.length >= 3
+                    ? d.points
+                    : [
+                          { x: 0, y: 0 },
+                          { x: Math.max(d.width, 10) / 2, y: 0 },
+                          { x: Math.max(d.width, 10) / 2, y: Math.max(d.height, 10) },
+                          { x: 0, y: Math.max(d.height, 10) },
+                      ];
+            return {
+                ...d,
+                mode: next,
+                profileId: d.profileId && d.profileId !== "profile" ? d.profileId : "shaft_profile",
+                points,
+                revolveAngle: d.revolveAngle || 360,
+            };
+        });
+    };
 
     const updatePoint = (index: number, field: keyof PolygonPoint, value: number) => {
         setDraft((d) => {
@@ -84,7 +122,19 @@ export function FactoryClarifyPanel({ ir, clarify, locale, busy, labels, onSubmi
         <div className="factory-clarify-panel factory-clarify-panel-surface">
             <header className="factory-clarify-header">
                 <h3 className="factory-clarify-title">{labels.title}</h3>
-                <span className="factory-clarify-mode-pill">{modeLabel}</span>
+                <label className="factory-clarify-mode-select">
+                    <span className="sr-only">{modeLabel}</span>
+                    <select
+                        value={mode}
+                        disabled={busy}
+                        onChange={(e) => switchMode(e.target.value as FactoryIrDraft["mode"])}
+                        aria-label={modeLabel}
+                    >
+                        <option value="plate">{labels.modePlate}</option>
+                        <option value="polygon_revolve">{labels.modeRevolve}</option>
+                        <option value="polygon_extrude">{labels.modeExtrude}</option>
+                    </select>
+                </label>
             </header>
 
             {clarify.length > 0 && (
@@ -249,56 +299,131 @@ export function FactoryClarifyPanel({ ir, clarify, locale, busy, labels, onSubmi
                     <label className="factory-clarify-check">
                         <input
                             type="checkbox"
-                            checked={draft.hasHole}
+                            checked={draft.hasHole || draft.holes.length > 0}
                             disabled={busy}
-                            onChange={(e) => setDraft((d) => ({ ...d, hasHole: e.target.checked }))}
+                            onChange={(e) =>
+                                setDraft((d) => {
+                                    const on = e.target.checked;
+                                    if (!on) {
+                                        return { ...d, hasHole: false, holes: [] };
+                                    }
+                                    if (d.holes.length > 0) return { ...d, hasHole: true };
+                                    return {
+                                        ...d,
+                                        hasHole: true,
+                                        holes: [
+                                            {
+                                                id: d.holeId || "h1",
+                                                diameter: d.holeDiameter || 8,
+                                                cx: d.holeCx,
+                                                cy: d.holeCy,
+                                            },
+                                        ],
+                                    };
+                                })
+                            }
                         />
-                        <span>{labels.hole}</span>
+                        <span>
+                            {labels.hole}
+                            {draft.holes.length > 1 ? ` (${draft.holes.length})` : ""}
+                        </span>
                     </label>
-                    {draft.hasHole && (
-                        <>
-                            <label className="factory-clarify-field">
-                                <span>{labels.holeDiameter}</span>
-                                <input
-                                    type="number"
-                                    min={0.1}
-                                    step={0.1}
-                                    disabled={busy}
-                                    value={draft.holeDiameter}
-                                    onChange={(e) =>
-                                        setDraft((d) => ({
-                                            ...d,
-                                            holeDiameter: numPositive(e.target.value, d.holeDiameter),
-                                        }))
-                                    }
-                                />
-                            </label>
-                            <label className="factory-clarify-field">
-                                <span>{labels.holeCenter} X</span>
-                                <input
-                                    type="number"
-                                    step={0.1}
-                                    disabled={busy}
-                                    value={draft.holeCx}
-                                    onChange={(e) =>
-                                        setDraft((d) => ({ ...d, holeCx: num(e.target.value, d.holeCx) }))
-                                    }
-                                />
-                            </label>
-                            <label className="factory-clarify-field">
-                                <span>{labels.holeCenter} Y</span>
-                                <input
-                                    type="number"
-                                    step={0.1}
-                                    disabled={busy}
-                                    value={draft.holeCy}
-                                    onChange={(e) =>
-                                        setDraft((d) => ({ ...d, holeCy: num(e.target.value, d.holeCy) }))
-                                    }
-                                />
-                            </label>
-                        </>
-                    )}
+                    {(draft.hasHole || draft.holes.length > 0) &&
+                        (draft.holes.length > 0 ? draft.holes : [
+                            {
+                                id: draft.holeId,
+                                diameter: draft.holeDiameter,
+                                cx: draft.holeCx,
+                                cy: draft.holeCy,
+                            },
+                        ]).map((h, i) => (
+                            <div key={h.id || i} className="factory-clarify-hole-block">
+                                {draft.holes.length > 1 && (
+                                    <span className="factory-clarify-hole-label">
+                                        {labels.hole} {i + 1}
+                                    </span>
+                                )}
+                                <label className="factory-clarify-field">
+                                    <span>{labels.holeDiameter}</span>
+                                    <input
+                                        type="number"
+                                        min={0.1}
+                                        step={0.1}
+                                        disabled={busy}
+                                        value={h.diameter}
+                                        onChange={(e) => {
+                                            const diameter = numPositive(e.target.value, h.diameter);
+                                            setDraft((d) => {
+                                                const holes =
+                                                    d.holes.length > 0
+                                                        ? d.holes.map((hh, j) =>
+                                                              j === i ? { ...hh, diameter } : hh,
+                                                          )
+                                                        : [{ ...h, diameter }];
+                                                return {
+                                                    ...d,
+                                                    holes,
+                                                    hasHole: true,
+                                                    holeDiameter: i === 0 ? diameter : d.holeDiameter,
+                                                };
+                                            });
+                                        }}
+                                    />
+                                </label>
+                                <label className="factory-clarify-field">
+                                    <span>{labels.holeCenter} X</span>
+                                    <input
+                                        type="number"
+                                        step={0.1}
+                                        disabled={busy}
+                                        value={h.cx}
+                                        onChange={(e) => {
+                                            const cx = num(e.target.value, h.cx);
+                                            setDraft((d) => {
+                                                const holes =
+                                                    d.holes.length > 0
+                                                        ? d.holes.map((hh, j) =>
+                                                              j === i ? { ...hh, cx } : hh,
+                                                          )
+                                                        : [{ ...h, cx }];
+                                                return {
+                                                    ...d,
+                                                    holes,
+                                                    hasHole: true,
+                                                    holeCx: i === 0 ? cx : d.holeCx,
+                                                };
+                                            });
+                                        }}
+                                    />
+                                </label>
+                                <label className="factory-clarify-field">
+                                    <span>{labels.holeCenter} Y</span>
+                                    <input
+                                        type="number"
+                                        step={0.1}
+                                        disabled={busy}
+                                        value={h.cy}
+                                        onChange={(e) => {
+                                            const cy = num(e.target.value, h.cy);
+                                            setDraft((d) => {
+                                                const holes =
+                                                    d.holes.length > 0
+                                                        ? d.holes.map((hh, j) =>
+                                                              j === i ? { ...hh, cy } : hh,
+                                                          )
+                                                        : [{ ...h, cy }];
+                                                return {
+                                                    ...d,
+                                                    holes,
+                                                    hasHole: true,
+                                                    holeCy: i === 0 ? cy : d.holeCy,
+                                                };
+                                            });
+                                        }}
+                                    />
+                                </label>
+                            </div>
+                        ))}
                 </div>
             )}
 
@@ -311,16 +436,14 @@ export function FactoryClarifyPanel({ ir, clarify, locale, busy, labels, onSubmi
                 >
                     {labels.submit}
                 </button>
-                {isPolygon && (
-                    <button
-                        type="button"
-                        className="shinrai-btn shinrai-btn-ghost factory-clarify-submit"
-                        disabled={busy}
-                        onClick={() => onSubmit(confirmExtractedIr(ir))}
-                    >
-                        {labels.confirmExtracted}
-                    </button>
-                )}
+                <button
+                    type="button"
+                    className="shinrai-btn shinrai-btn-ghost factory-clarify-submit"
+                    disabled={busy}
+                    onClick={() => onSubmit(confirmExtractedIr(ir))}
+                >
+                    {labels.confirmExtracted}
+                </button>
             </div>
         </div>
     );

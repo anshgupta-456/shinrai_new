@@ -546,6 +546,19 @@ async def run_factory_fugu_pipeline(
                     ir_dict = parsed.ir.model_dump()
                     report = shaft_report
 
+    # Flat plate on a bend/L-bracket drawing → try L-profile repair before clarify.
+    if not report.ok and any(i.code == "bend_geometry" for i in report.issues):
+        from factory_kernel.cad_j_repair import repair_ir_from_verify
+
+        repaired_dict = repair_ir_from_verify(ir_dict, ocr_text)
+        repaired_parsed = parse_sketch_ir(repaired_dict)
+        if repaired_parsed.ok and repaired_parsed.ir:
+            repaired_report = verify_sketch_ir(repaired_parsed.ir, ocr_text=ocr_text)
+            if repaired_report.ok or repaired_report.score > report.score:
+                parsed = repaired_parsed
+                ir_dict = parsed.ir.model_dump()
+                report = repaired_report
+
     ir_dict.setdefault("metadata", {})
     if isinstance(ir_dict["metadata"], dict):
         ir_dict["metadata"]["verify_report"] = report.to_dict()

@@ -63,6 +63,81 @@ def test_plate_passes_verify():
     assert report.part_family in {"plate", "unknown"}
 
 
+def test_panel_with_hole_diameters_not_shaft():
+    """Panel OCR often lists view/hole diameters — must not force shaft family."""
+    text = "CR Arピュリファイアパネル 片研 t=2.0mm\nØ60 Ø40 Ø20 plate 370 x 101.6"
+    ir_dict = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 370, "height": 101.6}],
+        "dimensions": [
+            {"type": "linear", "id": "w", "value": 370, "target": "plate.w"},
+            {"type": "linear", "id": "h", "value": 101.6, "target": "plate.h"},
+        ],
+        "features": [{"kind": "hole", "id": "h1", "center": [185, 50.8], "diameter": 9}],
+        "ops": [{"kind": "extrude", "profile": "plate", "height": 2}],
+    }
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ir is not None
+    assert infer_part_family(text, parsed.ir) == "plate"
+    report = verify_sketch_ir(parsed.ir, ocr_text=text, vision_degraded=True)
+    assert report.part_family == "plate"
+    assert not any(i.code in {"topology_mismatch", "degraded_shaft"} for i in report.issues)
+
+
+def test_operator_confirmed_softens_underfit():
+    ir_dict = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 370, "height": 101.6}],
+        "dimensions": [
+            {"type": "linear", "id": "w", "value": 370, "target": "plate.w"},
+            {"type": "linear", "id": "h", "value": 101.6, "target": "plate.h"},
+        ],
+        "features": [{"kind": "hole", "id": "h1", "center": [185, 50.8], "diameter": 9}],
+        "ops": [{"kind": "extrude", "profile": "plate", "height": 2}],
+    }
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ir is not None
+    report = verify_sketch_ir(
+        parsed.ir,
+        ocr_text="パネル t=2.0mm 8-M4 14-M4",
+        vision_degraded=True,
+        operator_confirmed=True,
+    )
+    assert report.ok
+    assert any(i.code == "feature_count_underfit" and i.severity == "warn" for i in report.issues)
+
+
+def test_count_labeled_parts_pixelrag_circled():
+    from factory_kernel.verify import _count_labeled_parts
+
+    text = "### 3.1 Item ①: L-Bracket\n*Label: ① L型*\n### 3.2 Item ②: Box\n*Label: ② BOX*"
+    assert _count_labeled_parts(text) >= 2
+
+
+def test_bend_repair_builds_l_profile():
+    from factory_kernel.cad_j_repair import repair_ir_from_verify
+
+    ocr = "① L型 ブラケット Overall Length 227 Overall Height 157 Thickness 10 R4.5\n② BOX 230 x 160"
+    flat = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "box", "corner": [0, 0], "width": 230, "height": 227}],
+        "dimensions": [
+            {"type": "linear", "id": "w", "value": 230, "target": "box.w"},
+            {"type": "linear", "id": "h", "value": 227, "target": "box.h"},
+        ],
+        "features": [],
+        "ops": [{"kind": "extrude", "profile": "box", "height": 2}],
+        "clarify": [],
+        "metadata": {},
+    }
+    repaired = repair_ir_from_verify(flat, ocr)
+    assert any(o.get("kind") == "sheet_bend" for o in (repaired.get("ops") or []))
+    parsed = parse_sketch_ir(repaired)
+    assert parsed.ir is not None
+    report = verify_sketch_ir(parsed.ir, ocr_text=ocr)
+    assert not any(i.code == "bend_geometry" and i.severity == "error" for i in report.issues)
+
+
 def test_degraded_single_flat_plate_fails_verify():
     ir_dict = {
         "units": "mm",

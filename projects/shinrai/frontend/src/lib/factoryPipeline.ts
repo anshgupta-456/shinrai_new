@@ -44,6 +44,8 @@ export function pipelineStageFromStatus(status: string): SketchPipelineStage {
 }
 
 export function stageIndex(stage: SketchPipelineStage): number {
+    // Clarify parks at "extracting" so only the first two steps show done —
+    // after Generate reaches ready, stageIndex("ready") marks all steps complete.
     if (stage === "clarify" || stage === "failed") {
         return STAGE_ORDER.indexOf("extracting");
     }

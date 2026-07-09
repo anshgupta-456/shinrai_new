@@ -23,11 +23,32 @@ _RE_RADIUS = re.compile(
     r"(?:R\s*[=:]?\s*|半径\s*)(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
     re.IGNORECASE,
 )
-# [tłⅠ†] covers common OCR misreads of a handwritten "t" glyph
+# Sheet gauge / thickness. Do NOT bare-match trailing "t:" inside English words
+# (Height: 340 / Width: 100) — that produced 340mm "thickness" cubes on hoppers.
+# [tłⅠ†] covers common OCR misreads of a handwritten "t" glyph; require non-letter before t.
 _RE_THICKNESS = re.compile(
-    r"(?:[tłⅠ†]\s*[=:]?\s*|厚\s*[=:]?\s*)(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
+    r"(?:(?<![A-Za-z])[tłⅠ†]\s*[=:＝]?\s*|厚\s*[=:＝]?\s*|板厚\s*[=:＝]?\s*)"
+    r"(\d+(?:\.\d+)?)\s*(mm|in|\"|″)?",
     re.IGNORECASE,
 )
+# Title-block material gauges: "SPHC 3.2t", "SUS304 1.6ｔ", "材質: SPCC 2.3t"
+# Number must sit immediately before t (optional thin space only — never cross newlines,
+# or "SUS304 No.1\nt8" becomes thickness=1).
+_RE_MATERIAL_GAUGE = re.compile(
+    r"(?:SPHC|SPCC|SECC|SGCC|SPH[A-Z]?|SS\d{3,4}|SUS\d{3}|SCM\d{3}|A\d{4})"
+    r"[^\n\d]{0,16}?(\d+(?:\.\d+)?)[^\S\n]{0,2}[tｔT](?![A-Za-z])",
+    re.IGNORECASE,
+)
+# Standalone "3.2t" / "2.3ｔ" near 材質 / material (not years / outline dims)
+_RE_BARE_GAUGE_T = re.compile(
+    r"(?:材質|材料|MAT(?:ERIAL)?\.?|板厚|厚さ)[^\n]{0,40}?"
+    r"(?<![\d.])(\d+(?:\.\d+)?)[^\S\n]{0,2}[tｔT](?![A-Za-z])",
+    re.IGNORECASE,
+)
+# Plausible sheet / plate stock thickness (mm). Outline dims (340) and years (2026) are not t.
+_MIN_SHEET_THICKNESS_MM = 0.2
+_MAX_SHEET_THICKNESS_MM = 50.0
+_PREFERRED_SHEET_THICKNESS_MM = 25.0
 _RE_LINEAR = re.compile(
     r"(?<![\d.])(\d+(?:\.\d+)?)\s*(mm|in|\"|″)(?![\d.])",
     re.IGNORECASE,
@@ -62,6 +83,56 @@ def _norm_unit(raw: str | None) -> str | None:
     return None
 
 
+def _is_plausible_sheet_thickness(value: float, *, unit: str | None = None) -> bool:
+    """Reject outline heights / years misread as t=."""
+    v = float(value)
+    if unit == "in":
+        # Convert-ish gate: 0.008–2 in ≈ 0.2–50 mm
+        return 0.008 <= v <= 2.0
+    return _MIN_SHEET_THICKNESS_MM <= v <= _MAX_SHEET_THICKNESS_MM
+
+
+def harvest_sheet_thickness(text: str) -> float | None:
+    """Best sheet-gauge reading from title block / OCR (SPHC 3.2t, t=3, 板厚)."""
+    dims = parse_ocr_dimensions(text or "")
+    return best_sheet_thickness(dims, text or "")
+
+
+def best_sheet_thickness(ocr_dims: list[OcrDimension], ocr_text: str = "") -> float | None:
+    """Prefer material-gauge callouts, then small plausible t= values."""
+    # Material gauges already recorded as thickness with high-trust sources.
+    preferred: list[float] = []
+    fallback: list[float] = []
+    for d in ocr_dims:
+        if d.kind != "thickness":
+            continue
+        if not _is_plausible_sheet_thickness(d.value, unit=d.unit):
+            continue
+        src = (d.source or "").lower()
+        if any(tok in src for tok in ("sphc", "spcc", "secc", "sgcc", "sus", "ss4", "材質", "板厚", "厚さ")):
+            preferred.append(d.value)
+        elif d.value <= _PREFERRED_SHEET_THICKNESS_MM:
+            preferred.append(d.value)
+        else:
+            fallback.append(d.value)
+    if preferred:
+        return min(preferred)
+    if fallback:
+        return min(fallback)
+    # Last resort: scan text for gauge even if parse missed (comma decimals already normalized upstream).
+    blob = re.sub(r"(\d),(\d)", r"\1.\2", ocr_text or "")
+    for pat in (_RE_MATERIAL_GAUGE, _RE_BARE_GAUGE_T):
+        m = pat.search(blob)
+        if m:
+            try:
+                val = float(m.group(1))
+            except ValueError:
+                continue
+            if _is_plausible_sheet_thickness(val):
+                return val
+    return None
+
+
 def parse_ocr_dimensions(text: str) -> list[OcrDimension]:
     """Extract labeled dimensions from ingest OCR text."""
     # European decimal comma → dot for numeric parsing
@@ -76,12 +147,21 @@ def parse_ocr_dimensions(text: str) -> list[OcrDimension]:
         seen.add(key)
         dims.append(OcrDimension(kind=kind, value=value, unit=unit, source=source))
 
+    def add_thickness(value: float, unit: str | None, source: str) -> None:
+        if not _is_plausible_sheet_thickness(value, unit=unit):
+            return
+        add("thickness", value, unit, source)
+
     for m in _RE_DIAMETER.finditer(normalized):
         add("diameter", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
     for m in _RE_RADIUS.finditer(normalized):
         add("radius", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
     for m in _RE_THICKNESS.finditer(normalized):
-        add("thickness", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
+        add_thickness(float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
+    for m in _RE_MATERIAL_GAUGE.finditer(normalized):
+        add_thickness(float(m.group(1)), "mm", m.group(0))
+    for m in _RE_BARE_GAUGE_T.finditer(normalized):
+        add_thickness(float(m.group(1)), "mm", m.group(0))
     for m in _RE_LINEAR.finditer(normalized):
         add("linear", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
     # Plate W×H callouts without explicit unit (e.g. "120 x 80" or "120×80")
@@ -108,7 +188,102 @@ def _ocr_unit_hint(dims: list[OcrDimension]) -> str | None:
     return "in"
 
 
-def _apply_ocr_to_ir(data: dict[str, Any], ocr_dims: list[OcrDimension]) -> tuple[dict[str, Any], list[ClarifyItem]]:
+def sanitize_plate_extrude(data: dict[str, Any], *, ocr_text: str = "") -> dict[str, Any]:
+    """Clamp flat-plate extrude to sheet gauge — never outline W/H (hopper→cube bug).
+
+    Mutates ``data`` in place and returns it. Leaves L-profile / polygon / revolve alone.
+    """
+    entities = list(data.get("entities") or [])
+    ops = list(data.get("ops") or [])
+    dimensions = list(data.get("dimensions") or [])
+    meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    blob = ocr_text or ""
+    if not blob and isinstance(meta, dict):
+        blob = str(meta.get("ocr_text") or "")
+
+    has_polygon = any(isinstance(e, dict) and e.get("kind") == "polygon" for e in entities)
+    has_revolve = any(isinstance(o, dict) and o.get("kind") == "revolve" for o in ops)
+    has_bend = any(isinstance(o, dict) and o.get("kind") == "sheet_bend" for o in ops)
+    if has_polygon or has_revolve or has_bend:
+        return data
+
+    rects = [e for e in entities if isinstance(e, dict) and e.get("kind") == "rect"]
+    if not rects:
+        return data
+
+    sheet_t = harvest_sheet_thickness(blob)
+    if sheet_t is None:
+        # Dim target "thickness" / ocr_thickness already on IR
+        for dim in dimensions:
+            if not isinstance(dim, dict):
+                continue
+            tid = str(dim.get("id") or "").lower()
+            target = str(dim.get("target") or "").lower()
+            if tid in {"ocr_thickness", "thickness", "t"} or target in {"thickness", "t"} or target.endswith(".t"):
+                try:
+                    val = float(dim.get("value"))
+                except (TypeError, ValueError):
+                    continue
+                if _is_plausible_sheet_thickness(val):
+                    sheet_t = val
+                    break
+
+    for op in ops:
+        if not isinstance(op, dict) or op.get("kind") != "extrude":
+            continue
+        try:
+            h = float(op.get("height") or 0)
+        except (TypeError, ValueError):
+            continue
+        # Match against plate outline — if extrude ≈ W or H, it's the block bug.
+        outline_hit = False
+        for r in rects:
+            try:
+                w = float(r.get("width") or 0)
+                rh = float(r.get("height") or 0)
+            except (TypeError, ValueError):
+                continue
+            for edge in (w, rh):
+                if edge > 0 and abs(h - edge) / max(edge, 1e-6) < 0.08:
+                    outline_hit = True
+                    break
+            if outline_hit:
+                break
+        absurd = h > _MAX_SHEET_THICKNESS_MM and (sheet_t is not None or outline_hit)
+        if not outline_hit and not absurd:
+            # Still clamp when we have a gauge and extrude is wildly larger than gauge
+            if sheet_t is not None and h > max(sheet_t * 8.0, _PREFERRED_SHEET_THICKNESS_MM):
+                absurd = True
+            else:
+                continue
+        if sheet_t is not None:
+            op["height"] = sheet_t
+        elif outline_hit:
+            # No gauge — use a conservative default so we never emit a cube.
+            op["height"] = 3.0
+        if sheet_t is not None and not any(
+            isinstance(d, dict) and d.get("id") == "ocr_thickness" for d in dimensions
+        ):
+            dimensions.append(
+                {
+                    "type": "linear",
+                    "id": "ocr_thickness",
+                    "value": float(op["height"]),
+                    "target": "thickness",
+                }
+            )
+
+    data["ops"] = ops
+    data["dimensions"] = dimensions
+    return data
+
+
+def _apply_ocr_to_ir(
+    data: dict[str, Any],
+    ocr_dims: list[OcrDimension],
+    *,
+    ocr_text: str = "",
+) -> tuple[dict[str, Any], list[ClarifyItem]]:
     """Merge OCR readings into vision-proposed SketchIR."""
     clarify: list[ClarifyItem] = []
     merged = dict(data)
@@ -123,8 +298,9 @@ def _apply_ocr_to_ir(data: dict[str, Any], ocr_dims: list[OcrDimension]) -> tupl
 
     diameters = [d for d in ocr_dims if d.kind == "diameter"]
     linears = [d for d in ocr_dims if d.kind == "linear"]
-    thicknesses = [d for d in ocr_dims if d.kind == "thickness"]
     radii = [d for d in ocr_dims if d.kind == "radius"]
+    # Prefer SPHC/Nt / small t= — never apply Height:340 as extrude.
+    sheet_t = best_sheet_thickness(ocr_dims, ocr_text)
 
     # Rect width/height from two largest distinct linears (common plate sketches)
     rects = [e for e in entities if e.get("kind") == "rect"]
@@ -145,37 +321,64 @@ def _apply_ocr_to_ir(data: dict[str, Any], ocr_dims: list[OcrDimension]) -> tupl
             )
 
     # Hole / circle diameters from φ labels — OCR owns the number (TRUST); prefer smallest plausible φ.
+    # Spacing numbers (e.g. 114 between hole groups) must NOT become hole diameters.
     if diameters:
         plausible = [d.value for d in diameters if 0.8 <= d.value <= 50.0]
-        dval = min(plausible) if plausible else diameters[0].value
-        holes = [f for f in features if f.get("kind") == "hole"]
-        if holes:
-            holes[0]["diameter"] = dval
-            dimensions.append(
-                {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": holes[0]["id"]}
-            )
-        elif rects:
-            # Vision missed the hole but OCR found φ — inject centred hole on first plate
-            r = rects[0]
-            try:
-                cx, cy = (r.get("corner") or [0.0, 0.0])[:2]
-                center = [float(cx) + float(r["width"]) / 2, float(cy) + float(r["height"]) / 2]
-            except (KeyError, TypeError, ValueError):
-                center = [0.0, 0.0]
-            hid = "h1"
-            features.append({"kind": "hole", "id": hid, "center": center, "diameter": dval})
-            dimensions.append(
-                {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": hid}
-            )
-        circles = [e for e in entities if e.get("kind") == "circle"]
-        if circles:
-            circles[0]["diameter"] = dval
+        # If OCR also has a plate-size triple like t×W×L, exclude those from φ candidates.
+        dval = min(plausible) if plausible else None
+        if dval is not None:
+            holes = [f for f in features if f.get("kind") == "hole"]
+            if holes:
+                holes[0]["diameter"] = dval
+                dimensions.append(
+                    {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": holes[0]["id"]}
+                )
+            elif rects:
+                # Vision missed the hole but OCR found φ — inject centred hole on first plate
+                r = rects[0]
+                try:
+                    cx, cy = (r.get("corner") or [0.0, 0.0])[:2]
+                    center = [float(cx) + float(r["width"]) / 2, float(cy) + float(r["height"]) / 2]
+                except (KeyError, TypeError, ValueError):
+                    center = [0.0, 0.0]
+                hid = "h1"
+                features.append({"kind": "hole", "id": hid, "center": center, "diameter": dval})
+                dimensions.append(
+                    {"type": "diameter", "id": "ocr_hole_d", "value": dval, "target": hid}
+                )
+            circles = [e for e in entities if e.get("kind") == "circle"]
+            if circles:
+                circles[0]["diameter"] = dval
 
-    # Extrude height from t= labels
-    if thicknesses and ops:
+    # Extrude height from sheet gauge / t= labels (never outline height).
+    if sheet_t is not None and ops:
         for op in ops:
             if op.get("kind") == "extrude":
-                op["height"] = thicknesses[0].value
+                # L-profile / formed solids extrude by bracket width — leave alone
+                # when a polygon profile is already present.
+                profile = str(op.get("profile") or "")
+                if profile and any(
+                    isinstance(e, dict) and e.get("kind") == "polygon" and e.get("id") == profile
+                    for e in entities
+                ):
+                    continue
+                op["height"] = sheet_t
+                dimensions.append(
+                    {
+                        "type": "linear",
+                        "id": "ocr_thickness",
+                        "value": sheet_t,
+                        "target": "thickness",
+                    }
+                )
+
+    merged["entities"] = entities
+    merged["features"] = features
+    merged["dimensions"] = dimensions
+    merged["ops"] = ops
+
+    # Flat plate whose extrude ≈ outline W/H is always wrong (hopper/block bug).
+    sanitize_plate_extrude(merged, ocr_text=ocr_text)
 
     if radii and not diameters:
         clarify.append(
@@ -186,10 +389,6 @@ def _apply_ocr_to_ir(data: dict[str, Any], ocr_dims: list[OcrDimension]) -> tupl
             )
         )
 
-    merged["entities"] = entities
-    merged["features"] = features
-    merged["dimensions"] = dimensions
-    merged["ops"] = ops
     if clarify:
         merged["clarify"] = [*(merged.get("clarify") or []), *[c.model_dump() for c in clarify]]
     return merged, clarify
@@ -200,12 +399,15 @@ def merge_sketch_ir(vision_data: dict[str, Any], ingest_payload: dict[str, Any])
     chunks = ingest_payload.get("chunks") or []
     text = "\n".join(str(c.get("content") or c.get("text") or "") for c in chunks)
     ocr_dims = parse_ocr_dimensions(text)
-    merged, _ = _apply_ocr_to_ir(vision_data, ocr_dims)
+    merged, _ = _apply_ocr_to_ir(vision_data, ocr_dims, ocr_text=text)
     merged.setdefault("metadata", {})
     if isinstance(merged["metadata"], dict):
         merged["metadata"]["ocr_text"] = text[:4000]
         merged["metadata"]["ocr_dim_count"] = len(ocr_dims)
         merged["metadata"]["hybrid"] = True
+        gauge = best_sheet_thickness(ocr_dims, text)
+        if gauge is not None:
+            merged["metadata"]["sheet_thickness_mm"] = gauge
         ingest_meta = ingest_payload.get("metadata")
         if isinstance(ingest_meta, dict):
             lane = ingest_meta.get("doc_markdown_lane")

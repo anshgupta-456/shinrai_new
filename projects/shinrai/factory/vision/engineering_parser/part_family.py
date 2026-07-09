@@ -33,6 +33,7 @@ _MULTI = re.compile(
     r"(?:^|\n)\s*(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2})\s*[\.\)、]\s*[^\n]{1,40}",
     re.MULTILINE,
 )
+_MULTI_MARKDOWN = re.compile(r"[①②③④⑤⑥⑦⑧⑨⑩]")
 
 
 def classify_part_family(
@@ -41,15 +42,23 @@ def classify_part_family(
     view_count: int = 1,
 ) -> PartFamily:
     text = ocr_text or ""
-    if len(_MULTI.findall(text)) >= 2:
+    if len(_MULTI.findall(text)) >= 2 or len(set(_MULTI_MARKDOWN.findall(text))) >= 2:
+        # Prefer L-profile when the sheet's primary callout is clearly an L-bracket —
+        # still stamp multi_part via verify, but emit a formed solid for the L item.
+        if _L_PROFILE.search(text):
+            return PartFamily.L_PROFILE
+        if _BEND.search(text):
+            return PartFamily.SHEET_METAL_BEND
         return PartFamily.MULTI_PART_SHEET
     if _SHAFT.search(text):
         return PartFamily.SHAFT
     dims = parse_ocr_dimensions(text)
     diameters = [d for d in dims if d.kind == "diameter"]
     linears = [d for d in dims if d.kind == "linear"]
-    if len(diameters) >= 3 and len(linears) >= 1:
-        return PartFamily.SHAFT
+    # Hole/view diameters on plate/panel drawings must not force shaft.
+    if len(diameters) >= 3 and len(linears) >= 1 and not (_BEND.search(text) or _L_PROFILE.search(text)):
+        if not re.search(r"パネル|平板|プレート|plate|panel|t\s*=\s*[\d.]+", text, re.I):
+            return PartFamily.SHAFT
     if _BEND.search(text) or _L_PROFILE.search(text):
         if _L_PROFILE.search(text):
             return PartFamily.L_PROFILE

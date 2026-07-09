@@ -17,6 +17,7 @@ from typing import Any
 from factory_kernel.constraint_graph import build_constraint_graph
 from factory_kernel.hole_normalize import normalize_holes_in_plate
 from factory_kernel.ir import SketchIR, parse_sketch_ir
+from factory_kernel.ir_from_constraints import ir_from_constraints
 
 
 _RE_WXH = re.compile(
@@ -143,7 +144,125 @@ def _repair_hole_count(
     return ir_dict
 
 
+def _repair_bend_to_l_profile(
+    ir_dict: dict[str, Any],
+    ocr_text: str,
+) -> dict[str, Any] | None:
+    """Replace a flat-plate IR with an L-profile + sheet_bend when OCR says formed."""
+    ops = ir_dict.get("ops") or []
+    if any(isinstance(o, dict) and o.get("kind") == "sheet_bend" for o in ops):
+        return None
+    if any(isinstance(o, dict) and o.get("kind") == "revolve" for o in ops):
+        return None
+    entities = ir_dict.get("entities") or []
+    if any(isinstance(e, dict) and e.get("kind") == "polygon" for e in entities):
+        return None
+
+    blob = ocr_text or ""
+    blob_l = blob.lower()
+    # Case-insensitive: PixelRAG emits "L型" / "L-Bracket" / "flange".
+    is_l = bool(re.search(r"l\s*型|l-profile|angle\s*bracket|l-bracket", blob_l, re.I)) or ("Ｌ型" in blob)
+    is_bend = is_l or bool(
+        re.search(
+            r"曲げ|ベンド|板金|ブラケット|flange|bracket|sheet\s*metal|\bbend",
+            blob,
+            re.I,
+        )
+    )
+    if not is_bend:
+        return None
+
+    family = "l_profile" if is_l else "sheet_metal_bend"
+    bend_meta = _infer_bend_meta_from_ocr(blob)
+    graph = build_constraint_graph(ocr_text, part_family=family, bend=bend_meta)
+    bend_ir, _conf = ir_from_constraints(graph, ocr_text)
+    if not bend_ir:
+        return None
+    if not any(isinstance(o, dict) and o.get("kind") == "sheet_bend" for o in (bend_ir.get("ops") or [])):
+        return None
+
+    # Preserve OCR / provenance metadata from the failed flat IR.
+    out = copy.deepcopy(bend_ir)
+    base_meta = ir_dict.get("metadata") if isinstance(ir_dict.get("metadata"), dict) else {}
+    out_meta = dict(out.get("metadata") or {})
+    for key in ("ocr_text", "document_context_text", "doc_markdown", "designer_brief", "designer_hero_page"):
+        if key in base_meta and key not in out_meta:
+            out_meta[key] = base_meta[key]
+    out_meta["cad_j_bend_repair"] = True
+    out_meta["part_family"] = family
+    out["metadata"] = out_meta
+    out["clarify"] = []
+    return out
+
+
+def _infer_bend_meta_from_ocr(ocr_text: str) -> dict[str, Any] | None:
+    """Best-effort bend legs/thickness from PixelRAG markdown or dim harvest."""
+    text = ocr_text or ""
+    # Prefer explicit flange/web thickness over a stray t=2 from another item.
+    # PixelRAG wraps labels as **Flange Thickness:** 10 mm
+    thick = None
+    for pat in (
+        r"(?:Flange|Web)\s+Thickness[:\*\s]*(\d+(?:\.\d+)?)\s*mm",
+        r"(?:板厚|厚さ)[:\*\s]*(\d+(?:\.\d+)?)\s*mm",
+        r"(?<![A-Za-z])Thickness[:\*\s]*(\d+(?:\.\d+)?)\s*mm",
+        r"t\s*=\s*(\d+(?:\.\d+)?)\s*mm",
+    ):
+        m = re.search(pat, text, re.I)
+        if m:
+            cand = float(m.group(1))
+            # Prefer structural thicknesses (≥3mm) when present; keep scanning.
+            if cand >= 3.0:
+                thick = cand
+                break
+            if thick is None and cand >= 1.0:
+                thick = cand
+
+    # L-bracket overall / side-view legs (markdown-tolerant: **Overall Length:** 227 mm)
+    leg_a = leg_b = None
+    m = re.search(r"Overall\s+Length[:\*\s]*(\d+(?:\.\d+)?)\s*mm", text, re.I)
+    if m:
+        leg_a = float(m.group(1))
+    m = re.search(r"Overall\s+Height[:\*\s]*(\d+(?:\.\d+)?)\s*mm", text, re.I)
+    if m:
+        leg_b = float(m.group(1))
+    # Side-view total height is often the better second leg for L-brackets.
+    m = re.search(r"Side\s*View[\s\S]{0,200}?Total\s+Height[:\*\s]*(\d+(?:\.\d+)?)\s*mm", text, re.I)
+    if m:
+        leg_b = float(m.group(1))
+    m = re.search(r"Total\s+Height[:\*\s]*(\d+(?:\.\d+)?)\s*mm", text, re.I)
+    if m and (leg_b is None or float(m.group(1)) < leg_b):
+        # Prefer the smaller structural height when Overall Height is a bounding box.
+        if leg_b is None or (50 <= float(m.group(1)) <= 400):
+            leg_b = float(m.group(1)) if leg_b is None else min(leg_b, float(m.group(1)))
+    if leg_a is None or leg_b is None:
+        # Fall back to top two distinct linears excluding tiny thicknesses.
+        from factory_kernel.merge import parse_ocr_dimensions
+
+        linears = sorted(
+            {d.value for d in parse_ocr_dimensions(text) if d.kind == "linear" and d.value >= 20},
+            reverse=True,
+        )
+        if len(linears) >= 2:
+            leg_a = leg_a or linears[0]
+            leg_b = leg_b or linears[1]
+    if not leg_a or not leg_b:
+        return None
+    thickness = thick or 2.0
+    radius = max(thickness * 0.45, 1.0)
+    m = re.search(r"R\s*(\d+(?:\.\d+)?)", text, re.I)
+    if m:
+        radius = float(m.group(1))
+    return {
+        "leg_a": leg_a,
+        "leg_b": leg_b,
+        "thickness": thickness,
+        "radius": radius,
+        "angle_deg": 90.0,
+    }
+
+
 _REPAIR_OPERATORS: list[tuple[str, Any]] = [
+    ("bend_l_profile", _repair_bend_to_l_profile),
     ("dimension_match", _apply_dimension_match),
     ("hole_count", _repair_hole_count),
 ]
@@ -175,6 +294,8 @@ def repair_ir_from_verify(
             if name == "dimension_match" and ("dimension_mismatch" not in codes):
                 continue
             if name == "hole_count" and ("feature_count_underfit" not in codes):
+                continue
+            if name == "bend_l_profile" and ("bend_geometry" not in codes):
                 continue
             out = operator(current, ocr_text, tol=tol_mm) if name == "dimension_match" else operator(current, ocr_text)
             if out is not None:

@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from factory_kernel.merge import parse_ocr_dimensions
+from factory_kernel.merge import harvest_sheet_thickness, parse_ocr_dimensions
 
 
 @dataclass
@@ -31,8 +31,7 @@ _RE_PART = re.compile(
 def extract_title_block(ocr_text: str) -> TitleBlockInfo:
     """Pull thickness/material/part name from OCR blob (title-block region heuristic)."""
     dims = parse_ocr_dimensions(ocr_text)
-    thicknesses = [d.value for d in dims if d.kind == "thickness"]
-    thickness = thicknesses[0] if thicknesses else None
+    thickness = harvest_sheet_thickness(ocr_text)
 
     material = None
     m = _RE_MATERIAL.search(ocr_text or "")

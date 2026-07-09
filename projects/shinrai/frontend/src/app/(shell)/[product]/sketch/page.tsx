@@ -569,15 +569,31 @@ export default function FactorySketchPage() {
             if (!opts || !job?.id) return;
             setBusy(true);
             setError(null);
+            const started = Date.now();
+            const src = sourceName;
             try {
-                await applyJobResult(await updateFactoryJobIr(opts, job.id, ir));
+                // Advance pipeline dock through emit/render (Generate used to leave
+                // the dock stuck on "Needs your review" forever).
+                setPipelineStage("emitting");
+                publishSketchPipelineProgress(
+                    { id: job.id, status: "emitting" } as FactoryJob,
+                    0,
+                    src,
+                );
+                const result = await updateFactoryJobIr(opts, job.id, ir);
+                publishSketchPipelineEnd(result, Date.now() - started, src);
+                await applyJobResult(result);
             } catch (err) {
-                await handleJobError(err as FactoryJob);
+                const body = err as FactoryJob;
+                if (body?.id) {
+                    publishSketchPipelineEnd(body, Date.now() - started, src);
+                }
+                await handleJobError(body);
             } finally {
                 setBusy(false);
             }
         },
-        [applyJobResult, handleJobError, job?.id, opts],
+        [applyJobResult, handleJobError, job?.id, opts, sourceName],
     );
 
     const onEvalJobComplete = useCallback(
@@ -1009,12 +1025,22 @@ export default function FactorySketchPage() {
                     <div className="factory-viewport-body factory-playground-body">
                         {outputTab === "viewport" ? (
                             showClarifyPanel ? (
-                                <div className="factory-viewport-clarify-stack">
+                                <div
+                                    className={[
+                                        "factory-viewport-clarify-stack",
+                                        Array.isArray((job?.ir as { features?: unknown[] } | null)?.features) &&
+                                        ((job?.ir as { features?: unknown[] }).features?.length ?? 0) > 2
+                                            ? "has-many-holes"
+                                            : "",
+                                    ]
+                                        .filter(Boolean)
+                                        .join(" ")}
+                                >
                                     <FactoryCadViewport
                                         modelData={stlData}
                                         format="stl"
                                         empty={busy ? messages.factoryProcessing : messages.factoryEmptyViewport}
-                                        draft
+                                        draft={job?.status !== "ready"}
                                         draftLabel={messages.factoryPreviewDraft}
                                         controlsHint={messages.factoryCadControls}
                                         viewLabels={{

@@ -317,9 +317,13 @@ def stamp_drawing_complexity(ir: dict[str, Any], text: str) -> dict[str, Any]:
     codes = {c.get("code") for c in clarify if isinstance(c, dict)}
 
     entities = ir.get("entities") or []
+    ops = ir.get("ops") or []
+    has_polygon = any(isinstance(e, dict) and e.get("kind") == "polygon" for e in entities)
+    has_bend = any(isinstance(op, dict) and op.get("kind") == "sheet_bend" for op in ops)
     is_flat = (
-        not any(e.get("kind") == "polygon" for e in entities if isinstance(e, dict))
-        and not any(isinstance(op, dict) and op.get("kind") == "revolve" for op in ir.get("ops") or [])
+        not has_polygon
+        and not has_bend
+        and not any(isinstance(op, dict) and op.get("kind") == "revolve" for op in ops)
     )
 
     if _SHEET_METAL_KEYWORDS.search(text or "") and is_flat and "bend_geometry" not in codes:
@@ -336,6 +340,10 @@ def stamp_drawing_complexity(ir: dict[str, Any], text: str) -> dict[str, Any]:
                 ),
             }
         )
+    elif has_bend or has_polygon:
+        # Formed solid already present — strip stale bend_geometry from earlier flat pass.
+        clarify = [c for c in clarify if not (isinstance(c, dict) and c.get("code") == "bend_geometry")]
+        codes = {c.get("code") for c in clarify if isinstance(c, dict)}
 
     if _count_labeled_parts(text or "") >= 2 and len(entities) <= 1 and "multi_part_drawing" not in codes:
         clarify.append(

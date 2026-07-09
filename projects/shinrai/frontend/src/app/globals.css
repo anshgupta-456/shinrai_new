@@ -6317,7 +6317,7 @@ body {
   align-content: start;
   gap: 0.875rem;
   padding: 1rem 1.125rem 1.25rem;
-  min-height: 100%;
+  min-height: 0;
 }
 
 .factory-clarify-panel-surface {
@@ -6325,7 +6325,7 @@ body {
   border: 1px solid color-mix(in srgb, var(--line) 65%, transparent);
   border-radius: 0.625rem;
   color: var(--fg);
-  max-height: 100%;
+  flex: 0 1 auto;
   overflow: auto;
 }
 
@@ -6346,6 +6346,17 @@ body {
   background: color-mix(in srgb, var(--color-accent, #3b82f6) 12%, var(--surface));
   color: color-mix(in srgb, var(--fg) 85%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-accent, #3b82f6) 25%, transparent);
+}
+
+.factory-clarify-mode-select select {
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 0.25rem 0.55rem;
+  border-radius: 0.4rem;
+  background: color-mix(in srgb, var(--color-accent, #3b82f6) 10%, var(--surface));
+  color: var(--fg);
+  border: 1px solid color-mix(in srgb, var(--color-accent, #3b82f6) 28%, transparent);
 }
 
 .factory-clarify-hint {
@@ -6434,6 +6445,22 @@ body {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.625rem 0.875rem;
+}
+
+.factory-clarify-hole-block {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.625rem 0.875rem;
+  padding-top: 0.35rem;
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+
+.factory-clarify-hole-label {
+  grid-column: 1 / -1;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--fg) 55%, transparent);
 }
 
 .factory-clarify-field {
@@ -6532,11 +6559,29 @@ body {
   overflow: auto;
 }
 
+/* Review grows with content; 3D keeps a usable preview strip above it. */
+.factory-viewport-clarify-stack .factory-clarify-panel-surface {
+  flex: 0 1 auto;
+  max-height: min(62vh, 40rem);
+  overflow: auto;
+  transition: max-height 0.28s ease, opacity 0.2s ease;
+}
+
+.factory-viewport-clarify-stack.has-many-holes .factory-clarify-panel-surface {
+  max-height: min(78vh, 48rem);
+}
+
 .factory-viewport-render-draft {
   flex-shrink: 0;
   max-height: 42%;
   opacity: 0.92;
   border: 1px dashed color-mix(in srgb, var(--color-warning) 45%, transparent);
+}
+
+.factory-viewport-clarify-stack .factory-cad-viewport {
+  flex: 1 1 auto;
+  min-height: min(28vh, 240px);
+  max-height: min(42vh, 360px);
 }
 
 .factory-viewport-mesh {

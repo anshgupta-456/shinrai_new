@@ -24,6 +24,14 @@ _SHAFT_KEYWORDS = re.compile(
     re.IGNORECASE,
 )
 
+# Plate / panel / sheet signals — override the "many diameters ⇒ shaft" heuristic.
+# PixelRAG often emits hole/view diameters that falsely trip shaft classification.
+_PLATE_KEYWORDS = re.compile(
+    r"パネル|平板|プレート|板金|片研|板厚|フランジ|"
+    r"t\s*=\s*[\d.]+\s*mm|\bplate\b|\bpanel\b|flat\s*bar|sheet\s*metal",
+    re.IGNORECASE,
+)
+
 
 @dataclass
 class VerifyIssue:
@@ -59,25 +67,40 @@ class VerifyReport:
 
 def infer_part_family(ocr_text: str, ir: SketchIR | None = None) -> PartFamily:
     """Heuristic part class from OCR labels and IR topology."""
-    if _SHAFT_KEYWORDS.search(ocr_text):
+    blob = ocr_text or ""
+    has_shaft_kw = bool(_SHAFT_KEYWORDS.search(blob))
+    has_plate_kw = bool(_PLATE_KEYWORDS.search(blob))
+
+    # Explicit shaft wording wins only when the sheet is not clearly a plate/panel.
+    if has_shaft_kw and not has_plate_kw:
         return "shaft"
-    dims = parse_ocr_dimensions(ocr_text)
-    diameters = [d for d in dims if d.kind == "diameter"]
-    linears = [d for d in dims if d.kind == "linear"]
-    if len(diameters) >= 3 and len(linears) >= 1:
-        return "shaft"
+
     if ir:
         has_revolve = any(op.kind == "revolve" for op in ir.ops)
         if has_revolve:
             return "shaft"
         rects = sum(1 for e in ir.entities if e.kind == "rect")
         circles = sum(1 for e in ir.entities if e.kind == "circle")
+        # Prefer IR topology: a rect+extrude model is a plate unless shaft keywords
+        # alone (no plate/panel wording) say otherwise.
         if rects >= 1 and not has_revolve:
+            if has_shaft_kw and not has_plate_kw:
+                return "shaft"
             return "plate"
         if circles == 1 and not rects:
             return "disk"
+
+    dims = parse_ocr_dimensions(blob)
+    diameters = [d for d in dims if d.kind == "diameter"]
+    linears = [d for d in dims if d.kind == "linear"]
+    # Many diameters used to force "shaft", but panel drawings often list hole/view
+    # diameters (Ø20/40/60) without being turned parts. Require no plate signals.
+    if len(diameters) >= 3 and len(linears) >= 1 and not has_plate_kw:
+        return "shaft"
     if len(diameters) >= 1 and len(linears) <= 1:
         return "disk"
+    if has_plate_kw:
+        return "plate"
     return "unknown"
 
 
@@ -116,20 +139,36 @@ _MULTI_FEATURE_CALLOUT = re.compile(
 
 # Sheet-metal / bend signals — flat rect+extrude must not pass as the formed part.
 _SHEET_METAL_KEYWORDS = re.compile(
-    r"曲げ|ベンド|板金|展開図|展開|L型|ブラケット|リブ|溶接|"
+    r"曲げ|ベンド|板金|展開図|展開|L型|ブラケット|リブ|溶接|ホッパー|tray|hopper|"
     r"\bbend(?:ing)?\b|\bunfold\b|sheet\s*metal|formed\s*part|bracket|flange",
     re.IGNORECASE,
 )
 
-# Numbered part callouts on one sheet: "1. 77", "2. BOX", "① 部品"
+# Numbered part callouts on one sheet: "1. 77", "2. BOX", "① 部品",
+# PixelRAG markdown: "### 3.1 Item ①: L-Bracket", "*Label: ① L型*"
 _LABELED_PART_LINE = re.compile(
     r"(?:^|\n)\s*(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2})\s*[\.\)、]\s*[^\n]{1,40}",
     re.MULTILINE,
 )
+_LABELED_PART_MARKDOWN = re.compile(
+    r"(?:Item\s*)?([①②③④⑤⑥⑦⑧⑨⑩])\s*[:：]|Label:\s*([①②③④⑤⑥⑦⑧⑨⑩])|"
+    r"(?:^|\n)\s*#+\s*\d+(?:\.\d+)*\s*Item\s*([①②③④⑤⑥⑦⑧⑨⑩])",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 
 def _count_labeled_parts(ocr_text: str) -> int:
-    return len(_LABELED_PART_LINE.findall(ocr_text or ""))
+    text = ocr_text or ""
+    marks = set(_LABELED_PART_LINE.findall(text))
+    for m in _LABELED_PART_MARKDOWN.finditer(text):
+        for g in m.groups():
+            if g:
+                marks.add(g)
+    # Also count distinct circled numerals anywhere (①…⑩) when ≥2 appear.
+    circled = set(re.findall(r"[①②③④⑤⑥⑦⑧⑨⑩]", text))
+    if len(circled) >= 2:
+        marks |= circled
+    return len(marks)
 
 
 def _ir_has_sheet_bend(ir: SketchIR) -> bool:
@@ -211,10 +250,17 @@ def verify_sketch_ir(
     *,
     ocr_text: str = "",
     vision_degraded: bool = False,
+    operator_confirmed: bool = False,
 ) -> VerifyReport:
-    """Run deterministic gates; fail-closed on topology mismatch."""
+    """Run deterministic gates; fail-closed on topology mismatch.
+
+    When ``operator_confirmed`` is True (Generate / Confirm extracted), underfit and
+    false-family gates become warnings so a reviewed best-estimate solid can emit.
+    Emit failures and holes-off-plate stay hard errors.
+    """
     issues: list[VerifyIssue] = []
     family = infer_part_family(ocr_text, ir)
+    soft = "warn" if operator_confirmed else "error"
 
     parsed = parse_sketch_ir(ir.model_dump() if isinstance(ir, SketchIR) else ir)
     if not parsed.ir:
@@ -235,6 +281,7 @@ def verify_sketch_ir(
                 code="topology_mismatch",
                 message_en="Drawing looks like a shaft but model is a flat plate — use revolve + polygon profile.",
                 message_ja="図面は軸部品ですがモデルが平板です。回転体（revolve）+ ポリゴンプロファイルが必要です。",
+                severity=soft,
             )
         )
 
@@ -245,6 +292,7 @@ def verify_sketch_ir(
                 code="ocr_underfit",
                 message_en="OCR found many dimensions but the model captured too few.",
                 message_ja="OCRで多くの寸法を検出しましたが、モデルに反映されていません。",
+                severity=soft,
             )
         )
 
@@ -265,17 +313,26 @@ def verify_sketch_ir(
                     f"図面には約{expected_features}個の穴/特徴の指示がありますが、モデルは"
                     f"{actual_features}個のみです。穴配置をトレースしてから生成してください。"
                 ),
+                severity=soft,
             )
         )
 
     tol_rows = build_tolerance_report(working)
     bad_tol = [r for r in tol_rows if not r.get("ok")]
     if bad_tol:
+        # Formed L-profiles often disagree with multi-view OCR spans — advisory when
+        # sheet_bend is present; hard only for flat solids unless operator confirmed.
+        dim_sev = soft
+        if not operator_confirmed and not (_ir_has_sheet_bend(working) or _ir_has_formed_profile(working)):
+            dim_sev = "error"
+        elif _ir_has_sheet_bend(working) or _ir_has_formed_profile(working):
+            dim_sev = "warn"
         issues.append(
             VerifyIssue(
                 code="dimension_mismatch",
                 message_en=f"{len(bad_tol)} dimension(s) do not match resolved geometry.",
                 message_ja=f"{len(bad_tol)} 件の寸法が幾何と一致しません。",
+                severity=dim_sev,
             )
         )
 
@@ -304,6 +361,7 @@ def verify_sketch_ir(
                 code="degraded_shaft",
                 message_en="Vision degraded on a shaft drawing — revolve profile required.",
                 message_ja="軸部品の図面でビジョンが劣化しました。回転プロファイルが必要です。",
+                severity=soft,
             )
         )
 
@@ -313,6 +371,7 @@ def verify_sketch_ir(
                 code="degraded_flat_plate",
                 message_en="Vision degraded and the model is only a flat rectangle. Review the drawing views and trace the real part before generating.",
                 message_ja="ビジョンが劣化し、モデルが単なる平板になっています。図面ビューを確認し、実形状をトレースしてから生成してください。",
+                severity=soft,
             )
         )
 
@@ -325,6 +384,7 @@ def verify_sketch_ir(
                 code="degraded_disk",
                 message_en="Vision degraded and the model is only a single disk (likely a hole diameter, not the part outline). Review the drawing and trace the real part before generating.",
                 message_ja="ビジョンが劣化し、モデルが単一の円板になっています（穴径を部品外形と誤認した可能性）。図面を確認し、実形状をトレースしてから生成してください。",
+                severity=soft,
             )
         )
 
@@ -342,10 +402,17 @@ def verify_sketch_ir(
                         "図面は曲げ/板金/成形部品を示していますが、モデルは平板です。"
                         "曲げ展開カーネルが必要です — 寸法を確認するかプロファイルをトレースしてください。"
                     ),
+                    severity=soft,
                 )
             )
 
     if _count_labeled_parts(ocr_blob) >= 2 and len(working.entities) <= 1:
+        # Formed L-profile for one item on a multi-part sheet → advisory only.
+        # Flat underfit of a multi-part sheet stays hard unless operator confirmed.
+        if _ir_has_sheet_bend(working) or _ir_has_formed_profile(working):
+            multi_sev = "warn"
+        else:
+            multi_sev = soft
         issues.append(
             VerifyIssue(
                 code="multi_part_drawing",
@@ -357,6 +424,7 @@ def verify_sketch_ir(
                     "1枚の図面に複数部品がありますが、モデルは1つだけです。"
                     "生成する部品を選ぶか、図面を分割してください。"
                 ),
+                severity=multi_sev,
             )
         )
 
@@ -389,6 +457,7 @@ def verify_sketch_ir(
                     "図面に角穴/スロット/開口がありますが、モデルに反映されていません。"
                     "生成前に開口位置をトレースしてください。"
                 ),
+                severity=soft,
             )
         )
 
