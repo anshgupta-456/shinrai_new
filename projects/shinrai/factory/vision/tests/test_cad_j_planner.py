@@ -29,7 +29,7 @@ def test_reflection_never_fabricate_on_unresolved():
 
 
 def test_reflection_emit_on_confident_plate():
-    ocr = "120 x 80 t=10 6-φ7"
+    ocr = "120 x 80 t=10 6-φ7 P=20 X offset=10 Y offset=40"
     graph = build_constraint_graph(ocr, part_family="plate")
     refl = build_cad_j_reflection(
         ocr_text=ocr,

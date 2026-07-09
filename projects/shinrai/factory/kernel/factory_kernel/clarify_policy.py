@@ -58,6 +58,14 @@ _HARD_CODES: frozenset[str] = frozenset(
         "holes_off_plate",
         "invalid_ir",
         "no_entities",
+        "synthetic_dimension",
+        "hole_pattern_unresolved",
+        "hole_grid_count_mismatch",
+        "hole_pitch_x_missing",
+        "hole_pitch_y_missing",
+        "hole_offset_x_missing",
+        "hole_offset_y_missing",
+        "hole_pattern_outside",
     }
 )
 

@@ -353,14 +353,13 @@ function mergeBaseFields(out: Record<string, unknown>, base?: Record<string, unk
     if (base.view) out.view = base.view;
     if (base.metadata && typeof base.metadata === "object") {
         // Drop stale verify_report — operator edits must re-verify on the server.
-        // Stamp operator_confirmed so underfit/false-family gates can soften.
+        // operator_confirmed records review intent; it never clears degraded state.
         const meta = { ...(base.metadata as Record<string, unknown>) };
         delete meta.verify_report;
         meta.operator_confirmed = true;
-        meta.vision_degraded = false;
         out.metadata = meta;
     } else {
-        out.metadata = { operator_confirmed: true, vision_degraded: false };
+        out.metadata = { operator_confirmed: true };
     }
     return out;
 }
@@ -486,10 +485,9 @@ export function confirmExtractedIr(base: Record<string, unknown>): Record<string
         const meta = { ...(out.metadata as Record<string, unknown>) };
         delete meta.verify_report;
         meta.operator_confirmed = true;
-        meta.vision_degraded = false;
         out.metadata = meta;
     } else {
-        out.metadata = { operator_confirmed: true, vision_degraded: false };
+        out.metadata = { operator_confirmed: true };
     }
     return out;
 }

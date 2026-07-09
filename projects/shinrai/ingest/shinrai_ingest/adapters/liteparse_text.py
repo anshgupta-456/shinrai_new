@@ -273,6 +273,79 @@ class LiteParseTextParser:
             },
         )
 
+    def _parse_pdf_via_tesseract(self, data: bytes) -> ParsedDocument:
+        """Opt-in local OCR fallback for scanned PDFs.
+
+        This is deliberately behind SHINRAI_TESSERACT_FALLBACK=1. Production
+        appliances should use the on-prem OCR server, but local evals and
+        recovery runs can still exercise the Factory PDF path without cloud
+        OCR or PyMuPDF.
+        """
+        exe = shutil.which("tesseract")
+        if not exe:
+            raise OcrUnavailable()
+
+        try:
+            doc = pdfium.PdfDocument(data)
+        except Exception as exc:  # noqa: BLE001
+            raise GuardRejection(422, "unreadable PDF", "PDF を読み込めません") from exc
+
+        parts: list[str] = []
+        segments: list[TextSegment] = []
+        pos = 0
+        page_count = 0
+        render_dpi = self._guard_pdf_pixels(data)
+        try:
+            page_count = len(doc)
+            check_page_count(page_count)
+            with tempfile.TemporaryDirectory(prefix="shinrai-tess-pdf-") as td:
+                td_path = Path(td)
+                for i in range(page_count):
+                    page = doc[i]
+                    w_pt, h_pt = page.get_size()
+                    check_pixel_budget(w_pt, h_pt, render_dpi)
+                    bitmap = page.render(scale=render_dpi / 72.0)
+                    image = bitmap.to_pil().convert("RGB")
+                    img_path = td_path / f"page-{i + 1}.png"
+                    image.save(img_path)
+                    proc = subprocess.run(
+                        [exe, str(img_path), "stdout", "-l", _TESSERACT_LANG, "--psm", "6"],
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                        timeout=_TESSERACT_TIMEOUT_S,
+                    )
+                    if proc.returncode != 0:
+                        raise OcrUnavailable()
+                    page_text = scrub_nul(proc.stdout or "").strip()
+                    if i > 0:
+                        pos += len(PAGE_JOIN)
+                    segments.append(
+                        TextSegment(
+                            kind="page",
+                            index=i,
+                            char_start=pos,
+                            char_end=pos + len(page_text),
+                        )
+                    )
+                    parts.append(page_text)
+                    pos += len(page_text)
+        finally:
+            doc.close()
+
+        return ParsedDocument(
+            text=PAGE_JOIN.join(parts),
+            segments=segments,
+            source_kind="pdf_ocr",
+            page_count=page_count,
+            ocr_used=True,
+            parser_meta={
+                "ocr_engine": "tesseract",
+                "ocr_lang": _TESSERACT_LANG,
+                "dpi": render_dpi,
+            },
+        )
+
     def _native_image_parser(self) -> "LiteParseTextParser":
         """Sibling parser that rasterizes wrapped images at native (72 dpi on
         a 1pt=1px page) resolution; identity when already at 72."""
@@ -387,6 +460,8 @@ class LiteParseTextParser:
         n_pages = max(len(result.pages), 1)
         avg_density = sum(chars_per_page) / n_pages
         if avg_density < SCAN_DENSITY_CHARS_PER_PAGE and not self.ocr_server_url:
+            if _TESSERACT_FALLBACK and (ext == "pdf" or data[:5] == b"%PDF-"):
+                return self._parse_pdf_via_tesseract(data)
             raise OcrUnavailable()
 
         return ParsedDocument(

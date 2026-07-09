@@ -11,12 +11,15 @@ import {
 import { useEffect, useMemo, useState } from "react";
 
 type ClarifyItem = { code: string; message_en: string; message_ja?: string };
+type PartCandidate = { id: string; label: string; page: number };
 
 type Props = {
     ir: Record<string, unknown>;
     clarify: ClarifyItem[];
     locale: "en" | "ja";
     busy: boolean;
+    parts?: PartCandidate[];
+    selectedPartId?: string | null;
     labels: {
         title: string;
         submit: string;
@@ -40,6 +43,8 @@ type Props = {
         holesCount: string;
     };
     onSubmit: (ir: Record<string, unknown>) => void;
+    onSelectPart?: (partId: string) => void;
+    onSplitParts?: () => void;
 };
 
 function num(v: string, fallback: number): number {
@@ -52,7 +57,18 @@ function numPositive(v: string, fallback: number): number {
     return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
-export function FactoryClarifyPanel({ ir, clarify, locale, busy, labels, onSubmit }: Props) {
+export function FactoryClarifyPanel({
+    ir,
+    clarify,
+    locale,
+    busy,
+    parts = [],
+    selectedPartId,
+    labels,
+    onSubmit,
+    onSelectPart,
+    onSplitParts,
+}: Props) {
     const initial = useMemo(() => irToDraft(ir), [ir]);
     const [draft, setDraft] = useState<FactoryIrDraft>(initial);
 
@@ -117,6 +133,12 @@ export function FactoryClarifyPanel({ ir, clarify, locale, busy, labels, onSubmi
     };
 
     const isPolygon = mode === "polygon_revolve" || mode === "polygon_extrude";
+    const requiresPartSelection =
+        clarify.some((item) => item.code === "multi_part_drawing" || item.code === "part_selection_invalid") &&
+        parts.length > 1;
+    const [partChoice, setPartChoice] = useState(selectedPartId ?? "");
+
+    useEffect(() => setPartChoice(selectedPartId ?? ""), [selectedPartId]);
 
     return (
         <div className="factory-clarify-panel factory-clarify-panel-surface">
@@ -143,6 +165,49 @@ export function FactoryClarifyPanel({ ir, clarify, locale, busy, labels, onSubmi
                         <li key={c.code}>{clarifyText(c)}</li>
                     ))}
                 </ul>
+            )}
+
+            {requiresPartSelection && (
+                <div className="factory-clarify-profile" aria-label={locale === "ja" ? "部品選択" : "Part selection"}>
+                    <p className="factory-clarify-hint">
+                        {locale === "ja"
+                            ? "生成する部品を選択してください。選択前はCADを生成できません。"
+                            : "Select the part to generate. CAD remains blocked until selection."}
+                    </p>
+                    <label className="factory-clarify-field">
+                        <span>{locale === "ja" ? "部品" : "Part"}</span>
+                        <select
+                            value={partChoice}
+                            disabled={busy}
+                            onChange={(event) => setPartChoice(event.target.value)}
+                        >
+                            <option value="">{locale === "ja" ? "選択してください" : "Choose a part"}</option>
+                            {parts.map((part) => (
+                                <option key={part.id} value={part.id}>
+                                    {part.label} · {locale === "ja" ? "ページ" : "page"} {part.page}
+                                </option>
+                            ))}
+                        </select>
+                    </label>
+                    <div className="factory-clarify-actions">
+                        <button
+                            type="button"
+                            className="shinrai-btn shinrai-btn-primary"
+                            disabled={busy || !partChoice}
+                            onClick={() => partChoice && onSelectPart?.(partChoice)}
+                        >
+                            {locale === "ja" ? "この部品を抽出" : "Extract selected part"}
+                        </button>
+                        <button
+                            type="button"
+                            className="shinrai-btn shinrai-btn-ghost"
+                            disabled={busy}
+                            onClick={() => onSplitParts?.()}
+                        >
+                            {locale === "ja" ? "部品ごとに分割" : "Split into part jobs"}
+                        </button>
+                    </div>
+                </div>
             )}
 
             {isPolygon ? (
@@ -431,7 +496,7 @@ export function FactoryClarifyPanel({ ir, clarify, locale, busy, labels, onSubmi
                 <button
                     type="button"
                     className="shinrai-btn shinrai-btn-primary factory-clarify-submit"
-                    disabled={busy || (isPolygon && draft.points.length < 3)}
+                    disabled={busy || requiresPartSelection || (isPolygon && draft.points.length < 3)}
                     onClick={() => onSubmit(draftToIr(draft, ir))}
                 >
                     {labels.submit}
@@ -439,7 +504,7 @@ export function FactoryClarifyPanel({ ir, clarify, locale, busy, labels, onSubmi
                 <button
                     type="button"
                     className="shinrai-btn shinrai-btn-ghost factory-clarify-submit"
-                    disabled={busy}
+                    disabled={busy || requiresPartSelection}
                     onClick={() => onSubmit(confirmExtractedIr(ir))}
                 >
                     {labels.confirmExtracted}

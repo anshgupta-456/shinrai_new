@@ -14,6 +14,7 @@ from factory_kernel.document_context import score_page_for_drawing
 from factory_kernel.hole_normalize import normalize_holes_in_plate
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.merge import merge_sketch_ir
+from factory_kernel.part_catalog import extract_part_catalog, select_part_text
 from factory_kernel.verify import build_shaft_ir_from_ocr, verify_sketch_ir
 
 from extract_sketch import extract_sketch_ir, vision_backend
@@ -48,6 +49,7 @@ from drawing_task_plan import (
 )
 from pipeline_a import PipelineAResult, run_pipeline_a, should_run_pipeline_a
 from qa_review import qa_enabled, qa_reverify
+from task_reverify import brief_task_reverify_with_qa
 from cad_j_planner import (
     attach_cad_j_metadata,
     build_cad_j_output,
@@ -59,6 +61,7 @@ DEFAULT_QA_URL = os.environ.get(
     "FACTORY_QA_URL", os.environ.get("FACTORY_GENIUS_URL", "http://127.0.0.1:8003/v1")
 ).rstrip("/")
 DEFAULT_QA_MODEL = os.environ.get("FACTORY_QA_MODEL", "shinrai-genius")
+QA_REQUIRED = os.environ.get("FACTORY_QA_REQUIRED", "1").strip().lower() not in ("0", "false", "off")
 
 # Small-VLM eval lanes (Fugu Worker). Production extraction uses gemma (26B+mmproj).
 _EVAL_VLM_BACKENDS = frozenset(
@@ -83,6 +86,21 @@ def _merge_soft_notes(ir_dict: dict[str, Any], notes: list[dict[str, Any]]) -> d
         if isinstance(n, dict) and n.get("code") not in codes:
             clarify.append(n)
     ir_dict["clarify"] = clarify
+    return ir_dict
+
+
+def _stamp_part_scope(
+    ir_dict: dict[str, Any],
+    part_catalog: list[dict[str, Any]] | None,
+    selected_part_id: str | None,
+) -> dict[str, Any]:
+    if part_catalog:
+        ir_dict["parts"] = part_catalog
+        ir_dict["selected_part_id"] = selected_part_id
+        ir_dict.setdefault("metadata", {})
+        if isinstance(ir_dict["metadata"], dict):
+            ir_dict["metadata"]["selected_part_id"] = selected_part_id
+            ir_dict["metadata"]["part_count"] = len(part_catalog)
     return ir_dict
 
 
@@ -200,8 +218,21 @@ async def _run_reverify_pass(
                 genius_url=DEFAULT_QA_URL,
                 model=DEFAULT_QA_MODEL,
             )
-        except Exception:
-            qa_items = []
+        except Exception as exc:
+            ir_dict = _merge_soft_notes(
+                ir_dict,
+                [
+                    {
+                        "code": "qa_unavailable",
+                        "message_en": f"Drawing QA was unavailable: {exc}",
+                        "message_ja": "図面QAを実行できませんでした。技術確認が必要です。",
+                    }
+                ],
+            )
+            ir_dict.setdefault("metadata", {})
+            if isinstance(ir_dict["metadata"], dict):
+                ir_dict["metadata"]["qa_reverify"] = {"consistent": False, "unavailable": True}
+            return ir_dict
         if qa_items:
             ir_dict = _merge_soft_notes(ir_dict, qa_items)
             if isinstance(ir_dict.get("metadata"), dict):
@@ -209,6 +240,20 @@ async def _run_reverify_pass(
             return ir_dict
         if isinstance(ir_dict.get("metadata"), dict):
             ir_dict["metadata"]["qa_reverify"] = {"consistent": True, "count": 0}
+    elif QA_REQUIRED:
+        ir_dict = _merge_soft_notes(
+            ir_dict,
+            [
+                {
+                    "code": "qa_unavailable",
+                    "message_en": "Drawing QA is required but disabled.",
+                    "message_ja": "必須の図面QAが無効です。",
+                }
+            ],
+        )
+        ir_dict.setdefault("metadata", {})
+        if isinstance(ir_dict["metadata"], dict):
+            ir_dict["metadata"]["qa_reverify"] = {"consistent": False, "unavailable": True}
     return ir_dict
 
 
@@ -225,6 +270,8 @@ async def _finalize_pipeline_a(
     page_count: int = 1,
     brief: Any = None,
     doc_markdown: str = "",
+    part_catalog: list[dict[str, Any]] | None = None,
+    selected_part_id: str | None = None,
 ) -> ValidationResult | None:
     """Return finalized ValidationResult when Pipeline A skips VLM; else None."""
     if not pa.skipped_vlm or pa.validation.ir is None:
@@ -234,6 +281,7 @@ async def _finalize_pipeline_a(
         pa.validation.ir.model_dump(), payload, source_path=str(image_path)
     )
     ir_dict.setdefault("metadata", {})
+    ir_dict = _stamp_part_scope(ir_dict, part_catalog, selected_part_id)
     if isinstance(ir_dict["metadata"], dict):
         ir_dict["metadata"]["fugu"] = {
             "plan": {
@@ -257,6 +305,7 @@ async def _finalize_pipeline_a(
 
     report = verify_sketch_ir(parsed_pa.ir, ocr_text=ocr_text, vision_degraded=False)
     ir_dict = parsed_pa.ir.model_dump()
+    ir_dict = _stamp_part_scope(ir_dict, part_catalog, selected_part_id)
     ir_dict.setdefault("metadata", {})
     if isinstance(ir_dict["metadata"], dict):
         ir_dict["metadata"]["verify_report"] = report.to_dict()
@@ -308,6 +357,7 @@ async def run_factory_fugu_pipeline(
     ingest_url: str | None = None,
     vision_images: list[Path] | None = None,
     source_name: str = "",
+    selected_part_id: str | None = None,
 ) -> ValidationResult:
     """Fugu loop: ingest OCR → Pipeline A (before PixelRAG) → doc lane → VLM fallback → verify → 26B qa_reverify."""
     ocr_path = ocr_source_path(image_path, vision_images)
@@ -338,29 +388,6 @@ async def run_factory_fugu_pipeline(
     doc_markdown_meta: dict[str, Any] = {}
     uocr_md = ""
 
-    if should_run_pipeline_a():
-        pa = await run_pipeline_a(
-            image_path,
-            ocr_text=ocr_text,
-            payload=payload,
-            vision_images=vision_images,
-        )
-        pipeline_a_confidence = pa.confidence
-        ready = await _finalize_pipeline_a(
-            pa,
-            image_path,
-            ocr_text=ocr_text,
-            payload=payload,
-            worker=worker,
-            plan=plan,
-            doc_lane=None,
-            doc_markdown_meta={},
-            page_count=page_count,
-        )
-        if ready is not None:
-            pipeline_a_skipped_vlm = True
-            return ready
-
     uocr_md, doc_lane = await hybrid_doc_markdown(ocr_path, vision_pages=vision_images)
     if uocr_md:
         payload = enrich_payload_with_doc_md(payload, uocr_md, doc_lane or "pixelrag")
@@ -379,6 +406,58 @@ async def run_factory_fugu_pipeline(
             flush=True,
         )
         ocr_text = ocr_text_from_ingest(payload)
+
+    part_catalog = extract_part_catalog(ocr_text)
+    if part_catalog and not selected_part_id:
+        return parse_sketch_ir(
+            {
+                "units": "mm",
+                "view": "unknown",
+                "entities": [],
+                "dimensions": [],
+                "features": [],
+                "ops": [],
+                "parts": part_catalog,
+                "clarify": [
+                    {
+                        "code": "multi_part_drawing",
+                        "message_en": "Multiple labeled parts found — select one part or split the sheet.",
+                        "message_ja": "複数部品を検出しました。1部品を選択するか図面を分割してください。",
+                    }
+                ],
+                "metadata": {"ocr_text": ocr_text[:4000], "multi_part": True},
+            }
+        )
+    if selected_part_id:
+        scoped_text = select_part_text(ocr_text, selected_part_id)
+        if not scoped_text:
+            return parse_sketch_ir(
+                {
+                    "units": "mm",
+                    "view": "unknown",
+                    "entities": [],
+                    "parts": part_catalog,
+                    "selected_part_id": None,
+                    "clarify": [
+                        {
+                            "code": "part_selection_invalid",
+                            "message_en": "Selected part was not found in the drawing catalog.",
+                            "message_ja": "選択した部品が図面カタログにありません。",
+                        }
+                    ],
+                    "metadata": {"ocr_text": ocr_text[:4000], "multi_part": True},
+                }
+            )
+        ocr_text = scoped_text
+        payload = {
+            **payload,
+            "chunks": [{"content": scoped_text}],
+            "metadata": {
+                **(payload.get("metadata") or {}),
+                "part_catalog": part_catalog,
+                "selected_part_id": selected_part_id,
+            },
+        }
 
     brief = None
     if page_count > 1 and designer_enabled():
@@ -406,6 +485,8 @@ async def run_factory_fugu_pipeline(
             page_count=page_count,
             brief=brief,
             doc_markdown=uocr_md or "",
+            part_catalog=part_catalog,
+            selected_part_id=selected_part_id,
         )
         if ready is not None:
             pipeline_a_skipped_vlm = True
@@ -427,6 +508,7 @@ async def run_factory_fugu_pipeline(
         if vision_result.ir is not None:
             merged = merge_sketch_ir(vision_result.ir.model_dump(), payload)
             merged = stamp_drawing_complexity(merged, ocr_text)
+            merged = _stamp_part_scope(merged, part_catalog, selected_part_id)
             parsed = parse_sketch_ir(merged)
             if parsed.ir is not None:
                 degraded = bool(
@@ -451,6 +533,7 @@ async def run_factory_fugu_pipeline(
             return parsed
         ocr_ir = fallback_ir_from_ocr(payload)
         if ocr_ir is not None:
+            ocr_ir = _stamp_part_scope(ocr_ir, part_catalog, selected_part_id)
             parsed = parse_sketch_ir(ocr_ir)
             if parsed.ir is not None:
                 report = verify_sketch_ir(parsed.ir, ocr_text=ocr_text, vision_degraded=True)
@@ -483,6 +566,7 @@ async def run_factory_fugu_pipeline(
             clarify.extend(hole_notes)
             ir_merged["clarify"] = clarify
     ir_pre = stamp_drawing_complexity(ir_merged, ocr_text)
+    ir_pre = _stamp_part_scope(ir_pre, part_catalog, selected_part_id)
     pre_parsed = parse_sketch_ir(ir_pre)
     if pre_parsed.ir is not None:
         vision_result = pre_parsed
@@ -505,8 +589,10 @@ async def run_factory_fugu_pipeline(
     ir_dict = attach_document_context(
         vision_result.ir.model_dump(), payload, source_path=str(image_path)
     )
+    ir_dict = _stamp_part_scope(ir_dict, part_catalog, selected_part_id)
     ir_dict["clarify"] = []
     ir_dict.setdefault("metadata", {})
+    ir_dict = _stamp_part_scope(ir_dict, part_catalog, selected_part_id)
     if isinstance(ir_dict["metadata"], dict):
         ir_dict["metadata"]["fugu"] = {
             "plan": {

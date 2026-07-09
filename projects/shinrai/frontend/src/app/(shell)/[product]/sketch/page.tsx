@@ -33,7 +33,10 @@ import {
     listFactorySamples,
     patchFactoryCase,
     renderFactorySourcePages,
+    selectFactoryJobPart,
+    splitFactoryJobParts,
     updateFactoryJobIr,
+    waitForFactoryJob,
     type FactoryJob,
     type FactoryJobPollCallbacks,
     type FactorySample,
@@ -55,48 +58,35 @@ import { useSearchParams } from "next/navigation";
 
 type OutputTab = "viewport" | "mesh" | "script";
 
-function modelWarning(errors: string[] | undefined): string | null {
+function modelWarning(errors: string[] | undefined, previewUnavailable: string): string | null {
     const hit = errors?.find((e) => e.startsWith("preview_unavailable:"));
     if (!hit) return null;
-    return hit.replace(/^preview_unavailable:\s*/, "").trim() || null;
+    return previewUnavailable;
 }
 
-const HARD_CLARIFY_CODES = new Set([
-    "complex_drawing",
-    "multi_part_drawing",
-    "bend_geometry",
-    "topology_mismatch",
-    "degraded_flat_plate",
-    "degraded_disk",
-    "degraded_shaft",
-    "vision_degraded",
-    "feature_count_underfit",
-    "ocr_underfit",
-    "holes_off_plate",
-    "invalid_ir",
-    "no_entities",
-    "rect_cutout",
-]);
-
-function clarifyCodesFromJob(job: FactoryJob | null): string[] {
-    if (!job) return [];
-    const codes: string[] = [];
-    for (const c of job.clarify ?? []) {
-        if (c?.code) codes.push(String(c.code));
-    }
-    if (job.ir && typeof job.ir === "object") {
-        const irClarify = (job.ir as Record<string, unknown>).clarify;
-        if (Array.isArray(irClarify)) {
-            for (const c of irClarify) {
-                if (c && typeof c === "object" && "code" in c) codes.push(String((c as { code: unknown }).code));
-            }
+function factoryUserError(err: unknown, fallback: string, serviceUnavailable: string): string {
+    if (err instanceof Error) {
+        if (
+            err.message === "factory_service_unavailable" ||
+            /failed to fetch|load failed|networkerror|network request failed/i.test(err.message)
+        ) {
+            return serviceUnavailable;
         }
+        return err.message || fallback;
     }
-    return codes;
+    if (err && typeof err === "object") {
+        const body = err as { error?: unknown; message?: unknown; detail?: unknown };
+        const code = typeof body.error === "string" ? body.error : "";
+        if (code === "factory_failed" || code === "source_preview_failed") return serviceUnavailable;
+        if (typeof body.message === "string" && body.message.trim()) return body.message;
+        if (typeof body.detail === "string" && body.detail.trim()) return body.detail;
+        if (code) return `${fallback}: ${code}`;
+    }
+    return fallback;
 }
 
 function hasHardClarifyBlockers(job: FactoryJob | null): boolean {
-    return clarifyCodesFromJob(job).some((code) => HARD_CLARIFY_CODES.has(code));
+    return Boolean(job?.blocking_clarify_codes?.length);
 }
 
 function isVisionDegraded(job: FactoryJob | null): boolean {
@@ -116,6 +106,17 @@ function shouldShow3dPreview(job: FactoryJob | null): boolean {
     if (job.status === "ready") return true;
     if (isClarifyJob(job) && !hasHardClarifyBlockers(job) && !isVisionDegraded(job)) return true;
     return false;
+}
+
+function isQuoteReady(job: FactoryJob | null): boolean {
+    return Boolean(job?.quote_ready || job?.readiness === "quote_ready");
+}
+
+function verifyNotesFromJob(job: FactoryJob | null, locale: string) {
+    return (job?.verify_report?.issues ?? []).map((issue) => ({
+        code: issue.code,
+        message: locale === "ja" && issue.message_ja ? issue.message_ja : issue.message_en,
+    }));
 }
 
 function visionFailureNote(job: FactoryJob | null, fallback: string): string | null {
@@ -297,14 +298,15 @@ export default function FactorySketchPage() {
     const applyJobResult = useCallback(
         async (result: FactoryJob) => {
             setJob(result);
-            setModelNote(modelWarning(result.errors));
+            const previewNote = modelWarning(result.errors, messages.factoryPreviewUnavailable);
+            setModelNote(previewNote);
 
             if (isClarifyJob(result)) {
                 setError(visionFailureNote(result, messages.factoryVisionFailed));
                 setShowClarify(true);
                 setScad(result.scad ?? "");
                 setOutputTab("viewport");
-                if (result.id && shouldShow3dPreview(result)) {
+                if (result.id && shouldShow3dPreview(result) && !previewNote) {
                     await loadStl(result.id);
                     if (result.mesh_available) await loadMesh(result.id);
                 } else {
@@ -321,31 +323,42 @@ export default function FactorySketchPage() {
                 setScad(await fetchFactoryScad(opts, result.id));
             }
 
-            if (result.status === "ready" && result.id) {
+            if (result.status === "ready" && result.id && !previewNote) {
                 const ok = await loadStl(result.id);
                 if (result.mesh_available) await loadMesh(result.id);
-                if (!ok && !modelWarning(result.errors)) {
+                if (!ok) {
                     setModelNote(messages.factoryModelUnavailable);
                 }
+                setOutputTab("viewport");
+            } else if (previewNote) {
+                setStlDataFromBuffer(null);
+                setMeshUrl(null);
                 setOutputTab("viewport");
             }
 
             if (linkedCaseId && result.id && opts?.product === "factory") {
+                const quoteReady = isQuoteReady(result);
                 void patchFactoryCase(opts, linkedCaseId, {
                     job_id: result.id,
                     stage: "sketch",
                     progress_en:
-                        result.status === "ready"
-                            ? "CAD review complete."
-                            : "CAD review in progress.",
+                        quoteReady ? "CAD verified — quote ready." : "CAD draft — engineering review required.",
                     progress_ja:
-                        result.status === "ready"
-                            ? "CAD確認完了。"
-                            : "CAD確認中。",
+                        quoteReady ? "CAD検証済み・見積可能。" : "CAD下書き・技術確認が必要。",
                 });
             }
         },
-        [linkedCaseId, loadMesh, loadStl, messages.factoryModelUnavailable, messages.factoryVisionFailed, opts, setMeshUrl, setStlDataFromBuffer],
+        [
+            linkedCaseId,
+            loadMesh,
+            loadStl,
+            messages.factoryModelUnavailable,
+            messages.factoryPreviewUnavailable,
+            messages.factoryVisionFailed,
+            opts,
+            setMeshUrl,
+            setStlDataFromBuffer,
+        ],
     );
 
     const hydrateJob = useCallback(
@@ -354,7 +367,12 @@ export default function FactorySketchPage() {
             setBusy(true);
             setError(null);
             try {
-                const result = await fetchFactoryJob(opts, jobId);
+                let result = await fetchFactoryJob(opts, jobId);
+                if (!["ready", "failed", "needs_clarify"].includes(result.status)) {
+                    result = await waitForFactoryJob(opts, jobId, {
+                        onProgress: (progress) => setPipelineStage(pipelineStageFromStatus(progress.status)),
+                    });
+                }
                 if (meta?.sourceName) setSourceName(meta.sourceName);
                 try {
                     const blob = await fetchFactoryJobSource(opts, jobId);
@@ -366,12 +384,12 @@ export default function FactorySketchPage() {
                 }
                 await applyJobResult(result);
             } catch (err) {
-                setError(err instanceof Error ? err.message : messages.factoryUploadFailed);
+                setError(factoryUserError(err, messages.factoryUploadFailed, messages.factoryServiceUnavailable));
             } finally {
                 setBusy(false);
             }
         },
-        [applyJobResult, messages.factoryUploadFailed, opts, setSourceUrl],
+        [applyJobResult, messages.factoryServiceUnavailable, messages.factoryUploadFailed, opts, setSourceUrl],
     );
 
     useEffect(() => {
@@ -387,6 +405,17 @@ export default function FactorySketchPage() {
             cancelled = true;
         };
     }, [opts, linkedCaseId, hydrateJob]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    useEffect(() => {
+        if (product !== "factory" || linkedCaseId || !opts) return;
+        const saved = window.localStorage.getItem("shinrai.factory.last_job");
+        if (saved && !job?.id) void hydrateJob(saved);
+    }, [hydrateJob, job?.id, linkedCaseId, opts, product]);
+
+    useEffect(() => {
+        if (product !== "factory" || !job?.id) return;
+        window.localStorage.setItem("shinrai.factory.last_job", job.id);
+    }, [job?.id, product]);
 
     useEffect(() => {
         const onUpdated = () => {
@@ -419,8 +448,11 @@ export default function FactorySketchPage() {
                 setShowClarify(true);
                 setScad(body.scad ?? "");
                 setOutputTab("viewport");
-                if (body.id) {
+                if (body.id && shouldShow3dPreview(body)) {
                     await loadStl(body.id);
+                } else {
+                    setStlDataFromBuffer(null);
+                    setMeshUrl(null);
                 }
                 return;
             }
@@ -428,6 +460,7 @@ export default function FactorySketchPage() {
             setError(
                 body.errors?.join("; ") ||
                     body.clarify?.map((c) => (locale === "ja" && c.message_ja ? c.message_ja : c.message_en)).join("; ") ||
+                    factoryUserError(body, messages.factoryUploadFailed, messages.factoryServiceUnavailable) ||
                     messages.factoryUploadFailed,
             );
             if (body.scad) {
@@ -435,7 +468,14 @@ export default function FactorySketchPage() {
                 setOutputTab("script");
             }
         },
-        [loadStl, locale, messages.factoryUploadFailed],
+        [
+            loadStl,
+            locale,
+            messages.factoryServiceUnavailable,
+            messages.factoryUploadFailed,
+            setMeshUrl,
+            setStlDataFromBuffer,
+        ],
     );
 
     const resetOutput = useCallback(() => {
@@ -495,19 +535,28 @@ export default function FactorySketchPage() {
                         {
                             id: "…",
                             status: "failed",
-                            errors: [err instanceof Error ? err.message : messages.factoryUploadFailed],
+                            errors: [factoryUserError(err, messages.factoryUploadFailed, messages.factoryServiceUnavailable)],
                         } as FactoryJob,
                         Date.now() - startedRef.t,
                         file.name,
                     );
                     setPipelineStage("failed");
-                    setError(err instanceof Error ? err.message : messages.factoryUploadFailed);
+                    setError(factoryUserError(err, messages.factoryUploadFailed, messages.factoryServiceUnavailable));
                 }
             } finally {
                 setBusy(false);
             }
         },
-        [applyJobResult, handleJobError, messages.factoryUploadFailed, opts, pipelineCallbacks, resetOutput, setSourceUrl],
+        [
+            applyJobResult,
+            handleJobError,
+            messages.factoryServiceUnavailable,
+            messages.factoryUploadFailed,
+            opts,
+            pipelineCallbacks,
+            resetOutput,
+            setSourceUrl,
+        ],
     );
 
     const runSample = useCallback(async () => {
@@ -542,8 +591,8 @@ export default function FactorySketchPage() {
             if (isClarifyJob(body)) {
                 await handleJobError(body);
             } else {
-                setJob(body);
-                setError(body.errors?.join("; ") || messages.factorySampleFailed);
+                setJob(body?.id ? body : null);
+                setError(body?.errors?.join("; ") || factoryUserError(err, messages.factorySampleFailed, messages.factoryServiceUnavailable));
                 if (body.scad) {
                     setScad(body.scad);
                     setOutputTab("script");
@@ -555,6 +604,7 @@ export default function FactorySketchPage() {
     }, [
         applyJobResult,
         handleJobError,
+        messages.factoryServiceUnavailable,
         messages.factorySampleFailed,
         opts,
         pipelineCallbacks,
@@ -595,6 +645,51 @@ export default function FactorySketchPage() {
         },
         [applyJobResult, handleJobError, job?.id, opts, sourceName],
     );
+
+    const selectPart = useCallback(
+        async (partId: string) => {
+            if (!opts || !job?.id) return;
+            setBusy(true);
+            setError(null);
+            const startedRef = { t: Date.now() };
+            try {
+                const result = await selectFactoryJobPart(
+                    opts,
+                    job.id,
+                    partId,
+                    pipelineCallbacks(sourceName, startedRef),
+                );
+                await applyJobResult(result);
+            } catch (err) {
+                await handleJobError(err as FactoryJob);
+            } finally {
+                setBusy(false);
+            }
+        },
+        [applyJobResult, handleJobError, job?.id, opts, pipelineCallbacks, sourceName],
+    );
+
+    const splitParts = useCallback(async () => {
+        if (!opts || !job?.id) return;
+        setBusy(true);
+        setError(null);
+        try {
+            const split = await splitFactoryJobParts(opts, job.id);
+            const first = split.jobs[0];
+            if (!first) throw new Error("factory_split_empty");
+            setModelNote(
+                locale === "ja"
+                    ? `${split.jobs.length}件の部品ジョブを作成しました。`
+                    : `Created ${split.jobs.length} per-part jobs.`,
+            );
+            const result = await waitForFactoryJob(opts, first.id);
+            await applyJobResult(result);
+        } catch (err) {
+            await handleJobError(err as FactoryJob);
+        } finally {
+            setBusy(false);
+        }
+    }, [applyJobResult, handleJobError, job?.id, locale, opts]);
 
     const onEvalJobComplete = useCallback(
         async (result: FactoryJob, meta: { filename: string; fileId: string }) => {
@@ -685,7 +780,7 @@ export default function FactorySketchPage() {
         [opts],
     );
 
-    const showManufacturingExports = job?.status === "ready" && Boolean(job?.id) && !isClarifyJob(job);
+    const showManufacturingExports = isQuoteReady(job) && Boolean(job?.id) && !isClarifyJob(job);
 
     const clarifyLabels = useMemo(
         () => ({
@@ -729,8 +824,7 @@ export default function FactorySketchPage() {
         job?.status === "ready" &&
         !isVisionDegraded(job) &&
         job.tolerance &&
-        job.tolerance.length > 0 &&
-        job.tolerance.every((row) => row.ok);
+        job.tolerance.length > 0;
     const showMesh = Boolean(job?.mesh_available && meshBlob);
 
     useEffect(() => {
@@ -751,8 +845,12 @@ export default function FactorySketchPage() {
           ? messages.factoryJobClarify
           : error
             ? messages.factoryJobFailed
-            : job?.status === "ready"
+            : isQuoteReady(job)
               ? messages.factoryJobReady
+              : job?.status === "ready" || job?.readiness === "review_required"
+                ? locale === "ja"
+                    ? "技術確認が必要"
+                    : "Engineering review required"
               : null;
 
     const statusClass = busy
@@ -761,8 +859,10 @@ export default function FactorySketchPage() {
           ? "factory-status-pill-clarify"
           : error
             ? "factory-status-pill-failed"
-            : job?.status === "ready"
+            : isQuoteReady(job)
               ? "factory-status-pill-ready"
+              : job?.status === "ready" || job?.readiness === "review_required"
+                ? "factory-status-pill-clarify"
               : "";
 
     const sampleOptions = useMemo(
@@ -799,7 +899,7 @@ export default function FactorySketchPage() {
                 editLabel={messages.factoryEditDimensions}
                 uploadDisabled={busy || !opts}
                 sampleDisabled={busy || !opts || !selectedSampleId}
-                showEdit={Boolean(job?.status === "ready" && job.ir && !hasHardClarifyBlockers(job))}
+                showEdit={Boolean(job?.status === "ready" && job.ir)}
                 editDisabled={busy}
                 onUpload={(file) => void handleFile(file)}
                 onRunSample={() => void runSample()}
@@ -809,11 +909,14 @@ export default function FactorySketchPage() {
                 error={error && !isClarifyJob(job) ? error : null}
                 previewNote={modelNote && !error ? modelNote : null}
                 clarifyNotes={
-                    job?.clarify?.length && !showClarifyPanel
-                        ? job.clarify.map((c) => ({
+                    !showClarifyPanel
+                        ? [
+                              ...(job?.clarify ?? []).map((c) => ({
                               code: c.code,
                               message: locale === "ja" && c.message_ja ? c.message_ja : c.message_en,
-                          }))
+                              })),
+                              ...verifyNotesFromJob(job, locale),
+                          ]
                         : []
                 }
                 evalSlot={
@@ -1055,8 +1158,12 @@ export default function FactorySketchPage() {
                                         clarify={job.clarify ?? []}
                                         locale={locale}
                                         busy={busy}
+                                        parts={job.part_catalog}
+                                        selectedPartId={job.selected_part_id}
                                         labels={clarifyLabels}
                                         onSubmit={(ir) => void submitClarify(ir)}
+                                        onSelectPart={(partId) => void selectPart(partId)}
+                                        onSplitParts={() => void splitParts()}
                                     />
                                 </div>
                             ) : (

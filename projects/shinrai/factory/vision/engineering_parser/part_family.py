@@ -15,6 +15,8 @@ class PartFamily(str, Enum):
     SHAFT = "shaft"
     L_PROFILE = "l_profile"
     SHEET_METAL_BEND = "sheet_metal_bend"
+    HOPPER = "hopper"
+    TRAY = "tray"
     MULTI_PART_SHEET = "multi_part_sheet"
     UNKNOWN = "unknown"
 
@@ -29,6 +31,8 @@ _BEND = re.compile(
     re.IGNORECASE,
 )
 _L_PROFILE = re.compile(r"L型|L\s*[-－]?ブラケット|angle\s*bracket|L-profile", re.IGNORECASE)
+_HOPPER = re.compile(r"ホッパー|hopper|シュート|chute|transition", re.IGNORECASE)
+_TRAY = re.compile(r"トレイ|tray|pan\b|受け皿", re.IGNORECASE)
 _MULTI = re.compile(
     r"(?:^|\n)\s*(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2})\s*[\.\)、]\s*[^\n]{1,40}",
     re.MULTILINE,
@@ -43,15 +47,15 @@ def classify_part_family(
 ) -> PartFamily:
     text = ocr_text or ""
     if len(_MULTI.findall(text)) >= 2 or len(set(_MULTI_MARKDOWN.findall(text))) >= 2:
-        # Prefer L-profile when the sheet's primary callout is clearly an L-bracket —
-        # still stamp multi_part via verify, but emit a formed solid for the L item.
-        if _L_PROFILE.search(text):
-            return PartFamily.L_PROFILE
-        if _BEND.search(text):
-            return PartFamily.SHEET_METAL_BEND
+        # Never guess which labeled item the operator wants. Selection/split is a
+        # hard prerequisite; the selected excerpt is classified again afterward.
         return PartFamily.MULTI_PART_SHEET
     if _SHAFT.search(text):
         return PartFamily.SHAFT
+    if _HOPPER.search(text):
+        return PartFamily.HOPPER
+    if _TRAY.search(text):
+        return PartFamily.TRAY
     dims = parse_ocr_dimensions(text)
     diameters = [d for d in dims if d.kind == "diameter"]
     linears = [d for d in dims if d.kind == "linear"]

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from dispatch import DispatchResult, InputKind, classify_input
-from engineering_parser import DrawingParseResult, parse_drawing_page
+from engineering_parser import DrawingParseResult, parse_drawing_pages
 from factory_kernel.cad_j_repair import repair_ir_from_verify
 from factory_kernel.constraint_graph import build_constraint_graph
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
@@ -77,8 +77,8 @@ async def run_pipeline_a(
             parse=None,
         )
 
-    page_image = vision_images[0] if vision_images else image_path
-    parse = parse_drawing_page(page_image, ocr_text, regions=regions)
+    selected_pages = vision_images if vision_images else [image_path]
+    parse = parse_drawing_pages(selected_pages, ocr_text, regions=regions)
 
     bend_meta = None
     if parse.bend is not None:
@@ -94,6 +94,7 @@ async def run_pipeline_a(
         ocr_text,
         part_family=parse.part_family.value,
         bend=bend_meta,
+        parsed_dimensions=parse.dimensions,
     )
     ir_dict, conf = ir_from_constraints(graph, ocr_text)
     if ir_dict is None:
@@ -105,6 +106,19 @@ async def run_pipeline_a(
         )
 
     ir_dict = merge_sketch_ir(ir_dict, payload)
+    page_views = parse.metadata.get("pages") if isinstance(parse.metadata, dict) else None
+    if isinstance(page_views, list):
+        ir_dict["views"] = [
+            {
+                "id": str(view.get("id") or f"page-{index + 1}"),
+                "kind": str(view.get("kind") or "unknown"),
+                "page": int(view.get("page") or index + 1),
+                "bbox": view.get("bbox"),
+                "entity_ids": [],
+            }
+            for index, view in enumerate(page_views)
+            if isinstance(view, dict)
+        ]
     if isinstance(ir_dict["metadata"], dict):
         ir_dict["metadata"].update(
             {
@@ -113,6 +127,8 @@ async def run_pipeline_a(
                 "dispatch_kind": dispatch.kind.value,
                 "part_family": parse.part_family.value,
                 "constraint_unresolved": graph.unresolved,
+                "constraint_graph": graph.to_metadata(),
+                "source_pages_fused": len(selected_pages),
             }
         )
 

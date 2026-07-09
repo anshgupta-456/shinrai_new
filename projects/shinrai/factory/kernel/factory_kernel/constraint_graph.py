@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from factory_kernel.merge import parse_ocr_dimensions
+from factory_kernel.hole_pattern import parse_hole_pattern
 
 
 @dataclass
@@ -33,6 +34,10 @@ class ConstraintNode:
     value: float
     unit: str | None
     source: str
+    region_id: str | None = None
+    page: int = 1
+    bbox: list[float] | None = None
+    view_id: str | None = None
 
 
 @dataclass
@@ -75,16 +80,33 @@ class ConstraintGraph:
         return {
             "part_family": self.part_family,
             "nodes": [
-                {"kind": n.kind, "value": n.value, "unit": n.unit, "source": n.source}
+                {
+                    "kind": n.kind,
+                    "value": n.value,
+                    "unit": n.unit,
+                    "source": n.source,
+                    "region_id": n.region_id,
+                    "page": n.page,
+                    "bbox": n.bbox,
+                    "view_id": n.view_id,
+                }
                 for n in self.nodes
             ],
             "edges": [
-                {"kind": e.kind, "a": e.a, "b": e.b, "value": e.value, "unit": e.unit}
+                {
+                    "kind": e.kind,
+                    "a": e.a,
+                    "b": e.b,
+                    "value": e.value,
+                    "unit": e.unit,
+                    "source": e.source,
+                }
                 for e in self.edges
             ],
             "unresolved": list(self.unresolved),
             "confidence": self.confidence,
             "expected_hole_count": self.expected_hole_count,
+            "metadata": self.metadata,
         }
 
 
@@ -200,11 +222,23 @@ def build_constraint_graph(
     *,
     part_family: str = "unknown",
     bend: dict[str, Any] | None = None,
+    parsed_dimensions: list[Any] | None = None,
 ) -> ConstraintGraph:
     """Build a constraint graph from OCR labels and parse metadata."""
     dims = parse_ocr_dimensions(ocr_text)
+    source_dims = parsed_dimensions if parsed_dimensions is not None else dims
     nodes = [
-        ConstraintNode(kind=d.kind, value=d.value, unit=d.unit, source=d.source) for d in dims
+        ConstraintNode(
+            kind=d.kind,
+            value=d.value,
+            unit=d.unit,
+            source=d.source,
+            region_id=getattr(d, "region_id", None),
+            page=max(1, int(getattr(d, "page", 1) or 1)),
+            bbox=getattr(d, "bbox", None),
+            view_id=getattr(d, "view_id", None),
+        )
+        for d in source_dims
     ]
     unresolved: list[str] = []
     linears = sorted({d.value for d in dims if d.kind == "linear"}, reverse=True)
@@ -212,6 +246,9 @@ def build_constraint_graph(
     confidence = 0.35
     family = part_family or "unknown"
     expected_holes = _expected_holes(ocr_text)
+    hole_pattern = parse_hole_pattern(ocr_text)
+    if hole_pattern.count:
+        expected_holes = hole_pattern.count
     hole_dias = [d.value for d in dims if d.kind == "diameter" and 0.8 <= d.value <= 50]
 
     if family == "shaft":
@@ -230,6 +267,13 @@ def build_constraint_graph(
         else:
             unresolved.append("bend_legs_missing")
             confidence = 0.42
+
+    elif family in ("hopper", "tray"):
+        if len(linears) >= 3 and (graph_t := next((d.value for d in dims if d.kind == "thickness"), None)):
+            confidence = 0.74
+        else:
+            unresolved.append(f"{family}_constraints_missing")
+            confidence = 0.4
 
     elif family == "plate":
         if len(linears) >= 2 or _RE_WXH.search(ocr_text or ""):
@@ -264,6 +308,15 @@ def build_constraint_graph(
         confidence = max(0.2, confidence - 0.15)
 
     edges = _build_edges(nodes, ocr_text, expected_holes, linears)
+    if hole_pattern.count:
+        if hole_pattern.cols > 1 and hole_pattern.pitch_x is None:
+            unresolved.append("hole_pitch_x_missing")
+        if hole_pattern.rows > 1 and hole_pattern.pitch_y is None:
+            unresolved.append("hole_pitch_y_missing")
+        if hole_pattern.offset_x is None and not hole_pattern.centered_x and not hole_pattern.coordinates:
+            unresolved.append("hole_offset_x_missing")
+        if hole_pattern.offset_y is None and not hole_pattern.centered_y and not hole_pattern.coordinates:
+            unresolved.append("hole_offset_y_missing")
 
     return ConstraintGraph(
         part_family=family,
@@ -272,5 +325,21 @@ def build_constraint_graph(
         unresolved=unresolved,
         confidence=round(min(1.0, max(0.0, confidence)), 3),
         expected_hole_count=expected_holes,
-        metadata={"bend": bend} if bend else {},
+        metadata={
+            **({"bend": bend} if bend else {}),
+            "hole_pattern": {
+                "diameter": hole_pattern.diameter,
+                "count": hole_pattern.count,
+                "rows": hole_pattern.rows,
+                "cols": hole_pattern.cols,
+                "pitch_x": hole_pattern.pitch_x,
+                "pitch_y": hole_pattern.pitch_y,
+                "offset_x": hole_pattern.offset_x,
+                "offset_y": hole_pattern.offset_y,
+                "centered_x": hole_pattern.centered_x,
+                "centered_y": hole_pattern.centered_y,
+                "coordinates": hole_pattern.coordinates,
+                "evidence": hole_pattern.evidence,
+            },
+        },
     )

@@ -84,7 +84,7 @@ def test_panel_with_hole_diameters_not_shaft():
     assert not any(i.code in {"topology_mismatch", "degraded_shaft"} for i in report.issues)
 
 
-def test_operator_confirmed_softens_underfit():
+def test_operator_confirmed_does_not_bypass_underfit():
     ir_dict = {
         "units": "mm",
         "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 370, "height": 101.6}],
@@ -103,8 +103,31 @@ def test_operator_confirmed_softens_underfit():
         vision_degraded=True,
         operator_confirmed=True,
     )
-    assert report.ok
-    assert any(i.code == "feature_count_underfit" and i.severity == "warn" for i in report.issues)
+    assert not report.ok
+    assert any(i.code == "feature_count_underfit" and i.severity == "error" for i in report.issues)
+
+
+def test_operator_confirmed_does_not_bypass_multi_part():
+    ir_dict = {
+        "units": "mm",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 100, "height": 50}],
+        "dimensions": [
+            {"type": "linear", "id": "w", "value": 100, "target": "plate.w"},
+            {"type": "linear", "id": "h", "value": 50, "target": "plate.h"},
+        ],
+        "features": [],
+        "ops": [{"kind": "extrude", "profile": "plate", "height": 3}],
+        "metadata": {"operator_confirmed": True},
+    }
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ir is not None
+    report = verify_sketch_ir(
+        parsed.ir,
+        ocr_text="① PLATE 100 x 50\n② BRACKET 80 x 30",
+        operator_confirmed=True,
+    )
+    assert not report.ok
+    assert any(i.code == "multi_part_drawing" and i.severity == "error" for i in report.issues)
 
 
 def test_count_labeled_parts_pixelrag_circled():

@@ -239,6 +239,11 @@ async function factoryFetch(opts: ApiOptions, path: string, init?: RequestInit):
     return res;
 }
 
+function isTransientFactoryNetworkError(err: unknown): boolean {
+    if (!(err instanceof Error)) return false;
+    return /failed to fetch|load failed|networkerror|network request failed/i.test(err.message);
+}
+
 async function readFactoryJson<T>(res: Response): Promise<T> {
     const ct = res.headers.get("content-type") || "";
     if (!ct.includes("json")) {
@@ -293,9 +298,29 @@ export type FactoryToleranceRow = {
 export type FactoryJob = {
     id: string;
     status: string;
+    readiness?: "draft" | "review_required" | "quote_ready";
+    quote_ready?: boolean;
+    artifact_state?: {
+        scad?: boolean;
+        stl?: boolean;
+        step?: boolean;
+        dxf?: boolean;
+    };
+    geometry_metrics?: { volume_mm3?: number; bounds_mm?: number[] } | null;
     scad?: string | null;
     errors?: string[];
     clarify?: Array<{ code: string; message_en: string; message_ja?: string }>;
+    verify_report?: {
+        ok: boolean;
+        part_family?: string;
+        score?: number;
+        issues?: Array<{
+            code: string;
+            message_en: string;
+            message_ja?: string;
+            severity: "error" | "warn";
+        }>;
+    } | null;
     ir?: Record<string, unknown> | null;
     tolerance?: FactoryToleranceRow[] | null;
     spec_text?: { ja?: string; en?: string; text?: string } | null;
@@ -306,6 +331,18 @@ export type FactoryJob = {
     doc_lane?: string | null;
     doc_pages?: number | null;
     doc_chars?: number | null;
+    part_catalog?: FactoryPartCandidate[];
+    selected_part_id?: string | null;
+    parent_job_id?: string | null;
+    blocking_clarify_codes?: string[];
+};
+
+export type FactoryPartCandidate = {
+    id: string;
+    label: string;
+    page: number;
+    bbox?: number[] | null;
+    ocr_excerpt?: string;
 };
 
 export type FactoryInstructResult = {
@@ -655,6 +692,37 @@ export async function fetchFactoryJob(opts: ApiOptions, jobId: string): Promise<
     return body;
 }
 
+export async function selectFactoryJobPart(
+    opts: ApiOptions,
+    jobId: string,
+    partId: string,
+    callbacks?: FactoryJobPollCallbacks,
+): Promise<FactoryJob> {
+    const res = await factoryFetch(opts, `/jobs/${encodeURIComponent(jobId)}/select-part`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ part_id: partId }),
+    });
+    const body = await readFactoryJson<FactoryJob>(res);
+    if (res.status === 202 && body.id) return waitForFactoryJob(opts, body.id, callbacks);
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function splitFactoryJobParts(
+    opts: ApiOptions,
+    jobId: string,
+): Promise<{ parent_job_id: string; jobs: FactoryJob[] }> {
+    const res = await factoryFetch(opts, `/jobs/${encodeURIComponent(jobId)}/split`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+    });
+    const body = await readFactoryJson<{ parent_job_id: string; jobs: FactoryJob[] }>(res);
+    if (!res.ok) throw body;
+    return body;
+}
+
 const FACTORY_TERMINAL = new Set(["ready", "failed", "needs_clarify"]);
 
 export type FactoryJobPollCallbacks = {
@@ -671,8 +739,23 @@ export async function waitForFactoryJob(
     const started = Date.now();
     const deadline = started + 1_800_000;
     let first = true;
+    let transientFailures = 0;
     while (Date.now() < deadline) {
-        const job = await fetchFactoryJob(opts, jobId);
+        let job: FactoryJob;
+        try {
+            job = await fetchFactoryJob(opts, jobId);
+            transientFailures = 0;
+        } catch (err) {
+            if (isTransientFactoryNetworkError(err) && transientFailures < 8) {
+                transientFailures += 1;
+                await new Promise((r) => setTimeout(r, Math.min(10_000, 2_000 * transientFailures)));
+                continue;
+            }
+            if (isTransientFactoryNetworkError(err)) {
+                throw new Error("factory_service_unavailable");
+            }
+            throw err;
+        }
         const elapsedMs = Date.now() - started;
         if (first) {
             first = false;
@@ -766,10 +849,14 @@ export async function updateFactoryJobIr(
 ): Promise<FactoryJob> {
     const res = await factoryFetch(opts, `/jobs/${jobId}/ir`, {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": crypto.randomUUID(),
+        },
         body: JSON.stringify(ir),
     });
     const body = await readFactoryJson<FactoryJob>(res);
+    if (res.status === 202 && body.id) return waitForFactoryJob(opts, body.id);
     if (!res.ok) throw body;
     return body;
 }
@@ -783,12 +870,18 @@ export async function instructFactoryJob(
 ): Promise<FactoryInstructResult | FactoryJob> {
     const res = await factoryFetch(opts, `/jobs/${jobId}/instruct`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+            "Content-Type": "application/json",
+            "X-Idempotency-Key": crypto.randomUUID(),
+        },
         body: JSON.stringify({ instruction, locale: opts.locale ?? "en", confirm }),
     });
     const body = await readFactoryJson<FactoryInstructResult | FactoryJob>(res);
     if (res.status === 409 && "status" in body && body.status === "confirm_required") {
         return body as FactoryInstructResult;
+    }
+    if (res.status === 202 && "id" in body && typeof body.id === "string") {
+        return waitForFactoryJob(opts, body.id);
     }
     if (!res.ok) throw body;
     return body as FactoryJob;

@@ -15,6 +15,21 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-10 FACTORY PRODUCTION HARDENING BUILT — deploy/corpus proof is the remaining gate.**
+> Manufacturing readiness is now explicit (`draft` / `review_required` / `quote_ready`) and server-derived.
+> `operator_confirmed` is audit intent only: it cannot soften topology, feature-count, bend, degraded-vision,
+> multi-part, QA, or emit/artifact gates. Multi-part sheets expose per-part catalog/select/split; selected-part
+> extraction scopes OCR and remains async/idempotent. Constraint geometry no longer fabricates hole midlines:
+> hole count requires coordinate or pitch+offset/centerline evidence. Formed L/tray/hopper operations emit a shared
+> deterministic model to CadQuery/STEP + OpenSCAD + DXF/unfold; compile records volume/bounds. Pipeline A runs once
+> after complete document evidence, processes all selected pages, and retains page/view/bbox provenance. FE persists
+> active jobs across refresh, distinguishes draft/review/quote-ready, clears blocked previews, hides manufacturing
+> exports, and RFQ no longer treats `job_id` as CAD-valid. Release eval rejects false-ready/wrong-CAD and records SHA,
+> model hashes, effective env, artifact state, bounds, and volume. Standalone Vite Factory FE removed.
+> **LOCAL GATES:** kernel 107 · vision 24 · honesty 3 · FE unit/type/build · BE typecheck · API/compile/script smokes.
+> **NEXT:** deploy same SHA to WS → 1-doc/tier API+browser → full 69-PDF zero-false-ready gate (easy 80% / standard
+> 60% / complex 40%) → live `/factory/sketch` + RFQ proof → push GitHub+Forgejo and record measured baseline.
+
 > 🟢 **2026-07-10 FACTORY SKETCH HARDENING — plate-extrude cube bug CLOSED + operator Generate/Confirm path fixed.**
 > **Cube bug:** OCR `Height: 340` was misread as `t=340` → solid block on SPHC hoppers. Fix: `merge.harvest_sheet_thickness` / `sanitize_plate_extrude` prefer `SPHC 3.2t` gauges, reject outline dims; resolve + PATCH finalize clamp flat-plate extrude ≠ W/H. Live job `89e0e137…` re-finalized at **extrude=3.2mm** (STEP/STL regenerated). Formed hopper geometry still underfit (flat plate ≠ quote-ready).
 > **Also this slice:** Spec↔Review sync · Generate no-op (stale verify_report) · L-profile bend repair · operator_confirmed soft gates · FE clarify/pipeline dock. Kernel tests green (`test_merge` + thickness cases).

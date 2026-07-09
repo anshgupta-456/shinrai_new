@@ -144,7 +144,40 @@ async function runOne(page, pdf, tierEn, shotDir) {
     await page.screenshot({ path: shotPath, fullPage: true });
     const dockText = await page.locator(".sketch-pipeline-dock-subtitle").textContent().catch(() => "");
     const docLane = await page.locator(".sketch-pipeline-dock-doclane").textContent().catch(() => "");
-    const has3d = await page.locator("canvas").count().then((n) => n > 0).catch(() => false);
+    const readinessText = await page
+        .locator(".factory-status-pill-ready, .factory-status-pill-clarify, .factory-status-pill-failed")
+        .first()
+        .textContent()
+        .catch(() => "");
+    const pillClass = await page
+        .locator(".factory-status-pill-ready, .factory-status-pill-clarify, .factory-status-pill-failed")
+        .first()
+        .getAttribute("class")
+        .catch(() => "");
+    if (pillClass?.includes("clarify")) status = "needs_clarify";
+    else if (pillClass?.includes("ready")) status = "ready";
+    else if (pillClass?.includes("failed")) status = "failed";
+    const has3d = await page.locator(".factory-cad-canvas-host").count().then((n) => n > 0).catch(() => false);
+    const isDraftPreview = await page.locator(".factory-cad-badge").count().then((n) => n > 0).catch(() => false);
+    const warnings = await page
+        .locator(".factory-clarify-notes li, .factory-sketch-bar-clarify li")
+        .allTextContents()
+        .catch(() => []);
+    const partSelection = await page
+        .locator('[aria-label="Part selection"], [aria-label="部品選択"]')
+        .count()
+        .then((n) => n > 0)
+        .catch(() => false);
+    const exportLabels = await page
+        .locator(".factory-viewport-export-actions button")
+        .allTextContents()
+        .catch(() => []);
+    const hasStep = exportLabels.some((label) => /step/i.test(label));
+    const hasDxf = exportLabels.some((label) => /dxf/i.test(label));
+    const uiTruthOk =
+        status === "ready"
+            ? has3d && !isDraftPreview && hasStep && hasDxf
+            : exportLabels.length === 0 && (!partSelection || status === "needs_clarify");
     return {
         tier: tierEn,
         filename: pdf.name,
@@ -153,6 +186,12 @@ async function runOne(page, pdf, tierEn, shotDir) {
         dockText: (dockText || "").trim(),
         docLane: (docLane || "").trim(),
         has3d,
+        isDraftPreview,
+        readinessText: (readinessText || "").trim(),
+        warnings,
+        partSelection,
+        exports: exportLabels.map((label) => label.trim()),
+        uiTruthOk,
         screenshot: shotPath,
         error: error || undefined,
     };
@@ -194,6 +233,7 @@ async function main() {
                 needs_clarify: rows.filter((r) => r.status === "needs_clarify").length,
                 failed: rows.filter((r) => r.status === "failed").length,
                 timeout: rows.filter((r) => r.status === "timeout").length,
+                ui_truth_failures: rows.filter((r) => !r.uiTruthOk).length,
             };
         }
         const report = {
@@ -257,6 +297,9 @@ async function main() {
         );
     }
     console.log(`[browser-tier] report: ${finalPath}`);
+    if (results.some((row) => !row.uiTruthOk)) {
+        throw new Error("Factory browser truth gate failed");
+    }
     await browser.close();
 }
 

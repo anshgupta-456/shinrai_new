@@ -24,6 +24,17 @@
       "type": "array",
       "items": { "$ref": "#/$defs/op" }
     },
+    "parts": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/partCandidate" }
+    },
+    "selected_part_id": { "type": ["string", "null"] },
+    "views": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/sourceView" }
+    },
+    "annotations": { "type": "array" },
+    "metadata": { "type": "object" },
     "clarify": {
       "type": "array",
       "items": { "$ref": "#/$defs/clarifyItem" }
@@ -138,6 +149,28 @@
             "radius": { "type": "number", "exclusiveMinimum": 0 },
             "axis": { "type": "string" }
           }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "profile", "top_profile", "height", "thickness"],
+          "properties": {
+            "kind": { "const": "loft" },
+            "profile": { "type": "string" },
+            "top_profile": { "type": "string" },
+            "height": { "type": "number", "exclusiveMinimum": 0 },
+            "thickness": { "type": "number", "exclusiveMinimum": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "profile", "wall_height", "thickness"],
+          "properties": {
+            "kind": { "const": "sheet_tray" },
+            "profile": { "type": "string" },
+            "wall_height": { "type": "number", "exclusiveMinimum": 0 },
+            "thickness": { "type": "number", "exclusiveMinimum": 0 },
+            "radius": { "type": "number", "exclusiveMinimum": 0 }
+          }
         }
       ]
     },
@@ -148,6 +181,38 @@
         "code": { "type": "string" },
         "message_en": { "type": "string" },
         "message_ja": { "type": "string" }
+      }
+    },
+    "partCandidate": {
+      "type": "object",
+      "required": ["id", "label", "page"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "page": { "type": "integer", "minimum": 1 },
+        "bbox": {
+          "type": ["array", "null"],
+          "items": { "type": "number" },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "ocr_excerpt": { "type": "string" }
+      }
+    },
+    "sourceView": {
+      "type": "object",
+      "required": ["id", "kind", "page"],
+      "properties": {
+        "id": { "type": "string" },
+        "kind": { "enum": ["front", "top", "side", "unknown"] },
+        "page": { "type": "integer", "minimum": 1 },
+        "bbox": {
+          "type": ["array", "null"],
+          "items": { "type": "number" },
+          "minItems": 4,
+          "maxItems": 4
+        },
+        "entity_ids": { "type": "array", "items": { "type": "string" } }
       }
     }
   }

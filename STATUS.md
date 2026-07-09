@@ -3,6 +3,19 @@
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
+**▶ 2026-07-10 FACTORY PRODUCTION HARDENING BUILT; local gates green, WS deploy/corpus proof in progress.**
+Factory now separates lifecycle from manufacturing readiness (`draft` / `review_required` / `quote_ready`);
+operator confirmation cannot bypass missing geometry, degraded vision, multi-part ambiguity, QA, or artifact failures.
+Multi-part drawings expose a labeled part catalog with async select/split; hole layouts require pitch/offset/coordinate
+evidence; formed L/tray/hopper parts emit deterministic CadQuery/STEP, OpenSCAD, and DXF/unfold outputs from one IR.
+Pipeline A fuses every selected page and retains page/view/bbox dimension provenance. Long finalize/instruct mutations
+return 202 with idempotency and resume polling. The RFQ cockpit fetches live readiness and blocks manufacturing exports
+and quote progression until quote-ready. Release gates now score wrong family/flat-formed/hole/layout/fabricated-dimension/
+artifact/bounds/volume failures and reject any false-ready CAD. Local proof: kernel **107/107**, vision **24/24**,
+geometry-honesty **3/3**, FE unit/type/build, BE typecheck, API/compile/script smokes green.
+**NEXT:** deploy this SHA to WS; run one-doc-per-tier live API/browser smoke, then the full 69-PDF terminal/zero-false-ready
+gate. Honest `review_required` is allowed; thresholds remain easy ≥80%, standard ≥60%, complex ≥40%.
+
 Rebuilding SHINRAI from zero after the 2026-06-10 wipe — **better than before**: clean architecture,
 survivability-first, one max-squeezed model, adversarially-verified at every layer.
 

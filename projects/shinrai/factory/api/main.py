@@ -5,8 +5,10 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
+import shutil
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -18,7 +20,7 @@ import httpx
 from fastapi import BackgroundTasks, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 # Vision lives in sibling directory per plan layout.
 _VISION_ROOT = Path(__file__).resolve().parent.parent / "vision"
@@ -33,7 +35,7 @@ from extract_sketch import extract_sketch_ir  # noqa: E402
 from factory_pipeline import run_factory_fugu_pipeline  # noqa: E402
 from mesh_preview import request_mesh_preview  # noqa: E402
 
-from factory_kernel.clarify_policy import is_blocking
+from factory_kernel.clarify_policy import is_blocking, is_hard
 from factory_kernel.emit_cadquery import emit_cadquery
 from factory_kernel.emit_dxf import emit_dxf
 from factory_kernel.emit_openscad import emit_openscad
@@ -89,6 +91,14 @@ class JobStatus(str, Enum):
     FAILED = "failed"
 
 
+class JobReadiness(str, Enum):
+    """Manufacturing confidence, separate from lifecycle status."""
+
+    DRAFT = "draft"
+    REVIEW_REQUIRED = "review_required"
+    QUOTE_READY = "quote_ready"
+
+
 class JobRecord(BaseModel):
     id: str
     status: JobStatus
@@ -116,6 +126,98 @@ class JobRecord(BaseModel):
     doc_lane: str | None = None
     doc_pages: int | None = None
     doc_chars: int | None = None
+    readiness: JobReadiness = JobReadiness.DRAFT
+    quote_ready: bool = False
+    artifact_state: dict[str, bool] = Field(default_factory=dict)
+    geometry_metrics: dict[str, Any] | None = None
+    part_catalog: list[dict[str, Any]] = Field(default_factory=list)
+    selected_part_id: str | None = None
+    parent_job_id: str | None = None
+    mutation_nonce: str | None = None
+    mutation_state: str | None = None
+
+    @computed_field
+    @property
+    def blocking_clarify_codes(self) -> list[str]:
+        codes = [
+            str(item.get("code") or "")
+            for item in self.clarify
+            if isinstance(item, dict) and item.get("code")
+        ]
+        if isinstance(self.ir, dict):
+            codes.extend(
+                str(item.get("code") or "")
+                for item in (self.ir.get("clarify") or [])
+                if isinstance(item, dict) and item.get("code")
+            )
+        return sorted({code for code in codes if is_hard(code)})
+
+
+_QUOTE_CRITICAL_CODES = frozenset(
+    {
+        "complex_drawing",
+        "multi_part_drawing",
+        "bend_geometry",
+        "topology_mismatch",
+        "degraded_flat_plate",
+        "degraded_disk",
+        "degraded_shaft",
+        "vision_degraded",
+        "feature_count_underfit",
+        "ocr_underfit",
+        "holes_off_plate",
+        "invalid_ir",
+        "no_entities",
+        "dimension_mismatch",
+        "qa_unavailable",
+        "emit_failed",
+    }
+)
+
+
+def _set_readiness(job: JobRecord, readiness: JobReadiness) -> None:
+    job.readiness = readiness
+    job.quote_ready = readiness == JobReadiness.QUOTE_READY
+
+
+def _quote_critical_verify_codes(report: dict[str, Any] | None) -> set[str]:
+    if not isinstance(report, dict):
+        return {"verify_report_missing"}
+    return {
+        str(issue.get("code") or "")
+        for issue in (report.get("issues") or [])
+        if isinstance(issue, dict)
+        and (
+            issue.get("severity") == "error"
+            or str(issue.get("code") or "") in _QUOTE_CRITICAL_CODES
+        )
+    }
+
+
+def _finalize_readiness(job: JobRecord, job_dir: Path) -> None:
+    """Derive quote readiness from verified geometry and persisted artifacts."""
+    stl_ok = (job_dir / "model.stl").is_file() and (job_dir / "model.stl").stat().st_size > 0
+    step_ok = bool(job.step_available and (job_dir / "model.step").is_file())
+    dxf_ok = bool(job.dxf_available and (job_dir / "profile.dxf").is_file())
+    scad_ok = bool(job.scad and (job_dir / "model.scad").is_file())
+    job.artifact_state = {
+        "scad": scad_ok,
+        "stl": stl_ok,
+        "step": step_ok,
+        "dxf": dxf_ok,
+    }
+    meta = (job.ir or {}).get("metadata") if isinstance(job.ir, dict) else {}
+    review_notes = bool(meta.get("review_notes")) if isinstance(meta, dict) else False
+    critical = _quote_critical_verify_codes(job.verify_report)
+    if (
+        job.status == JobStatus.READY
+        and not critical
+        and not review_notes
+        and all(job.artifact_state.values())
+    ):
+        _set_readiness(job, JobReadiness.QUOTE_READY)
+    else:
+        _set_readiness(job, JobReadiness.REVIEW_REQUIRED)
 
 
 def _doc_provenance_from_ir(ir_dict: dict[str, Any] | None) -> dict[str, Any]:
@@ -140,13 +242,18 @@ def _doc_provenance_from_ir(ir_dict: dict[str, Any] | None) -> dict[str, Any]:
 
 def _apply_doc_provenance(job: JobRecord, ir_dict: dict[str, Any] | None) -> None:
     prov = _doc_provenance_from_ir(ir_dict)
-    if not prov:
-        return
-    job.doc_lane = str(prov.get("doc_lane") or prov.get("lane") or "") or None
-    pc = prov.get("page_count")
-    job.doc_pages = int(pc) if pc is not None else None
-    bc = prov.get("baseline_chars") or prov.get("doc_chars")
-    job.doc_chars = int(bc) if bc is not None else None
+    if prov:
+        job.doc_lane = str(prov.get("doc_lane") or prov.get("lane") or "") or None
+        pc = prov.get("page_count")
+        job.doc_pages = int(pc) if pc is not None else None
+        bc = prov.get("baseline_chars") or prov.get("doc_chars")
+        job.doc_chars = int(bc) if bc is not None else None
+    parts = ir_dict.get("parts") if isinstance(ir_dict, dict) else None
+    if isinstance(parts, list):
+        job.part_catalog = [p for p in parts if isinstance(p, dict)]
+    selected = ir_dict.get("selected_part_id") if isinstance(ir_dict, dict) else None
+    if selected is not None:
+        job.selected_part_id = str(selected)
 
 
 async def _finalize_job_from_ir(job: JobRecord, job_dir: Path, ir_dict: dict[str, Any]) -> JSONResponse:
@@ -157,6 +264,60 @@ async def _finalize_job_from_ir(job: JobRecord, job_dir: Path, ir_dict: dict[str
     if job.status == JobStatus.FAILED:
         return JSONResponse(status_code=400, content=job.model_dump())
     return JSONResponse(content=job.model_dump())
+
+
+async def _run_finalize_mutation(
+    job_id: str,
+    tenant_id: str | None,
+    ir_dict: dict[str, Any],
+    nonce: str,
+) -> None:
+    job = _load_job(job_id, tenant_id)
+    if job.mutation_nonce != nonce:
+        return
+    try:
+        await _finalize_job_from_ir_inplace(job, _job_path(job_id), ir_dict)
+        job.mutation_state = "completed"
+    except Exception as exc:  # noqa: BLE001
+        job.status = JobStatus.FAILED
+        job.errors = [f"finalize_failed: {exc}"]
+        _set_readiness(job, JobReadiness.DRAFT)
+        job.mutation_state = "failed"
+    _save_job(job)
+
+
+def _accept_finalize_mutation(
+    job: JobRecord,
+    background_tasks: BackgroundTasks,
+    ir_dict: dict[str, Any],
+    nonce: str,
+) -> JSONResponse:
+    if job.mutation_nonce == nonce:
+        status = 202 if job.mutation_state == "running" else 200
+        return JSONResponse(status_code=status, content=job.model_dump())
+    if job.mutation_state == "running":
+        raise HTTPException(status_code=409, detail="another job mutation is already running")
+    job.mutation_nonce = nonce
+    job.mutation_state = "running"
+    job.status = JobStatus.EMITTING
+    job.errors = []
+    _set_readiness(job, JobReadiness.DRAFT)
+    _save_job(job)
+    background_tasks.add_task(
+        _run_finalize_mutation,
+        job.id,
+        job.tenant_id,
+        ir_dict,
+        nonce,
+    )
+    return JSONResponse(status_code=202, content=job.model_dump())
+
+
+def _mutation_nonce(supplied: str | None, payload: Any) -> str:
+    if supplied and len(supplied) <= 128:
+        return supplied
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _hero_vision_image(vision_images: list[Path], ir_dict: dict[str, Any] | None) -> Path | None:
@@ -214,9 +375,8 @@ def _refresh_verify_on_operator_ir(ir_dict: dict[str, Any]) -> dict[str, Any]:
     metadata, so even a corrected plate kept returning needs_clarify / 422 with
     empty clarify — looking like a dead button in the UI.
 
-    When metadata.operator_confirmed is set (Confirm extracted / Generate after
-    review), underfit/false-family gates soften to warnings so a best-estimate
-    solid can emit. holes_off_plate / emit failures stay hard.
+    ``operator_confirmed`` records review intent only. It never clears degraded
+    extraction state or softens missing-geometry gates.
 
     If the operator (or a stale Flat-plate Review form) submits a rect+extrude
     while OCR says L型/bend, auto-repair to L-profile before verify so Generate
@@ -226,10 +386,6 @@ def _refresh_verify_on_operator_ir(ir_dict: dict[str, Any]) -> dict[str, Any]:
     meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else {}
     meta.pop("verify_report", None)
     operator_confirmed = bool(meta.get("operator_confirmed"))
-    # Operator review owns the solid — clear the auto vision_degraded latch so it
-    # cannot keep blocking finalize after Confirm / Generate.
-    if operator_confirmed:
-        meta["vision_degraded"] = False
     out["metadata"] = meta
     out["clarify"] = []
 
@@ -242,7 +398,6 @@ def _refresh_verify_on_operator_ir(ir_dict: dict[str, Any]) -> dict[str, Any]:
         meta = dict(out.get("metadata") or {}) if isinstance(out.get("metadata"), dict) else meta
         if operator_confirmed:
             meta["operator_confirmed"] = True
-            meta["vision_degraded"] = False
         out["metadata"] = meta
     except Exception:  # noqa: BLE001 — fail-soft
         pass
@@ -265,7 +420,6 @@ def _refresh_verify_on_operator_ir(ir_dict: dict[str, Any]) -> dict[str, Any]:
                 meta = dict(out.get("metadata") or {})
                 if operator_confirmed:
                     meta["operator_confirmed"] = True
-                    meta["vision_degraded"] = False
                 out["metadata"] = meta
                 out["clarify"] = []
         except Exception:  # noqa: BLE001 — fail-soft to submitted IR
@@ -286,7 +440,6 @@ def _refresh_verify_on_operator_ir(ir_dict: dict[str, Any]) -> dict[str, Any]:
     refreshed_meta["verify_report"] = report_dict
     if operator_confirmed:
         refreshed_meta["operator_confirmed"] = True
-        refreshed_meta["vision_degraded"] = False
     refreshed["metadata"] = refreshed_meta
     # Drop stale bend_geometry / multi_part hard codes when the solid is already formed.
     ops_now = refreshed.get("ops") or []
@@ -327,16 +480,23 @@ def _refresh_verify_on_operator_ir(ir_dict: dict[str, Any]) -> dict[str, Any]:
 
 async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: dict[str, Any]) -> None:
     """Validate IR, emit SCAD, render preview; mutate + persist job."""
+    _set_readiness(job, JobReadiness.DRAFT)
+    job.artifact_state = {}
     # Operator clarify / Generate design always re-verifies the submitted IR.
     ir_dict = _refresh_verify_on_operator_ir(ir_dict)
     result = parse_sketch_ir(ir_dict)
     if not result.ok:
         job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
+        _set_readiness(
+            job,
+            JobReadiness.REVIEW_REQUIRED if result.clarify else JobReadiness.DRAFT,
+        )
         job.errors = result.errors
         job.clarify = [c.model_dump() for c in result.clarify]
         job.tolerance = None
         if result.ir:
             job.ir = result.ir.model_dump()
+            _apply_doc_provenance(job, job.ir)
         _save_job(job)
         if job.status == JobStatus.NEEDS_CLARIFY and job.ir:
             await _try_clarify_preview(job, job_dir, job.ir)
@@ -352,8 +512,10 @@ async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: 
             verify_ok = bool(vr.get("ok", True))
     if is_blocking(clarify_codes) or (isinstance(meta, dict) and meta.get("vision_degraded")) or not verify_ok:
         job.ir = result.ir.model_dump()
+        _apply_doc_provenance(job, job.ir)
         job.clarify = [c.model_dump() for c in result.ir.clarify]
         job.status = JobStatus.NEEDS_CLARIFY
+        _set_readiness(job, JobReadiness.REVIEW_REQUIRED)
         job.tolerance = build_tolerance_report(result.ir)
         job.errors = []
         # Keep Extracted Spec in sync with the IR the operator is editing
@@ -372,6 +534,7 @@ async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: 
         return
 
     job.ir = result.ir.model_dump()
+    _apply_doc_provenance(job, job.ir)
     job.clarify = []
     job.tolerance = build_tolerance_report(result.ir)
     ctx = job.email_context or ""
@@ -379,6 +542,9 @@ async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: 
     meta = result.ir.metadata or {}
     if isinstance(meta, dict):
         doc_ctx = str(meta.get("document_context_text") or "")
+        vr = meta.get("verify_report")
+        if isinstance(vr, dict):
+            job.verify_report = vr
     combined_ctx = "\n\n".join(x for x in (ctx, doc_ctx) if x.strip())
     job.spec_text = build_spec_text(result.ir, email_context=combined_ctx, locale="ja")
     job.status = JobStatus.EMITTING
@@ -434,6 +600,8 @@ async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: 
             compile_info = await _compile_cadquery(cadquery_src, dxf_src=dxf_src)
             job.compile_job_id = compile_info.get("job_id")
             job.step_available = bool(compile_info.get("step_ok"))
+            metrics = compile_info.get("geometry_metrics")
+            job.geometry_metrics = metrics if isinstance(metrics, dict) else None
             if compile_info.get("dxf_ok"):
                 job.dxf_available = True
             async with httpx.AsyncClient(timeout=60.0) as client:
@@ -452,6 +620,7 @@ async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: 
             job.step_available = False
 
     job.status = JobStatus.READY
+    _finalize_readiness(job, job_dir)
     _save_job(job)
 
 
@@ -483,8 +652,9 @@ async def _try_clarify_preview(job: JobRecord, job_dir: Path, ir_dict: dict[str,
             "ocr_underfit",
         }
     )
-    # Formed L-profile already present — allow draft preview even if multi_part remains.
-    block_codes = _NO_PREVIEW_CODES - ({"bend_geometry", "multi_part_drawing"} if formed else set())
+    # A formed profile may preview while bend metadata is advisory, but a
+    # multi-part sheet must never display a potentially wrong selected solid.
+    block_codes = _NO_PREVIEW_CODES - ({"bend_geometry"} if formed else set())
     if any(isinstance(c, dict) and c.get("code") in block_codes for c in clarify):
         return
     emit_ir = {**ir_dict, "clarify": []}
@@ -517,6 +687,10 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
     """Persist hybrid extraction outcome (clarify, fail, or ready for finalize)."""
     if not result.ok:
         job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
+        _set_readiness(
+            job,
+            JobReadiness.REVIEW_REQUIRED if result.clarify else JobReadiness.DRAFT,
+        )
         job.errors = result.errors
         job.clarify = [c.model_dump() for c in result.clarify]
         if result.ir:
@@ -582,7 +756,12 @@ async def _image_paths_for_job(job_dir: Path, filename: str | None) -> tuple[Pat
     raise FileNotFoundError("sketch image missing for job")
 
 
-async def _run_upload_pipeline(job_id: str, tenant_id: str, product: str) -> None:
+async def _run_upload_pipeline(
+    job_id: str,
+    tenant_id: str,
+    product: str,
+    selected_part_id: str | None = None,
+) -> None:
     """Background: OCR + vision extract → verify/redo → finalize or clarify."""
     job = _load_job(job_id)
     job_dir = _job_path(job_id)
@@ -600,6 +779,7 @@ async def _run_upload_pipeline(job_id: str, tenant_id: str, product: str) -> Non
                 ingest_url=INGEST_URL,
                 vision_images=vision_images,
                 source_name=job.source_filename or document_path.name,
+                selected_part_id=selected_part_id,
             ),
             timeout=PIPELINE_TIMEOUT_S,
         )
@@ -619,42 +799,8 @@ async def _run_upload_pipeline(job_id: str, tenant_id: str, product: str) -> Non
                 )
             _save_job(job)
         if not result.ok:
-            # Soft-only clarifies (hole positions estimated, finish/material notes,
-            # corner radius, through-vs-tapped) do NOT block: a genius still emits a
-            # best-estimate model and attaches the notes for operator confirmation.
-            # Hard blockers (bend, wrong part type, ambiguous units, multi-part,
-            # verify-gate failure) still stop at needs_clarify.
-            advisory = [c.model_dump() for c in (result.clarify or [])]
-            codes = [str(c.get("code") or "") for c in advisory]
-            emittable = (
-                result.ir is not None
-                and bool(result.ir.entities)
-                and any(getattr(o, "kind", "") in ("extrude", "revolve") for o in result.ir.ops)
-            )
-            if result.ir is not None and advisory and emittable and not is_blocking(codes):
-                ir_dict = result.ir.model_dump()
-                ir_dict["clarify"] = []
-                await _finalize_job_from_ir_inplace(job, job_dir, ir_dict)
-                if job.status == JobStatus.READY:
-                    job.clarify = advisory  # advisory review notes on a ready model
-                    if job.ir is not None:
-                        job.ir.setdefault("metadata", {})
-                        if isinstance(job.ir["metadata"], dict):
-                            job.ir["metadata"]["review_notes"] = True
-                    _save_job(job)
-                    print(
-                        f"[factory] job={job_id} best-estimate ready with {len(advisory)} advisory note(s)",
-                        flush=True,
-                    )
-                    return
-                # finalize could not produce a solid → fall back to clarify
-                _apply_extraction_result(job, result)
-                if job.status == JobStatus.NEEDS_CLARIFY and job.ir:
-                    await _try_clarify_preview(job, job_dir, job.ir)
-                if vision_images:
-                    hero = _hero_vision_image(vision_images, job.ir)
-                    await _try_mesh_preview(job, job_dir, hero)
-                return
+            # Any unresolved extraction question remains review-required. Draft
+            # previews may still render, but manufacturing outputs never promote.
             _apply_extraction_result(job, result)
             if job.status == JobStatus.NEEDS_CLARIFY and job.ir:
                 await _try_clarify_preview(job, job_dir, job.ir)
@@ -669,11 +815,13 @@ async def _run_upload_pipeline(job_id: str, tenant_id: str, product: str) -> Non
             await _try_mesh_preview(job, job_dir, hero)
     except TimeoutError:
         job.status = JobStatus.FAILED
+        _set_readiness(job, JobReadiness.DRAFT)
         job.errors = [f"pipeline_timeout: exceeded {PIPELINE_TIMEOUT_S:.0f}s"]
         _save_job(job)
         print(f"[factory] job={job_id} timeout after {PIPELINE_TIMEOUT_S:.0f}s", flush=True)
     except Exception as exc:  # noqa: BLE001
         job.status = JobStatus.FAILED
+        _set_readiness(job, JobReadiness.DRAFT)
         job.errors = [f"pipeline_failed: {exc}"]
         _save_job(job)
         print(f"[factory] job={job_id} failed: {exc}", flush=True)
@@ -765,8 +913,22 @@ async def _compile_cadquery(cadquery_src: str, *, dxf_src: str | None = None) ->
 
 
 @app.get("/health")
-def health() -> dict[str, str | bool | int]:
+def health() -> dict[str, Any]:
     samples = list_samples_payload()
+    active = failed_recent = review_required = 0
+    cutoff = datetime.now(timezone.utc).timestamp() - 86_400
+    for path in DATA_DIR.glob("*/job.json"):
+        try:
+            job = JobRecord.model_validate_json(path.read_text(encoding="utf-8"))
+            updated = datetime.fromisoformat(job.updated_at).timestamp()
+        except Exception:
+            continue
+        if job.status in {JobStatus.PENDING, JobStatus.EXTRACTING, JobStatus.EMITTING, JobStatus.RENDERING}:
+            active += 1
+        if job.status == JobStatus.FAILED and updated >= cutoff:
+            failed_recent += 1
+        if job.readiness == JobReadiness.REVIEW_REQUIRED:
+            review_required += 1
     return {
         "status": "ok",
         "mesh_enabled": FACTORY_MESH_ENABLED,
@@ -775,6 +937,9 @@ def health() -> dict[str, str | bool | int]:
         "compile_url": COMPILE_URL,
         "compile_enabled": COMPILE_ENABLED,
         "samples_available": samples["sample_count"],
+        "active_jobs": active,
+        "failed_jobs_24h": failed_recent,
+        "review_required_jobs": review_required,
     }
 
 
@@ -867,20 +1032,133 @@ async def create_job(
 async def update_job_ir(
     job_id: str,
     body: dict[str, Any],
+    background_tasks: BackgroundTasks,
+    x_shinrai_tenant: str | None = Header(default=None),
+    x_idempotency_key: str | None = Header(default=None),
+) -> JSONResponse:
+    """Accept operator IR immediately; re-verify/emit/render in background."""
+    job = _load_job(job_id, x_shinrai_tenant)
+    return _accept_finalize_mutation(
+        job,
+        background_tasks,
+        body,
+        _mutation_nonce(x_idempotency_key, body),
+    )
+
+
+class SelectPartBody(BaseModel):
+    part_id: str = Field(min_length=1, max_length=80)
+
+
+@app.get("/jobs/{job_id}/parts")
+def get_job_parts(
+    job_id: str,
     x_shinrai_tenant: str | None = Header(default=None),
 ) -> JSONResponse:
-    """Operator clarify round-trip — patch SketchIR and re-emit + render."""
     job = _load_job(job_id, x_shinrai_tenant)
-    job_dir = _job_path(job_id)
-    return await _finalize_job_from_ir(job, job_dir, body)
+    return JSONResponse(
+        {
+            "job_id": job.id,
+            "parts": job.part_catalog,
+            "selected_part_id": job.selected_part_id,
+        }
+    )
+
+
+@app.post("/jobs/{job_id}/select-part")
+async def select_job_part(
+    job_id: str,
+    body: SelectPartBody,
+    background_tasks: BackgroundTasks,
+    x_shinrai_tenant: str | None = Header(default=None),
+    x_shinrai_product: str = Header(default="factory"),
+) -> JSONResponse:
+    """Select one labeled part and re-run extraction on its OCR section."""
+    job = _load_job(job_id, x_shinrai_tenant)
+    if not any(str(part.get("id")) == body.part_id for part in job.part_catalog):
+        raise HTTPException(status_code=422, detail="part_id not found in job catalog")
+    job.selected_part_id = body.part_id
+    job.status = JobStatus.EXTRACTING
+    job.errors = []
+    job.clarify = []
+    job.scad = None
+    job.cadquery = None
+    job.render_job_id = None
+    job.compile_job_id = None
+    job.step_available = False
+    job.dxf_available = False
+    job.verify_report = None
+    job.geometry_metrics = None
+    job.artifact_state = {}
+    _set_readiness(job, JobReadiness.DRAFT)
+    _save_job(job)
+    background_tasks.add_task(
+        _run_upload_pipeline,
+        job.id,
+        job.tenant_id or x_shinrai_tenant or "factory-local",
+        x_shinrai_product,
+        body.part_id,
+    )
+    return JSONResponse(status_code=202, content=job.model_dump())
+
+
+@app.post("/jobs/{job_id}/split")
+async def split_job_parts(
+    job_id: str,
+    background_tasks: BackgroundTasks,
+    x_shinrai_tenant: str | None = Header(default=None),
+    x_shinrai_product: str = Header(default="factory"),
+) -> JSONResponse:
+    """Create one tenant-scoped child job per labeled part."""
+    parent = _load_job(job_id, x_shinrai_tenant)
+    if len(parent.part_catalog) < 2:
+        raise HTTPException(status_code=422, detail="job does not contain multiple labeled parts")
+    source = _job_path(parent.id) / (parent.source_filename or "")
+    if not source.is_file():
+        raise HTTPException(status_code=409, detail="source file unavailable")
+    children: list[JobRecord] = []
+    for part in parent.part_catalog:
+        part_id = str(part.get("id") or "")
+        if not part_id:
+            continue
+        child_id = uuid.uuid4().hex
+        child_dir = _job_path(child_id)
+        child_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, child_dir / source.name)
+        child = JobRecord(
+            id=child_id,
+            status=JobStatus.EXTRACTING,
+            created_at=datetime.now(timezone.utc).isoformat(),
+            updated_at=datetime.now(timezone.utc).isoformat(),
+            tenant_id=parent.tenant_id,
+            source_filename=source.name,
+            part_catalog=parent.part_catalog,
+            selected_part_id=part_id,
+            parent_job_id=parent.id,
+        )
+        _save_job(child)
+        background_tasks.add_task(
+            _run_upload_pipeline,
+            child.id,
+            child.tenant_id or x_shinrai_tenant or "factory-local",
+            x_shinrai_product,
+            part_id,
+        )
+        children.append(child)
+    return JSONResponse(
+        status_code=202,
+        content={"parent_job_id": parent.id, "jobs": [child.model_dump() for child in children]},
+    )
 
 
 @app.post("/jobs/from-ir")
 async def create_job_from_ir(
     body: dict[str, Any],
+    background_tasks: BackgroundTasks,
     x_shinrai_tenant: str = Header(default="factory-local"),
+    x_idempotency_key: str | None = Header(default=None),
 ) -> JSONResponse:
-    """Create job from validated SketchIR JSON (no vision)."""
+    """Create a job from SketchIR and finalize asynchronously."""
     job_id = uuid.uuid4().hex
     job_dir = _job_path(job_id)
     job_dir.mkdir(parents=True, exist_ok=True)
@@ -891,7 +1169,13 @@ async def create_job_from_ir(
         updated_at=datetime.now(timezone.utc).isoformat(),
         tenant_id=x_shinrai_tenant,
     )
-    return await _finalize_job_from_ir(job, job_dir, body)
+    _save_job(job)
+    return _accept_finalize_mutation(
+        job,
+        background_tasks,
+        body,
+        _mutation_nonce(x_idempotency_key, body),
+    )
 
 
 @app.get("/jobs/{job_id}")
@@ -928,11 +1212,12 @@ class InstructBody(BaseModel):
 async def instruct_job(
     job_id: str,
     body: InstructBody,
+    background_tasks: BackgroundTasks,
     x_shinrai_tenant: str | None = Header(default=None),
+    x_idempotency_key: str | None = Header(default=None),
 ) -> JSONResponse:
     """Sketch copilot — classify source correction vs operator addition, patch IR."""
     job = _load_job(job_id, x_shinrai_tenant)
-    job_dir = _job_path(job_id)
     if not job.ir:
         raise HTTPException(status_code=409, detail="job has no ir yet")
     plan = plan_instruction(
@@ -947,7 +1232,12 @@ async def instruct_job(
     if plan.get("status") != "apply":
         return JSONResponse(status_code=422, content=plan)
     ir_dict = plan["ir"]
-    return await _finalize_job_from_ir(job, job_dir, ir_dict)
+    return _accept_finalize_mutation(
+        job,
+        background_tasks,
+        ir_dict,
+        _mutation_nonce(x_idempotency_key, {"instruction": body.model_dump(), "ir": ir_dict}),
+    )
 
 
 @app.get("/jobs/{job_id}/source")

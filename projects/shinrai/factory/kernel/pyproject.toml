@@ -12,6 +12,7 @@ authors = [{ name = "SHRISTYVERSE G.K (JAPAN) / スリスティバース合同�
 dependencies = [
   "pydantic==2.12.5",
   "httpx==0.28.1",
+  "pypdfium2==5.9.0",
 ]
 
 [dependency-groups]

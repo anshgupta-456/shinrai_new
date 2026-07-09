@@ -9,9 +9,11 @@ import {
     agentApiBase,
     draftFactoryCaseQuote,
     fetchFactoryCaseStats,
+    fetchFactoryJob,
     getFactoryCase,
     type FactoryCaseDetail,
     type FactoryCaseSummary,
+    type FactoryJob,
     type FactoryWorkflowStats,
 } from "@/lib/coreClient";
 import {
@@ -47,6 +49,7 @@ export function FactoryRfqCockpit({
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
     const [previewBlob, setPreviewBlob] = useState<string | null>(null);
+    const [cadJob, setCadJob] = useState<FactoryJob | null>(null);
     const [error, setError] = useState<string | null>(null);
 
     const reload = useCallback(async () => {
@@ -59,6 +62,15 @@ export function FactoryRfqCockpit({
             ]);
             setDetail(caseRes.case);
             setStats(statsRes.stats);
+            if (caseRes.case.job_id) {
+                try {
+                    setCadJob(await fetchFactoryJob({ token, product }, caseRes.case.job_id));
+                } catch {
+                    setCadJob(null);
+                }
+            } else {
+                setCadJob(null);
+            }
         } catch {
             setError(locale === "ja" ? "案件を読み込めませんでした。" : "Could not load case.");
             setDetail(null);
@@ -134,6 +146,8 @@ export function FactoryRfqCockpit({
 
     const activeStage = detail.stage as FactoryWorkflowStageId;
     const folderFiles = detail.files.filter((f) => f.folder_slot.startsWith(folderId.slice(0, 2)));
+    const cadQuoteReady = Boolean(cadJob?.quote_ready || cadJob?.readiness === "quote_ready");
+    const cadReviewRequired = Boolean(detail.job_id && !cadQuoteReady);
 
     return (
         <div className="factory-rfq-cockpit">
@@ -274,11 +288,15 @@ export function FactoryRfqCockpit({
                     <section className="factory-rfq-preview-pane">
                         <header className="factory-pane-header">
                             <span className="factory-pane-title">{factoryPageText(locale, "cockpit", "cadPane")}</span>
-                            {detail.job_id && (
+                            {cadQuoteReady ? (
                                 <span className="factory-status-pill factory-status-pill-ready">
                                     {factoryPageText(locale, "cockpit", "cadValid")}
                                 </span>
-                            )}
+                            ) : cadReviewRequired ? (
+                                <span className="factory-status-pill factory-status-pill-clarify">
+                                    {locale === "ja" ? "技術確認が必要" : "Review required"}
+                                </span>
+                            ) : null}
                         </header>
                         <div className="factory-rfq-preview-body factory-rfq-cad-body">
                             {previewBlob ? (
@@ -337,7 +355,14 @@ export function FactoryRfqCockpit({
                                 <button
                                     type="button"
                                     className="shinrai-btn shinrai-btn-primary"
-                                    disabled={busy}
+                                    disabled={busy || Boolean(detail.job_id && !cadQuoteReady)}
+                                    title={
+                                        detail.job_id && !cadQuoteReady
+                                            ? locale === "ja"
+                                                ? "CADの技術確認を完了してください。"
+                                                : "Complete engineering CAD review first."
+                                            : undefined
+                                    }
                                     onClick={() => void onDraftQuote()}
                                 >
                                     {busy

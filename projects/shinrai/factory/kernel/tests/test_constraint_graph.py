@@ -6,18 +6,36 @@ from factory_kernel.ir import parse_sketch_ir
 from factory_kernel.verify import verify_sketch_ir
 
 
-def test_plate_ir_from_ocr_linears():
+def test_plate_hole_count_without_layout_fails_closed():
     ocr = "120mm x 80mm t=10 4-φ7 板厚10mm"
     graph = build_constraint_graph(ocr, part_family="plate")
     ir_dict, conf = ir_from_constraints(graph, ocr)
     assert ir_dict is not None
     assert conf >= 0.7
     parsed = parse_sketch_ir(ir_dict)
-    assert parsed.ok and parsed.ir is not None
+    assert not parsed.ok and parsed.ir is not None
     assert parsed.ir.entities[0].kind == "rect"
-    assert len(parsed.ir.features) == 4
+    assert len(parsed.ir.features) == 0
+    assert any(c.code == "hole_pattern_unresolved" for c in parsed.ir.clarify)
     report = verify_sketch_ir(parsed.ir, ocr_text=ocr)
     assert report.part_family in ("plate", "unknown")
+
+
+def test_plate_grid_holes_use_pitch_offsets():
+    ocr = (
+        "plate 120 x 80 SPHC 3.2t "
+        "2x2-φ7 X pitch=60 Y pitch=40 X offset=30 Y offset=20"
+    )
+    graph = build_constraint_graph(ocr, part_family="plate")
+    ir_dict, _ = ir_from_constraints(graph, ocr)
+    parsed = parse_sketch_ir(ir_dict)
+    assert parsed.ok and parsed.ir is not None
+    assert [list(h.center) for h in parsed.ir.features] == [
+        [30.0, 20.0],
+        [90.0, 20.0],
+        [30.0, 60.0],
+        [90.0, 60.0],
+    ]
 
 
 def test_l_profile_bend_ir():
@@ -25,7 +43,7 @@ def test_l_profile_bend_ir():
     graph = build_constraint_graph(
         ocr,
         part_family="l_profile",
-        bend={"leg_a": 100, "leg_b": 60, "thickness": 2, "radius": 2, "angle_deg": 90},
+        bend={"leg_a": 100, "leg_b": 60, "thickness": 2, "radius": 2, "angle_deg": 90, "width": 40},
     )
     ir_dict, conf = ir_from_constraints(graph, ocr)
     assert ir_dict is not None

@@ -9,7 +9,11 @@ import { raw, Router, type Request, type Response } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
-const FACTORY_TIMEOUT_MS = 180_000;
+const FACTORY_TIMEOUT_MS = Number.parseInt(process.env.SHINRAI_FACTORY_PROXY_TIMEOUT_MS || "180000", 10);
+const FACTORY_READ_TIMEOUT_MS = Number.parseInt(
+    process.env.SHINRAI_FACTORY_READ_TIMEOUT_MS || String(FACTORY_TIMEOUT_MS),
+    10,
+);
 const RENDER_TIMEOUT_MS = 60_000;
 const MAX_SOURCE_PREVIEW_PAGES = Number.parseInt(process.env.SHINRAI_FACTORY_SOURCE_PREVIEW_PAGES || "50", 10);
 const SOURCE_PREVIEW_DPI = Number.parseInt(process.env.SHINRAI_FACTORY_SOURCE_PREVIEW_DPI || "300", 10);
@@ -139,7 +143,7 @@ export function factoryRouter(): Router {
 
     router.get("/factory/samples", requireAuth, async (req, res) => {
         if (!requireFactoryProduct(req, res)) return;
-        await proxyGet(req, res, "/samples", "application/json", tenantOf(res));
+        await proxyGet(req, res, "/samples", "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS);
     });
 
     router.get("/factory/samples/:id/image", requireAuth, async (req, res) => {
@@ -169,6 +173,7 @@ export function factoryRouter(): Router {
                 headers: {
                     "X-Shinrai-Tenant": tenantId,
                     "X-Shinrai-Product": "factory",
+                    "X-Idempotency-Key": req.header("x-idempotency-key") || "",
                 },
                 signal: AbortSignal.timeout(FACTORY_TIMEOUT_MS),
             });
@@ -228,6 +233,7 @@ export function factoryRouter(): Router {
                     "Content-Type": "application/json",
                     "X-Shinrai-Tenant": tenantId,
                     "X-Shinrai-Product": "factory",
+                    "X-Idempotency-Key": req.header("x-idempotency-key") || "",
                 },
                 body: JSON.stringify(req.body ?? {}),
                 signal: AbortSignal.timeout(FACTORY_TIMEOUT_MS),
@@ -252,6 +258,7 @@ export function factoryRouter(): Router {
                     "Content-Type": "application/json",
                     "X-Shinrai-Tenant": tenantId,
                     "X-Shinrai-Product": "factory",
+                    "X-Idempotency-Key": req.header("x-idempotency-key") || "",
                 },
                 body: JSON.stringify(req.body ?? {}),
                 signal: AbortSignal.timeout(FACTORY_TIMEOUT_MS),
@@ -276,6 +283,7 @@ export function factoryRouter(): Router {
                     "Content-Type": "application/json",
                     "X-Shinrai-Tenant": tenantId,
                     "X-Shinrai-Product": "factory",
+                    "X-Idempotency-Key": req.header("x-idempotency-key") || "",
                 },
                 body: JSON.stringify(req.body ?? {}),
                 signal: AbortSignal.timeout(FACTORY_TIMEOUT_MS),
@@ -309,21 +317,42 @@ export function factoryRouter(): Router {
         if (!requireFactoryProduct(req, res)) return;
         const jobId = validJobId(req, res);
         if (!jobId) return;
-        await proxyGet(req, res, `/jobs/${jobId}`, "application/json", tenantOf(res));
+        await proxyGet(req, res, `/jobs/${jobId}`, "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS);
+    });
+
+    router.get("/factory/jobs/:id/parts", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        await proxyGet(req, res, `/jobs/${jobId}/parts`, "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS);
+    });
+
+    router.post("/factory/jobs/:id/select-part", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        await proxyJsonMutation(req, res, `/jobs/${jobId}/select-part`, tenantOf(res));
+    });
+
+    router.post("/factory/jobs/:id/split", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        await proxyJsonMutation(req, res, `/jobs/${jobId}/split`, tenantOf(res));
     });
 
     router.get("/factory/jobs/:id/scad", requireAuth, async (req, res) => {
         if (!requireFactoryProduct(req, res)) return;
         const jobId = validJobId(req, res);
         if (!jobId) return;
-        await proxyGet(req, res, `/jobs/${jobId}/scad`, "text/plain", tenantOf(res));
+        await proxyGet(req, res, `/jobs/${jobId}/scad`, "text/plain", tenantOf(res), FACTORY_READ_TIMEOUT_MS);
     });
 
     router.get("/factory/jobs/:id/ir", requireAuth, async (req, res) => {
         if (!requireFactoryProduct(req, res)) return;
         const jobId = validJobId(req, res);
         if (!jobId) return;
-        await proxyGet(req, res, `/jobs/${jobId}/ir`, "application/json", tenantOf(res));
+        await proxyGet(req, res, `/jobs/${jobId}/ir`, "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS);
     });
 
     router.get("/factory/jobs/:id/preview", requireAuth, async (req, res) => {
@@ -415,23 +444,50 @@ export function factoryRouter(): Router {
         if (!requireFactoryProduct(req, res)) return;
         const jobId = validJobId(req, res);
         if (!jobId) return;
-        await proxyGet(req, res, `/jobs/${jobId}/cadquery`, "text/plain", tenantOf(res));
+        await proxyGet(req, res, `/jobs/${jobId}/cadquery`, "text/plain", tenantOf(res), FACTORY_READ_TIMEOUT_MS);
     });
 
     return router;
 }
 
-async function proxyGet(req: Request, res: Response, path: string, type = "application/json", tenantId?: string) {
+async function proxyGet(
+    req: Request,
+    res: Response,
+    path: string,
+    type = "application/json",
+    tenantId?: string,
+    timeoutMs = 60_000,
+) {
     try {
         const headers: Record<string, string> = tenantId
             ? { "X-Shinrai-Tenant": tenantId, "X-Shinrai-Product": "factory" }
             : {};
         const upstream = await fetch(`${factoryUrl()}${path}`, {
             headers,
-            signal: AbortSignal.timeout(60_000),
+            signal: AbortSignal.timeout(timeoutMs),
         });
         const body = await upstream.text();
         res.status(upstream.status).type(upstream.headers.get("content-type") || type).send(body);
+    } catch (err) {
+        console.error("[factory-proxy]", err);
+        res.status(502).json({ error: "factory_failed" });
+    }
+}
+
+async function proxyJsonMutation(req: Request, res: Response, path: string, tenantId: string) {
+    try {
+        const upstream = await fetch(`${factoryUrl()}${path}`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "X-Shinrai-Tenant": tenantId,
+                "X-Shinrai-Product": "factory",
+            },
+            body: JSON.stringify(req.body ?? {}),
+            signal: AbortSignal.timeout(FACTORY_TIMEOUT_MS),
+        });
+        const body = await upstream.text();
+        res.status(upstream.status).type(upstream.headers.get("content-type") || "application/json").send(body);
     } catch (err) {
         console.error("[factory-proxy]", err);
         res.status(502).json({ error: "factory_failed" });
