@@ -65,73 +65,72 @@ function mapPipelineStatus(status) {
     return status || "unknown";
 }
 
-async function waitPipelineStart(page) {
+async function armJobLifecycle(page, expectedSourceName) {
+    await page.evaluate((sourceName) => {
+        window.__shinraiBrowserJobCleanup?.();
+        const state = { sourceName, jobId: "", status: "", done: false };
+        window.__shinraiBrowserJob = state;
+        const capture = (event) => {
+            const snap = event?.detail;
+            if (!snap || snap.sourceName !== sourceName || !snap.jobId || snap.jobId === "…") return;
+            if (state.jobId && state.jobId !== snap.jobId) return;
+            state.jobId = snap.jobId;
+            state.status = snap.status || "";
+            if (event.type === "shinrai:sketch-pipeline-end" && !snap.active) state.done = true;
+        };
+        const events = [
+            "shinrai:sketch-pipeline-start",
+            "shinrai:sketch-pipeline-progress",
+            "shinrai:sketch-pipeline-end",
+        ];
+        for (const event of events) window.addEventListener(event, capture);
+        window.__shinraiBrowserJobCleanup = () => {
+            for (const event of events) window.removeEventListener(event, capture);
+        };
+    }, expectedSourceName);
+}
+
+async function waitPipelineStart(page, expectedSourceName) {
     await page.waitForFunction(
-        () => {
+        (expected) => {
             const busy = document.querySelector(".factory-status-pill-busy");
             const dock = document.querySelector(".sketch-pipeline-dock");
             const name = document.querySelector(".factory-sketch-bar-meta-name");
-            return Boolean(busy || dock || name);
+            const source = document.querySelector(".sketch-pipeline-dock-source");
+            const displayed = `${name?.textContent || ""} ${source?.textContent || ""}`;
+            return Boolean(busy && dock && displayed.includes(expected));
         },
+        expectedSourceName,
         { timeout: 120_000 },
     );
-}
-
-/** Wait for sketch pipeline end event or terminal status pill (pill lags busy=false). */
-async function waitTerminal(page) {
-    const statusFromEvent = page.evaluate(
-        (timeoutMs) =>
-            new Promise((resolve, reject) => {
-                const finish = (value) => {
-                    clearTimeout(timer);
-                    clearInterval(poll);
-                    window.removeEventListener("shinrai:sketch-pipeline-end", onEnd);
-                    resolve(value);
-                };
-                const onEnd = (event) => {
-                    const snap = event?.detail;
-                    if (!snap || snap.active) return;
-                    finish(mapStatus(snap.status));
-                };
-                const mapStatus = (status) => {
-                    if (status === "ready") return "ready";
-                    if (status === "needs_clarify") return "needs_clarify";
-                    if (status === "failed") return "failed";
-                    return status || "unknown";
-                };
-                const poll = setInterval(() => {
-                    const pill = document.querySelector(
-                        ".factory-status-pill-ready, .factory-status-pill-clarify, .factory-status-pill-failed",
-                    );
-                    if (!pill) return;
-                    const cls = pill.className;
-                    if (cls.includes("ready")) finish("ready");
-                    else if (cls.includes("clarify")) finish("needs_clarify");
-                    else if (cls.includes("failed")) finish("failed");
-                }, 1500);
-                const timer = setTimeout(() => {
-                    clearInterval(poll);
-                    window.removeEventListener("shinrai:sketch-pipeline-end", onEnd);
-                    reject(new Error(`Job timeout after ${timeoutMs}ms`));
-                }, timeoutMs);
-                window.addEventListener("shinrai:sketch-pipeline-end", onEnd);
-            }),
-        JOB_TIMEOUT_MS,
-    );
-    return mapPipelineStatus(await statusFromEvent);
 }
 
 async function runOne(page, pdf, tierEn, shotDir) {
     const t0 = Date.now();
     const fileInput = page.locator('input[type="file"]').first();
+    await armJobLifecycle(page, pdf.name);
     await fileInput.setInputFiles(pdf.abs);
     let status = "timeout";
     let error = "";
+    let jobId = "";
     try {
-        await waitPipelineStart(page);
-        status = await waitTerminal(page);
+        await waitPipelineStart(page, pdf.name);
+        await page.waitForFunction(
+            () => Boolean(window.__shinraiBrowserJob?.jobId),
+            undefined,
+            { timeout: 120_000 },
+        );
+        await page.waitForFunction(
+            () => Boolean(window.__shinraiBrowserJob?.done),
+            undefined,
+            { timeout: JOB_TIMEOUT_MS },
+        );
+        const lifecycle = await page.evaluate(() => window.__shinraiBrowserJob);
+        jobId = String(lifecycle?.jobId || "");
+        status = mapPipelineStatus(lifecycle?.status);
         await page.waitForFunction(
             () => !document.querySelector(".factory-status-pill-busy"),
+            undefined,
             { timeout: 30_000 },
         );
     } catch (err) {
@@ -181,6 +180,7 @@ async function runOne(page, pdf, tierEn, shotDir) {
     return {
         tier: tierEn,
         filename: pdf.name,
+        jobId,
         status,
         elapsed_s,
         dockText: (dockText || "").trim(),
