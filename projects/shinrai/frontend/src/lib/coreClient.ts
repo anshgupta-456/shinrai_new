@@ -489,22 +489,6 @@ export type FactoryCaseSummary = {
     updated_at: string;
 };
 
-export type FactoryQuoteLine = {
-    key: string;
-    label_en: string;
-    label_ja: string;
-    amount: number;
-};
-
-export type FactoryQuoteEstimate = {
-    lines: FactoryQuoteLine[];
-    subtotal: number;
-    tax: number;
-    total: number;
-    lead_time_days: number;
-    currency: "JPY";
-};
-
 export type FactoryCaseFile = {
     case_id: string;
     file_id: string;
@@ -527,7 +511,6 @@ export type FactoryCaseDetail = FactoryCaseSummary & {
     owner_ja: string;
     quote_brief: string | null;
     quote_draft_md: string | null;
-    quote_estimate: FactoryQuoteEstimate | null;
     files: FactoryCaseFile[];
     events: FactoryCaseEvent[];
     created_at: string;
@@ -652,7 +635,13 @@ export async function draftFactoryCaseQuote(
     caseId: string,
     locale: Locale,
     brief?: string,
-): Promise<{ case: FactoryCaseDetail; estimate: FactoryQuoteEstimate }> {
+): Promise<{
+    case: FactoryCaseDetail;
+    draft_md: string;
+    matches: QuoteMatchRow[];
+    note_en: string | null;
+    note_ja: string | null;
+}> {
     const res = await apiFetch(`/agent/factory/cases/${encodeURIComponent(caseId)}/quote/draft`, {
         method: "POST",
         headers: {
@@ -663,7 +652,13 @@ export async function draftFactoryCaseQuote(
         body: JSON.stringify({ locale, brief }),
     });
     if (res.status === 401) notifyUnauthorized();
-    const body = (await res.json()) as { case: FactoryCaseDetail; estimate: FactoryQuoteEstimate };
+    const body = (await res.json()) as {
+        case: FactoryCaseDetail;
+        draft_md: string;
+        matches: QuoteMatchRow[];
+        note_en: string | null;
+        note_ja: string | null;
+    };
     if (!res.ok) throw body;
     return body;
 }

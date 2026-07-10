@@ -101,6 +101,18 @@ export default function QuotesPage() {
         }
     }
 
+    function prepareQuoteApproval() {
+        if (!draft || typeof window === "undefined") return;
+        const intro =
+            locale === "ja"
+                ? "このFactory見積を送付するためのメールドラフトを作成してください。送信せず、必ずHMAC承認待ちにしてください。宛先が不明な場合は質問してください。"
+                : "Create an email draft to send this Factory quote. Do not send it; leave it pending HMAC approval. Ask for the recipient if it is unknown.";
+        window.sessionStorage.setItem(
+            "shinrai.composer.prefill",
+            `${intro}\n\nCase: ${caseDetail?.case_id ?? "unlinked quote"}\n\n${draft.slice(0, 6_000)}`,
+        );
+    }
+
     return (
         <div className="factory-command-page flex h-full min-h-0 flex-col">
             <PageHeader title={messages.quotes} variant="compact" />
@@ -192,6 +204,13 @@ export default function QuotesPage() {
                                 >
                                     {factoryPageText(locale, "quotes", "copy")}
                                 </button>
+                                <Link
+                                    className="shinrai-btn shinrai-btn-primary w-fit"
+                                    href={productPath("factory", "assistant")}
+                                    onClick={prepareQuoteApproval}
+                                >
+                                    {factoryPageText(locale, "cockpit", "prepareApproval")}
+                                </Link>
                             </div>
                             <textarea
                                 className="factory-quote-draft"

@@ -185,6 +185,11 @@ and multi-view pages need honest topology — not collapsed rects.
 
 ## P7 — Fugu-style orchestrator (Factory DAG)
 
+> **Global workspace direction:** [GLOBAL-WORKSPACE-PLAN.md](GLOBAL-WORKSPACE-PLAN.md)
+> defines the evidence-backed CAD workspace that evolves existing CAD-J from
+> post-hoc reflection to active routing. This is not a claim to reproduce an
+> internal model J-space; deterministic SketchIR remains manufacturing truth.
+
 Extend Corporate **Conductor** pattern to FACTORY job steps — Worker plans, Thinker reads, Verifier gates:
 
 ```

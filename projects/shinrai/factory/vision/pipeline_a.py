@@ -13,6 +13,7 @@ from dispatch import DispatchResult, InputKind, classify_input
 from engineering_parser import DrawingParseResult, parse_drawing_pages
 from factory_kernel.cad_j_repair import repair_ir_from_verify
 from factory_kernel.constraint_graph import build_constraint_graph
+from factory_kernel.cad_workspace import build_cad_workspace
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.ir_from_constraints import ir_from_constraints
 from factory_kernel.merge import merge_sketch_ir
@@ -96,6 +97,37 @@ async def run_pipeline_a(
         bend=bend_meta,
         parsed_dimensions=parse.dimensions,
     )
+    source_meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    source_pages = source_meta.get("source_pages") if isinstance(source_meta, dict) else {}
+    pages_read = (
+        (source_pages or {}).get("read_pages")
+        if isinstance(source_pages, dict)
+        else None
+    )
+    if not pages_read:
+        # Direct Pipeline A callers already provide the complete page list.
+        pages_read = list(range(1, len(selected_pages) + 1))
+    workspace = build_cad_workspace(
+        graph,
+        source_page_count=len(selected_pages),
+        pages_read=pages_read,
+        confidence=graph.confidence,
+    )
+    if not workspace.task_understood:
+        return PipelineAResult(
+            validation=parse_sketch_ir(
+                {
+                    "units": "mm",
+                    "view": "unknown",
+                    "entities": [],
+                    "clarify": workspace.clarify_items(),
+                    "metadata": {"pipeline_a": True, "cad_workspace": workspace.model_dump()},
+                }
+            ),
+            confidence=workspace.confidence,
+            dispatch=dispatch,
+            parse=parse,
+        )
     ir_dict, conf = ir_from_constraints(graph, ocr_text)
     if ir_dict is None:
         return PipelineAResult(
@@ -129,6 +161,7 @@ async def run_pipeline_a(
                 "constraint_unresolved": graph.unresolved,
                 "constraint_graph": graph.to_metadata(),
                 "source_pages_fused": len(selected_pages),
+                "cad_workspace": workspace.model_dump(),
             }
         )
 

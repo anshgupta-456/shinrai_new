@@ -10,6 +10,7 @@ import {
     draftFactoryCaseQuote,
     fetchFactoryCaseStats,
     fetchFactoryJob,
+    fetchFactoryJobSource,
     getFactoryCase,
     type FactoryCaseDetail,
     type FactoryCaseSummary,
@@ -25,12 +26,6 @@ import {
 } from "@/lib/factoryWorkflow";
 import { productPath } from "@/lib/product-routes";
 import type { Product } from "@/lib/i18n";
-
-function formatYen(locale: string, amount: number): string {
-    return locale === "ja"
-        ? `¥${amount.toLocaleString("ja-JP")}`
-        : `¥${amount.toLocaleString("en-US")}`;
-}
 
 export function FactoryRfqCockpit({
     caseId,
@@ -49,8 +44,10 @@ export function FactoryRfqCockpit({
     const [loading, setLoading] = useState(true);
     const [busy, setBusy] = useState(false);
     const [previewBlob, setPreviewBlob] = useState<string | null>(null);
+    const [sourceBlob, setSourceBlob] = useState<string | null>(null);
     const [cadJob, setCadJob] = useState<FactoryJob | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [quoteError, setQuoteError] = useState<string | null>(null);
 
     const reload = useCallback(async () => {
         setLoading(true);
@@ -111,20 +108,70 @@ export function FactoryRfqCockpit({
     }, [detail?.job_id, product, token]);
 
     useEffect(() => {
+        if (!detail?.job_id) {
+            setSourceBlob(null);
+            return;
+        }
+        setSourceBlob(null);
+        let cancelled = false;
+        void (async () => {
+            try {
+                const blob = await fetchFactoryJobSource({ token, product }, detail.job_id!);
+                const next = URL.createObjectURL(blob);
+                if (cancelled) {
+                    URL.revokeObjectURL(next);
+                    return;
+                }
+                setSourceBlob(next);
+            } catch {
+                if (!cancelled) setSourceBlob(null);
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [detail?.job_id, product, token]);
+
+    useEffect(() => {
         return () => {
             if (previewBlob?.startsWith("blob:")) URL.revokeObjectURL(previewBlob);
         };
     }, [previewBlob]);
 
+    useEffect(() => {
+        return () => {
+            if (sourceBlob?.startsWith("blob:")) URL.revokeObjectURL(sourceBlob);
+        };
+    }, [sourceBlob]);
+
     async function onDraftQuote() {
         if (!detail) return;
         setBusy(true);
+        setQuoteError(null);
         try {
             const res = await draftFactoryCaseQuote({ token, product }, caseId, locale === "ja" ? "ja" : "en");
             setDetail(res.case);
+        } catch {
+            setQuoteError(
+                locale === "ja"
+                    ? "見積を作成する前に、CAD確認を完了してください。"
+                    : "Complete CAD review before drafting the quote.",
+            );
         } finally {
             setBusy(false);
         }
+    }
+
+    function prepareQuoteApproval() {
+        if (!detail?.quote_draft_md || typeof window === "undefined") return;
+        const intro =
+            locale === "ja"
+                ? "このFactory見積を送付するためのメールドラフトを作成してください。送信せず、必ずHMAC承認待ちにしてください。宛先が不明な場合は質問してください。"
+                : "Create an email draft to send this Factory quote. Do not send it; leave it pending HMAC approval. Ask for the recipient if it is unknown.";
+        window.sessionStorage.setItem(
+            "shinrai.composer.prefill",
+            `${intro}\n\nCase: ${detail.case_id}\n\n${detail.quote_draft_md.slice(0, 6_000)}`,
+        );
     }
 
     if (loading) {
@@ -148,6 +195,7 @@ export function FactoryRfqCockpit({
     const folderFiles = detail.files.filter((f) => f.folder_slot.startsWith(folderId.slice(0, 2)));
     const cadQuoteReady = Boolean(cadJob?.quote_ready || cadJob?.readiness === "quote_ready");
     const cadReviewRequired = Boolean(detail.job_id && !cadQuoteReady);
+    const sourceIsPdf = Boolean(cadJob?.source_filename?.toLowerCase().endsWith(".pdf"));
 
     return (
         <div className="factory-rfq-cockpit">
@@ -276,9 +324,18 @@ export function FactoryRfqCockpit({
                             <span className="factory-pane-title">{factoryPageText(locale, "cockpit", "sketchPane")}</span>
                         </header>
                         <div className="factory-rfq-preview-body">
-                            {previewBlob ? (
-                                // eslint-disable-next-line @next/next/no-img-element
-                                <img src={previewBlob} alt="" className="factory-rfq-preview-img" />
+                            {sourceBlob ? (
+                                sourceIsPdf ? (
+                                    <object
+                                        data={sourceBlob}
+                                        type="application/pdf"
+                                        aria-label={factoryPageText(locale, "cockpit", "sketchPane")}
+                                        className="factory-rfq-source-pdf"
+                                    />
+                                ) : (
+                                    // eslint-disable-next-line @next/next/no-img-element
+                                    <img src={sourceBlob} alt="" className="factory-rfq-preview-img" />
+                                )
                             ) : (
                                 <p className="factory-command-muted">{factoryPageText(locale, "cockpit", "noSketch")}</p>
                             )}
@@ -314,43 +371,19 @@ export function FactoryRfqCockpit({
                     <section className="factory-rfq-preview-pane">
                         <header className="factory-pane-header">
                             <span className="factory-pane-title">{factoryPageText(locale, "cockpit", "quotePane")}</span>
-                            {detail.quote_estimate && (
+                            {detail.quote_draft_md && (
                                 <span className="factory-status-pill">{factoryPageText(locale, "cockpit", "quoteDraft")}</span>
                             )}
                         </header>
                         <div className="factory-rfq-quote-body">
-                            {detail.quote_estimate ? (
-                                <>
-                                    <table className="factory-rfq-quote-table">
-                                        <tbody>
-                                            {detail.quote_estimate.lines.map((line) => (
-                                                <tr key={line.key}>
-                                                    <th>{factoryText(locale, { en: line.label_en, ja: line.label_ja })}</th>
-                                                    <td className="tabular">{formatYen(locale, line.amount)}</td>
-                                                </tr>
-                                            ))}
-                                            <tr>
-                                                <th>{factoryPageText(locale, "cockpit", "subtotal")}</th>
-                                                <td className="tabular">{formatYen(locale, detail.quote_estimate.subtotal)}</td>
-                                            </tr>
-                                            <tr>
-                                                <th>{factoryPageText(locale, "cockpit", "tax")}</th>
-                                                <td className="tabular">{formatYen(locale, detail.quote_estimate.tax)}</td>
-                                            </tr>
-                                            <tr className="factory-rfq-quote-total">
-                                                <th>{factoryPageText(locale, "cockpit", "total")}</th>
-                                                <td className="tabular">{formatYen(locale, detail.quote_estimate.total)}</td>
-                                            </tr>
-                                        </tbody>
-                                    </table>
-                                    <p className="factory-command-muted">
-                                        {factoryPageText(locale, "cockpit", "leadTime")}: {detail.quote_estimate.lead_time_days}{" "}
-                                        {factoryPageText(locale, "cockpit", "businessDays")}
-                                    </p>
-                                </>
+                            {detail.quote_draft_md ? (
+                                <p className="factory-command-muted">
+                                    {factoryPageText(locale, "cockpit", "quoteDraft")}
+                                </p>
                             ) : (
                                 <p className="factory-command-muted">{factoryPageText(locale, "cockpit", "noQuote")}</p>
                             )}
+                            {quoteError && <p className="factory-rfq-quote-error">{quoteError}</p>}
                             <div className="factory-workflow-actions">
                                 <button
                                     type="button"
@@ -369,12 +402,23 @@ export function FactoryRfqCockpit({
                                         ? factoryPageText(locale, "quotes", "drafting")
                                         : factoryPageText(locale, "cockpit", "draftQuote")}
                                 </button>
-                                <Link
-                                    className="shinrai-btn shinrai-btn-ghost"
-                                    href={`${productPath("factory", "approvals")}?case=${encodeURIComponent(caseId)}`}
-                                >
-                                    {factoryPageText(locale, "cockpit", "openApprovals")}
-                                </Link>
+                                {detail.quote_draft_md && (
+                                    <Link
+                                        className="shinrai-btn shinrai-btn-ghost"
+                                        href={`${productPath("factory", "quotes")}?case=${encodeURIComponent(caseId)}`}
+                                    >
+                                        {factoryPageText(locale, "cockpit", "previewQuote")}
+                                    </Link>
+                                )}
+                                {detail.quote_draft_md && (
+                                    <Link
+                                        className="shinrai-btn shinrai-btn-ghost"
+                                        href={productPath("factory", "assistant")}
+                                        onClick={prepareQuoteApproval}
+                                    >
+                                        {factoryPageText(locale, "cockpit", "prepareApproval")}
+                                    </Link>
+                                )}
                             </div>
                         </div>
                     </section>

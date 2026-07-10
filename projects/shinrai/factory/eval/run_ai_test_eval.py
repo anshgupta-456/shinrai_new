@@ -37,19 +37,38 @@ from factory_kernel.document_context import parse_document_context, score_page_f
 from factory_kernel.emit_openscad import emit_openscad  # noqa: E402
 from factory_kernel.ir import parse_sketch_ir  # noqa: E402
 from factory_kernel.verify import verify_sketch_ir  # noqa: E402
+from factory_model_policy import (  # noqa: E402
+    model_pool_decision,
+    model_pool_turns,
+    normalize_model_key,
+)
 
 try:
     from factory_pipeline import run_factory_fugu_pipeline  # noqa: E402
 except ImportError:
     run_factory_fugu_pipeline = None  # type: ignore[misc, assignment]
 
-VISION_BACKENDS = ("production", "gemma", "ernie", "genie", "qwen9b")
+VISION_BACKENDS = (
+    "production",
+    "gemma",
+    "gemma26b",
+    "gemma12b",
+    "supernova7b",
+    "ernie",
+    "genie",
+    "qwen9b",
+)
 
 
 def _backend_url(backend: str) -> str | None:
-    b = backend.strip().lower()
-    if b == "gemma":
+    b = normalize_model_key(backend)
+    if b == "gemma26b":
         return os.environ.get("FACTORY_GENIUS_URL")
+    if b in ("gemma12b", "supernova7b"):
+        from factory_model_policy import model_spec
+
+        spec = model_spec(b)
+        return os.environ.get(spec.url_env, spec.default_url)
     if b == "qwen9b":
         return os.environ.get("FACTORY_QWEN9B_VL_URL", "http://127.0.0.1:8009/v1")
     if b == "ernie":
@@ -63,7 +82,7 @@ def _apply_vision_backend(backend: str) -> str | None:
     """Set FACTORY_VISION_BACKEND for this process; return vision URL for hybrid eval."""
     if backend == "production":
         return None
-    os.environ["FACTORY_VISION_BACKEND"] = backend.strip().lower()
+    os.environ["FACTORY_VISION_BACKEND"] = normalize_model_key(backend)
     return _backend_url(backend)
 
 
@@ -568,7 +587,10 @@ async def run_eval(args: argparse.Namespace) -> int:
     work_dir.mkdir(parents=True, exist_ok=True)
 
     backends: list[str]
-    if args.abc:
+    if args.model_pool:
+        raw = args.backends or "gemma12b,supernova7b,gemma26b"
+        backends = [normalize_model_key(b) for b in raw.split(",") if b.strip()]
+    elif args.abc:
         raw = args.backends or "gemma,ernie,genie"
         backends = [b.strip().lower() for b in raw.split(",") if b.strip()]
     elif args.vision_backend:
@@ -648,6 +670,11 @@ async def run_eval(args: argparse.Namespace) -> int:
             "release": _release_metadata(),
             "summary": _tier_summary(results),
             "results": results,
+            "model_pool_turns": model_pool_turns(
+                page_count=max((int(s.get("pages") or 1) for s in samples), default=1),
+                complexity="complex" if "complex" in {str(s.get("tier")) for s in samples} else "simple",
+                available=set(backends),
+            ),
         }
         out_name = "ai_test_report.json" if len(backends) == 1 else f"ai_test_report_{backend}.json"
         out_path = backend_dir / out_name
@@ -687,6 +714,36 @@ async def run_eval(args: argparse.Namespace) -> int:
             ready = sum(v.get("ready", 0) for v in summ.values())
             rate = ready / total if total else 0.0
             print(f"  {b}: {ready}/{total} ready ({rate:.1%})")
+        by_id: dict[str, list[dict[str, object]]] = {}
+        for backend in backends:
+            report_path = work_dir / backend / f"ai_test_report_{backend}.json"
+            if not report_path.is_file():
+                continue
+            for row in json.loads(report_path.read_text(encoding="utf-8")).get("results") or []:
+                by_id.setdefault(str(row.get("id")), []).append({**row, "model": backend})
+        consensus = [
+            {
+                "id": sample_id,
+                "models": rows,
+                "decision": model_pool_decision(rows, backends),
+            }
+            for sample_id, rows in sorted(by_id.items())
+        ]
+        pool_path = work_dir / "model_pool_consensus.json"
+        pool_path.write_text(
+            json.dumps(
+                {
+                    "requested_models": backends,
+                    "turn_order": model_pool_turns(page_count=2, complexity="complex", available=set(backends)),
+                    "samples": consensus,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        print(f"=== model-pool consensus → {pool_path} ===")
 
     if args.require_ready_rate > 0:
         total = len(last_results)
@@ -757,6 +814,11 @@ def main() -> int:
         "--abc",
         action="store_true",
         help="Run A/B/C eval across vision backends (writes vision_abc_report.json)",
+    )
+    ap.add_argument(
+        "--model-pool",
+        action="store_true",
+        help="Run the complex model pool sequentially: 12B vision, Supernova 7B, then 26B.",
     )
     ap.add_argument(
         "--backends",

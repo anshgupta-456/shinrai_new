@@ -66,6 +66,7 @@ _HARD_CODES: frozenset[str] = frozenset(
         "hole_offset_x_missing",
         "hole_offset_y_missing",
         "hole_pattern_outside",
+        "source_pages_unread",
     }
 )
 

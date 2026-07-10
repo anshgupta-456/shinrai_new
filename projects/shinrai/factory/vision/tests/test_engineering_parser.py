@@ -5,6 +5,7 @@ from pathlib import Path
 from dispatch import InputKind, classify_input
 from engineering_parser import parse_drawing_page, parse_drawing_pages
 from engineering_parser.part_family import PartFamily, classify_part_family
+from factory_ocr import markdown_page_count
 
 
 def test_classify_scanned_pdf():
@@ -50,3 +51,9 @@ def test_multi_page_parser_retains_dimension_provenance():
 def test_hopper_and_tray_families():
     assert classify_part_family("HOPPER top 300 x 200 bottom 100 x 80") == PartFamily.HOPPER
     assert classify_part_family("トレイ bottom 300 x 200 wall height 50") == PartFamily.TRAY
+
+
+def test_markdown_page_count_handles_both_marker_shapes():
+    assert markdown_page_count("<PAGE>\ncover\n<PAGE>\ndrawing") == 2
+    assert markdown_page_count("cover\n<PAGE>\ndrawing") == 2
+    assert markdown_page_count("single page") == 1

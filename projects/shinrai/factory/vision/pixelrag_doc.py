@@ -36,8 +36,6 @@ QWEN9B_DOC_URL = os.environ.get(
 QWEN9B_DOC_MODEL = os.environ.get(
     "FACTORY_QWEN9B_DOC_MODEL", os.environ.get("SHINRAI_QWEN9B_DOC_MODEL", DEFAULT_MODEL)
 )
-MAX_PAGES = int(os.environ.get("FACTORY_PIXELRAG_MAX_PAGES", os.environ.get("SHINRAI_PIXELRAG_MAX_PAGES", "20")))
-COMPLEX_MAX_PAGES = int(os.environ.get("FACTORY_PIXELRAG_COMPLEX_MAX_PAGES", "12"))
 MAX_TOKENS = int(os.environ.get("FACTORY_PIXELRAG_MAX_TOKENS", os.environ.get("SHINRAI_PIXELRAG_MAX_TOKENS", "8192")))
 PAGE_CONCURRENCY = max(1, int(os.environ.get("FACTORY_PIXELRAG_CONCURRENCY", "2")))
 FUSE_TIMEOUT = float(os.environ.get("FACTORY_PIXELRAG_TIMEOUT", str(TIMEOUT_S)))
@@ -150,23 +148,14 @@ async def _fuse_one_page(
         return None
 
 
-def _tier_max_pages(page_count: int, source_name: str = "") -> int:
-    """Cap PixelRAG fan-in on complex multi-page fabrication PDFs."""
-    name = (source_name or "").lower()
-    complex_hints = ("complex", "曲げ", "bend", "板金", "bracket", "展開")
-    if page_count > 10 or any(h in name for h in complex_hints):
-        return min(MAX_PAGES, COMPLEX_MAX_PAGES)
-    return MAX_PAGES
-
-
 def _resolve_page_paths(
     source: Path,
     vision_pages: list[Path] | None,
 ) -> list[Path]:
-    page_count = len(vision_pages) if vision_pages else 1
-    cap = _tier_max_pages(page_count, source.name)
     if vision_pages:
-        return vision_pages[:cap]
+        # Page completeness is a correctness gate. Context/latency controls
+        # belong in the worker, never in source-page selection.
+        return list(vision_pages)
     if source.is_file() and source.suffix.lower() != ".pdf":
         return [source]
     return [source]

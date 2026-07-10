@@ -1,3 +1,9 @@
+import sys
+from pathlib import Path
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 from run_ai_test_eval import geometry_honesty
 
 
@@ -40,4 +46,3 @@ def test_geometry_honesty_rejects_fabricated_dimensions_and_missing_artifacts():
     job["ir"]["metadata"]["fabricated_dimensions"] = ["thickness"]
     score = geometry_honesty(job, {"expected_geometry": {"family": "plate"}})
     assert {"missing_step", "fabricated_dimensions"} <= set(score["reasons"])
-

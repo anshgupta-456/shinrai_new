@@ -29,6 +29,7 @@ from factory_ocr import (
     attach_document_context,
     enrich_payload_with_doc_md,
     hybrid_doc_markdown,
+    markdown_page_count,
     fallback_clarify_stub,
     fallback_ir_from_ocr,
     ingest_sketch,
@@ -67,6 +68,10 @@ QA_REQUIRED = os.environ.get("FACTORY_QA_REQUIRED", "1").strip().lower() not in 
 _EVAL_VLM_BACKENDS = frozenset(
     {"genie", "ernie", "geniesim", "genie-sim", "ernie-vl", "ernie4.5"}
 )
+_UNREAD_PAGE = re.compile(
+    r"\[page\s+(?P<page>\d+)\s*:\s*vision fusion unavailable\]",
+    re.IGNORECASE,
+)
 
 
 def _extraction_backend(resolved_worker: str) -> str:
@@ -75,6 +80,26 @@ def _extraction_backend(resolved_worker: str) -> str:
     if configured not in _EVAL_VLM_BACKENDS:
         return configured
     return resolved_worker
+
+
+def _source_pages_stub(source_pages: dict[str, Any]) -> ValidationResult:
+    return parse_sketch_ir(
+        {
+            "units": "mm",
+            "view": "unknown",
+            "entities": [],
+            "features": [],
+            "ops": [],
+            "clarify": [
+                {
+                    "code": "source_pages_unread",
+                    "message_en": "All source pages must be read before the drawing can be understood or modeled.",
+                    "message_ja": "図面を理解・生成する前に、すべての原稿ページを読み取る必要があります。",
+                }
+            ],
+            "metadata": {"source_pages": source_pages},
+        }
+    )
 
 
 def _merge_soft_notes(ir_dict: dict[str, Any], notes: list[dict[str, Any]]) -> dict[str, Any]:
@@ -133,6 +158,47 @@ def _page_texts_from_ocr(ocr_text: str, page_count: int) -> list[str]:
     if len(parts) >= page_count:
         return [p.strip() for p in parts[:page_count]]
     return [ocr_text] * page_count
+
+
+def _document_read_pages(markdown: str, page_count: int) -> tuple[list[int], list[int]]:
+    """Return read and unread page numbers without trusting marker count alone."""
+    expected = max(1, int(page_count))
+    if not markdown.strip():
+        return [], list(range(1, expected + 1))
+
+    unavailable = {
+        int(match.group("page"))
+        for match in _UNREAD_PAGE.finditer(markdown)
+        if 1 <= int(match.group("page")) <= expected
+    }
+    marker_count = markdown_page_count(markdown)
+    if marker_count != expected:
+        read = list(range(1, min(expected, marker_count) + 1))
+    else:
+        read = [page for page in range(1, expected + 1) if page not in unavailable]
+    read_set = set(read)
+    return read, [page for page in range(1, expected + 1) if page not in read_set]
+
+
+def _ingest_read_pages(payload: dict[str, Any], page_count: int) -> tuple[list[int], list[int]]:
+    """Use ingest provenance to prove which source pages produced text."""
+    expected = max(1, int(page_count))
+    read: set[int] = set()
+    has_text = False
+    for chunk in payload.get("chunks") or []:
+        if not isinstance(chunk, dict):
+            continue
+        if str(chunk.get("content") or chunk.get("text") or "").strip():
+            has_text = True
+        start = chunk.get("page_start")
+        end = chunk.get("page_end")
+        if not isinstance(start, int) or not isinstance(end, int):
+            continue
+        read.update(range(max(1, start), min(expected, end) + 1))
+    if expected == 1 and has_text and not read:
+        read.add(1)
+    ordered = sorted(read)
+    return ordered, [page for page in range(1, expected + 1) if page not in read]
 
 
 def _stamp_cad_j(
@@ -370,30 +436,15 @@ async def run_factory_fugu_pipeline(
     except Exception as exc:
         ingest_error = str(exc)
 
-    ocr_text = ocr_text_from_ingest(payload)
     page_count = len(vision_images) if vision_images else 1
-
-    if form_without_drawing_geometry(ocr_text, source_path=str(image_path)):
-        stub = order_form_clarify_stub(payload, source_path=str(image_path))
-        return parse_sketch_ir(stub)
-
-    plan = await plan_factory_extraction(
-        ocr_text, page_count=page_count, source_name=source_name or image_path.name
-    )
-    worker = await resolve_worker_backend(plan)
-
-    pipeline_a_confidence = 0.0
-    pipeline_a_skipped_vlm = False
-    doc_lane: str | None = None
-    doc_markdown_meta: dict[str, Any] = {}
-    uocr_md = ""
-
+    ocr_text = ocr_text_from_ingest(payload)
     uocr_md, doc_lane = await hybrid_doc_markdown(ocr_path, vision_pages=vision_images)
+    doc_markdown_meta: dict[str, Any] = {}
     if uocr_md:
         payload = enrich_payload_with_doc_md(payload, uocr_md, doc_lane or "pixelrag")
         doc_markdown_meta = {
             "lane": doc_lane or "pixelrag",
-            "page_count": max(1, uocr_md.count("<PAGE>") + 1),
+            "page_count": markdown_page_count(uocr_md),
             "doc_chars": len(uocr_md),
         }
         if isinstance(payload.get("metadata"), dict):
@@ -406,6 +457,38 @@ async def run_factory_fugu_pipeline(
             flush=True,
         )
         ocr_text = ocr_text_from_ingest(payload)
+
+    if uocr_md:
+        read_pages, unread_pages = _document_read_pages(uocr_md, page_count)
+    else:
+        read_pages, unread_pages = _ingest_read_pages(payload, page_count)
+    source_pages = {
+        "expected_pages": page_count,
+        "read_pages": read_pages,
+        "unread_pages": unread_pages,
+        "read_count": len(read_pages),
+        "complete": len(unread_pages) == 0,
+        "lane": doc_lane or "ingest",
+    }
+    payload.setdefault("metadata", {})
+    if isinstance(payload["metadata"], dict):
+        payload["metadata"]["source_pages"] = source_pages
+    if page_count > 1 and not source_pages["complete"]:
+        return _source_pages_stub(source_pages)
+
+    if form_without_drawing_geometry(ocr_text, source_path=str(image_path)):
+        stub = order_form_clarify_stub(payload, source_path=str(image_path))
+        if isinstance(stub.get("metadata"), dict):
+            stub["metadata"]["source_pages"] = source_pages
+        return parse_sketch_ir(stub)
+
+    plan = await plan_factory_extraction(
+        ocr_text, page_count=page_count, source_name=source_name or image_path.name
+    )
+    worker = await resolve_worker_backend(plan)
+
+    pipeline_a_confidence = 0.0
+    pipeline_a_skipped_vlm = False
 
     part_catalog = extract_part_catalog(ocr_text)
     if part_catalog and not selected_part_id:

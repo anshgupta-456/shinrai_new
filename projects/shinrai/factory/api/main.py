@@ -171,6 +171,7 @@ _QUOTE_CRITICAL_CODES = frozenset(
         "dimension_mismatch",
         "qa_unavailable",
         "emit_failed",
+        "source_pages_unread",
     }
 )
 

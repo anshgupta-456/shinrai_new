@@ -26,6 +26,7 @@ QWEN9B_DOC_URL = os.environ.get(
 ).strip().rstrip("/")
 QWEN9B_DOC_TIMEOUT = float(os.environ.get("FACTORY_QWEN9B_DOC_TIMEOUT", "300"))
 DOC_LANE = os.environ.get("FACTORY_DOC_LANE", "pixelrag").strip().lower()
+_PAGE_MARKER = re.compile(r"<PAGE>\s*", re.IGNORECASE)
 
 
 def ocr_source_path(image_path: Path, vision_images: list[Path] | None) -> Path:
@@ -35,6 +36,21 @@ def ocr_source_path(image_path: Path, vision_images: list[Path] | None) -> Path:
     if vision_images:
         return vision_images[0]
     return image_path
+
+
+def markdown_page_count(markdown: str) -> int:
+    """Count page sections emitted by the document lanes.
+
+    PixelRAG joins pages with markers while Unlimited-OCR may prefix every page
+    with one. Both forms must produce the same count before task planning.
+    """
+    text = (markdown or "").strip()
+    if not text:
+        return 0
+    markers = list(_PAGE_MARKER.finditer(text))
+    if not markers:
+        return 1
+    return len(markers) if markers[0].start() == 0 else len(markers) + 1
 
 
 async def unlimited_ocr_markdown(image_path: Path) -> str | None:
@@ -161,7 +177,7 @@ def enrich_payload_with_doc_md(payload: dict[str, Any], markdown: str, lane: str
         {
             "text": markdown,
             "page_start": 1,
-            "page_end": max(1, markdown.count("<PAGE>") + 1),
+            "page_end": max(1, markdown_page_count(markdown)),
             "source": lane,
         },
     )
