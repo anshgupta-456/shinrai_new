@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "product": "corporate",
+  "display_name": "SHINRAI Corporate",
+  "surfaces": ["FE", "BE", "AI", "Docs-Infra"],
+  "shared_platform": true,
+  "product_specific_ai": ["meeting-asr"]
+}
