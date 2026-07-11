@@ -2,8 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PRODUCTS=(corporate education factory)
-SURFACES=(FE BE AI Docs-Infra)
+PRODUCTS=(Corporate Factory Education)
+SURFACES=(FE BE AI Infra Docs)
 
 fail() {
   printf '[project-layout] FAIL: %s\n' "$*" >&2
@@ -16,7 +16,7 @@ check_path() {
 }
 
 for product in "${PRODUCTS[@]}"; do
-  root="$ROOT/products/$product"
+  root="$ROOT/projects/$product"
   check_path "$root/product.json"
   check_path "$root/README.md"
 
@@ -24,12 +24,16 @@ for product in "${PRODUCTS[@]}"; do
     check_path "$root/$surface"
   done
 
-  [[ -L "$root/FE" ]] || fail "$product/FE must be a symlink to the shared frontend"
-  [[ -L "$root/BE" ]] || fail "$product/BE must be a symlink to the shared backend"
-  check_path "$root/FE/package.json"
-  check_path "$root/BE/package.json"
+  check_path "$root/FE/source/package.json"
+  check_path "$root/BE/source/package.json"
+  check_path "$root/AI/source"
+  check_path "$root/Infra/source"
+  check_path "$root/Docs/source"
+  [[ -L "$root/FE/source" ]] || fail "$product/FE/source must be a symlink"
+  [[ -L "$root/BE/source" ]] || fail "$product/BE/source must be a symlink"
 
-  python3 - "$root/product.json" "$product" <<'PY'
+  expected_product="$(printf '%s' "$product" | tr '[:upper:]' '[:lower:]')"
+  python3 - "$root/product.json" "$expected_product" <<'PY'
 import json
 import sys
 
@@ -37,26 +41,21 @@ path, expected = sys.argv[1:]
 data = json.load(open(path, encoding="utf-8"))
 if data.get("product") != expected:
     raise SystemExit(f"{path}: product must be {expected!r}")
-if data.get("surfaces") != ["FE", "BE", "AI", "Docs-Infra"]:
+if data.get("surfaces") != ["FE", "BE", "AI", "Infra", "Docs"]:
     raise SystemExit(f"{path}: invalid surface contract")
 PY
-
-  for shared in agents gbrain ingest; do
-    check_path "$root/AI/$shared"
-  done
-  for shared in platform-docs product-docs deploy ops; do
-    check_path "$root/Docs-Infra/$shared"
-  done
 done
 
-check_path "$ROOT/products/corporate/AI/meeting-asr"
-
-for factory_path in cad-kernel vision factory-api compile render evaluation; do
-  check_path "$ROOT/products/factory/AI/$factory_path"
-done
-check_path "$ROOT/products/factory/Docs-Infra/factory-deploy"
-
-while IFS= read -r link; do
+for link in \
+  "$ROOT/projects/Corporate/FE/source" "$ROOT/projects/Corporate/BE/source" \
+  "$ROOT/projects/Corporate/AI/source" "$ROOT/projects/Corporate/Infra/source" \
+  "$ROOT/projects/Corporate/Docs/source" \
+  "$ROOT/projects/Factory/FE/source" "$ROOT/projects/Factory/BE/source" \
+  "$ROOT/projects/Factory/AI/source" "$ROOT/projects/Factory/Infra/source" \
+  "$ROOT/projects/Factory/Docs/source" \
+  "$ROOT/projects/Education/FE/source" "$ROOT/projects/Education/BE/source" \
+  "$ROOT/projects/Education/AI/source" "$ROOT/projects/Education/Infra/source" \
+  "$ROOT/projects/Education/Docs/source"; do
   target="$(python3 - "$link" <<'PY'
 import os
 import sys
@@ -67,6 +66,6 @@ PY
     "$ROOT"/*) ;;
     *) fail "symlink escapes repository: ${link#"$ROOT"/} -> $target" ;;
   esac
-done < <(find "$ROOT/products" -type l -print | sort)
+done
 
-printf '[project-layout] PASS: 3 products x 4 surfaces; all canonical targets resolve inside %s\n' "$ROOT"
+printf '[project-layout] PASS: 3 products x 5 surfaces; all canonical targets resolve inside %s\n' "$ROOT"

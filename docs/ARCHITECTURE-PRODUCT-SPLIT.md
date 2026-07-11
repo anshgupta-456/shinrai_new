@@ -2,6 +2,24 @@
 > Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 > Design of record 2026-06-11. Migration steps 1–4 are non-breaking for the dev workstation.
 
+## Repository ownership layout
+
+The canonical product ownership entrypoints are:
+
+```text
+projects/
+├── Corporate/{FE,BE,AI,Infra,Docs}
+├── Factory/{FE,BE,AI,Infra,Docs}
+└── Education/{FE,BE,AI,Infra,Docs}
+```
+
+Each surface contains a README and a `source` entrypoint. The entrypoints are
+symlinks to the canonical implementation under `projects/shinrai/`, `deploy/`,
+`ops/`, and `docs/`; they are intentionally not copies. The older lowercase
+`products/corporate`, `products/factory`, and `products/education` roots are
+compatibility views for existing scripts. Validate the contract with
+`bash ops/verify-project-layout.sh`.
+
 ## 3. PRODUCT SPLIT: two shippable architectures
 
 **Mechanism: compose overlays + one env pin per layer.** Overlays beat profiles here because the blocking issue is the mandatory `${RUNTIME_KEY_*:?}` interpolation in `deploy/product/docker-compose.yml`, which fails at parse time regardless of profiles.

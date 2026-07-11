@@ -1,11 +1,14 @@
 # SHINRAI Product Roots
 
-This directory is the product-oriented view of the SHINRAI monorepo. It sits
-beside the function-oriented `domains/` view.
+This directory is the legacy compatibility view of the product-oriented
+SHINRAI monorepo. The canonical ownership view is now under
+`projects/{Corporate,Factory,Education}/` with separate `FE`, `BE`, `AI`,
+`Infra`, and `Docs` surfaces. This tree remains for older scripts and branches
+until they are migrated.
 
-## Contract
+## Legacy Contract
 
-Every sellable product has exactly four top-level engineering surfaces:
+Older product entrypoints expose four compatibility surfaces:
 
 | Surface | Responsibility |
 | --- | --- |
@@ -13,6 +16,8 @@ Every sellable product has exactly four top-level engineering surfaces:
 | `BE` | Authenticated APIs, data separation, approvals, and orchestration |
 | `AI` | Agents, GBrain, ingest, model policy, and product-specific intelligence |
 | `Docs-Infra` | Product documentation, deployment, operations, and runbooks |
+
+The canonical five-surface contract is documented in `projects/README.md`.
 
 ## Products
 

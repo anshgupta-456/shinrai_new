@@ -2,19 +2,23 @@
 
 SHINRAI is an on-prem, bilingual agentic workspace for Japanese enterprises.
 This repository is organized as one deployable monorepo with explicit domain
-entrypoints under `domains/` and product entrypoints under `products/`.
+entrypoints under `domains/` and product ownership entrypoints under `projects/`.
+
+The product folders under `projects/` are the canonical human-facing layout.
+The lowercase `products/`
+tree remains as a compatibility view for existing scripts and older branches.
 
 ## Product Entry Points
 
-Use `products/` when working on one sellable SHINRAI product:
+Use `projects/` when working on one sellable SHINRAI product:
 
-- `products/corporate/` - Corporate workspace.
-- `products/education/` - Education workspace.
-- `products/factory/` - Factory manufacturing workspace.
+- `Projects/Corporate/` - Corporate workspace.
+- `Projects/Factory/` - Factory manufacturing workspace.
+- `Projects/Education/` - Education workspace.
 
-Each product root exposes the same four surfaces: `FE`, `BE`, `AI`, and
-`Docs-Infra`. These are compatibility-safe entrypoints into the canonical
-shared source tree. They do not duplicate shared code. Run
+Each product root exposes five surfaces: `FE`, `BE`, `AI`, `Infra`, and `Docs`.
+These are ownership entrypoints into the canonical shared source tree. They do
+not duplicate shared code. Run
 `ops/verify-project-layout.sh` after changing the product structure.
 
 ## Domain Entry Points
