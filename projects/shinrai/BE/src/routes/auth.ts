@@ -98,6 +98,11 @@ function rateLimited(req: Request, res: Response): boolean {
 }
 
 const DEMO_EMAIL = "user@shinrai.shristyverse.com";
+const SIGNUP_ACCOUNT_EXISTS_MESSAGE = "account already exists; use login";
+
+function rejectExistingSignup(res: Response): void {
+    res.status(409).json({ error: "account_exists", message: SIGNUP_ACCOUNT_EXISTS_MESSAGE });
+}
 
 function requestedProduct(req: Request, bodyProduct: unknown): Product {
     const bodySupplied = bodyProduct !== undefined;
@@ -191,10 +196,11 @@ export function authRouter(): Router {
     });
 
     // POST /auth/signup — demo self-serve. Creates the user if unknown and grants
-    // membership to the chosen product (both demo tenants for convenience).
+    // membership only to the chosen Core product. Existing accounts must use login.
     // In real GA this will be invite + IdP; here it lets visitors use their own
     // email+pass against the shared demo workspace.
     router.post("/signup", (req, res) => {
+        res.setHeader("Cache-Control", "no-store");
         if (rateLimited(req, res)) return;
         const body = (req.body || {}) as { email?: string; password?: string; product?: string; displayName?: string };
         let product: Product;
@@ -222,7 +228,15 @@ export function authRouter(): Router {
 
         const db = getDb();
         let user = db.getUserByEmail(email);
+        if (user) {
+            // Signup is account creation, never a password-based login or
+            // product-switch shortcut for an existing principal.
+            rejectExistingSignup(res);
+            return;
+        }
+
         const now = new Date().toISOString();
+        let createdUser = false;
 
         if (!user) {
             // New principal. For the demo we accept any email; the workspace data is the seeded demo set.
@@ -234,10 +248,11 @@ export function authRouter(): Router {
             const path = process.env.SHINRAI_DB_PATH || "./.dev-data/shinrai.db";
             const raw = new DatabaseCtor(path);
             try {
-                raw.prepare(
+                const result = raw.prepare(
                     `INSERT OR IGNORE INTO users (user_id, email, password_hash, display_name, created_at)
                      VALUES (?, ?, ?, ?, ?)`,
                 ).run(userId, email, hash, body.displayName || email.split("@")[0], now);
+                createdUser = result.changes === 1;
             } finally {
                 raw.close();
             }
@@ -246,6 +261,12 @@ export function authRouter(): Router {
 
         if (!user) {
             res.status(500).json({ error: "internal_error" });
+            return;
+        }
+        if (!createdUser) {
+            // Another request won the insert race. Treat this request as an
+            // existing-account signup and never grant its requested product.
+            rejectExistingSignup(res);
             return;
         }
 
@@ -276,7 +297,6 @@ export function authRouter(): Router {
             email,
         });
 
-        res.setHeader("Cache-Control", "no-store");
         res.json({
             ok: true,
             token,
