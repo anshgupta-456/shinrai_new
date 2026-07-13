@@ -2,9 +2,8 @@
  * routes/auth.ts — password login for the Core products.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  *
- * This is Phase A of GA auth: a real email+password gate that replaces the
- * tenant-only dev login. The moat, ns walls, and every
- * store remain unchanged — the only thing that changed is *how* a principal
+ * This is Phase A of GA auth: a real email+password gate. The moat, ns walls,
+ * and every store remain unchanged — the only thing that changed is *how* a principal
  * proves they are allowed to act as a particular (tenant, product) pair.
  *
  * Sacred invariants preserved:

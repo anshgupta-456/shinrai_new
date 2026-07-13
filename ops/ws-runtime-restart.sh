@@ -10,11 +10,15 @@
 # Run ON the WS:  bash ops/ws-runtime-restart.sh
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=ops/lib/ws-product-env.sh
 source "$SCRIPT_DIR/lib/ws-product-env.sh"
+shinrai_unexport_sensitive_variables
+SCRIPT_DIR="$(cd -P -- "$SCRIPT_DIR" && pwd -P)"
 
 REPO="${SHINRAI_WS_ROOT:-/home/dev/projects/shinrai-ws}"
+ENV_FILE="${SHINRAI_PRODUCT_ENV:-$HOME/.shinrai/product.env}"
 RUN_API="$REPO/projects/shinrai/agents/runtime/run-api-server.sh"
 RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
 LOGS="$RUNTIME_ROOT/logs"
@@ -23,7 +27,9 @@ SHINRAI_HERMES_VENV="${SHINRAI_HERMES_VENV:-$HOME/.shinrai/hermes-venv}"
 # Prefer the full resync (key sync + all four gateways + core-be) when available.
 RESYNC="$REPO/ops/ws-runtime-resync.sh"
 if [[ -x "$RESYNC" ]]; then
-  exec bash "$RESYNC"
+  shinrai_build_runtime_control_env \
+    "$REPO" "$ENV_FILE" "$RUNTIME_ROOT" "$SHINRAI_HERMES_VENV" "${SHINRAI_RUNTIME_BIND_HOST:-}"
+  exec env -i "${SHINRAI_RUNTIME_CONTROL_ENV[@]}" bash "$RESYNC"
 fi
 
 # Standalone fallback uses the same explicit child allowlist as deploy/resync.

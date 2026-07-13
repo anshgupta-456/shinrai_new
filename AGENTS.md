@@ -15,6 +15,16 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-07-14 PR #25 CORRECTIVE AUTH BOUNDARY BUILT; SOURCE-VERIFIED, NOT DEPLOYED.**
+> Every supported Core Compose path now reloads and validates the canonical operator-owned `0600` `product.env` and
+> bootstrap secret immediately before Compose, using an empty child environment. Every supported runtime launcher scrubs
+> ambient credentials before its first subprocess and hands runtime, moat, and service keys to `mk-home.sh` only on fixed
+> file descriptors; bind-all/restart delegate through a nonsecret control allowlist. The remaining dev-login UI and its
+> static identities, FE signing dependencies, and live verifier consumers are removed; operator verification uses the
+> real `/auth/login` contract with a protected password file or an explicit protected token file. The adversarial boundary
+> suite is **19/19** and enumerates four Core plus four Hermes entry points. PR #25 remains draft; canonical WS migration,
+> deploy, container inspection, and live browser proof remain for a separately authorized release gate. Do not deploy or merge.
+
 > 🟠 **2026-07-13 CORE AUTH P1 FOLLOW-UP BUILT; SOURCE-VERIFIED, NOT DEPLOYED.**
 > Core bootstrap custody now uses an operator-owned `0600` regular, non-symlink secret file. `product.env` and Compose
 > carry only its path; only `core-be` receives a read-only mount. The deploy validates both files and trusted parent

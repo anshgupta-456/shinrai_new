@@ -19,8 +19,12 @@ test("frontend has no dev-login route or JWT signing source", () => {
 
     for (const path of sourceFiles(`${frontendRoot}/src`)) {
         const source = readFileSync(path, "utf8");
-        assert.doesNotMatch(source, /SUPABASE_JWT_SECRET|jsonwebtoken|\bjwt\.sign\b/);
+        assert.doesNotMatch(source, /SUPABASE_JWT_SECRET|jsonwebtoken|\bjwt\.sign\b|api\/dev-login|NEXT_PUBLIC_SHINRAI_DEV_LOGIN/);
     }
+
+    const packageJson = JSON.parse(readFileSync(`${frontendRoot}/package.json`, "utf8"));
+    assert.equal("jsonwebtoken" in packageJson.dependencies, false);
+    assert.equal("@types/jsonwebtoken" in packageJson.devDependencies, false);
 });
 
 test("EN/JA login page remains login-only with no signup or static credential", () => {
@@ -29,5 +33,8 @@ test("EN/JA login page remains login-only with no signup or static credential", 
     assert.match(source, /authEmail/);
     assert.match(source, /authPassword/);
     assert.match(source, /messages\.signIn/);
-    assert.doesNotMatch(source, /\/auth\/signup|create account|password123|user@shinrai\.shristyverse\.com/i);
+    assert.doesNotMatch(
+        source,
+        /\/auth\/signup|api\/dev-login|dev tenant|tenant-(?:corp|edu)-0001|create account|password123|user@shinrai\.shristyverse\.com/i,
+    );
 });

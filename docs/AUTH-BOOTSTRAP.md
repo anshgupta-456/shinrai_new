@@ -26,7 +26,19 @@ at `/run/secrets/operator-bootstrap-password` only in `core-be`. Service
 environment and rendered Compose state contain only that in-container path.
 `ops/ws-fix-be-env.sh` is a Compose-only compatibility wrapper: it validates
 both protected files, renders the canonical contract, recreates only `core-be`,
-and fails unless Docker reports exactly one read-only bootstrap bind.
+and fails unless Docker reports exactly one read-only bootstrap bind. Full
+deploy, hot BE/FE deploy, runtime resync, and the compatibility wrapper all
+enter Core Compose through the same validation and clean-environment helper.
+
+The supported launch/recreate inventory is intentionally closed:
+
+- Core Compose: `ws-product-deploy.sh`, `ws-hot-deploy-be-fe.sh`,
+  `ws-runtime-resync.sh`, and `ws-fix-be-env.sh`.
+- Hermes runtime: `ws-product-deploy.sh`, `ws-runtime-resync.sh`,
+  `ws-runtime-restart.sh`, and `ws-runtime-bind-all-fix.sh`.
+
+The restart and bind-all wrappers delegate through a clean control allowlist;
+the boundary test fails when an unenumerated entry point appears.
 
 Core BE opens the mounted file with `O_NOFOLLOW`, rechecks mode, inode, regular
 file type, and size, then performs one bounded read. Empty, shorter than 32,
@@ -36,8 +48,10 @@ closed. Password content is never logged.
 Product orchestration may read `product.env`, but deploy, resync, and restart
 fallback launch Hermes from the same explicit `env -i` allowlist. JWT,
 bootstrap, moat, OAuth, mail, tunnel, and runtime-key values are not inherited
-from the orchestration process; runtime-owned configuration is loaded only from
-the isolated home prepared for that product.
+from the orchestration process. `mk-home.sh` receives only the runtime key,
+moat secret, and runtime service key over anonymous file descriptors 3-5; no
+secret is accepted in argv. Runtime-owned configuration is loaded only from the
+isolated `0600` home prepared for that product.
 
 ## Session Revocation
 
@@ -60,3 +74,9 @@ Public signup remains retired. `/login` is an EN/JA password-login surface only.
 Core FE has no JWT secret, signing library import, or `/api/dev-login` route.
 Local development uses the same `/auth/login` contract with a local operator
 bootstrap file; production signing authority remains exclusively in Core BE.
+
+Live verification scripts use the same contract. Supply `--operator-email`
+with `--operator-password-file`, or provide `--operator-token-file` as an
+operator-owned `0600` JSON file containing Corporate and Education
+`token`/`tenantId`/`product` records. Passwords and tokens are never accepted as
+command-line values or ambient environment variables.

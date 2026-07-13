@@ -8,9 +8,12 @@
 # Idempotent: safe to re-run after code updates.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=ops/lib/ws-product-env.sh
 source "$SCRIPT_DIR/lib/ws-product-env.sh"
+shinrai_unexport_sensitive_variables
+SCRIPT_DIR="$(cd -P -- "$SCRIPT_DIR" && pwd -P)"
 
 # CANONICAL checkout = /home/dev/projects/shinrai-ws (ext4). The old /mnt/d
 # default silently deployed a STALE checkout on 2026-06-12 (old images, old
@@ -68,39 +71,30 @@ else
   chmod 600 "$ENV_FILE"
   shinrai_validate_product_env "$ENV_FILE" || die "new product env failed validation"
 fi
-# shellcheck disable=SC1090
-source "$ENV_FILE"
-# Compose interpolates this host path before container startup. Older WS env
-# files predate the variable, but the credential file already lives here.
-export CLOUDFLARED_CREDENTIALS_FILE="${CLOUDFLARED_CREDENTIALS_FILE:-/home/dev/.shinrai/cloudflared-credentials.json}"
+shinrai_load_core_compose_contract "$ENV_FILE" || die "unsafe Core env/bootstrap contract rejected"
+CLOUDFLARED_CREDENTIALS_FILE="${CLOUDFLARED_CREDENTIALS_FILE:-/home/dev/.shinrai/cloudflared-credentials.json}"
 [[ -f "$CLOUDFLARED_CREDENTIALS_FILE" ]] || die "cloudflared credentials missing: $CLOUDFLARED_CREDENTIALS_FILE"
-
-[[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL:-}" ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL must be provisioned in $ENV_FILE"
-[[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE:-}" ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE must be provisioned in $ENV_FILE"
-shinrai_validate_bootstrap_secret "$SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE" || die "unsafe operator bootstrap secret rejected"
 
 gen_hex() { openssl rand -hex 32; }
 
 if [[ "${SUPABASE_JWT_SECRET:-}" == change-me-jwt-secret-min-32-chars ]] || [[ -z "${SUPABASE_JWT_SECRET:-}" ]]; then
   SUPABASE_JWT_SECRET="$(gen_hex)"
-  sed -i "s|^SUPABASE_JWT_SECRET=.*|SUPABASE_JWT_SECRET=${SUPABASE_JWT_SECRET}|" "$ENV_FILE"
+  shinrai_upsert_env_value "$ENV_FILE" SUPABASE_JWT_SECRET "$SUPABASE_JWT_SECRET" \
+    || die "failed to persist SUPABASE_JWT_SECRET"
   log "generated SUPABASE_JWT_SECRET"
 fi
 if [[ "${SHINRAI_MOAT_SECRET:-}" == change-me-moat-secret-32bytes-minimum!! ]] || [[ -z "${SHINRAI_MOAT_SECRET:-}" ]]; then
   SHINRAI_MOAT_SECRET="$(gen_hex)"
-  sed -i "s|^SHINRAI_MOAT_SECRET=.*|SHINRAI_MOAT_SECRET=${SHINRAI_MOAT_SECRET}|" "$ENV_FILE"
+  shinrai_upsert_env_value "$ENV_FILE" SHINRAI_MOAT_SECRET "$SHINRAI_MOAT_SECRET" \
+    || die "failed to persist SHINRAI_MOAT_SECRET"
   log "generated SHINRAI_MOAT_SECRET"
 fi
 if [[ -z "${SHINRAI_RUNTIME_SERVICE_KEY:-}" ]] || [[ "${SHINRAI_RUNTIME_SERVICE_KEY:-}" == change-me-* ]]; then
   SHINRAI_RUNTIME_SERVICE_KEY="$(gen_hex)"
-  if grep -q '^SHINRAI_RUNTIME_SERVICE_KEY=' "$ENV_FILE"; then
-    sed -i "s|^SHINRAI_RUNTIME_SERVICE_KEY=.*|SHINRAI_RUNTIME_SERVICE_KEY=${SHINRAI_RUNTIME_SERVICE_KEY}|" "$ENV_FILE"
-  else
-    echo "SHINRAI_RUNTIME_SERVICE_KEY=${SHINRAI_RUNTIME_SERVICE_KEY}" >> "$ENV_FILE"
-  fi
+  shinrai_upsert_env_value "$ENV_FILE" SHINRAI_RUNTIME_SERVICE_KEY "$SHINRAI_RUNTIME_SERVICE_KEY" \
+    || die "failed to persist SHINRAI_RUNTIME_SERVICE_KEY"
   log "generated SHINRAI_RUNTIME_SERVICE_KEY (runtime read channel)"
 fi
-export SHINRAI_RUNTIME_SERVICE_KEY
 log "auth: operator bootstrap contract validated (secret not logged)"
 
 RUNTIME_PORT_CORPORATE="${RUNTIME_PORT_CORPORATE:-8801}"
@@ -220,20 +214,17 @@ start_runtime() {
     key="$(env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
       "SHINRAI_RUNTIME_BIND_HOST=${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" \
       "SHINRAI_CORE_INTERNAL_URL=${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}" \
-      bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "" \
-      "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" "$model_name")"
-    if grep -q "^${key_var}=" "$ENV_FILE"; then
-      sed -i "s|^${key_var}=.*|${key_var}=${key}|" "$ENV_FILE"
-    else
-      echo "${key_var}=${key}" >> "$ENV_FILE"
-    fi
+      bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$model_name" \
+      3<<<"" 4<<<"$SHINRAI_MOAT_SECRET" 5<<<"$SHINRAI_RUNTIME_SERVICE_KEY")"
+    shinrai_upsert_env_value "$ENV_FILE" "$key_var" "$key" \
+      || die "failed to persist $key_var"
     log "minted runtime key for $label → $key_var"
   else
     env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
       "SHINRAI_RUNTIME_BIND_HOST=${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" \
       "SHINRAI_CORE_INTERNAL_URL=${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}" \
-      bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$key" \
-      "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" "$model_name" >/dev/null
+      bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$model_name" \
+      3<<<"$key" 4<<<"$SHINRAI_MOAT_SECRET" 5<<<"$SHINRAI_RUNTIME_SERVICE_KEY" >/dev/null
   fi
 
   if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
@@ -320,15 +311,15 @@ ensure_bridge "${SHINRAI_FASTLANE_PORT:-8004}"
 
 # ── docker product stack ────────────────────────────────────────────────────
 log "building + starting product compose (gbrain, core-be, core-fe)…"
-docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" build
+shinrai_core_compose "$ENV_FILE" "$REPO/deploy/product/docker-compose.yml" build
 # ROOT-CAUSED 2026-06-12: the "stale image" incidents were the /mnt/d REPO
 # default above, not layer cache. FE keeps --no-cache per the standing Next
 # stale-bundle gotcha; BE builds normally.
-docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" build --no-cache core-fe
-docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" up -d
+shinrai_core_compose "$ENV_FILE" "$REPO/deploy/product/docker-compose.yml" build --no-cache core-fe
+shinrai_core_compose "$ENV_FILE" "$REPO/deploy/product/docker-compose.yml" up -d
 # Force-recreate core-be so GOOGLE_OAUTH_* / RUNTIME_KEY_* edits in product.env
 # reach the container (plain `up -d` can leave a stale env from an earlier boot).
-docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" up -d --force-recreate --no-deps core-be
+shinrai_core_compose "$ENV_FILE" "$REPO/deploy/product/docker-compose.yml" up -d --force-recreate --no-deps core-be
 
 # ── ingest sidecar (refresh if compose present) ─────────────────────────────
 if [[ -f "$REPO/projects/shinrai/ingest/docker-compose.yml" ]]; then

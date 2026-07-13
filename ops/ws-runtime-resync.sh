@@ -4,9 +4,12 @@
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=ops/lib/ws-product-env.sh
 source "$SCRIPT_DIR/lib/ws-product-env.sh"
+shinrai_unexport_sensitive_variables
+SCRIPT_DIR="$(cd -P -- "$SCRIPT_DIR" && pwd -P)"
 
 REPO="${SHINRAI_WS_ROOT:-$HOME/projects/shinrai-ws}"
 ENV_FILE="${SHINRAI_PRODUCT_ENV:-$HOME/.shinrai/product.env}"
@@ -18,14 +21,8 @@ SHINRAI_HERMES_VENV="${SHINRAI_HERMES_VENV:-$HOME/.shinrai/hermes-venv}"
 log() { printf '[runtime-resync] %s\n' "$*"; }
 die() { printf '[runtime-resync] ERROR: %s\n' "$*" >&2; exit 1; }
 
-shinrai_validate_product_env "$ENV_FILE" || die "unsafe product env rejected"
 [[ -x "$MK_HOME" ]] || die "missing $MK_HOME"
-
-# shellcheck disable=SC1090
-source "$ENV_FILE"
-[[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL:-}" ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL is required"
-[[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE:-}" ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE is required"
-shinrai_validate_bootstrap_secret "$SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE" || die "unsafe operator bootstrap secret rejected"
+shinrai_load_core_compose_contract "$ENV_FILE" || die "unsafe Core env/bootstrap contract rejected"
 
 log "stopping all hermes gateways (root + dev stale procs)…"
 if command -v sudo >/dev/null 2>&1; then
@@ -64,20 +61,17 @@ sync_runtime() {
     key="$(env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
       "SHINRAI_RUNTIME_BIND_HOST=${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" \
       "SHINRAI_CORE_INTERNAL_URL=${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}" \
-      bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "" \
-      "${SHINRAI_MOAT_SECRET:-}" "${SHINRAI_RUNTIME_SERVICE_KEY:-}" "$model_name")"
-    if grep -q "^${key_var}=" "$ENV_FILE"; then
-      sed -i "s|^${key_var}=.*|${key_var}=${key}|" "$ENV_FILE"
-    else
-      echo "${key_var}=${key}" >> "$ENV_FILE"
-    fi
+      bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$model_name" \
+      3<<<"" 4<<<"${SHINRAI_MOAT_SECRET:-}" 5<<<"${SHINRAI_RUNTIME_SERVICE_KEY:-}")"
+    shinrai_upsert_env_value "$ENV_FILE" "$key_var" "$key" \
+      || die "failed to persist $key_var"
     log "minted ${key_var}"
   else
     env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
       "SHINRAI_RUNTIME_BIND_HOST=${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" \
       "SHINRAI_CORE_INTERNAL_URL=${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}" \
-      bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$key" \
-      "${SHINRAI_MOAT_SECRET:-}" "${SHINRAI_RUNTIME_SERVICE_KEY:-}" "$model_name" >/dev/null
+      bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$model_name" \
+      3<<<"$key" 4<<<"${SHINRAI_MOAT_SECRET:-}" 5<<<"${SHINRAI_RUNTIME_SERVICE_KEY:-}" >/dev/null
     log "synced ${key_var} → home .env"
   fi
   rm -f "$home/gateway.pid" "$home/gateway.lock"
@@ -100,19 +94,16 @@ for label in corporate education corporate-fast education-fast; do
 done
 sleep 12
 
-# shellcheck disable=SC1090
-source "$ENV_FILE"
-
 verify_auth() {
   local label="$1"
   local port="$2"
   local key="$3"
   local code
-  code="$(curl -s -m 8 -o /dev/null -w '%{http_code}' \
-    -H "Authorization: Bearer $key" \
-    -H "Content-Type: application/json" \
-    -d '{"input":"ping"}' \
-    "http://127.0.0.1:${port}/v1/runs")"
+  code="$(printf 'Authorization: Bearer %s\nContent-Type: application/json\n' "$key" | \
+    curl -s -m 8 -o /dev/null -w '%{http_code}' \
+      --header @- \
+      -d '{"input":"ping"}' \
+      "http://127.0.0.1:${port}/v1/runs")"
   if [[ "$code" == "202" ]]; then
     log "OK $label :$port auth → HTTP $code"
   else
@@ -144,8 +135,7 @@ else
 fi
 
 log "restarting core-be to pick up runtime keys + OAuth env…"
-CLOUDFLARED_CREDENTIALS_FILE="${CLOUDFLARED_CREDENTIALS_FILE:-/home/dev/.shinrai/cloudflared-credentials.json}" \
-  docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" \
+shinrai_core_compose "$ENV_FILE" "$REPO/deploy/product/docker-compose.yml" \
   up -d --force-recreate --no-deps core-be
 sleep 4
 

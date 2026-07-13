@@ -2,9 +2,12 @@
 # Recreate core-be through the canonical Compose contract after env changes.
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=ops/lib/ws-product-env.sh
 source "$SCRIPT_DIR/lib/ws-product-env.sh"
+shinrai_unexport_sensitive_variables
+SCRIPT_DIR="$(cd -P -- "$SCRIPT_DIR" && pwd -P)"
 
 REPO="${SHINRAI_WS_ROOT:-/home/dev/projects/shinrai-ws}"
 ENV_FILE="${SHINRAI_PRODUCT_ENV:-$HOME/.shinrai/product.env}"
@@ -19,23 +22,16 @@ die() {
 
 [[ -f "$COMPOSE_FILE" ]] || die "missing canonical Compose file: $COMPOSE_FILE"
 command -v docker >/dev/null 2>&1 || die "docker is required"
-docker compose version >/dev/null 2>&1 || die "Docker Compose is required"
-shinrai_validate_product_env "$ENV_FILE" || die "unsafe product env rejected"
+shinrai_load_core_compose_contract "$ENV_FILE" || die "unsafe Core env/bootstrap contract rejected"
+shinrai_build_compose_child_env
+env -i "${SHINRAI_COMPOSE_CHILD_ENV[@]}" docker compose version >/dev/null 2>&1 \
+  || die "Docker Compose is required"
 
-# shellcheck disable=SC1090
-source "$ENV_FILE"
-[[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL:-}" ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL is required"
-[[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE:-}" ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE is required"
-shinrai_validate_bootstrap_secret "$SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE" || die "unsafe operator bootstrap secret rejected"
-
-CLOUDFLARED_CREDENTIALS_FILE="${CLOUDFLARED_CREDENTIALS_FILE:-/home/dev/.shinrai/cloudflared-credentials.json}" \
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" config --quiet \
+shinrai_core_compose "$ENV_FILE" "$COMPOSE_FILE" config --quiet \
   || die "canonical Compose contract did not render"
 
 log "recreating core-be through canonical Compose"
-CLOUDFLARED_CREDENTIALS_FILE="${CLOUDFLARED_CREDENTIALS_FILE:-/home/dev/.shinrai/cloudflared-credentials.json}" \
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" \
-  up -d --force-recreate --no-deps core-be \
+shinrai_core_compose "$ENV_FILE" "$COMPOSE_FILE" up -d --force-recreate --no-deps core-be \
   || die "Compose core-be recreation failed"
 
 mounts_json="$(docker inspect shinrai-core-be --format '{{json .Mounts}}')" \

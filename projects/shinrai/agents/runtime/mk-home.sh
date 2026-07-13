@@ -6,29 +6,50 @@
 # in hermes — sharing a home across products would violate Edu⟂Corp by construction).
 #
 # Usage:
-#   bash mk-home.sh <home-dir> <product> <base-url> <api-port> [api-key] [moat-secret] [service-key] [model-name]
-#   bash mk-home.sh /tmp/shinrai-homes/dev-corporate corporate http://127.0.0.1:8090/v1 8801 "" "" "" shinrai-genius
+#   bash mk-home.sh <home-dir> <product> <base-url> <api-port> <model-name> \
+#     3<<<"$api_key" 4<<<"$moat_secret" 5<<<"$runtime_service_key"
 #
-# MOAT_SECRET (6th arg, or $MOAT_SECRET in the caller env): per-deployment HMAC
-# secret for approve-then-send minting. The SAME value must reach the Core BE as
-# SHINRAI_MOAT_SECRET (Core verifies byte-intact, never re-signs). NEVER in git.
-# If absent the runtime still boots but mint tools fail closed.
+# File descriptors 3, 4, and 5 carry the API key, moat secret, and runtime read
+# service key. They are never accepted through argv or inherited environment.
+# An empty API-key record mints a new key; empty moat/service records preserve
+# fail-closed tool behavior.
 #
 # Writes: config.yaml (from home-template, endpoint substituted), SOUL.md (the
 # bilingual 信頼 identity), .env (API_SERVER_* — loopback bind + required key).
-# Prints the API key on stdout (the caller wires it into the Core BE env).
+# Prints the API key on stdout (the caller writes it to protected product.env).
 set -euo pipefail
+umask 077
+
+die() { printf '[mk-home] ERROR: %s\n' "$*" >&2; exit 1; }
+
+[[ "$#" -eq 5 ]] || die "expected 5 nonsecret arguments and secret FDs 3, 4, 5"
 
 HOME_DIR="${1:?home dir}"
 PRODUCT="${2:?product (corporate|education)}"
 GENIUS_URL="${3:?OpenAI-compatible base url, e.g. http://127.0.0.1:8090/v1}"
 API_PORT="${4:?api server port}"
-API_KEY="${5:-$(openssl rand -hex 32)}"
-MOAT_SECRET="${6:-${MOAT_SECRET:-}}"
-# P9·4 read channel: same value must reach the Core BE as SHINRAI_RUNTIME_SERVICE_KEY.
-SERVICE_KEY="${7:-${SHINRAI_RUNTIME_SERVICE_KEY:-}}"
-MODEL_NAME="${8:-${SHINRAI_RUNTIME_MODEL:-shinrai-genius}}"
+MODEL_NAME="${5:?model name}"
 CORE_INTERNAL_URL="${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}"
+
+for secret_fd in 3 4 5; do
+  : <&"$secret_fd" 2>/dev/null || die "secret fd $secret_fd is not open"
+done
+API_KEY=""
+MOAT_SECRET=""
+SERVICE_KEY=""
+IFS= read -r API_KEY <&3 || true
+IFS= read -r MOAT_SECRET <&4 || true
+IFS= read -r SERVICE_KEY <&5 || true
+if IFS= read -r _extra <&3 || IFS= read -r _extra <&4 || IFS= read -r _extra <&5; then
+  die "secret descriptors must contain exactly one record"
+fi
+exec 3<&- 4<&- 5<&-
+for secret_value in "$API_KEY" "$MOAT_SECRET" "$SERVICE_KEY"; do
+  [[ "$secret_value" != *$'\r'* ]] || die "secret descriptors must not contain carriage returns"
+done
+if [[ -z "$API_KEY" ]]; then
+  API_KEY="$(openssl rand -hex 32)"
+fi
 
 case "$PRODUCT" in corporate|education|factory) ;; *) echo "invalid product: $PRODUCT" >&2; exit 1;; esac
 
@@ -72,13 +93,13 @@ fi
 # the gateway; key-required auth is the access gate. Override with
 # SHINRAI_RUNTIME_BIND_HOST=127.0.0.1 for loopback-only dev.
 RUNTIME_BIND_HOST="${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}"
-cat > "$HOME_DIR/.env" <<EOF
-API_SERVER_ENABLED=true
-API_SERVER_HOST=${RUNTIME_BIND_HOST}
-API_SERVER_PORT=${API_PORT}
-API_SERVER_KEY=${API_KEY}
-SHINRAI_PRODUCT=${PRODUCT}
-EOF
+{
+  printf 'API_SERVER_ENABLED=true\n'
+  printf 'API_SERVER_HOST=%s\n' "$RUNTIME_BIND_HOST"
+  printf 'API_SERVER_PORT=%s\n' "$API_PORT"
+  printf 'API_SERVER_KEY=%s\n' "$API_KEY"
+  printf 'SHINRAI_PRODUCT=%s\n' "$PRODUCT"
+} > "$HOME_DIR/.env"
 if [[ -n "${SEARXNG_URL:-}" ]]; then
   # research toolset gate — the hermes web backend lights up only when set
   echo "SEARXNG_URL=${SEARXNG_URL}" >> "$HOME_DIR/.env"

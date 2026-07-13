@@ -971,11 +971,6 @@ body {
     font-weight: 600;
   }
 
-  .login-dev-panel {
-    border-color: var(--line);
-    background: color-mix(in srgb, var(--surface) 65%, transparent);
-  }
-
   .login-language-options,
   .profile-language-options {
     display: grid;

@@ -1,27 +1,23 @@
 #!/usr/bin/env bash
 set -euo pipefail
+
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
+# shellcheck source=ops/lib/ws-product-env.sh
+source "$SCRIPT_DIR/lib/ws-product-env.sh"
+shinrai_unexport_sensitive_variables
+SCRIPT_DIR="$(cd -P -- "$SCRIPT_DIR" && pwd -P)"
+
 REPO="${SHINRAI_WS_ROOT:-$HOME/projects/shinrai-ws}"
 ENV_FILE="${SHINRAI_PRODUCT_ENV:-$HOME/.shinrai/product.env}"
-MK_HOME="$REPO/projects/shinrai/agents/runtime/mk-home.sh"
 RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
-export SHINRAI_RUNTIME_BIND_HOST=0.0.0.0
+HERMES_VENV="${SHINRAI_HERMES_VENV:-$HOME/.shinrai/hermes-venv}"
+RESYNC="$REPO/ops/ws-runtime-resync.sh"
 
-set -a
-# shellcheck disable=SC1090
-source "$ENV_FILE"
-set +a
+die() { printf '[runtime-bind-all] ERROR: %s\n' "$*" >&2; exit 1; }
 
-pkill -f 'socat TCP-LISTEN:880[1-4],bind=172.17.0.1' 2>/dev/null || true
+[[ -x "$RESYNC" ]] || die "missing $RESYNC"
+shinrai_load_core_compose_contract "$ENV_FILE" || die "unsafe Core env/bootstrap contract rejected"
+shinrai_build_runtime_control_env "$REPO" "$ENV_FILE" "$RUNTIME_ROOT" "$HERMES_VENV" 0.0.0.0
 
-for spec in "corporate:8801:corporate" "education:8802:education"; do
-  IFS=: read -r label port product <<<"$spec"
-  key_var="RUNTIME_KEY_${label^^}"
-  eval "key=\${${key_var}}"
-  SHINRAI_RUNTIME_BIND_HOST=0.0.0.0 bash "$MK_HOME" \
-    "$RUNTIME_ROOT/$label" "$product" "${SHINRAI_GENIUS_URL:-http://127.0.0.1:8003/v1}" \
-    "$port" "$key" "${SHINRAI_MOAT_SECRET:-}" "${SHINRAI_RUNTIME_SERVICE_KEY:-}" \
-    "${SHINRAI_GENIUS_MODEL:-shinrai-genius}" >/dev/null
-  echo "$label $(grep API_SERVER_HOST "$RUNTIME_ROOT/$label/.env")"
-done
-
-SHINRAI_WS_ROOT="$REPO" SHINRAI_RUNTIME_BIND_HOST=0.0.0.0 bash "$REPO/ops/ws-runtime-resync.sh"
+exec env -i "${SHINRAI_RUNTIME_CONTROL_ENV[@]}" bash "$RESYNC"
