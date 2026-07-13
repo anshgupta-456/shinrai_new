@@ -6,7 +6,7 @@ Branch: `codex/factory-open-design-baseline-clean`
 Exact base: `db268ec29320efb7ed2e71b2e8f8c2ba0393cea5` (`origin/main`)
 Read-only reference: `aeafddfc6b9fa086b81b2380f35ca1a0038b0ba8`
 
-This branch was reconstructed path by path. No commit from the reference branch was merged, rebased, or cherry-picked. The ledger classifies all 359 paths in the final base-to-branch diff; the rules are exhaustive and mutually exclusive in the listed order.
+This branch was reconstructed path by path. No commit from the reference branch was merged, rebased, or cherry-picked. The ledger classifies all 361 paths in the final base-to-branch diff; the rules are exhaustive and mutually exclusive in the listed order.
 
 The PR #4 baseline content is reproduced with two bounded corrections. First, `apps/web/src/i18n/types.ts` reads `NEXT_PUBLIC_SHINRAI_FACTORY_EDITION` locally instead of using the reference's extensionless cross-module import; the behavior is equivalent, while the local constant passes both NodeNext typechecking and the Next.js Turbopack production build. Second, issue [#22](https://github.com/jaishy0x/SHINRAI/issues/22) invalidated PR #4's same-UID review signer: this baseline removes the signer/key/decision-persistence path and the 3D concept workflow instead of reproducing a forgeable authorization claim.
 
@@ -14,9 +14,9 @@ The PR #4 baseline content is reproduced with two bounded corrections. First, `a
 
 | Class | Paths | Ownership rule |
 | --- | ---: | --- |
-| Factory replacement | 32 | `.gitmodules`, `projects/Factory`, the retired pointer files below that path, and the final `deploy/factory-open-design/**` baseline without the removed 3D skill |
+| Factory replacement | 33 | `.gitmodules`, `projects/Factory`, the retired pointer files below that path, and the final `deploy/factory-open-design/**` baseline without the removed 3D skill |
 | Factory legacy retirement and ops | 258 | `products/factory/**`, `projects/shinrai/factory/**`, old Factory-only Core routes/UI/tests/docs/scripts, five newly identified orphan Factory helpers/tests, and the two standalone Factory deploy/backup scripts |
-| Justified shared Core hooks | 51 | Exact allow-list in the table below; each hunk removes Factory from shared Core or runtime-validates the remaining two-product state |
+| Justified shared Core hooks | 52 | Exact allow-list in the table below; each hunk removes Factory from shared Core or runtime-validates the remaining two-product state |
 | Justified shared deploy/ops hooks | 10 | Exact allow-list in the table below; each hunk removes the old Factory services/runtime or registers the standalone app, health check, or backup |
 | Factory docs/root metadata | 8 | `AGENTS.md`, `STATUS.md`, root `README.md`, and Factory/product-split architecture documents, including this ledger |
 
@@ -55,11 +55,12 @@ The clean baseline has no review signing key loader, explicit-confirmation parse
 | `projects/shinrai/BE/src/lib/product.ts` | Make the shared Core product type and allow-list exactly Corporate/Education. |
 | `projects/shinrai/BE/src/lib/qwen9bDoc.ts` | Remove the stale CAD/RFQ purpose from the Qwen document prompt; preserve grounded Markdown conversion. |
 | `projects/shinrai/BE/src/lib/tenancy.ts` | Remove the unreachable Factory tenant prefix branch. |
-| `projects/shinrai/BE/src/routes/auth.ts` | Correct the switch-product comment after Factory leaves Core; no auth behavior changes beyond the canonical product allow-list. |
+| `projects/shinrai/BE/src/routes/auth.ts` | Runtime-validate login and signup body products before authentication or writes, so retired/arbitrary values cannot resolve stale memberships or mint a Core JWT. |
+| `projects/shinrai/BE/tests/unit/routes_auth_product_validation.test.mts` | Prove retired/arbitrary login, signup, and switch requests return `400 invalid_product` without JWTs, user creation, or membership mutation, including a deliberately stale Factory membership row. |
 | `projects/shinrai/BE/src/routes/internalRead.ts` | Reject retired Factory headers on the internal read channel. |
 | `projects/shinrai/BE/src/routes/oauth.ts` | Reject retired Factory OAuth state on the shared Core callback. |
 | `projects/shinrai/BE/tests/unit/consistency.test.mts` | Rename a local response-factory variable so the scope guard can reserve `factory` exclusively for intentional standalone references; test behavior is unchanged. |
-| `projects/shinrai/BE/tests/unit/shinraiDb.test.mts` | Update the demo-membership assertion from three products to the two remaining Core products. |
+| `projects/shinrai/BE/tests/unit/shinraiDb.test.mts` | Update the demo-membership assertion from three products to the two remaining Core products and prove membership persistence rejects runtime-bypassed retired/arbitrary products. |
 | `projects/shinrai/frontend/next.config.ts` | Add temporary redirects from `/factory` and `/factory/:path*` to the standalone Factory origin; no shared headers, rewrites, or styling change. |
 | `projects/shinrai/frontend/src/app/(shell)/[product]/approvals/page.tsx` | Remove the Factory compact/hidden-panel branches; retain the Corporate/Education approvals layout. |
 | `projects/shinrai/frontend/src/app/(shell)/[product]/assistant/page.tsx` | Remove Factory assistant copy, command-center branches, and hero exceptions; retain both Core assistants. |

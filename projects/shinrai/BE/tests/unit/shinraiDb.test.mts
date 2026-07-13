@@ -1098,6 +1098,16 @@ describe("ShinraiDB — identity layer (users + memberships)", () => {
         db.addUserMembership("u2", "tenant-y", EDU);
         assert.equal(db.listUserMemberships("u2")[0].role, "member");
     });
+
+    it("addUserMembership rejects retired and arbitrary products before persistence when TypeScript is bypassed", () => {
+        for (const product of ["factory", "rogue"]) {
+            assert.throws(
+                () => db.addUserMembership("u3", "tenant-z", product as never),
+                /invalid Core product for membership/,
+            );
+        }
+        assert.deepEqual(db.listUserMemberships("u3"), []);
+    });
 });
 
 // ── demo-user seeding on construction (SHINRAI_ALLOW_DEV_LOGIN) ─────────────────

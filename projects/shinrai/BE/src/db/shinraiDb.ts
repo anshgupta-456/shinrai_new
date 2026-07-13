@@ -22,7 +22,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import bcrypt from "bcryptjs";
 import Database from "better-sqlite3";
-import type { Product } from "../lib/product.ts";
+import { isProduct, type Product } from "../lib/product.ts";
 import type {
     ApprovalDraftInsert,
     ChatSummaryRow,
@@ -1516,6 +1516,9 @@ class ShinraiDatabase implements ShinraiDB {
     }
 
     addUserMembership(userId: string, tenantId: string, product: Product, role = "member"): void {
+        if (!isProduct(product)) {
+            throw new TypeError("invalid Core product for membership");
+        }
         const now = new Date().toISOString();
         this.db
             .prepare(

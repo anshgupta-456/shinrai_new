@@ -94,6 +94,14 @@ function rateLimited(req: Request, res: Response): boolean {
 
 const DEMO_EMAIL = "user@shinrai.shristyverse.com";
 
+function requestedProduct(req: Request, bodyProduct: unknown): Product {
+    if (bodyProduct !== undefined) {
+        if (!isProduct(bodyProduct)) throw new InvalidProductError(bodyProduct);
+        return bodyProduct;
+    }
+    return currentProduct(req);
+}
+
 export function authRouter(): Router {
     const router = Router();
     const signupDisabled = process.env.SHINRAI_DISABLE_SIGNUP === "1";
@@ -129,7 +137,7 @@ export function authRouter(): Router {
         try {
             // Accept product in body for the login form (the FE sends the chosen cockpit).
             // We still require the X-Shinrai-Product on subsequent calls; this just selects the membership.
-            product = (body.product as Product) || currentProduct(req);
+            product = requestedProduct(req, body.product);
         } catch (e) {
             if (e instanceof InvalidProductError) {
                 res.status(400).json({ error: "invalid_product", message: e.message });
@@ -192,7 +200,7 @@ export function authRouter(): Router {
 
         let product: Product;
         try {
-            product = (body.product as Product) || currentProduct(req);
+            product = requestedProduct(req, body.product);
         } catch (e) {
             if (e instanceof InvalidProductError) {
                 res.status(400).json({ error: "invalid_product", message: e.message });

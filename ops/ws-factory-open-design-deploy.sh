@@ -12,7 +12,8 @@ DRAWING_REVIEW_TEMPLATE="$REPO/deploy/factory-open-design/skills/shinrai-drawing
 DRAWING_REVIEW_RENDERER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/render-review.mjs"
 DRAWING_PDF_RASTERIZER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/rasterize-pdf.mjs"
 DRAWING_IMAGE_STAGER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/stage-source-image.mjs"
-EXPECTED_SKILLS="shinrai-3d-concept-review,shinrai-drawing-reconstruction,shinrai-engineering-review,shinrai-factory-orchestrator"
+SKILLS_DIR="$REPO/deploy/factory-open-design/skills"
+EXPECTED_SKILLS="shinrai-drawing-reconstruction,shinrai-engineering-review,shinrai-factory-orchestrator"
 
 die() { printf '[factory-open-design] ERROR: %s\n' "$*" >&2; exit 1; }
 log() { printf '[factory-open-design] %s\n' "$*"; }
@@ -24,6 +25,10 @@ git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "repositor
 [[ -f "$DRAWING_REVIEW_RENDERER" ]] || die "drawing review renderer missing: $DRAWING_REVIEW_RENDERER"
 [[ -f "$DRAWING_PDF_RASTERIZER" ]] || die "drawing PDF rasterizer missing: $DRAWING_PDF_RASTERIZER"
 [[ -f "$DRAWING_IMAGE_STAGER" ]] || die "drawing image stager missing: $DRAWING_IMAGE_STAGER"
+[[ -d "$SKILLS_DIR" ]] || die "Factory skill directory missing: $SKILLS_DIR"
+source_skills="$(find "$SKILLS_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort | paste -sd, -)"
+[[ "$source_skills" == "$EXPECTED_SKILLS" ]] || \
+  die "unexpected Factory skill source catalogue: $source_skills"
 grep -q 'function applyAllState' "$DRAWING_REVIEW_TEMPLATE" || \
   die "drawing review template is missing deterministic state transitions"
 grep -q 'SHINRAI_REVIEW_DATA_START' "$DRAWING_REVIEW_TEMPLATE" || \
@@ -36,9 +41,8 @@ fi
 grep -q 'A handwritten lowercase `t` must not be read as `±`' \
   "$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/SKILL.md" || \
   die "drawing skill is missing the sheet-thickness notation guard"
-grep -q 'the only Phase 1 geometry action you may offer is `3D concept review`' \
-  "$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/SKILL.md" || \
-  die "drawing skill is missing the Phase 1 CAD honesty boundary"
+node --test "$REPO/deploy/factory-open-design/tests/deploy-contract.test.mjs" >/dev/null || \
+  die "Factory deploy contract tests failed"
 node --test "$REPO/deploy/factory-open-design/tests/rasterize-pdf.test.mjs" >/dev/null || \
   die "drawing PDF rasterizer tests failed"
 node --test "$REPO/deploy/factory-open-design/tests/stage-source-image.test.mjs" >/dev/null || \
