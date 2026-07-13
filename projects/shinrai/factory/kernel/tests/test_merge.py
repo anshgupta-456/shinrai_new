@@ -1,5 +1,6 @@
 """Hybrid OCR + vision merge tests."""
 from factory_kernel.merge import (
+    ensure_plate_extrude,
     harvest_sheet_thickness,
     merge_sketch_ir,
     parse_ocr_dimensions,
@@ -7,6 +8,40 @@ from factory_kernel.merge import (
 )
 from factory_kernel.resolve import resolve
 from factory_kernel.ir import parse_sketch_ir
+
+
+def test_ensure_plate_extrude_creates_from_thickness_dim() -> None:
+    """EUD-path primary_op fix: a flat plate with no extrude gets one from the OCR gauge."""
+    ir = {
+        "entities": [{"kind": "rect", "id": "plate", "width": 120, "height": 80}],
+        "ops": [], "dimensions": [
+            {"id": "ocr_thickness", "type": "linear", "value": 6, "target": "thickness"}
+        ],
+    }
+    ensure_plate_extrude(ir, ocr_text="")
+    ex = [o for o in ir["ops"] if o.get("kind") == "extrude"]
+    assert ex and ex[0]["height"] == 6 and ex[0]["profile"] == "plate"
+
+
+def test_ensure_plate_extrude_idempotent_when_extrude_exists() -> None:
+    """The legacy one-shot path already emits an extrude — must NOT be doubled/changed."""
+    ir = {
+        "entities": [{"kind": "rect", "id": "plate", "width": 120, "height": 80}],
+        "ops": [{"kind": "extrude", "profile": "plate", "height": 15}], "dimensions": [],
+    }
+    ensure_plate_extrude(ir, ocr_text="板厚 6")
+    ex = [o for o in ir["ops"] if o.get("kind") == "extrude"]
+    assert len(ex) == 1 and ex[0]["height"] == 15
+
+
+def test_ensure_plate_extrude_no_thickness_no_fabrication() -> None:
+    """No authoritative thickness → NO op invented (TRUST); verify raises the clarify."""
+    ir = {
+        "entities": [{"kind": "rect", "id": "plate", "width": 120, "height": 80}],
+        "ops": [], "dimensions": [],
+    }
+    ensure_plate_extrude(ir, ocr_text="")
+    assert not [o for o in ir["ops"] if o.get("kind") == "extrude"]
 
 
 def test_parse_ocr_phi_and_mm() -> None:

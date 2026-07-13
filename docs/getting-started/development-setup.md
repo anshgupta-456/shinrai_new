@@ -1,0 +1,117 @@
+---
+title: Development Setup
+tags:
+  - getting-started
+  - dev
+---
+
+# Development Setup
+
+This page gets the **product shell** (backend + frontend) running locally. The
+model plane (genius, embed, rerank) and GPU services run on the workstation; for
+most product work you can point at a running GBrain or stub the AI calls.
+
+!!! note "Two-machine model"
+    The canonical dev split is a **thin dev terminal** (edit, typecheck, unit tests,
+    git) + the **workstation `shristyverse-win`** (RTX 6000 Ada 48 GB) that runs all
+    models, the live stack, and backups. You do **not** need a GPU to work on the
+    backend, frontend, or the deterministic Factory kernel.
+
+## Prerequisites
+
+| Tool | Version | For |
+|---|---|---|
+| Node.js | ≥ 20 (LTS) | `BE/`, `frontend/` |
+| npm | bundled | JS deps |
+| Python | 3.11–3.13 | `brain/`, `ingest/`, `asr/`, `factory/` |
+| [uv](https://docs.astral.sh/uv/) | latest | Python deps (exact-pinned; `uv.lock`) |
+| Docker + Compose | latest | full-stack / GPU services |
+| OpenSCAD, CadQuery | see sidecars | Factory CAD emit (only for factory work) |
+
+## Backend (`BE/`) — port 3001
+
+```bash
+cd projects/shinrai/BE
+npm install
+export SHINRAI_DB_PATH=/tmp/shinrai-dev.db
+export SUPABASE_JWT_SECRET=dev-secret-at-least-32-characters-long
+npm run dev
+```
+
+Optional wiring (only what you need):
+
+```bash
+export SHINRAI_BRAIN_URL=http://127.0.0.1:8210      # GBrain search + grounding
+export SHINRAI_INGEST_URL=http://127.0.0.1:8209     # doc ingest
+export SHINRAI_FACTORY_URL=http://127.0.0.1:8420    # factory jobs
+export SHINRAI_GENIUS_URL=http://127.0.0.1:8003/v1  # on-prem genius model
+```
+
+## Frontend (`frontend/`) — port 3137
+
+```bash
+cd projects/shinrai/frontend
+npm install
+export CORE_API_PROXY_TARGET=http://127.0.0.1:3001   # proxy /agent/* to the BE
+npm run dev
+```
+
+Open <http://localhost:3137>. The frontend rewrites `/agent/*` to the BE.
+
+!!! tip "Dev login"
+    Set `SHINRAI_ALLOW_DEV_LOGIN=1` to enable `/api/dev-login`, which mints a JWT for
+    an allow-listed demo tenant so you can skip real auth. **Never** enable this in
+    production — it is fail-closed OFF by default.
+
+## Python services
+
+Each Python service uses `uv` against its pinned lockfile. Example (GBrain):
+
+```bash
+cd projects/shinrai/brain
+uv sync
+export SHINRAI_EMBED_URL=http://127.0.0.1:8220
+export SHINRAI_RERANK_URL=http://127.0.0.1:8221
+export SHINRAI_GBRAIN_DATA=/tmp/gbrain-data
+uv run uvicorn shinrai_gbrain.server:app --port 8210
+```
+
+Ingest (`:8209`), ASR (`:8211`), and Factory API (`:8420`) follow the same pattern
+(`uv sync` → `uv run uvicorn <pkg>.server:app --port <port>`). See each service's
+README and the [Configuration reference](../deployment/configuration.md) for the
+full env-var matrix.
+
+## Full stack via Docker
+
+To bring up the whole product plane the way the workstation does:
+
+```bash
+cp deploy/product/.env.example deploy/product/.env   # fill secrets once
+bash ops/ws-product-deploy.sh
+```
+
+This is documented in [Deployment → Docker](../deployment/docker.md). The compose
+file also expects `shinrai-net` and `llm-stack-net` networks plus healthy
+`llm-embed` / `llm-rerank` and an OpenAI-compatible gateway on `:8090`.
+
+## Verification gates
+
+Before committing, run the local gates for the surface you touched:
+
+```bash
+# Backend / frontend
+npm run typecheck
+npm run test:unit
+
+# Python services
+uv run pytest
+```
+
+The workstation additionally runs browser smoke checks (Playwright) against the live
+app — see [Developers → Testing](../developers/testing.md).
+
+## Next
+
+- [Coding Guidelines](../developers/coding-guidelines.md)
+- [Adding a Service](../developers/adding-service.md)
+- [Configuration reference](../deployment/configuration.md)

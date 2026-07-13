@@ -18,6 +18,8 @@ from factory_kernel.part_catalog import extract_part_catalog, select_part_text
 from factory_kernel.verify import build_shaft_ir_from_ocr, verify_sketch_ir
 
 from extract_sketch import extract_sketch_ir, vision_backend
+from extract_eud import extract_sketch_ir_via_eud, factory_eud_enabled
+from factory_rag import build_gbrain_context, factory_rag_enabled
 from factory_conductor import FactoryExtractionPlan, plan_factory_extraction, resolve_worker_backend
 from factory_designer import (
     apply_designer_fusion,
@@ -582,8 +584,27 @@ async def run_factory_fugu_pipeline(
     vision_input: Path | list[Path] = pages if pages else image_path
 
     extract_backend = _extraction_backend(worker)
-    vision_result = await extract_sketch_ir(vision_input, backend=extract_backend)
-    if not vision_result.ok and extract_backend in _EVAL_VLM_BACKENDS:
+    if factory_eud_enabled():
+        # Understand-first EUD front-end (gated). Returns the same ValidationResult
+        # as extract_sketch_ir; OCR remains authoritative for printed numbers.
+        # Factory RAG (gated): retrieve similar PAST jobs and pass them as
+        # gbrain_context — REFERENCE ONLY (never measurements for this drawing).
+        gbrain_ctx = ""
+        if factory_rag_enabled():
+            try:
+                gbrain_ctx = build_gbrain_context(
+                    (ocr_text or source_name or image_path.name),
+                    tenant_id=tenant_id, product=product,
+                )
+            except Exception:  # noqa: BLE001 — RAG is advisory; never block the pipeline
+                gbrain_ctx = ""
+        vision_result = await extract_sketch_ir_via_eud(
+            vision_input, ocr_markdown=ocr_text, gbrain_context=gbrain_ctx,
+            backend=extract_backend,
+        )
+    else:
+        vision_result = await extract_sketch_ir(vision_input, backend=extract_backend)
+    if not factory_eud_enabled() and not vision_result.ok and extract_backend in _EVAL_VLM_BACKENDS:
         gemma_retry = await extract_sketch_ir(vision_input, backend="gemma")
         if gemma_retry.ok or gemma_retry.ir is not None:
             vision_result = gemma_retry
