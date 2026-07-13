@@ -16,6 +16,8 @@ import { authRouter } from "../../src/routes/auth.ts";
 
 const OPERATOR_EMAIL = "operator@example.test";
 const OPERATOR_PASSWORD = "operator-secret-for-auth-tests-32-chars";
+const PREBOUNDARY_EMAIL = "retired-before-boundary@example.test";
+const PREBOUNDARY_PASSWORD = "retired-before-boundary-password";
 const TEST_SECRET = "auth-product-validation-test-secret-0123456789";
 const tempDir = mkdtempSync(join(tmpdir(), "shinrai-auth-product-"));
 const dbPath = join(tempDir, "shinrai.db");
@@ -132,7 +134,45 @@ async function getProtected(token: string, product: "corporate" | "education") {
     };
 }
 
+async function getAuthSession(token: string, product: "corporate" | "education") {
+    const response = await fetch(`${origin}/auth/session`, {
+        headers: {
+            authorization: `Bearer ${token}`,
+            "x-shinrai-product": product,
+        },
+    });
+    return {
+        status: response.status,
+        body: (await response.json()) as Record<string, unknown>,
+        cacheControl: response.headers.get("cache-control"),
+    };
+}
+
 before(async () => {
+    const preBoundary = new Database(dbPath);
+    try {
+        preBoundary.exec(`
+            CREATE TABLE users (
+                user_id TEXT PRIMARY KEY,
+                email TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+        `);
+        preBoundary.prepare(
+            `INSERT INTO users (user_id, email, password_hash, display_name, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
+        ).run(
+            "retired-preboundary-auth-test",
+            PREBOUNDARY_EMAIL,
+            bcrypt.hashSync(PREBOUNDARY_PASSWORD, 10),
+            "Retired",
+            new Date().toISOString(),
+        );
+    } finally {
+        preBoundary.close();
+    }
     getDb();
     const operator = getDb().getUserByEmail(OPERATOR_EMAIL);
     assert.ok(operator, "operator bootstrap principal must exist");
@@ -156,6 +196,58 @@ before(async () => {
     await once(server, "listening");
     const address = server.address() as AddressInfo;
     origin = `http://127.0.0.1:${address.port}`;
+});
+
+test("password-boundary migration blocks every old account while explicit operator login remains valid", async () => {
+    const retired = await postAuth(
+        "/auth/login",
+        { email: PREBOUNDARY_EMAIL, password: PREBOUNDARY_PASSWORD, product: "corporate" },
+        5,
+    );
+    assert.equal(retired.status, 401);
+    assert.equal(retired.body.error, "invalid_credentials");
+    const migrated = getDb().getUserByEmail(PREBOUNDARY_EMAIL);
+    assert.equal(migrated?.password_disabled, 1);
+    assert.equal(migrated?.auth_version, 2);
+
+    const operator = await postAuth(
+        "/auth/login",
+        { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD, product: "corporate" },
+        6,
+    );
+    assert.equal(operator.status, 200);
+    assert.equal(operator.body.product, "corporate");
+});
+
+test("auth session returns only the server-verified tenant/product binding", async () => {
+    const token = operatorSessionToken("corporate");
+    const accepted = await getAuthSession(token, "corporate");
+    assert.equal(accepted.status, 200);
+    assert.deepEqual(accepted.body, {
+        ok: true,
+        principalId: getDb().getUserByEmail(OPERATOR_EMAIL)?.user_id,
+        tenantId: "tenant-corp-0001",
+        product: "corporate",
+    });
+    assert.equal(accepted.cacheControl, "no-store");
+
+    const wrongProduct = await getAuthSession(token, "education");
+    assert.equal(wrongProduct.status, 403);
+    assert.equal(wrongProduct.body.error, "product_mismatch");
+
+    const forged = jwt.sign(
+        {
+            sub: "forged-session",
+            tid: "fake-tenant",
+            prd: "corporate",
+            role: "authenticated",
+            email: "forged@example.test",
+            auth_version: 1,
+        },
+        TEST_SECRET,
+        { algorithm: "HS256" },
+    );
+    assert.equal((await getAuthSession(forged, "corporate")).status, 401);
 });
 
 after(async () => {
@@ -477,11 +569,11 @@ test("switch-product rejects invalid, unversioned, stale, and forged originating
     const forged = operatorSessionToken("corporate", { auth_version: user.auth_version + 1000 });
     const oldPublic = jwt.sign(
         {
-            sub: "demo-user-0001",
+            sub: "preboundary-forged-user",
             tid: "tenant-corp-0001",
             prd: "corporate",
             role: "authenticated",
-            email: "user@shinrai.shristyverse.com",
+            email: "preboundary-forged@example.test",
         },
         TEST_SECRET,
         { algorithm: "HS256" },

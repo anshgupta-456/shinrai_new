@@ -41,8 +41,9 @@ const CORP = "corporate" as const;
 const EDU = "education" as const;
 const OPERATOR_EMAIL = "operator@example.test";
 const OPERATOR_PASSWORD = "operator-secret-for-db-tests-32-chars";
-const LEGACY_DEMO_EMAIL = "user@shinrai.shristyverse.com";
-const LEGACY_DEMO_PASSWORD = "password123";
+const PREBOUNDARY_EMAIL_A = "preboundary-a@example.test";
+const PREBOUNDARY_EMAIL_B = "preboundary-b@example.test";
+const PREBOUNDARY_PASSWORD = "preboundary-password-for-migration-tests";
 const BOOTSTRAP_SECRET_DIR = mkdtempSync(join(tmpdir(), "shinrai-bootstrap-secret-"));
 const BOOTSTRAP_SECRET_FILE = join(BOOTSTRAP_SECRET_DIR, "operator-password");
 
@@ -1129,7 +1130,7 @@ describe("ShinraiDB — identity layer (users + memberships)", () => {
     it("provisions only the explicit operator principal and both Core memberships", () => {
         const u = db.getUserByEmail(OPERATOR_EMAIL);
         assert.ok(u);
-        assert.equal(db.getUserByEmail(LEGACY_DEMO_EMAIL), null);
+        assert.equal(db.getUserByEmail(PREBOUNDARY_EMAIL_A), null);
         const memberships = db.listUserMemberships(u.user_id);
         assert.equal(memberships.length, 2);
         const pairs = memberships.map((m) => `${m.tenant_id}:${m.product}`).sort();
@@ -1221,12 +1222,12 @@ describe("ShinraiDatabase construction — explicit operator bootstrap", () => {
 
     it("does not create an account when the operator contract is absent", () => {
         const db = openDbAt(join(tmp, "unprovisioned.db"));
-        assert.equal(db.getUserByEmail(LEGACY_DEMO_EMAIL), null);
+        assert.equal(db.getUserByEmail(PREBOUNDARY_EMAIL_A), null);
         assert.equal(db.getUserByEmail(OPERATOR_EMAIL), null);
         db.close();
     });
 
-    it("disables the historical public password on an existing deployment", () => {
+    it("disables every pre-boundary password principal and only re-provisions the explicit operator", () => {
         const p = join(tmp, "legacy.db");
         const raw = new Database(p);
         raw.exec(`
@@ -1238,28 +1239,50 @@ describe("ShinraiDatabase construction — explicit operator bootstrap", () => {
                 created_at TEXT NOT NULL
             )
         `);
-        raw.prepare(
+        const insert = raw.prepare(
             `INSERT INTO users (user_id, email, password_hash, display_name, created_at)
              VALUES (?, ?, ?, ?, ?)`,
-        ).run(
-            "legacy-demo-user",
-            LEGACY_DEMO_EMAIL,
-            bcrypt.hashSync(LEGACY_DEMO_PASSWORD, 10),
-            "Legacy",
-            new Date().toISOString(),
         );
+        for (const [userId, email, password] of [
+            ["preboundary-a", PREBOUNDARY_EMAIL_A, PREBOUNDARY_PASSWORD],
+            ["preboundary-b", PREBOUNDARY_EMAIL_B, `${PREBOUNDARY_PASSWORD}-b`],
+            ["preboundary-operator", OPERATOR_EMAIL, `${PREBOUNDARY_PASSWORD}-operator`],
+        ] as const) {
+            insert.run(userId, email, bcrypt.hashSync(password, 10), "Pre-boundary", new Date().toISOString());
+        }
         raw.close();
 
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
+        setBootstrapPassword(OPERATOR_PASSWORD, join(tmp, "operator-password"));
         const migrated = openDbAt(p);
-        assert.equal(migrated.verifyUserPassword(LEGACY_DEMO_EMAIL, LEGACY_DEMO_PASSWORD), null);
-        const retired = migrated.getUserByEmail(LEGACY_DEMO_EMAIL);
-        assert.equal(retired?.password_disabled, 1);
-        assert.equal(retired?.auth_version, 2, "migration disable must revoke pre-migration sessions");
+        for (const [email, password] of [
+            [PREBOUNDARY_EMAIL_A, PREBOUNDARY_PASSWORD],
+            [PREBOUNDARY_EMAIL_B, `${PREBOUNDARY_PASSWORD}-b`],
+        ] as const) {
+            assert.equal(migrated.verifyUserPassword(email, password), null);
+            assert.equal(migrated.getUserByEmail(email)?.password_disabled, 1);
+            assert.equal(migrated.getUserByEmail(email)?.auth_version, 2);
+        }
+        const operator = migrated.getUserByEmail(OPERATOR_EMAIL);
+        assert.equal(operator?.user_id, "preboundary-operator", "re-provisioning preserves durable identity");
+        assert.equal(operator?.password_disabled, 0);
+        assert.equal(operator?.auth_version, 3, "re-provisioning follows the migration revocation");
+        assert.equal(migrated.verifyUserPassword(OPERATOR_EMAIL, `${PREBOUNDARY_PASSWORD}-operator`), null);
+        assert.ok(migrated.verifyUserPassword(OPERATOR_EMAIL, OPERATOR_PASSWORD));
         migrated.close();
 
         const restarted = openDbAt(p);
-        assert.equal(restarted.getUserByEmail(LEGACY_DEMO_EMAIL)?.auth_version, 2, "repeat restart must not rotate again");
+        assert.equal(restarted.getUserByEmail(PREBOUNDARY_EMAIL_A)?.auth_version, 2);
+        assert.equal(restarted.getUserByEmail(PREBOUNDARY_EMAIL_B)?.auth_version, 2);
+        assert.equal(restarted.getUserByEmail(OPERATOR_EMAIL)?.auth_version, 3);
         restarted.close();
+
+        const inspected = new Database(p, { readonly: true });
+        assert.equal(
+            (inspected.prepare(`SELECT COUNT(*) AS n FROM auth_boundary_migrations`).get() as { n: number }).n,
+            1,
+        );
+        inspected.close();
     });
 
     it("rejects partial or short operator bootstrap configuration", () => {

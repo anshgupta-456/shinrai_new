@@ -75,102 +75,135 @@ shinrai_validate_bootstrap_secret() {
   shinrai_validate_private_file "${1:?bootstrap secret path required}" "operator bootstrap secret" 32 256
 }
 
-shinrai_sensitive_variable_name() {
-  case "${1:-}" in
-    RUNTIME_KEY_*|SHINRAI_MOAT_SECRET|SHINRAI_RUNTIME_SERVICE_KEY|SUPABASE_JWT_SECRET|\
-    *OAUTH*|*MAIL*|*IMAP*|*SMTP*|*TUNNEL*|*JWT*|*BOOTSTRAP*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
+# Re-enter every privileged launcher from an empty environment before its first
+# subprocess. Only non-secret paths, topology, and execution controls survive.
+# FD 9 is an internal hand-off marker, so an ambient variable cannot bypass the
+# scrub. product.env remains the sole credential authority after re-entry.
+shinrai_reexec_clean_launcher() {
+  local script="${1:?launcher path required}"
+  shift
+  local marker=""
+  local name value
+  local -a clean_env
 
-shinrai_collect_sensitive_variable_names() {
-  local env_file="${1:-}"
-  local line name
-  SHINRAI_SENSITIVE_VARIABLE_NAMES=(
-    SHINRAI_MOAT_SECRET
-    SHINRAI_RUNTIME_SERVICE_KEY
-    SUPABASE_JWT_SECRET
-    SHINRAI_OPERATOR_BOOTSTRAP_EMAIL
-    SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD
-    SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE
-    "${!RUNTIME_KEY_@}"
-    "${!SHINRAI_OAUTH_@}"
-    "${!SHINRAI_EMAIL_@}"
-    "${!SHINRAI_MAIL_@}"
-    "${!SHINRAI_IMAP_@}"
-    "${!SHINRAI_SMTP_@}"
-    "${!SHINRAI_GMAIL_@}"
-    "${!SHINRAI_TUNNEL_@}"
-    "${!SHINRAI_JWT_@}"
-    "${!GOOGLE_OAUTH_@}"
-    "${!OAUTH_@}"
-    "${!EMAIL_@}"
-    "${!IMAP_@}"
-    "${!SMTP_@}"
-    "${!MAIL_@}"
-    "${!GMAIL_@}"
-    "${!MICROSOFT_@}"
-    "${!CLOUDFLARE_@}"
-    "${!CLOUDFLARED_@}"
-    "${!JWT_@}"
-    "${!SHINRAI_OPERATOR_BOOTSTRAP_@}"
-  )
-
-  if [[ -n "$env_file" && -f "$env_file" ]]; then
-    while IFS= read -r line || [[ -n "$line" ]]; do
-      name="${line%%=*}"
-      name="${name#"${name%%[![:space:]]*}"}"
-      name="${name#export }"
-      name="${name%"${name##*[![:space:]]}"}"
-      if [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && shinrai_sensitive_variable_name "$name"; then
-        SHINRAI_SENSITIVE_VARIABLE_NAMES+=("$name")
-      fi
-    done < "$env_file"
+  if { IFS= read -r marker <&9; } 2>/dev/null && [[ "$marker" == "shinrai-clean-launcher-v1" ]]; then
+    exec 9<&-
+    return 0
   fi
-}
 
-# product.env is the sole credential authority. Remove recognized ambient
-# values first so a missing file assignment cannot silently inherit a caller's
-# secret and bypass persistence or custody checks.
-shinrai_clear_sensitive_variables() {
-  local env_file="${1:-}"
-  local name
-
-  shinrai_collect_sensitive_variable_names "$env_file"
-  for name in "${SHINRAI_SENSITIVE_VARIABLE_NAMES[@]}"; do
-    [[ -n "$name" && "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
-    unset -v "$name" 2>/dev/null || true
+  [[ "$script" == /* ]] || script="$PWD/$script"
+  clean_env=(
+    "HOME=${HOME:-/home/dev}"
+    "PATH=${PATH:-/usr/local/bin:/usr/bin:/bin}"
+    "LANG=${LANG:-C.UTF-8}"
+  )
+  for name in \
+    LC_ALL LC_CTYPE TZ TMPDIR TERM \
+    DOCKER_HOST DOCKER_CONTEXT DOCKER_CONFIG \
+    SHINRAI_WS_ROOT SHINRAI_REPO SHINRAI_PRODUCT_ENV SHINRAI_RUNTIME_ROOT \
+    SHINRAI_HERMES_SRC SHINRAI_HERMES_VENV \
+    SHINRAI_SKIP_GIT_PULL SHINRAI_SKIP_QWOPUS SHINRAI_START_LEGACY_QWOPUS \
+    SHINRAI_BROWSER_RENDER PLAYWRIGHT_BROWSERS_PATH \
+    HERMES_REDACT_SECRETS SEARXNG_URL \
+    SHINRAI_AI_BASE_URL SHINRAI_GENIUS_URL SHINRAI_FASTLANE_URL SHINRAI_SEARXNG_URL \
+    SHINRAI_GENIUS_MODEL SHINRAI_FASTLANE_MODEL SHINRAI_RUNTIME_BIND_HOST \
+    SHINRAI_CORE_INTERNAL_URL SHINRAI_DOCKER_HOST_GATEWAY SHINRAI_FASTLANE_PORT \
+    RUNTIME_PORT_CORPORATE RUNTIME_PORT_EDUCATION \
+    RUNTIME_PORT_CORPORATE_FAST RUNTIME_PORT_EDUCATION_FAST \
+    CLOUDFLARED_CREDENTIALS_FILE
+  do
+    value="${!name-}"
+    [[ -n "$value" ]] && clean_env+=("$name=$value")
   done
+
+  exec -c /usr/bin/env "${clean_env[@]}" /bin/bash "$script" "$@" 9<<<"shinrai-clean-launcher-v1"
 }
 
-# A value written with `export` in product.env gains an export bit after
-# `source`; clear that bit before any child can inherit it.
-shinrai_unexport_sensitive_variables() {
-  local env_file="${1:-}"
-  local name
+# Parse the trusted dotenv as data, never shell code. Values are assigned
+# literally and have their export bit cleared, including values that arrived in
+# the clean launcher's non-secret topology allowlist.
+shinrai_load_dotenv_literal() {
+  local env_file="${1:?product env path required}"
+  local line trimmed name value first last
 
-  shinrai_collect_sensitive_variable_names "$env_file"
-  for name in "${SHINRAI_SENSITIVE_VARIABLE_NAMES[@]}"; do
-    [[ -n "$name" && "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line%$'\r'}"
+    trimmed="${line#"${line%%[![:space:]]*}"}"
+    [[ -z "$trimmed" || "$trimmed" == \#* ]] && continue
+    [[ "$trimmed" != export[[:space:]]* ]] \
+      || shinrai_private_file_error "product env must not contain export statements" || return 1
+    if [[ "$line" =~ ^([A-Za-z_][A-Za-z0-9_]*)=(.*)$ ]]; then
+      name="${BASH_REMATCH[1]}"
+      value="${BASH_REMATCH[2]}"
+    else
+      shinrai_private_file_error "product env contains an invalid assignment" || return 1
+    fi
+    case "$name" in
+      HOME|PATH|IFS|BASH*|SHELLOPTS|ENV|CDPATH)
+        shinrai_private_file_error "product env contains a reserved shell variable: $name" || return 1
+        ;;
+    esac
+    if (( ${#value} >= 2 )); then
+      first="${value:0:1}"
+      last="${value: -1}"
+      if [[ "$first" == '"' || "$first" == "'" ]]; then
+        [[ "$last" == "$first" ]] \
+          || shinrai_private_file_error "product env has an unterminated quoted value for $name" || return 1
+        value="${value:1:${#value}-2}"
+      fi
+    fi
+    printf -v "$name" '%s' "$value"
     export -n "${name?}" 2>/dev/null || true
-  done
+  done < "$env_file"
 }
 
 # Validate and load the one operator-owned Core contract. Callers may use the
-# loaded shell variables, but none of the sensitive values remain exported.
+# loaded shell variables, but none of the file values are exported.
 shinrai_load_core_compose_contract() {
   local env_file="${1:?product env path required}"
 
   shinrai_validate_product_env "$env_file" || return 1
-  shinrai_clear_sensitive_variables "$env_file"
-  # shellcheck disable=SC1090
-  source "$env_file"
+  shinrai_load_dotenv_literal "$env_file" || return 1
   [[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL:-}" ]] \
     || shinrai_private_file_error "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL is required" || return 1
   [[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE:-}" ]] \
     || shinrai_private_file_error "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE is required" || return 1
   shinrai_validate_bootstrap_secret "$SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE" || return 1
-  shinrai_unexport_sensitive_variables "$env_file"
+}
+
+# Stop every old Hermes gateway. sudo is best-effort, but the unprivileged
+# fallback is always attempted and final process absence is mandatory.
+shinrai_stop_runtime_gateways() {
+  local pattern="hermes_cli.main gateway"
+
+  command -v pkill >/dev/null 2>&1 \
+    || shinrai_private_file_error "pkill is required to stop stale runtimes" || return 1
+  command -v pgrep >/dev/null 2>&1 \
+    || shinrai_private_file_error "pgrep is required to verify stale runtimes stopped" || return 1
+  if command -v sudo >/dev/null 2>&1; then
+    sudo pkill -f "$pattern" 2>/dev/null || true
+  fi
+  pkill -f "$pattern" 2>/dev/null || true
+  for _ in 1 2 3 4 5; do
+    if ! pgrep -f "$pattern" >/dev/null 2>&1; then
+      return 0
+    fi
+    sleep 1
+  done
+  shinrai_private_file_error "stale Hermes gateways remain after privileged and unprivileged stop attempts"
+}
+
+# Probe an authenticated, side-effect-free Hermes endpoint. The key travels on
+# stdin as a curl header file, never in argv or inherited environment.
+shinrai_runtime_auth_probe() {
+  local port="${1:?runtime port required}"
+  local key="${2:?runtime key required}"
+  local code
+
+  code="$(printf 'Authorization: Bearer %s\n' "$key" | \
+    curl -sS -m 8 -o /dev/null -w '%{http_code}' --header @- \
+      "http://127.0.0.1:${port}/v1/models" 2>/dev/null)" || return 1
+  [[ "$code" == "200" ]]
 }
 
 # Replace one dotenv assignment atomically without putting the value in a child

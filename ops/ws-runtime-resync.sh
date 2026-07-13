@@ -8,7 +8,7 @@ SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
 [[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=ops/lib/ws-product-env.sh
 source "$SCRIPT_DIR/lib/ws-product-env.sh"
-shinrai_unexport_sensitive_variables
+shinrai_reexec_clean_launcher "${BASH_SOURCE[0]}" "$@"
 SCRIPT_DIR="$(cd -P -- "$SCRIPT_DIR" && pwd -P)"
 
 REPO="${SHINRAI_WS_ROOT:-$HOME/projects/shinrai-ws}"
@@ -24,12 +24,13 @@ die() { printf '[runtime-resync] ERROR: %s\n' "$*" >&2; exit 1; }
 [[ -x "$MK_HOME" ]] || die "missing $MK_HOME"
 shinrai_load_core_compose_contract "$ENV_FILE" || die "unsafe Core env/bootstrap contract rejected"
 
+RUNTIME_PORT_CORPORATE="${RUNTIME_PORT_CORPORATE:-8801}"
+RUNTIME_PORT_EDUCATION="${RUNTIME_PORT_EDUCATION:-8802}"
+RUNTIME_PORT_CORPORATE_FAST="${RUNTIME_PORT_CORPORATE_FAST:-8803}"
+RUNTIME_PORT_EDUCATION_FAST="${RUNTIME_PORT_EDUCATION_FAST:-8804}"
+
 log "stopping all hermes gateways (root + dev stale procs)…"
-if command -v sudo >/dev/null 2>&1; then
-  sudo pkill -f "hermes_cli.main gateway" 2>/dev/null || true
-else
-  pkill -f "hermes_cli.main gateway" 2>/dev/null || true
-fi
+shinrai_stop_runtime_gateways || die "could not prove stale runtimes stopped"
 sleep 3
 
 AI_GATEWAY_URL="${SHINRAI_AI_BASE_URL:-}"
@@ -43,7 +44,6 @@ SHINRAI_FASTLANE_URL="$FASTLANE_URL"
 SHINRAI_GENIUS_MODEL="$GENIUS_MODEL"
 SHINRAI_FASTLANE_MODEL="$FASTLANE_MODEL"
 shinrai_build_runtime_child_env
-mkdir -p "$RUNTIME_ROOT"/{corporate,education,corporate-fast,education-fast} "$RUNTIME_ROOT/logs"
 
 sync_runtime() {
   local label="$1"
@@ -74,51 +74,54 @@ sync_runtime() {
       3<<<"$key" 4<<<"${SHINRAI_MOAT_SECRET:-}" 5<<<"${SHINRAI_RUNTIME_SERVICE_KEY:-}" >/dev/null
     log "synced ${key_var} → home .env"
   fi
+  printf -v "$key_var" '%s' "$key"
+  export -n "${key_var?}" 2>/dev/null || true
   rm -f "$home/gateway.pid" "$home/gateway.lock"
 }
 
-sync_runtime corporate 8801 corporate "$GENIUS_URL" "$GENIUS_MODEL"
-sync_runtime education 8802 education "$GENIUS_URL" "$GENIUS_MODEL"
+RUNTIME_LABELS=(corporate education)
+RUNTIME_PORTS=("$RUNTIME_PORT_CORPORATE" "$RUNTIME_PORT_EDUCATION")
+sync_runtime corporate "$RUNTIME_PORT_CORPORATE" corporate "$GENIUS_URL" "$GENIUS_MODEL"
+sync_runtime education "$RUNTIME_PORT_EDUCATION" education "$GENIUS_URL" "$GENIUS_MODEL"
 if curl -fsS "${FASTLANE_URL%/}/models" >/dev/null 2>&1; then
-  sync_runtime corporate-fast 8803 corporate "$FASTLANE_URL" "$FASTLANE_MODEL"
-  sync_runtime education-fast 8804 education "$FASTLANE_URL" "$FASTLANE_MODEL"
+  sync_runtime corporate-fast "$RUNTIME_PORT_CORPORATE_FAST" corporate "$FASTLANE_URL" "$FASTLANE_MODEL"
+  sync_runtime education-fast "$RUNTIME_PORT_EDUCATION_FAST" education "$FASTLANE_URL" "$FASTLANE_MODEL"
+  RUNTIME_LABELS+=(corporate-fast education-fast)
+  RUNTIME_PORTS+=("$RUNTIME_PORT_CORPORATE_FAST" "$RUNTIME_PORT_EDUCATION_FAST")
 else
   log "fast lane unreachable — skipping corporate-fast/education-fast"
 fi
 
 log "starting gateways…"
-for label in corporate education corporate-fast education-fast; do
-  [[ -f "$RUNTIME_ROOT/$label/.env" ]] || continue
+mkdir -p "$RUNTIME_ROOT/logs"
+for label in "${RUNTIME_LABELS[@]}"; do
   setsid nohup env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
     bash "$RUN_API" "$RUNTIME_ROOT/$label" >>"$RUNTIME_ROOT/logs/${label}.log" 2>&1 </dev/null &
 done
-sleep 12
 
-verify_auth() {
-  local label="$1"
-  local port="$2"
-  local key="$3"
-  local code
-  code="$(printf 'Authorization: Bearer %s\nContent-Type: application/json\n' "$key" | \
-    curl -s -m 8 -o /dev/null -w '%{http_code}' \
-      --header @- \
-      -d '{"input":"ping"}' \
-      "http://127.0.0.1:${port}/v1/runs")"
-  if [[ "$code" == "202" ]]; then
-    log "OK $label :$port auth → HTTP $code"
-  else
-    log "FAIL $label :$port auth → HTTP $code"
-    return 1
-  fi
-}
-
-verify_auth corporate 8801 "$RUNTIME_KEY_CORPORATE"
-verify_auth education 8802 "$RUNTIME_KEY_EDUCATION"
+for index in "${!RUNTIME_LABELS[@]}"; do
+  label="${RUNTIME_LABELS[$index]}"
+  port="${RUNTIME_PORTS[$index]}"
+  key_var="RUNTIME_KEY_$(printf '%s' "$label" | tr '[:lower:]-' '[:upper:]_')"
+  key="${!key_var:-}"
+  authenticated=0
+  for _ in $(seq 1 60); do
+    if shinrai_runtime_auth_probe "$port" "$key"; then
+      authenticated=1
+      break
+    fi
+    sleep 2
+  done
+  (( authenticated == 1 )) || die "$label :$port rejected its expected runtime key"
+  log "OK $label :$port authenticated"
+done
 
 HOST_GW="${SHINRAI_DOCKER_HOST_GATEWAY:-172.17.0.1}"
 if [[ "${SHINRAI_RUNTIME_BIND_HOST}" == "0.0.0.0" ]]; then
-  pkill -f 'socat TCP-LISTEN:880[1-4],bind=172.17.0.1' 2>/dev/null || true
-  log "runtime bind-all — socat bridges on 8801-8804 not needed"
+  for port in "${RUNTIME_PORTS[@]}"; do
+    pkill -f "socat TCP-LISTEN:${port},bind=${HOST_GW}" 2>/dev/null || true
+  done
+  log "runtime bind-all — socat bridges on configured runtime ports not needed"
 else
   ensure_bridge() {
     local port="$1"
@@ -128,10 +131,9 @@ else
       log "bridged ${HOST_GW}:${port} → 127.0.0.1:${port}"
     fi
   }
-  ensure_bridge 8801
-  ensure_bridge 8802
-  ensure_bridge 8803
-  ensure_bridge 8804
+  for port in "${RUNTIME_PORTS[@]}"; do
+    ensure_bridge "$port"
+  done
 fi
 
 log "restarting core-be to pick up runtime keys + OAuth env…"

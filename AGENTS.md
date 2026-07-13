@@ -15,14 +15,17 @@
 
 ## 0. RESUME — where things stand
 
-> 🟠 **2026-07-14 PR #25 CORRECTIVE AUTH BOUNDARY BUILT; SOURCE-VERIFIED, NOT DEPLOYED.**
-> Every supported Core Compose path now reloads and validates the canonical operator-owned `0600` `product.env` and
-> bootstrap secret immediately before Compose, using an empty child environment. Every supported runtime launcher scrubs
-> ambient credentials before its first subprocess and hands runtime, moat, and service keys to `mk-home.sh` only on fixed
-> file descriptors; bind-all/restart delegate through a nonsecret control allowlist. The remaining dev-login UI and its
-> static identities, FE signing dependencies, and live verifier consumers are removed; operator verification uses the
-> real `/auth/login` contract with a protected password file or an explicit protected token file. The adversarial boundary
-> suite is **19/19** and enumerates four Core plus four Hermes entry points. PR #25 remains draft; canonical WS migration,
+> 🟠 **2026-07-14 PR #25 SECOND-REVIEW CORRECTIONS BUILT; SOURCE-VERIFIED, NOT DEPLOYED.**
+> The one-time auth migration now disables every enabled pre-boundary password principal, rotates its hash/version, and
+> only then re-provisions the explicit operator. Core exposes authenticated `GET /auth/session`; protected token-file mode
+> derives and verifies tenant/product there before any sidecar use. Every Core/runtime launcher enters a clean explicit
+> nonsecret environment allowlist, including the final `run-api-server.sh` process; canonical `product.env` values are
+> parsed literally and never exported. Runtime shutdown is fail-closed after sudo plus unprivileged attempts, reuse probes
+> `/v1/models` with the expected key over stdin, and resync/restart/deploy share configured `RUNTIME_PORT_*`. `mk-home.sh`
+> rejects symlinked home components and atomically replaces 0600 config/soul/env files without following existing links.
+> `ws-db-cleanup.sh` and the restart fallback now use the same custody, auth, and Compose boundaries. Adversarial launch/
+> auth tests are **24/24 + 5/5**; BE units **1353 pass / 3 todo**, BE smokes/build, ingest **493**, brain **567 pass / 1
+> skip / 1 xfail**, and FE **435 pass / 19 skip** plus type/build are green. PR #25 remains draft; canonical WS migration,
 > deploy, container inspection, and live browser proof remain for a separately authorized release gate. Do not deploy or merge.
 
 > 🟠 **2026-07-13 CORE AUTH P1 FOLLOW-UP BUILT; SOURCE-VERIFIED, NOT DEPLOYED.**

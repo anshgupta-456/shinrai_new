@@ -6,7 +6,7 @@ SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
 [[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=ops/lib/ws-product-env.sh
 source "$SCRIPT_DIR/lib/ws-product-env.sh"
-shinrai_unexport_sensitive_variables
+shinrai_reexec_clean_launcher "${BASH_SOURCE[0]}" "$@"
 SCRIPT_DIR="$(cd -P -- "$SCRIPT_DIR" && pwd -P)"
 
 REPO="${SHINRAI_WS_ROOT:-/home/dev/projects/shinrai-ws}"

@@ -109,7 +109,33 @@ def load_operator_sessions(
     if token_file:
         if email or password_file:
             raise OperatorAuthError("use either --operator-token-file or email plus password file, not both")
-        return read_operator_token_file(token_file, requested_products)
+        declared = read_operator_token_file(token_file, requested_products)
+        verified: dict[str, OperatorSession] = {}
+        for product, candidate in declared.items():
+            status, body = http(
+                "GET",
+                f"{be_url.rstrip('/')}/auth/session",
+                headers={
+                    "Authorization": f"Bearer {candidate.token}",
+                    "X-Shinrai-Product": product,
+                },
+            )
+            if status != 200 or not isinstance(body, dict):
+                raise OperatorAuthError(f"operator token verification failed for {product}: HTTP {status}")
+            server_tenant = body.get("tenantId")
+            server_product = body.get("product")
+            if not isinstance(server_tenant, str) or not 1 <= len(server_tenant) <= 256:
+                raise OperatorAuthError(f"Core returned an invalid tenant binding for {product}")
+            if server_product != product:
+                raise OperatorAuthError(f"Core returned the wrong product binding for {product}")
+            if candidate.tenant_id != server_tenant or candidate.product != server_product:
+                raise OperatorAuthError(f"operator token file binding does not match Core for {product}")
+            verified[product] = OperatorSession(
+                token=candidate.token,
+                tenant_id=server_tenant,
+                product=server_product,
+            )
+        return verified
     if not email or not password_file:
         raise OperatorAuthError(
             "live verification requires --operator-email with --operator-password-file, "

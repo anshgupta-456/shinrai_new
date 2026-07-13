@@ -4,6 +4,7 @@ import {
     chmodSync,
     copyFileSync,
     existsSync,
+    lstatSync,
     mkdtempSync,
     mkdirSync,
     readFileSync,
@@ -27,7 +28,9 @@ const resyncScript = join(repo, "ops/ws-runtime-resync.sh");
 const restartScript = join(repo, "ops/ws-runtime-restart.sh");
 const bindAllScript = join(repo, "ops/ws-runtime-bind-all-fix.sh");
 const fixBeEnvScript = join(repo, "ops/ws-fix-be-env.sh");
+const dbCleanupScript = join(repo, "ops/ws-db-cleanup.sh");
 const mkHomeScript = join(repo, "projects/shinrai/agents/runtime/mk-home.sh");
+const runApiScript = join(repo, "projects/shinrai/agents/runtime/run-api-server.sh");
 const capabilityScript = join(repo, "ops/ws-capability-verify.py");
 const toolAuditScript = join(repo, "ops/ws-tool-audit.py");
 const operatorAuthModule = join(repo, "ops/lib/operator_auth.py");
@@ -50,6 +53,13 @@ const sensitiveRuntimeEnv = {
     RUNTIME_KEY_EDUCATION: "runtime-education-key-sentinel",
     RUNTIME_KEY_CORPORATE_FAST: "runtime-corporate-fast-key-sentinel",
     RUNTIME_KEY_EDUCATION_FAST: "runtime-education-fast-key-sentinel",
+    HF_TOKEN: "hf-token-sentinel",
+    AWS_SECRET_ACCESS_KEY: "aws-secret-key-sentinel",
+    AWS_SESSION_TOKEN: "aws-session-token-sentinel",
+    GH_TOKEN: "gh-token-sentinel",
+    ARBITRARY_TOKEN: "arbitrary-token-sentinel",
+    ARBITRARY_KEY: "arbitrary-key-sentinel",
+    VENDOR_API_KEY: "vendor-api-key-sentinel",
 };
 let tempRoot = "";
 
@@ -132,8 +142,9 @@ IFS= read -r moat_secret <&4
 IFS= read -r service_key <&5
 printf 'api=%s\nmoat=%s\nservice=%s\n' "$api_key" "$moat_secret" "$service_key" > ${shellQuote(captureDir)}/"mk-home-$label.fds"
 mkdir -p "$1"
-printf 'API_SERVER_PORT=%s\n' "$4" > "$1/.env"
-printf '%s\n' "\${api_key:-fixture-key-$4}"
+effective_key="\${api_key:-fixture-key-$4}"
+printf 'API_SERVER_PORT=%s\nAPI_SERVER_KEY=%s\n' "$4" "$effective_key" > "$1/.env"
+printf '%s\n' "$effective_key"
 `,
     );
     writeExecutable(
@@ -146,15 +157,42 @@ printf '%s\n' "$@" > ${shellQuote(captureDir)}/"$label.args"
 `,
     );
 
-    writeExecutable(join(mockBin, "sudo"), "#!/usr/bin/env bash\nexit 0\n");
-    writeExecutable(join(mockBin, "pkill"), "#!/usr/bin/env bash\nexit 0\n");
-    writeExecutable(join(mockBin, "pgrep"), "#!/usr/bin/env bash\nexit 1\n");
+    writeExecutable(
+        join(mockBin, "sudo"),
+        `#!/usr/bin/env bash
+if [[ -f ${shellQuote(root)}/sudo-pkill-fail && "\${1:-}" == pkill ]]; then exit 1; fi
+if [[ "\${1:-}" == pkill ]]; then
+  SHINRAI_TEST_VIA_SUDO=1 "$@"
+  exit $?
+fi
+exec "$@"
+`,
+    );
+    writeExecutable(
+        join(mockBin, "pkill"),
+        `#!/usr/bin/env bash
+if [[ "$*" == *"hermes_cli.main gateway"* ]]; then
+  if [[ -z "\${SHINRAI_TEST_VIA_SUDO:-}" && -f ${shellQuote(root)}/unprivileged-pkill-fail ]]; then
+    exit 1
+  fi
+  rm -f ${shellQuote(root)}/stale-runtime
+fi
+exit 0
+`,
+    );
+    writeExecutable(
+        join(mockBin, "pgrep"),
+        `#!/usr/bin/env bash
+if [[ "$*" == *"hermes_cli.main gateway"* && -f ${shellQuote(root)}/stale-runtime ]]; then exit 0; fi
+exit 1
+`,
+    );
     writeExecutable(join(mockBin, "sleep"), "#!/usr/bin/env bash\n/bin/sleep 0.05\n");
     writeExecutable(join(mockBin, "setsid"), "#!/usr/bin/env bash\nexec \"$@\"\n");
     writeExecutable(
         join(mockBin, "ss"),
         `#!/usr/bin/env bash
-for port in 8801 8802 8803 8804 8004; do
+for port in 8801 8802 8803 8804 9811 9812 9813 9814 8004; do
   printf 'LISTEN 0 128 172.17.0.1:%s 0.0.0.0:*\n' "$port"
 done
 `,
@@ -164,20 +202,52 @@ done
         `#!/usr/bin/env bash
 set -u
 url="\${!#}"
+header=""
+for arg in "$@"; do
+  if [[ "$arg" == @- ]]; then header="$(/bin/cat)"; break; fi
+done
+respond() {
+  local status="$1"
+  if [[ "$*" == *"%{http_code}"* ]]; then printf '%s' "$status"; fi
+  [[ "$status" == 2* ]]
+}
 case "$url" in
+  http://127.0.0.1:8004/v1/models|http://127.0.0.1:8004/models) exit 0 ;;
+  */v1/models)
+    port="$(printf '%s' "$url" | /usr/bin/sed -E 's#.*:([0-9]+)/v1/models#\\1#')"
+    label=""
+    for runtime_env in ${shellQuote(runtimeRoot)}/*/.env; do
+      [[ -f "$runtime_env" ]] || continue
+      if /usr/bin/grep -qx "API_SERVER_PORT=$port" "$runtime_env"; then
+        label="$(basename "$(dirname "$runtime_env")")"
+        expected="$(/usr/bin/sed -n 's/^API_SERVER_KEY=//p' "$runtime_env")"
+        break
+      fi
+    done
+    if [[ -n "$label" && ( -f ${shellQuote(captureDir)}/"$label.env" || -f ${shellQuote(root)}/"preexisting-runtime-$port" ) && "$header" == "Authorization: Bearer $expected" && ! -f ${shellQuote(root)}/"wrong-runtime-key-$port" ]]; then
+      respond 200 "$@"
+    else
+      respond 401 "$@"
+    fi
+    exit $?
+    ;;
+  */health)
+    port="$(printf '%s' "$url" | /usr/bin/sed -E 's#.*:([0-9]+)/health#\\1#')"
+    for runtime_env in ${shellQuote(runtimeRoot)}/*/.env; do
+      [[ -f "$runtime_env" ]] || continue
+      if /usr/bin/grep -qx "API_SERVER_PORT=$port" "$runtime_env"; then
+        label="$(basename "$(dirname "$runtime_env")")"
+        if [[ -f ${shellQuote(captureDir)}/"$label.env" || -f ${shellQuote(root)}/"preexisting-runtime-$port" ]]; then
+          printf '{"status":"ok"}'
+          exit 0
+        fi
+      fi
+    done
+    exit 1
+    ;;
   */models) exit 0 ;;
-  *:8801/health) label=corporate ;;
-  *:8802/health) label=education ;;
-  *:8803/health) label=corporate-fast ;;
-  *:8804/health) label=education-fast ;;
-  */v1/runs) printf '202'; exit 0 ;;
   *) exit 0 ;;
 esac
-if [[ -f ${shellQuote(captureDir)}/"$label.env" ]]; then
-  printf '{"status":"ok"}'
-  exit 0
-fi
-exit 1
 `,
     );
     writeExecutable(
@@ -208,6 +278,10 @@ exit 0
             "SHINRAI_SEARXNG_URL=http://127.0.0.1:8230",
             "SHINRAI_GENIUS_MODEL=shinrai-genius",
             "SHINRAI_FASTLANE_MODEL=shinrai-fast",
+            "RUNTIME_PORT_CORPORATE=8801",
+            "RUNTIME_PORT_EDUCATION=8802",
+            "RUNTIME_PORT_CORPORATE_FAST=8803",
+            "RUNTIME_PORT_EDUCATION_FAST=8804",
         ].join("\n") + "\n",
     );
 
@@ -459,31 +533,124 @@ test("runtime child environment is behavioral allowlist, not inherited product e
     for (const value of Object.values(sensitive)) assert.equal(result.stdout.includes(value), false, `${value} leaked`);
 });
 
+test("direct runtime process entry point self-scrubs arbitrary ambient credentials", () => {
+    const root = join(tempRoot, "direct-runtime-entry");
+    const home = join(root, "home");
+    const venv = join(root, "venv");
+    const capture = join(root, "runtime.env");
+    mkdirSync(join(venv, "bin"), { recursive: true, mode: 0o700 });
+    mkdirSync(home, { mode: 0o700 });
+    writePrivate(join(home, "config.yaml"), "model: fixture\n");
+    writePrivate(join(home, ".env"), "API_SERVER_KEY=protected-home-key\n");
+    writeExecutable(
+        join(venv, "bin/python"),
+        `#!/usr/bin/env bash
+/usr/bin/env | /usr/bin/sort > ${shellQuote(capture)}
+exit 0
+`,
+    );
+
+    const result = spawnSync("/bin/bash", [runApiScript, home], {
+        cwd: repo,
+        encoding: "utf8",
+        env: {
+            HOME: root,
+            PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+            LANG: "C.UTF-8",
+            SHINRAI_HERMES_VENV: venv,
+            HERMES_REDACT_SECRETS: "true",
+            SEARXNG_URL: "http://127.0.0.1:8230",
+            SHINRAI_FASTLANE_URL: "http://127.0.0.1:8004/v1",
+            SHINRAI_GENIUS_MODEL: "shinrai-genius",
+            SHINRAI_FASTLANE_MODEL: "shinrai-fast",
+            ...sensitiveRuntimeEnv,
+        },
+    });
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    const inherited = readFileSync(capture, "utf8");
+    assertNoSensitiveText(inherited, "direct runtime process environment", undefined);
+    for (const name of Object.keys(sensitiveRuntimeEnv)) {
+        assert.doesNotMatch(inherited, new RegExp(`^${name}=`, "m"));
+    }
+    assert.match(inherited, /^HERMES_HOME=/m);
+    assert.match(inherited, /^HERMES_REDACT_SECRETS=true$/m);
+    assert.match(inherited, /^SEARXNG_URL=http:\/\/127\.0\.0\.1:8230$/m);
+});
+
 test("entry-point inventory covers every Core Compose and Hermes launcher", () => {
     const rootShellScripts = readdirSync(join(repo, "ops"), { withFileTypes: true })
         .filter((entry) => entry.isFile() && entry.name.endsWith(".sh"))
         .map((entry) => ({ name: entry.name, source: readFileSync(join(repo, "ops", entry.name), "utf8") }));
-    const coreEntryPoints = rootShellScripts
-        .filter(({ source }) => source.includes("shinrai_core_compose"))
-        .map(({ name }) => name)
-        .sort();
-    const runtimeEntryPoints = rootShellScripts
-        .filter(({ source }) => source.includes("SHINRAI_RUNTIME_CHILD_ENV") || source.includes("SHINRAI_RUNTIME_CONTROL_ENV"))
-        .map(({ name }) => name)
-        .sort();
+    rootShellScripts.push({ name: "run-api-server.sh", source: readFileSync(runApiScript, "utf8") });
+    const logicalCommands = (source) => source
+        .replaceAll(/\\\n[ \t]*/g, " ")
+        .split("\n")
+        .map((line) => line.replace(/^[ \t]+/, ""))
+        .filter((line) => line.length > 0 && !line.startsWith("#"));
+    const coreLaunches = [];
+    const runtimeLaunches = [];
+    for (const { name, source } of rootShellScripts) {
+        for (const command of logicalCommands(source)) {
+            const coreComposeLaunch = /\bshinrai_core_compose\b.*\bup\b/.test(command);
+            const directCoreLaunch = /\bdocker\s+(?:start|restart)\b.*\bshinrai-core-(?:be|fe)\b/.test(command)
+                || /\bdocker\s+run\b.*(?:--name\s+shinrai-core-(?:be|fe)|\bshinrai-core-(?:be|fe)\b)/.test(command)
+                || /\bdocker\s+compose\b.*\b(?:up|start|restart)\b.*\bcore-(?:be|fe)\b/.test(command);
+            if (coreComposeLaunch || directCoreLaunch) coreLaunches.push({ name, command });
+
+            const directRuntime = /\b(?:setsid\s+)?nohup\s+env\b.*\bbash\s+"\$RUN_API"/.test(command)
+                || /\bexec\s+"?\$HERMES_PY"?\s+-m\s+hermes_cli\.main\s+gateway\b/.test(command)
+                || /\bpython[^ ]*\s+-m\s+hermes_cli\.main\s+gateway\b/.test(command);
+            const delegatedRuntime = /\bexec\s+env\s+-i\b.*\bbash\s+"\$RESYNC"/.test(command);
+            if (directRuntime) runtimeLaunches.push({ name, kind: "process", command });
+            if (delegatedRuntime) runtimeLaunches.push({ name, kind: "delegate", command });
+        }
+    }
+    const coreEntryPoints = [...new Set(coreLaunches.map(({ name }) => name))].sort();
+    const runtimeEntryPoints = [...new Set(runtimeLaunches.map(({ name }) => name))].sort();
 
     assert.deepEqual(coreEntryPoints, [
+        "ws-db-cleanup.sh",
         "ws-fix-be-env.sh",
         "ws-hot-deploy-be-fe.sh",
         "ws-product-deploy.sh",
+        "ws-runtime-restart.sh",
         "ws-runtime-resync.sh",
     ]);
     assert.deepEqual(runtimeEntryPoints, [
         "ws-product-deploy.sh",
+        "run-api-server.sh",
         "ws-runtime-bind-all-fix.sh",
         "ws-runtime-restart.sh",
         "ws-runtime-resync.sh",
+    ].sort());
+    assert.deepEqual(
+        [...new Set(runtimeLaunches.filter(({ kind }) => kind === "process").map(({ name }) => name))].sort(),
+        ["run-api-server.sh", "ws-product-deploy.sh", "ws-runtime-restart.sh", "ws-runtime-resync.sh"],
+    );
+    assert.deepEqual(
+        [...new Set(runtimeLaunches.filter(({ kind }) => kind === "delegate").map(({ name }) => name))].sort(),
+        ["ws-runtime-bind-all-fix.sh", "ws-runtime-restart.sh"],
+    );
+    assert.deepEqual(coreLaunches.map(({ name }) => name).sort(), [
+        "ws-db-cleanup.sh",
+        "ws-fix-be-env.sh",
+        "ws-hot-deploy-be-fe.sh",
+        "ws-product-deploy.sh",
+        "ws-product-deploy.sh",
+        "ws-runtime-restart.sh",
+        "ws-runtime-resync.sh",
     ]);
+    assert.deepEqual(runtimeLaunches.map(({ name, kind }) => `${name}:${kind}`).sort(), [
+        "run-api-server.sh:process",
+        "ws-product-deploy.sh:process",
+        "ws-runtime-bind-all-fix.sh:delegate",
+        "ws-runtime-restart.sh:delegate",
+        "ws-runtime-restart.sh:process",
+        "ws-runtime-resync.sh:process",
+    ]);
+    for (const { command } of coreLaunches) {
+        assert.match(command, /\bshinrai_core_compose\b/, "Core launch bypassed the canonical Compose helper");
+    }
 });
 
 test("every Hermes launcher uses a clean child or control allowlist", () => {
@@ -495,6 +662,9 @@ test("every Hermes launcher uses a clean child or control allowlist", () => {
         assert.doesNotMatch(source, /\bset -a\b/);
         assert.doesNotMatch(source, /env SHINRAI_HERMES_VENV=/);
     }
+    const runtimeProcess = readFileSync(runApiScript, "utf8");
+    assert.match(runtimeProcess, /shinrai_reexec_clean_launcher/);
+    assert.match(runtimeProcess, /exec "\$HERMES_PY" -m hermes_cli\.main gateway/);
     assert.doesNotMatch(readFileSync(deployScript, "utf8"), /SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD(?!_FILE)/);
 });
 
@@ -506,14 +676,19 @@ test("every launch and recreate entry point scrubs ambient secrets before its fi
         restartScript,
         bindAllScript,
         fixBeEnvScript,
+        dbCleanupScript,
+        runApiScript,
     ]);
     for (const script of entryPoints) {
         const source = readFileSync(script, "utf8");
-        const scrub = source.indexOf("shinrai_unexport_sensitive_variables");
+        const scrub = source.indexOf("shinrai_reexec_clean_launcher");
         const firstSubprocess = source.indexOf('SCRIPT_DIR="$(cd');
-        assert.ok(scrub >= 0, `${script} does not scrub ambient secrets`);
+        assert.ok(scrub >= 0, `${script} does not enter the clean launcher environment`);
         assert.ok(firstSubprocess < 0 || scrub < firstSubprocess, `${script} spawns before scrubbing ambient secrets`);
     }
+    const helperSource = readFileSync(helper, "utf8");
+    assert.match(helperSource, /exec -c \/usr\/bin\/env/);
+    assert.doesNotMatch(helperSource, /sensitive_variable_name|collect_sensitive_variable_names/);
 });
 
 test("mk-home accepts secrets only on fixed file descriptors", () => {
@@ -523,7 +698,7 @@ test("mk-home accepts secrets only on fixed file descriptors", () => {
     assert.match(source, /read -r SERVICE_KEY <&5/);
     assert.doesNotMatch(source, /\$\{6|\$\{7|\$\{8|MOAT_SECRET:-|SHINRAI_RUNTIME_SERVICE_KEY:-/);
 
-    for (const script of [deployScript, resyncScript]) {
+    for (const script of [deployScript, resyncScript, restartScript]) {
         const launcher = readFileSync(script, "utf8");
         assert.match(launcher, /3<<<.*4<<<.*5<<</s);
         assert.doesNotMatch(launcher, /sed -i[^\n]*(?:RUNTIME_KEY|JWT_SECRET|MOAT_SECRET|SERVICE_KEY)/);
@@ -583,6 +758,74 @@ test("real mk-home consumes protected FD files and writes one isolated 0600 home
     assertNoSensitiveText(result.stderr, "mk-home stderr", undefined);
 });
 
+test("mk-home replaces file symlinks atomically and rejects symlinked home components", () => {
+    const root = join(tempRoot, "mk-home-symlink-adversary");
+    const home = join(root, "home");
+    const apiFile = join(root, "api-key");
+    const moatFile = join(root, "moat-key");
+    const serviceFile = join(root, "service-key");
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const apiKey = "runtime-api-key-for-symlink-test";
+    writePrivate(apiFile, apiKey);
+    writePrivate(moatFile, "runtime-moat-key-for-symlink-test");
+    writePrivate(serviceFile, "runtime-service-key-for-symlink-test");
+
+    const run = (homePath) => spawnSync(
+        "/bin/bash",
+        [
+            "-c",
+            'exec /bin/bash "$1" "$2" "$3" "$4" "$5" "$6" 3<"$7" 4<"$8" 5<"$9"',
+            "bash",
+            mkHomeScript,
+            homePath,
+            "corporate",
+            "http://127.0.0.1:8003/v1",
+            "8898",
+            "shinrai-genius",
+            apiFile,
+            moatFile,
+            serviceFile,
+        ],
+        {
+            cwd: repo,
+            encoding: "utf8",
+            env: {
+                HOME: root,
+                PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+                LANG: "C.UTF-8",
+            },
+        },
+    );
+
+    const externalTarget = join(root, "external-env-target");
+    writePrivate(externalTarget, "external-sentinel-must-survive\n");
+    symlinkSync(externalTarget, join(home, ".env"));
+    let result = run(home);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.equal(readFileSync(externalTarget, "utf8"), "external-sentinel-must-survive\n");
+    assert.equal(lstatSync(join(home, ".env")).isSymbolicLink(), false);
+    assert.match(readFileSync(join(home, ".env"), "utf8"), new RegExp(`^API_SERVER_KEY=${apiKey}$`, "m"));
+    assert.deepEqual(readdirSync(home).filter((name) => name.endsWith(".tmp")), []);
+
+    const linkedHomeTarget = join(root, "linked-home-target");
+    mkdirSync(linkedHomeTarget, { mode: 0o700 });
+    const linkedHome = join(root, "linked-home");
+    symlinkSync(linkedHomeTarget, linkedHome);
+    result = run(linkedHome);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /home path component must be a real directory/);
+    assert.deepEqual(readdirSync(linkedHomeTarget), []);
+
+    const linkedParentTarget = join(root, "linked-parent-target");
+    mkdirSync(linkedParentTarget, { mode: 0o700 });
+    const linkedParent = join(root, "linked-parent");
+    symlinkSync(linkedParentTarget, linkedParent);
+    result = run(join(linkedParent, "runtime-home"));
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /home path component must be a real directory/);
+    assert.equal(existsSync(join(linkedParentTarget, "runtime-home")), false);
+});
+
 test("deploy launcher spawns Hermes with no product or caller sentinels", () => {
     const fixture = makeLauncherFixture("deploy-launcher");
     const script = join(fixture.root, "ops/ws-product-deploy.sh");
@@ -604,6 +847,42 @@ test("deploy launcher spawns Hermes with no product or caller sentinels", () => 
     const dockerCalls = readFileSync(fixture.dockerLog, "utf8");
     assert.match(dockerCalls, /compose .* up -d --force-recreate --no-deps core-be/);
     assert.doesNotMatch(dockerCalls, /^run\b/m);
+});
+
+test("deploy falls back from failed sudo pkill but refuses to continue while a stale runtime remains", () => {
+    const fallback = makeLauncherFixture("deploy-stop-fallback");
+    const fallbackScript = join(fallback.root, "ops/ws-product-deploy.sh");
+    copyTracked(deployScript, fallbackScript);
+    writeFileSync(join(fallback.root, "sudo-pkill-fail"), "1\n");
+    writeFileSync(join(fallback.root, "stale-runtime"), "1\n");
+    let result = runLauncher(fallbackScript, fallback);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.equal(existsSync(join(fallback.root, "stale-runtime")), false);
+
+    const blocked = makeLauncherFixture("deploy-stop-blocked");
+    const blockedScript = join(blocked.root, "ops/ws-product-deploy.sh");
+    copyTracked(deployScript, blockedScript);
+    writeFileSync(join(blocked.root, "sudo-pkill-fail"), "1\n");
+    writeFileSync(join(blocked.root, "unprivileged-pkill-fail"), "1\n");
+    writeFileSync(join(blocked.root, "stale-runtime"), "1\n");
+    result = runLauncher(blockedScript, blocked);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /stale Hermes gateways remain|could not prove stale runtimes stopped/);
+    assert.equal(existsSync(blocked.dockerLog), false, "blocked deploy reached Docker");
+    assert.equal(readdirSync(blocked.captureDir).some((name) => /^corporate\.env$/.test(name)), false);
+});
+
+test("deploy never reuses a health-only runtime that rejects the expected key", () => {
+    const fixture = makeLauncherFixture("deploy-wrong-runtime-key");
+    const script = join(fixture.root, "ops/ws-product-deploy.sh");
+    copyTracked(deployScript, script);
+    writeFileSync(join(fixture.root, "preexisting-runtime-8801"), "1\n");
+    writeFileSync(join(fixture.root, "wrong-runtime-key-8801"), "1\n");
+
+    const result = runLauncher(script, fixture);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /rejected the expected key/);
+    assert.equal(existsSync(fixture.dockerLog), false, "wrong-key runtime was reused before Compose");
 });
 
 test("deploy mints missing secrets without exposing generated values to argv or child env", () => {
@@ -675,6 +954,38 @@ test("resync launcher spawns Hermes with no product or caller sentinels", () => 
     assert.doesNotMatch(dockerCalls, /^run\b/m);
 });
 
+test("resync uses configured runtime ports for homes, authentication, and Core recreation", () => {
+    const fixture = makeLauncherFixture("resync-custom-ports");
+    const script = join(fixture.root, "ops/ws-runtime-resync.sh");
+    copyTracked(resyncScript, script);
+    const configured = readEnvAssignments(fixture.envFile);
+    Object.assign(configured, {
+        RUNTIME_PORT_CORPORATE: "9811",
+        RUNTIME_PORT_EDUCATION: "9812",
+        RUNTIME_PORT_CORPORATE_FAST: "9813",
+        RUNTIME_PORT_EDUCATION_FAST: "9814",
+    });
+    writePrivate(
+        fixture.envFile,
+        `${Object.entries(configured).map(([name, value]) => `${name}=${value}`).join("\n")}\n`,
+    );
+
+    const result = runLauncher(script, fixture);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    for (const [label, port] of [
+        ["corporate", "9811"],
+        ["education", "9812"],
+        ["corporate-fast", "9813"],
+        ["education-fast", "9814"],
+    ]) {
+        const args = readFileSync(join(fixture.captureDir, `mk-home-${label}.args`), "utf8");
+        assert.match(args, new RegExp(`^${port}$`, "m"));
+        assert.match(readFileSync(join(fixture.runtimeRoot, label, ".env"), "utf8"), new RegExp(`^API_SERVER_PORT=${port}$`, "m"));
+        assert.match(result.stdout, new RegExp(`${label} :${port} authenticated`));
+    }
+    assert.match(readFileSync(fixture.dockerLog, "utf8"), /up -d --force-recreate --no-deps core-be/);
+});
+
 test("restart fallback spawns Hermes with no caller sentinels", () => {
     const fixture = makeLauncherFixture("restart-launcher");
     const script = join(fixture.root, "ops/ws-runtime-restart.sh");
@@ -689,6 +1000,8 @@ test("restart fallback spawns Hermes with no caller sentinels", () => {
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     assertCapturedRuntimeEnv(fixture, ["corporate", "education", "corporate-fast", "education-fast"]);
     assertCapturedRuntimeArgs(fixture, ["corporate", "education", "corporate-fast", "education-fast"]);
+    assertMkHomeFdHandoff(fixture, ["corporate", "education", "corporate-fast", "education-fast"]);
+    assertDockerChildrenClean(fixture);
 });
 
 test("bind-all wrapper delegates through a clean control environment", () => {
@@ -718,7 +1031,7 @@ test("hot deploy validates custody and runs Core only through clean Compose", ()
 });
 
 test("every Core Compose entry point rejects unsafe env and bootstrap files before Docker", () => {
-    const entryPoints = [deployScript, hotDeployScript, resyncScript, fixBeEnvScript];
+    const entryPoints = [deployScript, hotDeployScript, resyncScript, restartScript, fixBeEnvScript, dbCleanupScript];
     for (const sourceScript of entryPoints) {
         const name = sourceScript.split("/").at(-1);
 

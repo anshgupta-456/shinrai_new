@@ -73,8 +73,24 @@ class OperatorAuthTests(unittest.TestCase):
             }),
         )
 
+        calls: list[tuple[str, str, dict[str, str]]] = []
+
+        def fake_http(method: str, url: str, body=None, headers=None):
+            self.assertIsNone(body)
+            self.assertEqual(method, "GET")
+            self.assertEqual(url, "https://api.example.test/auth/session")
+            self.assertIsInstance(headers, dict)
+            calls.append((method, url, headers))
+            product = headers["X-Shinrai-Product"]
+            return 200, {
+                "ok": True,
+                "principalId": "operator-principal",
+                "tenantId": f"operator-{product}-tenant",
+                "product": product,
+            }
+
         sessions = load_operator_sessions(
-            lambda *_args, **_kwargs: self.fail("token-file mode must not call login"),
+            fake_http,
             "https://api.example.test",
             ("corporate", "education"),
             email=None,
@@ -82,6 +98,65 @@ class OperatorAuthTests(unittest.TestCase):
             token_file=str(token_file),
         )
         self.assertEqual(sessions["corporate"].token, "protected-corporate-session-token")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(
+            calls[0][2]["Authorization"],
+            "Bearer protected-corporate-session-token",
+        )
+
+    def test_token_file_rejects_fake_token_before_sidecar_use(self) -> None:
+        token_file = self.private_file(
+            "fake-token.json",
+            json.dumps({
+                "corporate": {
+                    "token": "forged-corporate-session-token",
+                    "tenantId": "claimed-tenant",
+                    "product": "corporate",
+                },
+            }),
+        )
+
+        with self.assertRaisesRegex(OperatorAuthError, "verification failed.*HTTP 401"):
+            load_operator_sessions(
+                lambda *_args, **_kwargs: (401, {"error": "unauthorized"}),
+                "https://api.example.test",
+                ("corporate",),
+                email=None,
+                password_file=None,
+                token_file=str(token_file),
+            )
+
+    def test_token_file_rejects_tenant_metadata_not_bound_by_core(self) -> None:
+        token_file = self.private_file(
+            "fake-tenant.json",
+            json.dumps({
+                "corporate": {
+                    "token": "protected-corporate-session-token",
+                    "tenantId": "attacker-selected-tenant",
+                    "product": "corporate",
+                },
+            }),
+        )
+
+        def fake_http(_method: str, _url: str, body=None, headers=None):
+            self.assertIsNone(body)
+            self.assertEqual(headers["X-Shinrai-Product"], "corporate")
+            return 200, {
+                "ok": True,
+                "principalId": "operator-principal",
+                "tenantId": "server-bound-tenant",
+                "product": "corporate",
+            }
+
+        with self.assertRaisesRegex(OperatorAuthError, "binding does not match Core"):
+            load_operator_sessions(
+                fake_http,
+                "https://api.example.test",
+                ("corporate",),
+                email=None,
+                password_file=None,
+                token_file=str(token_file),
+            )
 
     def test_unsafe_files_and_ambient_static_credentials_fail_closed(self) -> None:
         password_file = self.private_file("password", "x" * 48)

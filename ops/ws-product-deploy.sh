@@ -12,7 +12,7 @@ SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
 [[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
 # shellcheck source=ops/lib/ws-product-env.sh
 source "$SCRIPT_DIR/lib/ws-product-env.sh"
-shinrai_unexport_sensitive_variables
+shinrai_reexec_clean_launcher "${BASH_SOURCE[0]}" "$@"
 SCRIPT_DIR="$(cd -P -- "$SCRIPT_DIR" && pwd -P)"
 
 # CANONICAL checkout = /home/dev/projects/shinrai-ws (ext4). The old /mnt/d
@@ -24,11 +24,13 @@ if [[ -z "${SHINRAI_PRODUCT_ENV:-}" && ( -z "${HOME:-}" || "${HOME}" != /* ) ]];
   SHINRAI_PRODUCT_ENV=/home/dev/.shinrai/product.env
 fi
 ENV_FILE="${SHINRAI_PRODUCT_ENV:-$HOME/.shinrai/product.env}"
-RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-${SHINRAI_PRODUCT_ENV:-}}"
-if [[ -n "$RUNTIME_ROOT" ]]; then
-  RUNTIME_ROOT="${RUNTIME_ROOT%/*}"
+if [[ -n "${SHINRAI_RUNTIME_ROOT:-}" ]]; then
+  RUNTIME_ROOT="$SHINRAI_RUNTIME_ROOT"
+elif [[ -n "${SHINRAI_PRODUCT_ENV:-}" && "$SHINRAI_PRODUCT_ENV" == */* ]]; then
+  RUNTIME_ROOT="${SHINRAI_PRODUCT_ENV%/*}/runtime"
+else
+  RUNTIME_ROOT="$HOME/.shinrai/runtime"
 fi
-RUNTIME_ROOT="${RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
 if [[ "${RUNTIME_ROOT}" != /* ]]; then
   RUNTIME_ROOT=/home/dev/.shinrai/runtime
 fi
@@ -189,7 +191,6 @@ if [[ "${SHINRAI_SKIP_QWOPUS:-}" != "1" ]]; then
 fi
 
 # ── hermes runtime homes + api_server processes ─────────────────────────────
-mkdir -p "$RUNTIME_ROOT"/{corporate,education} "$LOG_DIR"
 MK_HOME="$REPO/projects/shinrai/agents/runtime/mk-home.sh"
 RUN_API="$REPO/projects/shinrai/agents/runtime/run-api-server.sh"
 
@@ -205,10 +206,9 @@ start_runtime() {
   local model_url="${4:-$GENIUS_URL}"
   local model_name="${5:-$GENIUS_MODEL}"
   local home="$RUNTIME_ROOT/$label"
-  local key_var
+  local key_var old_pid
   key_var="RUNTIME_KEY_$(printf '%s' "$label" | tr '[:lower:]-' '[:upper:]_')"
   local key="${!key_var:-}"
-  mkdir -p "$home"
 
   if [[ -z "$key" ]]; then
     key="$(env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
@@ -227,9 +227,13 @@ start_runtime() {
       3<<<"$key" 4<<<"$SHINRAI_MOAT_SECRET" 5<<<"$SHINRAI_RUNTIME_SERVICE_KEY" >/dev/null
   fi
 
-  if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
-    log "runtime $label already healthy on :$port"
+  mkdir -p "$LOG_DIR"
+  if shinrai_runtime_auth_probe "$port" "$key"; then
+    log "runtime $label already healthy and authenticated on :$port"
     return
+  fi
+  if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
+    die "runtime $label on :$port rejected the expected key"
   fi
 
   # Stale gateway from a prior failed deploy (broken venv, drvfs lock files).
@@ -244,8 +248,8 @@ start_runtime() {
   nohup env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" bash "$RUN_API" "$home" >>"$LOG_DIR/${label}.log" 2>&1 &
   echo $! > "$RUNTIME_ROOT/${label}.pid"
   for _ in $(seq 1 60); do
-    if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
-      log "runtime $label healthy"
+    if shinrai_runtime_auth_probe "$port" "$key"; then
+      log "runtime $label healthy and authenticated"
       return
     fi
     sleep 2
@@ -263,14 +267,12 @@ shinrai_build_runtime_child_env
 # the surviving Jun14 gateway never received SEARXNG_URL ("searxng_unconfigured").
 # Always restart the gateways on deploy so they pick up the latest CODE + env.
 log "restarting hermes gateways (fresh code+env)…"
-if command -v sudo >/dev/null 2>&1; then
-  sudo pkill -f "hermes_cli.main gateway" 2>/dev/null || true
-else
-  pkill -f "hermes_cli.main gateway" 2>/dev/null || true
-fi
+shinrai_stop_runtime_gateways || die "could not prove stale runtimes stopped"
 sleep 3
 rm -f "$RUNTIME_ROOT"/corporate/gateway.pid "$RUNTIME_ROOT"/corporate/gateway.lock \
-      "$RUNTIME_ROOT"/education/gateway.pid "$RUNTIME_ROOT"/education/gateway.lock 2>/dev/null || true
+      "$RUNTIME_ROOT"/education/gateway.pid "$RUNTIME_ROOT"/education/gateway.lock \
+      "$RUNTIME_ROOT"/corporate-fast/gateway.pid "$RUNTIME_ROOT"/corporate-fast/gateway.lock \
+      "$RUNTIME_ROOT"/education-fast/gateway.pid "$RUNTIME_ROOT"/education-fast/gateway.lock 2>/dev/null || true
 
 start_runtime corporate "$RUNTIME_PORT_CORPORATE"
 start_runtime education "$RUNTIME_PORT_EDUCATION"

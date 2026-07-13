@@ -28,7 +28,13 @@
 import { Router, type Request, type Response } from "express";
 import { getDb } from "../db/shinraiDb.ts";
 import { currentProduct, InvalidProductError, isProduct, type Product } from "../lib/product.ts";
-import { mintAuthToken, verifyPasswordSessionToken } from "../middleware/auth.ts";
+import {
+    mintAuthToken,
+    principalOf,
+    requireAuth,
+    tenantOf,
+    verifyPasswordSessionToken,
+} from "../middleware/auth.ts";
 
 /**
  * Dependency-free fixed-window rate limiter for the credential endpoint.
@@ -100,6 +106,26 @@ export function authRouter(): Router {
         if (!match) return null;
         return { userId: user.user_id, tenantId: match.tenant_id, product };
     }
+
+    // GET /auth/session — authoritative binding for protected operator-token
+    // files. requireAuth validates signature, durable version/membership (or
+    // exact ops scope), and the requested product before any binding is returned.
+    router.get(
+        "/session",
+        (_req, res, next) => {
+            res.setHeader("Cache-Control", "no-store");
+            next();
+        },
+        requireAuth,
+        (req, res) => {
+            res.json({
+                ok: true,
+                principalId: principalOf(res),
+                tenantId: tenantOf(res),
+                product: currentProduct(req),
+            });
+        },
+    );
 
     // POST /auth/login — the primary path for the new landing page.
     router.post("/login", (req, res) => {

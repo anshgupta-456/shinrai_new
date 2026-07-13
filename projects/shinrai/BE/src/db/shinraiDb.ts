@@ -61,12 +61,12 @@ import type {
 } from "../types/shinraiDb.d.ts";
 
 const DEFAULT_DB_PATH = "./.dev-data/shinrai.db";
-const LEGACY_PUBLIC_DEMO_EMAIL = "user@shinrai.shristyverse.com";
 const OPERATOR_BOOTSTRAP_EMAIL_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL";
 const OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE";
 const OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH = 32;
 const OPERATOR_BOOTSTRAP_MAX_PASSWORD_LENGTH = 256;
 const OPERATOR_BOOTSTRAP_MAX_PATH_LENGTH = 4096;
+const PASSWORD_AUTH_BOUNDARY_MIGRATION = "2026-07-disable-pre-boundary-password-principals-v1";
 
 // Fixed noncredential hash used to make unknown-user login perform the same
 // bcrypt work as a known-user login. It contains no deployable password.
@@ -383,6 +383,10 @@ function ensureSchema(db: Database.Database): void {
             role       TEXT NOT NULL DEFAULT 'member',
             created_at TEXT NOT NULL,
             PRIMARY KEY (user_id, tenant_id, product)
+        );
+        CREATE TABLE IF NOT EXISTS auth_boundary_migrations (
+            migration_id TEXT PRIMARY KEY,
+            applied_at   TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS agent_artifacts (
@@ -1463,10 +1467,10 @@ class ShinraiDatabase implements ShinraiDB {
         // if a second reader/WAL checkpoint ever contends.
         this.db.pragma("busy_timeout = 5000");
         ensureSchema(this.db);
-        // Retire the historical public credential before applying any explicit
-        // operator bootstrap. Disable/real rotation advances auth_version;
-        // restarting with the same operator secret is deliberately a no-op.
-        this.disableLegacyPublicDemo();
+        // Revoke every account inherited from the former public-password era,
+        // then explicitly re-provision only the operator contract. The durable
+        // marker makes ordinary restarts a no-op.
+        this.migratePasswordAuthBoundary();
         this.provisionOperatorBootstrap();
         // DURABLE-RUN lifecycle hygiene at boot (the adversarial-review must-fixes):
         // (1) reap orphaned 'active' runs — on a fresh boot the BE owns no in-process
@@ -1563,16 +1567,29 @@ class ShinraiDatabase implements ShinraiDB {
     }
 
     // ── identity (global, above any ns) ────────────────────────────────────────
-    private disableLegacyPublicDemo(): void {
-        const existing = this.getUserByEmail(LEGACY_PUBLIC_DEMO_EMAIL);
-        if (!existing || existing.password_disabled === 1) return;
-        this.db
-            .prepare(
-                `UPDATE users
-                 SET password_hash = ?, password_disabled = 1, auth_version = auth_version + 1
-                 WHERE user_id = ? AND password_disabled = 0`,
-            )
-            .run(disabledPasswordHash(), existing.user_id);
+    private migratePasswordAuthBoundary(): void {
+        const applied = this.db
+            .prepare(`SELECT 1 FROM auth_boundary_migrations WHERE migration_id = ?`)
+            .get(PASSWORD_AUTH_BOUNDARY_MIGRATION);
+        if (applied) return;
+
+        const revoke = this.db.transaction(() => {
+            const raced = this.db
+                .prepare(`SELECT 1 FROM auth_boundary_migrations WHERE migration_id = ?`)
+                .get(PASSWORD_AUTH_BOUNDARY_MIGRATION);
+            if (raced) return;
+            this.db
+                .prepare(
+                    `UPDATE users
+                     SET password_hash = ?, password_disabled = 1, auth_version = auth_version + 1
+                     WHERE password_disabled = 0`,
+                )
+                .run(disabledPasswordHash());
+            this.db
+                .prepare(`INSERT INTO auth_boundary_migrations (migration_id, applied_at) VALUES (?, ?)`)
+                .run(PASSWORD_AUTH_BOUNDARY_MIGRATION, new Date().toISOString());
+        });
+        revoke();
     }
 
     /**
@@ -1593,9 +1610,6 @@ class ShinraiDatabase implements ShinraiDB {
         }
 
         const email = normalizeOperatorEmail(rawEmail);
-        if (email === LEGACY_PUBLIC_DEMO_EMAIL) {
-            throw new Error(`${OPERATOR_BOOTSTRAP_EMAIL_ENV} must not reuse the retired public demo identity`);
-        }
         const rawPassword = readOperatorBootstrapPassword(rawPasswordFile);
         const existing = this.getUserByEmail(email);
         const userId = existing?.user_id ?? operatorUserId(email);
