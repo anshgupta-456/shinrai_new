@@ -12,7 +12,7 @@
  * error, not a fallback to corporate. Fail-closed, never fail-open (#5).
  */
 
-/** The shared Core product namespaces. Factory now runs as a standalone app. */
+/** The shared Core product namespaces. Manufacturing runs as a standalone app. */
 export type Product = "corporate" | "education";
 
 /** The canonical HTTP header carrying the product namespace. Lowercased because

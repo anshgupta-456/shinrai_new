@@ -63,7 +63,7 @@ export function EmailShell({
     activeFolder = "inbox",
     onFolderSelect,
 }: EmailShellProps) {
-    const { messages, locale, product } = useApp();
+    const { messages, locale } = useApp();
     const [inboxQuery, setInboxQuery] = useState("");
     const [toolbarBusy, setToolbarBusy] = useState(false);
     const [overview, setOverview] = useState<InboxThreadOverview | null>(null);
@@ -165,8 +165,7 @@ export function EmailShell({
     if (!connected) {
         return (
             <GoogleConnectPanel
-                description={product === "factory" ? "" : messages.connectGoogleCta}
-                minimal={product === "factory"}
+                description={messages.connectGoogleCta}
                 variant="page"
             />
         );

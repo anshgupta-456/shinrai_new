@@ -59,17 +59,10 @@ test("productToSlug is total — every Product slug round-trips", () => {
     }
 });
 
-test("productToSlug fail-closed: any non-education value defaults to corporate", () => {
-    // The implementation is `product === "education" ? "education" : "corporate"`.
-    // Anything that is not literally "education" must NOT silently become education
-    // (which would be a cross-product leak). It falls back to corporate.
-    assert.equal(productToSlug("anything" as never), "corporate");
-    assert.equal(productToSlug("EDUCATION" as never), "corporate"); // case-sensitive
-    assert.equal(productToSlug(" education" as never), "corporate"); // whitespace
-    assert.equal(productToSlug("education " as never), "corporate");
-    assert.equal(productToSlug(null as never), "corporate");
-    assert.equal(productToSlug(undefined as never), "corporate");
-    assert.equal(productToSlug(0 as never), "corporate");
+test("productToSlug fail-closed: invalid runtime values throw", () => {
+    for (const input of ["anything", "EDUCATION", " education", "education ", null, undefined, 0]) {
+        assert.throws(() => productToSlug(input as never), /Invalid Core product/);
+    }
 });
 
 // ---------------------------------------------------------------------------
@@ -113,8 +106,8 @@ test("productBase returns slash-prefixed slug", () => {
     assert.equal(productBase("education"), "/education");
 });
 
-test("productBase fail-closed default routes to /corporate", () => {
-    assert.equal(productBase("rogue" as never), "/corporate");
+test("productBase rejects an invalid runtime product", () => {
+    assert.throws(() => productBase("rogue" as never), /Invalid Core product/);
 });
 
 // ---------------------------------------------------------------------------
@@ -155,8 +148,8 @@ test("productPath preserves query/hash and JA segments verbatim", () => {
     assert.equal(productPath("education", "grading#top"), "/education/grading#top");
 });
 
-test("productPath fail-closed default base for unknown product", () => {
-    assert.equal(productPath("rogue" as never, "email"), "/corporate/email");
+test("productPath rejects an invalid runtime product", () => {
+    assert.throws(() => productPath("rogue" as never, "email"), /Invalid Core product/);
 });
 
 // ---------------------------------------------------------------------------
@@ -303,24 +296,25 @@ test("PRODUCT_SLUGS values are themselves the canonical strings (no typos)", () 
 });
 
 test("productToSlug fail-closed across more non-string / object types", () => {
-    // Anything that is not strictly === "education" must default to corporate.
-    assert.equal(productToSlug(true as never), "corporate");
-    assert.equal(productToSlug(false as never), "corporate");
-    assert.equal(productToSlug(NaN as never), "corporate");
-    assert.equal(productToSlug({} as never), "corporate");
-    assert.equal(productToSlug([] as never), "corporate");
-    assert.equal(productToSlug(["education"] as never), "corporate");
-    // A boxed/String-wrapped value is !== the primitive "education".
-    assert.equal(productToSlug(new String("education") as never), "corporate");
-    assert.equal(productToSlug(Symbol("education") as never), "corporate");
-    // Full-width / homoglyph latin must not be coerced to the canonical slug.
-    assert.equal(productToSlug("ｅｄｕｃａｔｉｏｎ" as never), "corporate");
+    const invalid = [
+        true,
+        false,
+        NaN,
+        {},
+        [],
+        ["education"],
+        new String("education"),
+        Symbol("education"),
+        "ｅｄｕｃａｔｉｏｎ",
+    ];
+    for (const input of invalid) {
+        assert.throws(() => productToSlug(input as never), /Invalid Core product/);
+    }
 });
 
-test("productToSlug never returns a slug outside PRODUCT_SLUGS (closed range)", () => {
-    const inputs = ["education", "corporate", "rogue", "", "EDUCATION", null, undefined, 0];
-    for (const inp of inputs) {
-        const out = productToSlug(inp as never);
+test("productToSlug returns a closed range for valid products", () => {
+    for (const inp of PRODUCT_SLUGS) {
+        const out = productToSlug(inp);
         assert.equal((PRODUCT_SLUGS as readonly string[]).includes(out), true);
     }
 });
@@ -357,16 +351,13 @@ test("productPath strips ONLY a leading forward-slash, not other leading chars",
     assert.equal(productPath("education", "\tgrading"), "/education/\tgrading");
 });
 
-test("productPath fail-closed base also applies when segment carries a leading slash", () => {
-    // Combines the unknown-product fallback with the leading-slash strip branch.
-    assert.equal(productPath("rogue" as never, "/email"), "/corporate/email");
-    assert.equal(productPath("rogue" as never, ""), "/corporate/");
+test("productPath rejects an invalid product before joining the segment", () => {
+    assert.throws(() => productPath("rogue" as never, "/email"), /Invalid Core product/);
+    assert.throws(() => productPath("rogue" as never, ""), /Invalid Core product/);
 });
 
-test("productPath does not leak the education base for an unknown product", () => {
-    // Fail-closed must default to corporate, never to the edu surface.
-    assert.notEqual(productPath("education-ish" as never, "x"), "/education/x");
-    assert.equal(productPath("education-ish" as never, "x"), "/corporate/x");
+test("productPath never maps an unknown product to either Core namespace", () => {
+    assert.throws(() => productPath("education-ish" as never, "x"), /Invalid Core product/);
 });
 
 test("parseProductFromPath: query/hash immediately after slug is NOT a boundary -> null", () => {

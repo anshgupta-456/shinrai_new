@@ -24,12 +24,10 @@ function FilesPageInner() {
     const { messages, session, product, locale } = useApp();
     const params = useSearchParams();
     const fileParam = params.get("file");
-    const caseParam = params.get("case");
     const [selected, setSelected] = useState<FileRow | null>(null);
     const [fileCount, setFileCount] = useState(0);
     const [loading, setLoading] = useState(true);
     const education = product === "education";
-    const factory = product === "factory";
 
     const refreshCount = useCallback(async () => {
         if (!session) return;
@@ -50,9 +48,7 @@ function FilesPageInner() {
 
     const statusLine = (education
         ? messages.agentFilesEducationStatus
-        : factory
-          ? messages.agentFilesFactoryStatus
-          : messages.agentFilesCorporateStatus
+        : messages.agentFilesCorporateStatus
     ).replace("{n}", String(fileCount));
     const briefAction = education
         ? { label: messages.agentFilesEducationBrief, prompt: messages.agentFilesEducationBriefPrompt }
@@ -60,31 +56,19 @@ function FilesPageInner() {
     const inspectAction = education
         ? { label: messages.dockAskEducationFile, prompt: messages.dockAskEducationFilePrompt }
         : { label: messages.dockAskFile, prompt: messages.dockAskFilePrompt };
-    const dockSuggestions = factory
-        ? selected
-            ? [inspectAction]
-            : []
-        : [
-              briefAction,
-              { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
-              inspectAction,
-          ];
+    const dockSuggestions = [
+        briefAction,
+        { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
+        inspectAction,
+    ];
 
     return (
         <div className="flex h-full min-h-0 flex-col">
             <PageHeader
                 title={messages.files}
-                variant={factory ? "compact" : "default"}
-                subtitle={
-                    factory
-                        ? undefined
-                        : education
-                        ? messages.filesEducationSubtitle
-                          : messages.filesCorporateSubtitle
-                }
+                subtitle={education ? messages.filesEducationSubtitle : messages.filesCorporateSubtitle}
             />
-            {!factory && (
-                <div className="page-cockpit-rail shrink-0">
+            <div className="page-cockpit-rail shrink-0">
                     <AgentBriefing
                         page="files"
                         status={statusLine}
@@ -136,8 +120,7 @@ function FilesPageInner() {
                             },
                         ]}
                     />
-                </div>
-            )}
+            </div>
             <div className="files-page-layout flex min-h-0 flex-1 gap-4 p-4 md:px-5">
                 <div
                     className={`files-page-list min-h-0 overflow-y-auto ${
@@ -148,7 +131,6 @@ function FilesPageInner() {
                         onSelect={setSelected}
                         initialFileId={fileParam}
                         viewerOpen={selected !== null}
-                        caseId={caseParam}
                     />
                 </div>
                 {selected && (
@@ -163,7 +145,7 @@ function FilesPageInner() {
                     selected
                         ? `Selected file: ${selected.name} (kind: ${selected.kind}, ${selected.size_bytes} bytes, uploaded ${selected.created_at})`
                         : fileCount > 0
-                          ? `${fileCount} ${factory ? "factory files" : education ? "education files" : "company files"} indexed.`
+                          ? `${fileCount} ${education ? "education files" : "company files"} indexed.`
                           : null
                 }
                 suggestions={dockSuggestions}

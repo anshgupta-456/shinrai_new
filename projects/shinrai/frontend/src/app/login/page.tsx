@@ -5,19 +5,15 @@ import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/app-context";
 import { languageName } from "@/lib/localeNames";
 import { productPath } from "@/lib/product-routes";
-import { PRODUCT_LOGO, type Product } from "@/lib/i18n";
+import { PRODUCT_LOGO, isProduct, type Product } from "@/lib/i18n";
+import { parseProductAuthResponse } from "@/lib/productState";
 
 type AuthMode = "signin" | "signup";
-type CoreProduct = Exclude<Product, "factory">;
 
-const DEV_TENANT_BY_PRODUCT: Record<CoreProduct, string> = {
+const DEV_TENANT_BY_PRODUCT: Record<Product, string> = {
     corporate: "tenant-corp-0001",
     education: "tenant-edu-0001",
 };
-
-function coreProduct(product: Product): CoreProduct {
-    return product === "education" ? "education" : "corporate";
-}
 
 export default function LoginPage() {
     const { setSession, messages, locale, setLocale, product: preferredProduct } = useApp();
@@ -26,17 +22,17 @@ export default function LoginPage() {
     const [mode, setMode] = useState<AuthMode>("signin");
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
-    const [product, setProduct] = useState<CoreProduct>(coreProduct(preferredProduct));
+    const [product, setProduct] = useState<Product>(preferredProduct);
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
     // Dev tenant form (ops escape hatch, kept for continuity with SHINRAI_ALLOW_DEV_LOGIN).
     const [showDev, setShowDev] = useState(false);
-    const [devTenantId, setDevTenantId] = useState(DEV_TENANT_BY_PRODUCT[coreProduct(preferredProduct)]);
-    const [devProduct, setDevProduct] = useState<CoreProduct>(coreProduct(preferredProduct));
+    const [devTenantId, setDevTenantId] = useState(DEV_TENANT_BY_PRODUCT[preferredProduct]);
+    const [devProduct, setDevProduct] = useState<Product>(preferredProduct);
     const signupDisabled = process.env.NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP === "1";
 
-    const selectProduct = (next: CoreProduct) => {
+    const selectProduct = (next: Product) => {
         setProduct(next);
         setDevProduct(next);
         setDevTenantId(DEV_TENANT_BY_PRODUCT[next]);
@@ -66,7 +62,8 @@ export default function LoginPage() {
                 const text = await res.text();
                 throw new Error(text || "auth failed");
             }
-            const data = (await res.json()) as { token: string; tenantId: string; product: Product; displayName?: string };
+            const data = parseProductAuthResponse(await res.json());
+            if (!data || data.product !== product) throw new Error("invalid authentication response");
             setSession({
                 token: data.token,
                 tenantId: data.tenantId,
@@ -93,15 +90,18 @@ export default function LoginPage() {
                 body: JSON.stringify({ tenantId: devTenantId, product: devProduct }),
             });
             if (!res.ok) throw new Error(await res.text());
-            const data = (await res.json()) as { token: string };
+            const data = parseProductAuthResponse(await res.json());
+            if (!data || data.product !== devProduct || data.tenantId !== devTenantId) {
+                throw new Error("invalid dev-login response");
+            }
             setSession({
                 token: data.token,
-                tenantId: devTenantId,
-                product: devProduct,
+                tenantId: data.tenantId,
+                product: data.product,
                 locale,
                 theme: "system",
             });
-            router.replace(productPath(devProduct, "assistant"));
+            router.replace(productPath(data.product, "assistant"));
         } catch (err) {
             setError(err instanceof Error ? err.message : "dev login failed");
         } finally {
@@ -109,7 +109,7 @@ export default function LoginPage() {
         }
     };
 
-    const ProductPill = ({ p, label }: { p: CoreProduct; label: string }) => (
+    const ProductPill = ({ p, label }: { p: Product; label: string }) => (
         <button
             type="button"
             onClick={() => selectProduct(p)}
@@ -281,8 +281,8 @@ export default function LoginPage() {
                                     className="shinrai-field glass-input w-full text-sm"
                                     value={devProduct}
                                     onChange={(e) => {
-                                        const next = e.target.value as CoreProduct;
-                                        selectProduct(next);
+                                        const next = e.target.value;
+                                        if (isProduct(next)) selectProduct(next);
                                     }}
                                 >
                                     <option value="corporate">{messages.corporate}</option>

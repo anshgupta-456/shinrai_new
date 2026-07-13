@@ -4,8 +4,10 @@ export const PRODUCT_SLUGS = ["corporate", "education"] as const;
 export type ProductSlug = (typeof PRODUCT_SLUGS)[number];
 
 export function productToSlug(product: Product): ProductSlug {
-    if (product === "education") return "education";
-    return "corporate";
+    if (product !== "corporate" && product !== "education") {
+        throw new TypeError("Invalid Core product");
+    }
+    return product;
 }
 
 export function slugToProduct(slug: string): Product | null {
