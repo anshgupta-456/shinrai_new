@@ -656,6 +656,55 @@ describe("ShinraiDB — listGoogleAccountNamespaces (BE-internal ns enumeration)
     });
 });
 
+describe("ShinraiDB — stale product enumeration quarantine", () => {
+    let db: ShinraiDB;
+    beforeEach(() => {
+        db = freshDb();
+    });
+    afterEach(() => db.close());
+
+    it("omits raw factory/rogue rows from every product enumeration without mutating valid or stale data", () => {
+        const raw = (db as unknown as { db: Database.Database }).db;
+        const now = "2026-07-13T00:00:00.000Z";
+        db.addUserMembership("raw-user", "tenant-valid", CORP);
+        raw.prepare(
+            `INSERT INTO user_tenants (user_id, tenant_id, product, role, created_at) VALUES (?, ?, ?, ?, ?)`,
+        ).run("raw-user", "tenant-factory", "factory", "member", now);
+        raw.prepare(
+            `INSERT INTO user_tenants (user_id, tenant_id, product, role, created_at) VALUES (?, ?, ?, ?, ?)`,
+        ).run("raw-user", "tenant-rogue", "rogue", "member", now);
+
+        raw.prepare(
+            `INSERT INTO google_accounts (tenant_id, product, email, encrypted_refresh, scopes, connected_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+        ).run("google-valid", "education", "valid@example.test", "x", "", now);
+        raw.prepare(
+            `INSERT INTO google_accounts (tenant_id, product, email, encrypted_refresh, scopes, connected_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+        ).run("google-factory", "factory", "factory@example.test", "x", "", now);
+        raw.prepare(
+            `INSERT INTO google_accounts (tenant_id, product, email, encrypted_refresh, scopes, connected_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+        ).run("google-rogue", "rogue", "rogue@example.test", "x", "", now);
+
+        for (const [tenant, product] of [["imap-valid", "corporate"], ["imap-factory", "factory"], ["imap-rogue", "rogue"]]) {
+            raw.prepare(
+                `INSERT INTO imap_accounts
+                 (tenant_id, product, address, imap_host, imap_port, imap_secure, smtp_host, smtp_port, smtp_secure, username, encrypted_password, sync_state, connected_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ).run(tenant, product, `${tenant}@example.test`, "imap.example.test", 993, 1, "smtp.example.test", 465, 1, tenant, "x", "", now);
+        }
+
+        assert.deepEqual(db.listUserMemberships("raw-user").map((row) => [row.tenant_id, row.product]), [["tenant-valid", CORP]]);
+        assert.deepEqual(db.listGoogleAccountNamespaces(), [{ tenant_id: "google-valid", product: EDU }]);
+        assert.deepEqual(db.listImapAccountNamespaces(), [{ tenant_id: "imap-valid", product: CORP }]);
+        // Repeated reads are idempotent filters, not a destructive repair path.
+        assert.equal(raw.prepare(`SELECT COUNT(*) AS count FROM user_tenants WHERE product IN ('factory', 'rogue')`).get()!.count, 2);
+        assert.equal(raw.prepare(`SELECT COUNT(*) AS count FROM google_accounts WHERE product IN ('factory', 'rogue')`).get()!.count, 2);
+        assert.equal(raw.prepare(`SELECT COUNT(*) AS count FROM imap_accounts WHERE product IN ('factory', 'rogue')`).get()!.count, 2);
+    });
+});
+
 // ── email/calendar read plane ──────────────────────────────────────────────────
 
 describe("Handle — email accounts", () => {

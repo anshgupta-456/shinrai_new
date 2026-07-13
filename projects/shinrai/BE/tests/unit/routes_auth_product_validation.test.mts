@@ -64,13 +64,20 @@ function accountState(email: string): { users: number; memberships: number } {
     }
 }
 
-async function postAuth(path: string, body: Record<string, string>, requestNumber: number, token?: string) {
+async function postAuth(
+    path: string,
+    body: Record<string, string>,
+    requestNumber: number,
+    token?: string,
+    productHeader?: string,
+) {
     const response = await fetch(`${origin}${path}`, {
         method: "POST",
         headers: {
             "content-type": "application/json",
             "x-forwarded-for": `198.51.100.${requestNumber}`,
             ...(token ? { authorization: `Bearer ${token}` } : {}),
+            ...(productHeader === undefined ? {} : { "x-shinrai-product": productHeader }),
         },
         body: JSON.stringify(body),
     });
@@ -168,4 +175,72 @@ test("product switching rejects retired and arbitrary products without minting o
     }
 
     assert.deepEqual(memberships(), before);
+});
+
+test("login and signup require a valid matching body and X-Shinrai-Product before credentials or writes", async () => {
+    const loginCases = [
+        ["mismatch", "education"],
+        ["invalid", "factory"],
+        ["duplicate", "corporate, education"],
+    ] as const;
+    for (const [index, [, header]] of loginCases.entries()) {
+        const response = await postAuth(
+            "/auth/login",
+            { email: "not-a-user@example.test", password: "wrong", product: "corporate" },
+            31 + index,
+            undefined,
+            header,
+        );
+        assert.equal(response.status, 400);
+        assert.equal(response.body.error, "invalid_product");
+    }
+
+    const email = "product-header-guard@example.test";
+    const before = accountState(email);
+    const signup = await postAuth(
+        "/auth/signup",
+        { email, password: "short", product: "corporate" },
+        41,
+        undefined,
+        "education",
+    );
+    assert.equal(signup.status, 400);
+    assert.equal(signup.body.error, "invalid_product");
+    assert.deepEqual(accountState(email), before);
+
+    const accepted = await postAuth(
+        "/auth/login",
+        { email: DEMO_EMAIL, password: "password123", product: "education" },
+        42,
+        undefined,
+        "education",
+    );
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.product, "education");
+});
+
+test("switch-product rejects every invalid originating prd claim and preserves legacy missing-prd tokens", async () => {
+    const before = memberships();
+    for (const [index, prd] of ["factory", "rogue", ["corporate"], null, { product: "corporate" }].entries()) {
+        const token = jwt.sign(
+            { sub: DEMO_USER_ID, tid: "tenant-corp-0001", email: DEMO_EMAIL, prd },
+            TEST_SECRET,
+            { algorithm: "HS256" },
+        );
+        const response = await postAuth("/auth/switch-product", { product: "corporate" }, 51 + index, token);
+        assert.equal(response.status, 401);
+        assert.equal(response.body.error, "unauthorized");
+        assert.equal("token" in response.body, false);
+    }
+    assert.deepEqual(memberships(), before);
+
+    const legacyToken = jwt.sign(
+        { sub: DEMO_USER_ID, tid: "tenant-corp-0001", email: DEMO_EMAIL },
+        TEST_SECRET,
+        { algorithm: "HS256" },
+    );
+    const legacy = await postAuth("/auth/switch-product", { product: "corporate" }, 61, legacyToken);
+    assert.equal(legacy.status, 200);
+    assert.equal((jwt.verify(String(legacy.body.token), TEST_SECRET) as { prd: string }).prd, "corporate");
+    assert.equal(memberships().some((membership) => membership.product === "corporate"), true);
 });

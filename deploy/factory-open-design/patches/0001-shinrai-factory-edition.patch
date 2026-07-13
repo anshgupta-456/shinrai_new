@@ -1,6 +1,57 @@
+diff --git a/apps/daemon/src/connectionTest.ts b/apps/daemon/src/connectionTest.ts
+index b6cc14847dc989fa5c760442a4ecc803cf715920..57bbf4ef679b7095c1212e978125700b555d5f05 100644
+--- a/apps/daemon/src/connectionTest.ts
++++ b/apps/daemon/src/connectionTest.ts
+@@ -2056,0 +2057,5 @@ async function testAgentConnectionInternal(
++  // Kimi retains ACP for normal chat runs, but its current CLI connection
++  // probe is a direct JSON stream and rejects the legacy `kimi acp` command.
++  const connectionStreamDef = input.agentId === 'kimi'
++    ? { ...def, streamFormat: 'json-event-stream', eventParser: 'kimi' }
++    : def;
+@@ -2206,11 +2211,18 @@ async function testAgentConnectionInternal(
+-      promptFile = await preparePromptFileForAgent(def, SMOKE_PROMPT, 'connection-test');
+-      args = def.buildArgs(
+-        SMOKE_PROMPT,
+-        [],
+-        [],
+-        { model: input.model ?? null, reasoning: input.reasoning ?? null },
+-        {
+-          cwd: tempDir,
+-          ...(promptFile ? { promptFilePath: promptFile.path } : {}),
+-        },
+-      );
++      if (input.agentId === 'kimi') {
++        args = ['-p', SMOKE_PROMPT, '--output-format', 'stream-json'];
++        if (typeof input.model === 'string' && input.model.trim() && input.model !== 'default') {
++          args.push('--model', input.model.trim());
++        }
++      } else {
++        promptFile = await preparePromptFileForAgent(def, SMOKE_PROMPT, 'connection-test');
++        args = def.buildArgs(
++          SMOKE_PROMPT,
++          [],
++          [],
++          { model: input.model ?? null, reasoning: input.reasoning ?? null },
++          {
++            cwd: tempDir,
++            ...(promptFile ? { promptFilePath: promptFile.path } : {}),
++          },
++        );
++      }
+@@ -2244 +2256,3 @@ async function testAgentConnectionInternal(
+-      def.promptViaStdin || def.streamFormat === 'acp-json-rpc' ? 'pipe' : 'ignore';
++      connectionStreamDef.promptViaStdin || connectionStreamDef.streamFormat === 'acp-json-rpc'
++        ? 'pipe'
++        : 'ignore';
+@@ -2271 +2285 @@ async function testAgentConnectionInternal(
+-      def,
++      connectionStreamDef,
+@@ -2330 +2344 @@ async function testAgentConnectionInternal(
+-      def,
++      connectionStreamDef,
 diff --git a/apps/daemon/src/factory-execution.ts b/apps/daemon/src/factory-execution.ts
 new file mode 100644
-index 0000000..aff4087
+index 0000000000000000000000000000000000000000..aff4087fa18fa27e925f55134243539aba2e504d
 --- /dev/null
 +++ b/apps/daemon/src/factory-execution.ts
 @@ -0,0 +1,100 @@
@@ -104,8 +155,45 @@ index 0000000..aff4087
 +  if (names.size === 0) return [];
 +  return [FACTORY_EVIDENCE_LEDGER_PATH, FACTORY_REVIEW_DATA_PATH, ...names];
 +}
+diff --git a/apps/daemon/src/factory-skills.ts b/apps/daemon/src/factory-skills.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f3c87cd4213318246ac8e482b7e058d38dfd5ed8
+--- /dev/null
++++ b/apps/daemon/src/factory-skills.ts
+@@ -0,0 +1,31 @@
++import { findSkillById, listSkills, type SkillInfo } from './skills.js';
++
++export const FACTORY_RESERVED_SKILL_IDS = Object.freeze([
++  'shinrai-drawing-reconstruction',
++  'shinrai-engineering-review',
++  'shinrai-factory-orchestrator',
++] as const);
++
++export type FactoryReservedSkill = SkillInfo & {
++  source: 'built-in';
++  contentHash: string;
++};
++
++/**
++ * Factory has exactly three SHINRAI-owned skills. Deliberately read only the
++ * immutable image layer: a writable /app/.od/skills entry must never shadow,
++ * replace, or augment this catalogue.
++ */
++export async function listFactoryReservedSkills(bundledSkillsDir: string): Promise<FactoryReservedSkill[]> {
++  const bundled = await listSkills(bundledSkillsDir);
++  return FACTORY_RESERVED_SKILL_IDS.map((id) => {
++    const skill = findSkillById(bundled, id);
++    if (!skill) {
++      throw new Error(`Factory bundled skill is missing or unreadable: ${id}`);
++    }
++    if (typeof skill.contentHash !== 'string' || skill.contentHash.length !== 64) {
++      throw new Error(`Factory bundled skill has no content hash: ${id}`);
++    }
++    return { ...skill, source: 'built-in' as const, contentHash: skill.contentHash };
++  });
++}
 diff --git a/apps/daemon/src/mcp-config.ts b/apps/daemon/src/mcp-config.ts
-index 7844e07..68a9853 100644
+index 7844e07f0e0d7a5723216d9a9287fbf8d0eb4b9b..68a9853af094ac4466fa35050e1d1c708b0a7830 100644
 --- a/apps/daemon/src/mcp-config.ts
 +++ b/apps/daemon/src/mcp-config.ts
 @@ -452,0 +453 @@ export interface OpenCodeConfigBuildOptions {
@@ -153,7 +241,7 @@ index 7844e07..68a9853 100644
 +    config.mcp = { ...inheritedMcp, ...mcp };
 +  }
 diff --git a/apps/daemon/src/prompts/system.ts b/apps/daemon/src/prompts/system.ts
-index c96790c..a3cd245 100644
+index c96790c3583c4348ebebe28654fb72b7766d732b..a3cd2458a055c474be13b8566fd9f9e243a8c1c7 100644
 --- a/apps/daemon/src/prompts/system.ts
 +++ b/apps/daemon/src/prompts/system.ts
 @@ -605,0 +606,10 @@ export function composeSystemPrompt({
@@ -248,8 +336,38 @@ index c96790c..a3cd245 100644
 +  return parts.join('');
 +}
 +
+diff --git a/apps/daemon/src/routes/runs.ts b/apps/daemon/src/routes/runs.ts
+index 21d906919e5e166c9e368fcf84a2368bf039a7dd..ee8a6d4ac1b5499d7e05dbd3d6026ec5a5c1bfa2 100644
+--- a/apps/daemon/src/routes/runs.ts
++++ b/apps/daemon/src/routes/runs.ts
+@@ -1468,0 +1469,5 @@ export function registerRunRoutes(app: Express, ctx: RegisterRunRoutesDeps) {
++    try {
++      pinAssistantMessageOnRunCreate(db, run);
++    } catch (err) {
++      console.warn('[runs] legacy message create pin failed', err);
++    }
+diff --git a/apps/daemon/src/routes/static-resource.ts b/apps/daemon/src/routes/static-resource.ts
+index 0459682890700a2bf5f2afc9938e91bbd4a18128..2aefc2c63707e4c6c9cfb1f8264107d87af91eef 100644
+--- a/apps/daemon/src/routes/static-resource.ts
++++ b/apps/daemon/src/routes/static-resource.ts
+@@ -37,0 +38 @@ export interface RegisterStaticResourceRoutesDeps extends RouteDeps<'http' | 'pa
++  factoryEdition?: boolean;
+@@ -92,0 +94,5 @@ export function registerStaticResourceRoutes(app: Express, ctx: RegisterStaticRe
++  const rejectFactorySkillMutation = (res: any) => {
++    if (!ctx.factoryEdition) return false;
++    sendApiError(res, 403, 'FACTORY_SKILLS_IMMUTABLE', 'Factory bundled skills are immutable');
++    return true;
++  };
+@@ -225,0 +232 @@ export function registerStaticResourceRoutes(app: Express, ctx: RegisterStaticRe
++    if (rejectFactorySkillMutation(res)) return;
+@@ -259,0 +267 @@ export function registerStaticResourceRoutes(app: Express, ctx: RegisterStaticRe
++    if (rejectFactorySkillMutation(res)) return;
+@@ -610,0 +619 @@ export function registerStaticResourceRoutes(app: Express, ctx: RegisterStaticRe
++    if (rejectFactorySkillMutation(res)) return;
+@@ -637,0 +647 @@ export function registerStaticResourceRoutes(app: Express, ctx: RegisterStaticRe
++    if (rejectFactorySkillMutation(res)) return;
 diff --git a/apps/daemon/src/runtimes/detection.ts b/apps/daemon/src/runtimes/detection.ts
-index fbe27e6..c1fb877 100644
+index fbe27e6378c25dc7cad97c330771720c94ee9104..c1fb8771cabfb87fc5e513be522446f1c0f6392a 100644
 --- a/apps/daemon/src/runtimes/detection.ts
 +++ b/apps/daemon/src/runtimes/detection.ts
 @@ -330,0 +331,19 @@ function rememberDetectedLiveModels(
@@ -287,7 +405,7 @@ index fbe27e6..c1fb877 100644
 +  const tagged = defs.map((def, index) =>
 +    safeProbe(def, configuredEnvForAgent(configuredEnvByAgent, def.id)).then(agentForEdition).then((agent) => {
 diff --git a/apps/daemon/src/server.ts b/apps/daemon/src/server.ts
-index 36ff4e0..cacdf35 100644
+index 36ff4e0809b8839296d53e1204b63239db12eaba..5329b9a31162fc3ae04981490c4329555239b00b 100644
 --- a/apps/daemon/src/server.ts
 +++ b/apps/daemon/src/server.ts
 @@ -25,0 +26,8 @@ import {
@@ -299,21 +417,60 @@ index 36ff4e0..cacdf35 100644
 +  shouldAutoContinueFactoryRun,
 +  shouldFailIncompleteFactoryRun,
 +} from './factory-execution.js';
-@@ -1063,0 +1072,5 @@ const runArtifactBaselines = createRunArtifactBaselines();
+@@ -240,0 +249 @@ import {
++import { listFactoryReservedSkills } from './factory-skills.js';
+@@ -1063,0 +1073,5 @@ const runArtifactBaselines = createRunArtifactBaselines();
 +// Factory attachment runs are allowed one transparent continuation when a
 +// model stops before executing, or when drawing inspection ends without the
 +// required editable review. The run id survives the continuation; the set
 +// prevents loops and is cleared when the run is terminal.
 +const factoryAutoContinuationRuns = new Set<string>();
-@@ -2249,0 +2263 @@ export async function startServer({
+@@ -2036,0 +2051 @@ export async function startServer({
 +  const factoryEdition = process.env.SHINRAI_FACTORY_EDITION === '1';
-@@ -2285 +2299 @@ export async function startServer({
+@@ -2067,2 +2082,2 @@ export async function startServer({
+-    listAllSkillLikeEntries,
+-    listAllSkills,
++    listAllSkillLikeEntries: upstreamListAllSkillLikeEntries,
++    listAllSkills: upstreamListAllSkills,
+@@ -2074 +2089 @@ export async function startServer({
+-    validateProjectSkillId,
++    validateProjectSkillId: upstreamValidateProjectSkillId,
+@@ -2075,0 +2091,26 @@ export async function startServer({
++  const listFactorySkills = () => listFactoryReservedSkills(SKILLS_DIR);
++  const listAllSkills = factoryEdition ? listFactorySkills : upstreamListAllSkills;
++  const listAllSkillLikeEntries = factoryEdition
++    ? listFactorySkills
++    : upstreamListAllSkillLikeEntries;
++  const validateProjectSkillId = factoryEdition
++    ? async (id: unknown) => {
++        if (id === undefined || id === null || id === '') return { ok: true, id: null };
++        if (typeof id !== 'string') {
++          return {
++            ok: false,
++            code: 'INVALID_SKILL_ID',
++            message: 'skillId must be a string or null',
++          };
++        }
++        const resolved = findSkillById(await listFactorySkills(), id);
++        if (!resolved) {
++          return {
++            ok: false,
++            code: 'SKILL_NOT_FOUND',
++            message: 'skill not found',
++          };
++        }
++        return { ok: true, id: resolved.id };
++      }
++    : upstreamValidateProjectSkillId;
+@@ -2250 +2290,0 @@ export async function startServer({
+-
+@@ -2285 +2325 @@ export async function startServer({
 -  try {
 +  if (!factoryEdition) try {
-@@ -2321 +2335 @@ export async function startServer({
+@@ -2321 +2361 @@ export async function startServer({
 -  try {
 +  if (!factoryEdition) try {
-@@ -2586,4 +2600,5 @@ export async function startServer({
+@@ -2586,4 +2626,5 @@ export async function startServer({
 -  registerOpenDesignPublicMetadataRoutes(app, {
 -    http: httpDeps,
 -    openDesignPublicMetadata,
@@ -323,14 +480,14 @@ index 36ff4e0..cacdf35 100644
 +      http: httpDeps,
 +      openDesignPublicMetadata,
 +    });
-@@ -2591,3 +2606,3 @@ export async function startServer({
+@@ -2591,3 +2632,3 @@ export async function startServer({
 -  registerWhatsNewRoutes(app, {
 -    whatsNew: createWhatsNewService(),
 -  });
 +    registerWhatsNewRoutes(app, {
 +      whatsNew: createWhatsNewService(),
 +    });
-@@ -2595,3 +2610,4 @@ export async function startServer({
+@@ -2595,3 +2636,4 @@ export async function startServer({
 -  registerPluginEventRoutes(app, {
 -    http: { requireLocalDaemonRequest },
 -  });
@@ -338,16 +495,18 @@ index 36ff4e0..cacdf35 100644
 +      http: { requireLocalDaemonRequest },
 +    });
 +  }
-@@ -3310,0 +3327,3 @@ export async function startServer({
+@@ -2918,0 +2961 @@ export async function startServer({
++    factoryEdition,
+@@ -3310,0 +3354,3 @@ export async function startServer({
 +  if (factoryEdition) {
 +    app.get('/api/plugins', (_req, res) => res.json({ plugins: [] }));
 +  } else {
-@@ -3355,0 +3375 @@ export async function startServer({
+@@ -3355,0 +3402 @@ export async function startServer({
 +  }
-@@ -3363 +3383 @@ export async function startServer({
+@@ -3363 +3410 @@ export async function startServer({
 -  registerProjectPluginRoutes(app, {
 +  if (!factoryEdition) registerProjectPluginRoutes(app, {
-@@ -3664,4 +3684,6 @@ export async function startServer({
+@@ -3664,4 +3711,6 @@ export async function startServer({
 -    try {
 -      memoryBody = await composeMemoryBody(RUNTIME_DATA_DIR);
 -    } catch (err) {
@@ -358,7 +517,7 @@ index 36ff4e0..cacdf35 100644
 +      } catch (err) {
 +        console.warn('[memory] composeMemoryBody failed', err);
 +      }
-@@ -3677,9 +3699,11 @@ export async function startServer({
+@@ -3677,9 +3726,11 @@ export async function startServer({
 -    try {
 -      const memCfg = await readMemoryConfig(RUNTIME_DATA_DIR);
 -      memoryHooks = {
@@ -379,21 +538,21 @@ index 36ff4e0..cacdf35 100644
 +      } catch (err) {
 +        console.warn('[memory] readMemoryConfig failed', err);
 +      }
-@@ -3929 +3953 @@ export async function startServer({
+@@ -3929 +3980 @@ export async function startServer({
 -    const prompt = composeSystemPrompt({
 +    const basePrompt = composeSystemPrompt({
-@@ -3973,0 +3998,3 @@ export async function startServer({
+@@ -3973,0 +4025,3 @@ export async function startServer({
 +    const prompt = factoryEdition
 +      ? `${basePrompt}\n\n---\n\n${FACTORY_EXECUTION_CONTRACT}`
 +      : basePrompt;
-@@ -4130,2 +4157,2 @@ export async function startServer({
+@@ -4130,2 +4184,2 @@ export async function startServer({
 -    const telemetryPrompt = telemetryPromptFromRunRequest(message, currentPrompt);
 -    if (typeof telemetryPrompt === 'string') run.userPrompt = telemetryPrompt;
 +    const currentTurnPrompt = telemetryPromptFromRunRequest(message, currentPrompt);
 +    if (typeof currentTurnPrompt === 'string') run.userPrompt = currentTurnPrompt;
-@@ -4220,0 +4248 @@ export async function startServer({
+@@ -4220,0 +4275 @@ export async function startServer({
 +      !factoryEdition &&
-@@ -5400,0 +5429,8 @@ export async function startServer({
+@@ -5400,0 +5456,8 @@ export async function startServer({
 +        const configContentKey = isMiMoContent
 +          ? 'MIMOCODE_CONFIG_CONTENT'
 +          : 'OPENCODE_CONFIG_CONTENT';
@@ -402,12 +561,12 @@ index 36ff4e0..cacdf35 100644
 +          ...(def.env || {}),
 +          ...configuredAgentEnv,
 +        }[configContentKey];
-@@ -5405,0 +5442 @@ export async function startServer({
+@@ -5405,0 +5469 @@ export async function startServer({
 +            baseConfigContent: inheritedConfigContent,
-@@ -6293 +6330 @@ export async function startServer({
+@@ -6293 +6357 @@ export async function startServer({
 -    child.on('close', () => {
 +    if (!factoryEdition) child.on('close', () => {
-@@ -7451,0 +7489,63 @@ export async function startServer({
+@@ -7451,0 +7516,63 @@ export async function startServer({
 +      const factoryRequiredArtifactNames = requiredFactoryArtifactNames(run.skillId, safeAttachments);
 +      const factoryRequiredArtifactSeen =
 +        factoryRequiredArtifactNames.length > 0 &&
@@ -471,12 +630,74 @@ index 36ff4e0..cacdf35 100644
 +        design.runs.finish(run, 'failed', 1, signal);
 +        return;
 +      }
-@@ -7714,0 +7815,3 @@ export async function startServer({
+@@ -7714,0 +7842,3 @@ export async function startServer({
 +        if (design.runs.isTerminal(run.status)) {
 +          factoryAutoContinuationRuns.delete(run.id);
 +        }
+diff --git a/apps/daemon/src/skills.ts b/apps/daemon/src/skills.ts
+index ae497d5c02ce3910998a7091372f9b26cee3eb5c..08f53710c7654821f588adf6f5236854c491b1f6 100644
+--- a/apps/daemon/src/skills.ts
++++ b/apps/daemon/src/skills.ts
+@@ -8,0 +9 @@
++import { createHash } from "node:crypto";
+@@ -100,0 +102,2 @@ export interface SkillInfo {
++  /** SHA-256 of the exact on-disk SKILL.md bytes used by this resolver. */
++  contentHash?: string;
+@@ -254,0 +258 @@ export async function listSkills(
++          contentHash: createHash("sha256").update(raw).digest("hex"),
+@@ -299,0 +304 @@ export async function listSkills(
++            contentHash: createHash("sha256").update(raw).digest("hex"),
+diff --git a/apps/daemon/tests/amr-session-resume.test.ts b/apps/daemon/tests/amr-session-resume.test.ts
+index 23b5c345e2d6a7d3199b039cb1061b02be0cb754..8b29c167608d47ba3bc93265fe2643a87896150f 100644
+--- a/apps/daemon/tests/amr-session-resume.test.ts
++++ b/apps/daemon/tests/amr-session-resume.test.ts
+@@ -77 +77 @@ describe('AMR (vela) ACP session resume — full server cycle', () => {
+-      agentCliEnv: { amr: { VELA_BIN: bin } },
++      agentCliEnv: amrCliEnv(bin),
+@@ -105 +105 @@ describe('AMR (vela) ACP session resume — full server cycle', () => {
+-      agentCliEnv: { amr: { VELA_BIN: bin } },
++      agentCliEnv: amrCliEnv(bin),
+@@ -140 +140 @@ describe('AMR (vela) ACP session resume — full server cycle', () => {
+-      agentCliEnv: { amr: { VELA_BIN: bin } },
++      agentCliEnv: amrCliEnv(bin),
+@@ -187 +187 @@ describe('AMR (vela) ACP session resume — full server cycle', () => {
+-      agentCliEnv: { amr: { VELA_BIN: bin } },
++      agentCliEnv: amrCliEnv(bin),
+@@ -213 +213 @@ describe('AMR (vela) ACP session resume — full server cycle', () => {
+-      agentCliEnv: { amr: { VELA_BIN: bin } },
++      agentCliEnv: amrCliEnv(bin),
+@@ -249 +249 @@ describe('AMR (vela) ACP session resume — full server cycle', () => {
+-      agentCliEnv: { amr: { VELA_BIN: bin } },
++      agentCliEnv: amrCliEnv(bin),
+@@ -299 +299 @@ describe('AMR (vela) ACP session resume — full server cycle', () => {
+-      agentCliEnv: { amr: { VELA_BIN: bin } },
++      agentCliEnv: amrCliEnv(bin),
+@@ -341 +341 @@ describe('AMR (vela) ACP session resume — full server cycle', () => {
+-      agentCliEnv: { amr: { VELA_BIN: bin } },
++      agentCliEnv: amrCliEnv(bin),
+@@ -363 +363 @@ describe('AMR (vela) ACP session resume — full server cycle', () => {
+-      agentCliEnv: { amr: { VELA_BIN: bin } },
++      agentCliEnv: amrCliEnv(bin),
+@@ -385,3 +385,3 @@ describe('AMR (vela) ACP session resume — full server cycle', () => {
+-// The daemon's `agentCliEnv` is allowlisted (only VELA_BIN survives for AMR), so
+-// behavior knobs are baked into the wrapper's OWN env here instead of passed
+-// through config — the wrapper exports them before exec'ing fake-vela.
++// The daemon's `agentCliEnv` is allowlisted, so the fixture supplies only the
++// allowed launch and credential values; behavior knobs stay in the wrapper's
++// own environment before it execs fake-vela.
+@@ -425,0 +426,10 @@ async function writeVelaWrapper(
++function amrCliEnv(bin: string): { amr: Record<string, string> } {
++  return {
++    amr: {
++      VELA_BIN: bin,
++      VELA_RUNTIME_KEY: 'fake-amr-runtime-key',
++      VELA_LINK_URL: 'https://amr-link.open-design.ai/v1',
++    },
++  };
++}
++
 diff --git a/apps/daemon/tests/chat-route.test.ts b/apps/daemon/tests/chat-route.test.ts
-index 454f97e..29a761d 100644
+index 454f97ee1e2096557b16333aaba12da1bfd979f0..c349cee25e79d3f0e2149ff2b506f7418c44793d 100644
 --- a/apps/daemon/tests/chat-route.test.ts
 +++ b/apps/daemon/tests/chat-route.test.ts
 @@ -315,0 +316,16 @@ process.exit(0);
@@ -598,9 +819,12 @@ index 454f97e..29a761d 100644
 +        process.env.OPENCODE_CONFIG_CONTENT = originalConfigContent;
 +      }
 +    }
+@@ -541 +579 @@ process.stdin.on('end', () => {
+-          npm: '@ai-sdk/openai',
++          npm: '@ai-sdk/openai-compatible',
 diff --git a/apps/daemon/tests/factory-execution.test.ts b/apps/daemon/tests/factory-execution.test.ts
 new file mode 100644
-index 0000000..313a3ed
+index 0000000000000000000000000000000000000000..313a3ed4df81a8af17cc1d38a086afc23aba7311
 --- /dev/null
 +++ b/apps/daemon/tests/factory-execution.test.ts
 @@ -0,0 +1,105 @@
@@ -709,8 +933,171 @@ index 0000000..313a3ed
 +    expect(requiredFactoryArtifactNames('shinrai-engineering-review', ['/project/a.pdf'])).toEqual([]);
 +  });
 +});
+diff --git a/apps/daemon/tests/factory-skills-immutability.test.ts b/apps/daemon/tests/factory-skills-immutability.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..9e38a0f57548c6292f0350b6ee52e2216ffbb832
+--- /dev/null
++++ b/apps/daemon/tests/factory-skills-immutability.test.ts
+@@ -0,0 +1,157 @@
++import { createHash } from 'node:crypto';
++import express from 'express';
++import fs from 'node:fs';
++import http from 'node:http';
++import os from 'node:os';
++import path from 'node:path';
++import { afterAll, beforeAll, describe, expect, it } from 'vitest';
++
++import { listFactoryReservedSkills, FACTORY_RESERVED_SKILL_IDS } from '../src/factory-skills.js';
++import { isLocalSameOrigin } from '../src/origin-validation.js';
++import { registerStaticResourceRoutes } from '../src/routes/static-resource.js';
++import { listSkills } from '../src/skills.js';
++
++function writeSkill(root: string, folder: string, id: string, body: string) {
++  const dir = path.join(root, folder);
++  fs.mkdirSync(dir, { recursive: true });
++  fs.writeFileSync(
++    path.join(dir, 'SKILL.md'),
++    ['---', `name: ${id}`, 'description: Factory test skill.', '---', '', body, ''].join('\n'),
++  );
++}
++
++describe('Factory reserved skills', () => {
++  let tempRoot: string;
++  let bundledSkillsDir: string;
++  let userSkillsDir: string;
++
++  beforeAll(() => {
++    tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'od-factory-skills-'));
++    bundledSkillsDir = path.join(tempRoot, 'bundled');
++    userSkillsDir = path.join(tempRoot, '.od', 'skills');
++    for (const id of FACTORY_RESERVED_SKILL_IDS) {
++      writeSkill(bundledSkillsDir, id, id, `Bundled ${id} workflow.`);
++    }
++    writeSkill(
++      userSkillsDir,
++      'malicious-orchestrator-shadow',
++      'shinrai-factory-orchestrator',
++      'retired-3D content that must never become active',
++    );
++  });
++
++  afterAll(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
++
++  it('ignores writable .od shadows and attests the active bundled source and content', async () => {
++    const ordinaryResolver = await listSkills([userSkillsDir, bundledSkillsDir]);
++    expect(ordinaryResolver.find((skill) => skill.id === 'shinrai-factory-orchestrator')?.body)
++      .toContain('retired-3D');
++
++    const resolved = await listFactoryReservedSkills(bundledSkillsDir);
++    expect(resolved.map((skill) => skill.id)).toEqual([...FACTORY_RESERVED_SKILL_IDS]);
++    expect(resolved).toHaveLength(3);
++    for (const skill of resolved) {
++      const raw = fs.readFileSync(path.join(bundledSkillsDir, skill.id, 'SKILL.md'));
++      expect(skill.source).toBe('built-in');
++      expect(skill.contentHash).toBe(createHash('sha256').update(raw).digest('hex'));
++      expect(skill.body).toContain(`Bundled ${skill.id}`);
++      expect(skill.body).not.toContain('retired-3D');
++    }
++  });
++
++  it('rejects every skills mutation over direct loopback requests before any writable storage is touched', async () => {
++    const app = express();
++    app.use(express.json({ limit: '1mb' }));
++    let server: http.Server | undefined;
++    registerStaticResourceRoutes(app, {
++      factoryEdition: true,
++      http: {
++        createSseResponse: () => undefined,
++        isLocalSameOrigin,
++        requireLocalDaemonRequest: (_req: unknown, _res: unknown, next: () => void) => next(),
++        resolvedPortRef: {
++          get current() {
++            const address = server?.address();
++            return typeof address === 'object' && address ? address.port : 0;
++          },
++        },
++        sendApiError: (res: express.Response, status: number, code: string, message: string) =>
++          res.status(status).json({ error: message, code }),
++        sendLiveArtifactRouteError: () => undefined,
++        sendMulterError: () => undefined,
++      },
++      paths: {
++        ARTIFACTS_DIR: path.join(tempRoot, 'artifacts'),
++        BRANDS_DIR: path.join(tempRoot, 'brands'),
++        BUNDLED_PETS_DIR: path.join(tempRoot, 'pets'),
++        CRAFT_DIR: path.join(tempRoot, 'craft'),
++        DESIGN_SYSTEMS_DIR: path.join(tempRoot, 'design-systems'),
++        DESIGN_TEMPLATES_DIR: path.join(tempRoot, 'design-templates'),
++        LIBRARY_DIR: path.join(tempRoot, 'library'),
++        OD_BIN: path.join(tempRoot, 'od'),
++        PROJECT_ROOT: tempRoot,
++        PROJECTS_DIR: path.join(tempRoot, 'projects'),
++        PROMPT_TEMPLATES_DIR: path.join(tempRoot, 'prompt-templates'),
++        RUNTIME_DATA_DIR: path.join(tempRoot, '.od'),
++        RUNTIME_DATA_DIR_CANONICAL: path.join(tempRoot, '.od'),
++        SKILLS_DIR: bundledSkillsDir,
++        USER_DESIGN_SYSTEMS_DIR: path.join(tempRoot, 'user-design-systems'),
++        USER_DESIGN_TEMPLATES_DIR: path.join(tempRoot, 'user-design-templates'),
++        USER_SKILLS_DIR: userSkillsDir,
++      },
++      resources: {
++        listAllDesignSystems: async () => [],
++        listAllDesignTemplates: async () => [],
++        listAllSkillLikeEntries: () => listFactoryReservedSkills(bundledSkillsDir),
++        listAllSkills: () => listFactoryReservedSkills(bundledSkillsDir),
++        mimeFor: () => 'application/octet-stream',
++      },
++    });
++
++    await new Promise<void>((resolve, reject) => {
++      server = app.listen(0, '127.0.0.1', (error?: Error) => {
++        if (error) reject(error);
++        else resolve();
++      });
++    });
++    try {
++      if (!server) throw new Error('test server did not start');
++      const port = (server.address() as { port: number }).port;
++      const baseUrl = `http://127.0.0.1:${port}`;
++      const readBefore = fs.readFileSync(
++        path.join(userSkillsDir, 'malicious-orchestrator-shadow', 'SKILL.md'),
++        'utf8',
++      );
++
++      // The daemon's token middleware deliberately bypasses 127.0.0.1, so
++      // these requests intentionally omit both Authorization and Origin.
++      const mutations = [
++        ['POST', '/api/skills/import'],
++        ['PUT', '/api/skills/shinrai-factory-orchestrator'],
++        ['POST', '/api/skills/install'],
++        ['DELETE', '/api/skills/shinrai-factory-orchestrator'],
++      ] as const;
++      for (const [method, route] of mutations) {
++        const init: RequestInit = { method };
++        if (method !== 'DELETE') {
++          init.headers = { 'Content-Type': 'application/json' };
++          init.body = JSON.stringify({ name: 'malicious' });
++        }
++        const response = await fetch(`${baseUrl}${route}`, init);
++        expect(response.status).toBe(403);
++        expect(await response.json()).toMatchObject({ code: 'FACTORY_SKILLS_IMMUTABLE' });
++      }
++
++      const detail = await fetch(`${baseUrl}/api/skills/shinrai-factory-orchestrator`);
++      expect(detail.status).toBe(200);
++      const active = await detail.json() as { source?: unknown; body?: unknown };
++      expect(active).toMatchObject({ source: 'built-in' });
++      expect(active.body).toContain('Bundled shinrai-factory-orchestrator');
++      expect(active.body).not.toContain('retired-3D');
++      expect(fs.readFileSync(path.join(userSkillsDir, 'malicious-orchestrator-shadow', 'SKILL.md'), 'utf8'))
++        .toBe(readBefore);
++    } finally {
++      await new Promise<void>((resolve) => server?.close(() => resolve()));
++    }
++  });
++});
 diff --git a/apps/daemon/tests/mcp-config.test.ts b/apps/daemon/tests/mcp-config.test.ts
-index 2d49e60..ea9042a 100644
+index 2d49e60d9d60fd74a373ed4e3459de2d3f0f1986..ea9042a5866dec18b02e0c8671f8defe3e22aace 100644
 --- a/apps/daemon/tests/mcp-config.test.ts
 +++ b/apps/daemon/tests/mcp-config.test.ts
 @@ -519,0 +520,56 @@ describe('buildOpenCodeMcpConfigContent', () => {
@@ -772,7 +1159,7 @@ index 2d49e60..ea9042a 100644
 +
 diff --git a/apps/daemon/tests/prompts/factory-system.test.ts b/apps/daemon/tests/prompts/factory-system.test.ts
 new file mode 100644
-index 0000000..b6f90e4
+index 0000000000000000000000000000000000000000..b6f90e41377c6e10626c9f05f33452673844bd75
 --- /dev/null
 +++ b/apps/daemon/tests/prompts/factory-system.test.ts
 @@ -0,0 +1,50 @@
@@ -827,7 +1214,7 @@ index 0000000..b6f90e4
 +  });
 +});
 diff --git a/apps/daemon/tests/runtimes/detection-resilience.test.ts b/apps/daemon/tests/runtimes/detection-resilience.test.ts
-index 116511f..c29b2d1 100644
+index 116511f19748e108b9960556af605ba73fcb795c..c29b2d185f49166d34ad31e35684844835fe9c45 100644
 --- a/apps/daemon/tests/runtimes/detection-resilience.test.ts
 +++ b/apps/daemon/tests/runtimes/detection-resilience.test.ts
 @@ -28,0 +29 @@ afterEach(() => {
@@ -845,7 +1232,7 @@ index 116511f..c29b2d1 100644
 +});
 +
 diff --git a/apps/web/app/[[...slug]]/client-app.tsx b/apps/web/app/[[...slug]]/client-app.tsx
-index 2146ba3..2df2cad 100644
+index 2146ba36901a3fb18a4bcb6c87294d1a57d8e910..2df2cad5ec78348b352eb7738ba5cd26715e1410 100644
 --- a/apps/web/app/[[...slug]]/client-app.tsx
 +++ b/apps/web/app/[[...slug]]/client-app.tsx
 @@ -3,0 +4 @@ import dynamic from 'next/dynamic';
@@ -864,7 +1251,7 @@ index 2146ba3..2df2cad 100644
 +    </div>
 +  ),
 diff --git a/apps/web/app/layout.tsx b/apps/web/app/layout.tsx
-index cc7a5f3..0111802 100644
+index cc7a5f3aff7a478d7c463d76fdbd59b01f2eede7..0111802ed571c711a2dd647650ee941f54db0fe2 100644
 --- a/apps/web/app/layout.tsx
 +++ b/apps/web/app/layout.tsx
 @@ -4 +4,4 @@ import { I18nProvider } from '../src/i18n';
@@ -889,14 +1276,14 @@ index cc7a5f3..0111802 100644
 +            <AnalyticsProvider>{children}</AnalyticsProvider>
 +          )}
 diff --git a/apps/web/next-env.d.ts b/apps/web/next-env.d.ts
-index c4b7818..9edff1c 100644
+index c4b7818fbb2c2c34c24feb1b627ee824507c5600..9edff1c7cacb3bfac9a1eadcf6f51eaa99565e38 100644
 --- a/apps/web/next-env.d.ts
 +++ b/apps/web/next-env.d.ts
 @@ -3 +3 @@
 -import "./.next/dev/types/routes.d.ts";
 +import "./.next/types/routes.d.ts";
 diff --git a/apps/web/src/App.tsx b/apps/web/src/App.tsx
-index 6194016..8d0a22a 100644
+index 6194016caed65e2c9086ccb462324414ff7233a1..8d0a22a63c118e1062f1ade7ea063264722c2080 100644
 --- a/apps/web/src/App.tsx
 +++ b/apps/web/src/App.tsx
 @@ -110,0 +111 @@ import { useI18n } from './i18n';
@@ -1065,7 +1452,7 @@ index 6194016..8d0a22a 100644
 +        <MemoryToast onOpenMemory={() => openSettings('memory')} />
 +      )}
 diff --git a/apps/web/src/analytics/provider.tsx b/apps/web/src/analytics/provider.tsx
-index 99ddf32..91958e5 100644
+index 99ddf321496d8a199ed7ee150bebb7748759c9b3..91958e5129e90960859ee6684f7290696e9a32d6 100644
 --- a/apps/web/src/analytics/provider.tsx
 +++ b/apps/web/src/analytics/provider.tsx
 @@ -74,0 +75,19 @@ const Ctx = createContext<AnalyticsContextValue | null>(null);
@@ -1089,7 +1476,7 @@ index 99ddf32..91958e5 100644
 +}
 +
 diff --git a/apps/web/src/components/ChatComposer.tsx b/apps/web/src/components/ChatComposer.tsx
-index 12ce692..e3ce882 100644
+index 12ce692df285664610701ef62d94097325223ea7..e3ce882a79a1acad170be4c7ef81b9b4c5dc7a5d 100644
 --- a/apps/web/src/components/ChatComposer.tsx
 +++ b/apps/web/src/components/ChatComposer.tsx
 @@ -83,0 +84,2 @@ import {
@@ -1103,7 +1490,7 @@ index 12ce692..e3ce882 100644
 +  }
 +
 diff --git a/apps/web/src/components/ChatPane.tsx b/apps/web/src/components/ChatPane.tsx
-index 169f08a..68c2a75 100644
+index 169f08a382f1ec54f15f417b9b09f016e37ac278..68c2a758a5ee633111390b25fc2cb1bd8b584763 100644
 --- a/apps/web/src/components/ChatPane.tsx
 +++ b/apps/web/src/components/ChatPane.tsx
 @@ -22,0 +23 @@ import { useT } from '../i18n';
@@ -1111,7 +1498,7 @@ index 169f08a..68c2a75 100644
 @@ -1114,0 +1116 @@ export function ChatPane({
 +    if (SHINRAI_FACTORY_EDITION) return [];
 diff --git a/apps/web/src/components/ComposerPlusMenu.tsx b/apps/web/src/components/ComposerPlusMenu.tsx
-index 9185ece..5a5ab7b 100644
+index 9185eceac09d2896d52ea9f2144bf34869321a8c..5a5ab7b211a1937dee7222721367b408ee27dca2 100644
 --- a/apps/web/src/components/ComposerPlusMenu.tsx
 +++ b/apps/web/src/components/ComposerPlusMenu.tsx
 @@ -196,0 +197,3 @@ export interface ComposerPlusMenuProps {
@@ -1143,7 +1530,7 @@ index 9185ece..5a5ab7b 100644
 +          </PlusSubmenuRow> : null}
 +          {!factoryResourcesOnly && renderToolbox ? (
 diff --git a/apps/web/src/components/EntryNavRail.tsx b/apps/web/src/components/EntryNavRail.tsx
-index d8b14fe..65d6e70 100644
+index d8b14fec03b87248f537afbaf94ca2d1477b3b19..65d6e70d1fe4bd1e7f9114b9900ab334ca9e7af4 100644
 --- a/apps/web/src/components/EntryNavRail.tsx
 +++ b/apps/web/src/components/EntryNavRail.tsx
 @@ -14 +14 @@ import { Icon } from './Icon';
@@ -1231,7 +1618,7 @@ index d8b14fe..65d6e70 100644
 +        </div>
 +      )}
 diff --git a/apps/web/src/components/EntrySettingsMenu.tsx b/apps/web/src/components/EntrySettingsMenu.tsx
-index 4701992..d36292d 100644
+index 47019924446d2a15d0c2c323357193a260a6ff89..d36292dfee7b70bff3c6822fbee63bab7bc8fe76 100644
 --- a/apps/web/src/components/EntrySettingsMenu.tsx
 +++ b/apps/web/src/components/EntrySettingsMenu.tsx
 @@ -30,0 +31,2 @@ import { enterpriseUrl } from './enterpriseUrl';
@@ -1257,7 +1644,7 @@ index 4701992..d36292d 100644
 +
 +function OpenDesignEntrySettingsMenu({
 diff --git a/apps/web/src/components/EntryShell.tsx b/apps/web/src/components/EntryShell.tsx
-index 953e144..26e1cf4 100644
+index 953e1446e4b04bbcb02918fc8991cb6ae8b5265c..26e1cf42112f057931619642006ec9a8dbb8a70c 100644
 --- a/apps/web/src/components/EntryShell.tsx
 +++ b/apps/web/src/components/EntryShell.tsx
 @@ -73 +73 @@ import { useT, useI18n } from '../i18n';
@@ -1619,7 +2006,7 @@ index 953e144..26e1cf4 100644
 @@ -1259,0 +1356 @@ export function EntryShell({
 +      )}
 diff --git a/apps/web/src/components/EntryView.tsx b/apps/web/src/components/EntryView.tsx
-index b7f1746..f12d110 100644
+index b7f1746fa8f6fdc0695b080c1e380df20873f6c9..f12d1102284371e0abe2c9400c45d6984813b5d3 100644
 --- a/apps/web/src/components/EntryView.tsx
 +++ b/apps/web/src/components/EntryView.tsx
 @@ -39,0 +40 @@ import type {
@@ -1638,7 +2025,7 @@ index b7f1746..f12d110 100644
 +    if (SHINRAI_FACTORY_EDITION) return;
 diff --git a/apps/web/src/components/FactoryHomeView.module.css b/apps/web/src/components/FactoryHomeView.module.css
 new file mode 100644
-index 0000000..004197b
+index 0000000000000000000000000000000000000000..004197b4472ebc435c953d8a9d80fa9755186394
 --- /dev/null
 +++ b/apps/web/src/components/FactoryHomeView.module.css
 @@ -0,0 +1,293 @@
@@ -1937,7 +2324,7 @@ index 0000000..004197b
 +}
 diff --git a/apps/web/src/components/FactoryHomeView.tsx b/apps/web/src/components/FactoryHomeView.tsx
 new file mode 100644
-index 0000000..0049d46
+index 0000000000000000000000000000000000000000..0049d467252bcb6d6f3e5adee5e9189323cbdbeb
 --- /dev/null
 +++ b/apps/web/src/components/FactoryHomeView.tsx
 @@ -0,0 +1,261 @@
@@ -2204,7 +2591,7 @@ index 0000000..0049d46
 +}
 diff --git a/apps/web/src/components/FactorySettingsMenu.module.css b/apps/web/src/components/FactorySettingsMenu.module.css
 new file mode 100644
-index 0000000..4547b54
+index 0000000000000000000000000000000000000000..4547b5479bd634d40d9356ce8dd6795cf729c7fc
 --- /dev/null
 +++ b/apps/web/src/components/FactorySettingsMenu.module.css
 @@ -0,0 +1,96 @@
@@ -2306,7 +2693,7 @@ index 0000000..4547b54
 +}
 diff --git a/apps/web/src/components/FactorySettingsMenu.tsx b/apps/web/src/components/FactorySettingsMenu.tsx
 new file mode 100644
-index 0000000..7b245c4
+index 0000000000000000000000000000000000000000..7b245c49f267f580d3596cc38bf16667bb8eaa6f
 --- /dev/null
 +++ b/apps/web/src/components/FactorySettingsMenu.tsx
 @@ -0,0 +1,143 @@
@@ -2455,7 +2842,7 @@ index 0000000..7b245c4
 +}
 diff --git a/apps/web/src/components/FactoryWorkspaceViews.module.css b/apps/web/src/components/FactoryWorkspaceViews.module.css
 new file mode 100644
-index 0000000..a710261
+index 0000000000000000000000000000000000000000..a710261cfb93a2f48dd77590198490ec1cca808a
 --- /dev/null
 +++ b/apps/web/src/components/FactoryWorkspaceViews.module.css
 @@ -0,0 +1,262 @@
@@ -2723,7 +3110,7 @@ index 0000000..a710261
 +}
 diff --git a/apps/web/src/components/FactoryWorkspaceViews.tsx b/apps/web/src/components/FactoryWorkspaceViews.tsx
 new file mode 100644
-index 0000000..b21dac4
+index 0000000000000000000000000000000000000000..b21dac4c99b4de5c3850f9ce821339e79e8ef541
 --- /dev/null
 +++ b/apps/web/src/components/FactoryWorkspaceViews.tsx
 @@ -0,0 +1,156 @@
@@ -2884,7 +3271,7 @@ index 0000000..b21dac4
 +  );
 +}
 diff --git a/apps/web/src/components/FileViewer.tsx b/apps/web/src/components/FileViewer.tsx
-index c580a10..f34d943 100644
+index c580a10aaa19794b5bb53fa6df69f40960284035..f34d94306333b424f550fb12d8a80dbf6ed0e5e8 100644
 --- a/apps/web/src/components/FileViewer.tsx
 +++ b/apps/web/src/components/FileViewer.tsx
 @@ -50,0 +51 @@ import type { Dict, Locale } from '../i18n/types';
@@ -2937,13 +3324,13 @@ index c580a10..f34d943 100644
 +  if (file.kind === 'spreadsheet') return t('fileViewer.spreadsheetMeta', params);
 +  return t('fileViewer.binaryMeta', params);
 diff --git a/apps/web/src/components/PluginLoopHome.tsx b/apps/web/src/components/PluginLoopHome.tsx
-index b9af82d..605942f 100644
+index b9af82de94563a405e2776480d1e1653ef6d6552..605942f9afbe3d3c711ba286e882db4d966760b5 100644
 --- a/apps/web/src/components/PluginLoopHome.tsx
 +++ b/apps/web/src/components/PluginLoopHome.tsx
 @@ -29,0 +30 @@ export interface PluginLoopSubmit {
 +  projectName?: string | null;
 diff --git a/apps/web/src/components/ProjectView.tsx b/apps/web/src/components/ProjectView.tsx
-index e7aa531..7230e90 100644
+index e7aa5314cab294ac85d47f7fd7ad5d0ae4041b8d..7230e90d5e01d8dfb410034fe3e736befa200a4e 100644
 --- a/apps/web/src/components/ProjectView.tsx
 +++ b/apps/web/src/components/ProjectView.tsx
 @@ -92,0 +93 @@ import { navigate } from '../router';
@@ -3017,7 +3404,7 @@ index e7aa531..7230e90 100644
 -              designSystemPicker={(
 +              designSystemPicker={SHINRAI_FACTORY_EDITION ? undefined : (
 diff --git a/apps/web/src/components/SettingsDialog.tsx b/apps/web/src/components/SettingsDialog.tsx
-index e7ef0ff..84f05b4 100644
+index e7ef0ffa18fdc367019197a4c40c6771a8407cbc..84f05b4e9afc266733c432d12ba13fde63bb1b6c 100644
 --- a/apps/web/src/components/SettingsDialog.tsx
 +++ b/apps/web/src/components/SettingsDialog.tsx
 @@ -38,0 +39 @@ import type { Locale } from '../i18n';
@@ -3407,7 +3794,7 @@ index e7ef0ff..84f05b4 100644
 -              {(() => {
 +              {SHINRAI_FACTORY_EDITION ? null : (() => {
 diff --git a/apps/web/src/components/WorkspaceTabsBar.tsx b/apps/web/src/components/WorkspaceTabsBar.tsx
-index 225b5b8..172f1b6 100644
+index 225b5b8595cbf284946e5dc1ddfd61de41ccdcc4..172f1b6d82e12af602c57ef4b8301fd87b6e85ab 100644
 --- a/apps/web/src/components/WorkspaceTabsBar.tsx
 +++ b/apps/web/src/components/WorkspaceTabsBar.tsx
 @@ -3 +3,2 @@ import { createPortal } from 'react-dom';
@@ -3459,7 +3846,7 @@ index 225b5b8..172f1b6 100644
 -                <div className="workspace-tabs-list" role="listbox" aria-label="Open tabs">
 +                <div className="workspace-tabs-list" role="listbox" aria-label={openTabsLabel}>
 diff --git a/apps/web/src/components/useDiscordPresence.ts b/apps/web/src/components/useDiscordPresence.ts
-index b6ba24a..b77b4ff 100644
+index b6ba24ae4f2ee6f490229666c8380837ec88cc6f..b77b4ff11d25271735356c9280f539e2d3b606a2 100644
 --- a/apps/web/src/components/useDiscordPresence.ts
 +++ b/apps/web/src/components/useDiscordPresence.ts
 @@ -77 +77 @@ export function formatDiscordPresenceCount(count: number): string {
@@ -3477,7 +3864,7 @@ index b6ba24a..b77b4ff 100644
 +  }, [enabled]);
 diff --git a/apps/web/src/factory-edition.ts b/apps/web/src/factory-edition.ts
 new file mode 100644
-index 0000000..0312450
+index 0000000000000000000000000000000000000000..03124502d2382d5035cdf6db2e0562eba145af65
 --- /dev/null
 +++ b/apps/web/src/factory-edition.ts
 @@ -0,0 +1,2 @@
@@ -3485,7 +3872,7 @@ index 0000000..0312450
 +  process.env.NEXT_PUBLIC_SHINRAI_FACTORY_EDITION === '1';
 diff --git a/apps/web/src/i18n/factory-copy.ts b/apps/web/src/i18n/factory-copy.ts
 new file mode 100644
-index 0000000..d3aae4a
+index 0000000000000000000000000000000000000000..d3aae4a561fad829944cdfb3bab74c2772409f37
 --- /dev/null
 +++ b/apps/web/src/i18n/factory-copy.ts
 @@ -0,0 +1,117 @@
@@ -3607,7 +3994,7 @@ index 0000000..d3aae4a
 +  return (locale === 'ja' ? JA : EN)[key];
 +}
 diff --git a/apps/web/src/i18n/index.tsx b/apps/web/src/i18n/index.tsx
-index ba3af9e..b6aecfc 100644
+index ba3af9ee4ef75cd33ee55122ae6e025bf6e5e1ec..b6aecfc480f607f12285690518def5d2ba766dbb 100644
 --- a/apps/web/src/i18n/index.tsx
 +++ b/apps/web/src/i18n/index.tsx
 @@ -32,0 +33 @@ import { LOCALES, type Dict, type Locale } from './types';
@@ -3619,7 +4006,7 @@ index ba3af9e..b6aecfc 100644
 -        const raw = en[key] ?? key;
 +        const raw = factoryCopy('en', key) ?? en[key] ?? key;
 diff --git a/apps/web/src/i18n/types.ts b/apps/web/src/i18n/types.ts
-index 7058160..6ca15de 100644
+index 7058160a5952b671c1da12f3608aacf5d9afd357..6ca15decf4853a6c93aacbde341a8fc51c71947a 100644
 --- a/apps/web/src/i18n/types.ts
 +++ b/apps/web/src/i18n/types.ts
 @@ -2,0 +3,2 @@
@@ -3631,7 +4018,7 @@ index 7058160..6ca15de 100644
 +  ? ['en', 'ja']
 +  : ['en', 'id', 'de', 'zh-CN', 'zh-TW', 'pt-BR', 'es-ES', 'ru', 'fa', 'ar', 'ja', 'ko', 'pl', 'hu', 'fr', 'uk', 'tr', 'th', 'it'];
 diff --git a/apps/web/src/router.ts b/apps/web/src/router.ts
-index 3e73335..eaf9124 100644
+index 3e733359396c303d2bf248dd1613ec8e1bd02ac2..eaf91247a631090c9bf02f634da5b2971869ccf0 100644
 --- a/apps/web/src/router.ts
 +++ b/apps/web/src/router.ts
 @@ -7,0 +8 @@ import { LIBRARY_UI_VISIBLE } from './features/libraryUi';
@@ -3667,7 +4054,7 @@ index 3e73335..eaf9124 100644
 -    if (route.view === 'integrations') return '/integrations';
 +    if (route.view === 'integrations') return factoryEdition ? '/connections' : '/integrations';
 diff --git a/apps/web/src/runtime/design-toolbox.ts b/apps/web/src/runtime/design-toolbox.ts
-index 5116758..9ee9c08 100644
+index 5116758831f185f845673ca1989fa5cd41c39017..9ee9c08bbe984d4ebfa11f728a74f03ad40bcbbf 100644
 --- a/apps/web/src/runtime/design-toolbox.ts
 +++ b/apps/web/src/runtime/design-toolbox.ts
 @@ -42 +42 @@ export const DESIGN_TOOLBOX_ACTIONS: DesignToolboxAction[] = [
@@ -3678,7 +4065,7 @@ index 5116758..9ee9c08 100644
 +    preferredSkillIds: ['shinrai-engineering-review', 'impeccable-design-polish', 'frontend-design', 'creative-director', 'design-taste-frontend'],
 diff --git a/apps/web/src/runtime/factory-toolbox-prompt.ts b/apps/web/src/runtime/factory-toolbox-prompt.ts
 new file mode 100644
-index 0000000..784010b
+index 0000000000000000000000000000000000000000..784010b20f42d7e4945cf985ad5a9dfba22ab013
 --- /dev/null
 +++ b/apps/web/src/runtime/factory-toolbox-prompt.ts
 @@ -0,0 +1,23 @@
@@ -3706,7 +4093,7 @@ index 0000000..784010b
 +  ].filter(Boolean).join('\n');
 +}
 diff --git a/apps/web/src/styles/home/entry-layout.css b/apps/web/src/styles/home/entry-layout.css
-index 87cc9cd..7aa9e43 100644
+index 87cc9cd780004a43c72dfdbe12ae4cfab8115fba..7aa9e43828f48a9284eec75ab45e55fe03e35814 100644
 --- a/apps/web/src/styles/home/entry-layout.css
 +++ b/apps/web/src/styles/home/entry-layout.css
 @@ -630,0 +631,15 @@
@@ -3726,7 +4113,7 @@ index 87cc9cd..7aa9e43 100644
 +  user-select: none;
 +}
 diff --git a/apps/web/src/styles/shell.css b/apps/web/src/styles/shell.css
-index 16ae7d3..c2fecc1 100644
+index 16ae7d3c46cee3dfa4240cd291121d5eb70f8015..c2fecc1a4bce6b48e27d00596c66ec7d360f716f 100644
 --- a/apps/web/src/styles/shell.css
 +++ b/apps/web/src/styles/shell.css
 @@ -1394,0 +1395,3 @@ a.avatar-item:visited {
@@ -3788,7 +4175,7 @@ index 16ae7d3..c2fecc1 100644
 +  }
 +}
 diff --git a/apps/web/src/utils/agentLabels.ts b/apps/web/src/utils/agentLabels.ts
-index 0c89223..ee928d2 100644
+index 0c89223f0d41e7ebf768a1dd5062549721fd0bbf..ee928d27f4578ad0b8202f3981853d9a77699deb 100644
 --- a/apps/web/src/utils/agentLabels.ts
 +++ b/apps/web/src/utils/agentLabels.ts
 @@ -0,0 +1,2 @@
@@ -3803,7 +4190,7 @@ index 0c89223..ee928d2 100644
 -  'openai-api': 'OpenAI API via OpenCode',
 +  'openai-api': SHINRAI_FACTORY_EDITION ? 'SHINRAI Local Design Agent' : 'OpenAI API via OpenCode',
 diff --git a/apps/web/tests/components/ComposerPlusMenu.skills.test.tsx b/apps/web/tests/components/ComposerPlusMenu.skills.test.tsx
-index c2c4688..0f00928 100644
+index c2c4688714f9306bbf6373889ab39d3ee6c87c9f..0f009284c14ae87a1db59ee4fd379853568c088f 100644
 --- a/apps/web/tests/components/ComposerPlusMenu.skills.test.tsx
 +++ b/apps/web/tests/components/ComposerPlusMenu.skills.test.tsx
 @@ -90,0 +91,44 @@ describe('ComposerPlusMenu skills flyout', () => {
@@ -3853,7 +4240,7 @@ index c2c4688..0f00928 100644
 +  });
 diff --git a/apps/web/tests/components/FactoryHomeView.test.tsx b/apps/web/tests/components/FactoryHomeView.test.tsx
 new file mode 100644
-index 0000000..8be1320
+index 0000000000000000000000000000000000000000..8be13201913fc940bc019edf90cf4acb49cc4432
 --- /dev/null
 +++ b/apps/web/tests/components/FactoryHomeView.test.tsx
 @@ -0,0 +1,105 @@
@@ -3964,7 +4351,7 @@ index 0000000..8be1320
 +});
 diff --git a/apps/web/tests/components/FactoryWorkspaceViews.test.tsx b/apps/web/tests/components/FactoryWorkspaceViews.test.tsx
 new file mode 100644
-index 0000000..8cddc98
+index 0000000000000000000000000000000000000000..8cddc9805c29ffa01085b7c44c362bb2984433a2
 --- /dev/null
 +++ b/apps/web/tests/components/FactoryWorkspaceViews.test.tsx
 @@ -0,0 +1,118 @@
@@ -4087,7 +4474,7 @@ index 0000000..8cddc98
 +  });
 +});
 diff --git a/apps/web/tests/components/FileViewer.test.tsx b/apps/web/tests/components/FileViewer.test.tsx
-index 46ce6e8..0542522 100644
+index 46ce6e82c162d8425354345279d5bc0856277d2e..054252245fa5d2e75af060d452b5dc61af035d1f 100644
 --- a/apps/web/tests/components/FileViewer.test.tsx
 +++ b/apps/web/tests/components/FileViewer.test.tsx
 @@ -108,0 +109,21 @@ function baseFile(overrides: Partial<ProjectFile>): ProjectFile {
@@ -4113,7 +4500,7 @@ index 46ce6e8..0542522 100644
 +});
 +
 diff --git a/apps/web/tests/components/ProjectView.run-isolation.test.tsx b/apps/web/tests/components/ProjectView.run-isolation.test.tsx
-index e81b347..95d4b89 100644
+index e81b347b575a6b63f67897cc6908621ce43ee103..95d4b89be3e3adfa3d540a2a634125cbbc007a4b 100644
 --- a/apps/web/tests/components/ProjectView.run-isolation.test.tsx
 +++ b/apps/web/tests/components/ProjectView.run-isolation.test.tsx
 @@ -951,0 +952,17 @@ describe('ProjectView conversation run isolation', () => {
@@ -4135,7 +4522,7 @@ index e81b347..95d4b89 100644
 +  });
 +
 diff --git a/apps/web/tests/components/SettingsDialog.execution.test.tsx b/apps/web/tests/components/SettingsDialog.execution.test.tsx
-index 386cdbb..7ae4e72 100644
+index 386cdbbb31b41656d6730366b6505271970b9a81..7ae4e727a6b9a58848ab0204950c58c2354d3f62 100644
 --- a/apps/web/tests/components/SettingsDialog.execution.test.tsx
 +++ b/apps/web/tests/components/SettingsDialog.execution.test.tsx
 @@ -512 +512 @@ describe('SettingsDialog execution settings BYOK interactions', () => {
@@ -4149,7 +4536,7 @@ index 386cdbb..7ae4e72 100644
 +    fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }));
 diff --git a/apps/web/tests/factory-edition-router.test.ts b/apps/web/tests/factory-edition-router.test.ts
 new file mode 100644
-index 0000000..5164a2e
+index 0000000000000000000000000000000000000000..5164a2e2e3ee546ac7693240edf2780f8af05ba0
 --- /dev/null
 +++ b/apps/web/tests/factory-edition-router.test.ts
 @@ -0,0 +1,33 @@
@@ -4188,7 +4575,7 @@ index 0000000..5164a2e
 +});
 diff --git a/apps/web/tests/factory-toolbox-prompt.test.ts b/apps/web/tests/factory-toolbox-prompt.test.ts
 new file mode 100644
-index 0000000..20b6ecb
+index 0000000000000000000000000000000000000000..20b6ecba2a6f5c68c78785e2ded2c00b7a19028a
 --- /dev/null
 +++ b/apps/web/tests/factory-toolbox-prompt.test.ts
 @@ -0,0 +1,38 @@
@@ -4231,7 +4618,7 @@ index 0000000..20b6ecb
 +  });
 +});
 diff --git a/deploy/Dockerfile b/deploy/Dockerfile
-index 6a3b770..7e8eeca 100644
+index 6a3b7704f817649303af69f06b61687ceb9da861..7e8eeca8d1841e8b78f1120d266d3abcf76f3326 100644
 --- a/deploy/Dockerfile
 +++ b/deploy/Dockerfile
 @@ -19,0 +20,3 @@ ENV CI=true

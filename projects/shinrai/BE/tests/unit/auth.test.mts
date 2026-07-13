@@ -263,6 +263,27 @@ test("requireAuth: valid token with tid sets userId=sub and tenantId=tid, calls 
     assert.equal((res.locals as AuthedLocals).tenantId, "tenant-corp-0001");
 });
 
+test("requireAuth: every present invalid prd claim is rejected before next", () => {
+    for (const prd of ["factory", "rogue", ["corporate"], null, { product: "corporate" }]) {
+        const token = jwt.sign({ sub: "u", tid: "t", prd }, SECRET, { algorithm: ALGO });
+        const res = fakeRes();
+        const next = nextSpy();
+        requireAuth(fakeReq({ authorization: `Bearer ${token}` }), asRes(res), next);
+        assert.equal(next.calls, 0);
+        assert.equal(res.statusCode, 401);
+        assert.match((res.body as { message: string }).message, /invalid product claim/);
+    }
+});
+
+test("requireAuth: a legacy token with no prd remains accepted", () => {
+    const token = jwt.sign({ sub: "legacy-user", tid: "legacy-tenant" }, SECRET, { algorithm: ALGO });
+    const res = fakeRes();
+    const next = nextSpy();
+    requireAuth(fakeReq({ authorization: `Bearer ${token}` }), asRes(res), next);
+    assert.equal(next.calls, 1);
+    assert.equal((res.locals as AuthedLocals).tenantId, "legacy-tenant");
+});
+
 test("requireAuth: legacy token without tid falls back tenantId=sub", () => {
     const token = jwt.sign({ sub: "tenant-edu-0001" }, SECRET, { algorithm: ALGO });
     const req = fakeReq({ authorization: `Bearer ${token}` });

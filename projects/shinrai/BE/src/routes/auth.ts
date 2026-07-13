@@ -50,6 +50,11 @@ function bearerIdentity(req: Request): { userId: string; email: string } | null 
     try {
         const payload = jwt.verify(raw.slice(7), jwtSecret(), { algorithms: ["HS256"] }) as JwtPayload;
         if (typeof payload.sub !== "string" || payload.sub.length === 0) return null;
+        // Rich Core tokens carry `prd`; legacy tokens intentionally do not.
+        // A present claim is an authorization boundary, not advisory metadata.
+        if (Object.prototype.hasOwnProperty.call(payload, "prd") && !isProduct((payload as Record<string, unknown>).prd)) {
+            return null;
+        }
         const email =
             typeof payload.email === "string" && payload.email.length > 0 ? payload.email : payload.sub;
         return { userId: payload.sub, email };
@@ -95,10 +100,20 @@ function rateLimited(req: Request, res: Response): boolean {
 const DEMO_EMAIL = "user@shinrai.shristyverse.com";
 
 function requestedProduct(req: Request, bodyProduct: unknown): Product {
-    if (bodyProduct !== undefined) {
-        if (!isProduct(bodyProduct)) throw new InvalidProductError(bodyProduct);
-        return bodyProduct;
+    const bodySupplied = bodyProduct !== undefined;
+    const headerSupplied = Object.prototype.hasOwnProperty.call(req.headers, "x-shinrai-product");
+
+    if (bodySupplied && !isProduct(bodyProduct)) {
+        throw new InvalidProductError(bodyProduct);
     }
+    if (headerSupplied) {
+        const headerProduct = currentProduct(req);
+        if (bodySupplied && headerProduct !== bodyProduct) {
+            throw new InvalidProductError({ body: bodyProduct, header: req.headers["x-shinrai-product"] });
+        }
+        return headerProduct;
+    }
+    if (bodySupplied) return bodyProduct;
     return currentProduct(req);
 }
 
@@ -122,6 +137,16 @@ export function authRouter(): Router {
     router.post("/login", (req, res) => {
         if (rateLimited(req, res)) return;
         const body = (req.body || {}) as { email?: string; password?: string; product?: string };
+        let product: Product;
+        try {
+            product = requestedProduct(req, body.product);
+        } catch (e) {
+            if (e instanceof InvalidProductError) {
+                res.status(400).json({ error: "invalid_product", message: e.message });
+                return;
+            }
+            throw e;
+        }
         const email = (body.email || "").trim().toLowerCase();
         const password = body.password || "";
         if (!email || !password) {
@@ -131,19 +156,6 @@ export function authRouter(): Router {
         if (demoOnlyAuth && email !== DEMO_EMAIL) {
             res.status(401).json({ error: "invalid_credentials" });
             return;
-        }
-
-        let product: Product;
-        try {
-            // Accept product in body for the login form (the FE sends the chosen cockpit).
-            // We still require the X-Shinrai-Product on subsequent calls; this just selects the membership.
-            product = requestedProduct(req, body.product);
-        } catch (e) {
-            if (e instanceof InvalidProductError) {
-                res.status(400).json({ error: "invalid_product", message: e.message });
-                return;
-            }
-            throw e;
         }
 
         const db = getDb();
@@ -184,20 +196,7 @@ export function authRouter(): Router {
     // email+pass against the shared demo workspace.
     router.post("/signup", (req, res) => {
         if (rateLimited(req, res)) return;
-        if (signupDisabled) {
-            res.setHeader("Cache-Control", "no-store");
-            res.status(403).json({ error: "signup_disabled", message: "signup is disabled for this deployment" });
-            return;
-        }
-
         const body = (req.body || {}) as { email?: string; password?: string; product?: string; displayName?: string };
-        const email = (body.email || "").trim().toLowerCase();
-        const password = body.password || "";
-        if (!email || !password || password.length < 6) {
-            res.status(400).json({ error: "bad_request", message: "valid email and password (>=6 chars) required" });
-            return;
-        }
-
         let product: Product;
         try {
             product = requestedProduct(req, body.product);
@@ -207,6 +206,18 @@ export function authRouter(): Router {
                 return;
             }
             throw e;
+        }
+        if (signupDisabled) {
+            res.setHeader("Cache-Control", "no-store");
+            res.status(403).json({ error: "signup_disabled", message: "signup is disabled for this deployment" });
+            return;
+        }
+
+        const email = (body.email || "").trim().toLowerCase();
+        const password = body.password || "";
+        if (!email || !password || password.length < 6) {
+            res.status(400).json({ error: "bad_request", message: "valid email and password (>=6 chars) required" });
+            return;
         }
 
         const db = getDb();

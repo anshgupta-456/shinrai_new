@@ -29,6 +29,22 @@ git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "repositor
 source_skills="$(find "$SKILLS_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort | paste -sd, -)"
 [[ "$source_skills" == "$EXPECTED_SKILLS" ]] || \
   die "unexpected Factory skill source catalogue: $source_skills"
+expected_skill_attestation="$(
+  FACTORY_SKILLS_DIR="$SKILLS_DIR" FACTORY_EXPECTED_SKILLS="$EXPECTED_SKILLS" node - <<'NODE'
+const { createHash } = require('node:crypto');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
+
+const root = process.env.FACTORY_SKILLS_DIR;
+const ids = process.env.FACTORY_EXPECTED_SKILLS.split(',');
+const skills = ids.map((id) => ({
+  id,
+  source: 'built-in',
+  contentHash: createHash('sha256').update(readFileSync(join(root, id, 'SKILL.md'))).digest('hex'),
+}));
+process.stdout.write(JSON.stringify(skills));
+NODE
+)"
 grep -q 'function applyAllState' "$DRAWING_REVIEW_TEMPLATE" || \
   die "drawing review template is missing deterministic state transitions"
 grep -q 'SHINRAI_REVIEW_DATA_START' "$DRAWING_REVIEW_TEMPLATE" || \
@@ -218,32 +234,50 @@ if ! grep -q 'SHINRAI Factory' <<<"$identity_html"; then
   die "Factory edition identity is missing from the rendered application"
 fi
 
-skills_json="$(docker exec shinrai-factory-open-design node -e '
-  fetch("http://127.0.0.1:7456/api/skills", {
-    headers: { Authorization: `Bearer ${process.env.OD_API_TOKEN}` },
-  })
-    .then((response) => {
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return response.text();
-    })
-    .then((body) => process.stdout.write(body))
-    .catch((error) => {
-      console.error(error.message);
-      process.exit(1);
-    });
-')"
-actual_skills="$(printf '%s' "$skills_json" | node -e '
-  let raw = "";
-  process.stdin.on("data", (chunk) => { raw += chunk; });
-  process.stdin.on("end", () => {
-    const payload = JSON.parse(raw);
-    const skills = Array.isArray(payload) ? payload : (payload.skills ?? []);
-    const ids = skills.map((skill) => String(skill.id ?? skill.name ?? "")).filter(Boolean).sort();
-    process.stdout.write(ids.join(","));
-  });
-')"
-[[ "$actual_skills" == "$EXPECTED_SKILLS" ]] || \
-  die "unexpected Factory skill catalogue: $actual_skills"
+runtime_skill_attestation="$(
+  docker exec -i \
+    -e "FACTORY_EXPECTED_SKILL_ATTESTATION=$expected_skill_attestation" \
+    shinrai-factory-open-design node - <<'NODE'
+const expected = JSON.parse(process.env.FACTORY_EXPECTED_SKILL_ATTESTATION || '[]');
+
+async function readJson(path) {
+  const response = await fetch(`http://127.0.0.1:7456${path}`);
+  if (!response.ok) throw new Error(`${path}: HTTP ${response.status}`);
+  return response.json();
+}
+
+async function main() {
+  // This intentionally omits Authorization. The daemon permits loopback
+  // desktop traffic, so the attestation must remain correct on that path.
+  const listing = await readJson('/api/skills');
+  const listed = Array.isArray(listing) ? listing : (listing.skills || []);
+  const listedIds = listed.map((skill) => String(skill.id || '')).filter(Boolean).sort();
+  const expectedIds = expected.map((skill) => skill.id).sort();
+  if (JSON.stringify(listedIds) !== JSON.stringify(expectedIds)) {
+    throw new Error(`unexpected Factory skill catalogue: ${listedIds.join(',')}`);
+  }
+
+  const actual = [];
+  for (const expectedSkill of expected) {
+    const skill = await readJson(`/api/skills/${encodeURIComponent(expectedSkill.id)}`);
+    if (skill.id !== expectedSkill.id) throw new Error(`skill id changed: ${expectedSkill.id}`);
+    if (skill.source !== expectedSkill.source) throw new Error(`skill source changed: ${expectedSkill.id}`);
+    if (skill.contentHash !== expectedSkill.contentHash) throw new Error(`skill content changed: ${expectedSkill.id}`);
+    if (typeof skill.body !== 'string' || skill.body.length === 0) {
+      throw new Error(`skill body is unavailable: ${expectedSkill.id}`);
+    }
+    actual.push({ id: skill.id, source: skill.source, contentHash: skill.contentHash });
+  }
+  process.stdout.write(JSON.stringify(actual));
+}
+
+main().catch((error) => {
+  console.error(error.message);
+  process.exit(1);
+});
+NODE
+)" || die "Factory skill source/content attestation failed"
+log "attested active Factory skills: $runtime_skill_attestation"
 
 factory_surface="$(docker exec shinrai-factory-open-design node -e '
   const headers = { Authorization: `Bearer ${process.env.OD_API_TOKEN}` };

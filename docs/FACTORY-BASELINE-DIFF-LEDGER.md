@@ -37,6 +37,14 @@ PR #4's review HMAC key lived under `/app/.od` and was readable by the same Unix
 
 The clean baseline has no review signing key loader, explicit-confirmation parser, confirmation mint/persistence record, 3D concept skill/catalogue entry, or 3D UI tab/button. Drawing review, Design workspace, and Engineering review remain active. Their outputs are editable, evidence-linked, and non-manufacturing; stale browser state outside `pending`, `revised`, or `rejected` is discarded. Issue #22 must supply an isolated human-approval signer and complete evidence binding before any downstream concept workflow can return.
 
+## PR #21 blocking-finding remediation
+
+This follow-up makes the three bundled `shinrai-*` skills immutable Factory edition assets. The patched daemon resolves the exact bundled files before any `/app/.od` user entry, and all static-resource create, update, install, and delete routes reject those reserved identifiers before authentication/origin handling. This keeps a loopback request without an `Origin` header from bypassing the immutable-resource boundary. The focused daemon regression creates a malicious user-side `shinrai-factory-orchestrator` shadow containing `retired-3D`, proves normal user resolution can see it, and then proves the Factory resolver and details API expose only the bundled content and SHA-256.
+
+The Factory deploy script now inspects the live container API and fails closed unless every active reserved skill reports `source: built-in`, the expected content SHA-256, and byte-for-byte bundled content. It no longer treats a sorted ID list as sufficient attestation. The strict patch replay check uses `--unidiff-zero --recount --whitespace=error-all`; the pinned `projects/Factory` gitlink remains at its clean baseline commit.
+
+Core product identity is additionally fail-closed: a present JWT `prd` must be exactly `corporate` or `education`; a legacy JWT with no `prd` remains intentionally accepted and defaults through the established Corporate behavior. Middleware returns before `next()` for every invalid present claim, switch-product therefore cannot mutate or mint from an invalid origin, and login/signup validate supplied body and `X-Shinrai-Product` values for validity and equality before credentials or database writes. Membership and account-namespace reads filter raw invalid SQLite product rows without mutation, so repeated reads are idempotent and valid rows remain visible.
+
 ## Shared Core hook allow-list
 
 | Path | Hunk-level justification |
@@ -56,11 +64,13 @@ The clean baseline has no review signing key loader, explicit-confirmation parse
 | `projects/shinrai/BE/src/lib/qwen9bDoc.ts` | Remove the stale CAD/RFQ purpose from the Qwen document prompt; preserve grounded Markdown conversion. |
 | `projects/shinrai/BE/src/lib/tenancy.ts` | Remove the unreachable Factory tenant prefix branch. |
 | `projects/shinrai/BE/src/routes/auth.ts` | Runtime-validate login and signup body products before authentication or writes, so retired/arbitrary values cannot resolve stale memberships or mint a Core JWT. |
-| `projects/shinrai/BE/tests/unit/routes_auth_product_validation.test.mts` | Prove retired/arbitrary login, signup, and switch requests return `400 invalid_product` without JWTs, user creation, or membership mutation, including a deliberately stale Factory membership row. |
+| `projects/shinrai/BE/src/middleware/auth.ts` | Reject every present non-Core JWT product claim before calling downstream middleware. Missing legacy product claims retain the pre-existing Corporate compatibility behavior. |
+| `projects/shinrai/BE/tests/unit/auth.test.mts` | Prove invalid string, array, null, and object JWT product claims return `401` and never call `next`; prove legacy missing claims remain accepted. |
+| `projects/shinrai/BE/tests/unit/routes_auth_product_validation.test.mts` | Prove retired/arbitrary login, signup, and switch requests return `400 invalid_product` without JWTs, user creation, or membership mutation, including invalid/mismatched/duplicate body-header products before credential verification and invalid-origin JWT claims. |
 | `projects/shinrai/BE/src/routes/internalRead.ts` | Reject retired Factory headers on the internal read channel. |
 | `projects/shinrai/BE/src/routes/oauth.ts` | Reject retired Factory OAuth state on the shared Core callback. |
 | `projects/shinrai/BE/tests/unit/consistency.test.mts` | Rename a local response-factory variable so the scope guard can reserve `factory` exclusively for intentional standalone references; test behavior is unchanged. |
-| `projects/shinrai/BE/tests/unit/shinraiDb.test.mts` | Update the demo-membership assertion from three products to the two remaining Core products and prove membership persistence rejects runtime-bypassed retired/arbitrary products. |
+| `projects/shinrai/BE/tests/unit/shinraiDb.test.mts` | Update the demo-membership assertion from three products to the two remaining Core products, prove membership persistence rejects runtime-bypassed retired/arbitrary products, and prove raw invalid membership/Google/IMAP rows are omitted while valid rows are preserved idempotently. |
 | `projects/shinrai/frontend/next.config.ts` | Add temporary redirects from `/factory` and `/factory/:path*` to the standalone Factory origin; no shared headers, rewrites, or styling change. |
 | `projects/shinrai/frontend/src/app/(shell)/[product]/approvals/page.tsx` | Remove the Factory compact/hidden-panel branches; retain the Corporate/Education approvals layout. |
 | `projects/shinrai/frontend/src/app/(shell)/[product]/assistant/page.tsx` | Remove Factory assistant copy, command-center branches, and hero exceptions; retain both Core assistants. |
@@ -103,6 +113,7 @@ The clean baseline has no review signing key loader, explicit-confirmation parse
 | `ops/campus-doctor.sh` | Replace six old Factory API/renderer/compiler/ingest/OCR checks with standalone app, proxy, and backup-integrity checks. |
 | `ops/systemd/shinrai-runtimes.service` | Remove Factory `:8805` from the Core runtime service description; executable behavior remains delegated to `ws-runtime-resync.sh`. |
 | `ops/verify-project-layout.sh` | Verify Corporate/Education pointer surfaces unchanged, verify the Factory gitlink/Open Design origin and reset assets, and reject surviving legacy Factory paths. |
+| `ops/ws-factory-open-design-deploy.sh` | Fail closed during deploy attestation unless the live Factory API reports each reserved skill's built-in source, deterministic bundled SHA-256, and exact bundled content. |
 | `ops/ws-bootstrap.sh` | Register the standalone backup as `ExecStartPre` and mirror the doctor check replacement; all other bootstrap behavior is unchanged. |
 | `ops/ws-genius-product-verify.sh` | Remove only Factory sidecar/env/`:8805` probes from the Core genius verification. |
 | `ops/ws-product-deploy.sh` | Remove old Factory VLM bridges and 12B vision startup from the Core product deploy path; ASR/OCR/Core deployment remains unchanged. |

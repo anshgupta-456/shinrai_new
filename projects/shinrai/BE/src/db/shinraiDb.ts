@@ -1430,20 +1430,31 @@ class ShinraiDatabase implements ShinraiDB {
             .run(cutoff);
     }
 
+    /**
+     * Product columns predate the two-SKU Core boundary and can contain stale
+     * rows injected by older deployments. Enumeration is a read boundary: omit
+     * invalid rows without mutating them, so repeated calls are idempotent and
+     * valid rows remain available while operators can quarantine the database.
+     */
+    private coreProductRows<T extends { product: unknown }>(rows: readonly T[]): Array<T & { product: Product }> {
+        return rows.filter((row): row is T & { product: Product } => isProduct(row.product));
+    }
+
     listGoogleAccountNamespaces(): { tenant_id: string; product: Product }[] {
         // BE-internal sync enumeration: ns KEYS only, never row data — the
-        // poller opens a proper ns handle per pair for everything else.
-        return this.db
+        // poller opens a proper ns handle per pair for everything else. Never
+        // cast stale database values back into the Core Product union.
+        return this.coreProductRows(this.db
             .prepare(`SELECT tenant_id, product FROM google_accounts ORDER BY tenant_id, product`)
-            .all() as { tenant_id: string; product: Product }[];
+            .all() as Array<{ tenant_id: string; product: unknown }>);
     }
 
     listImapAccountNamespaces(): { tenant_id: string; product: Product }[] {
         // BE-internal sync enumeration: ns KEYS only, never row data — the
         // poller opens a proper ns handle per pair for everything else.
-        return this.db
+        return this.coreProductRows(this.db
             .prepare(`SELECT tenant_id, product FROM imap_accounts ORDER BY tenant_id, product`)
-            .all() as { tenant_id: string; product: Product }[];
+            .all() as Array<{ tenant_id: string; product: unknown }>);
     }
 
     open(tenantId: string, product: Product): ShinraiHandle {
@@ -1510,9 +1521,9 @@ class ShinraiDatabase implements ShinraiDB {
     }
 
     listUserMemberships(userId: string): UserTenantRow[] {
-        return this.db
+        return this.coreProductRows(this.db
             .prepare(`SELECT * FROM user_tenants WHERE user_id = ?`)
-            .all(userId) as UserTenantRow[];
+            .all(userId) as Array<Omit<UserTenantRow, "product"> & { product: unknown }>);
     }
 
     addUserMembership(userId: string, tenantId: string, product: Product, role = "member"): void {

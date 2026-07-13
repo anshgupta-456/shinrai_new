@@ -12,7 +12,7 @@
  */
 import type { NextFunction, Request, Response } from "express";
 import jwt, { type JwtPayload } from "jsonwebtoken";
-import { currentProduct, InvalidProductError, type Product } from "../lib/product.ts";
+import { currentProduct, InvalidProductError, isProduct, type Product } from "../lib/product.ts";
 
 /**
  * AuthedRequest — a Request narrowed for handlers mounted behind `requireAuth`.
@@ -128,7 +128,11 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     // tid takes precedence for the ns; fallback to sub keeps old dev tokens working.
     const tid = (typeof payload.tid === "string" && payload.tid.length > 0 ? payload.tid : sub) as string;
     const tokenProduct = payload.prd;
-    if (typeof tokenProduct === "string" && tokenProduct.length > 0) {
+    if (Object.prototype.hasOwnProperty.call(payload, "prd")) {
+        if (!isProduct(tokenProduct)) {
+            res.status(401).json({ error: "unauthorized", message: "token has an invalid product claim" });
+            return;
+        }
         try {
             const requestedProduct = currentProduct(req);
             if (requestedProduct !== tokenProduct) {
