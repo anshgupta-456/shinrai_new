@@ -12,22 +12,25 @@ export async function POST(req: Request) {
     }
     const body = (await req.json()) as { tenantId?: string; product?: string };
     const tenantId = body.tenantId?.trim();
+    const product = body.product ?? "corporate";
     if (!tenantId) {
         return new NextResponse("tenantId required", { status: 400 });
+    }
+    if (product !== "corporate" && product !== "education") {
+        return new NextResponse("forbidden", { status: 403 });
     }
     const DEV_TENANTS: ReadonlySet<string> = new Set([
         "tenant-corp-0001",
         "tenant-edu-0001",
-        "tenant-factory-0001",
     ]);
     if (!DEV_TENANTS.has(tenantId)) {
         return new NextResponse("forbidden", { status: 403 });
     }
     // Mint a rich token (tid present) so the new requireAuth + tenantOf/principalOf treat it cleanly.
     // Legacy consumers that only looked at sub still see the tenant id (compat).
-    const token = jwt.sign({ sub: tenantId, tid: tenantId, prd: body.product ?? "corporate", role: "authenticated" }, secret, {
+    const token = jwt.sign({ sub: tenantId, tid: tenantId, prd: product, role: "authenticated" }, secret, {
         algorithm: "HS256",
         expiresIn: "12h",
     });
-    return NextResponse.json({ token, product: body.product ?? "corporate", tenantId });
+    return NextResponse.json({ token, product, tenantId });
 }

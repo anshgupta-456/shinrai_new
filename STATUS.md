@@ -1,20 +1,18 @@
 # STATUS — SHINRAI rebuild · one-glance current state
-> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-06-11 (redate pass)
+> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-07-13
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
-**▶ 2026-07-10 FACTORY PRODUCTION HARDENING BUILT; local gates green, WS deploy/corpus proof in progress.**
-Factory now separates lifecycle from manufacturing readiness (`draft` / `review_required` / `quote_ready`);
-operator confirmation cannot bypass missing geometry, degraded vision, multi-part ambiguity, QA, or artifact failures.
-Multi-part drawings expose a labeled part catalog with async select/split; hole layouts require pitch/offset/coordinate
-evidence; formed L/tray/hopper parts emit deterministic CadQuery/STEP, OpenSCAD, and DXF/unfold outputs from one IR.
-Pipeline A fuses every selected page and retains page/view/bbox dimension provenance. Long finalize/instruct mutations
-return 202 with idempotency and resume polling. The RFQ cockpit fetches live readiness and blocks manufacturing exports
-and quote progression until quote-ready. Release gates now score wrong family/flat-formed/hole/layout/fabricated-dimension/
-artifact/bounds/volume failures and reject any false-ready CAD. Local proof: kernel **107/107**, vision **24/24**,
-geometry-honesty **3/3**, FE unit/type/build, BE typecheck, API/compile/script smokes green.
-**NEXT:** deploy this SHA to WS; run one-doc-per-tier live API/browser smoke, then the full 69-PDF terminal/zero-false-ready
-gate. Honest `review_required` is allowed; thresholds remain easy ≥80%, standard ≥60%, complex ≥40%.
+**▶ 2026-07-13 FACTORY CLEAN BASELINE CANDIDATE FOR ISSUE #17; NOT DEPLOYED.**
+This branch reconstructs Phase 1 from exact `origin/main` `db268ec29320efb7ed2e71b2e8f8c2ba0393cea5`, using
+PR #4 head `aeafddfc6b9fa086b81b2380f35ca1a0038b0ba8` only as a file-level reference. Factory is the unmodified
+`nexu-io/open-design` submodule at `projects/Factory`, pinned to
+`4567a0d57557b29eb79ef1f7a40826f2b801d982` (`0.14.2`, Apache-2.0), plus the bounded Phase-1 edition and isolated
+deployment. The old Factory Core namespace is retired; Corporate and Education remain on Core. PR #5/#6 mail and
+routing work is absent. The original 2026-07-12 live proof belongs to the reference SHA, not this reconstruction.
+All older Factory sections below are historical and superseded.
+**NEXT:** Hubble reruns the architecture gate on the draft replacement PR. The parent Guru/PM alone owns integration,
+deployment, and merge; this reconstruction lane must not deploy or merge.
 
 Rebuilding SHINRAI from zero after the 2026-06-10 wipe — **better than before**: clean architecture,
 survivability-first, one max-squeezed model, adversarially-verified at every layer.

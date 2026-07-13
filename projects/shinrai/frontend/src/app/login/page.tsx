@@ -8,12 +8,16 @@ import { productPath } from "@/lib/product-routes";
 import { PRODUCT_LOGO, type Product } from "@/lib/i18n";
 
 type AuthMode = "signin" | "signup";
+type CoreProduct = Exclude<Product, "factory">;
 
-const DEV_TENANT_BY_PRODUCT: Record<Product, string> = {
+const DEV_TENANT_BY_PRODUCT: Record<CoreProduct, string> = {
     corporate: "tenant-corp-0001",
     education: "tenant-edu-0001",
-    factory: "tenant-factory-0001",
 };
+
+function coreProduct(product: Product): CoreProduct {
+    return product === "education" ? "education" : "corporate";
+}
 
 export default function LoginPage() {
     const { setSession, messages, locale, setLocale, product: preferredProduct } = useApp();
@@ -22,17 +26,17 @@ export default function LoginPage() {
     const [mode, setMode] = useState<AuthMode>("signin");
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
-    const [product, setProduct] = useState<Product>(preferredProduct);
+    const [product, setProduct] = useState<CoreProduct>(coreProduct(preferredProduct));
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
     // Dev tenant form (ops escape hatch, kept for continuity with SHINRAI_ALLOW_DEV_LOGIN).
     const [showDev, setShowDev] = useState(false);
-    const [devTenantId, setDevTenantId] = useState(DEV_TENANT_BY_PRODUCT[preferredProduct]);
-    const [devProduct, setDevProduct] = useState<Product>(preferredProduct);
+    const [devTenantId, setDevTenantId] = useState(DEV_TENANT_BY_PRODUCT[coreProduct(preferredProduct)]);
+    const [devProduct, setDevProduct] = useState<CoreProduct>(coreProduct(preferredProduct));
     const signupDisabled = process.env.NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP === "1";
 
-    const selectProduct = (next: Product) => {
+    const selectProduct = (next: CoreProduct) => {
         setProduct(next);
         setDevProduct(next);
         setDevTenantId(DEV_TENANT_BY_PRODUCT[next]);
@@ -105,7 +109,7 @@ export default function LoginPage() {
         }
     };
 
-    const ProductPill = ({ p, label }: { p: Product; label: string }) => (
+    const ProductPill = ({ p, label }: { p: CoreProduct; label: string }) => (
         <button
             type="button"
             onClick={() => selectProduct(p)}
@@ -229,7 +233,6 @@ export default function LoginPage() {
                         <div className="flex gap-2">
                             <ProductPill p="corporate" label={messages.corporate} />
                             <ProductPill p="education" label={messages.education} />
-                            <ProductPill p="factory" label={messages.factory} />
                         </div>
                     </div>
 
@@ -278,13 +281,12 @@ export default function LoginPage() {
                                     className="shinrai-field glass-input w-full text-sm"
                                     value={devProduct}
                                     onChange={(e) => {
-                                        const next = e.target.value as Product;
+                                        const next = e.target.value as CoreProduct;
                                         selectProduct(next);
                                     }}
                                 >
                                     <option value="corporate">{messages.corporate}</option>
                                     <option value="education">{messages.education}</option>
-                                    <option value="factory">{messages.factory}</option>
                                 </select>
                             </label>
                             <button type="submit" className="shinrai-btn w-full py-1.5 text-sm" disabled={busy}>

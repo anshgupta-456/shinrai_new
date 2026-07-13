@@ -309,13 +309,6 @@ ensure_bridge "$RUNTIME_PORT_EDUCATION"
 ensure_bridge "$RUNTIME_PORT_CORPORATE_FAST"
 ensure_bridge "$RUNTIME_PORT_EDUCATION_FAST"
 ensure_bridge "${SHINRAI_FASTLANE_PORT:-8004}"
-# Factory VLM eval lanes (127.0.0.1 bind) — factory container reaches via host.docker.internal.
-if [[ "${FACTORY_VISION_BACKEND:-gemma}" == "genie" ]]; then
-  ensure_bridge "${FACTORY_GENIE_PORT:-8008}"
-fi
-if [[ "${FACTORY_VISION_BACKEND:-}" == "ernie" ]]; then
-  ensure_bridge "${FACTORY_ERNIE_PORT:-8007}"
-fi
 
 # ── docker product stack ────────────────────────────────────────────────────
 log "building + starting product compose (gbrain, core-be, core-fe)…"
@@ -333,19 +326,6 @@ docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.ym
 if [[ -f "$REPO/projects/shinrai/ingest/docker-compose.yml" ]]; then
   log "ensuring ingest sidecar is up…"
   docker compose -f "$REPO/projects/shinrai/ingest/docker-compose.yml" up -d --build
-fi
-
-# ── FACTORY vision server (Gemma-4 12B + mmproj on :8005) ───────────────────
-# Sketch extraction needs multimodal; the BE genius on :8003 is text-only.
-if [[ -x "$REPO/ops/ws-factory-vision-12b.sh" ]]; then
-  FACTORY_VISION_PORT="${SHINRAI_FACTORY_VISION_PORT:-8005}"
-  if curl -sf "http://127.0.0.1:${FACTORY_VISION_PORT}/v1/models" >/dev/null 2>&1; then
-    log "FACTORY vision server already up on :${FACTORY_VISION_PORT}"
-  else
-    log "starting FACTORY 12B vision server on :${FACTORY_VISION_PORT}…"
-    bash "$REPO/ops/ws-factory-vision-12b.sh" \
-      || log "WARN: FACTORY vision server failed — sketch uploads need multimodal :${FACTORY_VISION_PORT}"
-  fi
 fi
 
 # ── ASR sidecar (meeting recordings → transcribe) ───────────────────────────

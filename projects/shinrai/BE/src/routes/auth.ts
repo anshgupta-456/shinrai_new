@@ -268,8 +268,7 @@ export function authRouter(): Router {
         });
     });
 
-    // POST /auth/switch-product — mint a fresh JWT for another product SKU.
-    // Auto-provisions per-user factory membership (demo) so profile switch works.
+    // POST /auth/switch-product — mint a fresh JWT for another Core product SKU.
     router.post("/switch-product", (req, res) => {
         const identity = bearerIdentity(req);
         if (!identity) {

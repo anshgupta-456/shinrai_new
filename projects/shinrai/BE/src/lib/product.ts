@@ -12,8 +12,8 @@
  * error, not a fallback to corporate. Fail-closed, never fail-open (#5).
  */
 
-/** The three product namespaces (Corporate · Education · FACTORY). */
-export type Product = "corporate" | "education" | "factory";
+/** The shared Core product namespaces. Factory now runs as a standalone app. */
+export type Product = "corporate" | "education";
 
 /** The canonical HTTP header carrying the product namespace. Lowercased because
  *  Node's IncomingHttpHeaders keys are always lowercased. */
@@ -21,7 +21,7 @@ export const PRODUCT_HEADER = "x-shinrai-product";
 
 /** The exhaustive allow-list. A Set for O(1) membership; the single source of
  *  truth both `isProduct` and `currentProduct` consult. */
-const ALLOWED_PRODUCTS: ReadonlySet<string> = new Set<Product>(["corporate", "education", "factory"]);
+const ALLOWED_PRODUCTS: ReadonlySet<string> = new Set<Product>(["corporate", "education"]);
 
 /** Thrown when the product header is missing or not one of the two allowed
  *  values. Routes translate this to a 4xx (fail-closed). */
@@ -49,7 +49,7 @@ interface HasHeaders {
 /**
  * currentProduct — derive the product namespace from the trusted header ONLY.
  *
- * Reads `X-Shinrai-Product`, validates against the 3 allowed values, and THROWS
+ * Reads `X-Shinrai-Product`, validates against the two allowed values, and THROWS
  * `InvalidProductError` on anything else (missing, empty, array, unknown value).
  * This is the fail-closed sentinel: a caller can never proceed with an
  * unvalidated namespace. NEVER reads `req.body` or `req.query`.

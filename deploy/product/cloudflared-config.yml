@@ -8,4 +8,6 @@ ingress:
     service: http://core-fe:3137
   - hostname: shinrai-api.shristyverse.com
     service: http://core-be:3001
+  - hostname: factory.shristyverse.com
+    service: http://factory-open-design-proxy:7457
   - service: http_status:404

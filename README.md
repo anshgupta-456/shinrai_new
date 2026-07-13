@@ -12,14 +12,15 @@ tree remains as a compatibility view for existing scripts and older branches.
 
 Use `projects/` when working on one sellable SHINRAI product:
 
-- `Projects/Corporate/` - Corporate workspace.
-- `Projects/Factory/` - Factory manufacturing workspace.
-- `Projects/Education/` - Education workspace.
+- `projects/Corporate/` - Corporate workspace ownership entrypoints.
+- `projects/Education/` - Education workspace ownership entrypoints.
+- `projects/Factory/` - pinned Open Design engine for the standalone Factory application.
 
-Each product root exposes five surfaces: `FE`, `BE`, `AI`, `Infra`, and `Docs`.
-These are ownership entrypoints into the canonical shared source tree. They do
-not duplicate shared code. Run
-`ops/verify-project-layout.sh` after changing the product structure.
+Corporate and Education expose five ownership surfaces: `FE`, `BE`, `AI`,
+`Infra`, and `Docs`. Factory is intentionally different: its engine is the
+exact upstream git submodule and the SHINRAI edition stays under
+`deploy/factory-open-design/`, `ops/`, and `docs/`. Run
+`ops/verify-project-layout.sh` after changing this structure.
 
 ## Domain Entry Points
 

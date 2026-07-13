@@ -11,9 +11,9 @@ set -a
 source "$ENV_FILE"
 set +a
 
-pkill -f 'socat TCP-LISTEN:880[1-5],bind=172.17.0.1' 2>/dev/null || true
+pkill -f 'socat TCP-LISTEN:880[1-4],bind=172.17.0.1' 2>/dev/null || true
 
-for spec in "corporate:8801:corporate" "education:8802:education" "factory:8805:factory"; do
+for spec in "corporate:8801:corporate" "education:8802:education"; do
   IFS=: read -r label port product <<<"$spec"
   key_var="RUNTIME_KEY_${label^^}"
   eval "key=\${${key_var}}"

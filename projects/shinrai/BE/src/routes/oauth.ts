@@ -96,7 +96,7 @@ export function oauthRouter(): Router {
             return;
         }
         const product = state.product as Product;
-        if (product !== "corporate" && product !== "education" && product !== "factory") {
+        if (product !== "corporate" && product !== "education") {
             res.redirect(`${feOrigin()}/settings?oauth=error&reason=invalid_product`);
             return;
         }

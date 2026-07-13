@@ -1,0 +1,278 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO="${SHINRAI_REPO:-/home/dev/projects/shinrai-ws}"
+ENV_FILE="${FACTORY_OPEN_DESIGN_ENV:-/home/dev/.shinrai/factory-open-design.env}"
+COMPOSE_FILE="$REPO/deploy/factory-open-design/docker-compose.yml"
+EXPECTED_SHA="4567a0d57557b29eb79ef1f7a40826f2b801d982"
+UPSTREAM_IMAGE="shinrai-factory-open-design-upstream:4567a0d"
+OPENCODE_VERSION="1.17.18"
+EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0001-shinrai-factory-edition.patch"
+DRAWING_REVIEW_TEMPLATE="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/template.html"
+DRAWING_REVIEW_RENDERER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/render-review.mjs"
+DRAWING_PDF_RASTERIZER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/rasterize-pdf.mjs"
+DRAWING_IMAGE_STAGER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/stage-source-image.mjs"
+EXPECTED_SKILLS="shinrai-3d-concept-review,shinrai-drawing-reconstruction,shinrai-engineering-review,shinrai-factory-orchestrator"
+
+die() { printf '[factory-open-design] ERROR: %s\n' "$*" >&2; exit 1; }
+log() { printf '[factory-open-design] %s\n' "$*"; }
+
+git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "repository not found: $REPO"
+[[ -f "$ENV_FILE" ]] || die "private env missing: $ENV_FILE"
+[[ -f "$EDITION_PATCH" ]] || die "Factory edition patch missing: $EDITION_PATCH"
+[[ -f "$DRAWING_REVIEW_TEMPLATE" ]] || die "drawing review template missing: $DRAWING_REVIEW_TEMPLATE"
+[[ -f "$DRAWING_REVIEW_RENDERER" ]] || die "drawing review renderer missing: $DRAWING_REVIEW_RENDERER"
+[[ -f "$DRAWING_PDF_RASTERIZER" ]] || die "drawing PDF rasterizer missing: $DRAWING_PDF_RASTERIZER"
+[[ -f "$DRAWING_IMAGE_STAGER" ]] || die "drawing image stager missing: $DRAWING_IMAGE_STAGER"
+grep -q 'function applyAllState' "$DRAWING_REVIEW_TEMPLATE" || \
+  die "drawing review template is missing deterministic state transitions"
+grep -q 'SHINRAI_REVIEW_DATA_START' "$DRAWING_REVIEW_TEMPLATE" || \
+  die "drawing review template is missing the renderer start marker"
+grep -q 'SHINRAI_REVIEW_DATA_END' "$DRAWING_REVIEW_TEMPLATE" || \
+  die "drawing review template is missing the renderer end marker"
+if grep -Eq '\b(alert|confirm)[[:space:]]*\(' "$DRAWING_REVIEW_TEMPLATE"; then
+  die "drawing review template contains sandbox-blocked modal calls"
+fi
+grep -q 'A handwritten lowercase `t` must not be read as `±`' \
+  "$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/SKILL.md" || \
+  die "drawing skill is missing the sheet-thickness notation guard"
+grep -q 'the only Phase 1 geometry action you may offer is `3D concept review`' \
+  "$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/SKILL.md" || \
+  die "drawing skill is missing the Phase 1 CAD honesty boundary"
+node --test "$REPO/deploy/factory-open-design/tests/rasterize-pdf.test.mjs" >/dev/null || \
+  die "drawing PDF rasterizer tests failed"
+node --test "$REPO/deploy/factory-open-design/tests/stage-source-image.test.mjs" >/dev/null || \
+  die "drawing source-image tests failed"
+node --test "$REPO/deploy/factory-open-design/tests/render-review.test.mjs" >/dev/null || \
+  die "drawing review renderer tests failed"
+
+renderer_test_dir="$(mktemp -d /tmp/shinrai-review-renderer.XXXXXX)"
+mkdir -p "$renderer_test_dir/.factory/pages/sample"
+touch "$renderer_test_dir/.factory/pages/sample/page-001.png"
+cat >"$renderer_test_dir/.factory/review-data.json" <<'JSON'
+{
+  "documentId": "renderer-self-test",
+  "title": "Renderer self-test",
+  "locale": "en",
+  "metadata": ["Page 1"],
+  "pages": [{"label": "Page 1", "src": ".factory/pages/sample/page-001.png"}],
+  "requirements": [{
+    "id": "req-1",
+    "label": "Width",
+    "verbatim": "50 < 60 & safe",
+    "normalized": "50 mm",
+    "confidence": "high",
+    "provenance": "Page 1, drawing",
+    "state": "pending"
+  }],
+  "conflicts": [],
+  "decisions": []
+}
+JSON
+(
+  cd "$renderer_test_dir"
+  node "$DRAWING_REVIEW_RENDERER" \
+    --data .factory/review-data.json \
+    --output renderer-self-test-drawing-review.html >/dev/null
+)
+grep -q 'function applyAllState' "$renderer_test_dir/renderer-self-test-drawing-review.html" || \
+  die "drawing review renderer removed deterministic state transitions"
+grep -q '\\u003c' "$renderer_test_dir/renderer-self-test-drawing-review.html" || \
+  die "drawing review renderer did not escape inline source text"
+rm -rf "$renderer_test_dir"
+
+git -C "$REPO" submodule update --init --depth 1 projects/Factory
+actual_sha="$(git -C "$REPO/projects/Factory" rev-parse HEAD)"
+[[ "$actual_sha" == "$EXPECTED_SHA" ]] || die "Open Design SHA mismatch: $actual_sha"
+git -C "$REPO/projects/Factory" apply --check --unidiff-zero --recount "$EDITION_PATCH" || \
+  die "Factory edition patch does not apply cleanly to $EXPECTED_SHA"
+
+for key in OD_API_TOKEN OPEN_DESIGN_BASIC_USER OPEN_DESIGN_BASIC_HASH OPEN_DESIGN_ALLOWED_ORIGINS; do
+  grep -qE "^${key}=.+" "$ENV_FILE" || die "$key is missing or empty in $ENV_FILE"
+done
+
+BACKUP_SCRIPT="$REPO/ops/ws-factory-open-design-backup.sh"
+if [[ -x "$BACKUP_SCRIPT" ]]; then
+  "$BACKUP_SCRIPT"
+fi
+
+build_context="$(mktemp -d /tmp/shinrai-factory-open-design.XXXXXX)"
+cleanup() { rm -rf "$build_context"; }
+trap cleanup EXIT
+git -C "$REPO/projects/Factory" archive "$EXPECTED_SHA" | tar -x -C "$build_context"
+git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$EDITION_PATCH"
+
+log "building pinned Open Design engine with the SHINRAI Factory edition"
+docker build \
+  --build-arg NEXT_PUBLIC_SHINRAI_FACTORY_EDITION=1 \
+  --file "$build_context/deploy/Dockerfile" \
+  --tag "$UPSTREAM_IMAGE" \
+  "$build_context"
+
+docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --build --remove-orphans
+
+installed_opencode="$(docker exec shinrai-factory-open-design opencode --version)"
+[[ "$installed_opencode" == "$OPENCODE_VERSION" ]] || \
+  die "OpenCode version mismatch: $installed_opencode"
+
+factory_model_contract="$(docker exec shinrai-factory-open-design node -e '
+  const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
+  const model = config.provider?.shinrai?.models?.["shinrai-genius"] || {};
+  process.stdout.write([
+    String(model.options?.cache_prompt),
+    (model.modalities?.input || []).join(","),
+    (model.modalities?.output || []).join(","),
+  ].join("|"));
+')"
+[[ "$factory_model_contract" == "false|text,image|text" ]] || \
+  die "Factory model must use uncached multimodal requests: $factory_model_contract"
+
+factory_networks="$(docker inspect shinrai-factory-open-design --format '{{json .NetworkSettings.Networks}}' | node -e '
+  let raw = "";
+  process.stdin.on("data", (chunk) => { raw += chunk; });
+  process.stdin.on("end", () => {
+    const networks = Object.keys(JSON.parse(raw));
+    process.stdout.write(networks.join(","));
+  });
+')"
+[[ "$factory_networks" == *factory-open-design-net && "$factory_networks" != *,* ]] || \
+  die "Factory app must be attached only to its internal network: $factory_networks"
+
+if docker exec shinrai-factory-open-design node -e '
+  const timeout = AbortSignal.timeout(3000);
+  fetch("https://example.com", { signal: timeout })
+    .then(() => process.exit(0))
+    .catch(() => process.exit(1));
+' >/dev/null 2>&1; then
+  die "Factory app has unexpected direct internet egress"
+fi
+
+model_ids="$(docker exec shinrai-factory-open-design node -e '
+  fetch("http://factory-llm-proxy:8080/v1/models")
+    .then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.json();
+    })
+    .then((payload) => {
+      const ids = (payload.data || []).map((model) => String(model.id || "")).filter(Boolean);
+      process.stdout.write(ids.join(","));
+    })
+    .catch((error) => {
+      console.error(error.message);
+      process.exit(1);
+    });
+')"
+[[ ",$model_ids," == *,shinrai-genius,* ]] || \
+  die "SHINRAI local model is unavailable through the isolated bridge: $model_ids"
+
+configured_models="$(docker exec shinrai-factory-open-design opencode models 2>/dev/null | sed '/^[[:space:]]*$/d')"
+[[ "$configured_models" == "shinrai/shinrai-genius" ]] || \
+  die "unexpected OpenCode model catalogue: $configured_models"
+
+for removed_catalogue in \
+  /app/assets/community-pets \
+  /app/craft \
+  /app/design-systems \
+  /app/plugins \
+  /app/prompt-templates; do
+  if docker exec shinrai-factory-open-design test -e "$removed_catalogue"; then
+    die "unnecessary upstream catalogue remains: $removed_catalogue"
+  fi
+done
+
+healthy=0
+for _ in $(seq 1 60); do
+  if docker exec shinrai-factory-open-design node -e '
+    fetch("http://127.0.0.1:7456/api/health")
+      .then((response) => process.exit(response.ok ? 0 : 1))
+      .catch(() => process.exit(1));
+  ' >/dev/null 2>&1; then
+    healthy=1
+    break
+  fi
+  sleep 2
+done
+
+if [[ "$healthy" -ne 1 ]]; then
+  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps
+  die "health check timed out"
+fi
+
+identity_html="$(docker exec shinrai-factory-open-design node -e '
+  fetch("http://127.0.0.1:7456/")
+    .then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.text();
+    })
+    .then((body) => process.stdout.write(body))
+    .catch((error) => {
+      console.error(error.message);
+      process.exit(1);
+    });
+')"
+if ! grep -q 'SHINRAI Factory' <<<"$identity_html"; then
+  die "Factory edition identity is missing from the rendered application"
+fi
+
+skills_json="$(docker exec shinrai-factory-open-design node -e '
+  fetch("http://127.0.0.1:7456/api/skills", {
+    headers: { Authorization: `Bearer ${process.env.OD_API_TOKEN}` },
+  })
+    .then((response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return response.text();
+    })
+    .then((body) => process.stdout.write(body))
+    .catch((error) => {
+      console.error(error.message);
+      process.exit(1);
+    });
+')"
+actual_skills="$(printf '%s' "$skills_json" | node -e '
+  let raw = "";
+  process.stdin.on("data", (chunk) => { raw += chunk; });
+  process.stdin.on("end", () => {
+    const payload = JSON.parse(raw);
+    const skills = Array.isArray(payload) ? payload : (payload.skills ?? []);
+    const ids = skills.map((skill) => String(skill.id ?? skill.name ?? "")).filter(Boolean).sort();
+    process.stdout.write(ids.join(","));
+  });
+')"
+[[ "$actual_skills" == "$EXPECTED_SKILLS" ]] || \
+  die "unexpected Factory skill catalogue: $actual_skills"
+
+factory_surface="$(docker exec shinrai-factory-open-design node -e '
+  const headers = { Authorization: `Bearer ${process.env.OD_API_TOKEN}` };
+  Promise.all([
+    fetch("http://127.0.0.1:7456/api/agents", { headers }).then((response) => response.json()),
+    fetch("http://127.0.0.1:7456/api/plugins", { headers }).then((response) => response.json()),
+  ])
+    .then(([agentPayload, pluginPayload]) => {
+      const agents = agentPayload.agents || [];
+      const agentIds = agents.map((agent) => String(agent.id || "")).filter(Boolean);
+      const modelIds = agents.flatMap((agent) => agent.models || []).map((model) => String(model.id || "")).filter(Boolean);
+      const pluginCount = Array.isArray(pluginPayload.plugins) ? pluginPayload.plugins.length : -1;
+      process.stdout.write(`${agentIds.join(",")}|${modelIds.join(",")}|${pluginCount}`);
+    })
+    .catch((error) => {
+      console.error(error.message);
+      process.exit(1);
+    });
+')"
+[[ "$factory_surface" == "opencode|shinrai/shinrai-genius|0" ]] || \
+  die "unexpected Factory agent/plugin surface: $factory_surface"
+
+if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+  sudo install -m 0755 "$BACKUP_SCRIPT" /usr/local/bin/factory-open-design-backup.sh
+  sudo install -d -m 0755 /etc/systemd/system/campus-backup.service.d
+  printf '%s\n' \
+    '[Service]' \
+    'ExecStartPre=-/usr/local/bin/factory-open-design-backup.sh' \
+    | sudo tee /etc/systemd/system/campus-backup.service.d/factory-open-design.conf >/dev/null
+  sudo systemctl daemon-reload
+else
+  log "WARN: could not install the campus-backup hook without passwordless sudo"
+fi
+
+"$BACKUP_SCRIPT"
+log "healthy at upstream commit $EXPECTED_SHA with OpenCode $OPENCODE_VERSION"

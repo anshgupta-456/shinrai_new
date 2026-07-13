@@ -1049,7 +1049,7 @@ describe("ShinraiDB — identity layer (users + memberships)", () => {
         assert.equal(u?.user_id, "demo-user-0001");
     });
 
-    it("ensureDemoUser seeds the demo user + corp/edu/factory memberships, idempotently", () => {
+    it("ensureDemoUser seeds the demo user + corporate/education memberships, idempotently", () => {
         db.ensureDemoUser();
         const u = db.getUserByEmail("user@shinrai.shristyverse.com");
         assert.ok(u);
@@ -1058,12 +1058,11 @@ describe("ShinraiDB — identity layer (users + memberships)", () => {
         // idempotent
         db.ensureDemoUser();
         const memberships = db.listUserMemberships("demo-user-0001");
-        assert.equal(memberships.length, 3);
+        assert.equal(memberships.length, 2);
         const pairs = memberships.map((m) => `${m.tenant_id}:${m.product}`).sort();
         assert.deepEqual(pairs, [
             "tenant-corp-0001:corporate",
             "tenant-edu-0001:education",
-            "tenant-fac-u-e86996bd5aadc821:factory",
         ]);
     });
 

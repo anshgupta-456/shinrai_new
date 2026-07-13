@@ -1,4 +1,4 @@
-# SHINRAI PRODUCT-SPLIT ARCHITECTURE — Corporate ⊥ Education as separate shippables
+# SHINRAI PRODUCT-SPLIT ARCHITECTURE - Corporate and Education Core
 > Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 > Design of record 2026-06-11. Migration steps 1–4 are non-breaking for the dev workstation.
 
@@ -9,15 +9,18 @@ The canonical product ownership entrypoints are:
 ```text
 projects/
 ├── Corporate/{FE,BE,AI,Infra,Docs}
-├── Factory/{FE,BE,AI,Infra,Docs}
-└── Education/{FE,BE,AI,Infra,Docs}
+├── Education/{FE,BE,AI,Infra,Docs}
+└── Factory/                         # pinned Open Design engine submodule
 ```
 
-Each surface contains a README and a `source` entrypoint. The entrypoints are
+Corporate and Education surfaces contain a README and a `source` entrypoint. The entrypoints are
 symlinks to the canonical implementation under `projects/shinrai/`, `deploy/`,
-`ops/`, and `docs/`; they are intentionally not copies. The older lowercase
-`products/corporate`, `products/factory`, and `products/education` roots are
-compatibility views for existing scripts. Validate the contract with
+`ops/`, and `docs/`; they are intentionally not copies. The lowercase
+`products/corporate` and `products/education` roots are compatibility views for
+existing scripts. Factory has no Core compatibility tree, namespace, or shared
+runtime. Its SHINRAI edition is applied outside the clean submodule and its
+integration boundary is documented in `FACTORY-PHASE-1-RESET.md`.
+Validate the contract with
 `bash ops/verify-project-layout.sh`.
 
 ## 3. PRODUCT SPLIT: two shippable architectures

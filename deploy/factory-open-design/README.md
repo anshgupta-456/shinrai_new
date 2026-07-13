@@ -1,0 +1,87 @@
+# Factory Phase 1 deployment
+
+This adapter deploys the Open Design engine pinned at
+`4567a0d57557b29eb79ef1f7a40826f2b801d982`. The submodule remains clean and
+replaceable. During the image build, `patches/0001-shinrai-factory-edition.patch`
+is applied as a zero-context patch to an ephemeral archive of that exact
+commit. The deployment fails if the commit or any patched line drifts.
+
+Open Design remains a standalone product. Corporate and Education continue to
+run from `deploy/product`; no Factory route, data plane, or CAD service remains
+inside that shared stack.
+
+The edition layer provides the SHINRAI Factory identity and a focused
+manufacturing-design workspace while preserving the Open Design project,
+artifact, preview, file, and agent engines. It exposes only English and
+Japanese, removes community, marketplace, social, media, and unrelated design
+entry points, disables upstream analytics and cloud onboarding, and keeps four
+workflows: drawing review, design workspace, 3D concept, and engineering
+review. `/workflows` and `/connections` are Factory-native pages; unsupported
+upstream routes normalize to the Factory workspace.
+
+Drawing review accepts PDF, PNG, JPEG, and WebP sources. Trusted helpers stage
+all source pages in deterministic numerical order; the local multimodal agent
+reads each page, writes a provenance ledger, and renders one editable review
+artifact through the immutable template. The template follows the active
+English or Japanese UI language. A signed daemon checkpoint binds explicit
+operator confirmation to the SHA-256 of the current review data. An unconfirmed
+or modified review cannot start the 3D concept skill.
+
+The confirmation gate evaluates only the newest operator turn. The full chat
+transcript remains available to the agent, but an older confirmation line
+cannot make a later repair or revision look like a fresh approval. After a
+valid confirmation, the only Phase 1 geometry action offered is 3D concept
+review; the agent must not offer a CAD artifact.
+
+The runtime image then adds OpenCode `1.17.18` for local design-agent runs and
+replaces the upstream skill catalogue with the four reviewed skills under
+`skills/`. The runtime also removes bundled marketplace plugins, generic design
+systems, media prompt templates, craft packs, and community pets. OpenCode
+state and generated projects remain in the isolated `/app/.od` volume.
+
+## Deploy
+
+1. Initialize the submodule with `git submodule update --init --depth 1 projects/Factory`.
+2. Create the private environment file from `.env.example`.
+3. Run `bash ops/ws-factory-open-design-deploy.sh`.
+
+The deploy command takes verified snapshots before and after a redeploy. The
+daily campus backup runs the installed `factory-open-design-backup.sh` hook,
+which briefly pauses the daemon, archives the complete data volume, validates
+the extracted SQLite database, and stages the archive under
+`/home/dev/.shinrai/db-snapshots/` for both restic repositories.
+
+The public edge terminates at Caddy, which requires Basic Auth and injects the
+daemon token. It is the only supported ingress; the internal daemon has no
+published host port. Persistent state follows the upstream
+`projects/Factory/AGENTS.md` daemon data directory contract.
+
+The runtime enforces one OpenAI-compatible provider and one model:
+`shinrai/shinrai-genius`. Operators do not need to configure a provider or API
+key. Inline OpenCode configuration disables sharing and update checks, rejects
+web tools, and allowlists only the local SHINRAI provider.
+
+The application container is attached only to the internal
+`factory-open-design-net`, so it has no direct internet or model-network
+access. `factory-llm-proxy` is the sole bridge to `llm-stack-net`; its fixed
+route forwards only to `llm-genius:8080`, publishes no host port, and cannot be
+used as a general forward proxy. The daemon SSRF allowlist contains only the
+bridge hostname.
+
+## Product boundary
+
+Phase 1 is an engineering review workspace. Its HTML and Three.js artifacts are
+review aids, not deterministic CAD. The Factory skills explicitly block STEP,
+DXF, final-CAD, manufacturing-ready, and quote-ready claims until later backend
+slices provide and verify those artifacts. Sequential local page review and
+operator confirmation are implemented. Email intake, deterministic
+client/project filing, GBrain indexing, deterministic CAD kernels, and
+quotation rules remain separate future milestones.
+
+## Hosting boundary
+
+Sites was checked on 2026-07-12 and had no existing Factory site. No duplicate
+cloud site was created. This application requires persistent daemon state,
+private source uploads, Basic Auth, the isolated local-model bridge, and
+workstation backups, so `factory.shristyverse.com` remains a secure edge into
+the authoritative on-prem deployment.

@@ -23,9 +23,6 @@ import { dirname } from "node:path";
 import bcrypt from "bcryptjs";
 import Database from "better-sqlite3";
 import type { Product } from "../lib/product.ts";
-import { perUserTenant } from "../lib/tenancy.ts";
-import { factoryDbPath } from "../lib/dbPaths.ts";
-import { ensureFactoryCaseSchema } from "../lib/factoryCaseSchema.ts";
 import type {
     ApprovalDraftInsert,
     ChatSummaryRow,
@@ -1364,10 +1361,8 @@ class Handle implements ShinraiHandle {
 /** The concrete DB façade. */
 class ShinraiDatabase implements ShinraiDB {
     private readonly db: Database.Database;
-    private readonly plane: "core" | "factory";
 
-    constructor(path: string, plane: "core" | "factory" = "core") {
-        this.plane = plane;
+    constructor(path: string) {
         if (path !== ":memory:") {
             mkdirSync(dirname(path), { recursive: true });
         }
@@ -1379,16 +1374,10 @@ class ShinraiDatabase implements ShinraiDB {
         // if a second reader/WAL checkpoint ever contends.
         this.db.pragma("busy_timeout = 5000");
         ensureSchema(this.db);
-        if (plane === "factory") {
-            ensureFactoryCaseSchema(this.db);
-        }
-        // Exhibition/demo: always seed the single demo principal (idempotent).
-        // Login is gated by SHINRAI_DEMO_ONLY_AUTH when set; memberships cover all SKUs.
-        if (plane === "core") {
-            this.ensureDemoUser();
-        }
+        // Demo login is gated by SHINRAI_DEMO_ONLY_AUTH; this seed is idempotent.
+        this.ensureDemoUser();
         // Legacy: dev-login flag kept for ops escape hatch only (tenant-only tokens).
-        if (process.env.SHINRAI_ALLOW_DEV_LOGIN === "1" && this.plane === "core") {
+        if (process.env.SHINRAI_ALLOW_DEV_LOGIN === "1") {
             // ensureDemoUser already ran above.
         }
         // DURABLE-RUN lifecycle hygiene at boot (the adversarial-review must-fixes):
@@ -1464,13 +1453,7 @@ class ShinraiDatabase implements ShinraiDB {
         if (typeof tenantId !== "string" || tenantId.length === 0) {
             throw new Error("ShinraiDB.open: tenantId must be a non-empty string (fail-closed)");
         }
-        if (this.plane === "core" && product === "factory") {
-            throw new Error("ShinraiDB: factory namespaces must use getFactoryDb() (fail-closed)");
-        }
-        if (this.plane === "factory" && product !== "factory") {
-            throw new Error(`ShinraiDB factory plane refuses product ${JSON.stringify(product)} (fail-closed)`);
-        }
-        if (product !== "corporate" && product !== "education" && product !== "factory") {
+        if (product !== "corporate" && product !== "education") {
             throw new Error(`ShinraiDB.open: invalid product ${JSON.stringify(product)} (fail-closed)`);
         }
         return new Handle(this.db, tenantId, product);
@@ -1496,11 +1479,10 @@ class ShinraiDatabase implements ShinraiDB {
             )
             .run(demoUserId, demoEmail, demoHash, demoName, now);
 
-        // Grant membership to both demo tenants for the public demo experience.
+        // Grant membership to both Core product tenants for the demo experience.
         const tenants: Array<[string, Product]> = [
             ["tenant-corp-0001", "corporate"],
             ["tenant-edu-0001", "education"],
-            [perUserTenant(demoEmail, "factory"), "factory"],
         ];
         for (const [tid, prd] of tenants) {
             this.db
@@ -1547,25 +1529,16 @@ class ShinraiDatabase implements ShinraiDB {
 /** Process-wide singleton (one DB file). Lazily constructed so the env var is
  *  read at first use (after dotenv/test setup), not at import. */
 let singleton: ShinraiDatabase | null = null;
-let factorySingleton: ShinraiDatabase | null = null;
 
-/** Core DB plane — corporate + education namespaces only. */
+/** Core DB plane for Corporate and Education namespaces. */
 export function getDb(): ShinraiDB {
     if (singleton === null) {
-        singleton = new ShinraiDatabase(dbPath(), "core");
+        singleton = new ShinraiDatabase(dbPath());
     }
     return singleton;
 }
 
-/** Factory DB plane — factory namespaces only (separate SQLite file). */
-export function getFactoryDb(): ShinraiDB {
-    if (factorySingleton === null) {
-        factorySingleton = new ShinraiDatabase(factoryDbPath(), "factory");
-    }
-    return factorySingleton;
-}
-
 /** Open a fresh DB at an explicit path (tests/seeds — hermetic, not the singleton). */
-export function openDbAt(path: string, plane: "core" | "factory" = "core"): ShinraiDB {
-    return new ShinraiDatabase(path, plane);
+export function openDbAt(path: string): ShinraiDB {
+    return new ShinraiDatabase(path);
 }

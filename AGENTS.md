@@ -15,6 +15,31 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-07-13 FACTORY CLEAN BASELINE CANDIDATE — ISSUE #17, SOURCE-ONLY.**
+> The Phase-1 Open Design reset is being reconstructed from exact `origin/main` `db268ec29320efb7ed2e71b2e8f8c2ba0393cea5`
+> on `codex/factory-open-design-baseline-clean`. The blocked PR #4 head `aeafddfc6b9fa086b81b2380f35ca1a0038b0ba8`
+> is reference material only; none of its commits are merged, rebased, or cherry-picked. This candidate contains the pinned
+> Open Design engine, the Phase-1 edition patch, Factory retirement, and minimum redirect/deploy/backup/doctor hooks only.
+> PR #5/#6 mail intake and routing are explicitly absent. The 2026-07-12 live evidence below remains historical evidence
+> for the reference release and is not proof that this reconstruction SHA was deployed. The parent Guru/PM alone owns the
+> Hubble architecture gate, integration, deployment, and merge. All older Factory pipeline blocks remain historical.
+
+> 🟢 **2026-07-12 FACTORY PHASE-1 RESET — OPEN DESIGN IS THE ONLY ACTIVE FACTORY APP.**
+> Founder-directed clean restart: the prior Factory RFQ/email/file/CAD/mesh/quote/GBrain implementation, its Core
+> routes and product namespace, its eval corpus, old runtime services, and duplicate pointer trees are retired. Factory
+> now lives only at `projects/Factory`, an unmodified `nexu-io/open-design` git submodule pinned to
+> `4567a0d57557b29eb79ef1f7a40826f2b801d982` (`0.14.2`, Apache-2.0). SHINRAI-owned integration is restricted to
+> `deploy/factory-open-design/` and `ops/ws-factory-open-design-deploy.sh`: isolated data volume, local-model network,
+> daemon token, Basic Auth edge, and `factory.shristyverse.com`. Corporate and Education remain in Core;
+> `/factory` redirects to the standalone app. **All older Factory status blocks below are historical and superseded.**
+> The replaceable edition layer now exposes four bounded workflows: drawing review, design workspace, 3D concept, and
+> engineering review. Drawing review reads PDF/image pages in order, requires a complete evidence ledger + review JSON +
+> editable HTML checkpoint, and binds direct operator confirmation to the review hash. Desktop and mobile expose a clean
+> Agent/Preview workspace; English and Japanese are explicit single-language modes. 3D output is honestly `concept_only`;
+> no STEP/DXF/manufacturing-CAD claim exists. Live PDF + PNG workflows, repair-after-failed-confirmation, signed approval,
+> mobile preview, backup, isolation, and deployment health were verified on 2026-07-12. Future slices remain: email intake →
+> deterministic client/project folders → GBrain evidence indexing → deterministic CAD → quotation rules.
+
 > 🟢 **2026-07-10 FACTORY PRODUCTION HARDENING BUILT — deploy/corpus proof is the remaining gate.**
 > Manufacturing readiness is now explicit (`draft` / `review_required` / `quote_ready`) and server-derived.
 > `operator_confirmed` is audit intent only: it cannot soften topology, feature-count, bend, degraded-vision,
