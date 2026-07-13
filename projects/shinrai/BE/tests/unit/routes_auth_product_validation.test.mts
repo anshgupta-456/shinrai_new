@@ -226,6 +226,7 @@ test("auth session returns only the server-verified tenant/product binding", asy
     assert.deepEqual(accepted.body, {
         ok: true,
         principalId: getDb().getUserByEmail(OPERATOR_EMAIL)?.user_id,
+        operatorEmail: OPERATOR_EMAIL,
         tenantId: "tenant-corp-0001",
         product: "corporate",
     });
@@ -248,6 +249,55 @@ test("auth session returns only the server-verified tenant/product binding", asy
         { algorithm: "HS256" },
     );
     assert.equal((await getAuthSession(forged, "corporate")).status, 401);
+
+    const activeOperatorId = getDb().getActiveOperator()?.user_id;
+    assert.ok(activeOperatorId);
+    const scopedOps = jwt.sign(
+        { sub: activeOperatorId, scope: "shinrai:ops:corporate" },
+        TEST_SECRET,
+        { algorithm: "HS256" },
+    );
+    const opsResponse = await getAuthSession(scopedOps, "corporate");
+    assert.equal(opsResponse.status, 403);
+    assert.equal(opsResponse.body.error, "operator_session_required");
+
+    const nonOperatorId = "non-operator-session-test";
+    const nonOperatorEmail = "non-operator-session@example.test";
+    const raw = new Database(dbPath);
+    try {
+        raw.prepare(
+            `INSERT INTO users (user_id, email, password_hash, display_name, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
+        ).run(nonOperatorId, nonOperatorEmail, bcrypt.hashSync("non-operator-password", 10), "Other", new Date().toISOString());
+        raw.prepare(
+            `INSERT INTO user_tenants (user_id, tenant_id, product, role, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
+        ).run(nonOperatorId, "tenant-non-operator", "corporate", "member", new Date().toISOString());
+    } finally {
+        raw.close();
+    }
+    try {
+        const nonOperatorToken = jwt.sign(
+            {
+                sub: nonOperatorId,
+                tid: "tenant-non-operator",
+                prd: "corporate",
+                role: "authenticated",
+                email: nonOperatorEmail,
+                auth_version: 1,
+            },
+            TEST_SECRET,
+            { algorithm: "HS256" },
+        );
+        const nonOperator = await getAuthSession(nonOperatorToken, "corporate");
+        assert.equal(nonOperator.status, 403);
+        assert.equal(nonOperator.body.error, "operator_session_required");
+    } finally {
+        const cleanup = new Database(dbPath);
+        cleanup.prepare(`DELETE FROM user_tenants WHERE user_id = ?`).run(nonOperatorId);
+        cleanup.prepare(`DELETE FROM users WHERE user_id = ?`).run(nonOperatorId);
+        cleanup.close();
+    }
 });
 
 after(async () => {

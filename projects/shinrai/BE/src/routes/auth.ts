@@ -30,7 +30,6 @@ import { getDb } from "../db/shinraiDb.ts";
 import { currentProduct, InvalidProductError, isProduct, type Product } from "../lib/product.ts";
 import {
     mintAuthToken,
-    principalOf,
     requireAuth,
     tenantOf,
     verifyPasswordSessionToken,
@@ -108,8 +107,9 @@ export function authRouter(): Router {
     }
 
     // GET /auth/session — authoritative binding for protected operator-token
-    // files. requireAuth validates signature, durable version/membership (or
-    // exact ops scope), and the requested product before any binding is returned.
+    // files. General route auth runs first for product separation, then this
+    // endpoint additionally requires the current password-auth operator. A
+    // product-scoped ops token can never represent this human principal.
     router.get(
         "/session",
         (_req, res, next) => {
@@ -118,9 +118,25 @@ export function authRouter(): Router {
         },
         requireAuth,
         (req, res) => {
+            const raw = req.headers.authorization;
+            const identity = raw?.startsWith("Bearer ") ? verifyPasswordSessionToken(raw.slice(7)) : null;
+            const activeOperator = getDb().getActiveOperator();
+            if (
+                !identity ||
+                !activeOperator ||
+                identity.sub !== activeOperator.user_id ||
+                identity.email !== activeOperator.email
+            ) {
+                res.status(403).json({
+                    error: "operator_session_required",
+                    message: "the current password-auth operator session is required",
+                });
+                return;
+            }
             res.json({
                 ok: true,
-                principalId: principalOf(res),
+                principalId: identity.sub,
+                operatorEmail: identity.email,
                 tenantId: tenantOf(res),
                 product: currentProduct(req),
             });

@@ -1130,6 +1130,7 @@ describe("ShinraiDB — identity layer (users + memberships)", () => {
     it("provisions only the explicit operator principal and both Core memberships", () => {
         const u = db.getUserByEmail(OPERATOR_EMAIL);
         assert.ok(u);
+        assert.equal(db.getActiveOperator()?.user_id, u.user_id);
         assert.equal(db.getUserByEmail(PREBOUNDARY_EMAIL_A), null);
         const memberships = db.listUserMemberships(u.user_id);
         assert.equal(memberships.length, 2);
@@ -1282,7 +1283,79 @@ describe("ShinraiDatabase construction — explicit operator bootstrap", () => {
             (inspected.prepare(`SELECT COUNT(*) AS n FROM auth_boundary_migrations`).get() as { n: number }).n,
             1,
         );
+        assert.equal(
+            (inspected.prepare(`SELECT user_id FROM operator_principal WHERE singleton_id = 1`).get() as { user_id: string }).user_id,
+            "preboundary-operator",
+        );
         inspected.close();
+    });
+
+    it("atomically hands off to a new operator and never re-enables a retired principal", () => {
+        const p = join(tmp, "operator-handoff.db");
+        const retiredEmail = "retired-handoff@example.test";
+        const retiredPassword = "retired-handoff-password-before-boundary";
+        const raw = new Database(p);
+        raw.exec(`
+            CREATE TABLE users (
+                user_id TEXT PRIMARY KEY,
+                email TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+        `);
+        raw.prepare(
+            `INSERT INTO users (user_id, email, password_hash, display_name, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
+        ).run(
+            "retired-handoff-principal",
+            retiredEmail,
+            bcrypt.hashSync(retiredPassword, 10),
+            "Retired",
+            new Date().toISOString(),
+        );
+        raw.close();
+
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
+        setBootstrapPassword(OPERATOR_PASSWORD, join(tmp, "handoff-password"));
+        const db = openDbAt(p);
+        const first = db.getUserByEmail(OPERATOR_EMAIL);
+        assert.ok(first);
+        assert.equal(db.getActiveOperator()?.user_id, first.user_id);
+
+        const nextEmail = "next-operator@example.test";
+        const nextPassword = "next-operator-secret-for-safe-handoff";
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = nextEmail;
+        setBootstrapPassword(nextPassword, join(tmp, "handoff-password"));
+        db.provisionOperatorBootstrap();
+
+        const retiredFirst = db.getUserByEmail(OPERATOR_EMAIL);
+        const next = db.getUserByEmail(nextEmail);
+        assert.ok(next);
+        assert.equal(retiredFirst?.password_disabled, 1);
+        assert.equal(retiredFirst?.auth_version, Number(first.auth_version) + 1);
+        assert.equal(db.verifyUserPassword(OPERATOR_EMAIL, OPERATOR_PASSWORD), null);
+        assert.ok(db.verifyUserPassword(nextEmail, nextPassword));
+        assert.equal(db.getActiveOperator()?.user_id, next.user_id);
+        assert.equal(db.listUserMemberships(next.user_id).length, 2);
+
+        const inspected = new Database(p, { readonly: true });
+        assert.equal(
+            (inspected.prepare(`SELECT COUNT(*) AS n FROM users WHERE password_disabled = 0`).get() as { n: number }).n,
+            1,
+        );
+        inspected.close();
+
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = retiredEmail;
+        setBootstrapPassword("replacement-secret-must-not-revive-retired", join(tmp, "handoff-password"));
+        assert.throws(
+            () => db.provisionOperatorBootstrap(),
+            /refusing to re-enable a retired principal/,
+        );
+        assert.equal(db.getUserByEmail(retiredEmail)?.password_disabled, 1);
+        assert.equal(db.verifyUserPassword(retiredEmail, retiredPassword), null);
+        assert.equal(db.getActiveOperator()?.user_id, next.user_id);
+        db.close();
     });
 
     it("rejects partial or short operator bootstrap configuration", () => {

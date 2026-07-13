@@ -91,6 +91,16 @@ shinrai_reexec_clean_launcher() {
     return 0
   fi
 
+  for name in \
+    RUNTIME_PORT_CORPORATE RUNTIME_PORT_EDUCATION \
+    RUNTIME_PORT_CORPORATE_FAST RUNTIME_PORT_EDUCATION_FAST
+  do
+    if [[ -n "${!name+x}" ]]; then
+      shinrai_private_file_error \
+        "ambient $name is forbidden; configure runtime ports only in SHINRAI_PRODUCT_ENV" || return 1
+    fi
+  done
+
   [[ "$script" == /* ]] || script="$PWD/$script"
   clean_env=(
     "HOME=${HOME:-/home/dev}"
@@ -108,8 +118,6 @@ shinrai_reexec_clean_launcher() {
     SHINRAI_AI_BASE_URL SHINRAI_GENIUS_URL SHINRAI_FASTLANE_URL SHINRAI_SEARXNG_URL \
     SHINRAI_GENIUS_MODEL SHINRAI_FASTLANE_MODEL SHINRAI_RUNTIME_BIND_HOST \
     SHINRAI_CORE_INTERNAL_URL SHINRAI_DOCKER_HOST_GATEWAY SHINRAI_FASTLANE_PORT \
-    RUNTIME_PORT_CORPORATE RUNTIME_PORT_EDUCATION \
-    RUNTIME_PORT_CORPORATE_FAST RUNTIME_PORT_EDUCATION_FAST \
     CLOUDFLARED_CREDENTIALS_FILE
   do
     value="${!name-}"
@@ -157,24 +165,60 @@ shinrai_load_dotenv_literal() {
   done < "$env_file"
 }
 
+shinrai_resolve_runtime_ports() {
+  local index name value port_number
+  local seen=" "
+  local -a names=(
+    RUNTIME_PORT_CORPORATE
+    RUNTIME_PORT_EDUCATION
+    RUNTIME_PORT_CORPORATE_FAST
+    RUNTIME_PORT_EDUCATION_FAST
+  )
+
+  for index in "${!names[@]}"; do
+    name="${names[$index]}"
+    value="${!name-}"
+    [[ -n "$value" ]] \
+      || shinrai_private_file_error "$name is required in SHINRAI_PRODUCT_ENV" || return 1
+    [[ "$value" =~ ^[0-9]+$ ]] \
+      || shinrai_private_file_error "$name must be a decimal TCP port" || return 1
+    (( ${#value} <= 5 )) \
+      || shinrai_private_file_error "$name must be between 1024 and 65535" || return 1
+    port_number=$((10#$value))
+    if (( port_number < 1024 || port_number > 65535 )); then
+      shinrai_private_file_error "$name must be between 1024 and 65535" || return 1
+    fi
+    if [[ "$seen" == *" $port_number "* ]]; then
+      shinrai_private_file_error "runtime ports must be unique; $name duplicates $port_number" || return 1
+    fi
+    seen+="$port_number "
+    printf -v "$name" '%d' "$port_number"
+    export -n "${name?}" 2>/dev/null || true
+  done
+}
+
 # Validate and load the one operator-owned Core contract. Callers may use the
 # loaded shell variables, but none of the file values are exported.
 shinrai_load_core_compose_contract() {
   local env_file="${1:?product env path required}"
 
   shinrai_validate_product_env "$env_file" || return 1
+  unset RUNTIME_PORT_CORPORATE RUNTIME_PORT_EDUCATION \
+    RUNTIME_PORT_CORPORATE_FAST RUNTIME_PORT_EDUCATION_FAST
   shinrai_load_dotenv_literal "$env_file" || return 1
   [[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL:-}" ]] \
     || shinrai_private_file_error "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL is required" || return 1
   [[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE:-}" ]] \
     || shinrai_private_file_error "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE is required" || return 1
   shinrai_validate_bootstrap_secret "$SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE" || return 1
+  shinrai_resolve_runtime_ports
 }
 
 # Stop every old Hermes gateway. sudo is best-effort, but the unprivileged
 # fallback is always attempted and final process absence is mandatory.
 shinrai_stop_runtime_gateways() {
   local pattern="hermes_cli.main gateway"
+  local status
 
   command -v pkill >/dev/null 2>&1 \
     || shinrai_private_file_error "pkill is required to stop stale runtimes" || return 1
@@ -185,10 +229,19 @@ shinrai_stop_runtime_gateways() {
   fi
   pkill -f "$pattern" 2>/dev/null || true
   for _ in 1 2 3 4 5; do
-    if ! pgrep -f "$pattern" >/dev/null 2>&1; then
-      return 0
+    if pgrep -f "$pattern" >/dev/null 2>&1; then
+      status=0
+    else
+      status=$?
     fi
-    sleep 1
+    case "$status" in
+      0) sleep 1 ;;
+      1) return 0 ;;
+      *)
+        shinrai_private_file_error "pgrep failed while verifying runtime shutdown (status $status)"
+        return 1
+        ;;
+    esac
   done
   shinrai_private_file_error "stale Hermes gateways remain after privileged and unprivileged stop attempts"
 }
@@ -248,6 +301,10 @@ shinrai_build_compose_child_env() {
     "HOME=${HOME:?HOME required}"
     "PATH=${PATH:-/usr/local/bin:/usr/bin:/bin}"
     "LANG=${LANG:-C.UTF-8}"
+    "RUNTIME_PORT_CORPORATE=${RUNTIME_PORT_CORPORATE:?runtime ports not resolved}"
+    "RUNTIME_PORT_EDUCATION=${RUNTIME_PORT_EDUCATION:?runtime ports not resolved}"
+    "RUNTIME_PORT_CORPORATE_FAST=${RUNTIME_PORT_CORPORATE_FAST:?runtime ports not resolved}"
+    "RUNTIME_PORT_EDUCATION_FAST=${RUNTIME_PORT_EDUCATION_FAST:?runtime ports not resolved}"
   )
   if [[ -n "${DOCKER_HOST:-}" ]]; then
     SHINRAI_COMPOSE_CHILD_ENV+=("DOCKER_HOST=${DOCKER_HOST}")

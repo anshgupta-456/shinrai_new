@@ -64,11 +64,16 @@ referencing a removed membership are rejected.
 The one-time password-boundary migration disables every enabled account that
 predates the boundary, replaces its password hash, and increments
 `auth_version`. Only the explicitly configured operator is then re-provisioned;
-all former self-signup/password principals remain disabled. Changing the
-operator password increments `auth_version` again and immediately revokes prior
-rich tokens. After the migration marker exists, recreating Core with the same
-password does not change the hash or version, so a normal restart does not log
-out the operator.
+all former self-signup/password principals remain disabled. Core also persists
+one active operator principal. Changing the configured email to a new address
+atomically creates the replacement, grants both Core memberships, disables and
+rotates every prior enabled password principal, and advances their
+`auth_version`. A handoff to an already-existing non-active account is rejected
+instead of re-enabling a pre-migration principal. Changing only the operator
+password increments the active principal's `auth_version` and immediately
+revokes prior rich tokens. After the migration marker exists, recreating Core
+with the same email/password does not change the hash or version, so a normal
+restart does not log out the operator.
 
 To rotate the password, replace the file content with another 32-256 character
 printable ASCII secret, restore mode `0600`, and rerun
@@ -82,8 +87,36 @@ bootstrap file; production signing authority remains exclusively in Core BE.
 Live verification scripts use the same contract. Supply `--operator-email`
 with `--operator-password-file`, or provide `--operator-token-file` as an
 operator-owned `0600` JSON file containing Corporate and Education
-`token`/`tenantId`/`product` records. Token-file mode calls authenticated
-`GET /auth/session` for each record and accepts only the tenant/product binding
-returned by Core; stale, forged, or metadata-mismatched records fail closed
-before any direct sidecar call. Passwords and tokens are never accepted as
-command-line values or ambient environment variables.
+`token`/`principalId`/`operatorEmail`/`tenantId`/`product` records. Token-file
+mode calls authenticated `GET /auth/session` for each record. That endpoint
+accepts only the current password-auth operator, never a product-scoped ops
+token, and returns the authoritative principal/email/tenant/product binding.
+Every declared field must match Core and both product records must belong to
+one principal; stale, forged, or metadata-mismatched records fail closed before
+any direct sidecar call. Passwords and tokens are never accepted as command-line
+values or ambient environment variables.
+
+```json
+{
+  "corporate": {
+    "token": "...",
+    "principalId": "operator-...",
+    "operatorEmail": "operator@example.com",
+    "tenantId": "tenant-corp-0001",
+    "product": "corporate"
+  },
+  "education": {
+    "token": "...",
+    "principalId": "operator-...",
+    "operatorEmail": "operator@example.com",
+    "tenantId": "tenant-edu-0001",
+    "product": "education"
+  }
+}
+```
+
+All four `RUNTIME_PORT_*` values are required and controlled only by the
+protected `product.env`. Launchers reject ambient port variables, validate that
+the resolved ports are unique and within `1024..65535`, and pass the same
+resolved values explicitly to Hermes home generation and Core Compose
+interpolation. Compose has no independent runtime-port defaults.

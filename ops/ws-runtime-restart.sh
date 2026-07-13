@@ -41,10 +41,6 @@ fi
 # Standalone fallback preserves the same key custody, stop, authentication, and
 # Core recreation boundaries as resync; it exists only for older checkouts.
 [[ -x "$MK_HOME" && -x "$RUN_API" ]] || die "runtime home/server launchers are missing"
-RUNTIME_PORT_CORPORATE="${RUNTIME_PORT_CORPORATE:-8801}"
-RUNTIME_PORT_EDUCATION="${RUNTIME_PORT_EDUCATION:-8802}"
-RUNTIME_PORT_CORPORATE_FAST="${RUNTIME_PORT_CORPORATE_FAST:-8803}"
-RUNTIME_PORT_EDUCATION_FAST="${RUNTIME_PORT_EDUCATION_FAST:-8804}"
 AI_GATEWAY_URL="${SHINRAI_AI_BASE_URL:-}"
 GENIUS_URL="${SHINRAI_GENIUS_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8003/v1}}"
 FASTLANE_URL="${SHINRAI_FASTLANE_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8004/v1}}"

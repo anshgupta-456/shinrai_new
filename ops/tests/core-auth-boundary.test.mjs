@@ -183,6 +183,7 @@ exit 0
     writeExecutable(
         join(mockBin, "pgrep"),
         `#!/usr/bin/env bash
+if [[ -f ${shellQuote(root)}/pgrep-error ]]; then exit 2; fi
 if [[ "$*" == *"hermes_cli.main gateway"* && -f ${shellQuote(root)}/stale-runtime ]]; then exit 0; fi
 exit 1
 `,
@@ -392,6 +393,13 @@ function assertDockerChildrenClean(fixture) {
     assertNoSensitiveText(text, "docker inherited environment", undefined);
     for (const name of Object.keys(sensitiveRuntimeEnv)) {
         assert.doesNotMatch(text, new RegExp(`^${name}=`, "m"), `docker inherited ${name}`);
+    }
+}
+
+function assertDockerRuntimePorts(fixture, expected) {
+    const text = readFileSync(fixture.dockerEnvLog, "utf8");
+    for (const [name, value] of Object.entries(expected)) {
+        assert.match(text, new RegExp(`^${name}=${value}$`, "m"), `Compose did not receive ${name}=${value}`);
     }
 }
 
@@ -870,6 +878,15 @@ test("deploy falls back from failed sudo pkill but refuses to continue while a s
     assert.match(result.stderr, /stale Hermes gateways remain|could not prove stale runtimes stopped/);
     assert.equal(existsSync(blocked.dockerLog), false, "blocked deploy reached Docker");
     assert.equal(readdirSync(blocked.captureDir).some((name) => /^corporate\.env$/.test(name)), false);
+
+    const verificationError = makeLauncherFixture("deploy-stop-pgrep-error");
+    const verificationErrorScript = join(verificationError.root, "ops/ws-product-deploy.sh");
+    copyTracked(deployScript, verificationErrorScript);
+    writeFileSync(join(verificationError.root, "pgrep-error"), "1\n");
+    result = runLauncher(verificationErrorScript, verificationError);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /pgrep failed while verifying runtime shutdown \(status 2\)/);
+    assert.equal(existsSync(verificationError.dockerLog), false, "pgrep error reached Docker");
 });
 
 test("deploy never reuses a health-only runtime that rejects the expected key", () => {
@@ -984,6 +1001,43 @@ test("resync uses configured runtime ports for homes, authentication, and Core r
         assert.match(result.stdout, new RegExp(`${label} :${port} authenticated`));
     }
     assert.match(readFileSync(fixture.dockerLog, "utf8"), /up -d --force-recreate --no-deps core-be/);
+    assertDockerRuntimePorts(fixture, {
+        RUNTIME_PORT_CORPORATE: "9811",
+        RUNTIME_PORT_EDUCATION: "9812",
+        RUNTIME_PORT_CORPORATE_FAST: "9813",
+        RUNTIME_PORT_EDUCATION_FAST: "9814",
+    });
+});
+
+test("launchers reject ambient runtime ports and invalid protected port sets before any child", () => {
+    const ambient = makeLauncherFixture("ambient-runtime-port");
+    const ambientScript = join(ambient.root, "ops/ws-runtime-resync.sh");
+    copyTracked(resyncScript, ambientScript);
+    let result = runLauncher(ambientScript, ambient, { RUNTIME_PORT_CORPORATE: "9911" });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /ambient RUNTIME_PORT_CORPORATE is forbidden/);
+    assert.equal(existsSync(ambient.dockerLog), false);
+    assert.equal(readdirSync(ambient.captureDir).length, 0);
+
+    for (const [name, updates, expected] of [
+        ["missing", { RUNTIME_PORT_CORPORATE: "" }, /RUNTIME_PORT_CORPORATE is required/],
+        ["duplicate", { RUNTIME_PORT_EDUCATION: "8801" }, /runtime ports must be unique/],
+        ["non-decimal", { RUNTIME_PORT_CORPORATE: "88x1" }, /must be a decimal TCP port/],
+        ["privileged", { RUNTIME_PORT_CORPORATE: "443" }, /must be between 1024 and 65535/],
+    ]) {
+        const fixture = makeLauncherFixture(`invalid-runtime-port-${name}`);
+        const script = join(fixture.root, "ops/ws-hot-deploy-be-fe.sh");
+        copyTracked(hotDeployScript, script);
+        const configured = { ...readEnvAssignments(fixture.envFile), ...updates };
+        writePrivate(
+            fixture.envFile,
+            `${Object.entries(configured).map(([key, value]) => `${key}=${value}`).join("\n")}\n`,
+        );
+        result = runLauncher(script, fixture);
+        assert.notEqual(result.status, 0);
+        assert.match(result.stderr, expected);
+        assert.equal(existsSync(fixture.dockerLog), false);
+    }
 });
 
 test("restart fallback spawns Hermes with no caller sentinels", () => {
@@ -1113,6 +1167,10 @@ test("Compose fails without a secret path and renders only the Core BE file moun
         `SHINRAI_RUNTIME_SERVICE_KEY=${"r".repeat(48)}`,
         `RUNTIME_KEY_CORPORATE=${"c".repeat(48)}`,
         `RUNTIME_KEY_EDUCATION=${"e".repeat(48)}`,
+        "RUNTIME_PORT_CORPORATE=9911",
+        "RUNTIME_PORT_EDUCATION=9912",
+        "RUNTIME_PORT_CORPORATE_FAST=9913",
+        "RUNTIME_PORT_EDUCATION_FAST=9914",
         `CLOUDFLARED_CREDENTIALS_FILE=${credentialsFile}`,
     ];
     writePrivate(incompleteEnv, `${common.join("\n")}\n`);
@@ -1142,6 +1200,10 @@ test("Compose fails without a secret path and renders only the Core BE file moun
     assert.equal(coreBe.environment.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE, "/run/secrets/operator-bootstrap-password");
     assert.equal("SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD" in coreBe.environment, false);
     assert.equal("SUPABASE_JWT_SECRET" in coreFe.environment, false);
+    assert.equal(coreBe.environment.SHINRAI_AGENT_RUNTIME_URL_CORPORATE, "http://host.docker.internal:9911");
+    assert.equal(coreBe.environment.SHINRAI_AGENT_RUNTIME_URL_EDUCATION, "http://host.docker.internal:9912");
+    assert.equal(coreBe.environment.SHINRAI_AGENT_RUNTIME_URL_CORPORATE_FAST, "http://host.docker.internal:9913");
+    assert.equal(coreBe.environment.SHINRAI_AGENT_RUNTIME_URL_EDUCATION_FAST, "http://host.docker.internal:9914");
     const secretMount = coreBe.volumes.find((volume) => volume.target === "/run/secrets/operator-bootstrap-password");
     assert.deepEqual(
         { source: secretMount.source, read_only: secretMount.read_only, bind: secretMount.bind },
@@ -1174,6 +1236,16 @@ test("tracked deployment config contains no static bootstrap password", () => {
     assert.doesNotMatch(compose, /SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD:/);
     assert.doesNotMatch(example, /^SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD=/m);
     assert.match(example, /^SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE=/m);
+    for (const name of [
+        "RUNTIME_PORT_CORPORATE",
+        "RUNTIME_PORT_EDUCATION",
+        "RUNTIME_PORT_CORPORATE_FAST",
+        "RUNTIME_PORT_EDUCATION_FAST",
+    ]) {
+        assert.match(example, new RegExp(`^${name}=[0-9]+$`, "m"));
+        assert.match(compose, new RegExp(`\\$\\{${name}:\\?`));
+    }
+    assert.doesNotMatch(compose, /\$\{RUNTIME_PORT_[A-Z_]+:-/);
     assert.equal(existsSync(join(frontendRoot, "src/app/api/dev-login/route.ts")), false);
     assert.equal(existsSync(join(frontendRoot, "src/lib/devAuth.ts")), false);
     assert.doesNotMatch(compose, /core-fe:[\s\S]*SUPABASE_JWT_SECRET/);

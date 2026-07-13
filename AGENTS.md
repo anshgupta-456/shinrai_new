@@ -15,18 +15,19 @@
 
 ## 0. RESUME — where things stand
 
-> 🟠 **2026-07-14 PR #25 SECOND-REVIEW CORRECTIONS BUILT; SOURCE-VERIFIED, NOT DEPLOYED.**
-> The one-time auth migration now disables every enabled pre-boundary password principal, rotates its hash/version, and
-> only then re-provisions the explicit operator. Core exposes authenticated `GET /auth/session`; protected token-file mode
-> derives and verifies tenant/product there before any sidecar use. Every Core/runtime launcher enters a clean explicit
-> nonsecret environment allowlist, including the final `run-api-server.sh` process; canonical `product.env` values are
-> parsed literally and never exported. Runtime shutdown is fail-closed after sudo plus unprivileged attempts, reuse probes
-> `/v1/models` with the expected key over stdin, and resync/restart/deploy share configured `RUNTIME_PORT_*`. `mk-home.sh`
-> rejects symlinked home components and atomically replaces 0600 config/soul/env files without following existing links.
-> `ws-db-cleanup.sh` and the restart fallback now use the same custody, auth, and Compose boundaries. Adversarial launch/
-> auth tests are **24/24 + 5/5**; BE units **1353 pass / 3 todo**, BE smokes/build, ingest **493**, brain **567 pass / 1
-> skip / 1 xfail**, and FE **435 pass / 19 skip** plus type/build are green. PR #25 remains draft; canonical WS migration,
-> deploy, container inspection, and live browser proof remain for a separately authorized release gate. Do not deploy or merge.
+> 🟠 **2026-07-14 PR #25 INDEPENDENT AUTH-BOUNDARY FINDINGS CLOSED; SOURCE-VERIFIED, NOT DEPLOYED.**
+> Runtime shutdown now accepts only `pgrep` status 1 as stopped; status 0 retries and every other status fails closed.
+> Operator bootstrap owns a singleton active principal: first migration revokes all enabled pre-boundary accounts, normal
+> password rotation preserves the principal, and an email handoff atomically revokes the old operator without allowing a
+> retired account to be re-enabled. Token-file records bind principal ID, normalized operator email, tenant, and product;
+> `/auth/session` accepts only a rich password token for the active operator, so product-scoped ops tokens cannot qualify.
+> All four `RUNTIME_PORT_*` values are required from the protected literal `product.env`, validated and canonicalized once,
+> then passed explicitly to both Hermes launchers and Core Compose; ambient assignments, missing/duplicate/invalid ports,
+> and Compose defaults are rejected. Corporate/Education separation tests remain green. Final source gates: auth boundary
+> **25/25**, operator verifier **6/6**, focused BE **267/267**, full BE units **1354 pass / 3 todo**, BE smokes **12/12**,
+> BE type/build, Bash syntax, ShellCheck, Compose rendering, and `git diff --check`. Ingest/Brain/FE were untouched. PR #25
+> remains draft; canonical WS migration, deploy, container inspection, and live browser proof remain a separate release
+> gate. Do not deploy or merge.
 
 > 🟠 **2026-07-13 CORE AUTH P1 FOLLOW-UP BUILT; SOURCE-VERIFIED, NOT DEPLOYED.**
 > Core bootstrap custody now uses an operator-owned `0600` regular, non-symlink secret file. `product.env` and Compose

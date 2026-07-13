@@ -388,6 +388,11 @@ function ensureSchema(db: Database.Database): void {
             migration_id TEXT PRIMARY KEY,
             applied_at   TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS operator_principal (
+            singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+            user_id      TEXT NOT NULL,
+            activated_at TEXT NOT NULL
+        );
 
         CREATE TABLE IF NOT EXISTS agent_artifacts (
             tenant_id    TEXT NOT NULL,
@@ -1467,10 +1472,8 @@ class ShinraiDatabase implements ShinraiDB {
         // if a second reader/WAL checkpoint ever contends.
         this.db.pragma("busy_timeout = 5000");
         ensureSchema(this.db);
-        // Revoke every account inherited from the former public-password era,
-        // then explicitly re-provision only the operator contract. The durable
-        // marker makes ordinary restarts a no-op.
-        this.migratePasswordAuthBoundary();
+        // Apply the one-time public-password revocation and provision exactly
+        // one durable operator principal in one startup transaction.
         this.provisionOperatorBootstrap();
         // DURABLE-RUN lifecycle hygiene at boot (the adversarial-review must-fixes):
         // (1) reap orphaned 'active' runs — on a fresh boot the BE owns no in-process
@@ -1567,57 +1570,84 @@ class ShinraiDatabase implements ShinraiDB {
     }
 
     // ── identity (global, above any ns) ────────────────────────────────────────
-    private migratePasswordAuthBoundary(): void {
-        const applied = this.db
-            .prepare(`SELECT 1 FROM auth_boundary_migrations WHERE migration_id = ?`)
-            .get(PASSWORD_AUTH_BOUNDARY_MIGRATION);
-        if (applied) return;
-
-        const revoke = this.db.transaction(() => {
-            const raced = this.db
-                .prepare(`SELECT 1 FROM auth_boundary_migrations WHERE migration_id = ?`)
-                .get(PASSWORD_AUTH_BOUNDARY_MIGRATION);
-            if (raced) return;
-            this.db
-                .prepare(
-                    `UPDATE users
-                     SET password_hash = ?, password_disabled = 1, auth_version = auth_version + 1
-                     WHERE password_disabled = 0`,
-                )
-                .run(disabledPasswordHash());
-            this.db
-                .prepare(`INSERT INTO auth_boundary_migrations (migration_id, applied_at) VALUES (?, ?)`)
-                .run(PASSWORD_AUTH_BOUNDARY_MIGRATION, new Date().toISOString());
-        });
-        revoke();
-    }
-
     /**
      * Provision the sole password-auth bootstrap principal from operator-only
      * email/path values. Both are required together; absent values mean no
-     * account creation. Only a real password change advances auth_version.
+     * account creation. Email handoff accepts only a new principal, atomically
+     * revokes every prior enabled principal, and never re-enables a retired
+     * pre-boundary account. Only a real password change advances auth_version.
      */
     provisionOperatorBootstrap(): void {
         const rawEmail = process.env[OPERATOR_BOOTSTRAP_EMAIL_ENV] ?? "";
         const rawPasswordFile = process.env[OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV] ?? "";
         const hasEmail = rawEmail.trim().length > 0;
         const hasPasswordFile = rawPasswordFile.trim().length > 0;
-        if (!hasEmail && !hasPasswordFile) return;
         if (hasEmail !== hasPasswordFile) {
             throw new Error(
                 `${OPERATOR_BOOTSTRAP_EMAIL_ENV} and ${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must be set together`,
             );
         }
 
-        const email = normalizeOperatorEmail(rawEmail);
-        const rawPassword = readOperatorBootstrapPassword(rawPasswordFile);
-        const existing = this.getUserByEmail(email);
-        const userId = existing?.user_id ?? operatorUserId(email);
+        // Validate the complete operator contract before mutating the durable
+        // migration marker, so a bad secret cannot leave a half-applied boundary.
+        const email = hasEmail ? normalizeOperatorEmail(rawEmail) : null;
+        const rawPassword = hasPasswordFile ? readOperatorBootstrapPassword(rawPasswordFile) : null;
         const now = new Date().toISOString();
-        const passwordUnchanged =
-            existing !== null && existing.password_disabled === 0 && bcrypt.compareSync(rawPassword, existing.password_hash);
-        const passwordHash = passwordUnchanged ? null : bcrypt.hashSync(rawPassword, 10);
+        const revokedHash = disabledPasswordHash();
         const provision = this.db.transaction(() => {
+            const migrationApplied = Boolean(this.db
+                .prepare(`SELECT 1 FROM auth_boundary_migrations WHERE migration_id = ?`)
+                .get(PASSWORD_AUTH_BOUNDARY_MIGRATION));
+            if (!migrationApplied) {
+                this.db
+                    .prepare(
+                        `UPDATE users
+                         SET password_hash = ?, password_disabled = 1, auth_version = auth_version + 1
+                         WHERE password_disabled = 0`,
+                    )
+                    .run(revokedHash);
+                this.db
+                    .prepare(`INSERT INTO auth_boundary_migrations (migration_id, applied_at) VALUES (?, ?)`)
+                    .run(PASSWORD_AUTH_BOUNDARY_MIGRATION, now);
+            }
+
+            if (email === null || rawPassword === null) return;
+
+            const state = this.db
+                .prepare(`SELECT user_id FROM operator_principal WHERE singleton_id = 1`)
+                .get() as { user_id: string } | undefined;
+            let existing = this.getUserByEmail(email);
+            if (state) {
+                const active = this.getUserById(state.user_id);
+                if (!active) {
+                    throw new Error("operator principal state references a missing user (fail-closed)");
+                }
+                if (existing && existing.user_id !== active.user_id) {
+                    throw new Error(
+                        `${OPERATOR_BOOTSTRAP_EMAIL_ENV} handoff target already exists; refusing to re-enable a retired principal`,
+                    );
+                }
+            } else if (migrationApplied && existing?.password_disabled !== 0) {
+                throw new Error(
+                    `${OPERATOR_BOOTSTRAP_EMAIL_ENV} identifies a disabled pre-boundary principal; use a new operator email`,
+                );
+            }
+
+            const userId = existing?.user_id ?? operatorUserId(email);
+            this.db
+                .prepare(
+                    `UPDATE users
+                     SET password_hash = ?, password_disabled = 1, auth_version = auth_version + 1
+                     WHERE user_id <> ? AND password_disabled = 0`,
+                )
+                .run(revokedHash, userId);
+
+            existing = this.getUserByEmail(email);
+            const passwordUnchanged =
+                existing !== null &&
+                existing.password_disabled === 0 &&
+                bcrypt.compareSync(rawPassword, existing.password_hash);
+            const passwordHash = passwordUnchanged ? null : bcrypt.hashSync(rawPassword, 10);
             if (!existing) {
                 this.db
                     .prepare(
@@ -1636,6 +1666,16 @@ class ShinraiDatabase implements ShinraiDB {
                     .run(passwordHash, userId);
             }
 
+            this.db
+                .prepare(
+                    `INSERT INTO operator_principal (singleton_id, user_id, activated_at)
+                     VALUES (1, ?, ?)
+                     ON CONFLICT(singleton_id) DO UPDATE SET
+                       user_id = excluded.user_id,
+                       activated_at = excluded.activated_at`,
+                )
+                .run(userId, now);
+
             for (const [tenantId, product] of [
                 ["tenant-corp-0001", "corporate"],
                 ["tenant-edu-0001", "education"],
@@ -1649,6 +1689,19 @@ class ShinraiDatabase implements ShinraiDB {
             }
         });
         provision();
+    }
+
+    getActiveOperator(): UserRow | null {
+        return (
+            (this.db
+                .prepare(
+                    `SELECT u.*
+                     FROM operator_principal o
+                     JOIN users u ON u.user_id = o.user_id
+                     WHERE o.singleton_id = 1 AND u.password_disabled = 0`,
+                )
+                .get() as UserRow | undefined) ?? null
+        );
     }
 
     getUserByEmail(email: string): UserRow | null {

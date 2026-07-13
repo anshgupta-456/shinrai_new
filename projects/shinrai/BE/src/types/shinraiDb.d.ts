@@ -520,6 +520,8 @@ export interface ShinraiDB {
     // ── global identity (auth, memory per-user) ───────────────────────────────
     /** Provision the operator principal from the validated bootstrap env contract. */
     provisionOperatorBootstrap(): void;
+    /** The one currently active password-auth operator, or null if unprovisioned. */
+    getActiveOperator(): UserRow | null;
     /** Lookup by email (for login). */
     getUserByEmail(email: string): UserRow | null;
     /** Lookup by durable user id (for server-checked JWT session versions). */

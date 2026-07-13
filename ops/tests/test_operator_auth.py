@@ -62,11 +62,15 @@ class OperatorAuthTests(unittest.TestCase):
             json.dumps({
                 "corporate": {
                     "token": "protected-corporate-session-token",
+                    "principalId": "operator-principal",
+                    "operatorEmail": "operator@example.test",
                     "tenantId": "operator-corporate-tenant",
                     "product": "corporate",
                 },
                 "education": {
                     "token": "protected-education-session-token",
+                    "principalId": "operator-principal",
+                    "operatorEmail": "operator@example.test",
                     "tenantId": "operator-education-tenant",
                     "product": "education",
                 },
@@ -85,6 +89,7 @@ class OperatorAuthTests(unittest.TestCase):
             return 200, {
                 "ok": True,
                 "principalId": "operator-principal",
+                "operatorEmail": "operator@example.test",
                 "tenantId": f"operator-{product}-tenant",
                 "product": product,
             }
@@ -110,6 +115,8 @@ class OperatorAuthTests(unittest.TestCase):
             json.dumps({
                 "corporate": {
                     "token": "forged-corporate-session-token",
+                    "principalId": "operator-principal",
+                    "operatorEmail": "operator@example.test",
                     "tenantId": "claimed-tenant",
                     "product": "corporate",
                 },
@@ -132,6 +139,8 @@ class OperatorAuthTests(unittest.TestCase):
             json.dumps({
                 "corporate": {
                     "token": "protected-corporate-session-token",
+                    "principalId": "operator-principal",
+                    "operatorEmail": "operator@example.test",
                     "tenantId": "attacker-selected-tenant",
                     "product": "corporate",
                 },
@@ -144,6 +153,7 @@ class OperatorAuthTests(unittest.TestCase):
             return 200, {
                 "ok": True,
                 "principalId": "operator-principal",
+                "operatorEmail": "operator@example.test",
                 "tenantId": "server-bound-tenant",
                 "product": "corporate",
             }
@@ -156,6 +166,75 @@ class OperatorAuthTests(unittest.TestCase):
                 email=None,
                 password_file=None,
                 token_file=str(token_file),
+            )
+
+    def test_token_file_rejects_principal_mismatch_and_cross_product_identity_split(self) -> None:
+        mismatch = self.private_file(
+            "principal-mismatch.json",
+            json.dumps({
+                "corporate": {
+                    "token": "protected-corporate-session-token",
+                    "principalId": "declared-operator",
+                    "operatorEmail": "operator@example.test",
+                    "tenantId": "operator-corporate-tenant",
+                    "product": "corporate",
+                },
+            }),
+        )
+
+        with self.assertRaisesRegex(OperatorAuthError, "binding does not match Core"):
+            load_operator_sessions(
+                lambda *_args, **_kwargs: (200, {
+                    "principalId": "different-operator",
+                    "operatorEmail": "operator@example.test",
+                    "tenantId": "operator-corporate-tenant",
+                    "product": "corporate",
+                }),
+                "https://api.example.test",
+                ("corporate",),
+                email=None,
+                password_file=None,
+                token_file=str(mismatch),
+            )
+
+        split = self.private_file(
+            "principal-split.json",
+            json.dumps({
+                "corporate": {
+                    "token": "protected-corporate-session-token",
+                    "principalId": "corporate-operator",
+                    "operatorEmail": "corporate@example.test",
+                    "tenantId": "operator-corporate-tenant",
+                    "product": "corporate",
+                },
+                "education": {
+                    "token": "protected-education-session-token",
+                    "principalId": "education-operator",
+                    "operatorEmail": "education@example.test",
+                    "tenantId": "operator-education-tenant",
+                    "product": "education",
+                },
+            }),
+        )
+
+        def split_http(_method: str, _url: str, body=None, headers=None):
+            self.assertIsNone(body)
+            product = headers["X-Shinrai-Product"]
+            return 200, {
+                "principalId": f"{product}-operator",
+                "operatorEmail": f"{product}@example.test",
+                "tenantId": f"operator-{product}-tenant",
+                "product": product,
+            }
+
+        with self.assertRaisesRegex(OperatorAuthError, "do not belong to one principal"):
+            load_operator_sessions(
+                split_http,
+                "https://api.example.test",
+                ("corporate", "education"),
+                email=None,
+                password_file=None,
+                token_file=str(split),
             )
 
     def test_unsafe_files_and_ambient_static_credentials_fail_closed(self) -> None:

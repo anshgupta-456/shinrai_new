@@ -24,11 +24,6 @@ die() { printf '[runtime-resync] ERROR: %s\n' "$*" >&2; exit 1; }
 [[ -x "$MK_HOME" ]] || die "missing $MK_HOME"
 shinrai_load_core_compose_contract "$ENV_FILE" || die "unsafe Core env/bootstrap contract rejected"
 
-RUNTIME_PORT_CORPORATE="${RUNTIME_PORT_CORPORATE:-8801}"
-RUNTIME_PORT_EDUCATION="${RUNTIME_PORT_EDUCATION:-8802}"
-RUNTIME_PORT_CORPORATE_FAST="${RUNTIME_PORT_CORPORATE_FAST:-8803}"
-RUNTIME_PORT_EDUCATION_FAST="${RUNTIME_PORT_EDUCATION_FAST:-8804}"
-
 log "stopping all hermes gateways (root + dev stale procs)…"
 shinrai_stop_runtime_gateways || die "could not prove stale runtimes stopped"
 sleep 3

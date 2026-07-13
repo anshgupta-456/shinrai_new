@@ -99,12 +99,6 @@ if [[ -z "${SHINRAI_RUNTIME_SERVICE_KEY:-}" ]] || [[ "${SHINRAI_RUNTIME_SERVICE_
 fi
 log "auth: operator bootstrap contract validated (secret not logged)"
 
-RUNTIME_PORT_CORPORATE="${RUNTIME_PORT_CORPORATE:-8801}"
-RUNTIME_PORT_EDUCATION="${RUNTIME_PORT_EDUCATION:-8802}"
-# Option B fast-lane runtimes (qwopus-orchestrated web-research turns).
-RUNTIME_PORT_CORPORATE_FAST="${RUNTIME_PORT_CORPORATE_FAST:-8803}"
-RUNTIME_PORT_EDUCATION_FAST="${RUNTIME_PORT_EDUCATION_FAST:-8804}"
-
 # ── hermes venv bootstrap ───────────────────────────────────────────────────
 # /mnt/d is drvfs — setuptools cannot write egg-info there. Mirror hermes to
 # native ext4 ($HOME/.shinrai/hermes-src) before uv sync.
