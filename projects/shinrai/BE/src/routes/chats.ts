@@ -96,11 +96,39 @@ function detectWebIntent(message: string): boolean {
     return false;
 }
 
+// function shouldPreGroundInBrain(chatId: string, message: string): boolean {
+//     if (/^dock-(files|brain)(?:-|$)/.test(chatId)) return true;
+
+//     const normalized = message.trim().toLowerCase();
+//     if (!normalized) return false;
+//     if (
+//         /\b(reply|respond|answer)\s+with\s+exactly\b/.test(normalized) ||
+//         /\b(exactly|only|nothing else)\b/.test(normalized)
+//     ) {
+//         return false;
+//     }
+
+//     const knowledgeIntent =
+//         /\b(summarize|summary|explain|search|find|cite|citation|source|sources|document|file|pdf|contract|knowledge|brain|evidence|grounded|reference)\b/i;
+//     const japaneseKnowledgeIntent =
+//         /要約|説明|検索|探し|根拠|出典|引用|文書|資料|ファイル|契約|知識|ナレッジ|ブレイン/;
+//     return knowledgeIntent.test(message) || japaneseKnowledgeIntent.test(message);
+// }
 function shouldPreGroundInBrain(chatId: string, message: string): boolean {
-    if (/^dock-(files|brain)(?:-|$)/.test(chatId)) return true;
+    if (/^dock-(files|brain)(?:-|$)/.test(chatId)) {
+        return true;
+    }
 
     const normalized = message.trim().toLowerCase();
-    if (!normalized) return false;
+
+    if (!normalized) {
+        return false;
+    }
+
+    if (/^(hi|hello|hey|thanks|thank you|ok|okay)$/i.test(normalized)) {
+        return false;
+    }
+
     if (
         /\b(reply|respond|answer)\s+with\s+exactly\b/.test(normalized) ||
         /\b(exactly|only|nothing else)\b/.test(normalized)
@@ -108,11 +136,7 @@ function shouldPreGroundInBrain(chatId: string, message: string): boolean {
         return false;
     }
 
-    const knowledgeIntent =
-        /\b(summarize|summary|explain|search|find|cite|citation|source|sources|document|file|pdf|contract|knowledge|brain|evidence|grounded|reference)\b/i;
-    const japaneseKnowledgeIntent =
-        /要約|説明|検索|探し|根拠|出典|引用|文書|資料|ファイル|契約|知識|ナレッジ|ブレイン/;
-    return knowledgeIntent.test(message) || japaneseKnowledgeIntent.test(message);
+    return true;
 }
 
 /** Dock chats (`dock-{page}` / `dock-{page}-{id}`) run the cockpit persona, not assistant. */

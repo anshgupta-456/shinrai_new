@@ -34,7 +34,13 @@ from shinrai_gbrain.guards import (
     require_ns,
     require_query,
 )
-from shinrai_gbrain.nsstore import ChunkRow, NsIntegrityError, NsStore, graph_enabled
+from shinrai_gbrain.nsstore import (
+    ChunkRow,
+    NsIntegrityError,
+    NsStore,
+    SectionRow,
+    graph_enabled,
+)
 from shinrai_gbrain.tokenize_ja import fts_match_query, wakati_text
 
 logger = logging.getLogger("shinrai-gbrain")
@@ -77,6 +83,12 @@ def _chunk_rows_from_payload(
             and len(c_bbox) == 4
             and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in c_bbox)
         )
+        # ADDITIVE (Stage 4): the deterministic heading section this chunk sits
+        # in (document-first RAG). Absent → None → pre-Stage-4 behavior.
+        sec_id = c.get("section_id")
+        sec_id = sec_id if isinstance(sec_id, str) and sec_id.strip() and len(sec_id) <= 256 else None
+        sec_path = c.get("section_path")
+        sec_path = sec_path[:2048] if isinstance(sec_path, str) and sec_path else None
         rows.append(
             ChunkRow(
                 chunk_id=f"{document_id}:chunk:{idx}",
@@ -91,6 +103,8 @@ def _chunk_rows_from_payload(
                 page_start=page_number if has_pn else _i("page_start", 1),
                 page_end=page_number if has_pn else _i("page_end", 1),
                 bbox=[float(v) for v in c_bbox] if c_bbox_ok else None,
+                section_id=sec_id,
+                section_path=sec_path,
             )
         )
     if tables is None:
@@ -133,6 +147,127 @@ def _chunk_rows_from_payload(
     if not rows:
         raise GuardRejection(422, "nothing to index", "インデックス対象がありません")
     return rows
+
+
+def _section_rows_from_payload(document_id: str, sections: object) -> list[SectionRow]:
+    """Map the ADDITIVE /index ``sections[]`` (the ingest heading tree) →
+    SectionRow. FAIL-SOFT by design: absent / not-a-list / malformed entries are
+    skipped, never a 422 — a producer that sends no sections (a pre-Stage-4 BE)
+    must still index normally. Values are clamped like the chunk lane."""
+    if not isinstance(sections, list):
+        return []
+    out: list[SectionRow] = []
+    for s in sections[:MAX_CHUNKS_PER_DOC]:
+        if not isinstance(s, dict):
+            continue
+        sid = s.get("section_id")
+        if not isinstance(sid, str) or not sid.strip() or len(sid) > 256:
+            continue
+
+        def _int(key: str, default):
+            v = s.get(key, default)
+            return v if isinstance(v, int) and not isinstance(v, bool) else default
+
+        parent = s.get("parent_id")
+        parent = parent if isinstance(parent, str) and parent.strip() and len(parent) <= 256 else None
+        heading = s.get("heading")
+        heading = heading[:1024] if isinstance(heading, str) else ""
+        path = s.get("section_path")
+        path = path[:2048] if isinstance(path, str) else ""
+        ps = _int("page_start", None)
+        pe = _int("page_end", None)
+        out.append(
+            SectionRow(
+                section_id=sid,
+                parent_id=parent,
+                level=_int("level", 1),
+                heading=heading,
+                section_path=path,
+                char_start=_int("char_start", 0),
+                char_end=_int("char_end", 0),
+                page_start=ps,
+                page_end=pe,
+            )
+        )
+    return out
+
+
+# ── Stage 5: section-aware retrieval helpers (all deterministic, no LLM) ──────
+MAX_SECTION_EXPANSION_CHARS = 8000  # parent-expansion text cap per section
+
+
+def _require_section_scope(section_id: object, doc_filter: str | None) -> str | None:
+    """Opt-in section scope. Section ids are document-local, so scoping needs a
+    ``document_id``; a bare section_id is a 422 (fail-closed, not a silent
+    whole-corpus search)."""
+    if section_id is None:
+        return None
+    if not isinstance(section_id, str) or not section_id.strip() or len(section_id) > 256:
+        raise GuardRejection(422, "section_id is invalid", "section_id が不正です")
+    if doc_filter is None:
+        raise GuardRejection(
+            422, "section_id requires document_id", "section_id には document_id が必要です"
+        )
+    return section_id
+
+
+def _optional_min_score(v: object) -> float | None:
+    """Configurable evidence threshold; absent → no threshold (unchanged)."""
+    if v is None:
+        return None
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise GuardRejection(422, "min_score must be a number", "min_score は数値です")
+    return float(v)
+
+
+def _dedup_candidates(
+    ordered: list[tuple[int, float]], chunks: dict
+) -> list[tuple[int, float]]:
+    """Duplicate suppression: keep the highest-ranked of each set of chunks with
+    identical normalized content. Deterministic, order-preserving, conservative
+    (exact whitespace-normalized match only — never suppresses distinct prose,
+    so overlap chunks, which differ, are all retained)."""
+    kept: list[tuple[int, float]] = []
+    seen: set[str] = set()
+    for rid, score in ordered:
+        norm = " ".join(chunks[rid].content.split())
+        if norm in seen:
+            continue
+        seen.add(norm)
+        kept.append((rid, score))
+    return kept
+
+
+def _section_expansion(store, results: list[dict]) -> list[dict]:
+    """Parent expansion: for each DISTINCT (document_id, section_id) among the
+    hits, the reconstructed section text (its prose chunks + subsections, nested
+    span), bounded. Additive — the per-hit results and their citations are
+    untouched; this only gives the grounding layer the surrounding section."""
+    out: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for r in results:
+        sid = r.get("section_id")
+        did = r.get("document_id")
+        if not sid or not did or (did, sid) in seen:
+            continue
+        seen.add((did, sid))
+        sec = store.fetch_section(did, sid)
+        if sec is None:
+            continue
+        text = "\n\n".join(store.chunks_in_range(did, sec.char_start, sec.char_end))
+        out.append(
+            {
+                "document_id": did,
+                "section_id": sid,
+                "section_path": sec.section_path,
+                "heading": sec.heading,
+                "page_start": sec.page_start,
+                "page_end": sec.page_end,
+                "content": text[:MAX_SECTION_EXPANSION_CHARS],
+                "truncated": len(text) > MAX_SECTION_EXPANSION_CHARS,
+            }
+        )
+    return out
 
 
 def build_app(
@@ -192,6 +327,7 @@ def build_app(
         source_kind = body.get("source_kind")
         source_kind = source_kind if isinstance(source_kind, str) and len(source_kind) <= 64 else "text"
         rows = _chunk_rows_from_payload(document_id, body.get("chunks"), body.get("tables"))
+        sections = _section_rows_from_payload(document_id, body.get("sections"))
 
         def work() -> dict:
             # Embed FIRST (slow, networked) — only a fully-embedded set ever
@@ -208,10 +344,17 @@ def build_app(
             wakatis = [wakati_text(r.content) for r in rows]
             store = NsStore(tenant_id, product, base_dir=data_dir)
             try:
-                n = store.replace_document(document_id, title, source_kind, rows, embs, wakatis)
+                n = store.replace_document(
+                    document_id, title, source_kind, rows, embs, wakatis, sections
+                )
             finally:
                 store.close()
-            return {"ok": True, "document_id": document_id, "chunks_indexed": n}
+            return {
+                "ok": True,
+                "document_id": document_id,
+                "chunks_indexed": n,
+                "sections_indexed": len(sections),
+            }
 
         result = await run_in_threadpool(work)
         logger.info(
@@ -261,69 +404,110 @@ def build_app(
         top_k = clamp_top_k(body.get("top_k"))
         doc_filter = body.get("document_id")
         doc_filter = require_doc_id(doc_filter) if doc_filter is not None else None
+        # Stage 5 knobs — all opt-in; absent → pre-Stage-5 behavior exactly.
+        section_scope = _require_section_scope(body.get("section_id"), doc_filter)
+        min_score = _optional_min_score(body.get("min_score"))
+        expand_parents = body.get("expand_parents") is True
+        suppress_dupes = body.get("suppress_duplicates") is not False  # default ON
 
         def work() -> dict:
             store = NsStore(tenant_id, product, base_dir=data_dir)
             try:
+                # Section scope → the section's NESTED char span (covers its
+                # subsections). An unknown section resolves to an empty range
+                # (1,0) that matches nothing — honest, not a silent whole-doc
+                # search.
+                char_range: tuple[int, int] | None = None
+                if section_scope is not None:
+                    sec = store.fetch_section(doc_filter, section_scope)
+                    char_range = (sec.char_start, sec.char_end) if sec is not None else (1, 0)
+
                 dense_used = True
                 dense_ids: list[int] = []
                 try:
                     qmat = embed.embed([query])
                     qvec = qmat[0]
-                    dense_ids = [rid for rid, _ in store.dense_top(qvec, CANDIDATE_POOL, doc_filter)]
+                    dense_ids = [
+                        rid for rid, _ in store.dense_top(qvec, CANDIDATE_POOL, doc_filter, char_range)
+                    ]
                 except EmbedUnavailable as exc:
                     dense_used = False
                     logger.warning("search degrade: dense lane skipped (embed down): %s", exc)
                 bm25_ids = [
-                    rid for rid, _ in store.bm25_top(fts_match_query(query), CANDIDATE_POOL, doc_filter)
+                    rid
+                    for rid, _ in store.bm25_top(
+                        fts_match_query(query), CANDIDATE_POOL, doc_filter, char_range
+                    )
                 ]
                 fused = rrf_fuse(dense_ids, bm25_ids, RERANK_POOL)
-                rowids = [rid for rid, _ in fused]
-                chunks = store.fetch_chunks(rowids)
+                chunks = store.fetch_chunks([rid for rid, _ in fused])
+
+                ordered = [(rid, score) for rid, score in fused if rid in chunks]
+                # Duplicate suppression BEFORE rerank so the reranker never
+                # spends its budget on repeats.
+                if suppress_dupes:
+                    ordered = _dedup_candidates(ordered, chunks)
+
+                rerank_used = False
+                final: list[tuple[int, float]] = ordered[:top_k]
+                if ordered:
+                    rr = rerank.rerank(query, [chunks[rid].content for rid, _ in ordered], top_k)
+                    if rr is not None:
+                        final = [(ordered[i][0], score) for i, score in rr]
+                        rerank_used = True
+
+                # Configurable evidence threshold → drives honest abstention.
+                if min_score is not None:
+                    final = [(rid, score) for rid, score in final if score >= min_score]
+
+                results = []
+                for rid, score in final:
+                    c = chunks[rid]
+                    results.append(
+                        {
+                            "chunk_id": c.chunk_id,
+                            "document_id": c.document_id,
+                            "title": c.title,
+                            "chunk_index": c.chunk_index,
+                            "content": c.content,
+                            "char_start": c.char_start,
+                            "char_end": c.char_end,
+                            "page_start": c.page_start,
+                            "page_end": c.page_end,
+                            "evidence_type": c.evidence_type,
+                            "table_index": c.table_index,
+                            "bbox": c.bbox,
+                            # ADDITIVE (Stage 4): the chunk's heading section — the
+                            # deterministic scoping trail for grounding + citations.
+                            "section_id": c.section_id,
+                            "section_path": c.section_path,
+                            "score": score,
+                        }
+                    )
+
+                # evidence_types filter (additive for memory v2 + team facts).
+                # If caller passes evidence_types: ["memory"] we return only those.
+                # Default (no filter or normal RAG): exclude "memory" so facts never pollute doc search or the Brain console.
+                requested = body.get("evidence_types")
+                if isinstance(requested, list) and requested:
+                    allowed = set(str(x) for x in requested)
+                    results = [r for r in results if r.get("evidence_type") in allowed]
+                else:
+                    results = [r for r in results if r.get("evidence_type") != "memory"]
+
+                resp = {
+                    "results": results,
+                    "dense_used": dense_used,
+                    "rerank_used": rerank_used,
+                    # Honest abstention: zero surviving evidence (no match, or all
+                    # below min_score) → the grounding layer should decline, not guess.
+                    "abstained": len(results) == 0,
+                }
+                if expand_parents:
+                    resp["sections"] = _section_expansion(store, results)
+                return resp
             finally:
                 store.close()
-
-            ordered = [(rid, score) for rid, score in fused if rid in chunks]
-            rerank_used = False
-            final: list[tuple[int, float]] = ordered[:top_k]
-            if ordered:
-                rr = rerank.rerank(query, [chunks[rid].content for rid, _ in ordered], top_k)
-                if rr is not None:
-                    final = [(ordered[i][0], score) for i, score in rr]
-                    rerank_used = True
-
-            results = []
-            for rid, score in final:
-                c = chunks[rid]
-                results.append(
-                    {
-                        "chunk_id": c.chunk_id,
-                        "document_id": c.document_id,
-                        "title": c.title,
-                        "chunk_index": c.chunk_index,
-                        "content": c.content,
-                        "char_start": c.char_start,
-                        "char_end": c.char_end,
-                        "page_start": c.page_start,
-                        "page_end": c.page_end,
-                        "evidence_type": c.evidence_type,
-                        "table_index": c.table_index,
-                        "bbox": c.bbox,
-                        "score": score,
-                    }
-                )
-
-            # evidence_types filter (additive for memory v2 + team facts).
-            # If caller passes evidence_types: ["memory"] we return only those.
-            # Default (no filter or normal RAG): exclude "memory" so facts never pollute doc search or the Brain console.
-            requested = body.get("evidence_types")
-            if isinstance(requested, list) and requested:
-                allowed = set(str(x) for x in requested)
-                results = [r for r in results if r.get("evidence_type") in allowed]
-            else:
-                results = [r for r in results if r.get("evidence_type") != "memory"]
-
-            return {"results": results, "dense_used": dense_used, "rerank_used": rerank_used}
 
         return await run_in_threadpool(work)
 

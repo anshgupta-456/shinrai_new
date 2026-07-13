@@ -1,0 +1,6 @@
+scope,n,n_answer,n_retrieval,exact_match,token_f1,answer_accuracy,semantic_similarity,recall@5,recall@10,precision@5,mrr,hit_rate,citation_accuracy,avg_retrieval_latency_ms,avg_generation_latency_ms,avg_total_latency_ms,p95_total_latency_ms
+overall,400,200,400,0.0,0.1171,0.025,,0.9305,0.9419,0.2355,0.8885,0.9625,0.9719,546.2699,1779.5229,10360.0756,16933.21
+beir_fiqa,100,0,100,,,,,0.7822,0.8175,0.334,0.8454,0.91,0.94,508.5701,3278.6703,14897.4576,14754.84
+beir_scifact,100,0,100,,,,,0.96,0.96,0.212,0.8733,0.96,0.96,559.0853,1167.0763,7789.0204,12171.62
+financebench,100,100,100,0.0,0.1221,0.03,,0.98,0.99,0.196,0.8653,0.98,0.9891,536.3908,2248.1834,12438.5212,19415.21
+jaquad,100,100,100,0.0,0.1122,0.02,,1.0,1.0,0.2,0.97,1.0,1.0,581.0334,424.1615,6315.3033,7480.07

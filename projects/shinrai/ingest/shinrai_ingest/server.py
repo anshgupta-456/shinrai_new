@@ -18,10 +18,9 @@ from fastapi import FastAPI, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
-from shinrai_ingest.adapters.liteparse_text import LiteParseTextParser
 from shinrai_ingest.adapters.odl_tables import OdlTableParser, append_table_sections
 from shinrai_ingest.adapters.unlimited_ocr import markdown_to_page_segments
-from shinrai_ingest.chunker import chunk_parsed
+from shinrai_ingest.chunker import chunk_parsed, chunk_sections
 from shinrai_ingest.guards import (
     GuardRejection,
     check_forbidden_extension,
@@ -30,6 +29,8 @@ from shinrai_ingest.guards import (
     require_ns,
 )
 from shinrai_ingest.interfaces import LayoutParser, NoLayout, TextParser
+from shinrai_ingest.parser_router import ParserRouter
+from shinrai_ingest.sections import assign_sections
 from shinrai_ingest.types import ParsedDocument
 
 logger = logging.getLogger("shinrai-ingest")
@@ -52,8 +53,14 @@ def build_app(
     text_parser: TextParser | None = None,
     layout_parser: LayoutParser | None = None,
 ) -> FastAPI:
-    """Engines are injected (D7); production wiring comes from env."""
-    text_parser = text_parser or LiteParseTextParser()
+    """Engines are injected (D7); production wiring comes from env.
+
+    ``text_parser`` defaults to the native document ``ParserRouter`` (docx/xlsx/
+    csv/md → native parsers; pdf/images/pptx/plain-text/unknown → LiteParse
+    verbatim). The router IS a TextParser, so an injected parser (tests, the
+    slow-parse wedge fixture) still works exactly as before.
+    """
+    text_parser = text_parser or ParserRouter()
     layout_parser = layout_parser or _layout_parser_from_env()
 
     app = FastAPI(title="shinrai-ingest", version="0.1.0")
@@ -106,19 +113,29 @@ def build_app(
                 tables = lane_tables
 
         text = append_table_sections(parsed.text, tables)
-        chunks = chunk_parsed(
-            ParsedDocument(text=text, segments=parsed.segments),
+        # Structure-aware chunking (Stage 3): chunk WITHIN heading sections when
+        # present (never across a heading, never split a table), else delegate
+        # to chunk_parsed VERBATIM. Section char-ranges are in parsed.text
+        # space; append_table_sections only APPENDS, so the (section-less)
+        # PDF/OCR lane is byte-for-byte unchanged.
+        chunks = chunk_sections(
+            ParsedDocument(text=text, segments=parsed.segments, sections=parsed.sections),
             max_chars=MAX_CHARS,
             overlap=OVERLAP,
         )
+        # Tag chunks with their deterministic heading section (Stage 2). Now
+        # EXACT: no chunk crosses a heading, so the by-start tag is unambiguous.
+        # No-op when the format has no headings (section_id stays None).
+        assign_sections(chunks, parsed.sections)
 
         logger.info(
-            "ingest ok tenant=%s product=%s kind=%s pages=%s chunks=%d tables=%d regions=%d",
+            "ingest ok tenant=%s product=%s kind=%s pages=%s chunks=%d tables=%d regions=%d sections=%d",
             tenant_id, product, parsed.source_kind, parsed.page_count,
-            len(chunks), len(tables), len(parsed.layout_regions),
+            len(chunks), len(tables), len(parsed.layout_regions), len(parsed.sections),
         )
         # FROZEN: source_kind + chunks[].{index,content}. Everything else is
         # additive — new data means NEW keys, never reshaped ones (Mutant F).
+        # section_id/section_path (per chunk) + sections[] are Stage-2 additions.
         return {
             "source_kind": parsed.source_kind,
             "page_count": parsed.page_count,
@@ -132,12 +149,15 @@ def build_app(
                     "char_end": c.char_end,
                     "page_start": c.page_start,
                     "page_end": c.page_end,
+                    "section_id": c.section_id,
+                    "section_path": c.section_path,
                 }
                 for c in chunks
             ],
             "tables": [t.to_dict() for t in tables],
             "regions": [r.to_dict() for r in parsed.layout_regions],
             "assets": [a.to_dict() for a in parsed.assets],
+            "sections": [s.to_dict() for s in parsed.sections],
             "parser_meta": parsed.parser_meta,
         }
 

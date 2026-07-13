@@ -1,0 +1,7 @@
+{
+  "hf_id": "PatronusAI/financebench",
+  "splits": {
+    "train": 150
+  },
+  "language": "en"
+}

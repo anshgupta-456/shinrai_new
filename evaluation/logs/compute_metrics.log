@@ -1,0 +1,3 @@
+2026-07-12 15:12:18,047 [INFO] compute_metrics: wrote metrics → D:\Ansh Gupta\downloads\SHINRAI\evaluation\outputs\metrics.csv and D:\Ansh Gupta\downloads\SHINRAI\evaluation\outputs\metrics.json
+2026-07-12 15:12:18,439 [INFO] compute_metrics: wrote document_metrics (284 docs), failure_analysis (208), chunk_statistics (6 scopes)
+2026-07-12 15:12:18,442 [INFO] compute_metrics: overall: EM=0.0 F1=0.1171 acc=0.025 | recall@5=0.9305 mrr=0.8885 hit=0.9625 | cite=0.9719 | p95=16933.21ms

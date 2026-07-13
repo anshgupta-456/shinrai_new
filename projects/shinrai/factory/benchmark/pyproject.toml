@@ -1,0 +1,49 @@
+[project]
+name = "shinrai-benchmark"
+version = "2.0.0a0"
+description = "SHINRAI Benchmark Suite v2 — production evaluation for SHINRAI Factory"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社" }]
+
+# Core is deliberately tiny: preflight, offline scoring, config, logging, and the
+# experiment/report layers run with only PyYAML. Heavy lanes are opt-in extras so
+# the suite installs + self-checks on a laptop and in CI.
+dependencies = [
+  "PyYAML>=6.0,<7",
+]
+
+[project.optional-dependencies]
+live = [
+  "httpx>=0.27",          # live model / OCR / pipeline HTTP lanes
+]
+datasets = [
+  "datasets>=2.19",        # HuggingFace public corpora
+  "huggingface-hub>=0.23",
+  "pillow>=10",            # image handling for rendered drawings
+  "pypdfium2>=4",          # PDF → page raster (customer tiers)
+]
+report = [
+  "matplotlib>=3.8",       # charts embedded in the report
+  "jinja2>=3.1",           # HTML report templating
+]
+dev = [
+  "pytest>=8",
+  "jsonschema>=4",         # strict EUD/SketchIR validation in the runner
+]
+
+[project.scripts]
+shinrai-bench = "shinrai_bench.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["shinrai_bench*"]
+
+[tool.setuptools.package-data]
+shinrai_bench = ["schemas/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -1,0 +1,9 @@
+2026-07-12 12:29:34,076 [INFO] ingest_documents: logged in: tenant=tenant-corp-0001 product=corporate
+2026-07-12 12:29:34,197 [INFO] ingest_documents: 535 documents discovered, 535 to ingest (0 already done)
+2026-07-12 12:49:23,822 [INFO] ingest_documents: ingest complete: 535 ok, 0 failed, 1250 chunks indexed → D:\Ansh Gupta\downloads\SHINRAI\evaluation\outputs\ingest_manifest.csv
+2026-07-12 13:28:02,306 [INFO] ingest_documents: logged in: tenant=tenant-corp-0001 product=corporate
+2026-07-12 13:28:02,416 [INFO] ingest_documents: 535 documents discovered, 0 to ingest (535 already done)
+2026-07-12 13:28:02,494 [INFO] ingest_documents: ingest complete: 0 ok, 0 failed, 1250 chunks indexed → D:\Ansh Gupta\downloads\SHINRAI\evaluation\outputs\ingest_manifest.csv
+2026-07-12 13:31:07,834 [INFO] ingest_documents: logged in: tenant=tenant-corp-0001 product=corporate
+2026-07-12 13:31:07,941 [INFO] ingest_documents: 535 documents discovered, 0 to ingest (535 already done)
+2026-07-12 13:31:08,005 [INFO] ingest_documents: ingest complete: 0 ok, 0 failed, 1250 chunks indexed → D:\Ansh Gupta\downloads\SHINRAI\evaluation\outputs\ingest_manifest.csv

@@ -1,0 +1,8 @@
+{
+  "hf_id": "SkelterLabsInc/JaQuAD",
+  "split": "validation",
+  "splits": {
+    "validation": 3939
+  },
+  "language": "ja"
+}

@@ -28,6 +28,25 @@
 - Graph: `SHINRAI_GBRAIN_GRAPH=1` creates `brain_nodes`/`brain_edges` (bi-temporal columns)
   — DDL only, NO extraction queue in v1; default OFF and a test proves the tables are absent.
 
+> 🟢 **2026-07-10 DOCUMENT-FIRST EVOLUTION (Stages 4–6, additive) — full record: docs/DOCUMENT-RAG-EVOLUTION-PLAN.md.**
+> **Stage 4 — schema + index**: a `sections` table (PK `(document_id, section_id)`, `ON DELETE CASCADE`) + nullable
+> `chunks.section_id`/`section_path`; a pre-Stage-4 ns file grows the columns via an idempotent PRAGMA-checked
+> `ALTER` on open (and the `(document_id, section_id)` index is created THERE, after the column exists). `/index`
+> accepts a top-level `sections[]` + per-chunk section tags (FAIL-SOFT — a producer sending none still indexes) and
+> stores them in the same atomic `replace_document`; `/search` returns `section_id`/`section_path` on every hit.
+> Separation is preserved BY CONSTRUCTION (sections live in the ns-engraved file → a foreign ns still gets `[]`).
+> **Stage 5 — section-aware retrieval**, all layered on the UNCHANGED dense+BM25→RRF→rerank (never replacing it) and
+> all opt-in: `section_id` scope (resolves the section's nested char span → filters both lanes; a parent scope covers
+> subsections), a `min_score` threshold, an always-present `abstained` flag (empty ⇒ honest abstention), duplicate
+> suppression (default on, exact whitespace-normalized match only), and `expand_parents` (a top-level `sections[]` with
+> each hit-section's reconstructed text). **Stage 6 — `groundInBrain`**: each excerpt line carries its `section_path`
+> when present; opt-in `SHINRAI_BRAIN_MIN_SCORE` (→ honest null grounding) + `SHINRAI_BRAIN_PARENT_EXPANSION` (→ a
+> second UNTRUSTED section-context block). **AnswerCitation is UNTOUCHED** — section metadata rides the context block
+> only. **Zero-LLM-at-query-time, local embed/rerank, honest-skip, ns isolation all hold** (sections are additive
+> metadata). Gate: brain `uv run pytest` **585 passed** (+ separation 6/6); BE `tsc` clean + brainClient 59/59 + new
+> sectionGrounding 8/8 + brain-grounding smoke 6/6. Recall no-regression gate: `testdata/evals/docfirst_regression_eval.py`
+> (WS run) — must be GREEN before any retrieval flag defaults ON.
+
 ## 1. Retrieval pipeline (degraded mode — already a first-class RAG)
 1. Sudachi-wakati (mode C, normalized_form) the query → FTS5 `bm25()` top-40
    (tokens quoted + OR-joined; ≤50 query tokens; FTS injection impossible by quoting).

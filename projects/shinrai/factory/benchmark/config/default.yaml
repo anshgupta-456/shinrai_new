@@ -1,0 +1,197 @@
+# =============================================================================
+# SHINRAI Benchmark Suite v2 — base configuration (single source of truth).
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Nothing is hardcoded in the code: every path, URL, model id, port, timeout,
+# tolerance, and dataset location lives HERE. `${VAR}` values are interpolated
+# from the process environment at load time (machine-specific URLs + secrets stay
+# out of the file). Layer machine/experiment overrides with:
+#     load_config("config/default.yaml", "config/ws.yaml", "<experiment>.yaml")
+#
+# The live model/OCR/GPU stack runs on the WS, not a laptop — hence every service
+# URL is env-overridable and preflight (see `preflight:`) decides at run start
+# whether a given lane is reachable, rather than failing per-sample mid-run.
+# =============================================================================
+
+suite:
+  name: "shinrai-benchmark-suite"
+  version: "2.0.0"
+  producer: "SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社"
+
+paths:
+  datasets_dir: "datasets"            # where prepared/downloaded corpora live
+  experiments_dir: "experiments"      # one unique dir per run (see experiment:)
+  cache_dir: ".cache"
+
+# ── run behaviour ────────────────────────────────────────────────────────────
+run:
+  seed: 1234                          # captured into the run manifest for repro
+  concurrency: 2                      # parallel samples (gentle on one-VLM-at-a-time GPU)
+  # Explicit per-stage time budgets. A stage that blows its budget terminates the
+  # sample as TIMEOUT — never as a wrong answer (the v1 "timeout → 0%" bug).
+  budgets_s:
+    ocr: 180
+    vision_eud: 600
+    sketchir: 60
+    verify: 60
+    cad: 120
+    sample_total: 1800
+  retries:
+    max_attempts: 3
+    backoff_s: 2                      # exponential base: 2, 4, 8 …
+    # Retry ONLY transient infrastructure classes — never a MODEL_ERROR/JSON_ERROR
+    # (retrying a deterministic bad answer just wastes GPU + hides the signal).
+    retry_on: ["INFRA_ERROR", "TIMEOUT", "OCR_ERROR"]
+
+# ── preflight validation (abort before wasting a run) ────────────────────────
+preflight:
+  enabled: true
+  abort_on_fail: true                 # a failed hard check aborts the whole run
+  probe_timeout_s: 5                  # per-endpoint reachability probe timeout
+  # The EUD/SketchIR envelope schema; a model output that fails it is JSON_ERROR
+  # (a model failure), never scored as a wrong answer.
+  schema_path: "shinrai_bench/schemas/sketchir.schema.json"
+  checks:
+    write_permissions: true           # experiment/output dirs are writable
+    schema_present: true              # the EUD/SketchIR JSON schema loads
+    disk_headroom_mb: 500
+    model_reachable: true             # selected model endpoint answers a health probe
+    ocr_reachable: true               # selected OCR engine answers a health probe
+    gpu_available: false              # set true on the WS; false disables the GPU check
+
+# ── model registry (a run selects one or more backends by key) ───────────────
+models:
+  default: "gemma26b"
+  registry:
+    gemma26b:
+      label: "Gemma 4 26B-A4B QAT (+mmproj, :8003)"
+      kind: "vlm"
+      url_env: "FACTORY_GENIUS_URL"
+      default_url: "http://127.0.0.1:8003/v1"
+      prompt_version: "eud.v1"
+    qwen9b:
+      label: "Qwen3.5-9B vision (:8009)"
+      kind: "vlm"
+      url_env: "FACTORY_QWEN9B_VL_URL"
+      default_url: "http://127.0.0.1:8009/v1"
+      prompt_version: "eud.v1"
+    ernie:
+      label: "ERNIE-4.5-VL-28B-A3B-Thinking (:8007)"
+      kind: "vlm"
+      url_env: "FACTORY_ERNIE_VL_URL"
+      default_url: "http://127.0.0.1:8007/v1"
+      prompt_version: "eud.v1"
+    genie:
+      label: "InternVL2.5-8B (:8008)"
+      kind: "vlm"
+      url_env: "FACTORY_GENIE_VL_URL"
+      default_url: "http://127.0.0.1:8008/v1"
+      prompt_version: "eud.v1"
+
+# ── OCR engine registry ──────────────────────────────────────────────────────
+ocr_engines:
+  default: "unlimited_ocr"
+  registry:
+    unlimited_ocr:
+      label: "baidu Unlimited-OCR via ingest sidecar (/ingest)"
+      url_env: "FACTORY_INGEST_URL"
+      default_url: "http://127.0.0.1:8209"
+    paddle_jpn:
+      label: "PaddleOCR-jpn (/ocr)"
+      url_env: "FACTORY_ENG_OCR_URL"
+      default_url: "http://127.0.0.1:8829"
+    none:
+      label: "no OCR (vision-only lane)"
+
+# ── pipeline: which stages run + are scored ──────────────────────────────────
+pipeline:
+  # full          → OCR → vision/EUD → SketchIR → verify → CAD (end-to-end)
+  # vision_eud    → OCR → vision/EUD only (score the EUD; the v1 "Vision → EUD" gate)
+  # offline_pred  → score pre-emitted EUD/SketchIR JSON (no GPU; laptop-runnable)
+  mode: "vision_eud"
+  stages: ["ocr", "vision_eud", "sketchir", "verify", "cad"]
+  offline:
+    # dir of pre-emitted predictions for mode: offline_pred (or pass --pred-dir).
+    # One <sample_id>.sketchir.json (or .json) per drawing.
+    pred_dir: "${SHINRAI_BENCH_PRED_DIR}"
+    pred_suffixes: [".sketchir.json", ".json"]
+
+# ── datasets: enabled corpora + the registry the adapters read ───────────────
+datasets:
+  enabled:
+    - "handwritten_sketch"
+  registry:
+    handwritten_sketch:
+      adapter: "factory_ir"           # golden SketchIR json + image per stem
+      root: "../eval/corpus/handwritten-sketch"
+      images_subdir: "images"
+      golden_subdir: "ir"
+      split: "all"
+      language: "mixed"
+    ai_test_pdf:
+      adapter: "ai_test_manifest"     # customer PDF tiers via manifest.json
+      root: "${FACTORY_AI_TEST_DATASET}"
+      manifest: "manifest.json"
+      split: "all"
+    # ---- public candidates (opt-in; fetched via scripts/download_datasets.py) ----
+    # Each downloads into the normalized 'prepared' layout, so one adapter serves
+    # all. Verify each license before download; NC/research-only sets are for
+    # INTERNAL EVAL and must never be redistributed or shipped to client boxes.
+    doclaynet:                        # title-block / drawing-region localization
+      adapter: "prepared"
+      root: "datasets/doclaynet"
+      golden_kind: "layout_boxes"
+      language: "en"
+      enabled: false
+    cord:                             # structured KV ≈ title-block field extraction
+      adapter: "prepared"
+      root: "datasets/cord"
+      golden_kind: "kv"
+      language: "en"
+      enabled: false
+
+# ── evaluation: metrics + tolerances + gate thresholds ───────────────────────
+evaluation:
+  tolerances:
+    number_rel_tol: 0.02              # relative tolerance for dimension matching
+  metrics:                            # applied to each PASS sample by the metric registry
+    - "eud_facets"                    # units/view/entity_kinds/entity_count/hole_count/dims/primary_op
+    - "geometry_prf"                  # per-feature precision / recall / F1
+    - "pipeline_outcome"              # ready / clarify / wrong_cad / verify_fail
+    - "geometry_honesty"             # false-ready detection (TRUST-critical)
+  thresholds:                         # the report's Recommendations flag against these
+    facet_accuracy_floor: 0.60
+    macro_f1_floor: 0.50
+    false_ready_max: 0                # any false-ready CAD fails the gate
+    timeout_rate_ceiling: 0.15        # >15% timeouts = capacity problem, flagged
+    infra_error_ceiling: 0.05         # >5% infra errors = the run is untrustworthy
+  gate:
+    # Which threshold violations FAIL the run (non-zero exit) vs warn only. Trust +
+    # validity failures block by default; quality floors warn (operator decides).
+    # A stricter CI can add facet_accuracy / macro_f1 / timeout_rate here.
+    block_on: ["false_ready", "infra_error_rate"]
+
+# ── experiment tracking / reproducibility ────────────────────────────────────
+experiment:
+  # dir name pattern for each run; {ts}=UTC stamp, {model}=backend, {name}=--name
+  dir_pattern: "{ts}__{name}__{model}"
+  snapshot_config: true               # copy the effective merged config into the run
+  capture_git_sha: true
+  capture_env_keys:                   # recorded into the run manifest for repro
+    - "FACTORY_PIPELINE_MODE"
+    - "FACTORY_DOC_LANE"
+    - "FACTORY_VISION_BACKEND"
+    - "FACTORY_PIPELINE_A_MIN_CONF"
+    - "FACTORY_PIPELINE_TIMEOUT"
+
+# ── reporting ────────────────────────────────────────────────────────────────
+reporting:
+  formats: ["md", "json", "html"]     # written into the experiment dir per run
+  separate_failure_classes: true      # model vs infra vs inconclusive always split out
+  top_n_failures: 20
+
+# ── logging ──────────────────────────────────────────────────────────────────
+logging:
+  level: "INFO"                       # DEBUG | INFO | WARNING | ERROR
+  console: true
+  jsonl: true                         # one structured event per sample → run dir

@@ -1,0 +1,26 @@
+# =============================================================================
+# WS override layer — merge ON TOP of default.yaml on the workstation:
+#     python -m shinrai_bench preflight --override config/ws.yaml
+# (or set it as a fixed layer in the ops wrapper script).
+#
+# The WS is where the live model/OCR/GPU stack runs. Service URLs already point at
+# the WS loopback in default.yaml, so this layer only flips on what is WS-specific:
+# the GPU check, and the real dataset roots + the tiered customer corpus.
+# =============================================================================
+
+preflight:
+  checks:
+    gpu_available: true            # the RTX 6000 Ada is present on the WS
+
+# Point datasets at the WS bulk drive + enable the customer PDF tiers.
+datasets:
+  enabled:
+    - "handwritten_sketch"
+    - "ai_test_pdf"
+  registry:
+    ai_test_pdf:
+      root: "/mnt/e/ai/datasets/factory/ai-test-data"
+
+# On the WS the full pipeline is exercisable end-to-end.
+pipeline:
+  mode: "full"

@@ -1,0 +1,156 @@
+<#
+  start-shinrai.ps1 — bring up the full SHINRAI dev stack on Windows.
+  Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+  Starts, in order (each long-running service in its own window so you see logs):
+    1. LLM model stack  (Docker: genius :8003, embed :8220, rerank :8221)
+    2. GBrain           (:8210  — retrieval/grounding, host uv)
+    3. Ingest sidecar   (:8209  — document parsing, host uv)
+    4. Hermes runtime   (:8801  — the Assistant's answer engine, host)
+    5. core-be          (:3001  — the API, host tsx)
+    6. core-fe          (:3137  — the web UI, host next)
+
+  Secrets (runtime key / moat / jwt) are generated ONCE into
+  $HOME\.shinrai\dev-secrets.json and reused so core-be and the runtime always
+  match. Re-running is safe: healthy services are left alone.
+
+  Usage:   powershell -ExecutionPolicy Bypass -File .\start-shinrai.ps1
+  Stop:    .\start-shinrai.ps1 -Stop
+#>
+param([switch]$Stop)
+
+$ErrorActionPreference = "Stop"
+$Repo = $PSScriptRoot
+$ShinraiHome = Join-Path $HOME ".shinrai"
+New-Item -ItemType Directory -Force -Path $ShinraiHome | Out-Null
+
+function Test-Health($port) {
+  try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/health" -TimeoutSec 3 | Out-Null; return $true }
+  catch { return $false }
+}
+function Wait-Health($port, $name, $maxSec = 120) {
+  for ($i = 0; $i -lt ($maxSec / 3); $i++) {
+    if (Test-Health $port) { Write-Host "   ✓ $name healthy (:$port)" -ForegroundColor Green; return $true }
+    Start-Sleep 3
+  }
+  Write-Host "   ✗ $name did NOT become healthy on :$port — check its window" -ForegroundColor Red; return $false
+}
+function Start-Svc($title, $workdir, $command) {
+  # launch a persistent PowerShell window running $command in $workdir
+  Start-Process powershell -ArgumentList @(
+    "-NoExit","-Command",
+    "`$host.UI.RawUI.WindowTitle='$title'; Set-Location '$workdir'; $command"
+  ) | Out-Null
+}
+
+if ($Stop) {
+  Write-Host "Stopping SHINRAI host services (LLM containers left running)..." -ForegroundColor Yellow
+  foreach ($p in 3137,3001,8801,8209,8210) {
+    $pid = (Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess
+    if ($pid) { Stop-Process -Id $pid -Force -ErrorAction SilentlyContinue; Write-Host "  stopped :$p (pid $pid)" }
+  }
+  Write-Host "Done. (To stop models: docker compose -f deploy/llm-stack/docker-compose.yml down)"
+  return
+}
+
+# ── secrets (generate once, reuse) ───────────────────────────────────────────
+$SecretsFile = Join-Path $ShinraiHome "dev-secrets.json"
+if (Test-Path $SecretsFile) {
+  $S = Get-Content $SecretsFile -Raw | ConvertFrom-Json
+} else {
+  function New-Hex { -join ((1..32) | ForEach-Object { '{0:x2}' -f (Get-Random -Max 256) }) }
+  $S = [pscustomobject]@{ runtime_key = New-Hex; moat = New-Hex; jwt = New-Hex }
+  $S | ConvertTo-Json | Set-Content $SecretsFile
+  Write-Host "Generated dev secrets → $SecretsFile" -ForegroundColor Cyan
+}
+
+Write-Host "`n=== SHINRAI startup ($Repo) ===" -ForegroundColor Cyan
+
+# ── 1. LLM model stack (Docker, CPU) ─────────────────────────────────────────
+Write-Host "1) LLM model stack (docker)..."
+if (-not (Test-Health 8003)) {
+  docker compose -f "$Repo/deploy/llm-stack/docker-compose.yml" up -d | Out-Null
+}
+Wait-Health 8003 "genius"  600 | Out-Null
+Wait-Health 8220 "embed"   120 | Out-Null
+Wait-Health 8221 "rerank"  120 | Out-Null
+
+# ── 2. GBrain (:8210) ────────────────────────────────────────────────────────
+Write-Host "2) GBrain (:8210)..."
+if (-not (Test-Health 8210)) {
+  Start-Svc "shinrai-gbrain" "$Repo\projects\shinrai\brain" (
+    "`$env:SHINRAI_EMBED_URL='http://127.0.0.1:8220';" +
+    "`$env:SHINRAI_RERANK_URL='http://127.0.0.1:8221';" +
+    "`$env:SHINRAI_GBRAIN_DATA='$Repo\projects\shinrai\brain\.dev-data\gbrain';" +
+    "uv run python -m uvicorn shinrai_gbrain.server:app --host 0.0.0.0 --port 8210")
+  Wait-Health 8210 "gbrain" 180 | Out-Null
+} else { Write-Host "   ✓ gbrain already up" -ForegroundColor Green }
+
+# ── 3. Ingest sidecar (:8209) ────────────────────────────────────────────────
+Write-Host "3) Ingest sidecar (:8209)..."
+if (-not (Test-Health 8209)) {
+  Start-Svc "shinrai-ingest" "$Repo\projects\shinrai\ingest" (
+    "uv run python -m uvicorn shinrai_ingest.server:app --host 0.0.0.0 --port 8209")
+  Wait-Health 8209 "ingest" 180 | Out-Null
+} else { Write-Host "   ✓ ingest already up" -ForegroundColor Green }
+
+# ── 4. Hermes runtime (:8801) ────────────────────────────────────────────────
+Write-Host "4) Hermes agent runtime (:8801)..."
+$RtHome = "$ShinraiHome\runtime\corporate"
+if (-not (Test-Path "$RtHome\.env")) {
+  Write-Host "   creating runtime home (needs git-bash 'bash' on PATH)..."
+  bash "$Repo/projects/shinrai/agents/runtime/mk-home.sh" `
+    "$RtHome" corporate "http://127.0.0.1:8003/v1" 8801 $S.runtime_key $S.moat "" shinrai-genius | Out-Null
+}
+# the runtime home's .env is the source of truth for the key + moat; core-be MUST match it
+$envLines = Get-Content "$RtHome\.env"
+$RtKey  = (($envLines | Where-Object { $_ -like 'API_SERVER_KEY=*' }) -replace 'API_SERVER_KEY=','').Trim()
+$RtMoat = (($envLines | Where-Object { $_ -like 'MOAT_SECRET=*' })   -replace 'MOAT_SECRET=','').Trim()
+if (-not (Test-Health 8801)) {
+  $venvPy = "$Repo\projects\shinrai\agents\hermes\.venv\Scripts\python.exe"
+  Start-Svc "shinrai-runtime" "$Repo\projects\shinrai\agents\hermes" (
+    "`$env:HERMES_HOME='$RtHome';" +
+    "`$env:PYTHONPATH='$Repo\projects\shinrai\agents';" +
+    "& '$venvPy' -m hermes_cli.main gateway run --replace")
+  Wait-Health 8801 "runtime" 120 | Out-Null
+} else { Write-Host "   ✓ runtime already up" -ForegroundColor Green }
+
+# ── 5. core-be (:3001) ───────────────────────────────────────────────────────
+Write-Host "5) core-be (:3001)..."
+if (-not (Test-Health 3001)) {
+  Start-Svc "shinrai-core-be" "$Repo\projects\shinrai\BE" (
+    "`$env:PORT='3001';" +
+    "`$env:SHINRAI_DB_PATH='$ShinraiHome\core-be.db';" +
+    "`$env:SHINRAI_BRAIN_URL='http://127.0.0.1:8210';" +
+    "`$env:SHINRAI_INGEST_URL='http://127.0.0.1:8209';" +
+    "`$env:SHINRAI_GENIUS_URL='http://127.0.0.1:8003/v1';" +
+    "`$env:SHINRAI_GENIUS_MODEL='shinrai-genius';" +
+    "`$env:SHINRAI_FASTLANE_URL='http://127.0.0.1:8004/v1';" +
+    "`$env:SUPABASE_JWT_SECRET='$($S.jwt)';" +
+    "`$env:SHINRAI_MOAT_SECRET='$RtMoat';" +
+    "`$env:SHINRAI_AGENT_RUNTIME_URL_CORPORATE='http://127.0.0.1:8801';" +
+    "`$env:SHINRAI_AGENT_RUNTIME_KEY_CORPORATE='$RtKey';" +
+    "`$env:SHINRAI_ALLOW_DEV_LOGIN='1';" +
+    "`$env:SHINRAI_SYNC_ENABLED='0';" +
+    "`$env:SHINRAI_BRAIN_SEARCH_TIMEOUT_MS='90000';" +   # CPU search is 30-40s (GPU: leave default)
+    "`$env:SHINRAI_TURN_TIMEOUT_MS='1800000';" +          # CPU generation is minutes (GPU: leave default)
+    "npx tsx src/server.ts")
+  Wait-Health 3001 "core-be" 120 | Out-Null
+} else { Write-Host "   ✓ core-be already up" -ForegroundColor Green }
+
+# ── 6. core-fe (:3137) ───────────────────────────────────────────────────────
+Write-Host "6) core-fe (:3137)..."
+if (-not (Test-Health 3137)) {
+  Start-Svc "shinrai-core-fe" "$Repo\projects\shinrai\frontend" (
+    "`$env:CORE_API_PROXY_TARGET='http://127.0.0.1:3001';" +
+    "`$env:NEXT_PUBLIC_SHINRAI_DEV_LOGIN='1';" +
+    "npm run dev")
+} else { Write-Host "   ✓ core-fe already up" -ForegroundColor Green }
+
+Write-Host "`n=== SHINRAI is starting ===" -ForegroundColor Green
+Write-Host "  Web UI : http://127.0.0.1:3137/login"
+Write-Host "  Login  : user@shinrai.shristyverse.com  /  password123"
+Write-Host "  API    : http://127.0.0.1:3001/health"
+Write-Host "`nNOTE: models run on CPU here — the Assistant works but is SLOW"
+Write-Host "      (search ~30-40s, generation minutes). For real speed, run the"
+Write-Host "      LLM stack on a GPU. Stop everything with:  .\start-shinrai.ps1 -Stop`n"
