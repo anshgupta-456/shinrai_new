@@ -79,8 +79,33 @@ for path in \
   check_path "$path"
 done
 
-for retired in "$ROOT/projects/shinrai/factory" "$ROOT/products/factory"; do
+for retired in \
+  "$ROOT/projects/shinrai/factory" \
+  "$ROOT/products/factory" \
+  "$ROOT/ops/ws-factory-mfg-smoke.sh" \
+  "$ROOT/ops/ws-qwen9b-live-test.sh"; do
   [[ ! -e "$retired" ]] || fail "retired Factory path still exists: ${retired#"$ROOT"/}"
+done
+
+legacy_factory_ref_patterns=(
+  'ws-factory-mfg-smoke\.sh'
+  'ws-qwen9b-live-test\.sh'
+  'projects/shinrai/factory/'
+  '(^|[^[:digit:]])8420([^[:digit:]]|$)'
+  '(^|[^[:alnum:]_-])shinrai-factory([^[:alnum:]_-]|$)'
+)
+
+for pattern in "${legacy_factory_ref_patterns[@]}"; do
+  if matches="$(
+    git -C "$ROOT" grep -n -E "$pattern" -- ops deploy \
+      ':(exclude)ops/verify-project-layout.sh'
+  )"; then
+    fail "retired Factory infrastructure reference remains:
+$matches"
+  else
+    grep_status=$?
+    [[ "$grep_status" -eq 1 ]] || fail "could not scan for retired Factory infrastructure references"
+  fi
 done
 
 printf '[project-layout] PASS: Corporate/Education Core surfaces + standalone Open Design Factory\n'
