@@ -152,7 +152,6 @@ services:
     ports: ["127.0.0.1:3137:3137"]
     environment:
       CORE_API_PROXY_TARGET: http://core-be:3001
-      SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET}
       NODE_ENV: production
       PORT: "3137"
       HOSTNAME: "0.0.0.0"

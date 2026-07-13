@@ -217,7 +217,11 @@ start_runtime() {
   mkdir -p "$home"
 
   if [[ -z "$key" ]]; then
-    key="$(bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" "$model_name")"
+    key="$(env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
+      "SHINRAI_RUNTIME_BIND_HOST=${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" \
+      "SHINRAI_CORE_INTERNAL_URL=${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}" \
+      bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "" \
+      "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" "$model_name")"
     if grep -q "^${key_var}=" "$ENV_FILE"; then
       sed -i "s|^${key_var}=.*|${key_var}=${key}|" "$ENV_FILE"
     else
@@ -225,7 +229,11 @@ start_runtime() {
     fi
     log "minted runtime key for $label → $key_var"
   else
-    bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$key" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" "$model_name" >/dev/null
+    env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
+      "SHINRAI_RUNTIME_BIND_HOST=${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" \
+      "SHINRAI_CORE_INTERNAL_URL=${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}" \
+      bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$key" \
+      "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" "$model_name" >/dev/null
   fi
 
   if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then

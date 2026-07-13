@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
     chmodSync,
+    copyFileSync,
+    existsSync,
     mkdtempSync,
     mkdirSync,
     readFileSync,
@@ -18,14 +20,242 @@ import { fileURLToPath } from "node:url";
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const helper = join(repo, "ops/lib/ws-product-env.sh");
 const deployScript = join(repo, "ops/ws-product-deploy.sh");
+const resyncScript = join(repo, "ops/ws-runtime-resync.sh");
+const restartScript = join(repo, "ops/ws-runtime-restart.sh");
+const fixBeEnvScript = join(repo, "ops/ws-fix-be-env.sh");
 const composeFile = join(repo, "deploy/product/docker-compose.yml");
 const envExample = join(repo, "deploy/product/.env.example");
+const frontendRoot = join(repo, "projects/shinrai/frontend");
 const sentinelPassword = "bootstrap-password-sentinel-0123456789abcdef";
+const sensitiveRuntimeEnv = {
+    SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD: sentinelPassword,
+    SUPABASE_JWT_SECRET: "jwt-secret-sentinel",
+    SHINRAI_MOAT_SECRET: "moat-secret-sentinel",
+    GOOGLE_OAUTH_CLIENT_ID: "oauth-id-sentinel",
+    GOOGLE_OAUTH_CLIENT_SECRET: "oauth-secret-sentinel",
+    EMAIL_PASSWORD: "mail-secret-sentinel",
+    IMAP_PASSWORD: "imap-secret-sentinel",
+    SMTP_PASSWORD: "smtp-secret-sentinel",
+    CLOUDFLARED_TUNNEL_TOKEN: "tunnel-secret-sentinel",
+    SHINRAI_RUNTIME_SERVICE_KEY: "runtime-service-key-sentinel",
+    RUNTIME_KEY_CORPORATE: "runtime-corporate-key-sentinel",
+    RUNTIME_KEY_EDUCATION: "runtime-education-key-sentinel",
+    RUNTIME_KEY_CORPORATE_FAST: "runtime-corporate-fast-key-sentinel",
+    RUNTIME_KEY_EDUCATION_FAST: "runtime-education-fast-key-sentinel",
+};
 let tempRoot = "";
 
 function writePrivate(path, content, mode = 0o600) {
     writeFileSync(path, content, { mode });
     chmodSync(path, mode);
+}
+
+function writeExecutable(path, content) {
+    writeFileSync(path, content, { mode: 0o755 });
+    chmodSync(path, 0o755);
+}
+
+function copyTracked(source, destination, mode = 0o755) {
+    mkdirSync(dirname(destination), { recursive: true });
+    copyFileSync(source, destination);
+    chmodSync(destination, mode);
+}
+
+function shellQuote(value) {
+    return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+function waitForFile(path, timeoutMs = 2000) {
+    const deadline = Date.now() + timeoutMs;
+    while (!existsSync(path) && Date.now() < deadline) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+    }
+    assert.equal(existsSync(path), true, `timed out waiting for ${path}`);
+}
+
+function makeLauncherFixture(name) {
+    const root = join(tempRoot, name);
+    const home = join(root, "home");
+    const runtimeRoot = join(root, "runtime");
+    const captureDir = join(root, "captures");
+    const secretsDir = join(root, "secrets");
+    const mockBin = join(root, "bin");
+    const hermesVenv = join(root, "hermes-venv");
+    const hermesSrc = join(root, "hermes-src");
+    const envFile = join(secretsDir, "product.env");
+    const secretFile = join(secretsDir, "operator-password");
+    const credentialsFile = join(secretsDir, "cloudflared.json");
+    const dockerLog = join(root, "docker.log");
+
+    for (const dir of [root, home, runtimeRoot, captureDir, secretsDir, mockBin, hermesVenv, hermesSrc]) {
+        mkdirSync(dir, { recursive: true, mode: 0o700 });
+        chmodSync(dir, 0o700);
+    }
+    mkdirSync(join(root, "ops/lib"), { recursive: true });
+    mkdirSync(join(root, "projects/shinrai/agents/runtime"), { recursive: true });
+    mkdirSync(join(root, "projects/shinrai/agents/hermes"), { recursive: true });
+    mkdirSync(join(root, "deploy/product"), { recursive: true });
+    mkdirSync(join(hermesVenv, "bin"), { recursive: true });
+
+    copyTracked(helper, join(root, "ops/lib/ws-product-env.sh"), 0o644);
+    copyTracked(composeFile, join(root, "deploy/product/docker-compose.yml"), 0o644);
+    writeExecutable(join(root, "ops/campus-doctor.sh"), "#!/usr/bin/env bash\nexit 0\n");
+    writeExecutable(join(root, "ops/ws-product-smoke.sh"), "#!/usr/bin/env bash\nexit 0\n");
+    writeExecutable(join(hermesVenv, "bin/python"), "#!/usr/bin/env bash\nexit 0\n");
+    writeFileSync(join(hermesSrc, ".sync-stamp"), "fixture\n");
+
+    writeExecutable(
+        join(root, "projects/shinrai/agents/runtime/mk-home.sh"),
+        `#!/usr/bin/env bash
+set -euo pipefail
+label="$(basename "$1")"
+/usr/bin/env | /usr/bin/sort > ${shellQuote(captureDir)}/"mk-home-$label.env"
+mkdir -p "$1"
+printf 'API_SERVER_PORT=%s\n' "$4" > "$1/.env"
+printf '%s\n' "\${5:-fixture-key-$4}"
+`,
+    );
+    writeExecutable(
+        join(root, "projects/shinrai/agents/runtime/run-api-server.sh"),
+        `#!/usr/bin/env bash
+set -euo pipefail
+label="$(basename "$1")"
+/usr/bin/env | /usr/bin/sort > ${shellQuote(captureDir)}/"$label.env"
+`,
+    );
+
+    writeExecutable(join(mockBin, "sudo"), "#!/usr/bin/env bash\nexit 0\n");
+    writeExecutable(join(mockBin, "pkill"), "#!/usr/bin/env bash\nexit 0\n");
+    writeExecutable(join(mockBin, "pgrep"), "#!/usr/bin/env bash\nexit 1\n");
+    writeExecutable(join(mockBin, "sleep"), "#!/usr/bin/env bash\n/bin/sleep 0.05\n");
+    writeExecutable(join(mockBin, "setsid"), "#!/usr/bin/env bash\nexec \"$@\"\n");
+    writeExecutable(
+        join(mockBin, "ss"),
+        `#!/usr/bin/env bash
+for port in 8801 8802 8803 8804 8004; do
+  printf 'LISTEN 0 128 172.17.0.1:%s 0.0.0.0:*\n' "$port"
+done
+`,
+    );
+    writeExecutable(
+        join(mockBin, "curl"),
+        `#!/usr/bin/env bash
+set -u
+url="\${!#}"
+case "$url" in
+  */models) exit 0 ;;
+  *:8801/health) label=corporate ;;
+  *:8802/health) label=education ;;
+  *:8803/health) label=corporate-fast ;;
+  *:8804/health) label=education-fast ;;
+  */v1/runs) printf '202'; exit 0 ;;
+  *) exit 0 ;;
+esac
+if [[ -f ${shellQuote(captureDir)}/"$label.env" ]]; then
+  printf '{"status":"ok"}'
+  exit 0
+fi
+exit 1
+`,
+    );
+    writeExecutable(
+        join(mockBin, "docker"),
+        `#!/usr/bin/env bash
+printf '%s\n' "$*" >> ${shellQuote(dockerLog)}
+if [[ "\${1:-}" == exec ]]; then exit 1; fi
+exit 0
+`,
+    );
+
+    writePrivate(secretFile, sentinelPassword);
+    writePrivate(credentialsFile, "{}\n");
+    writePrivate(
+        envFile,
+        [
+            "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL=operator@example.test",
+            `SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE=${secretFile}`,
+            ...Object.entries(sensitiveRuntimeEnv)
+                .filter(([key]) => key !== "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD")
+                .map(([key, value]) => `${key}=${value}`),
+            `CLOUDFLARED_CREDENTIALS_FILE=${credentialsFile}`,
+            "GOOGLE_OAUTH_REDIRECT_URI=https://example.test/oauth/callback",
+            "SHINRAI_GENIUS_URL=http://127.0.0.1:8003/v1",
+            "SHINRAI_FASTLANE_URL=http://127.0.0.1:8004/v1",
+            "SHINRAI_SEARXNG_URL=http://127.0.0.1:8230",
+            "SHINRAI_GENIUS_MODEL=shinrai-genius",
+            "SHINRAI_FASTLANE_MODEL=shinrai-fast",
+        ].join("\n") + "\n",
+    );
+
+    return {
+        root,
+        home,
+        runtimeRoot,
+        captureDir,
+        mockBin,
+        hermesVenv,
+        hermesSrc,
+        envFile,
+        secretFile,
+        credentialsFile,
+        dockerLog,
+    };
+}
+
+function runLauncher(script, fixture, extraEnv = {}) {
+    return spawnSync("/bin/bash", [script], {
+        cwd: fixture.root,
+        encoding: "utf8",
+        timeout: 15000,
+        env: {
+            HOME: fixture.home,
+            PATH: `${fixture.mockBin}:/usr/bin:/bin`,
+            LANG: "C.UTF-8",
+            SHINRAI_WS_ROOT: fixture.root,
+            SHINRAI_PRODUCT_ENV: fixture.envFile,
+            SHINRAI_RUNTIME_ROOT: fixture.runtimeRoot,
+            SHINRAI_HERMES_VENV: fixture.hermesVenv,
+            SHINRAI_HERMES_SRC: fixture.hermesSrc,
+            SHINRAI_SKIP_GIT_PULL: "1",
+            SHINRAI_SKIP_QWOPUS: "1",
+            ...sensitiveRuntimeEnv,
+            SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE: fixture.secretFile,
+            CLOUDFLARED_CREDENTIALS_FILE: fixture.credentialsFile,
+            ...extraEnv,
+        },
+    });
+}
+
+function assertCapturedRuntimeEnv(fixture, labels, extraAllowed = []) {
+    const allowed = new Set([
+        "HOME",
+        "PATH",
+        "LANG",
+        "SHINRAI_HERMES_VENV",
+        "HERMES_REDACT_SECRETS",
+        "SEARXNG_URL",
+        "SHINRAI_FASTLANE_URL",
+        "SHINRAI_GENIUS_MODEL",
+        "SHINRAI_FASTLANE_MODEL",
+        "PWD",
+        "SHLVL",
+        "_",
+        ...extraAllowed,
+    ]);
+    for (const label of labels) {
+        const capture = join(fixture.captureDir, `${label}.env`);
+        waitForFile(capture);
+        const text = readFileSync(capture, "utf8");
+        const names = text.trim().split("\n").map((line) => line.slice(0, line.indexOf("=")));
+        for (const name of names) assert.equal(allowed.has(name), true, `${label} inherited unexpected ${name}`);
+        for (const [name, value] of Object.entries(sensitiveRuntimeEnv)) {
+            assert.equal(names.includes(name), false, `${label} inherited ${name}`);
+            assert.equal(text.includes(value), false, `${label} inherited sentinel ${value}`);
+        }
+        assert.equal(text.includes(fixture.secretFile), false, `${label} inherited bootstrap path`);
+        assert.match(text, /^HERMES_REDACT_SECRETS=true$/m);
+        assert.match(text, /^SHINRAI_HERMES_VENV=/m);
+    }
 }
 
 function runHelper(script, extraEnv = {}) {
@@ -146,11 +376,111 @@ test("runtime child environment is behavioral allowlist, not inherited product e
     for (const value of Object.values(sensitive)) assert.equal(result.stdout.includes(value), false, `${value} leaked`);
 });
 
-test("deploy script uses the clean child environment and has no global auto-export", () => {
-    const source = readFileSync(deployScript, "utf8");
-    assert.match(source, /env -i "\$\{SHINRAI_RUNTIME_CHILD_ENV\[@\]\}" bash/);
-    assert.doesNotMatch(source, /\bset -a\b/);
-    assert.doesNotMatch(source, /SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD(?!_FILE)/);
+test("every Hermes launcher uses the one clean child allowlist", () => {
+    for (const script of [deployScript, resyncScript, restartScript]) {
+        const source = readFileSync(script, "utf8");
+        assert.match(source, /source "\$SCRIPT_DIR\/lib\/ws-product-env\.sh"/);
+        assert.match(source, /shinrai_build_runtime_child_env/);
+        assert.match(source, /env -i "\$\{SHINRAI_RUNTIME_CHILD_ENV\[@\]\}"/);
+        assert.doesNotMatch(source, /\bset -a\b/);
+        assert.doesNotMatch(source, /env SHINRAI_HERMES_VENV=/);
+    }
+    assert.doesNotMatch(readFileSync(deployScript, "utf8"), /SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD(?!_FILE)/);
+});
+
+test("deploy launcher spawns Hermes with no product or caller sentinels", () => {
+    const fixture = makeLauncherFixture("deploy-launcher");
+    const script = join(fixture.root, "ops/ws-product-deploy.sh");
+    copyTracked(deployScript, script);
+
+    const result = runLauncher(script, fixture);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assertCapturedRuntimeEnv(fixture, ["corporate", "education", "corporate-fast", "education-fast"]);
+    assertCapturedRuntimeEnv(
+        fixture,
+        ["mk-home-corporate", "mk-home-education", "mk-home-corporate-fast", "mk-home-education-fast"],
+        ["SHINRAI_RUNTIME_BIND_HOST", "SHINRAI_CORE_INTERNAL_URL"],
+    );
+
+    const dockerCalls = readFileSync(fixture.dockerLog, "utf8");
+    assert.match(dockerCalls, /compose .* up -d --force-recreate --no-deps core-be/);
+    assert.doesNotMatch(dockerCalls, /^run\b/m);
+});
+
+test("resync launcher spawns Hermes with no product or caller sentinels", () => {
+    const fixture = makeLauncherFixture("resync-launcher");
+    const script = join(fixture.root, "ops/ws-runtime-resync.sh");
+    copyTracked(resyncScript, script);
+
+    const result = runLauncher(script, fixture);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assertCapturedRuntimeEnv(fixture, ["corporate", "education", "corporate-fast", "education-fast"]);
+    assertCapturedRuntimeEnv(
+        fixture,
+        ["mk-home-corporate", "mk-home-education", "mk-home-corporate-fast", "mk-home-education-fast"],
+        ["SHINRAI_RUNTIME_BIND_HOST", "SHINRAI_CORE_INTERNAL_URL"],
+    );
+
+    const dockerCalls = readFileSync(fixture.dockerLog, "utf8");
+    assert.match(dockerCalls, /compose .* up -d --force-recreate --no-deps core-be/);
+    assert.doesNotMatch(dockerCalls, /^run\b/m);
+});
+
+test("restart fallback spawns Hermes with no caller sentinels", () => {
+    const fixture = makeLauncherFixture("restart-launcher");
+    const script = join(fixture.root, "ops/ws-runtime-restart.sh");
+    copyTracked(restartScript, script);
+    for (const label of ["corporate", "education", "corporate-fast", "education-fast"]) {
+        const home = join(fixture.runtimeRoot, label);
+        mkdirSync(home, { recursive: true });
+        writePrivate(join(home, ".env"), "API_SERVER_ENABLED=true\n");
+    }
+
+    const result = runLauncher(script, fixture);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assertCapturedRuntimeEnv(fixture, ["corporate", "education", "corporate-fast", "education-fast"]);
+});
+
+test("legacy BE env fixer is a validated Compose-only wrapper", () => {
+    const fixture = makeLauncherFixture("fix-be-env");
+    const script = join(fixture.root, "ops/ws-fix-be-env.sh");
+    copyTracked(fixBeEnvScript, script, 0o644);
+    symlinkSync(process.execPath, join(fixture.mockBin, "node"));
+    const mounts = JSON.stringify([
+        {
+            Type: "bind",
+            Source: fixture.secretFile,
+            Destination: "/run/secrets/operator-bootstrap-password",
+            RW: false,
+        },
+    ]);
+    writeExecutable(
+        join(fixture.mockBin, "docker"),
+        `#!/usr/bin/env bash
+printf '%s\n' "$*" >> ${shellQuote(fixture.dockerLog)}
+if [[ "\${1:-}" == inspect ]]; then
+  printf '%s\n' ${shellQuote(mounts)}
+fi
+exit 0
+`,
+    );
+
+    const result = runLauncher(script, fixture);
+    assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
+    assert.match(result.stdout, /one read-only operator bootstrap mount/);
+
+    const dockerCalls = readFileSync(fixture.dockerLog, "utf8");
+    assert.match(dockerCalls, /compose version/);
+    assert.match(dockerCalls, /compose .* config --quiet/);
+    assert.match(dockerCalls, /compose .* up -d --force-recreate --no-deps core-be/);
+    assert.match(dockerCalls, /inspect shinrai-core-be/);
+    assert.doesNotMatch(dockerCalls, /^(run|stop|rm)\b/m);
+
+    const source = readFileSync(fixBeEnvScript, "utf8");
+    assert.match(source, /shinrai_validate_product_env/);
+    assert.match(source, /shinrai_validate_bootstrap_secret/);
+    assert.match(source, /docs\/AUTH-BOOTSTRAP\.md/);
+    assert.doesNotMatch(source, /\bdocker (run|stop|rm)\b/);
 });
 
 test("Compose fails without a secret path and renders only the Core BE file mount", () => {
@@ -194,8 +524,10 @@ test("Compose fails without a secret path and renders only the Core BE file moun
     assert.equal(renderedText.includes(sentinelPassword), false);
     const rendered = JSON.parse(renderedText);
     const coreBe = rendered.services["core-be"];
+    const coreFe = rendered.services["core-fe"];
     assert.equal(coreBe.environment.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE, "/run/secrets/operator-bootstrap-password");
     assert.equal("SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD" in coreBe.environment, false);
+    assert.equal("SUPABASE_JWT_SECRET" in coreFe.environment, false);
     const secretMount = coreBe.volumes.find((volume) => volume.target === "/run/secrets/operator-bootstrap-password");
     assert.deepEqual(
         { source: secretMount.source, read_only: secretMount.read_only, bind: secretMount.bind },
@@ -213,6 +545,13 @@ test("Compose fails without a secret path and renders only the Core BE file moun
     const inspectJson = JSON.stringify(inspectFixture);
     assert.equal(inspectJson.includes(sentinelPassword), false);
     assert.equal(inspectJson.includes("SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD="), false);
+
+    const frontendInspectFixture = [{
+        Config: { Env: Object.entries(coreFe.environment).map(([key, value]) => `${key}=${value}`) },
+        Mounts: coreFe.volumes ?? [],
+    }];
+    const frontendInspectJson = JSON.stringify(frontendInspectFixture);
+    assert.equal(frontendInspectJson.includes("SUPABASE_JWT_SECRET"), false);
 });
 
 test("tracked deployment config contains no static bootstrap password", () => {
@@ -221,6 +560,9 @@ test("tracked deployment config contains no static bootstrap password", () => {
     assert.doesNotMatch(compose, /SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD:/);
     assert.doesNotMatch(example, /^SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD=/m);
     assert.match(example, /^SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE=/m);
+    assert.equal(existsSync(join(frontendRoot, "src/app/api/dev-login/route.ts")), false);
+    assert.equal(existsSync(join(frontendRoot, "src/lib/devAuth.ts")), false);
+    assert.doesNotMatch(compose, /core-fe:[\s\S]*SUPABASE_JWT_SECRET/);
     assert.equal(compose.includes(sentinelPassword), false);
     assert.equal(example.includes(sentinelPassword), false);
 });

@@ -1,28 +1,26 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import jwt from "jsonwebtoken";
-
-import { devOpsClaims } from "../../src/lib/devAuth.ts";
 
 const frontendRoot = fileURLToPath(new URL("../..", import.meta.url));
-const secret = "frontend-dev-login-test-secret-0123456789abcdef";
 
-test("dev login mints only the exact product-scoped sub-only ops shape", async () => {
-    const claims = devOpsClaims("tenant-corp-0001", "corporate");
-    assert.ok(claims);
-    const token = jwt.sign(claims, secret, { algorithm: "HS256" });
-    const payload = jwt.verify(token, secret, { algorithms: ["HS256"] }) as jwt.JwtPayload;
-    assert.equal(payload.sub, "tenant-corp-0001");
-    assert.equal(payload.scope, "shinrai:ops:corporate");
-    for (const claim of ["tid", "prd", "email", "role", "auth_version"]) {
-        assert.equal(Object.prototype.hasOwnProperty.call(payload, claim), false, `${claim} must not be minted`);
+function sourceFiles(path: string): string[] {
+    return readdirSync(path, { withFileTypes: true }).flatMap((entry) => {
+        const child = `${path}/${entry.name}`;
+        if (entry.isDirectory()) return sourceFiles(child);
+        return /\.(?:ts|tsx|js|mjs)$/.test(entry.name) ? [child] : [];
+    });
+}
+
+test("frontend has no dev-login route or JWT signing source", () => {
+    assert.equal(existsSync(`${frontendRoot}/src/app/api/dev-login/route.ts`), false);
+    assert.equal(existsSync(`${frontendRoot}/src/lib/devAuth.ts`), false);
+
+    for (const path of sourceFiles(`${frontendRoot}/src`)) {
+        const source = readFileSync(path, "utf8");
+        assert.doesNotMatch(source, /SUPABASE_JWT_SECRET|jsonwebtoken|\bjwt\.sign\b/);
     }
-});
-
-test("dev login cannot cross-bind a Corporate tenant to Education", async () => {
-    assert.equal(devOpsClaims("tenant-corp-0001", "education"), null);
 });
 
 test("EN/JA login page remains login-only with no signup or static credential", () => {

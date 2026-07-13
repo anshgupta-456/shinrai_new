@@ -24,11 +24,20 @@ operator-owned `0600` regular non-symlink file, has an untrusted writable
 parent, or exceeds its size bound. Compose mounts the password file read-only
 at `/run/secrets/operator-bootstrap-password` only in `core-be`. Service
 environment and rendered Compose state contain only that in-container path.
+`ops/ws-fix-be-env.sh` is a Compose-only compatibility wrapper: it validates
+both protected files, renders the canonical contract, recreates only `core-be`,
+and fails unless Docker reports exactly one read-only bootstrap bind.
 
 Core BE opens the mounted file with `O_NOFOLLOW`, rechecks mode, inode, regular
 file type, and size, then performs one bounded read. Empty, shorter than 32,
 larger than 256, non-UTF-8, whitespace-containing, or non-printable values fail
 closed. Password content is never logged.
+
+Product orchestration may read `product.env`, but deploy, resync, and restart
+fallback launch Hermes from the same explicit `env -i` allowlist. JWT,
+bootstrap, moat, OAuth, mail, tunnel, and runtime-key values are not inherited
+from the orchestration process; runtime-owned configuration is loaded only from
+the isolated home prepared for that product.
 
 ## Session Revocation
 
@@ -48,6 +57,6 @@ printable ASCII secret, restore mode `0600`, and rerun
 `ops/ws-product-deploy.sh` so `core-be` is recreated with the mounted file.
 
 Public signup remains retired. `/login` is an EN/JA password-login surface only.
-The optional dev escape hatch is separately gated and can mint only an exact
-product-scoped ops token with no rich user, tenant, email, or version claims; it
-cannot represent or refresh the retired public password login.
+Core FE has no JWT secret, signing library import, or `/api/dev-login` route.
+Local development uses the same `/auth/login` contract with a local operator
+bootstrap file; production signing authority remains exclusively in Core BE.

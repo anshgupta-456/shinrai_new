@@ -4,17 +4,28 @@
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=ops/lib/ws-product-env.sh
+source "$SCRIPT_DIR/lib/ws-product-env.sh"
+
 REPO="${SHINRAI_WS_ROOT:-$HOME/projects/shinrai-ws}"
 ENV_FILE="${SHINRAI_PRODUCT_ENV:-$HOME/.shinrai/product.env}"
 RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
 MK_HOME="$REPO/projects/shinrai/agents/runtime/mk-home.sh"
 RUN_API="$REPO/projects/shinrai/agents/runtime/run-api-server.sh"
-export SHINRAI_HERMES_VENV="${SHINRAI_HERMES_VENV:-$HOME/.shinrai/hermes-venv}"
+SHINRAI_HERMES_VENV="${SHINRAI_HERMES_VENV:-$HOME/.shinrai/hermes-venv}"
 
 log() { printf '[runtime-resync] %s\n' "$*"; }
+die() { printf '[runtime-resync] ERROR: %s\n' "$*" >&2; exit 1; }
 
-[[ -f "$ENV_FILE" ]] || { echo "missing $ENV_FILE" >&2; exit 1; }
-[[ -x "$MK_HOME" ]] || { echo "missing $MK_HOME" >&2; exit 1; }
+shinrai_validate_product_env "$ENV_FILE" || die "unsafe product env rejected"
+[[ -x "$MK_HOME" ]] || die "missing $MK_HOME"
+
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+[[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL:-}" ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL is required"
+[[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE:-}" ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE is required"
+shinrai_validate_bootstrap_secret "$SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE" || die "unsafe operator bootstrap secret rejected"
 
 log "stopping all hermes gateways (root + dev stale procs)…"
 if command -v sudo >/dev/null 2>&1; then
@@ -24,17 +35,17 @@ else
 fi
 sleep 3
 
-set -a
-# shellcheck disable=SC1090
-source "$ENV_FILE"
-set +a
-
 AI_GATEWAY_URL="${SHINRAI_AI_BASE_URL:-}"
 GENIUS_URL="${SHINRAI_GENIUS_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8003/v1}}"
 FASTLANE_URL="${SHINRAI_FASTLANE_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8004/v1}}"
 GENIUS_MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
 FASTLANE_MODEL="${SHINRAI_FASTLANE_MODEL:-shinrai-fast}"
-export SHINRAI_RUNTIME_BIND_HOST="${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}"
+SHINRAI_RUNTIME_BIND_HOST="${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}"
+SEARXNG_URL="${SHINRAI_SEARXNG_URL:-${SEARXNG_URL:-http://127.0.0.1:8230}}"
+SHINRAI_FASTLANE_URL="$FASTLANE_URL"
+SHINRAI_GENIUS_MODEL="$GENIUS_MODEL"
+SHINRAI_FASTLANE_MODEL="$FASTLANE_MODEL"
+shinrai_build_runtime_child_env
 mkdir -p "$RUNTIME_ROOT"/{corporate,education,corporate-fast,education-fast} "$RUNTIME_ROOT/logs"
 
 sync_runtime() {
@@ -44,12 +55,17 @@ sync_runtime() {
   local model_url="$4"
   local model_name="$5"
   local home="$RUNTIME_ROOT/$label"
-  local key_var="RUNTIME_KEY_$(printf '%s' "$label" | tr '[:lower:]-' '[:upper:]_')"
+  local key_var
   local key
-  eval "key=\${${key_var}:-}"
+  key_var="RUNTIME_KEY_$(printf '%s' "$label" | tr '[:lower:]-' '[:upper:]_')"
+  key="${!key_var:-}"
 
   if [[ -z "$key" ]]; then
-    key="$(SHINRAI_RUNTIME_BIND_HOST="${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "" "${SHINRAI_MOAT_SECRET:-}" "${SHINRAI_RUNTIME_SERVICE_KEY:-}" "$model_name")"
+    key="$(env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
+      "SHINRAI_RUNTIME_BIND_HOST=${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" \
+      "SHINRAI_CORE_INTERNAL_URL=${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}" \
+      bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "" \
+      "${SHINRAI_MOAT_SECRET:-}" "${SHINRAI_RUNTIME_SERVICE_KEY:-}" "$model_name")"
     if grep -q "^${key_var}=" "$ENV_FILE"; then
       sed -i "s|^${key_var}=.*|${key_var}=${key}|" "$ENV_FILE"
     else
@@ -57,7 +73,11 @@ sync_runtime() {
     fi
     log "minted ${key_var}"
   else
-    SHINRAI_RUNTIME_BIND_HOST="${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$key" "${SHINRAI_MOAT_SECRET:-}" "${SHINRAI_RUNTIME_SERVICE_KEY:-}" "$model_name" >/dev/null
+    env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
+      "SHINRAI_RUNTIME_BIND_HOST=${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" \
+      "SHINRAI_CORE_INTERNAL_URL=${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}" \
+      bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$key" \
+      "${SHINRAI_MOAT_SECRET:-}" "${SHINRAI_RUNTIME_SERVICE_KEY:-}" "$model_name" >/dev/null
     log "synced ${key_var} → home .env"
   fi
   rm -f "$home/gateway.pid" "$home/gateway.lock"
@@ -75,15 +95,13 @@ fi
 log "starting gateways…"
 for label in corporate education corporate-fast education-fast; do
   [[ -f "$RUNTIME_ROOT/$label/.env" ]] || continue
-  setsid nohup env SHINRAI_HERMES_VENV="$SHINRAI_HERMES_VENV" \
+  setsid nohup env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
     bash "$RUN_API" "$RUNTIME_ROOT/$label" >>"$RUNTIME_ROOT/logs/${label}.log" 2>&1 </dev/null &
 done
 sleep 12
 
-set -a
 # shellcheck disable=SC1090
 source "$ENV_FILE"
-set +a
 
 verify_auth() {
   local label="$1"
@@ -126,7 +144,9 @@ else
 fi
 
 log "restarting core-be to pick up runtime keys + OAuth env…"
-docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" up -d --force-recreate core-be
+CLOUDFLARED_CREDENTIALS_FILE="${CLOUDFLARED_CREDENTIALS_FILE:-/home/dev/.shinrai/cloudflared-credentials.json}" \
+  docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" \
+  up -d --force-recreate --no-deps core-be
 sleep 4
 
 if docker exec shinrai-core-be node -e \
@@ -137,4 +157,4 @@ else
   log "WARN: Google OAuth vars missing inside core-be — check $ENV_FILE and redeploy"
 fi
 
-log "done — corporate runtime key prefix: ${RUNTIME_KEY_CORPORATE:0:16}…"
+log "done — runtimes and core-be resynced"

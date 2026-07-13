@@ -10,17 +10,28 @@
 # Run ON the WS:  bash ops/ws-runtime-restart.sh
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=ops/lib/ws-product-env.sh
+source "$SCRIPT_DIR/lib/ws-product-env.sh"
+
 REPO="${SHINRAI_WS_ROOT:-/home/dev/projects/shinrai-ws}"
 RUN_API="$REPO/projects/shinrai/agents/runtime/run-api-server.sh"
 RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
 LOGS="$RUNTIME_ROOT/logs"
-export SHINRAI_HERMES_VENV="${SHINRAI_HERMES_VENV:-$HOME/.shinrai/hermes-venv}"
+SHINRAI_HERMES_VENV="${SHINRAI_HERMES_VENV:-$HOME/.shinrai/hermes-venv}"
 
 # Prefer the full resync (key sync + all four gateways + core-be) when available.
 RESYNC="$REPO/ops/ws-runtime-resync.sh"
 if [[ -x "$RESYNC" ]]; then
   exec bash "$RESYNC"
 fi
+
+# Standalone fallback uses the same explicit child allowlist as deploy/resync.
+SEARXNG_URL="${SHINRAI_SEARXNG_URL:-${SEARXNG_URL:-http://127.0.0.1:8230}}"
+SHINRAI_FASTLANE_URL="${SHINRAI_FASTLANE_URL:-http://127.0.0.1:8004/v1}"
+SHINRAI_GENIUS_MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
+SHINRAI_FASTLANE_MODEL="${SHINRAI_FASTLANE_MODEL:-shinrai-fast}"
+shinrai_build_runtime_child_env
 
 mkdir -p "$LOGS"
 if command -v sudo >/dev/null 2>&1; then
@@ -32,7 +43,7 @@ sleep 2
 for product in corporate education corporate-fast education-fast; do
   [[ -f "$RUNTIME_ROOT/$product/.env" ]] || continue
   rm -f "$RUNTIME_ROOT/$product/gateway.pid" "$RUNTIME_ROOT/$product/gateway.lock"
-  setsid nohup env SHINRAI_HERMES_VENV="$SHINRAI_HERMES_VENV" \
+  setsid nohup env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
     bash "$RUN_API" "$RUNTIME_ROOT/$product" >> "$LOGS/$product.log" 2>&1 < /dev/null &
 done
 sleep 10
