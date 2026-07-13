@@ -34,6 +34,7 @@ const runApiScript = join(repo, "projects/shinrai/agents/runtime/run-api-server.
 const capabilityScript = join(repo, "ops/ws-capability-verify.py");
 const toolAuditScript = join(repo, "ops/ws-tool-audit.py");
 const operatorAuthModule = join(repo, "ops/lib/operator_auth.py");
+const projectLayoutScript = join(repo, "ops/verify-project-layout.sh");
 const composeFile = join(repo, "deploy/product/docker-compose.yml");
 const envExample = join(repo, "deploy/product/.env.example");
 const frontendRoot = join(repo, "projects/shinrai/frontend");
@@ -431,6 +432,25 @@ function runHelper(script, extraEnv = {}) {
     });
 }
 
+function makeProjectLayoutFixture(name) {
+    const root = join(tempRoot, name);
+    execFileSync("git", ["clone", "--quiet", "--no-hardlinks", repo, root], {
+        encoding: "utf8",
+    });
+    copyFileSync(projectLayoutScript, join(root, "ops/verify-project-layout.sh"));
+    chmodSync(join(root, "ops/verify-project-layout.sh"), 0o755);
+    return root;
+}
+
+function runProjectLayout(root) {
+    return spawnSync("/bin/bash", [join(root, "ops/verify-project-layout.sh")], {
+        cwd: root,
+        encoding: "utf8",
+        timeout: 15000,
+        env: { ...process.env },
+    });
+}
+
 before(() => {
     tempRoot = realpathSync(mkdtempSync(join(tmpdir(), "shinrai-core-auth-boundary-")));
     chmodSync(tempRoot, 0o700);
@@ -438,6 +458,39 @@ before(() => {
 
 after(() => {
     rmSync(tempRoot, { recursive: true, force: true });
+});
+
+test("project layout rejects retired dangling symlinks", () => {
+    const root = makeProjectLayoutFixture("layout-dangling-symlink");
+    const retiredName = ["ws-qwen9b", "live-test.sh"].join("-");
+    const retired = join(root, "ops", retiredName);
+    symlinkSync("missing-retired-target", retired);
+    execFileSync("git", ["-C", root, "add", `ops/${retiredName}`]);
+
+    const result = runProjectLayout(root);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /retired Factory path still exists/);
+});
+
+test("project layout accepts unrelated hexadecimal digest content", () => {
+    const root = makeProjectLayoutFixture("layout-hex-content");
+    const retiredPort = ["84", "20"].join("");
+    writeFileSync(join(root, "ops/layout-digest-fixture.txt"), `sha256:aa${retiredPort}bb\n`);
+    execFileSync("git", ["-C", root, "add", "ops/layout-digest-fixture.txt"]);
+
+    const result = runProjectLayout(root);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /\[project-layout\] PASS/);
+});
+
+test("project layout accepts a checkout reached through a symlinked root", () => {
+    const physicalRoot = makeProjectLayoutFixture("layout-physical-root");
+    const linkedRoot = join(tempRoot, "layout-linked-root");
+    symlinkSync(physicalRoot, linkedRoot, "dir");
+
+    const result = runProjectLayout(linkedRoot);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /\[project-layout\] PASS/);
 });
 
 test("private product env and bounded bootstrap secret pass the production validator", () => {

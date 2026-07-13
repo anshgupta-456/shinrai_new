@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 CORE_PRODUCTS=(Corporate Education)
 SURFACES=(FE BE AI Infra Docs)
 
@@ -84,14 +84,15 @@ for retired in \
   "$ROOT/products/factory" \
   "$ROOT/ops/ws-factory-mfg-smoke.sh" \
   "$ROOT/ops/ws-qwen9b-live-test.sh"; do
-  [[ ! -e "$retired" ]] || fail "retired Factory path still exists: ${retired#"$ROOT"/}"
+  [[ ! -e "$retired" && ! -L "$retired" ]] || \
+    fail "retired Factory path still exists: ${retired#"$ROOT"/}"
 done
 
 legacy_factory_ref_patterns=(
   'ws-factory-mfg-smoke\.sh'
   'ws-qwen9b-live-test\.sh'
   'projects/shinrai/factory/'
-  '(^|[^[:digit:]])8420([^[:digit:]]|$)'
+  '(^|[^[:alnum:]_])8420([^[:alnum:]_]|$)'
   '(^|[^[:alnum:]_-])shinrai-factory([^[:alnum:]_-]|$)'
 )
 
