@@ -8,6 +8,10 @@
 # Idempotent: safe to re-run after code updates.
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=ops/lib/ws-product-env.sh
+source "$SCRIPT_DIR/lib/ws-product-env.sh"
+
 # CANONICAL checkout = /home/dev/projects/shinrai-ws (ext4). The old /mnt/d
 # default silently deployed a STALE checkout on 2026-06-12 (old images, old
 # runtime homes, runtimes without the clarify endpoint) — never default there.
@@ -53,10 +57,16 @@ else
 fi
 
 # ── deploy secrets (.env) ───────────────────────────────────────────────────
-mkdir -p "$(dirname "$ENV_FILE")"
-if [[ ! -f "$ENV_FILE" ]]; then
+ENV_DIR="$(dirname -- "$ENV_FILE")"
+if [[ ! -e "$ENV_DIR" && ! -L "$ENV_DIR" ]]; then
+  install -d -m 700 "$ENV_DIR"
+fi
+if [[ -e "$ENV_FILE" || -L "$ENV_FILE" ]]; then
+  shinrai_validate_product_env "$ENV_FILE" || die "unsafe product env rejected"
+else
   cp "$REPO/deploy/product/.env.example" "$ENV_FILE"
-  chmod 600 "$ENV_FILE" 2>/dev/null || true
+  chmod 600 "$ENV_FILE"
+  shinrai_validate_product_env "$ENV_FILE" || die "new product env failed validation"
 fi
 # shellcheck disable=SC1090
 source "$ENV_FILE"
@@ -66,8 +76,8 @@ export CLOUDFLARED_CREDENTIALS_FILE="${CLOUDFLARED_CREDENTIALS_FILE:-/home/dev/.
 [[ -f "$CLOUDFLARED_CREDENTIALS_FILE" ]] || die "cloudflared credentials missing: $CLOUDFLARED_CREDENTIALS_FILE"
 
 [[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL:-}" ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL must be provisioned in $ENV_FILE"
-[[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD:-}" ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD must be provisioned in $ENV_FILE"
-[[ "${#SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD}" -ge 32 ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD must be at least 32 characters"
+[[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE:-}" ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE must be provisioned in $ENV_FILE"
+shinrai_validate_bootstrap_secret "$SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE" || die "unsafe operator bootstrap secret rejected"
 
 gen_hex() { openssl rand -hex 32; }
 
@@ -232,7 +242,7 @@ start_runtime() {
   rm -f "$home/gateway.pid" "$home/gateway.lock"
 
   log "starting hermes api_server ($label) on :$port (model=$model_name @ $model_url)…"
-  nohup env SHINRAI_HERMES_VENV="$HERMES_VENV" bash "$RUN_API" "$home" >>"$LOG_DIR/${label}.log" 2>&1 &
+  nohup env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" bash "$RUN_API" "$home" >>"$LOG_DIR/${label}.log" 2>&1 &
   echo $! > "$RUNTIME_ROOT/${label}.pid"
   for _ in $(seq 1 60); do
     if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
@@ -244,15 +254,9 @@ start_runtime() {
   die "runtime $label failed to become healthy — see $LOG_DIR/${label}.log"
 }
 
-# Export ALL product.env vars to the runtime children (SHINRAI_GENIUS_URL, etc.).
-# The gateways inherit the deploy shell's env, so SEARXNG_URL / SHINRAI_FASTLANE_URL
-# / SHINRAI_GENIUS_URL (the web_research lane) reach the runtime — matching the
-# manual restart path in ops/ws-runtime-restart.sh.
-# shellcheck disable=SC1090
-set -a
-# shellcheck disable=SC1090
-source "$ENV_FILE"
-set +a
+# Runtime children start from an empty environment. Only the inference/search
+# settings required before the private home config loads are inherited.
+shinrai_build_runtime_child_env
 
 # ROOT-CAUSED 2026-06-15: start_runtime() has an "already healthy → return"
 # shortcut. On a code-only redeploy that left a STALE gateway alive running

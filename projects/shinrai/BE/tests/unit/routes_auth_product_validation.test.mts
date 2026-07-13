@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtempSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
@@ -11,6 +11,7 @@ import express from "express";
 import jwt from "jsonwebtoken";
 
 import { getDb } from "../../src/db/shinraiDb.ts";
+import { principalOf, requireAuth, tenantOf } from "../../src/middleware/auth.ts";
 import { authRouter } from "../../src/routes/auth.ts";
 
 const OPERATOR_EMAIL = "operator@example.test";
@@ -18,17 +19,20 @@ const OPERATOR_PASSWORD = "operator-secret-for-auth-tests-32-chars";
 const TEST_SECRET = "auth-product-validation-test-secret-0123456789";
 const tempDir = mkdtempSync(join(tmpdir(), "shinrai-auth-product-"));
 const dbPath = join(tempDir, "shinrai.db");
+const bootstrapPasswordPath = join(tempDir, "operator-password");
 const originalEnv = {
     dbPath: process.env.SHINRAI_DB_PATH,
     jwtSecret: process.env.SUPABASE_JWT_SECRET,
     bootstrapEmail: process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL,
-    bootstrapPassword: process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD,
+    bootstrapPasswordFile: process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE,
 };
 
 process.env.SHINRAI_DB_PATH = dbPath;
 process.env.SUPABASE_JWT_SECRET = TEST_SECRET;
 process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
-process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = OPERATOR_PASSWORD;
+writeFileSync(bootstrapPasswordPath, OPERATOR_PASSWORD, { mode: 0o600 });
+chmodSync(bootstrapPasswordPath, 0o600);
+process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE = bootstrapPasswordPath;
 
 let server: ReturnType<typeof express.application.listen>;
 let origin = "";
@@ -69,10 +73,26 @@ function databaseState(): { users: number; memberships: number; tenantIds: numbe
     }
 }
 
-function operatorUserId(): string {
+function operatorSessionToken(
+    product: "corporate" | "education" = "corporate",
+    overrides: Record<string, unknown> = {},
+): string {
     const user = getDb().getUserByEmail(OPERATOR_EMAIL);
     assert.ok(user, "operator bootstrap principal must exist");
-    return user.user_id;
+    const tenantId = product === "corporate" ? "tenant-corp-0001" : "tenant-edu-0001";
+    return jwt.sign(
+        {
+            sub: user.user_id,
+            tid: tenantId,
+            prd: product,
+            role: "authenticated",
+            email: user.email,
+            auth_version: user.auth_version,
+            ...overrides,
+        },
+        TEST_SECRET,
+        { algorithm: "HS256" },
+    );
 }
 
 async function postAuth(
@@ -99,6 +119,19 @@ async function postAuth(
     };
 }
 
+async function getProtected(token: string, product: "corporate" | "education") {
+    const response = await fetch(`${origin}/protected`, {
+        headers: {
+            authorization: `Bearer ${token}`,
+            "x-shinrai-product": product,
+        },
+    });
+    return {
+        status: response.status,
+        body: (await response.json()) as Record<string, unknown>,
+    };
+}
+
 before(async () => {
     getDb();
     const operator = getDb().getUserByEmail(OPERATOR_EMAIL);
@@ -116,6 +149,9 @@ before(async () => {
     const app = express();
     app.use(express.json());
     app.use("/auth", authRouter());
+    app.get("/protected", requireAuth, (_req, res) => {
+        res.json({ userId: principalOf(res), tenantId: tenantOf(res) });
+    });
     server = app.listen(0, "127.0.0.1");
     await once(server, "listening");
     const address = server.address() as AddressInfo;
@@ -135,8 +171,8 @@ after(async () => {
     else process.env.SUPABASE_JWT_SECRET = originalEnv.jwtSecret;
     if (originalEnv.bootstrapEmail === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
     else process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = originalEnv.bootstrapEmail;
-    if (originalEnv.bootstrapPassword === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
-    else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = originalEnv.bootstrapPassword;
+    if (originalEnv.bootstrapPasswordFile === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
+    else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE = originalEnv.bootstrapPasswordFile;
 });
 
 test("login rejects retired and arbitrary products before stale memberships can mint a JWT", async () => {
@@ -188,11 +224,7 @@ test("retired signup is response-equivalent and mutation-free for unknown/existi
 });
 
 test("product switching rejects retired and arbitrary products without minting or mutating memberships", async () => {
-    const token = jwt.sign(
-        { sub: operatorUserId(), tid: "tenant-corp-0001", email: OPERATOR_EMAIL },
-        TEST_SECRET,
-        { algorithm: "HS256" },
-    );
+    const token = operatorSessionToken();
     const before = memberships();
 
     for (const [index, product] of ["factory", "rogue"].entries()) {
@@ -231,12 +263,26 @@ test("product switching is membership-bound and returns generic no-access withou
 
     const tokens = [
         jwt.sign(
-            { sub: restrictedUserId, tid: "tenant-corp-restricted", email: restrictedEmail },
+            {
+                sub: restrictedUserId,
+                tid: "tenant-corp-restricted",
+                prd: "corporate",
+                role: "authenticated",
+                email: restrictedEmail,
+                auth_version: 1,
+            },
             TEST_SECRET,
             { algorithm: "HS256" },
         ),
         jwt.sign(
-            { sub: "missing-switch-user", tid: "tenant-corp-restricted", email: "missing-switch@example.test" },
+            {
+                sub: "missing-switch-user",
+                tid: "tenant-corp-restricted",
+                prd: "corporate",
+                role: "authenticated",
+                email: "missing-switch@example.test",
+                auth_version: 1,
+            },
             TEST_SECRET,
             { algorithm: "HS256" },
         ),
@@ -258,7 +304,7 @@ test("product switching is membership-bound and returns generic no-access withou
 
     assert.deepEqual(responses, [
         { status: 403, body: { error: "no_access" }, cacheControl: "no-store" },
-        { status: 403, body: { error: "no_access" }, cacheControl: "no-store" },
+        { status: 401, body: { error: "unauthorized" }, cacheControl: "no-store" },
     ]);
     assert.deepEqual(databaseState(), before);
 });
@@ -293,7 +339,41 @@ test("login requires a valid matching body and X-Shinrai-Product before credenti
     assert.equal(accepted.status, 200);
     assert.equal(accepted.body.product, "education");
     assert.equal(accepted.cacheControl, "no-store");
+    const decoded = jwt.verify(String(accepted.body.token), TEST_SECRET) as {
+        sub: string;
+        tid: string;
+        prd: string;
+        auth_version: number;
+    };
+    assert.equal(decoded.auth_version, getDb().getUserByEmail(OPERATOR_EMAIL)?.auth_version);
+    assert.equal(decoded.tid, "tenant-edu-0001");
+    assert.equal(decoded.prd, "education");
     assert.deepEqual(memberships(), beforeExisting);
+});
+
+test("same-secret bootstrap replay preserves auth_version and keeps the token valid", async () => {
+    const login = await postAuth(
+        "/auth/login",
+        { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD, product: "corporate" },
+        43,
+    );
+    assert.equal(login.status, 200);
+    const before = getDb().getUserByEmail(OPERATOR_EMAIL)?.auth_version;
+    assert.equal((await getProtected(String(login.body.token), "corporate")).status, 200);
+    getDb().provisionOperatorBootstrap();
+    assert.equal(getDb().getUserByEmail(OPERATOR_EMAIL)?.auth_version, before);
+    assert.equal((await getProtected(String(login.body.token), "corporate")).status, 200);
+
+    const switched = await postAuth(
+        "/auth/switch-product",
+        { product: "education" },
+        44,
+        String(login.body.token),
+    );
+    assert.equal(switched.status, 200);
+    const decoded = jwt.verify(String(switched.body.token), TEST_SECRET) as { auth_version: number; prd: string };
+    assert.equal(decoded.auth_version, before);
+    assert.equal(decoded.prd, "education");
 });
 
 test("every login failure path is no-store", async () => {
@@ -369,14 +449,10 @@ test("every login failure path is no-store", async () => {
     assert.equal(rateLimited?.cacheControl, "no-store");
 });
 
-test("switch-product rejects every invalid originating prd claim and preserves legacy missing-prd tokens", async () => {
+test("switch-product rejects invalid, unversioned, stale, and forged originating sessions", async () => {
     const before = memberships();
     for (const [index, prd] of ["factory", "rogue", ["corporate"], null, { product: "corporate" }].entries()) {
-        const token = jwt.sign(
-            { sub: operatorUserId(), tid: "tenant-corp-0001", email: OPERATOR_EMAIL, prd },
-            TEST_SECRET,
-            { algorithm: "HS256" },
-        );
+        const token = operatorSessionToken("corporate", { prd });
         const response = await postAuth("/auth/switch-product", { product: "corporate" }, 51 + index, token);
         assert.equal(response.status, 401);
         assert.equal(response.body.error, "unauthorized");
@@ -384,13 +460,73 @@ test("switch-product rejects every invalid originating prd claim and preserves l
     }
     assert.deepEqual(memberships(), before);
 
-    const legacyToken = jwt.sign(
-        { sub: operatorUserId(), tid: "tenant-corp-0001", email: OPERATOR_EMAIL },
+    const user = getDb().getUserByEmail(OPERATOR_EMAIL);
+    assert.ok(user);
+    const unversioned = jwt.sign(
+        {
+            sub: user.user_id,
+            tid: "tenant-corp-0001",
+            prd: "corporate",
+            role: "authenticated",
+            email: user.email,
+        },
         TEST_SECRET,
         { algorithm: "HS256" },
     );
-    const legacy = await postAuth("/auth/switch-product", { product: "corporate" }, 61, legacyToken);
-    assert.equal(legacy.status, 200);
-    assert.equal((jwt.verify(String(legacy.body.token), TEST_SECRET) as { prd: string }).prd, "corporate");
-    assert.equal(memberships().some((membership) => membership.product === "corporate"), true);
+    const stale = operatorSessionToken("corporate", { auth_version: user.auth_version - 1 });
+    const forged = operatorSessionToken("corporate", { auth_version: user.auth_version + 1000 });
+    const oldPublic = jwt.sign(
+        {
+            sub: "demo-user-0001",
+            tid: "tenant-corp-0001",
+            prd: "corporate",
+            role: "authenticated",
+            email: "user@shinrai.shristyverse.com",
+        },
+        TEST_SECRET,
+        { algorithm: "HS256" },
+    );
+    for (const [index, token] of [unversioned, stale, forged, oldPublic].entries()) {
+        const response = await postAuth("/auth/switch-product", { product: "corporate" }, 61 + index, token);
+        assert.equal(response.status, 401);
+        assert.equal(response.body.error, "unauthorized");
+        assert.equal("token" in response.body, false);
+    }
+    assert.deepEqual(memberships(), before);
+});
+
+test("actual operator password rotation increments auth_version and revokes the old JWT", async () => {
+    const login = await postAuth(
+        "/auth/login",
+        { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD, product: "corporate" },
+        91,
+    );
+    assert.equal(login.status, 200);
+    const oldToken = String(login.body.token);
+    const before = getDb().getUserByEmail(OPERATOR_EMAIL)?.auth_version;
+    const rotatedPassword = "rotated-operator-secret-for-auth-tests-32-chars";
+    writeFileSync(bootstrapPasswordPath, rotatedPassword, { mode: 0o600 });
+    chmodSync(bootstrapPasswordPath, 0o600);
+    getDb().provisionOperatorBootstrap();
+    assert.equal(getDb().getUserByEmail(OPERATOR_EMAIL)?.auth_version, Number(before) + 1);
+
+    const staleSwitch = await postAuth("/auth/switch-product", { product: "education" }, 92, oldToken);
+    assert.equal(staleSwitch.status, 401);
+    assert.equal(staleSwitch.body.error, "unauthorized");
+    assert.equal((await getProtected(oldToken, "corporate")).status, 401);
+
+    const oldPassword = await postAuth(
+        "/auth/login",
+        { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD, product: "corporate" },
+        93,
+    );
+    assert.equal(oldPassword.status, 401);
+    const newPassword = await postAuth(
+        "/auth/login",
+        { email: OPERATOR_EMAIL, password: rotatedPassword, product: "corporate" },
+        94,
+    );
+    assert.equal(newPassword.status, 200);
+    const decoded = jwt.verify(String(newPassword.body.token), TEST_SECRET) as { auth_version: number };
+    assert.equal(decoded.auth_version, Number(before) + 1);
 });

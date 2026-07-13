@@ -19,8 +19,8 @@
  * existence across the wall).
  */
 import { randomBytes, createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync } from "node:fs";
+import { dirname, isAbsolute } from "node:path";
 import bcrypt from "bcryptjs";
 import Database from "better-sqlite3";
 import { isProduct, type Product } from "../lib/product.ts";
@@ -63,8 +63,10 @@ import type {
 const DEFAULT_DB_PATH = "./.dev-data/shinrai.db";
 const LEGACY_PUBLIC_DEMO_EMAIL = "user@shinrai.shristyverse.com";
 const OPERATOR_BOOTSTRAP_EMAIL_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL";
-const OPERATOR_BOOTSTRAP_PASSWORD_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD";
+const OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE";
 const OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH = 32;
+const OPERATOR_BOOTSTRAP_MAX_PASSWORD_LENGTH = 256;
+const OPERATOR_BOOTSTRAP_MAX_PATH_LENGTH = 4096;
 
 // Fixed noncredential hash used to make unknown-user login perform the same
 // bcrypt work as a known-user login. It contains no deployable password.
@@ -84,6 +86,57 @@ function normalizeOperatorEmail(raw: string): string {
 
 function operatorUserId(email: string): string {
     return `operator-${createHash("sha256").update(email).digest("hex").slice(0, 24)}`;
+}
+
+function readOperatorBootstrapPassword(path: string): string {
+    if (!isAbsolute(path) || path.length > OPERATOR_BOOTSTRAP_MAX_PATH_LENGTH || path.includes("\0")) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must be a bounded absolute path`);
+    }
+
+    const before = lstatSync(path);
+    if (before.isSymbolicLink() || !before.isFile()) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must name a regular non-symlink file`);
+    }
+    if ((before.mode & 0o777) !== 0o600) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} mode must be exactly 0600`);
+    }
+    if (before.size === 0) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must not be empty`);
+    }
+    if (before.size > OPERATOR_BOOTSTRAP_MAX_PASSWORD_LENGTH) {
+        throw new Error(
+            `${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must be at most ${OPERATOR_BOOTSTRAP_MAX_PASSWORD_LENGTH} bytes`,
+        );
+    }
+
+    let descriptor: number | null = null;
+    try {
+        descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+        const opened = fstatSync(descriptor);
+        if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size) {
+            throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} changed during validation`);
+        }
+        const bytes = Buffer.alloc(opened.size);
+        const bytesRead = readSync(descriptor, bytes, 0, bytes.length, 0);
+        if (bytesRead !== bytes.length) {
+            throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} could not be read completely`);
+        }
+        const password = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        if (password.length < OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH) {
+            throw new Error(
+                `${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must contain at least ${OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH} characters`,
+            );
+        }
+        if (!/^[!-~]+$/.test(password)) {
+            throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must contain printable ASCII without whitespace`);
+        }
+        return password;
+    } catch (error) {
+        if (error instanceof Error) throw error;
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} could not be read`);
+    } finally {
+        if (descriptor !== null) closeSync(descriptor);
+    }
 }
 
 /** Resolve the DB file path from env (verify-state: read the live env, no bake). */
@@ -312,14 +365,16 @@ function ensureSchema(db: Database.Database): void {
     }
 
     // Global identity layer (users + cross-ns memberships). Not inside any Handle.
-    // Password hashes are bcryptjs cost-10 (demo). Real GA will layer OIDC/SAML on top.
+    // Operator password hashes are bcryptjs cost-10. OIDC/SAML can layer on top.
     db.exec(`
         CREATE TABLE IF NOT EXISTS users (
             user_id        TEXT PRIMARY KEY,
             email          TEXT UNIQUE NOT NULL,
             password_hash  TEXT NOT NULL,
             display_name   TEXT NOT NULL DEFAULT '',
-            created_at     TEXT NOT NULL
+            created_at     TEXT NOT NULL,
+            auth_version   INTEGER NOT NULL DEFAULT 1,
+            password_disabled INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS user_tenants (
             user_id    TEXT NOT NULL,
@@ -381,6 +436,15 @@ function ensureSchema(db: Database.Database): void {
             PRIMARY KEY (tenant_id, product, run_id, seq)
         );
     `);
+    const userColumns = new Set(
+        (db.prepare(`PRAGMA table_info(users)`).all() as Array<{ name: string }>).map((column) => column.name),
+    );
+    if (!userColumns.has("auth_version")) {
+        db.exec(`ALTER TABLE users ADD COLUMN auth_version INTEGER NOT NULL DEFAULT 1`);
+    }
+    if (!userColumns.has("password_disabled")) {
+        db.exec(`ALTER TABLE users ADD COLUMN password_disabled INTEGER NOT NULL DEFAULT 0`);
+    }
 }
 
 /**
@@ -1400,8 +1464,8 @@ class ShinraiDatabase implements ShinraiDB {
         this.db.pragma("busy_timeout = 5000");
         ensureSchema(this.db);
         // Retire the historical public credential before applying any explicit
-        // operator bootstrap. The bootstrap contract then replaces its password
-        // on every configured start, so an existing hash is never preserved.
+        // operator bootstrap. Disable/real rotation advances auth_version;
+        // restarting with the same operator secret is deliberately a no-op.
         this.disableLegacyPublicDemo();
         this.provisionOperatorBootstrap();
         // DURABLE-RUN lifecycle hygiene at boot (the adversarial-review must-fixes):
@@ -1501,47 +1565,62 @@ class ShinraiDatabase implements ShinraiDB {
     // ── identity (global, above any ns) ────────────────────────────────────────
     private disableLegacyPublicDemo(): void {
         const existing = this.getUserByEmail(LEGACY_PUBLIC_DEMO_EMAIL);
-        if (!existing) return;
+        if (!existing || existing.password_disabled === 1) return;
         this.db
-            .prepare(`UPDATE users SET password_hash = ? WHERE user_id = ?`)
+            .prepare(
+                `UPDATE users
+                 SET password_hash = ?, password_disabled = 1, auth_version = auth_version + 1
+                 WHERE user_id = ? AND password_disabled = 0`,
+            )
             .run(disabledPasswordHash(), existing.user_id);
     }
 
     /**
      * Provision the sole password-auth bootstrap principal from operator-only
-     * environment values. Both values are required together; absent values mean
-     * no account creation. A configured secret always replaces the stored hash.
+     * email/path values. Both are required together; absent values mean no
+     * account creation. Only a real password change advances auth_version.
      */
     provisionOperatorBootstrap(): void {
         const rawEmail = process.env[OPERATOR_BOOTSTRAP_EMAIL_ENV] ?? "";
-        const rawPassword = process.env[OPERATOR_BOOTSTRAP_PASSWORD_ENV] ?? "";
+        const rawPasswordFile = process.env[OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV] ?? "";
         const hasEmail = rawEmail.trim().length > 0;
-        const hasPassword = rawPassword.length > 0;
-        if (!hasEmail && !hasPassword) return;
-        if (hasEmail !== hasPassword) {
+        const hasPasswordFile = rawPasswordFile.trim().length > 0;
+        if (!hasEmail && !hasPasswordFile) return;
+        if (hasEmail !== hasPasswordFile) {
             throw new Error(
-                `${OPERATOR_BOOTSTRAP_EMAIL_ENV} and ${OPERATOR_BOOTSTRAP_PASSWORD_ENV} must be set together`,
-            );
-        }
-        if (rawPassword.length < OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH) {
-            throw new Error(
-                `${OPERATOR_BOOTSTRAP_PASSWORD_ENV} must be at least ${OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH} characters`,
+                `${OPERATOR_BOOTSTRAP_EMAIL_ENV} and ${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must be set together`,
             );
         }
 
         const email = normalizeOperatorEmail(rawEmail);
+        if (email === LEGACY_PUBLIC_DEMO_EMAIL) {
+            throw new Error(`${OPERATOR_BOOTSTRAP_EMAIL_ENV} must not reuse the retired public demo identity`);
+        }
+        const rawPassword = readOperatorBootstrapPassword(rawPasswordFile);
         const existing = this.getUserByEmail(email);
         const userId = existing?.user_id ?? operatorUserId(email);
         const now = new Date().toISOString();
-        const passwordHash = bcrypt.hashSync(rawPassword, 10);
+        const passwordUnchanged =
+            existing !== null && existing.password_disabled === 0 && bcrypt.compareSync(rawPassword, existing.password_hash);
+        const passwordHash = passwordUnchanged ? null : bcrypt.hashSync(rawPassword, 10);
         const provision = this.db.transaction(() => {
-            this.db
-                .prepare(
-                    `INSERT INTO users (user_id, email, password_hash, display_name, created_at)
-                     VALUES (?, ?, ?, ?, ?)
-                     ON CONFLICT(email) DO UPDATE SET password_hash = excluded.password_hash`,
-                )
-                .run(userId, email, passwordHash, existing?.display_name || "Operator", now);
+            if (!existing) {
+                this.db
+                    .prepare(
+                        `INSERT INTO users (
+                            user_id, email, password_hash, display_name, created_at, auth_version, password_disabled
+                         ) VALUES (?, ?, ?, ?, ?, 1, 0)`,
+                    )
+                    .run(userId, email, passwordHash, "Operator", now);
+            } else if (!passwordUnchanged) {
+                this.db
+                    .prepare(
+                        `UPDATE users
+                         SET password_hash = ?, password_disabled = 0, auth_version = auth_version + 1
+                         WHERE user_id = ?`,
+                    )
+                    .run(passwordHash, userId);
+            }
 
             for (const [tenantId, product] of [
                 ["tenant-corp-0001", "corporate"],
@@ -1566,16 +1645,36 @@ class ShinraiDatabase implements ShinraiDB {
         );
     }
 
+    getUserById(userId: string): UserRow | null {
+        return (
+            (this.db
+                .prepare(`SELECT * FROM users WHERE user_id = ?`)
+                .get(userId) as UserRow | undefined) ?? null
+        );
+    }
+
     verifyUserPassword(email: string, password: string): UserRow | null {
         const user = this.getUserByEmail(email);
         const ok = bcrypt.compareSync(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
-        return user && ok ? user : null;
+        return user && user.password_disabled === 0 && ok ? user : null;
     }
 
     listUserMemberships(userId: string): UserTenantRow[] {
         return this.coreProductRows(this.db
             .prepare(`SELECT * FROM user_tenants WHERE user_id = ?`)
             .all(userId) as Array<Omit<UserTenantRow, "product"> & { product: unknown }>);
+    }
+
+    getUserMembership(userId: string, tenantId: string, product: Product): UserTenantRow | null {
+        if (!isProduct(product)) return null;
+        return (
+            (this.db
+                .prepare(
+                    `SELECT * FROM user_tenants
+                     WHERE user_id = ? AND tenant_id = ? AND product = ?`,
+                )
+                .get(userId, tenantId, product) as UserTenantRow | undefined) ?? null
+        );
     }
 
     addUserMembership(userId: string, tenantId: string, product: Product, role = "member"): void {

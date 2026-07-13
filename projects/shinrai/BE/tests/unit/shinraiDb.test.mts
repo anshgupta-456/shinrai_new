@@ -20,10 +20,10 @@
  * order matters, so there is zero clock flakiness.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, existsSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { after, afterEach, beforeEach, describe, it, mock } from "node:test";
 import bcrypt from "bcryptjs";
 import Database from "better-sqlite3";
 
@@ -43,6 +43,17 @@ const OPERATOR_EMAIL = "operator@example.test";
 const OPERATOR_PASSWORD = "operator-secret-for-db-tests-32-chars";
 const LEGACY_DEMO_EMAIL = "user@shinrai.shristyverse.com";
 const LEGACY_DEMO_PASSWORD = "password123";
+const BOOTSTRAP_SECRET_DIR = mkdtempSync(join(tmpdir(), "shinrai-bootstrap-secret-"));
+const BOOTSTRAP_SECRET_FILE = join(BOOTSTRAP_SECRET_DIR, "operator-password");
+
+function setBootstrapPassword(password: string, path = BOOTSTRAP_SECRET_FILE): string {
+    writeFileSync(path, password, { mode: 0o600 });
+    chmodSync(path, 0o600);
+    process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE = path;
+    return path;
+}
+
+after(() => rmSync(BOOTSTRAP_SECRET_DIR, { recursive: true, force: true }));
 
 // Bilingual fixtures (sacred invariant #9 — EN+JA round-trip lossless).
 const JA_TITLE = "四半期レビュー会議 — 信頼";
@@ -53,15 +64,15 @@ const JA_BODY = "お世話になっております。来週の予定について
 describe("getDb() singleton + dbPath() env resolution", () => {
     let savedPath: string | undefined;
     let savedBootstrapEmail: string | undefined;
-    let savedBootstrapPassword: string | undefined;
+    let savedBootstrapPasswordFile: string | undefined;
     let tmp: string;
 
     beforeEach(() => {
         savedPath = process.env.SHINRAI_DB_PATH;
         savedBootstrapEmail = process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
-        savedBootstrapPassword = process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+        savedBootstrapPasswordFile = process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
         delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
-        delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+        delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
         tmp = mkdtempSync(join(tmpdir(), "shinrai-getdb-"));
         // NOTE: getDb caches a module-level singleton across the whole process.
         // We cannot reset it from outside, so we treat getDb() as "call once and
@@ -74,8 +85,8 @@ describe("getDb() singleton + dbPath() env resolution", () => {
         else process.env.SHINRAI_DB_PATH = savedPath;
         if (savedBootstrapEmail === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
         else process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = savedBootstrapEmail;
-        if (savedBootstrapPassword === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
-        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = savedBootstrapPassword;
+        if (savedBootstrapPasswordFile === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
+        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE = savedBootstrapPasswordFile;
         rmSync(tmp, { recursive: true, force: true });
     });
 
@@ -1099,20 +1110,20 @@ describe("Handle — durable runs + run_events", () => {
 describe("ShinraiDB — identity layer (users + memberships)", () => {
     let db: ShinraiDB;
     let savedBootstrapEmail: string | undefined;
-    let savedBootstrapPassword: string | undefined;
+    let savedBootstrapPasswordFile: string | undefined;
     beforeEach(() => {
         savedBootstrapEmail = process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
-        savedBootstrapPassword = process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+        savedBootstrapPasswordFile = process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
         process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
-        process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = OPERATOR_PASSWORD;
+        setBootstrapPassword(OPERATOR_PASSWORD);
         db = freshDb();
     });
     afterEach(() => {
         db.close();
         if (savedBootstrapEmail === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
         else process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = savedBootstrapEmail;
-        if (savedBootstrapPassword === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
-        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = savedBootstrapPassword;
+        if (savedBootstrapPasswordFile === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
+        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE = savedBootstrapPasswordFile;
     });
 
     it("provisions only the explicit operator principal and both Core memberships", () => {
@@ -1128,12 +1139,14 @@ describe("ShinraiDB — identity layer (users + memberships)", () => {
         ]);
     });
 
-    it("provisionOperatorBootstrap is idempotent and replaces the existing password hash", () => {
+    it("provisionOperatorBootstrap is idempotent for the same secret", () => {
         const firstHash = db.getUserByEmail(OPERATOR_EMAIL)?.password_hash;
+        const firstVersion = db.getUserByEmail(OPERATOR_EMAIL)?.auth_version;
         db.provisionOperatorBootstrap();
         const u = db.getUserByEmail(OPERATOR_EMAIL);
         assert.ok(u);
-        assert.notEqual(u.password_hash, firstHash);
+        assert.equal(u.password_hash, firstHash);
+        assert.equal(u.auth_version, firstVersion);
         assert.ok(db.verifyUserPassword(OPERATOR_EMAIL, OPERATOR_PASSWORD));
     });
 
@@ -1190,19 +1203,19 @@ describe("ShinraiDB — identity layer (users + memberships)", () => {
 describe("ShinraiDatabase construction — explicit operator bootstrap", () => {
     let tmp: string;
     let savedBootstrapEmail: string | undefined;
-    let savedBootstrapPassword: string | undefined;
+    let savedBootstrapPasswordFile: string | undefined;
     beforeEach(() => {
         savedBootstrapEmail = process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
-        savedBootstrapPassword = process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+        savedBootstrapPasswordFile = process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
         delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
-        delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+        delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
         tmp = mkdtempSync(join(tmpdir(), "shinrai-seed-"));
     });
     afterEach(() => {
         if (savedBootstrapEmail === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
         else process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = savedBootstrapEmail;
-        if (savedBootstrapPassword === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
-        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = savedBootstrapPassword;
+        if (savedBootstrapPasswordFile === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
+        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE = savedBootstrapPasswordFile;
         rmSync(tmp, { recursive: true, force: true });
     });
 
@@ -1215,9 +1228,16 @@ describe("ShinraiDatabase construction — explicit operator bootstrap", () => {
 
     it("disables the historical public password on an existing deployment", () => {
         const p = join(tmp, "legacy.db");
-        const first = openDbAt(p);
-        first.close();
         const raw = new Database(p);
+        raw.exec(`
+            CREATE TABLE users (
+                user_id TEXT PRIMARY KEY,
+                email TEXT UNIQUE NOT NULL,
+                password_hash TEXT NOT NULL,
+                display_name TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+        `);
         raw.prepare(
             `INSERT INTO users (user_id, email, password_hash, display_name, created_at)
              VALUES (?, ?, ?, ?, ?)`,
@@ -1232,7 +1252,14 @@ describe("ShinraiDatabase construction — explicit operator bootstrap", () => {
 
         const migrated = openDbAt(p);
         assert.equal(migrated.verifyUserPassword(LEGACY_DEMO_EMAIL, LEGACY_DEMO_PASSWORD), null);
+        const retired = migrated.getUserByEmail(LEGACY_DEMO_EMAIL);
+        assert.equal(retired?.password_disabled, 1);
+        assert.equal(retired?.auth_version, 2, "migration disable must revoke pre-migration sessions");
         migrated.close();
+
+        const restarted = openDbAt(p);
+        assert.equal(restarted.getUserByEmail(LEGACY_DEMO_EMAIL)?.auth_version, 2, "repeat restart must not rotate again");
+        restarted.close();
     });
 
     it("rejects partial or short operator bootstrap configuration", () => {
@@ -1240,22 +1267,78 @@ describe("ShinraiDatabase construction — explicit operator bootstrap", () => {
         assert.throws(() => openDbAt(":memory:"), /must be set together/);
 
         process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
-        process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = "too-short";
+        setBootstrapPassword("too-short");
         assert.throws(() => openDbAt(":memory:"), /at least 32 characters/);
+    });
+
+    it("rejects missing, empty, oversized, invalid, symlinked, and non-0600 secret files", () => {
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
+        const missing = join(tmp, "missing-secret");
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE = missing;
+        assert.throws(() => openDbAt(":memory:"));
+
+        const secret = join(tmp, "bounded-secret");
+        setBootstrapPassword("", secret);
+        assert.throws(() => openDbAt(":memory:"), /must not be empty/);
+
+        setBootstrapPassword("x".repeat(257), secret);
+        assert.throws(() => openDbAt(":memory:"), /at most 256 bytes/);
+
+        setBootstrapPassword(`${"x".repeat(32)}\n`, secret);
+        assert.throws(() => openDbAt(":memory:"), /printable ASCII without whitespace/);
+
+        writeFileSync(secret, Buffer.from([...new Array(31).fill(0x78), 0xff]), { mode: 0o600 });
+        chmodSync(secret, 0o600);
+        assert.throws(() => openDbAt(":memory:"), /encoded data was not valid|could not be read/);
+
+        setBootstrapPassword("x".repeat(32), secret);
+        chmodSync(secret, 0o644);
+        assert.throws(() => openDbAt(":memory:"), /mode must be exactly 0600/);
+
+        chmodSync(secret, 0o600);
+        const link = join(tmp, "secret-link");
+        symlinkSync(secret, link);
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE = link;
+        assert.throws(() => openDbAt(":memory:"), /regular non-symlink file/);
+    });
+
+    it("never logs bootstrap secret content when validation fails", () => {
+        const secretContent = `do-not-log-${"x".repeat(32)}\n`;
+        const secret = join(tmp, "invalid-secret");
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
+        setBootstrapPassword(secretContent, secret);
+        const log = mock.method(console, "log", () => undefined);
+        const warn = mock.method(console, "warn", () => undefined);
+        const error = mock.method(console, "error", () => undefined);
+        try {
+            assert.throws(() => openDbAt(":memory:"), /printable ASCII without whitespace/);
+            const renderedCalls = JSON.stringify([
+                ...log.mock.calls,
+                ...warn.mock.calls,
+                ...error.mock.calls,
+            ]);
+            assert.equal(renderedCalls.includes(secretContent.trim()), false);
+        } finally {
+            log.mock.restore();
+            warn.mock.restore();
+            error.mock.restore();
+        }
     });
 
     it("rotates an existing operator password and never preserves the old hash", () => {
         const p = join(tmp, "rotation.db");
         process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
-        process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = "first-operator-secret-which-is-32-chars";
+        setBootstrapPassword("first-operator-secret-which-is-32-chars");
         const first = openDbAt(p);
+        const firstVersion = first.getUserByEmail(OPERATOR_EMAIL)?.auth_version;
         assert.ok(first.verifyUserPassword(OPERATOR_EMAIL, "first-operator-secret-which-is-32-chars"));
         first.close();
 
-        process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = "second-operator-secret-which-is-32-chars";
+        setBootstrapPassword("second-operator-secret-which-is-32-chars");
         const second = openDbAt(p);
         assert.equal(second.verifyUserPassword(OPERATOR_EMAIL, "first-operator-secret-which-is-32-chars"), null);
         assert.ok(second.verifyUserPassword(OPERATOR_EMAIL, "second-operator-secret-which-is-32-chars"));
+        assert.equal(second.getUserByEmail(OPERATOR_EMAIL)?.auth_version, Number(firstVersion) + 1);
         assert.equal(second.listUserMemberships(second.getUserByEmail(OPERATOR_EMAIL)!.user_id).length, 2);
         second.close();
     });
@@ -1750,20 +1833,20 @@ describe("Handle — renameChat updates updated_at (recency)", () => {
 describe("ShinraiDB — verifyUserPassword edge cases (bcrypt, fail-closed)", () => {
     let db: ShinraiDB;
     let savedBootstrapEmail: string | undefined;
-    let savedBootstrapPassword: string | undefined;
+    let savedBootstrapPasswordFile: string | undefined;
     beforeEach(() => {
         savedBootstrapEmail = process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
-        savedBootstrapPassword = process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+        savedBootstrapPasswordFile = process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
         process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
-        process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = OPERATOR_PASSWORD;
+        setBootstrapPassword(OPERATOR_PASSWORD);
         db = freshDb();
     });
     afterEach(() => {
         db.close();
         if (savedBootstrapEmail === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
         else process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = savedBootstrapEmail;
-        if (savedBootstrapPassword === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
-        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = savedBootstrapPassword;
+        if (savedBootstrapPasswordFile === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE;
+        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE = savedBootstrapPasswordFile;
     });
 
     it("empty-string password fails closed (does not match the real hash)", () => {

@@ -109,11 +109,17 @@ services:
       GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
       GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-}
       # Password auth is fail-closed without an operator-provisioned principal.
-      # The BE consumes these only at startup and never logs the secret.
+      # Only this nonsecret in-container path enters the service environment.
       SHINRAI_OPERATOR_BOOTSTRAP_EMAIL: ${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL:?set SHINRAI_OPERATOR_BOOTSTRAP_EMAIL in deploy/product/.env}
-      SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD: ${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD:?set SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD in deploy/product/.env}
+      SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE: /run/secrets/operator-bootstrap-password
     volumes:
       - be-data:/data
+      - type: bind
+        source: ${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE:?set SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE in deploy/product/.env}
+        target: /run/secrets/operator-bootstrap-password
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       gbrain:
         condition: service_healthy

@@ -83,7 +83,7 @@ export function buildApp(): express.Express {
         });
     });
 
-    // Public auth (password login/signup for the default landing). No requireAuth here.
+    // Public auth entry: password login plus a constant retired-signup response.
     app.use("/auth", authRouter());
 
     // the ns-gated stores.

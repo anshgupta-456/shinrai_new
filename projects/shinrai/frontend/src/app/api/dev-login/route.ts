@@ -1,13 +1,14 @@
 import jwt from "jsonwebtoken";
 import { NextResponse } from "next/server";
+import { devOpsClaims, isCoreProduct } from "../../../lib/devAuth";
 
-/** On-prem demo login — mints an HS256 JWT matching BE requireAuth. Gated by SHINRAI_ALLOW_DEV_LOGIN. */
+/** Operator-only dev escape hatch. It cannot mint a password-auth user session. */
 export async function POST(req: Request) {
     if (process.env.SHINRAI_ALLOW_DEV_LOGIN !== "1") {
         return new NextResponse("forbidden", { status: 403 });
     }
     const secret = process.env.SUPABASE_JWT_SECRET;
-    if (!secret) {
+    if (!secret || secret.length < 32) {
         return new NextResponse("SUPABASE_JWT_SECRET not configured", { status: 503 });
     }
     const body = (await req.json()) as { tenantId?: string; product?: string };
@@ -16,19 +17,16 @@ export async function POST(req: Request) {
     if (!tenantId) {
         return new NextResponse("tenantId required", { status: 400 });
     }
-    if (product !== "corporate" && product !== "education") {
+    if (!isCoreProduct(product)) {
         return new NextResponse("forbidden", { status: 403 });
     }
-    const DEV_TENANTS: ReadonlySet<string> = new Set([
-        "tenant-corp-0001",
-        "tenant-edu-0001",
-    ]);
-    if (!DEV_TENANTS.has(tenantId)) {
+    const claims = devOpsClaims(tenantId, product);
+    if (!claims) {
         return new NextResponse("forbidden", { status: 403 });
     }
-    // Mint a rich token (tid present) so the new requireAuth + tenantOf/principalOf treat it cleanly.
-    // Legacy consumers that only looked at sub still see the tenant id (compat).
-    const token = jwt.sign({ sub: tenantId, tid: tenantId, prd: product, role: "authenticated" }, secret, {
+    // Exact sub+scope shape: no tid/prd/email/version claims, so it cannot be
+    // interpreted as the retired public password login or refreshed via switch.
+    const token = jwt.sign(claims, secret, {
         algorithm: "HS256",
         expiresIn: "12h",
     });

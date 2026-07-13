@@ -3,6 +3,15 @@
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
+**▶ 2026-07-13 CORE AUTH P1 FOLLOW-UP BUILT; SOURCE-VERIFIED, NOT DEPLOYED.**
+The bootstrap password is now an operator-owned bounded `0600` regular, non-symlink file mounted read-only only into
+`core-be`; environment and rendered Compose carry only its in-container path. The deploy validates `product.env`, the
+secret file, and trusted parents before sourcing, then starts runtime children from an explicit nonsecret allowlist.
+Password sessions bind a durable per-user auth version; disable or actual rotation revokes old login/switch tokens,
+while an unchanged restart preserves them. Signup remains retired, EN/JA remain login-only, and Corporate/Education
+memberships remain distinct. Draft PR #25 is still blocked on canonical WS deploy/migration/rotation replay, live
+container inspection, and browser proof. This source lane must not deploy or merge.
+
 **▶ 2026-07-13 FACTORY CLEAN BASELINE CANDIDATE FOR ISSUE #17; NOT DEPLOYED.**
 This branch reconstructs Phase 1 from exact `origin/main` `db268ec29320efb7ed2e71b2e8f8c2ba0393cea5`, using
 PR #4 head `aeafddfc6b9fa086b81b2380f35ca1a0038b0ba8` only as a file-level reference. Factory is the unmodified
@@ -118,7 +127,8 @@ Founder directive: "make deep research faster · check latest hermes-agent web s
   sacred `--reasoning-budget -1` config. Options (not taken unilaterally): cap the 26B's thinking on
   web-research turns, or route those turns to the qwopus fast-lane. Tool-level work is done.
 
-## ✅ 2026-06-15 — WS DEPLOY + LIVE-VERIFY of the `e726e15` batch (PM session)
+## ✅ 2026-06-15 — HISTORICAL WS DEPLOY + LIVE-VERIFY of the `e726e15` batch
+> Superseded for current auth behavior by the 2026-07-13 Core auth boundary above.
 Synced all four (Mac = GitHub = Forgejo = WS checkout @ `e726e15`; WS working tree was 58-commit-stale
 tar-sync residue → backed up to `/mnt/e/archive` then reset). Deployed via `ws-product-deploy.sh`
 (`SHINRAI_SKIP_GIT_PULL=1`). **Product smoke ALL GREEN.** Live-verify results:
@@ -140,8 +150,8 @@ tar-sync residue → backed up to `/mnt/e/archive` then reset). Deployed via `ws
 1. **web_research was dead in prod** — root cause: today's deploy left the **stale Jun14 hermes gateway**
    alive (the `start_runtime` "already healthy → return" shortcut), so the runtime never got `SEARXNG_URL`
    → `searxng_unconfigured`. Restarted gateways with full env → fixed (verified above).
-2. **`ops/ws-product-deploy.sh` patched** so it ALWAYS restarts the gateways with the full product.env
-   exported (`set -a; source`) — prevents the stale-runtime class from recurring.
+2. **Historical:** `ops/ws-product-deploy.sh` restarted gateways with the full `product.env` exported. The current
+   deploy instead validates that file and starts runtime children from an explicit nonsecret allowlist.
 
 **⚠️ Standing risk: VRAM is saturated** (48.2/49.1 GB; ~200MB free) with the Gemma-26B genius (`-c 524288 -np 2`)
 co-resident with the qwopus fast-lane. Runs fine for normal turns; deep web-research synth starves under
@@ -157,7 +167,7 @@ contention. Lever if OOM/slowness bites: genius `-c 262144` or `-np 1`, or trim 
   (moat-safe, ns-clean, seq-monotonic; 3 must-fixes closed). LIVE proof: a turn whose client disconnected
   mid-stream finished server-side + journaled (no token leak); FE reconnect rebuilds it on reload/return.
   Plan: `docs/DURABLE-RUN-PLAN.md`. Deferred: cross-page dock-follow.
-- **158-agent codebase audit + all 6 confirmed bugs FIXED + deployed.** Critical: demo `password123`
+- **158-agent codebase audit + all 6 confirmed bugs FIXED + deployed.** Critical: the retired public demo
   credential was seeded unconditionally (gated to dev + wired the dead `SHINRAI_ALLOW_DEV_LOGIN` flag into
   core-be). High: inbox JSON.parse crash hazard; email HTML zero-egress (CSP + dropped allow-same-origin).
   Medium: calendar `GCAL_BASE` seam, kaizen public auto-push (now `--push` opt-in), AssistantDock
@@ -212,9 +222,10 @@ contention. Lever if OOM/slowness bites: genius `-c 262144` or `-np 1`, or trim 
 - **PM TODO:** merge `worktree-m-a-memory-v2` → deploy (FE `--no-cache`) → run the eval on WS → chrome-verify
   the panel (corp fact invisible from an edu session) → record recall@4 in testdata/evals/README.md.
 
-## ✅ 2026-06-12: real auth landing + demo user + agent team memory bus + triage rail (shipped + pushed)
-- Password login/signup at /login with seeded `user@shinrai.shristyverse.com` / `password123` (and Create account path).
-  Rich JWT {sub, tid, prd}; dev-login compat preserved; moat/separation/Edu⟂Corp untouched.
+## ✅ 2026-06-12: HISTORICAL auth landing + agent team memory bus + triage rail
+> The login/signup/demo details in this historical release are superseded by the 2026-07-13 Core auth boundary.
+- That release provided password login/signup and a seeded shared identity. Current Core exposes login only, disables
+  the retired identity, and requires version-bound rich JWTs; Corporate/Education separation remains enforced.
 - FE: beautiful glass + 96px hanko landing per DESIGN-LANGUAGE; segmented product; EN/JA.
 - Email triage rail live in the thread list (urgency pills + genius summaries, language-of-mail).
 - Email reader upgraded to render real provider HTML (sandboxed iframe + per-message Plain/Rich toggle + detection for the common "this is an HTML email, visit URL" boilerplate that appears in corporate mail like Canon notices). Matches Gmail-style experience while staying on-prem and fail-closed. Plain-text fallback and all prior behavior preserved.

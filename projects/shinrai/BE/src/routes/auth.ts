@@ -8,7 +8,7 @@
  * proves they are allowed to act as a particular (tenant, product) pair.
  *
  * Sacred invariants preserved:
- * - Tenant (ns) always comes from the verified JWT (tid claim or legacy sub),
+ * - Tenant (ns) always comes from the verified JWT (password `tid` or scoped ops `sub`),
  *   never from the request body after login.
  * - Product is still carried by the X-Shinrai-Product header on every call and
  *   validated the same way.
@@ -20,43 +20,16 @@
  *   POST /auth/signup → 410 fixed retirement response until invite/email verification exists
  *
  * The minted token is rich: { sub, tid, prd, role, exp, ... }
- * Legacy dev-login tokens (sub=tenant only) continue to work for ops.
+ * Rich tokens are version-bound and membership-checked. Separately scoped ops
+ * tokens cannot call switch-product or represent a password-auth user.
  *
  * After GA OIDC/SAML the same shape JWT will be issued by the IdP adapter.
  */
 
 import { Router, type Request, type Response } from "express";
-import jwt, { type JwtPayload } from "jsonwebtoken";
 import { getDb } from "../db/shinraiDb.ts";
 import { currentProduct, InvalidProductError, isProduct, type Product } from "../lib/product.ts";
-import { mintAuthToken } from "../middleware/auth.ts";
-
-function jwtSecret(): string {
-    const secret = process.env.SUPABASE_JWT_SECRET;
-    if (!secret || secret.length < 32) {
-        throw new Error("SUPABASE_JWT_SECRET is not set");
-    }
-    return secret;
-}
-
-function bearerIdentity(req: Request): { userId: string; email: string } | null {
-    const raw = req.headers.authorization;
-    if (!raw?.startsWith("Bearer ")) return null;
-    try {
-        const payload = jwt.verify(raw.slice(7), jwtSecret(), { algorithms: ["HS256"] }) as JwtPayload;
-        if (typeof payload.sub !== "string" || payload.sub.length === 0) return null;
-        // Rich Core tokens carry `prd`; legacy tokens intentionally do not.
-        // A present claim is an authorization boundary, not advisory metadata.
-        if (Object.prototype.hasOwnProperty.call(payload, "prd") && !isProduct((payload as Record<string, unknown>).prd)) {
-            return null;
-        }
-        const email =
-            typeof payload.email === "string" && payload.email.length > 0 ? payload.email : payload.sub;
-        return { userId: payload.sub, email };
-    } catch {
-        return null;
-    }
-}
+import { mintAuthToken, verifyPasswordSessionToken } from "../middleware/auth.ts";
 
 /**
  * Dependency-free fixed-window rate limiter for the credential endpoint.
@@ -170,6 +143,7 @@ export function authRouter(): Router {
             prd: mem.product,
             role: "authenticated",
             email: user.email,
+            auth_version: user.auth_version,
         });
 
         res.json({
@@ -191,7 +165,8 @@ export function authRouter(): Router {
     // POST /auth/switch-product — mint a fresh JWT for another Core product SKU.
     router.post("/switch-product", (req, res) => {
         res.setHeader("Cache-Control", "no-store");
-        const identity = bearerIdentity(req);
+        const raw = req.headers.authorization;
+        const identity = raw?.startsWith("Bearer ") ? verifyPasswordSessionToken(raw.slice(7)) : null;
         if (!identity) {
             res.status(401).json({ error: "unauthorized" });
             return;
@@ -203,20 +178,18 @@ export function authRouter(): Router {
         }
         const product = body.product;
         const db = getDb();
-        const user = db.getUserByEmail(identity.email) ?? db.getUserByEmail(identity.userId);
-        const membership = user
-            ? db.listUserMemberships(user.user_id).find((candidate) => candidate.product === product)
-            : undefined;
-        if (!user || !membership) {
+        const membership = db.listUserMemberships(identity.sub).find((candidate) => candidate.product === product);
+        if (!membership) {
             res.status(403).json({ error: "no_access" });
             return;
         }
         const token = mintAuthToken({
-            sub: user.user_id,
+            sub: identity.sub,
             tid: membership.tenant_id,
             prd: product,
             role: "authenticated",
-            email: user.email,
+            email: identity.email,
+            auth_version: identity.auth_version,
         });
         res.json({
             ok: true,
