@@ -278,6 +278,56 @@ def sanitize_plate_extrude(data: dict[str, Any], *, ocr_text: str = "") -> dict[
     return data
 
 
+def ensure_plate_extrude(data: dict[str, Any], *, ocr_text: str = "") -> dict[str, Any]:
+    """CREATE a flat-plate extrude from the OCR sheet gauge when a rect profile has no
+    solid-forming op yet. Complements ``sanitize_plate_extrude`` (which only CLAMPS an
+    existing extrude). This closes the EUD-path ``primary_op`` gap: the understand-first
+    model emits topology + dimensions but not always an extrude op, and merge previously
+    never synthesised one from OCR thickness — so a flat plate stayed 2-D.
+
+    TRUST-safe: the height is the OCR/harvested sheet thickness (an authoritative number),
+    never fabricated. Idempotent — skips when an extrude/revolve/bend already exists (so
+    the legacy one-shot path is untouched) and skips formed profiles (polygon). Missing
+    thickness → NO op is invented; verify then raises the honest clarify.
+    """
+    entities = list(data.get("entities") or [])
+    ops = list(data.get("ops") or [])
+    if any(isinstance(o, dict) and o.get("kind") in ("extrude", "revolve", "sheet_bend") for o in ops):
+        return data
+    if any(isinstance(e, dict) and e.get("kind") == "polygon" for e in entities):
+        return data
+    rects = [e for e in entities if isinstance(e, dict) and e.get("kind") == "rect"]
+    if not rects:
+        return data
+
+    blob = ocr_text or ""
+    meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    if not blob and isinstance(meta, dict):
+        blob = str(meta.get("ocr_text") or "")
+    sheet_t = harvest_sheet_thickness(blob)
+    if sheet_t is None:
+        for dim in data.get("dimensions") or []:
+            if not isinstance(dim, dict):
+                continue
+            tid = str(dim.get("id") or "").lower()
+            target = str(dim.get("target") or "").lower()
+            if tid in {"ocr_thickness", "thickness", "t"} or target in {"thickness", "t"} or target.endswith(".t"):
+                try:
+                    val = float(dim.get("value"))
+                except (TypeError, ValueError):
+                    continue
+                if _is_plausible_sheet_thickness(val):
+                    sheet_t = val
+                    break
+    if sheet_t is None:
+        return data  # no authoritative thickness → do not fabricate; verify clarifies
+
+    profile_id = rects[0].get("id") or "plate"
+    ops.append({"kind": "extrude", "profile": profile_id, "height": float(sheet_t)})
+    data["ops"] = ops
+    return data
+
+
 def _apply_ocr_to_ir(
     data: dict[str, Any],
     ocr_dims: list[OcrDimension],
@@ -379,6 +429,9 @@ def _apply_ocr_to_ir(
 
     # Flat plate whose extrude ≈ outline W/H is always wrong (hopper/block bug).
     sanitize_plate_extrude(merged, ocr_text=ocr_text)
+    # EUD path often has no extrude op — synthesise one from the OCR sheet gauge
+    # (idempotent; skips when an extrude already exists, so the legacy path is untouched).
+    ensure_plate_extrude(merged, ocr_text=ocr_text)
 
     if radii and not diameters:
         clarify.append(
