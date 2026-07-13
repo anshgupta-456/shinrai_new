@@ -23,6 +23,12 @@
 > PR #5/#6 mail intake and routing are explicitly absent. The 2026-07-12 live evidence below remains historical evidence
 > for the reference release and is not proof that this reconstruction SHA was deployed. The parent Guru/PM alone owns the
 > Hubble architecture gate, integration, deployment, and merge. All older Factory pipeline blocks remain historical.
+> **ISSUE #22 SECURITY CORRECTION:** this candidate exposes only Drawing review, Design workspace, and Engineering review.
+> Every source-page review remains editable and non-manufacturing. The same-UID HMAC key, chat-confirmation parser,
+> persisted confirmation record, 3D concept skill, and 3D UI entry are removed because the agent runtime could forge that
+> proof and it did not bind complete source/evidence identity. Downstream concept activation and human-decision persistence
+> stay blocked until an isolated human-approval signer satisfying issue #22 ships. The signed-confirmation and 3D statements
+> in the 2026-07-12 block below are retained as historical evidence only and are superseded for this candidate.
 
 > 🟢 **2026-07-12 FACTORY PHASE-1 RESET — OPEN DESIGN IS THE ONLY ACTIVE FACTORY APP.**
 > Founder-directed clean restart: the prior Factory RFQ/email/file/CAD/mesh/quote/GBrain implementation, its Core

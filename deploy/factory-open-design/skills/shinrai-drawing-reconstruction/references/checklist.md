@@ -1,4 +1,4 @@
-# Drawing Review Gate
+# Drawing Review Boundary
 
 Before handoff:
 
@@ -13,7 +13,7 @@ Before handoff:
    - it contains `input`, `textarea`, and `select` controls;
    - it contains `applyAllState`;
    - it contains no `alert(` or `confirm(` calls;
-   - Confirm All, Mark Revised, Reject All, and Reset visibly change local state;
-   - no value is operator-confirmed before the operator confirms it in chat.
-7. Verify the project root contains no `review_data.js`, `replace_data.py`, copied template, or other scratch artifact.
-8. Do not replace the template with a new layout or custom interaction script.
+   - Mark Revised, Reject All, and Reset visibly change only browser-local edit state;
+   - no value or review is labeled as human-authorized.
+9. Verify the project root contains no `review_data.js`, `replace_data.py`, copied template, or other scratch artifact.
+10. Do not replace the template with a new layout or custom interaction script.

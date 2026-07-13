@@ -22,6 +22,12 @@ exact upstream git submodule and the SHINRAI edition stays under
 `deploy/factory-open-design/`, `ops/`, and `docs/`. Run
 `ops/verify-project-layout.sh` after changing this structure.
 
+The clean Factory baseline exposes Drawing review, Design workspace, and
+Engineering review only. All outputs remain editable and non-manufacturing.
+Downstream concept activation and human-decision persistence are disabled until
+issue #22 provides an isolated human-approval signer with complete evidence
+binding.
+
 ## Domain Entry Points
 
 Use `domains/` for day-to-day project management and code review:

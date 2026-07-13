@@ -1,6 +1,6 @@
 # Factory Phase 1 reset
 
-Date: 2026-07-12
+Date: 2026-07-12; security boundary corrected 2026-07-13
 
 ## Decision
 
@@ -21,24 +21,27 @@ a feature flag.
 
 ## Phase 1 workflow
 
-Phase 1 is a focused engineering review workspace with four workflows:
+Phase 1 is a focused engineering review workspace with three workflows:
 
 1. **Drawing review:** accepts PDF, PNG, JPEG, and WebP evidence; deterministically
    stages every page; reads pages in source order with the local vision model;
    records provenance; and creates one editable HTML checkpoint.
-2. **Design workspace:** coordinates source evidence, requirements, decisions,
-   and the next permitted engineering action.
-3. **3D concept:** creates a dimension-driven interactive review only from
-   explicitly confirmed requirements. It is always labeled `concept_only` and
-   is not manufacturing CAD.
-4. **Engineering review:** audits source coverage, dimensions, assumptions,
-   claims, interaction quality, and the next-stage gate.
+2. **Design workspace:** coordinates source evidence, requirements, unresolved
+   decisions, and the next editable review action.
+3. **Engineering review:** audits source coverage, dimensions, assumptions,
+   claims, interaction quality, editability, and the non-manufacturing boundary.
 
-The drawing checkpoint is human-controlled. A local HTML button is not treated
-as persisted approval. A direct operator chat confirmation is signed by the
-daemon against the SHA-256 of the exact review data; changing any requirement
-invalidates that confirmation and blocks the 3D stage. The agent cannot mint
-that proof itself.
+Every drawing checkpoint remains editable and non-manufacturing. Browser-local
+revise, reject, and reset controls are review aids only. They do not persist or
+imply a human decision.
+
+Issue #22 blocks downstream concept activation and human-decision persistence.
+The previous same-UID HMAC design was forgeable because the agent shell and key
+shared one Unix identity and filesystem boundary, and it did not bind complete
+source/evidence identity. The clean baseline therefore contains no signer key,
+chat-confirmation parser, decision-mint route, concept skill, concept button, or
+downstream geometry workflow. Reintroduction requires the isolated human-
+approval signer and complete evidence binding specified by issue #22.
 
 The app and generated drawing-review controls support English-only and
 Japanese-only operation. Generic upstream marketplaces, cloud onboarding,
@@ -47,17 +50,18 @@ the runtime.
 
 ## Current boundary
 
-Phase 1 does **not** provide deterministic B-Rep CAD, STEP/DXF output, toolpaths,
-manufacturing release, quotation calculation, email intake, deterministic
-client/project filing, or Factory GBrain. HTML and Three.js files are review
-aids. Those capabilities must arrive as separately verified slices instead of
-being implied by the interface.
+Phase 1 does **not** provide downstream concepts, deterministic B-Rep CAD,
+STEP/DXF output, meshes, toolpaths, manufacturing release, quotation
+calculation, email intake, deterministic client/project filing, Factory GBrain,
+or human authorization. HTML files are editable source-review aids. Those
+capabilities must arrive as separately verified slices instead of being implied
+by the interface.
 
 Later phases will be implemented one workflow at a time:
 
 1. Email retrieval and case intake.
 2. Deterministic client/project folder creation and attachment storage.
-3. GBrain indexing and evidence retrieval for approved Factory sources.
+3. GBrain indexing and evidence retrieval for eligible Factory sources.
 4. Deterministic CAD kernel, dimensional/topology verification, and revision.
 5. Quotation planning after client rules and templates are agreed.
 
@@ -69,10 +73,12 @@ Issue #17 reconstructs this baseline from exact `origin/main`
 reference; its commits are not merged, rebased, or cherry-picked. The clean
 candidate carries no PR #5/#6 mail intake or routing additions.
 
-The live evidence below is retained as historical evidence for the original
-2026-07-12 reference release. It does not prove that the clean reconstruction
-SHA was deployed. The parent release lane must rerun the architecture and
-deployment gates before integration.
+The live evidence below is retained verbatim as historical evidence for the
+original 2026-07-12 reference release. Its signer and concept observations are
+superseded by the issue #22 security correction above and are not capabilities
+of this baseline. It does not prove that the clean reconstruction SHA was
+deployed. The parent release lane must rerun the architecture and deployment
+gates before integration.
 
 ## Verified release evidence
 
@@ -97,9 +103,10 @@ not only the source tree:
 - workstation product smoke is green, the updated campus doctor reports
   `12 ok, 0 fail`, and Corporate/Education public routes remain reachable.
 
-The live review also caught and removed a misleading post-confirmation offer of
-a CAD artifact. Phase 1 may offer only a `3D concept review`; manufacturing CAD
-stays blocked until the deterministic backend exists.
+Historically, the live review also caught and removed a misleading post-
+confirmation offer of a CAD artifact. That reference release then allowed only
+a `3D concept review`; the clean baseline removes that path entirely pending
+issue #22, and manufacturing CAD remains blocked.
 
 ## Isolation
 

@@ -34,7 +34,7 @@ node /app/skills/shinrai-drawing-reconstruction/assets/stage-source-image.mjs \
   <source-image> \
   .factory/pages/<document-stem>
 ```
-5. Read the generated page images with vision in strict numerical order. Finish the evidence notes for page N before opening page N+1. Carry confirmed context forward; do not copy uncertain context forward as fact.
+5. Read the generated page images with vision in strict numerical order. Finish the evidence notes for page N before opening page N+1. Carry source-backed context forward; do not copy uncertain context forward as fact.
 6. Use `pdftotext -layout` only as a secondary PDF text lane. Empty text from a scanned page is expected and must never stop the visual pass.
 7. Write `.factory/evidence-ledger.md` before the HTML review. Every value in the review must point back to a document and page, with a visible region or label when available.
 
@@ -54,7 +54,7 @@ node /app/skills/shinrai-drawing-reconstruction/assets/render-review.mjs \
   --output <document-stem>-drawing-review.html
 ```
 
-Never edit or copy files under `/app/skills`. Never create a custom replacement script. The renderer preserves the trusted rendering and state-transition code, validates pending review state, escapes untrusted source text, and writes the final artifact atomically.
+Never edit or copy files under `/app/skills`. Never create a custom replacement script. The renderer preserves the trusted rendering and edit-state code, validates pending review state, escapes untrusted source text, and writes the final artifact atomically.
 
 Every `reviewData.pages[].src` must point to the real staged page using `.factory/pages/<document-stem>/page-NNN.<supported-image>`. Keep page names zero-padded and verify each file exists before rendering; the renderer rejects missing, duplicate, non-padded, remote, unsupported, or symbolic-link page sources.
 
@@ -68,8 +68,8 @@ The artifact must include:
 - an editable dimension and requirement table using real `input`, `textarea`, or `select` controls;
 - confidence and provenance for every extracted engineering value;
 - conflict and ambiguity lists;
-- explicit Confirm, Revise, and Reject controls that visibly update a local review state; do not use alert-only or inert placeholder buttons, and do not claim that the state was persisted to the server;
-- a visible `concept_only` label on the review artifact.
+- explicit Mark Revised, Reject, and Reset controls that visibly update a browser-local edit state; do not use alert-only or inert placeholder buttons, and do not present local state as authorization;
+- visible `editable_review` and `non_manufacturing` labels on the review artifact.
 
 Keep intermediate data and the evidence ledger under `.factory/`. The only new user-facing file from this step must be the semantic `-drawing-review.html` artifact. Do not leave `review_data.js`, `replace_data.py`, copied templates, or other scratch files in the project root.
 
@@ -84,20 +84,20 @@ Embed or link every page raster beside its reconstruction so the operator can co
 - Do not convert an overall height into material thickness.
 - Hole count requires visible centers, a complete pitch pattern, or an explicit count note.
 
-## Completion gate
+## Completion boundary
 
-Do not create geometry in the same run unless the operator has already confirmed the interpretation in the conversation. After confirmation, the only Phase 1 geometry action you may offer is `3D concept review`. Never offer or promise a CAD artifact, STEP, DXF, manufacturing release, or quotation output. Finish with a concise list of extracted facts, inferred facts, contradictions, and operator decisions still required.
+Phase 1 ends with the editable source-page review. Do not create geometry, meshes, STEP, DXF, manufacturing CAD, release records, or quotation output. Issue #22 blocks downstream concept activation until an isolated human-approval signer exists; this baseline contains no authorization path. Finish with a concise list of extracted facts, inferred facts, contradictions, and unresolved decisions.
 
-Ask for the next decision with two concise options: confirm the current review in chat, or describe revisions. Confirmation must be a direct operator message on its own line; never infer it from a local HTML button, a downstream action label, or wording such as "confirmed dimensions only". The daemon persists and signs the confirmation against the exact review-data hash. Never create or edit `.factory/operator-confirmation.json` yourself.
+Ask the operator only to describe revisions or resolve an evidence conflict. A chat phrase, HTML control, model response, or project file cannot authorize advancement in this baseline.
 
 Before finishing, inspect the generated HTML and verify all of the following:
 
 - every extracted value has editable form control markup;
-- Confirm, Revise, and Reject controls change the visible local state without fake persistence claims;
+- Mark Revised, Reject, and Reset controls change only the visible browser-local edit state;
 - the source page is rendered at a readable scale beside the reconstruction;
 - every quantity was checked for `x`, `X`, or `×` prefix notation followed by a numeric count;
-- no requirement is labeled `operator_confirmed` before the operator confirms it in chat.
+- no requirement or review is labeled as human-authorized;
 - the generated HTML contains no `alert(` or `confirm(` calls and retains the template's `applyAllState` implementation.
 - the project root contains no renderer scratch files or copied template assets.
 
-Until that confirmation arrives, call source-supported values `extracted facts pending operator confirmation`, not `confirmed facts`.
+Call source-supported values `extracted facts for editable review`, not authorized or released facts.

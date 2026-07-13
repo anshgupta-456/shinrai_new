@@ -64,17 +64,20 @@ test("renders the trusted interactive template and escapes untrusted drawing tex
     assert.match(html, /\\u0026/u);
     assert.doesNotMatch(html, /safe <\/script>/u);
     assert.doesNotMatch(html, /\b(?:alert|confirm)\s*\(/u);
+    assert.doesNotMatch(html, /confirmAll|operator-confirmation|concept_only/u);
+    assert.match(html, /editable_review/u);
+    assert.match(html, /non_manufacturing/u);
   });
 });
 
-test("rejects operator-confirmed data before the conversation checkpoint", async () => {
+test("rejects non-pending data when rendering an editable review", async () => {
   await withProject(async (project) => {
     const data = baseReviewData();
     data.requirements[0].state = "confirmed";
     await writeFile(join(project, ".factory/review-data.json"), JSON.stringify(data), "utf8");
     const result = render(project);
     assert.equal(result.status, 1);
-    assert.match(result.stderr, /must be pending before operator confirmation/u);
+    assert.match(result.stderr, /must be pending when an editable review is rendered/u);
   });
 });
 
@@ -88,7 +91,8 @@ test("renders a Japanese-only review when Japanese is selected", async () => {
 
     const html = await readFile(join(project, "drawing-001-drawing-review.html"), "utf8");
     assert.match(html, /SHINRAI 図面レビュー/u);
-    assert.match(html, /この図面レビューを承認します/u);
+    assert.match(html, /編集可能な抽出事項/u);
+    assert.doesNotMatch(html, /承認します/u);
     assert.match(html, /document\.documentElement\.lang = reviewData\.locale/u);
   });
 });

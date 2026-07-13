@@ -11,6 +11,10 @@ PR #4 head `aeafddfc6b9fa086b81b2380f35ca1a0038b0ba8` only as a file-level refer
 deployment. The old Factory Core namespace is retired; Corporate and Education remain on Core. PR #5/#6 mail and
 routing work is absent. The original 2026-07-12 live proof belongs to the reference SHA, not this reconstruction.
 All older Factory sections below are historical and superseded.
+The issue #22 fail-closed correction removes the same-UID signer key, chat-confirmation persistence, and the 3D concept
+skill/UI. The active baseline has three workflows only: Drawing review, Design workspace, and Engineering review. Every
+source-page review remains editable and non-manufacturing; downstream concepts and human authorization stay blocked until
+an isolated signer binds the human action to complete source/evidence identity.
 **NEXT:** Hubble reruns the architecture gate on the draft replacement PR. The parent Guru/PM alone owns integration,
 deployment, and merge; this reconstruction lane must not deploy or merge.
 

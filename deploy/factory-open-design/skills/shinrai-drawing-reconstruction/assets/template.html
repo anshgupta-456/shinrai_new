@@ -133,7 +133,6 @@
     .primary { border-color: var(--accent); background: var(--accent); color: white; }
     .danger { border-color: #e6b3ad; background: #fff5f3; color: var(--danger); }
     .local-state { color: var(--muted); font-size: 12px; }
-    .local-state[data-state="confirmed"] { color: var(--ok); }
     .local-state[data-state="revised"] { color: var(--warn); }
     .local-state[data-state="rejected"] { color: var(--danger); }
 
@@ -152,8 +151,9 @@
         <h1 id="documentTitle">Drawing review</h1>
       </div>
       <div class="top-status">
-        <span class="badge">concept_only</span>
-        <span class="badge" id="reviewStatus">Pending operator review</span>
+        <span class="badge">editable_review</span>
+        <span class="badge">non_manufacturing</span>
+        <span class="badge" id="reviewStatus">Editable review</span>
       </div>
     </header>
 
@@ -169,7 +169,7 @@
 
       <section class="review-pane" aria-labelledby="reviewHeading">
         <div class="section-head">
-          <h2 id="reviewHeading">Extracted facts pending operator confirmation</h2>
+          <h2 id="reviewHeading">Extracted facts for editable review</h2>
           <button class="secondary" type="button" id="addRequirement">Add requirement</button>
         </div>
         <div class="metadata" id="metadata"></div>
@@ -212,7 +212,6 @@
             <button class="secondary" type="button" id="resetReview">Reset</button>
             <button class="secondary" type="button" id="markRevised">Mark revised</button>
             <button class="danger" type="button" id="rejectAll">Reject all</button>
-            <button class="primary" type="button" id="confirmAll">Confirm all</button>
           </div>
         </footer>
       </section>
@@ -247,13 +246,13 @@
 
     const originalData = JSON.parse(JSON.stringify(reviewData));
     const storageKey = `shinrai-drawing-review:${reviewData.documentId}`;
-    const allowedStates = ["pending", "revised", "confirmed", "rejected"];
+    const allowedStates = ["pending", "revised", "rejected"];
     const COPY = {
       en: {
         title: "SHINRAI Drawing Review",
-        pending: "Pending operator review",
+        pending: "Editable review",
         sourcePages: "Source pages",
-        extracted: "Extracted facts pending operator confirmation",
+        extracted: "Extracted facts for editable review",
         addRequirement: "Add requirement",
         requirement: "Requirement",
         verbatim: "Verbatim",
@@ -267,22 +266,20 @@
         reset: "Reset",
         markRevised: "Mark revised",
         rejectAll: "Reject all",
-        confirmAll: "Confirm all",
         page: "page",
         pages: "pages",
         sourceRaster: "source raster",
         remove: "Remove",
-        localPending: "Local review state: pending.",
-        localRevised: "Local review state: revised. Describe the corrections in chat.",
-        localRejected: "Local review state: rejected. Describe the reason in chat.",
-        localConfirmed: "Locally confirmed. Return to chat and send: I confirm this drawing review.",
+        localPending: "Browser-local edit state: pending.",
+        localRevised: "Browser-local edit state: revised. Describe the corrections in chat.",
+        localRejected: "Browser-local edit state: rejected. Describe the reason in chat.",
         locally: "Locally"
       },
       ja: {
         title: "SHINRAI 図面レビュー",
-        pending: "オペレーター確認待ち",
+        pending: "編集可能なレビュー",
         sourcePages: "元資料ページ",
-        extracted: "オペレーター確認前の抽出事項",
+        extracted: "編集可能な抽出事項",
         addRequirement: "要件を追加",
         requirement: "要件",
         verbatim: "原文",
@@ -296,28 +293,35 @@
         reset: "リセット",
         markRevised: "修正として記録",
         rejectAll: "すべて却下",
-        confirmAll: "すべて確認",
         page: "ページ",
         pages: "ページ",
         sourceRaster: "元資料画像",
         remove: "削除",
-        localPending: "ローカル確認状態：未確認。",
-        localRevised: "ローカル確認状態：修正あり。修正内容をチャットで伝えてください。",
-        localRejected: "ローカル確認状態：却下。理由をチャットで伝えてください。",
-        localConfirmed: "ローカルで確認済み。チャットに「この図面レビューを承認します。」と送信してください。",
+        localPending: "ブラウザー内の編集状態：未編集。",
+        localRevised: "ブラウザー内の編集状態：修正あり。修正内容をチャットで伝えてください。",
+        localRejected: "ブラウザー内の編集状態：却下。理由をチャットで伝えてください。",
         locally: "ローカル"
       }
     };
     const copy = COPY[reviewData.locale] || COPY.en;
     const STATE_LABELS = reviewData.locale === "ja"
-      ? { pending: "未確認", revised: "修正あり", confirmed: "確認済み", rejected: "却下" }
-      : { pending: "pending", revised: "revised", confirmed: "confirmed", rejected: "rejected" };
+      ? { pending: "未編集", revised: "修正あり", rejected: "却下" }
+      : { pending: "pending", revised: "revised", rejected: "rejected" };
     let state = loadState();
 
     function loadState() {
       try {
         const saved = localStorage.getItem(storageKey);
-        return saved ? JSON.parse(saved) : JSON.parse(JSON.stringify(reviewData));
+        if (!saved) return JSON.parse(JSON.stringify(reviewData));
+        const parsed = JSON.parse(saved);
+        const invalidReviewState = parsed.reviewState && !allowedStates.includes(parsed.reviewState);
+        const invalidRowState = !Array.isArray(parsed.requirements)
+          || parsed.requirements.some((row) => !allowedStates.includes(row.state));
+        if (invalidReviewState || invalidRowState) {
+          localStorage.removeItem(storageKey);
+          return JSON.parse(JSON.stringify(reviewData));
+        }
+        return parsed;
       } catch {
         return JSON.parse(JSON.stringify(reviewData));
       }
@@ -429,9 +433,7 @@
       state.reviewState = next;
       const label = document.getElementById("localState");
       label.dataset.state = next;
-      label.textContent = next === "confirmed"
-        ? copy.localConfirmed
-        : next === "revised"
+      label.textContent = next === "revised"
           ? copy.localRevised
           : next === "rejected"
             ? copy.localRejected
@@ -467,7 +469,6 @@
       document.getElementById("resetReview").textContent = copy.reset;
       document.getElementById("markRevised").textContent = copy.markRevised;
       document.getElementById("rejectAll").textContent = copy.rejectAll;
-      document.getElementById("confirmAll").textContent = copy.confirmAll;
       const metadata = document.getElementById("metadata");
       metadata.replaceChildren();
       state.metadata.forEach((value) => {
@@ -504,7 +505,6 @@
       });
     });
     document.getElementById("markRevised").addEventListener("click", () => applyAllState("revised"));
-    document.getElementById("confirmAll").addEventListener("click", () => applyAllState("confirmed"));
     document.getElementById("rejectAll").addEventListener("click", () => applyAllState("rejected"));
     document.getElementById("resetReview").addEventListener("click", () => {
       state = JSON.parse(JSON.stringify(originalData));

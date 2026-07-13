@@ -21,19 +21,18 @@ Use this as the default coordination skill for Factory work.
 1. Read every attached file in source order. For PDFs, run `pdfinfo`, then use `node /app/skills/shinrai-drawing-reconstruction/assets/rasterize-pdf.mjs <source.pdf> .factory/pages/<document-stem>`; it invokes `pdftoppm -png -r 220` and produces deterministic `page-NNN.png` files. For PNG, JPEG, or WebP drawings, use `node /app/skills/shinrai-drawing-reconstruction/assets/stage-source-image.mjs <source-image> .factory/pages/<document-stem>`. Inspect each staged page image with vision. Embedded text is supporting evidence only. For multi-page documents, finish page N before interpreting page N+1.
 2. Build an evidence ledger with page, region or visible label, verbatim value, normalized value, confidence, and conflict status.
 3. Separate explicit requirements from derived geometry, assumptions, and unresolved questions.
-4. Produce one editable review artifact before any downstream design artifact. Keep source, interpretation, and operator decision visibly separate.
+4. Produce one editable, non-manufacturing review artifact. Keep source, interpretation, and unresolved decisions visibly separate.
 5. Ask only decision-changing questions. Provide concise options and state the effect of each option.
-6. Continue only from confirmed requirements. Preserve rejected interpretations in the decision log.
-7. End with a review gate listing verified constraints, unresolved constraints, generated files, and the next allowed action.
+6. Preserve revised and rejected interpretations in the decision log. Do not persist human authorization.
+7. End with a review summary listing source-backed constraints, unresolved constraints, generated files, and the next review action.
 
 ## Truth rules
 
 - Never invent a missing dimension, tolerance, material, quantity, bend, hole, thread, finish, or part relationship.
 - Never treat a repeated scan, title-block value, envelope dimension, or note as a feature dimension without evidence.
 - Treat `SUS 2B t 3mm`, `t3`, and `板厚3` as nominal sheet-thickness notation. Do not reinterpret handwritten lowercase `t` as `±` without a visible plus/minus glyph and tolerance value.
-- Never call an HTML, Three.js, SVG, or mesh artifact manufacturing-ready CAD.
-- A visual concept is `concept_only` until a deterministic CAD kernel verifies topology and dimensions.
-- A quotation basis is `draft` until pricing rules, process routes, quantities, and customer templates are approved.
+- Create only editable review artifacts in Phase 1. Do not create geometry, meshes, STEP, DXF, manufacturing CAD, or quotation output.
+- Issue #22 blocks downstream concept activation until an isolated human-approval signer exists. No chat phrase, local file, or model output is an authorization boundary.
 
 ## Output language
 

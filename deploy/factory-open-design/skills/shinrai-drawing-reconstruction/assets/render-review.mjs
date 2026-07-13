@@ -72,11 +72,11 @@ function validateReviewData(data) {
     }
     if (ids.has(row.id)) fail(`duplicate requirement id: ${row.id}`);
     ids.add(row.id);
-    if (!ALLOWED_STATES.has(row.state)) fail(`requirements[${index}].state must be pending before operator confirmation`);
+    if (!ALLOWED_STATES.has(row.state)) fail(`requirements[${index}].state must be pending when an editable review is rendered`);
   });
 
   if (data.reviewState !== undefined && data.reviewState !== "pending") {
-    fail("reviewState must be pending before operator confirmation");
+    fail("reviewState must be pending when an editable review is rendered");
   }
 }
 

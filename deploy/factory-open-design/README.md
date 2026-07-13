@@ -14,8 +14,8 @@ The edition layer provides the SHINRAI Factory identity and a focused
 manufacturing-design workspace while preserving the Open Design project,
 artifact, preview, file, and agent engines. It exposes only English and
 Japanese, removes community, marketplace, social, media, and unrelated design
-entry points, disables upstream analytics and cloud onboarding, and keeps four
-workflows: drawing review, design workspace, 3D concept, and engineering
+entry points, disables upstream analytics and cloud onboarding, and keeps three
+workflows: drawing review, design workspace, and engineering
 review. `/workflows` and `/connections` are Factory-native pages; unsupported
 upstream routes normalize to the Factory workspace.
 
@@ -23,18 +23,17 @@ Drawing review accepts PDF, PNG, JPEG, and WebP sources. Trusted helpers stage
 all source pages in deterministic numerical order; the local multimodal agent
 reads each page, writes a provenance ledger, and renders one editable review
 artifact through the immutable template. The template follows the active
-English or Japanese UI language. A signed daemon checkpoint binds explicit
-operator confirmation to the SHA-256 of the current review data. An unconfirmed
-or modified review cannot start the 3D concept skill.
+English or Japanese UI language and provides browser-local revise, reject, and
+reset controls only. Those controls do not persist or imply human authorization.
+Every output remains editable and explicitly non-manufacturing.
 
-The confirmation gate evaluates only the newest operator turn. The full chat
-transcript remains available to the agent, but an older confirmation line
-cannot make a later repair or revision look like a fresh approval. After a
-valid confirmation, the only Phase 1 geometry action offered is 3D concept
-review; the agent must not offer a CAD artifact.
+Downstream concept activation and human-decision persistence are disabled.
+Issue #22 must provide an isolated human-approval signer before either can be
+reintroduced; the agent process, project filesystem, chat text, and UI contain
+no authorization path in this baseline.
 
 The runtime image then adds OpenCode `1.17.18` for local design-agent runs and
-replaces the upstream skill catalogue with the four reviewed skills under
+replaces the upstream skill catalogue with the three reviewed skills under
 `skills/`. The runtime also removes bundled marketplace plugins, generic design
 systems, media prompt templates, craft packs, and community pets. OpenCode
 state and generated projects remain in the isolated `/app/.od` volume.
@@ -70,11 +69,12 @@ bridge hostname.
 
 ## Product boundary
 
-Phase 1 is an engineering review workspace. Its HTML and Three.js artifacts are
-review aids, not deterministic CAD. The Factory skills explicitly block STEP,
-DXF, final-CAD, manufacturing-ready, and quote-ready claims until later backend
-slices provide and verify those artifacts. Sequential local page review and
-operator confirmation are implemented. Email intake, deterministic
+Phase 1 is an editable engineering review workspace. Its HTML artifacts are
+source-page review aids, not deterministic CAD. The Factory skills explicitly
+block downstream concepts, meshes, STEP, DXF, final-CAD, manufacturing-ready,
+quote-ready, and authorization claims until issue #22 and later backend slices
+provide independently verifiable boundaries. Sequential local page review is
+implemented; human authorization is not. Email intake, deterministic
 client/project filing, GBrain indexing, deterministic CAD kernels, and
 quotation rules remain separate future milestones.
 
