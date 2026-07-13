@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { AddressInfo } from "node:net";
+import bcrypt from "bcryptjs";
 import Database from "better-sqlite3";
 import express from "express";
 import jwt from "jsonwebtoken";
@@ -20,13 +21,11 @@ const dbPath = join(tempDir, "shinrai.db");
 const originalEnv = {
     dbPath: process.env.SHINRAI_DB_PATH,
     jwtSecret: process.env.SUPABASE_JWT_SECRET,
-    disableSignup: process.env.SHINRAI_DISABLE_SIGNUP,
     demoOnly: process.env.SHINRAI_DEMO_ONLY_AUTH,
 };
 
 process.env.SHINRAI_DB_PATH = dbPath;
 process.env.SUPABASE_JWT_SECRET = TEST_SECRET;
-process.env.SHINRAI_DISABLE_SIGNUP = "0";
 process.env.SHINRAI_DEMO_ONLY_AUTH = "0";
 
 let server: ReturnType<typeof express.application.listen>;
@@ -48,36 +47,17 @@ function memberships(): Array<{ tenant_id: string; product: string; role: string
     }
 }
 
-function accountState(email: string): { users: number; memberships: number } {
+function databaseState(): { users: number; memberships: number; tenantIds: number } {
     const raw = new Database(dbPath, { readonly: true });
     try {
-        const row = raw
+        return raw
             .prepare(
                 `SELECT
-                   (SELECT COUNT(*) FROM users WHERE email = ?) AS users,
-                   (SELECT COUNT(*) FROM user_tenants WHERE user_id = (SELECT user_id FROM users WHERE email = ?)) AS memberships`,
+                   (SELECT COUNT(*) FROM users) AS users,
+                   (SELECT COUNT(*) FROM user_tenants) AS memberships,
+                   (SELECT COUNT(DISTINCT tenant_id) FROM user_tenants) AS tenantIds`,
             )
-            .get(email, email) as { users: number; memberships: number };
-        return row;
-    } finally {
-        raw.close();
-    }
-}
-
-function membershipProducts(email: string): string[] {
-    const raw = new Database(dbPath, { readonly: true });
-    try {
-        return (
-            raw
-                .prepare(
-                    `SELECT ut.product
-                     FROM user_tenants AS ut
-                     JOIN users AS u ON u.user_id = ut.user_id
-                     WHERE u.email = ?
-                     ORDER BY ut.product`,
-                )
-                .all(email) as Array<{ product: string }>
-        ).map((row) => row.product);
+            .get() as { users: number; memberships: number; tenantIds: number };
     } finally {
         raw.close();
     }
@@ -139,8 +119,6 @@ after(async () => {
     else process.env.SHINRAI_DB_PATH = originalEnv.dbPath;
     if (originalEnv.jwtSecret === undefined) delete process.env.SUPABASE_JWT_SECRET;
     else process.env.SUPABASE_JWT_SECRET = originalEnv.jwtSecret;
-    if (originalEnv.disableSignup === undefined) delete process.env.SHINRAI_DISABLE_SIGNUP;
-    else process.env.SHINRAI_DISABLE_SIGNUP = originalEnv.disableSignup;
     if (originalEnv.demoOnly === undefined) delete process.env.SHINRAI_DEMO_ONLY_AUTH;
     else process.env.SHINRAI_DEMO_ONLY_AUTH = originalEnv.demoOnly;
 });
@@ -158,77 +136,39 @@ test("login rejects retired and arbitrary products before stale memberships can 
         assert.equal(response.status, 400);
         assert.equal(response.body.error, "invalid_product");
         assert.equal("token" in response.body, false);
+        assert.equal(response.cacheControl, "no-store");
     }
 
     assert.deepEqual(memberships(), before);
 });
 
-test("signup rejects retired and arbitrary products without creating a user or membership", async () => {
-    for (const [index, product] of ["factory", "rogue"].entries()) {
-        const email = `blocked-${product}@example.test`;
-        const before = accountState(email);
-        const response = await postAuth(
-            "/auth/signup",
-            { email, password: "password123", product },
-            index + 11,
-        );
-        assert.equal(response.status, 400);
-        assert.equal(response.body.error, "invalid_product");
-        assert.equal("token" in response.body, false);
-        assert.equal(response.cacheControl, "no-store");
-        assert.deepEqual(accountState(email), before);
+test("retired signup is response-equivalent and mutation-free for unknown/existing credentials and both products", async () => {
+    const before = databaseState();
+    const attempts = [
+        { email: "unknown-corporate@example.test", password: "new-password", product: "corporate" },
+        { email: "unknown-education@example.test", password: "new-password", product: "education" },
+        { email: DEMO_EMAIL, password: "wrong-password", product: "corporate" },
+        { email: DEMO_EMAIL, password: "password123", product: "corporate" },
+        { email: DEMO_EMAIL, password: "wrong-password", product: "education" },
+        { email: DEMO_EMAIL, password: "password123", product: "education" },
+    ];
+    const responses: Array<Awaited<ReturnType<typeof postAuth>>> = [];
+
+    for (const [index, attempt] of attempts.entries()) {
+        responses.push(await postAuth("/auth/signup", attempt, index + 11));
     }
-});
 
-test("signup creates a new account with only the requested valid Core product", async () => {
-    const email = "new-core-account@example.test";
-    const response = await postAuth(
-        "/auth/signup",
-        { email, password: "new-account-password", product: "corporate" },
-        15,
-    );
-
-    assert.equal(response.status, 200);
-    assert.equal(response.body.ok, true);
-    assert.equal(response.body.created, true);
-    assert.equal(response.body.product, "corporate");
-    assert.equal(typeof response.body.token, "string");
-    assert.equal(response.cacheControl, "no-store");
-    assert.deepEqual(accountState(email), { users: 1, memberships: 1 });
-    assert.deepEqual(membershipProducts(email), ["corporate"]);
-    assert.equal(
-        (jwt.verify(String(response.body.token), TEST_SECRET) as { prd: string }).prd,
-        "corporate",
-    );
-});
-
-test("signup rejects an existing email for both wrong and correct passwords without a token or membership change", async () => {
-    const email = "existing-signup-account@example.test";
-    const created = await postAuth(
-        "/auth/signup",
-        { email, password: "existing-account-password", product: "corporate" },
-        16,
-    );
-    assert.equal(created.status, 200);
-
-    const beforeAccount = accountState(email);
-    const beforeProducts = membershipProducts(email);
-    for (const [index, password] of ["wrong-password", "existing-account-password"].entries()) {
-        const response = await postAuth(
-            "/auth/signup",
-            { email, password, product: "education" },
-            17 + index,
-        );
-        assert.equal(response.status, 409);
-        assert.deepEqual(response.body, {
-            error: "account_exists",
-            message: "account already exists; use login",
+    for (const response of responses) {
+        assert.deepEqual(response, {
+            status: 410,
+            body: {
+                error: "signup_unavailable",
+                message: "public account creation is unavailable",
+            },
+            cacheControl: "no-store",
         });
-        assert.equal("token" in response.body, false);
-        assert.equal(response.cacheControl, "no-store");
-        assert.deepEqual(accountState(email), beforeAccount);
-        assert.deepEqual(membershipProducts(email), beforeProducts);
     }
+    assert.deepEqual(databaseState(), before);
 });
 
 test("product switching rejects retired and arbitrary products without minting or mutating memberships", async () => {
@@ -249,7 +189,7 @@ test("product switching rejects retired and arbitrary products without minting o
     assert.deepEqual(memberships(), before);
 });
 
-test("login and signup require a valid matching body and X-Shinrai-Product before credentials or writes", async () => {
+test("login requires a valid matching body and X-Shinrai-Product before credentials or writes", async () => {
     const loginCases = [
         ["mismatch", "education"],
         ["invalid", "factory"],
@@ -265,44 +205,10 @@ test("login and signup require a valid matching body and X-Shinrai-Product befor
         );
         assert.equal(response.status, 400);
         assert.equal(response.body.error, "invalid_product");
+        assert.equal(response.cacheControl, "no-store");
     }
 
-    const email = "product-header-guard@example.test";
-    const before = accountState(email);
-    const signup = await postAuth(
-        "/auth/signup",
-        { email, password: "short", product: "corporate" },
-        41,
-        undefined,
-        "education",
-    );
-    assert.equal(signup.status, 400);
-    assert.equal(signup.body.error, "invalid_product");
-    assert.equal(signup.cacheControl, "no-store");
-    assert.deepEqual(accountState(email), before);
-
     const beforeExisting = memberships();
-    const invalid = await postAuth(
-        "/auth/signup",
-        { email: DEMO_EMAIL, password: "wrong-password", product: "rogue" },
-        43,
-    );
-    assert.equal(invalid.status, 400);
-    assert.equal(invalid.body.error, "invalid_product");
-    assert.equal(invalid.cacheControl, "no-store");
-
-    const mismatched = await postAuth(
-        "/auth/signup",
-        { email: DEMO_EMAIL, password: "wrong-password", product: "corporate" },
-        44,
-        undefined,
-        "education",
-    );
-    assert.equal(mismatched.status, 400);
-    assert.equal(mismatched.body.error, "invalid_product");
-    assert.equal(mismatched.cacheControl, "no-store");
-    assert.deepEqual(memberships(), beforeExisting);
-
     const accepted = await postAuth(
         "/auth/login",
         { email: DEMO_EMAIL, password: "password123", product: "education" },
@@ -312,45 +218,116 @@ test("login and signup require a valid matching body and X-Shinrai-Product befor
     );
     assert.equal(accepted.status, 200);
     assert.equal(accepted.body.product, "education");
+    assert.equal(accepted.cacheControl, "no-store");
+    assert.deepEqual(memberships(), beforeExisting);
 });
 
-test("disabled signup remains fail closed with a stable no-store response", async () => {
-    const previous = process.env.SHINRAI_DISABLE_SIGNUP;
-    process.env.SHINRAI_DISABLE_SIGNUP = "1";
+test("every login failure path is no-store", async () => {
+    const failures = [
+        {
+            body: { email: "", password: "", product: "corporate" },
+            status: 400,
+            error: "bad_request",
+        },
+        {
+            body: { email: "unknown-login@example.test", password: "wrong", product: "corporate" },
+            status: 401,
+            error: "invalid_credentials",
+        },
+        {
+            body: { email: DEMO_EMAIL, password: "wrong-password", product: "corporate" },
+            status: 401,
+            error: "invalid_credentials",
+        },
+    ];
+    for (const [index, failure] of failures.entries()) {
+        const response = await postAuth("/auth/login", failure.body, 70 + index);
+        assert.equal(response.status, failure.status);
+        assert.equal(response.body.error, failure.error);
+        assert.equal(response.cacheControl, "no-store");
+    }
+
+    const noMembershipEmail = "login-no-membership@example.test";
+    const raw = new Database(dbPath);
+    try {
+        raw.prepare(
+            `INSERT INTO users (user_id, email, password_hash, display_name, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
+        ).run(
+            "login-no-membership-test",
+            noMembershipEmail,
+            bcrypt.hashSync("password123", 10),
+            "No membership",
+            new Date().toISOString(),
+        );
+    } finally {
+        raw.close();
+    }
+
+    try {
+        const response = await postAuth(
+            "/auth/login",
+            { email: noMembershipEmail, password: "password123", product: "education" },
+            73,
+        );
+        assert.equal(response.status, 403);
+        assert.equal(response.body.error, "no_membership");
+        assert.equal(response.cacheControl, "no-store");
+    } finally {
+        const cleanup = new Database(dbPath);
+        try {
+            cleanup.prepare("DELETE FROM users WHERE user_id = ?").run("login-no-membership-test");
+        } finally {
+            cleanup.close();
+        }
+    }
+
+    let rateLimited: Awaited<ReturnType<typeof postAuth>> | undefined;
+    for (let index = 0; index < 11; index += 1) {
+        rateLimited = await postAuth(
+            "/auth/login",
+            { email: "rate-limit@example.test", password: "wrong", product: "rogue" },
+            250,
+        );
+    }
+    assert.equal(rateLimited?.status, 429);
+    assert.equal(rateLimited?.body.error, "rate_limited");
+    assert.equal(rateLimited?.cacheControl, "no-store");
+});
+
+test("demo-only login rejection is no-store", async () => {
+    const previous = process.env.SHINRAI_DEMO_ONLY_AUTH;
+    process.env.SHINRAI_DEMO_ONLY_AUTH = "1";
     const app = express();
     app.use(express.json());
     app.use("/auth", authRouter());
-    const disabledServer = app.listen(0, "127.0.0.1");
-    await once(disabledServer, "listening");
-    const address = disabledServer.address() as AddressInfo;
-    const disabledOrigin = `http://127.0.0.1:${address.port}`;
-    const email = "disabled-signup@example.test";
-    const before = accountState(email);
+    const restrictedServer = app.listen(0, "127.0.0.1");
+    await once(restrictedServer, "listening");
+    const address = restrictedServer.address() as AddressInfo;
 
     try {
-        const response = await fetch(`${disabledOrigin}/auth/signup`, {
+        const response = await fetch(`http://127.0.0.1:${address.port}/auth/login`, {
             method: "POST",
             headers: {
                 "content-type": "application/json",
-                "x-forwarded-for": "198.51.100.80",
+                "x-forwarded-for": "198.51.100.251",
             },
-            body: JSON.stringify({ email, password: "password123", product: "corporate" }),
+            body: JSON.stringify({
+                email: "not-the-demo@example.test",
+                password: "password123",
+                product: "corporate",
+            }),
         });
-        assert.equal(response.status, 403);
-        assert.deepEqual(await response.json(), {
-            error: "signup_disabled",
-            message: "signup is disabled for this deployment",
-        });
+        assert.equal(response.status, 401);
+        assert.deepEqual(await response.json(), { error: "invalid_credentials" });
         assert.equal(response.headers.get("cache-control"), "no-store");
     } finally {
         await new Promise<void>((resolve, reject) => {
-            disabledServer.close((error) => (error ? reject(error) : resolve()));
+            restrictedServer.close((error) => (error ? reject(error) : resolve()));
         });
-        if (previous === undefined) delete process.env.SHINRAI_DISABLE_SIGNUP;
-        else process.env.SHINRAI_DISABLE_SIGNUP = previous;
+        if (previous === undefined) delete process.env.SHINRAI_DEMO_ONLY_AUTH;
+        else process.env.SHINRAI_DEMO_ONLY_AUTH = previous;
     }
-
-    assert.deepEqual(accountState(email), before);
 });
 
 test("switch-product rejects every invalid originating prd claim and preserves legacy missing-prd tokens", async () => {

@@ -8,8 +8,6 @@ import { productPath } from "@/lib/product-routes";
 import { PRODUCT_LOGO, isProduct, type Product } from "@/lib/i18n";
 import { parseProductAuthResponse } from "@/lib/productState";
 
-type AuthMode = "signin" | "signup";
-
 const DEV_TENANT_BY_PRODUCT: Record<Product, string> = {
     corporate: "tenant-corp-0001",
     education: "tenant-edu-0001",
@@ -19,7 +17,6 @@ export default function LoginPage() {
     const { setSession, messages, locale, setLocale, product: preferredProduct } = useApp();
     const router = useRouter();
 
-    const [mode, setMode] = useState<AuthMode>("signin");
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
     const [product, setProduct] = useState<Product>(preferredProduct);
@@ -30,8 +27,6 @@ export default function LoginPage() {
     const [showDev, setShowDev] = useState(false);
     const [devTenantId, setDevTenantId] = useState(DEV_TENANT_BY_PRODUCT[preferredProduct]);
     const [devProduct, setDevProduct] = useState<Product>(preferredProduct);
-    const signupDisabled = process.env.NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP === "1";
-
     const selectProduct = (next: Product) => {
         setProduct(next);
         setDevProduct(next);
@@ -52,8 +47,7 @@ export default function LoginPage() {
         setBusy(true);
         setError(null);
         try {
-            const endpoint = mode === "signin" ? "/auth/login" : "/auth/signup";
-            const res = await fetch(`${authBase}${endpoint}`, {
+            const res = await fetch(`${authBase}/auth/login`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ email: email.trim(), password, product }),
@@ -174,32 +168,6 @@ export default function LoginPage() {
                     </div>
                 </div>
 
-                {/* Mode tabs */}
-                {!signupDisabled && (
-                <div className="login-mode-tabs mb-5 flex rounded-xl p-1">
-                    <button
-                        type="button"
-                        onClick={() => setMode("signin")}
-                        className={`login-mode-tab flex-1 rounded-lg py-1.5 text-sm font-medium transition ${
-                            mode === "signin" ? "login-mode-tab-active" : ""
-                        }`}
-                        aria-pressed={mode === "signin"}
-                    >
-                        {messages.signIn}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setMode("signup")}
-                        className={`login-mode-tab flex-1 rounded-lg py-1.5 text-sm font-medium transition ${
-                            mode === "signup" ? "login-mode-tab-active" : ""
-                        }`}
-                        aria-pressed={mode === "signup"}
-                    >
-                        {messages.signUp}
-                    </button>
-                </div>
-                )}
-
                 <form onSubmit={submit} className="space-y-4">
                     <label className="block text-sm">
                         <span className="mb-1.5 block font-medium">{messages.authEmail}</span>
@@ -223,7 +191,7 @@ export default function LoginPage() {
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder="••••••••"
                             required
-                            autoComplete={mode === "signin" ? "current-password" : "new-password"}
+                            autoComplete="current-password"
                         />
                     </label>
 
@@ -248,10 +216,8 @@ export default function LoginPage() {
                                 <span className="shinrai-spinner" aria-hidden="true" />
                                 {messages.continue}
                             </span>
-                        ) : mode === "signin" ? (
-                            messages.signIn
                         ) : (
-                            messages.signUp
+                            messages.signIn
                         )}
                     </button>
                 </form>
