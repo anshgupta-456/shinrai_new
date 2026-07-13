@@ -65,6 +65,10 @@ source "$ENV_FILE"
 export CLOUDFLARED_CREDENTIALS_FILE="${CLOUDFLARED_CREDENTIALS_FILE:-/home/dev/.shinrai/cloudflared-credentials.json}"
 [[ -f "$CLOUDFLARED_CREDENTIALS_FILE" ]] || die "cloudflared credentials missing: $CLOUDFLARED_CREDENTIALS_FILE"
 
+[[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL:-}" ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL must be provisioned in $ENV_FILE"
+[[ -n "${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD:-}" ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD must be provisioned in $ENV_FILE"
+[[ "${#SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD}" -ge 32 ]] || die "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD must be at least 32 characters"
+
 gen_hex() { openssl rand -hex 32; }
 
 if [[ "${SUPABASE_JWT_SECRET:-}" == change-me-jwt-secret-min-32-chars ]] || [[ -z "${SUPABASE_JWT_SECRET:-}" ]]; then
@@ -87,21 +91,7 @@ if [[ -z "${SHINRAI_RUNTIME_SERVICE_KEY:-}" ]] || [[ "${SHINRAI_RUNTIME_SERVICE_
   log "generated SHINRAI_RUNTIME_SERVICE_KEY (runtime read channel)"
 fi
 export SHINRAI_RUNTIME_SERVICE_KEY
-if ! grep -q '^SHINRAI_ALLOW_DEV_LOGIN=' "$ENV_FILE" 2>/dev/null; then
-  echo "SHINRAI_ALLOW_DEV_LOGIN=0" >> "$ENV_FILE"
-  log "set SHINRAI_ALLOW_DEV_LOGIN=0 (dev login disabled by default)"
-fi
-if grep -q '^SHINRAI_DISABLE_SIGNUP=' "$ENV_FILE" 2>/dev/null; then
-  sed -i 's|^SHINRAI_DISABLE_SIGNUP=.*|SHINRAI_DISABLE_SIGNUP=1|' "$ENV_FILE"
-else
-  echo "SHINRAI_DISABLE_SIGNUP=1" >> "$ENV_FILE"
-fi
-if grep -q '^SHINRAI_DEMO_ONLY_AUTH=' "$ENV_FILE" 2>/dev/null; then
-  sed -i 's|^SHINRAI_DEMO_ONLY_AUTH=.*|SHINRAI_DEMO_ONLY_AUTH=1|' "$ENV_FILE"
-else
-  echo "SHINRAI_DEMO_ONLY_AUTH=1" >> "$ENV_FILE"
-fi
-log "auth: demo-only user@shinrai.shristyverse.com / password123 (signup disabled)"
+log "auth: operator bootstrap contract validated (secret not logged)"
 
 RUNTIME_PORT_CORPORATE="${RUNTIME_PORT_CORPORATE:-8801}"
 RUNTIME_PORT_EDUCATION="${RUNTIME_PORT_EDUCATION:-8802}"
@@ -169,9 +159,11 @@ if [[ "${SHINRAI_BROWSER_RENDER:-}" == "1" ]]; then
   if "$HERMES_VENV/bin/python" -c "import playwright" 2>/dev/null; then
     # chromium browser binary (idempotent; ~150MB first time). PLAYWRIGHT_BROWSERS_PATH
     # defaults to ~/.cache/ms-playwright — persisted on the ext4 home.
-    "$HERMES_VENV/bin/python" -m playwright install chromium >/dev/null 2>&1 \
-      && log "render lane ready (Playwright + chromium)" \
-      || log "WARN: 'playwright install chromium' failed — render lane stays off"
+    if "$HERMES_VENV/bin/python" -m playwright install chromium >/dev/null 2>&1; then
+      log "render lane ready (Playwright + chromium)"
+    else
+      log "WARN: 'playwright install chromium' failed — render lane stays off"
+    fi
   fi
 fi
 
@@ -209,7 +201,8 @@ start_runtime() {
   local model_url="${4:-$GENIUS_URL}"
   local model_name="${5:-$GENIUS_MODEL}"
   local home="$RUNTIME_ROOT/$label"
-  local key_var="RUNTIME_KEY_$(printf '%s' "$label" | tr '[:lower:]-' '[:upper:]_')"
+  local key_var
+  key_var="RUNTIME_KEY_$(printf '%s' "$label" | tr '[:lower:]-' '[:upper:]_')"
   local key="${!key_var:-}"
   mkdir -p "$home"
 
@@ -251,12 +244,15 @@ start_runtime() {
   die "runtime $label failed to become healthy — see $LOG_DIR/${label}.log"
 }
 
-# shellcheck disable=SC1090
 # Export ALL product.env vars to the runtime children (SHINRAI_GENIUS_URL, etc.).
 # The gateways inherit the deploy shell's env, so SEARXNG_URL / SHINRAI_FASTLANE_URL
 # / SHINRAI_GENIUS_URL (the web_research lane) reach the runtime — matching the
 # manual restart path in ops/ws-runtime-restart.sh.
-set -a; source "$ENV_FILE"; set +a
+# shellcheck disable=SC1090
+set -a
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+set +a
 
 # ROOT-CAUSED 2026-06-15: start_runtime() has an "already healthy → return"
 # shortcut. On a code-only redeploy that left a STALE gateway alive running

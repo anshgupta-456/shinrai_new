@@ -18,6 +18,7 @@
  * indistinguishable from a missing id (404-as-separation; we NEVER confirm
  * existence across the wall).
  */
+import { randomBytes, createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import bcrypt from "bcryptjs";
@@ -60,6 +61,30 @@ import type {
 } from "../types/shinraiDb.d.ts";
 
 const DEFAULT_DB_PATH = "./.dev-data/shinrai.db";
+const LEGACY_PUBLIC_DEMO_EMAIL = "user@shinrai.shristyverse.com";
+const OPERATOR_BOOTSTRAP_EMAIL_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL";
+const OPERATOR_BOOTSTRAP_PASSWORD_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD";
+const OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH = 32;
+
+// Fixed noncredential hash used to make unknown-user login perform the same
+// bcrypt work as a known-user login. It contains no deployable password.
+const DUMMY_PASSWORD_HASH = "$2a$10$4p8.s9fSbqyHFwFzFsr2au4coIJyH9n61qCJ7IlVTFqvdep0HAOKy";
+
+function disabledPasswordHash(): string {
+    return bcrypt.hashSync(randomBytes(32).toString("base64url"), 10);
+}
+
+function normalizeOperatorEmail(raw: string): string {
+    const email = raw.trim().toLowerCase();
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_EMAIL_ENV} must be a valid email address`);
+    }
+    return email;
+}
+
+function operatorUserId(email: string): string {
+    return `operator-${createHash("sha256").update(email).digest("hex").slice(0, 24)}`;
+}
 
 /** Resolve the DB file path from env (verify-state: read the live env, no bake). */
 function dbPath(): string {
@@ -1374,12 +1399,11 @@ class ShinraiDatabase implements ShinraiDB {
         // if a second reader/WAL checkpoint ever contends.
         this.db.pragma("busy_timeout = 5000");
         ensureSchema(this.db);
-        // Demo login is gated by SHINRAI_DEMO_ONLY_AUTH; this seed is idempotent.
-        this.ensureDemoUser();
-        // Legacy: dev-login flag kept for ops escape hatch only (tenant-only tokens).
-        if (process.env.SHINRAI_ALLOW_DEV_LOGIN === "1") {
-            // ensureDemoUser already ran above.
-        }
+        // Retire the historical public credential before applying any explicit
+        // operator bootstrap. The bootstrap contract then replaces its password
+        // on every configured start, so an existing hash is never preserved.
+        this.disableLegacyPublicDemo();
+        this.provisionOperatorBootstrap();
         // DURABLE-RUN lifecycle hygiene at boot (the adversarial-review must-fixes):
         // (1) reap orphaned 'active' runs — on a fresh boot the BE owns no in-process
         //     run, so any 'active' row is a zombie from a prior crash/restart (the
@@ -1475,34 +1499,63 @@ class ShinraiDatabase implements ShinraiDB {
     }
 
     // ── identity (global, above any ns) ────────────────────────────────────────
-    ensureDemoUser(): void {
-        const now = new Date().toISOString();
-        const demoUserId = "demo-user-0001";
-        const demoEmail = "user@shinrai.shristyverse.com";
-        // Precomputed bcryptjs cost-10 hash of "password123" (see ops or one-off compute).
-        const demoHash = "$2b$10$HHae6TtjH.cWfVDsTook/e4YDTpPtDjeM5L3ucCeIQmUpxc3G6nFy";
-        const demoName = "Demo User";
-
+    private disableLegacyPublicDemo(): void {
+        const existing = this.getUserByEmail(LEGACY_PUBLIC_DEMO_EMAIL);
+        if (!existing) return;
         this.db
-            .prepare(
-                `INSERT OR IGNORE INTO users (user_id, email, password_hash, display_name, created_at)
-                 VALUES (?, ?, ?, ?, ?)`,
-            )
-            .run(demoUserId, demoEmail, demoHash, demoName, now);
+            .prepare(`UPDATE users SET password_hash = ? WHERE user_id = ?`)
+            .run(disabledPasswordHash(), existing.user_id);
+    }
 
-        // Grant membership to both Core product tenants for the demo experience.
-        const tenants: Array<[string, Product]> = [
-            ["tenant-corp-0001", "corporate"],
-            ["tenant-edu-0001", "education"],
-        ];
-        for (const [tid, prd] of tenants) {
+    /**
+     * Provision the sole password-auth bootstrap principal from operator-only
+     * environment values. Both values are required together; absent values mean
+     * no account creation. A configured secret always replaces the stored hash.
+     */
+    provisionOperatorBootstrap(): void {
+        const rawEmail = process.env[OPERATOR_BOOTSTRAP_EMAIL_ENV] ?? "";
+        const rawPassword = process.env[OPERATOR_BOOTSTRAP_PASSWORD_ENV] ?? "";
+        const hasEmail = rawEmail.trim().length > 0;
+        const hasPassword = rawPassword.length > 0;
+        if (!hasEmail && !hasPassword) return;
+        if (hasEmail !== hasPassword) {
+            throw new Error(
+                `${OPERATOR_BOOTSTRAP_EMAIL_ENV} and ${OPERATOR_BOOTSTRAP_PASSWORD_ENV} must be set together`,
+            );
+        }
+        if (rawPassword.length < OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH) {
+            throw new Error(
+                `${OPERATOR_BOOTSTRAP_PASSWORD_ENV} must be at least ${OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH} characters`,
+            );
+        }
+
+        const email = normalizeOperatorEmail(rawEmail);
+        const existing = this.getUserByEmail(email);
+        const userId = existing?.user_id ?? operatorUserId(email);
+        const now = new Date().toISOString();
+        const passwordHash = bcrypt.hashSync(rawPassword, 10);
+        const provision = this.db.transaction(() => {
             this.db
                 .prepare(
-                    `INSERT OR IGNORE INTO user_tenants (user_id, tenant_id, product, role, created_at)
-                     VALUES (?, ?, ?, 'member', ?)`,
+                    `INSERT INTO users (user_id, email, password_hash, display_name, created_at)
+                     VALUES (?, ?, ?, ?, ?)
+                     ON CONFLICT(email) DO UPDATE SET password_hash = excluded.password_hash`,
                 )
-                .run(demoUserId, tid, prd, now);
-        }
+                .run(userId, email, passwordHash, existing?.display_name || "Operator", now);
+
+            for (const [tenantId, product] of [
+                ["tenant-corp-0001", "corporate"],
+                ["tenant-edu-0001", "education"],
+            ] as const) {
+                this.db
+                    .prepare(
+                        `INSERT OR IGNORE INTO user_tenants (user_id, tenant_id, product, role, created_at)
+                         VALUES (?, ?, ?, 'member', ?)`,
+                    )
+                    .run(userId, tenantId, product, now);
+            }
+        });
+        provision();
     }
 
     getUserByEmail(email: string): UserRow | null {
@@ -1515,9 +1568,8 @@ class ShinraiDatabase implements ShinraiDB {
 
     verifyUserPassword(email: string, password: string): UserRow | null {
         const user = this.getUserByEmail(email);
-        if (!user) return null;
-        const ok = bcrypt.compareSync(password, user.password_hash);
-        return ok ? user : null;
+        const ok = bcrypt.compareSync(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
+        return user && ok ? user : null;
     }
 
     listUserMemberships(userId: string): UserTenantRow[] {

@@ -23,7 +23,7 @@ export default function LoginPage() {
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
-    // Dev tenant form (ops escape hatch, kept for continuity with SHINRAI_ALLOW_DEV_LOGIN).
+    // Development tenant form remains opt-in and is absent from production builds.
     const [showDev, setShowDev] = useState(false);
     const [devTenantId, setDevTenantId] = useState(DEV_TENANT_BY_PRODUCT[preferredProduct]);
     const [devProduct, setDevProduct] = useState<Product>(preferredProduct);

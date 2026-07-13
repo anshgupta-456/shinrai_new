@@ -13,20 +13,22 @@ import jwt from "jsonwebtoken";
 import { getDb } from "../../src/db/shinraiDb.ts";
 import { authRouter } from "../../src/routes/auth.ts";
 
-const DEMO_EMAIL = "user@shinrai.shristyverse.com";
-const DEMO_USER_ID = "demo-user-0001";
+const OPERATOR_EMAIL = "operator@example.test";
+const OPERATOR_PASSWORD = "operator-secret-for-auth-tests-32-chars";
 const TEST_SECRET = "auth-product-validation-test-secret-0123456789";
 const tempDir = mkdtempSync(join(tmpdir(), "shinrai-auth-product-"));
 const dbPath = join(tempDir, "shinrai.db");
 const originalEnv = {
     dbPath: process.env.SHINRAI_DB_PATH,
     jwtSecret: process.env.SUPABASE_JWT_SECRET,
-    demoOnly: process.env.SHINRAI_DEMO_ONLY_AUTH,
+    bootstrapEmail: process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL,
+    bootstrapPassword: process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD,
 };
 
 process.env.SHINRAI_DB_PATH = dbPath;
 process.env.SUPABASE_JWT_SECRET = TEST_SECRET;
-process.env.SHINRAI_DEMO_ONLY_AUTH = "0";
+process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
+process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = OPERATOR_PASSWORD;
 
 let server: ReturnType<typeof express.application.listen>;
 let origin = "";
@@ -34,6 +36,10 @@ let origin = "";
 function memberships(): Array<{ tenant_id: string; product: string; role: string }> {
     const raw = new Database(dbPath, { readonly: true });
     try {
+        const user = raw.prepare(`SELECT user_id FROM users WHERE email = ?`).get(OPERATOR_EMAIL) as
+            | { user_id: string }
+            | undefined;
+        if (!user) return [];
         return raw
             .prepare(
                 `SELECT tenant_id, product, role
@@ -41,7 +47,7 @@ function memberships(): Array<{ tenant_id: string; product: string; role: string
                  WHERE user_id = ?
                  ORDER BY tenant_id, product`,
             )
-            .all(DEMO_USER_ID) as Array<{ tenant_id: string; product: string; role: string }>;
+            .all(user.user_id) as Array<{ tenant_id: string; product: string; role: string }>;
     } finally {
         raw.close();
     }
@@ -61,6 +67,12 @@ function databaseState(): { users: number; memberships: number; tenantIds: numbe
     } finally {
         raw.close();
     }
+}
+
+function operatorUserId(): string {
+    const user = getDb().getUserByEmail(OPERATOR_EMAIL);
+    assert.ok(user, "operator bootstrap principal must exist");
+    return user.user_id;
 }
 
 async function postAuth(
@@ -89,12 +101,14 @@ async function postAuth(
 
 before(async () => {
     getDb();
+    const operator = getDb().getUserByEmail(OPERATOR_EMAIL);
+    assert.ok(operator, "operator bootstrap principal must exist");
     const raw = new Database(dbPath);
     try {
         raw.prepare(
             `INSERT INTO user_tenants (user_id, tenant_id, product, role, created_at)
              VALUES (?, ?, ?, ?, ?)`,
-        ).run(DEMO_USER_ID, "tenant-factory-stale", "factory", "member", new Date().toISOString());
+        ).run(operator.user_id, "tenant-factory-stale", "factory", "member", new Date().toISOString());
     } finally {
         raw.close();
     }
@@ -119,8 +133,10 @@ after(async () => {
     else process.env.SHINRAI_DB_PATH = originalEnv.dbPath;
     if (originalEnv.jwtSecret === undefined) delete process.env.SUPABASE_JWT_SECRET;
     else process.env.SUPABASE_JWT_SECRET = originalEnv.jwtSecret;
-    if (originalEnv.demoOnly === undefined) delete process.env.SHINRAI_DEMO_ONLY_AUTH;
-    else process.env.SHINRAI_DEMO_ONLY_AUTH = originalEnv.demoOnly;
+    if (originalEnv.bootstrapEmail === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
+    else process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = originalEnv.bootstrapEmail;
+    if (originalEnv.bootstrapPassword === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+    else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = originalEnv.bootstrapPassword;
 });
 
 test("login rejects retired and arbitrary products before stale memberships can mint a JWT", async () => {
@@ -130,7 +146,7 @@ test("login rejects retired and arbitrary products before stale memberships can 
     for (const [index, product] of ["factory", "rogue"].entries()) {
         const response = await postAuth(
             "/auth/login",
-            { email: DEMO_EMAIL, password: "password123", product },
+            { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD, product },
             index + 1,
         );
         assert.equal(response.status, 400);
@@ -147,10 +163,10 @@ test("retired signup is response-equivalent and mutation-free for unknown/existi
     const attempts = [
         { email: "unknown-corporate@example.test", password: "new-password", product: "corporate" },
         { email: "unknown-education@example.test", password: "new-password", product: "education" },
-        { email: DEMO_EMAIL, password: "wrong-password", product: "corporate" },
-        { email: DEMO_EMAIL, password: "password123", product: "corporate" },
-        { email: DEMO_EMAIL, password: "wrong-password", product: "education" },
-        { email: DEMO_EMAIL, password: "password123", product: "education" },
+        { email: OPERATOR_EMAIL, password: "wrong-password", product: "corporate" },
+        { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD, product: "corporate" },
+        { email: OPERATOR_EMAIL, password: "wrong-password", product: "education" },
+        { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD, product: "education" },
     ];
     const responses: Array<Awaited<ReturnType<typeof postAuth>>> = [];
 
@@ -173,7 +189,7 @@ test("retired signup is response-equivalent and mutation-free for unknown/existi
 
 test("product switching rejects retired and arbitrary products without minting or mutating memberships", async () => {
     const token = jwt.sign(
-        { sub: DEMO_USER_ID, tid: "tenant-corp-0001", email: DEMO_EMAIL },
+        { sub: operatorUserId(), tid: "tenant-corp-0001", email: OPERATOR_EMAIL },
         TEST_SECRET,
         { algorithm: "HS256" },
     );
@@ -187,6 +203,64 @@ test("product switching rejects retired and arbitrary products without minting o
     }
 
     assert.deepEqual(memberships(), before);
+});
+
+test("product switching is membership-bound and returns generic no-access without mutation", async () => {
+    const restrictedEmail = "corporate-only@example.test";
+    const restrictedUserId = "corporate-only-auth-test";
+    const before = databaseState();
+    const raw = new Database(dbPath);
+    try {
+        raw.prepare(
+            `INSERT INTO users (user_id, email, password_hash, display_name, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
+        ).run(
+            restrictedUserId,
+            restrictedEmail,
+            bcrypt.hashSync("restricted-test-password", 10),
+            "Corporate only",
+            new Date().toISOString(),
+        );
+        raw.prepare(
+            `INSERT INTO user_tenants (user_id, tenant_id, product, role, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
+        ).run(restrictedUserId, "tenant-corp-restricted", "corporate", "member", new Date().toISOString());
+    } finally {
+        raw.close();
+    }
+
+    const tokens = [
+        jwt.sign(
+            { sub: restrictedUserId, tid: "tenant-corp-restricted", email: restrictedEmail },
+            TEST_SECRET,
+            { algorithm: "HS256" },
+        ),
+        jwt.sign(
+            { sub: "missing-switch-user", tid: "tenant-corp-restricted", email: "missing-switch@example.test" },
+            TEST_SECRET,
+            { algorithm: "HS256" },
+        ),
+    ];
+    const responses: Array<Awaited<ReturnType<typeof postAuth>>> = [];
+    try {
+        for (const [index, token] of tokens.entries()) {
+            responses.push(await postAuth("/auth/switch-product", { product: "education" }, 26 + index, token));
+        }
+    } finally {
+        const cleanup = new Database(dbPath);
+        try {
+            cleanup.prepare("DELETE FROM user_tenants WHERE user_id = ?").run(restrictedUserId);
+            cleanup.prepare("DELETE FROM users WHERE user_id = ?").run(restrictedUserId);
+        } finally {
+            cleanup.close();
+        }
+    }
+
+    assert.deepEqual(responses, [
+        { status: 403, body: { error: "no_access" }, cacheControl: "no-store" },
+        { status: 403, body: { error: "no_access" }, cacheControl: "no-store" },
+    ]);
+    assert.deepEqual(databaseState(), before);
 });
 
 test("login requires a valid matching body and X-Shinrai-Product before credentials or writes", async () => {
@@ -211,7 +285,7 @@ test("login requires a valid matching body and X-Shinrai-Product before credenti
     const beforeExisting = memberships();
     const accepted = await postAuth(
         "/auth/login",
-        { email: DEMO_EMAIL, password: "password123", product: "education" },
+            { email: OPERATOR_EMAIL, password: OPERATOR_PASSWORD, product: "education" },
         42,
         undefined,
         "education",
@@ -235,7 +309,7 @@ test("every login failure path is no-store", async () => {
             error: "invalid_credentials",
         },
         {
-            body: { email: DEMO_EMAIL, password: "wrong-password", product: "corporate" },
+            body: { email: OPERATOR_EMAIL, password: "wrong-password", product: "corporate" },
             status: 401,
             error: "invalid_credentials",
         },
@@ -295,46 +369,11 @@ test("every login failure path is no-store", async () => {
     assert.equal(rateLimited?.cacheControl, "no-store");
 });
 
-test("demo-only login rejection is no-store", async () => {
-    const previous = process.env.SHINRAI_DEMO_ONLY_AUTH;
-    process.env.SHINRAI_DEMO_ONLY_AUTH = "1";
-    const app = express();
-    app.use(express.json());
-    app.use("/auth", authRouter());
-    const restrictedServer = app.listen(0, "127.0.0.1");
-    await once(restrictedServer, "listening");
-    const address = restrictedServer.address() as AddressInfo;
-
-    try {
-        const response = await fetch(`http://127.0.0.1:${address.port}/auth/login`, {
-            method: "POST",
-            headers: {
-                "content-type": "application/json",
-                "x-forwarded-for": "198.51.100.251",
-            },
-            body: JSON.stringify({
-                email: "not-the-demo@example.test",
-                password: "password123",
-                product: "corporate",
-            }),
-        });
-        assert.equal(response.status, 401);
-        assert.deepEqual(await response.json(), { error: "invalid_credentials" });
-        assert.equal(response.headers.get("cache-control"), "no-store");
-    } finally {
-        await new Promise<void>((resolve, reject) => {
-            restrictedServer.close((error) => (error ? reject(error) : resolve()));
-        });
-        if (previous === undefined) delete process.env.SHINRAI_DEMO_ONLY_AUTH;
-        else process.env.SHINRAI_DEMO_ONLY_AUTH = previous;
-    }
-});
-
 test("switch-product rejects every invalid originating prd claim and preserves legacy missing-prd tokens", async () => {
     const before = memberships();
     for (const [index, prd] of ["factory", "rogue", ["corporate"], null, { product: "corporate" }].entries()) {
         const token = jwt.sign(
-            { sub: DEMO_USER_ID, tid: "tenant-corp-0001", email: DEMO_EMAIL, prd },
+            { sub: operatorUserId(), tid: "tenant-corp-0001", email: OPERATOR_EMAIL, prd },
             TEST_SECRET,
             { algorithm: "HS256" },
         );
@@ -346,7 +385,7 @@ test("switch-product rejects every invalid originating prd claim and preserves l
     assert.deepEqual(memberships(), before);
 
     const legacyToken = jwt.sign(
-        { sub: DEMO_USER_ID, tid: "tenant-corp-0001", email: DEMO_EMAIL },
+        { sub: operatorUserId(), tid: "tenant-corp-0001", email: OPERATOR_EMAIL },
         TEST_SECRET,
         { algorithm: "HS256" },
     );

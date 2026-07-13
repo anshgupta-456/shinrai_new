@@ -516,15 +516,15 @@ export interface ShinraiDB {
     close(): void;
 
     // ── global identity (auth, memory per-user) ───────────────────────────────
-    /** Ensure the demo user + memberships exist (idempotent). Used at boot for password demo. */
-    ensureDemoUser(): void;
+    /** Provision the operator principal from the validated bootstrap env contract. */
+    provisionOperatorBootstrap(): void;
     /** Lookup by email (for login). */
     getUserByEmail(email: string): UserRow | null;
     /** Verify password for a user (returns the user row on success, null on bad creds or missing). */
     verifyUserPassword(email: string, password: string): UserRow | null;
     /** All (tenant,product,role) memberships for a principal. */
     listUserMemberships(userId: string): UserTenantRow[];
-    /** Grant a membership (for signup / bootstrap). */
+    /** Grant a membership for an operator-controlled provisioning workflow. */
     addUserMembership(userId: string, tenantId: string, product: Product, role?: string): void;
     /** Emails for users with membership in a tenant×product (cross-product handoff). */
 }

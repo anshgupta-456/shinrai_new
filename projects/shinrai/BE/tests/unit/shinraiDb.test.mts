@@ -23,7 +23,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import bcrypt from "bcryptjs";
 import Database from "better-sqlite3";
 
 import { getDb, openDbAt } from "../../src/db/shinraiDb.ts";
@@ -38,6 +39,10 @@ function freshDb(): ShinraiDB {
 
 const CORP = "corporate" as const;
 const EDU = "education" as const;
+const OPERATOR_EMAIL = "operator@example.test";
+const OPERATOR_PASSWORD = "operator-secret-for-db-tests-32-chars";
+const LEGACY_DEMO_EMAIL = "user@shinrai.shristyverse.com";
+const LEGACY_DEMO_PASSWORD = "password123";
 
 // Bilingual fixtures (sacred invariant #9 — EN+JA round-trip lossless).
 const JA_TITLE = "四半期レビュー会議 — 信頼";
@@ -47,12 +52,16 @@ const JA_BODY = "お世話になっております。来週の予定について
 
 describe("getDb() singleton + dbPath() env resolution", () => {
     let savedPath: string | undefined;
-    let savedDevLogin: string | undefined;
+    let savedBootstrapEmail: string | undefined;
+    let savedBootstrapPassword: string | undefined;
     let tmp: string;
 
     beforeEach(() => {
         savedPath = process.env.SHINRAI_DB_PATH;
-        savedDevLogin = process.env.SHINRAI_ALLOW_DEV_LOGIN;
+        savedBootstrapEmail = process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
+        savedBootstrapPassword = process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+        delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
+        delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
         tmp = mkdtempSync(join(tmpdir(), "shinrai-getdb-"));
         // NOTE: getDb caches a module-level singleton across the whole process.
         // We cannot reset it from outside, so we treat getDb() as "call once and
@@ -63,8 +72,10 @@ describe("getDb() singleton + dbPath() env resolution", () => {
     afterEach(() => {
         if (savedPath === undefined) delete process.env.SHINRAI_DB_PATH;
         else process.env.SHINRAI_DB_PATH = savedPath;
-        if (savedDevLogin === undefined) delete process.env.SHINRAI_ALLOW_DEV_LOGIN;
-        else process.env.SHINRAI_ALLOW_DEV_LOGIN = savedDevLogin;
+        if (savedBootstrapEmail === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
+        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = savedBootstrapEmail;
+        if (savedBootstrapPassword === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = savedBootstrapPassword;
         rmSync(tmp, { recursive: true, force: true });
     });
 
@@ -1087,26 +1098,28 @@ describe("Handle — durable runs + run_events", () => {
 
 describe("ShinraiDB — identity layer (users + memberships)", () => {
     let db: ShinraiDB;
+    let savedBootstrapEmail: string | undefined;
+    let savedBootstrapPassword: string | undefined;
     beforeEach(() => {
+        savedBootstrapEmail = process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
+        savedBootstrapPassword = process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = OPERATOR_PASSWORD;
         db = freshDb();
     });
-    afterEach(() => db.close());
-
-    it("getUserByEmail finds the always-seeded demo user on core boot", () => {
-        const u = db.getUserByEmail("user@shinrai.shristyverse.com");
-        assert.ok(u);
-        assert.equal(u?.user_id, "demo-user-0001");
+    afterEach(() => {
+        db.close();
+        if (savedBootstrapEmail === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
+        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = savedBootstrapEmail;
+        if (savedBootstrapPassword === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = savedBootstrapPassword;
     });
 
-    it("ensureDemoUser seeds the demo user + corporate/education memberships, idempotently", () => {
-        db.ensureDemoUser();
-        const u = db.getUserByEmail("user@shinrai.shristyverse.com");
+    it("provisions only the explicit operator principal and both Core memberships", () => {
+        const u = db.getUserByEmail(OPERATOR_EMAIL);
         assert.ok(u);
-        assert.equal(u?.user_id, "demo-user-0001");
-        assert.equal(u?.display_name, "Demo User");
-        // idempotent
-        db.ensureDemoUser();
-        const memberships = db.listUserMemberships("demo-user-0001");
+        assert.equal(db.getUserByEmail(LEGACY_DEMO_EMAIL), null);
+        const memberships = db.listUserMemberships(u.user_id);
         assert.equal(memberships.length, 2);
         const pairs = memberships.map((m) => `${m.tenant_id}:${m.product}`).sort();
         assert.deepEqual(pairs, [
@@ -1115,20 +1128,33 @@ describe("ShinraiDB — identity layer (users + memberships)", () => {
         ]);
     });
 
-    it("verifyUserPassword: correct password returns the user", () => {
-        db.ensureDemoUser();
-        const u = db.verifyUserPassword("user@shinrai.shristyverse.com", "password123");
+    it("provisionOperatorBootstrap is idempotent and replaces the existing password hash", () => {
+        const firstHash = db.getUserByEmail(OPERATOR_EMAIL)?.password_hash;
+        db.provisionOperatorBootstrap();
+        const u = db.getUserByEmail(OPERATOR_EMAIL);
         assert.ok(u);
-        assert.equal(u?.user_id, "demo-user-0001");
+        assert.notEqual(u.password_hash, firstHash);
+        assert.ok(db.verifyUserPassword(OPERATOR_EMAIL, OPERATOR_PASSWORD));
     });
 
     it("verifyUserPassword: wrong password returns null (fail-closed)", () => {
-        db.ensureDemoUser();
-        assert.equal(db.verifyUserPassword("user@shinrai.shristyverse.com", "wrong"), null);
+        assert.equal(db.verifyUserPassword(OPERATOR_EMAIL, "wrong"), null);
     });
 
     it("verifyUserPassword: unknown email returns null (no oracle leak)", () => {
         assert.equal(db.verifyUserPassword("ghost@x.com", "anything"), null);
+    });
+
+    it("verifyUserPassword performs bcrypt verification for both unknown and known users", () => {
+        const compare = mock.method(bcrypt, "compareSync");
+        try {
+            assert.equal(db.verifyUserPassword("ghost@x.com", "anything"), null);
+            assert.equal(compare.mock.callCount(), 1);
+            assert.ok(db.verifyUserPassword(OPERATOR_EMAIL, OPERATOR_PASSWORD));
+            assert.equal(compare.mock.callCount(), 2);
+        } finally {
+            compare.mock.restore();
+        }
     });
 
     it("listUserMemberships empty for unknown user", () => {
@@ -1159,23 +1185,79 @@ describe("ShinraiDB — identity layer (users + memberships)", () => {
     });
 });
 
-// ── demo-user seeding on construction (SHINRAI_ALLOW_DEV_LOGIN) ─────────────────
+// ── operator bootstrap and legacy credential retirement ────────────────────────
 
-describe("ShinraiDatabase construction — demo user always seeded on core plane", () => {
+describe("ShinraiDatabase construction — explicit operator bootstrap", () => {
     let tmp: string;
+    let savedBootstrapEmail: string | undefined;
+    let savedBootstrapPassword: string | undefined;
     beforeEach(() => {
+        savedBootstrapEmail = process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
+        savedBootstrapPassword = process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+        delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
+        delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
         tmp = mkdtempSync(join(tmpdir(), "shinrai-seed-"));
     });
     afterEach(() => {
+        if (savedBootstrapEmail === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
+        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = savedBootstrapEmail;
+        if (savedBootstrapPassword === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = savedBootstrapPassword;
         rmSync(tmp, { recursive: true, force: true });
     });
 
-    it("always seeds the demo user on core DB open (idempotent)", () => {
-        const db = openDbAt(join(tmp, "seeded.db"));
-        const u = db.getUserByEmail("user@shinrai.shristyverse.com");
-        assert.ok(u, "demo user must exist on core boot");
-        assert.ok(db.verifyUserPassword("user@shinrai.shristyverse.com", "password123"));
+    it("does not create an account when the operator contract is absent", () => {
+        const db = openDbAt(join(tmp, "unprovisioned.db"));
+        assert.equal(db.getUserByEmail(LEGACY_DEMO_EMAIL), null);
+        assert.equal(db.getUserByEmail(OPERATOR_EMAIL), null);
         db.close();
+    });
+
+    it("disables the historical public password on an existing deployment", () => {
+        const p = join(tmp, "legacy.db");
+        const first = openDbAt(p);
+        first.close();
+        const raw = new Database(p);
+        raw.prepare(
+            `INSERT INTO users (user_id, email, password_hash, display_name, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
+        ).run(
+            "legacy-demo-user",
+            LEGACY_DEMO_EMAIL,
+            bcrypt.hashSync(LEGACY_DEMO_PASSWORD, 10),
+            "Legacy",
+            new Date().toISOString(),
+        );
+        raw.close();
+
+        const migrated = openDbAt(p);
+        assert.equal(migrated.verifyUserPassword(LEGACY_DEMO_EMAIL, LEGACY_DEMO_PASSWORD), null);
+        migrated.close();
+    });
+
+    it("rejects partial or short operator bootstrap configuration", () => {
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
+        assert.throws(() => openDbAt(":memory:"), /must be set together/);
+
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = "too-short";
+        assert.throws(() => openDbAt(":memory:"), /at least 32 characters/);
+    });
+
+    it("rotates an existing operator password and never preserves the old hash", () => {
+        const p = join(tmp, "rotation.db");
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = "first-operator-secret-which-is-32-chars";
+        const first = openDbAt(p);
+        assert.ok(first.verifyUserPassword(OPERATOR_EMAIL, "first-operator-secret-which-is-32-chars"));
+        first.close();
+
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = "second-operator-secret-which-is-32-chars";
+        const second = openDbAt(p);
+        assert.equal(second.verifyUserPassword(OPERATOR_EMAIL, "first-operator-secret-which-is-32-chars"), null);
+        assert.ok(second.verifyUserPassword(OPERATOR_EMAIL, "second-operator-secret-which-is-32-chars"));
+        assert.equal(second.listUserMemberships(second.getUserByEmail(OPERATOR_EMAIL)!.user_id).length, 2);
+        second.close();
     });
 
     it("openDbAt creates the parent directory for a file path (mkdirSync recursive)", () => {
@@ -1343,16 +1425,11 @@ describe("ShinraiDB — close()", () => {
 // ── boot hygiene: reapOrphanedRuns + pruneTerminalRuns (untested in baseline) ────
 
 describe("ShinraiDatabase — boot hygiene (reap orphaned + prune terminal runs)", () => {
-    let saved: string | undefined;
     let tmp: string;
     beforeEach(() => {
-        saved = process.env.SHINRAI_ALLOW_DEV_LOGIN;
-        delete process.env.SHINRAI_ALLOW_DEV_LOGIN; // keep seed out of the way
         tmp = mkdtempSync(join(tmpdir(), "shinrai-boot-"));
     });
     afterEach(() => {
-        if (saved === undefined) delete process.env.SHINRAI_ALLOW_DEV_LOGIN;
-        else process.env.SHINRAI_ALLOW_DEV_LOGIN = saved;
         rmSync(tmp, { recursive: true, force: true });
     });
 
@@ -1417,16 +1494,11 @@ describe("ShinraiDatabase — boot hygiene (reap orphaned + prune terminal runs)
 // ── getActiveRunForChat age-bound (-20 minutes zombie backstop) ─────────────────
 
 describe("Handle — getActiveRunForChat age-bound backstop", () => {
-    let saved: string | undefined;
     let tmp: string;
     beforeEach(() => {
-        saved = process.env.SHINRAI_ALLOW_DEV_LOGIN;
-        delete process.env.SHINRAI_ALLOW_DEV_LOGIN;
         tmp = mkdtempSync(join(tmpdir(), "shinrai-age-"));
     });
     afterEach(() => {
-        if (saved === undefined) delete process.env.SHINRAI_ALLOW_DEV_LOGIN;
-        else process.env.SHINRAI_ALLOW_DEV_LOGIN = saved;
         rmSync(tmp, { recursive: true, force: true });
     });
 
@@ -1677,23 +1749,34 @@ describe("Handle — renameChat updates updated_at (recency)", () => {
 
 describe("ShinraiDB — verifyUserPassword edge cases (bcrypt, fail-closed)", () => {
     let db: ShinraiDB;
+    let savedBootstrapEmail: string | undefined;
+    let savedBootstrapPassword: string | undefined;
     beforeEach(() => {
+        savedBootstrapEmail = process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
+        savedBootstrapPassword = process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
+        process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = OPERATOR_PASSWORD;
         db = freshDb();
-        db.ensureDemoUser();
     });
-    afterEach(() => db.close());
+    afterEach(() => {
+        db.close();
+        if (savedBootstrapEmail === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL;
+        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = savedBootstrapEmail;
+        if (savedBootstrapPassword === undefined) delete process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD;
+        else process.env.SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD = savedBootstrapPassword;
+    });
 
     it("empty-string password fails closed (does not match the real hash)", () => {
-        assert.equal(db.verifyUserPassword("user@shinrai.shristyverse.com", ""), null);
+        assert.equal(db.verifyUserPassword(OPERATOR_EMAIL, ""), null);
     });
 
     it("case-sensitive email: a differently-cased email is unknown → null", () => {
         // email lookup is exact-match (UNIQUE TEXT, no COLLATE NOCASE)
-        assert.equal(db.verifyUserPassword("USER@SHINRAI.SHRISTYVERSE.COM", "password123"), null);
+        assert.equal(db.verifyUserPassword("OPERATOR@EXAMPLE.TEST", OPERATOR_PASSWORD), null);
     });
 
     it("getUserByEmail returns the full row incl. the bcrypt hash (used internally)", () => {
-        const u = db.getUserByEmail("user@shinrai.shristyverse.com");
+        const u = db.getUserByEmail(OPERATOR_EMAIL);
         assert.ok(u?.password_hash.startsWith("$2"), "stored hash is a bcrypt hash");
     });
 });

@@ -1,9 +1,9 @@
 /**
- * routes/auth.ts — password login for the default demo landing.
+ * routes/auth.ts — password login for the Core products.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  *
  * This is Phase A of GA auth: a real email+password gate that replaces the
- * tenant-only dev login for public/demo use. The moat, ns walls, and every
+ * tenant-only dev login. The moat, ns walls, and every
  * store remain unchanged — the only thing that changed is *how* a principal
  * proves they are allowed to act as a particular (tenant, product) pair.
  *
@@ -29,7 +29,6 @@ import { Router, type Request, type Response } from "express";
 import jwt, { type JwtPayload } from "jsonwebtoken";
 import { getDb } from "../db/shinraiDb.ts";
 import { currentProduct, InvalidProductError, isProduct, type Product } from "../lib/product.ts";
-import { perUserTenant } from "../lib/tenancy.ts";
 import { mintAuthToken } from "../middleware/auth.ts";
 
 function jwtSecret(): string {
@@ -93,7 +92,6 @@ function rateLimited(req: Request, res: Response): boolean {
     return false;
 }
 
-const DEMO_EMAIL = "user@shinrai.shristyverse.com";
 const SIGNUP_RETIRED_RESPONSE = Object.freeze({
     error: "signup_unavailable",
     message: "public account creation is unavailable",
@@ -119,7 +117,6 @@ function requestedProduct(req: Request, bodyProduct: unknown): Product {
 
 export function authRouter(): Router {
     const router = Router();
-    const demoOnlyAuth = process.env.SHINRAI_DEMO_ONLY_AUTH === "1";
 
     /** Resolve the requested product to an existing membership. */
     function resolveMembership(email: string, product: Product): { userId: string; tenantId: string; product: Product } | null {
@@ -153,11 +150,6 @@ export function authRouter(): Router {
             res.status(400).json({ error: "bad_request", message: "email and password required" });
             return;
         }
-        if (demoOnlyAuth && email !== DEMO_EMAIL) {
-            res.status(401).json({ error: "invalid_credentials" });
-            return;
-        }
-
         const db = getDb();
         const user = db.verifyUserPassword(email, password);
         if (!user) {
@@ -198,6 +190,7 @@ export function authRouter(): Router {
 
     // POST /auth/switch-product — mint a fresh JWT for another Core product SKU.
     router.post("/switch-product", (req, res) => {
+        res.setHeader("Cache-Control", "no-store");
         const identity = bearerIdentity(req);
         if (!identity) {
             res.status(401).json({ error: "unauthorized" });
@@ -211,24 +204,24 @@ export function authRouter(): Router {
         const product = body.product;
         const db = getDb();
         const user = db.getUserByEmail(identity.email) ?? db.getUserByEmail(identity.userId);
-        if (!user) {
-            res.status(403).json({ error: "no_user" });
+        const membership = user
+            ? db.listUserMemberships(user.user_id).find((candidate) => candidate.product === product)
+            : undefined;
+        if (!user || !membership) {
+            res.status(403).json({ error: "no_access" });
             return;
         }
-        const tenantId = perUserTenant(user.email, product);
-        db.addUserMembership(user.user_id, tenantId, product);
         const token = mintAuthToken({
             sub: user.user_id,
-            tid: tenantId,
+            tid: membership.tenant_id,
             prd: product,
             role: "authenticated",
             email: user.email,
         });
-        res.setHeader("Cache-Control", "no-store");
         res.json({
             ok: true,
             token,
-            tenantId,
+            tenantId: membership.tenant_id,
             product,
         });
     });
