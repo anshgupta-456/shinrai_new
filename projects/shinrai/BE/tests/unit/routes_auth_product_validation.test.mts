@@ -148,6 +148,17 @@ async function getAuthSession(token: string, product: "corporate" | "education")
     };
 }
 
+async function getFactorySession(token?: string) {
+    const response = await fetch(`${origin}/auth/factory/session`, {
+        headers: token ? { authorization: `Bearer ${token}` } : {},
+    });
+    return {
+        status: response.status,
+        body: (await response.json()) as Record<string, unknown>,
+        cacheControl: response.headers.get("cache-control"),
+    };
+}
+
 before(async () => {
     const preBoundary = new Database(dbPath);
     try {
@@ -516,6 +527,33 @@ test("same-secret bootstrap replay preserves auth_version and keeps the token va
     const decoded = jwt.verify(String(switched.body.token), TEST_SECRET) as { auth_version: number; prd: string };
     assert.equal(decoded.auth_version, before);
     assert.equal(decoded.prd, "education");
+});
+
+test("Factory session accepts either active Core product session and rejects every weaker identity", async () => {
+    const operator = getDb().getUserByEmail(OPERATOR_EMAIL);
+    assert.ok(operator);
+
+    for (const product of ["corporate", "education"] as const) {
+        const result = await getFactorySession(operatorSessionToken(product));
+        assert.equal(result.status, 200);
+        assert.equal(result.body.ok, true);
+        assert.equal(result.body.principalId, operator.user_id);
+        assert.equal(result.body.operatorEmail, OPERATOR_EMAIL);
+        assert.equal(result.cacheControl, "no-store");
+    }
+
+    const scopedOps = jwt.sign(
+        { sub: "tenant-corp-0001", scope: "shinrai:ops:corporate" },
+        TEST_SECRET,
+        { algorithm: "HS256" },
+    );
+    const stale = operatorSessionToken("corporate", { auth_version: operator.auth_version + 1 });
+    for (const token of [undefined, scopedOps, stale]) {
+        const result = await getFactorySession(token);
+        assert.equal(result.status, 401);
+        assert.equal(result.body.error, "factory_operator_session_required");
+        assert.equal(result.cacheControl, "no-store");
+    }
 });
 
 test("every login failure path is no-store", async () => {

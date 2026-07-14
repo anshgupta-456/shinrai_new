@@ -4,13 +4,18 @@
 		format console
 	}
 
-	basic_auth {
-		{$OPEN_DESIGN_BASIC_USER} {$OPEN_DESIGN_BASIC_HASH}
+	@factory path /factory /factory/*
+	handle @factory {
+		forward_auth factory-auth-gateway:7461 {
+			uri /auth
+			copy_headers X-Shinrai-Operator
+		}
+
+		reverse_proxy factory-open-design:7456 {
+			header_up Authorization "Bearer {$OD_API_TOKEN}"
+			flush_interval -1
+		}
 	}
 
-	reverse_proxy factory-open-design:7456 {
-		header_up Authorization "Bearer {$OD_API_TOKEN}"
-		header_up X-Shinrai-Operator "{http.auth.user.id}"
-		flush_interval -1
-	}
+	respond "not found" 404
 }

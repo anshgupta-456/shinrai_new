@@ -146,8 +146,6 @@ services:
     ports: ["127.0.0.1:${OPEN_DESIGN_PROXY_PORT:-7457}:7457"]
     environment:
       OD_API_TOKEN: ${OD_API_TOKEN:?set OD_API_TOKEN}
-      OPEN_DESIGN_BASIC_USER: ${OPEN_DESIGN_BASIC_USER:?set OPEN_DESIGN_BASIC_USER}
-      OPEN_DESIGN_BASIC_HASH: ${OPEN_DESIGN_BASIC_HASH:?set OPEN_DESIGN_BASIC_HASH}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
     read_only: true
@@ -159,3 +157,31 @@ services:
     depends_on:
       factory-open-design:
         condition: service_healthy
+      factory-auth-gateway:
+        condition: service_healthy
+
+  factory-auth-gateway:
+    build:
+      context: ./auth-gateway
+      dockerfile: Dockerfile
+    image: shinrai-factory-auth-gateway:1
+    container_name: shinrai-factory-auth-gateway
+    restart: unless-stopped
+    networks: [factory-open-design-net, shinrai-net]
+    environment:
+      FACTORY_AUTH_CORE_SESSION_URL: http://core-be:3001/auth/factory/session
+      FACTORY_AUTH_PORT: "7461"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 64m
+    pids_limit: 32
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7461/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
