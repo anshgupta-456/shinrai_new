@@ -44,7 +44,7 @@ services:
       FACTORY_MAIL_URL: http://factory-mail-intake:7460
       FACTORY_MAIL_INTERNAL_TOKEN: ${FACTORY_MAIL_INTERNAL_TOKEN:?set FACTORY_MAIL_INTERNAL_TOKEN}
       OPENCODE_CONFIG_CONTENT: >-
-        {"model":"shinrai/qwen35-9b-vision","small_model":"shinrai/qwen35-9b-vision","share":"disabled","autoupdate":false,"enabled_providers":["shinrai"],"provider":{"shinrai":{"npm":"@ai-sdk/openai-compatible","name":"SHINRAI Local","options":{"baseURL":"http://factory-llm-proxy:8080/v1","apiKey":"local-on-prem"},"models":{"qwen35-9b-vision":{"name":"SHINRAI Engineering","modalities":{"input":["text","image"],"output":["text"]},"options":{"cache_prompt":false},"limit":{"context":32768,"output":8192}}}}},"permission":{"webfetch":"deny","websearch":"deny"}}
+        {"model":"shinrai/qwen35-9b-vision","small_model":"shinrai/qwen35-9b-vision","share":"disabled","autoupdate":false,"enabled_providers":["shinrai"],"provider":{"shinrai":{"npm":"@ai-sdk/openai-compatible","name":"SHINRAI Local","options":{"baseURL":"http://factory-llm-proxy:8080/v1","apiKey":"local-on-prem"},"models":{"qwen35-9b-vision":{"name":"SHINRAI Engineering","modalities":{"input":["text","image"],"output":["text"]},"options":{"cache_prompt":false},"limit":{"context":32768,"output":8192}}}}},"permission":{"task":"deny","webfetch":"deny","websearch":"deny"}}
     volumes:
       - factory-open-design-data:/app/.od
     read_only: true
