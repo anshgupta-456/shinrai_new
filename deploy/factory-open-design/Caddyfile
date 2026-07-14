@@ -4,9 +4,26 @@
 		format console
 	}
 
-	# Open Design is built with /factory links but serves its static tree at
-	# /_next. Strip the public mount before proxying every authenticated request.
-	handle_path /factory/* {
+	# Open Design expects its document route at /factory/, but serves client
+	# bundles and API routes below the public mount from root-relative paths.
+	# Only strip those non-document requests: stripping the entry document makes
+	# Open Design redirect back to /factory, where Core's launcher catches it.
+	@factory_entry path /factory /factory/
+	handle @factory_entry {
+		forward_auth factory-auth-gateway:7461 {
+			uri /auth
+			copy_headers X-Shinrai-Operator
+		}
+
+		reverse_proxy factory-open-design:7456 {
+			header_up Authorization "Bearer {$OD_API_TOKEN}"
+			flush_interval -1
+		}
+	}
+
+	@factory_internal path /factory/_next/* /factory/api/* /factory/app-icon.png
+	handle @factory_internal {
+		uri strip_prefix /factory
 		forward_auth factory-auth-gateway:7461 {
 			uri /auth
 			copy_headers X-Shinrai-Operator
