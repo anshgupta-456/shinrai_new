@@ -4217,9 +4217,11 @@ def _bootstrap_mail_root(target: Path) -> None:
                     or os.get_inheritable(target_fd)
                 ):
                     raise IntakeError("mail data bootstrap path is unsafe")
-                if created:
-                    if stat.S_IMODE(current.st_mode) != PROMOTION_DIRECTORY_MODE:
-                        os.fchmod(target_fd, PROMOTION_DIRECTORY_MODE)
+                # Docker creates a fresh named-volume mountpoint as 0755 before
+                # this process starts. Normalize that trusted, owned leaf before
+                # the strict runtime gate requires its 0700 contract.
+                if stat.S_IMODE(current.st_mode) != PROMOTION_DIRECTORY_MODE:
+                    os.fchmod(target_fd, PROMOTION_DIRECTORY_MODE)
                     os.fsync(target_fd)
                     os.fsync(parent_fd)
             finally:

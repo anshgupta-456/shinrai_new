@@ -3635,6 +3635,17 @@ class MailStoreTests(unittest.TestCase):
                 with self.assertRaisesRegex(IntakeError, "single-host POSIX"):
                     MailStore(root)
 
+    def test_mail_store_normalizes_an_existing_owned_volume_leaf(self) -> None:
+        with tempfile.TemporaryDirectory() as root:
+            data = Path(root) / "mail-data"
+            data.mkdir(mode=0o755)
+            os.chmod(data, 0o755)
+            store = MailStore(data)
+            try:
+                self.assertEqual(stat.S_IMODE(data.stat().st_mode), 0o700)
+            finally:
+                store.close()
+
     def test_runtime_directory_replacement_cannot_create_a_second_gate_domain(self) -> None:
         with tempfile.TemporaryDirectory() as parent:
             parent_path = Path(parent)
