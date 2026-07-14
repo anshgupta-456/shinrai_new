@@ -3,8 +3,6 @@ import type { NextConfig } from "next";
 const beTarget = process.env.CORE_API_PROXY_TARGET ?? "http://127.0.0.1:3051";
 const apiBase = process.env.NEXT_PUBLIC_SHINRAI_API_BASE ?? "";
 const isDev = process.env.NODE_ENV !== "production";
-const factoryApp = process.env.FACTORY_APP_URL ?? "https://factory.shristyverse.com";
-
 function originOf(value: string): string {
     if (!value) return "";
     try {
@@ -64,12 +62,6 @@ const nextConfig: NextConfig = {
     poweredByHeader: false,
     async headers() {
         return [{ source: "/(.*)", headers: securityHeaders }];
-    },
-    async redirects() {
-        return [
-            { source: "/factory", destination: factoryApp, permanent: false },
-            { source: "/factory/:path*", destination: factoryApp, permanent: false },
-        ];
     },
     async rewrites() {
         return [

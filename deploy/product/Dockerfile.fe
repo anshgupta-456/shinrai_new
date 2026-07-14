@@ -28,5 +28,6 @@ ENV HOSTNAME=0.0.0.0
 COPY --from=builder /app/projects/shinrai/frontend/.next/standalone ./
 COPY --from=builder /app/projects/shinrai/frontend/.next/static ./.next/static
 
+WORKDIR /app/frontend
 EXPOSE 3137
 CMD ["node", "server.js"]
