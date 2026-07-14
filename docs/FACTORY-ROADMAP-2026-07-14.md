@@ -49,7 +49,7 @@ not a production CAD system.
 
 - Factory Python mail, routing, migration, recovery, and promotion suite:
   188 passed.
-- Factory deployment/helper Node suite: 15 passed.
+- Factory deployment/helper Node suite: 16 passed.
 - Operator verifier: 6 passed.
 - Core auth boundary focused gate: passed.
 - Project layout, Bash syntax, and `git diff --check`: passed.

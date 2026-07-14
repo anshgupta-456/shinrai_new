@@ -56,6 +56,22 @@ test("Factory deploy requires the mail evidence service to report ready", () => 
   assert.match(deployScript, /mail intake readiness check timed out/u);
 });
 
+test("Factory deploy initializes and verifies the exact pin before reconstruction tests", () => {
+  const submoduleInit = deployScript.indexOf(
+    'git -C "$REPO" submodule update --init --depth 1 projects/Factory',
+  );
+  const pinVerification = deployScript.indexOf(
+    '[[ "$actual_sha" == "$EXPECTED_SHA" ]]',
+    submoduleInit,
+  );
+  const contractTest = deployScript.indexOf(
+    'node --test "$REPO/deploy/factory-open-design/tests/deploy-contract.test.mjs"',
+  );
+  assert.ok(submoduleInit >= 0, "Factory submodule initialization is missing");
+  assert.ok(pinVerification > submoduleInit, "Factory pin verification must follow initialization");
+  assert.ok(contractTest > pinVerification, "reconstruction tests must follow exact-pin verification");
+});
+
 test("Factory edition patches reconstruct a structurally valid mail route boundary", () => {
   const temporary = mkdtempSync(join(tmpdir(), "shinrai-factory-reconstruction-"));
   const reconstruction = join(temporary, "source");
