@@ -72,7 +72,7 @@ shinrai_validate_product_env() {
 }
 
 shinrai_validate_bootstrap_secret() {
-  shinrai_validate_private_file "${1:?bootstrap secret path required}" "operator bootstrap secret" 32 256
+  shinrai_validate_private_file "${1:?bootstrap secret path required}" "operator bootstrap secret" 11 256
 }
 
 # Re-enter every privileged launcher from an empty environment before its first

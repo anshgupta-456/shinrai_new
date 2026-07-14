@@ -1363,8 +1363,8 @@ describe("ShinraiDatabase construction — explicit operator bootstrap", () => {
         assert.throws(() => openDbAt(":memory:"), /must be set together/);
 
         process.env.SHINRAI_OPERATOR_BOOTSTRAP_EMAIL = OPERATOR_EMAIL;
-        setBootstrapPassword("too-short");
-        assert.throws(() => openDbAt(":memory:"), /at least 32 characters/);
+        setBootstrapPassword("too-short!");
+        assert.throws(() => openDbAt(":memory:"), /at least 11 characters/);
     });
 
     it("rejects missing, empty, oversized, invalid, symlinked, and non-0600 secret files", () => {

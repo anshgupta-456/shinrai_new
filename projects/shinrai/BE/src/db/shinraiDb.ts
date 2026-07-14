@@ -63,7 +63,9 @@ import type {
 const DEFAULT_DB_PATH = "./.dev-data/shinrai.db";
 const OPERATOR_BOOTSTRAP_EMAIL_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL";
 const OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE";
-const OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH = 32;
+// Demo operator access is intentionally limited to the deployed allowlist.
+// Keep this aligned with ops/lib/ws-product-env.sh.
+const OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH = 11;
 const OPERATOR_BOOTSTRAP_MAX_PASSWORD_LENGTH = 256;
 const OPERATOR_BOOTSTRAP_MAX_PATH_LENGTH = 4096;
 const PASSWORD_AUTH_BOUNDARY_MIGRATION = "2026-07-disable-pre-boundary-password-principals-v1";
