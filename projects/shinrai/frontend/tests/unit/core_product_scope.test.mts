@@ -16,7 +16,14 @@ function sourceFiles(root: string): string[] {
     });
 }
 
-test("shared Core source contains no retired Factory product ownership", () => {
+const FACTORY_SESSION_BRIDGE_FILES = new Set([
+    "src/app/api/factory/session/route.ts",
+    "src/app/factory/page.tsx",
+    "src/app/login/page.tsx",
+    "../BE/src/routes/auth.ts",
+]);
+
+test("shared Core source permits only the Factory session bridge, never Factory product ownership", () => {
     const violations = sourceRoots.flatMap((root) =>
         sourceFiles(root).flatMap((file) => {
             const contents = readFileSync(file, "utf8");
@@ -25,7 +32,19 @@ test("shared Core source contains no retired Factory product ownership", () => {
                 : [];
         }),
     );
-    assert.deepEqual(violations, []);
+    assert.deepEqual([...new Set(violations)].sort(), [...FACTORY_SESSION_BRIDGE_FILES].sort());
+});
+
+test("Factory bridge keeps the validated session HttpOnly, secure in production, and path-scoped", () => {
+    const route = readFileSync(
+        path.join(frontendRoot, "src/app/api/factory/session/route.ts"),
+        "utf8",
+    );
+    assert.match(route, /auth\/factory\/session/u);
+    assert.match(route, /httpOnly:\s*true/u);
+    assert.match(route, /secure:\s*process\.env\.NODE_ENV === "production"/u);
+    assert.match(route, /path:\s*"\/factory"/u);
+    assert.doesNotMatch(route, /NEXT_PUBLIC|localStorage|sessionStorage/u);
 });
 
 test("retired Factory helper modules cannot return to shared Core", () => {

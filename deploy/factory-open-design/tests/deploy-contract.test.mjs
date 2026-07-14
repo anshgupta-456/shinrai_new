@@ -15,6 +15,7 @@ const editionPatches = [
   "0002-factory-mail-intake.patch",
   "0003-factory-routing-catalog.patch",
   "0004-factory-routing-refresh.patch",
+  "0005-factory-path-auth.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -54,6 +55,23 @@ test("Factory deploy requires the mail evidence service to report ready", () => 
   assert.match(deployScript, /http:\/\/127\.0\.0\.1:7460\/ready/u);
   assert.match(deployScript, /payload\.ready !== true/u);
   assert.match(deployScript, /mail intake readiness check timed out/u);
+});
+
+test("Factory public ingress is Core-session gated at the /factory base path", () => {
+  const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
+  const caddy = readFileSync(join(repoRoot, "deploy", "factory-open-design", "Caddyfile"), "utf8");
+  const tunnel = readFileSync(join(repoRoot, "deploy", "product", "cloudflared-config.yml"), "utf8");
+  const gateway = readFileSync(join(repoRoot, "deploy", "factory-open-design", "auth-gateway", "server.py"), "utf8");
+
+  assert.match(caddy, /forward_auth factory-auth-gateway:7461/u);
+  assert.match(caddy, /copy_headers X-Shinrai-Operator/u);
+  assert.doesNotMatch(caddy, /basic_auth/u);
+  assert.match(compose, /factory-auth-gateway:/u);
+  assert.match(compose, /FACTORY_AUTH_CORE_SESSION_URL: http:\/\/core-be:3001\/auth\/factory\/session/u);
+  assert.match(tunnel, /path: \^\/factory\/\.\*\$/u);
+  assert.doesNotMatch(tunnel, /hostname: factory\.shristyverse\.com/u);
+  assert.match(gateway, /__Secure-shinrai-factory-session/u);
+  assert.match(gateway, /FACTORY_AUTH_CORE_SESSION_URL/u);
 });
 
 test("Factory deploy initializes and verifies the exact pin before reconstruction tests", () => {
@@ -140,6 +158,8 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
       /validation: validationDeps,\n  \}\);\n$/u,
       "mail routes were inserted before the import route registration closed",
     );
+    const nextConfig = readFileSync(join(reconstruction, "apps", "web", "next.config.ts"), "utf8");
+    assert.match(nextConfig, /basePath: '\/factory'/u, "Factory web build must keep the /factory mount");
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }

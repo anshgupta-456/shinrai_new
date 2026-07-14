@@ -11,6 +11,7 @@ EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0001-shinrai-factory-edi
 MAIL_EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0002-factory-mail-intake.patch"
 ROUTING_EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0003-factory-routing-catalog.patch"
 ROUTING_REFRESH_PATCH="$REPO/deploy/factory-open-design/patches/0004-factory-routing-refresh.patch"
+PATH_AUTH_PATCH="$REPO/deploy/factory-open-design/patches/0005-factory-path-auth.patch"
 DRAWING_REVIEW_TEMPLATE="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/template.html"
 DRAWING_REVIEW_RENDERER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/render-review.mjs"
 DRAWING_PDF_RASTERIZER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/rasterize-pdf.mjs"
@@ -29,6 +30,7 @@ git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "repositor
 [[ -f "$MAIL_EDITION_PATCH" ]] || die "Factory mail edition patch missing: $MAIL_EDITION_PATCH"
 [[ -f "$ROUTING_EDITION_PATCH" ]] || die "Factory routing edition patch missing: $ROUTING_EDITION_PATCH"
 [[ -f "$ROUTING_REFRESH_PATCH" ]] || die "Factory routing refresh patch missing: $ROUTING_REFRESH_PATCH"
+[[ -f "$PATH_AUTH_PATCH" ]] || die "Factory path/auth patch missing: $PATH_AUTH_PATCH"
 [[ -f "$DRAWING_REVIEW_TEMPLATE" ]] || die "drawing review template missing: $DRAWING_REVIEW_TEMPLATE"
 [[ -f "$DRAWING_REVIEW_RENDERER" ]] || die "drawing review renderer missing: $DRAWING_REVIEW_RENDERER"
 [[ -f "$DRAWING_PDF_RASTERIZER" ]] || die "drawing PDF rasterizer missing: $DRAWING_PDF_RASTERIZER"
@@ -84,8 +86,8 @@ node --test "$REPO/deploy/factory-open-design/tests/render-review.test.mjs" >/de
   die "drawing review renderer tests failed"
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
   -s "$REPO/deploy/factory-open-design/tests" \
-  -p 'test_mail_intake.py' >/dev/null || \
-  die "Factory mail intake tests failed"
+  -p 'test_*.py' >/dev/null || \
+  die "Factory mail/auth tests failed"
 
 renderer_test_dir="$(mktemp -d /tmp/shinrai-review-renderer.XXXXXX)"
 mkdir -p "$renderer_test_dir/.factory/pages/sample"
@@ -122,7 +124,7 @@ grep -q '\\u003c' "$renderer_test_dir/renderer-self-test-drawing-review.html" ||
   die "drawing review renderer did not escape inline source text"
 rm -rf "$renderer_test_dir"
 
-for key in OD_API_TOKEN OPEN_DESIGN_BASIC_USER OPEN_DESIGN_BASIC_HASH OPEN_DESIGN_ALLOWED_ORIGINS FACTORY_MAIL_INTERNAL_TOKEN; do
+for key in OD_API_TOKEN OPEN_DESIGN_ALLOWED_ORIGINS FACTORY_MAIL_INTERNAL_TOKEN; do
   grep -qE "^${key}=.+" "$ENV_FILE" || die "$key is missing or empty in $ENV_FILE"
 done
 mail_env_count="$(grep -Ec '^FACTORY_MAIL_IMAP_(HOST|USERNAME|PASSWORD)=.+' "$ENV_FILE" || true)"
@@ -156,6 +158,8 @@ git -C "$build_context" apply --check --unidiff-zero --recount "$ROUTING_EDITION
 git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$ROUTING_EDITION_PATCH"
 git -C "$build_context" apply --check --unidiff-zero --recount "$ROUTING_REFRESH_PATCH"
 git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$ROUTING_REFRESH_PATCH"
+git -C "$build_context" apply --check --unidiff-zero --recount "$PATH_AUTH_PATCH"
+git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$PATH_AUTH_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 docker build \
@@ -290,7 +294,7 @@ if [[ "$mail_ready" -ne 1 ]]; then
 fi
 
 identity_html="$(docker exec shinrai-factory-open-design node -e '
-  fetch("http://127.0.0.1:7456/")
+  fetch("http://127.0.0.1:7456/factory/")
     .then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.text();

@@ -131,9 +131,12 @@ live database fingerprint and every orphan path, size, and SHA-256 to match its
 archived inventory. It removes only unreferenced entries. Any mismatch fails
 closed and requires a new backup before retry.
 
-The public edge terminates at Caddy, which requires Basic Auth and injects the
-daemon token. It is the only supported ingress; the internal daemon has no
-published host port. Persistent state follows the upstream
+The public edge terminates at Caddy under
+`https://shinrai.shristyverse.com/factory`. The Core frontend uses the current
+password-auth operator session to issue an HttpOnly Factory-path cookie, and
+the Caddy forward-auth gateway validates that session against Core on every
+request before it injects the daemon token. Factory has no public Basic Auth,
+no separately configured password, and no published daemon host port. Persistent state follows the upstream
 `projects/Factory/AGENTS.md` daemon data directory contract.
 
 The runtime enforces one OpenAI-compatible provider and one model:

@@ -50,7 +50,12 @@ export default function LoginPage() {
                 locale,
                 theme: "system",
             });
-            router.replace(productPath(data.product, "assistant"));
+            // Factory keeps its own service and data plane. A completed Core
+            // password login can continue only to the fixed launcher path.
+            const next = new URLSearchParams(window.location.search).get("next") === "/factory"
+                ? "/factory"
+                : productPath(data.product, "assistant");
+            router.replace(next);
         } catch (err) {
             setError(err instanceof Error ? err.message : "login failed");
         } finally {
