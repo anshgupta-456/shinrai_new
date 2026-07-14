@@ -3,26 +3,20 @@
 ## Release Position
 
 Factory is a standalone, pinned Open Design edition with a secure mail-to-project
-foundation. The evidence/provenance integration and legacy-mode migration are
-merged on GitHub `main` through PRs #31 and #32. The first canonical workstation
-deployment stopped before Compose or data cutover because the reconstructed
-daemon did not compile; PR #33 repaired that reconstruction and is the accepted,
-synced production source. A follow-up mounted-volume repair is draft PR #34
-only: two independent reviews found a remaining P2 runtime-identity hard-link
-race, so it is not accepted, merged, or deployed. The public Factory edge is
-reachable behind Basic Auth, but its mail sidecar remains on a temporary
-accepted-catalog rollback image until PR #34 is corrected and independently
-accepted. This release is an intake and filing foundation, not a production CAD
-system.
+foundation. The accepted Factory Core-session boundary and mounted-volume repairs
+are merged through GitHub PRs #37 through #42. Canonical Mac, GitHub, Forgejo,
+and the workstation are synchronized at
+`01eee2349d2ee8dd1a1bb07bfeb3e9c98fd96a05`. The canonical workstation deploy
+completed on that source line: the Factory app, proxy, Core-backed auth gateway,
+and unprivileged mail intake are healthy. Factory is public at
+`https://shinrai.shristyverse.com/factory`; Core is the only authentication
+authority, while Corporate and Education remain separate Core products. This
+release is an intake and filing foundation, not a production CAD system.
 
-On 2026-07-14, the pre-roadmap acceptance commit
-`c6a0954329650c6df8efa1084c4e797187b40583` was reconciled across GitHub,
-Forgejo, the canonical Mac checkout, and the workstation. The current
-roadmap-bearing `main` commit is recorded in the release audit. Human browser
-audit confirmed the Factory Basic Auth edge and the bilingual
-Corporate/Education login surface.
-Canonical assistant routes redirect to login, while bare `/corporate` and
-`/education` return 404 and require a route-level fix.
+The earlier `c6a0954329650c6df8efa1084c4e797187b40583` reconciliation is
+historical only. The current release record is the exact `main` SHA above.
+Factory no longer uses a separate Basic Auth edge: Core's active password-auth
+operator session is required to mint its short-lived Factory session.
 
 ## Completed In The Mainline Candidate
 
@@ -72,21 +66,27 @@ Canonical assistant routes redirect to login, while bare `/corporate` and
 - The reconstructed production Docker image completes its focused web tests,
   daemon TypeScript build, Next.js production build, and runtime image assembly.
 
-These are source and reconstruction gates. The integrated release has not yet
-completed the canonical workstation deploy, restore drill, or live-provider and
-browser acceptance pass.
+The canonical workstation deployment additionally completed the full 190-case
+Factory Python suite, a verified Factory backup snapshot, pinned Open Design
+image build, runtime network isolation checks, and mail readiness. A generated
+operator password is held only in a `0600` WS secret file; `product.env` stores
+only its file reference. A Core password session received `200` from
+`/auth/factory/session`, passed the Factory gateway with `200`, and the same
+gateway rejected an unauthenticated request with `401`.
 
-Draft PR #34 additionally reached Factory Python 193/193, Factory/Open Design
-Node 17/17, Core auth 28/28, and operator auth 6/6, but its P2 review finding
-invalidates those results as a release acceptance signal.
+The prior Factory demo database was integrity-clean but had schema version `0`
+with an unrecognized fingerprint, so it correctly failed closed. Its complete
+volume was archived with SHA-256 before a clean supported Factory mail store was
+initialized. This was a demo-only `exhibition-demo-client` store; it was not a
+Corporate or Education data migration.
 
 ## Not Completed Or Not Accepted
 
 | Gate | Current state | Acceptance requirement |
 | --- | --- | --- |
-| Docker volume bootstrap | PR #33 repaired the reconstruction build. Draft PR #34 addresses the named-volume bootstrap and read-only runtime root, but independent review found a remaining live hard-link race for `data-directory.identity`. | Retain and continuously validate the published identity descriptor before data-anchor publication and on every guarded operation; add race coverage, obtain independent exact-head acceptance, merge through GitHub `main`, then repeat the canonical WS deploy. |
-| Product entry routes | `/corporate` and `/education` return 404, although `/corporate/assistant` and `/education/assistant` correctly redirect to the bilingual login surface. | Provide product-root redirects or landing routes and verify desktop/mobile login entry for both products. |
-| Human approval signer | Rejected: a Basic Auth principal can be remapped through mutable ACL state, and export checks do not bind all routing/promotion actors. | Immutable human principal, isolated signer, complete source/evidence hash binding, revocation tests, and cross-actor export validation. |
+| External mail provider | The Factory mail service, manual intake contracts, catalog, routing, and filing workflow are live. No Factory IMAP, Gmail, or Graph credentials are configured. | Configure a least-privilege Factory mailbox, then verify provider cursor recovery, replay, and a real inbound message without weakening evidence controls. |
+| Human browser action replay | Computer Use could capture the Chrome desktop but its action endpoint returned `noWindowsAvailable` for every click/navigation attempt in this session. | Re-run desktop and mobile visual login-to-Factory checks when the Computer Use action service is available; this is tooling-blocked, not a known product failure. |
+| Human approval signer | Core authentication gates Factory entry, but Factory has no isolated human-approval signer for downstream concept activation or manufacturing. | Immutable human principal, isolated signer, complete source/evidence hash binding, revocation tests, and cross-actor export validation. |
 | Release hardening | Rejected: locale/string compatibility, global raw-path ordering, and BOM preservation defects remain. | Fix all three findings and rerun backup, rollback, migration, and strict-v3 compatibility tests. |
 | CI release gate | Focused corrections pass, but the full Core, Factory, hosted, and browser matrix was not completed or committed. | One reproducible required workflow on the exact release SHA, including failure-identity tests. |
 | Live mail providers | Gmail OAuth is credential-ready; Graph is contract-tested only. | Gmail history/push and Graph delta qualification with cursor recovery, replay, and least-privilege evidence. |
@@ -97,17 +97,16 @@ invalidates those results as a release acceptance signal.
 
 ## Delivery Sequence
 
-1. Correct and independently re-review the PR #34 runtime-identity race.
-2. Merge the accepted repair through GitHub `main`, synchronize Forgejo, Mac,
-   and WS, then deploy that exact SHA to the canonical workstation.
-3. Prove backup, restore, rollback,
-   desktop/mobile, English/Japanese, and live mailbox behavior.
-4. Repair product-root entry routes and verify human browser paths.
-5. Replace mutable operator identity with an isolated, immutable approval signer.
-6. Repair release hardening and make the exact-SHA CI matrix mandatory.
-7. Activate GBrain v2 indexing and page-ordered document review with labeled
+1. Configure and qualify the external Factory mailbox with cursor recovery and
+   replay proof.
+2. Prove a restore drill, rollback, desktop/mobile, English/Japanese, and live
+   mailbox behavior on the deployed SHA.
+3. Replace the Core-entry operator identity with an isolated, immutable approval
+   signer for downstream manufacturing-adjacent actions.
+4. Repair release hardening and make the exact-SHA CI matrix mandatory.
+5. Activate GBrain v2 indexing and page-ordered document review with labeled
    routing and extraction gates.
-8. Add deterministic CAD only after operator-confirmed geometry can pass corpus
+6. Add deterministic CAD only after operator-confirmed geometry can pass corpus
    topology and dimension checks. Add quotation rules last.
 
 ## Product Rule
