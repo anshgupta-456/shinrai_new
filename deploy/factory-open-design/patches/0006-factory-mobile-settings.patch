@@ -1,0 +1,30 @@
+diff --git a/apps/web/src/components/SettingsDialog.tsx b/apps/web/src/components/SettingsDialog.tsx
+--- a/apps/web/src/components/SettingsDialog.tsx
++++ b/apps/web/src/components/SettingsDialog.tsx
+@@ -3852,3 +3852,4 @@ export function SettingsDialog({
+           'modal modal-settings' +
+           (settingsSidebarCollapsed ? ' settings-sidebar-collapsed' : '') +
++          (SHINRAI_FACTORY_EDITION ? ' factory-settings-edition' : '') +
+           (settingsFullscreen ? ' settings-fullscreen' : '')
+diff --git a/apps/web/src/styles/workspace/mention-home.css b/apps/web/src/styles/workspace/mention-home.css
+--- a/apps/web/src/styles/workspace/mention-home.css
++++ b/apps/web/src/styles/workspace/mention-home.css
+@@ -1279,3 +1279,18 @@
+   .settings-nav-item {
+     min-width: 150px;
+   }
++  .factory-settings-edition .settings-sidebar {
++    display: grid;
++    grid-template-columns: repeat(3, minmax(0, 1fr));
++    gap: 2px;
++    overflow-x: hidden;
++  }
++  .factory-settings-edition .settings-nav-item {
++    min-width: 0;
++    gap: 6px;
++    padding-inline: 6px;
++  }
++  .factory-settings-edition .settings-nav-item strong {
++    font-size: 12px;
++  }
+ }

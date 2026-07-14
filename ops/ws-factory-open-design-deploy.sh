@@ -12,6 +12,7 @@ MAIL_EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0002-factory-mail-i
 ROUTING_EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0003-factory-routing-catalog.patch"
 ROUTING_REFRESH_PATCH="$REPO/deploy/factory-open-design/patches/0004-factory-routing-refresh.patch"
 PATH_AUTH_PATCH="$REPO/deploy/factory-open-design/patches/0005-factory-path-auth.patch"
+MOBILE_SETTINGS_PATCH="$REPO/deploy/factory-open-design/patches/0006-factory-mobile-settings.patch"
 DRAWING_REVIEW_TEMPLATE="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/template.html"
 DRAWING_REVIEW_RENDERER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/render-review.mjs"
 DRAWING_PDF_RASTERIZER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/rasterize-pdf.mjs"
@@ -31,6 +32,7 @@ git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "repositor
 [[ -f "$ROUTING_EDITION_PATCH" ]] || die "Factory routing edition patch missing: $ROUTING_EDITION_PATCH"
 [[ -f "$ROUTING_REFRESH_PATCH" ]] || die "Factory routing refresh patch missing: $ROUTING_REFRESH_PATCH"
 [[ -f "$PATH_AUTH_PATCH" ]] || die "Factory path/auth patch missing: $PATH_AUTH_PATCH"
+[[ -f "$MOBILE_SETTINGS_PATCH" ]] || die "Factory mobile settings patch missing: $MOBILE_SETTINGS_PATCH"
 [[ -f "$DRAWING_REVIEW_TEMPLATE" ]] || die "drawing review template missing: $DRAWING_REVIEW_TEMPLATE"
 [[ -f "$DRAWING_REVIEW_RENDERER" ]] || die "drawing review renderer missing: $DRAWING_REVIEW_RENDERER"
 [[ -f "$DRAWING_PDF_RASTERIZER" ]] || die "drawing PDF rasterizer missing: $DRAWING_PDF_RASTERIZER"
@@ -162,6 +164,8 @@ git -C "$build_context" apply --check --unidiff-zero --recount "$ROUTING_REFRESH
 git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$ROUTING_REFRESH_PATCH"
 git -C "$build_context" apply --check --unidiff-zero --recount "$PATH_AUTH_PATCH"
 git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$PATH_AUTH_PATCH"
+git -C "$build_context" apply --check --unidiff-zero --recount "$MOBILE_SETTINGS_PATCH"
+git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$MOBILE_SETTINGS_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 docker build \

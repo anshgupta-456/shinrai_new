@@ -8,6 +8,7 @@ import test from "node:test";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const renderer = resolve(here, "../skills/shinrai-drawing-reconstruction/assets/render-review.mjs");
+const template = resolve(here, "../skills/shinrai-drawing-reconstruction/assets/template.html");
 
 function baseReviewData() {
   return {
@@ -69,11 +70,19 @@ test("renders the trusted interactive template and escapes untrusted drawing tex
     assert.match(html, /non_manufacturing/u);
     assert.match(html, /@media \(max-width: 520px\)[\s\S]*\.topbar \{ align-items: flex-start; flex-direction: column; \}/u);
     assert.match(html, /\.top-status \{ flex-wrap: wrap; width: 100%; \}/u);
+    assert.match(html, /\.source-page \{ margin: 0; scroll-margin-top: 82px; \}/u);
     assert.match(html, /@media \(max-width: 520px\)[\s\S]*\.actions \{ align-items: stretch; flex-direction: column; \}/u);
     assert.match(html, /\.action-group \.danger \{ grid-column: 1 \/ -1; \}/u);
     assert.match(html, /data:image\/png;base64,cG5n/u);
     assert.doesNotMatch(html, /\.factory\/pages\/drawing-001\/page-001\.png/u);
+    assert.doesNotMatch(html, /window\.location\.replace/u);
+    assert.doesNotMatch(html, /https:\/\/shinrai\.shristyverse\.com\/factory\//u);
   });
+});
+
+test("raw template redirects to Factory instead of displaying placeholder content", async () => {
+  const html = await readFile(template, "utf8");
+  assert.match(html, /window\.location\.replace\("https:\/\/shinrai\.shristyverse\.com\/factory\/"\)/u);
 });
 
 test("rejects non-pending data when rendering an editable review", async () => {

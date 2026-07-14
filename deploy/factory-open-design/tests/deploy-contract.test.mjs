@@ -16,6 +16,7 @@ const editionPatches = [
   "0003-factory-routing-catalog.patch",
   "0004-factory-routing-refresh.patch",
   "0005-factory-path-auth.patch",
+  "0006-factory-mobile-settings.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -228,6 +229,20 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
     const router = readFileSync(join(reconstruction, "apps", "web", "src", "router.ts"), "utf8");
     assert.match(router, /pathname\.slice\('\/factory'\.length\)/u, "Factory router must parse mounted paths");
     assert.match(router, /`\/factory\$\{relativePath\}`/u, "Factory router must build mounted paths");
+    const settingsDialog = readFileSync(
+      join(reconstruction, "apps", "web", "src", "components", "SettingsDialog.tsx"),
+      "utf8",
+    );
+    const workspaceCss = readFileSync(
+      join(reconstruction, "apps", "web", "src", "styles", "workspace", "mention-home.css"),
+      "utf8",
+    );
+    assert.match(settingsDialog, /factory-settings-edition/u, "Factory settings dialog needs edition scope");
+    assert.match(
+      workspaceCss,
+      /\.factory-settings-edition \.settings-sidebar \{[\s\S]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/u,
+      "Factory settings sections must fit the mobile dialog",
+    );
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }
