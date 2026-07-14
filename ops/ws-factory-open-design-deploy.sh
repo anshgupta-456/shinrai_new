@@ -192,6 +192,42 @@ factory_model_contract="$(docker exec shinrai-factory-open-design node -e '
 [[ "$factory_model_contract" == "false|text,image|text" ]] || \
   die "Factory model must use uncached multimodal requests: $factory_model_contract"
 
+factory_model_selection="$(docker exec shinrai-factory-open-design node -e '
+  const headers = {
+    Authorization: `Bearer ${process.env.OD_API_TOKEN}`,
+    "Content-Type": "application/json",
+  };
+  (async () => {
+    const currentResponse = await fetch("http://127.0.0.1:7456/api/app-config", { headers });
+    if (!currentResponse.ok) throw new Error(`GET app-config HTTP ${currentResponse.status}`);
+    const current = (await currentResponse.json()).config || {};
+    const next = {
+      ...current,
+      agentId: "opencode",
+      agentModels: {
+        ...(current.agentModels || {}),
+        opencode: {
+          ...(current.agentModels?.opencode || {}),
+          model: "shinrai/qwen35-9b-vision",
+        },
+      },
+    };
+    const updateResponse = await fetch("http://127.0.0.1:7456/api/app-config", {
+      method: "PUT",
+      headers,
+      body: JSON.stringify(next),
+    });
+    if (!updateResponse.ok) throw new Error(`PUT app-config HTTP ${updateResponse.status}`);
+    const updated = (await updateResponse.json()).config || {};
+    process.stdout.write(String(updated.agentModels?.opencode?.model || ""));
+  })().catch((error) => {
+    console.error(error.message);
+    process.exit(1);
+  });
+')"
+[[ "$factory_model_selection" == "shinrai/qwen35-9b-vision" ]] || \
+  die "Factory model selection migration failed: $factory_model_selection"
+
 factory_networks="$(docker inspect shinrai-factory-open-design --format '{{json .NetworkSettings.Networks}}' | node -e '
   let raw = "";
   process.stdin.on("data", (chunk) => { raw += chunk; });

@@ -107,6 +107,9 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /up -d --force-recreate --no-deps factory-llm-proxy/u);
   assert.match(deployScript, /models\?\.\["qwen35-9b-vision"\]/u);
   assert.match(deployScript, /shinrai\/qwen35-9b-vision/u);
+  assert.match(deployScript, /GET app-config HTTP/u);
+  assert.match(deployScript, /PUT app-config HTTP/u);
+  assert.match(deployScript, /Factory model selection migration failed/u);
   assert.doesNotMatch(deployScript, /models\?\.\["shinrai-genius"\]/u);
 });
 
