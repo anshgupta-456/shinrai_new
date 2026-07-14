@@ -3171,6 +3171,64 @@ class MailStoreTests(unittest.TestCase):
                         0o700,
                     )
 
+    def test_detached_snapshot_rejects_cross_device_database_before_chmod(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = MailStore(temporary)
+            store.close()
+            database_path = Path(temporary) / "mail.sqlite3"
+            database_path.chmod(0o644)
+            database_status = database_path.stat()
+            database_identity = (database_status.st_dev, database_status.st_ino)
+            foreign_device = database_status.st_dev + 1
+            original_fstat = mail_intake_module.os.fstat
+            original_stat = mail_intake_module.os.stat
+
+            def on_foreign_device(current: os.stat_result) -> os.stat_result:
+                values = list(current)
+                values[2] = foreign_device
+                return os.stat_result(values)
+
+            def foreign_database_fstat(fd: int) -> os.stat_result:
+                current = original_fstat(fd)
+                if (
+                    stat.S_ISREG(current.st_mode)
+                    and (current.st_dev, current.st_ino) == database_identity
+                ):
+                    return on_foreign_device(current)
+                return current
+
+            def foreign_database_stat(*args: object, **kwargs: object) -> os.stat_result:
+                current = original_stat(*args, **kwargs)
+                if (
+                    stat.S_ISREG(current.st_mode)
+                    and (current.st_dev, current.st_ino) == database_identity
+                ):
+                    return on_foreign_device(current)
+                return current
+
+            with (
+                patch.object(
+                    mail_intake_module.os,
+                    "fstat",
+                    side_effect=foreign_database_fstat,
+                ),
+                patch.object(
+                    mail_intake_module.os,
+                    "stat",
+                    side_effect=foreign_database_stat,
+                ),
+            ):
+                with self.assertRaisesRegex(
+                    IntakeError,
+                    "offline mail database is unsafe",
+                ):
+                    inspect_evidence_orphans_offline(
+                        temporary,
+                        snapshot_copy=True,
+                    )
+
+            self.assertEqual(stat.S_IMODE(database_path.stat().st_mode), 0o644)
+
     def test_offline_reconcile_rejects_backup_after_catalog_state_changes(self) -> None:
         raw = sample_mail(subject="Full database backup binding")
         original_boundary = self.store._initial_evidence_boundary

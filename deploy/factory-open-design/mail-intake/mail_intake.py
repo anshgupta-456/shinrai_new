@@ -1502,6 +1502,7 @@ def _open_owned_regular_at(
     label: str,
     create: bool,
     normalize_legacy_sqlite_mode: bool = False,
+    expected_device: int | None = None,
 ) -> tuple[int, tuple[int, int], bool]:
     no_follow = getattr(os, "O_NOFOLLOW", None)
     close_on_exec = getattr(os, "O_CLOEXEC", None)
@@ -1542,10 +1543,13 @@ def _open_owned_regular_at(
                 name,
                 fd,
                 label=label,
+                expected_device=expected_device,
             )
         else:
             current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
             identity = _validate_owned_regular_descriptor(fd, current, label=label)
+            if expected_device is not None and identity[0] != expected_device:
+                raise IntakeError(f"{label} is unsafe")
         return fd, identity, created
     except Exception:
         try:
@@ -3692,8 +3696,8 @@ class OfflineEvidenceMaintenance:
         self._database_fd = -1
         self._db: sqlite3.Connection | None = None
         try:
+            data_device = int(os.fstat(self._data_fd).st_dev)
             if snapshot_copy:
-                data_device = int(os.fstat(self._data_fd).st_dev)
                 for evidence_root in ("raw", "attachments"):
                     _normalize_legacy_evidence_directory_at(
                         self._data_fd,
@@ -3744,6 +3748,7 @@ class OfflineEvidenceMaintenance:
                 label="offline mail database",
                 create=False,
                 normalize_legacy_sqlite_mode=snapshot_copy,
+                expected_device=data_device,
             )
             database_uri = (
                 "file:"
