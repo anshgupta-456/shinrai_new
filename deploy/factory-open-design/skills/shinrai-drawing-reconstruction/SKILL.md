@@ -46,7 +46,32 @@ Read sheet-thickness notation in manufacturing context. Expressions such as `SUS
 
 ## Required artifact
 
-Read `/app/skills/shinrai-drawing-reconstruction/references/checklist.md` before creating the review. Do not read or copy `template.html`; the immutable renderer owns that implementation and reading the full template wastes the document-analysis context. Write the source-backed data as JSON to `.factory/review-data.json`, including `locale: "en"` or `locale: "ja"` to match the active UI language, then render the semantic `-drawing-review.html` output with the immutable helper:
+Do not read `template.html`, `render-review.mjs`, or `references/checklist.md`; this skill is the complete execution contract and the immutable renderer owns the implementation. Reading those files wastes the document-analysis context.
+
+After the final page vision read, the next tool call must write `.factory/evidence-ledger.md`. Then write `.factory/review-data.json` and invoke the renderer. Do not narrate, summarize, claim completion, or repeat inspection between those tool calls. Use this exact top-level JSON shape:
+
+```json
+{
+  "documentId": "source filename without extension",
+  "title": "source-backed drawing title",
+  "locale": "en",
+  "metadata": ["source-backed metadata string"],
+  "pages": [{"label": "Page 1", "src": ".factory/pages/<document-stem>/page-001.png"}],
+  "requirements": [{
+    "id": "requirement-1",
+    "label": "requirement name",
+    "verbatim": "source value",
+    "normalized": "normalized value",
+    "confidence": "medium",
+    "provenance": "Page 1, visible region",
+    "state": "pending"
+  }],
+  "conflicts": [],
+  "decisions": []
+}
+```
+
+`metadata` must be an array of strings, never an object. Write the source-backed data as JSON to `.factory/review-data.json`, including `locale: "en"` or `locale: "ja"` to match the active UI language, then render the semantic `-drawing-review.html` output with the immutable helper:
 
 ```bash
 node /app/skills/shinrai-drawing-reconstruction/assets/render-review.mjs \
@@ -56,7 +81,7 @@ node /app/skills/shinrai-drawing-reconstruction/assets/render-review.mjs \
 
 Never edit or copy files under `/app/skills`. Never create a custom replacement script. The renderer preserves the trusted rendering and edit-state code, validates pending review state, escapes untrusted source text, and writes the final artifact atomically.
 
-Use only the immutable helpers and references under `/app/skills/shinrai-drawing-reconstruction`. Never probe or read `.od-skills`, `/app/.od-skills`, workspace copies of `assets` or `references`, or any other discovered skill snapshot.
+Use only the immutable executable helpers under `/app/skills/shinrai-drawing-reconstruction/assets`. Never probe or read `.od-skills`, `/app/.od-skills`, workspace copies of `assets` or `references`, or any other discovered skill snapshot.
 
 Every `reviewData.pages[].src` must point to the real staged page using `.factory/pages/<document-stem>/page-NNN.<supported-image>`. Keep page names zero-padded and verify each file exists before rendering; the renderer rejects missing, duplicate, non-padded, remote, unsupported, or symbolic-link page sources.
 

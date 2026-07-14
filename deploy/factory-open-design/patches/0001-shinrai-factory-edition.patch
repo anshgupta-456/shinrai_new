@@ -62,6 +62,7 @@ index 0000000000000000000000000000000000000000..aff4087fa18fa27e925f55134243539a
 +  '- Begin the required tool calls in this same turn. Never stop after saying that you will begin, inspect files, or perform preflight checks.',
 +  '- Continue until the requested editable review artifact exists and you have inspected it for correctness.',
 +  '- For attached source documents, read every page in order before presenting findings.',
++  '- In drawing reconstruction, the next actions after the final vision read are ledger write, review-data JSON write, and renderer execution. Do not summarize before all three outputs exist.',
 +  '- Ask the operator only when a genuine engineering decision remains after the available source and tools have been exhausted.',
 +  '- Phase 1 is non-manufacturing and has no human-authorization signer. Do not create downstream geometry or persist a human decision.',
 +  '- Do not claim success, source coverage, or persistence that did not occur.',
@@ -855,6 +856,7 @@ index 0000000000000000000000000000000000000000..313a3ed4df81a8af17cc1d38a086afc2
 +    expect(FACTORY_EXECUTION_CONTRACT).toContain('editable review artifact');
 +    expect(FACTORY_EXECUTION_CONTRACT).toContain('non-manufacturing');
 +    expect(FACTORY_EXECUTION_CONTRACT).toContain('has no human-authorization signer');
++    expect(FACTORY_EXECUTION_CONTRACT).toContain('ledger write, review-data JSON write, and renderer execution');
 +    expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('.factory/evidence-ledger.md');
 +    expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('.factory/review-data.json');
 +    expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('drawing-review HTML');

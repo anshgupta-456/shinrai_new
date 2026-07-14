@@ -130,7 +130,9 @@ test("Drawing reconstruction keeps vision and skill reads inside trusted roots",
 
   assert.match(drawingSkill, /exact absolute path `<project-root>\/\.factory\/pages/u);
   assert.match(drawingSkill, /Never pass `\/\.factory\/\.\.\.` or a relative path/u);
-  assert.match(drawingSkill, /Do not read or copy `template\.html`/u);
+  assert.match(drawingSkill, /Do not read `template\.html`, `render-review\.mjs`, or `references\/checklist\.md`/u);
+  assert.match(drawingSkill, /next tool call must write `\.factory\/evidence-ledger\.md`/u);
+  assert.match(drawingSkill, /`metadata` must be an array of strings, never an object/u);
   assert.match(drawingSkill, /Never probe or read `\.od-skills`, `\/app\/\.od-skills`/u);
 });
 
