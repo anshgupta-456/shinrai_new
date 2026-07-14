@@ -1388,11 +1388,42 @@ def _normalize_legacy_sqlite_mode_at(
     *,
     label: str,
     expected_device: int | None = None,
+    allow_disappeared: bool = False,
 ) -> tuple[int, int]:
     try:
         opened = os.fstat(descriptor)
-        linked = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
         inheritable = os.get_inheritable(descriptor)
+    except OSError as error:
+        raise IntakeError(f"{label} validation failed") from error
+
+    def disappeared_identity() -> tuple[int, int]:
+        try:
+            current = os.fstat(descriptor)
+            current_inheritable = os.get_inheritable(descriptor)
+        except OSError as error:
+            raise IntakeError(f"{label} validation failed") from error
+        if (
+            not allow_disappeared
+            or not stat.S_ISREG(current.st_mode)
+            or (expected_device is not None and current.st_dev != expected_device)
+            or current.st_uid != os.geteuid()
+            or current.st_nlink != 0
+            or stat.S_IMODE(current.st_mode) not in _LEGACY_SQLITE_READ_ONLY_MODES
+            or current_inheritable
+        ):
+            raise IntakeError(f"{label} changed during permission normalization")
+        try:
+            os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return current.st_dev, current.st_ino
+        except OSError as error:
+            raise IntakeError(f"{label} validation failed") from error
+        raise IntakeError(f"{label} changed during permission normalization")
+
+    try:
+        linked = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return disappeared_identity()
     except OSError as error:
         raise IntakeError(f"{label} validation failed") from error
     opened_mode = stat.S_IMODE(opened.st_mode)
@@ -1419,6 +1450,8 @@ def _normalize_legacy_sqlite_mode_at(
             raise IntakeError(f"{label} permissions could not be normalized") from error
     try:
         current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return disappeared_identity()
     except OSError as error:
         raise IntakeError(f"{label} changed during permission normalization") from error
     identity = _validate_owned_regular_descriptor(
@@ -8372,6 +8405,7 @@ class MailStore:
                 descriptor,
                 label=label,
                 expected_device=self._root_device,
+                allow_disappeared=not create,
             )
             if created:
                 os.fsync(descriptor)

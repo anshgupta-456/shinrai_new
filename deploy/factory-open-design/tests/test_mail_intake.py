@@ -10162,6 +10162,55 @@ store.close()
                 with self.assertRaisesRegex(IntakeError, "wrong filesystem"):
                     MailStore(temporary)
 
+    def test_disappearing_sqlite_sidecar_requires_an_unlinked_safe_descriptor(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            sidecar = root / "mail.sqlite3-wal"
+            sidecar.write_bytes(b"transient wal")
+            sidecar.chmod(0o600)
+            directory_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+            descriptor = os.open(
+                sidecar.name,
+                os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC,
+                dir_fd=directory_fd,
+            )
+            os.set_inheritable(descriptor, False)
+            expected = os.fstat(descriptor)
+            sidecar.unlink()
+            try:
+                identity = mail_module._normalize_legacy_sqlite_mode_at(
+                    directory_fd,
+                    sidecar.name,
+                    descriptor,
+                    label="mail database sidecar mail.sqlite3-wal",
+                    expected_device=expected.st_dev,
+                    allow_disappeared=True,
+                )
+                self.assertEqual(identity, (expected.st_dev, expected.st_ino))
+                with self.assertRaisesRegex(IntakeError, "changed"):
+                    mail_module._normalize_legacy_sqlite_mode_at(
+                        directory_fd,
+                        sidecar.name,
+                        descriptor,
+                        label="mail database",
+                        expected_device=expected.st_dev,
+                    )
+
+                sidecar.write_bytes(b"replacement")
+                sidecar.chmod(0o600)
+                with self.assertRaisesRegex(IntakeError, "changed|unsafe"):
+                    mail_module._normalize_legacy_sqlite_mode_at(
+                        directory_fd,
+                        sidecar.name,
+                        descriptor,
+                        label="mail database sidecar mail.sqlite3-wal",
+                        expected_device=expected.st_dev,
+                        allow_disappeared=True,
+                    )
+            finally:
+                os.close(descriptor)
+                os.close(directory_fd)
+
     def test_rename_failure_restarts_from_prepared(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             store, evidence = assigned_evidence_fixture(temporary)
