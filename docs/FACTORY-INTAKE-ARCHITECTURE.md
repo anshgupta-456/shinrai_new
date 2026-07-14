@@ -80,7 +80,10 @@ The first implementation can use SQLite with WAL and short transactions. The sch
 | `projects` | stable id, client id, title, state, dates |
 | `project_aliases` | project code, PO/RFQ code, names, participants |
 | `intake_cases` | source message, assigned client/project, workflow state |
-| `routing_candidates` | candidate, evidence features, score, decision |
+| `routing_candidates` | replaceable current candidate view, evidence features, score |
+| `routing_confirmations` | append-only versioned envelope: confirmation/case/message IDs, case/catalog versions, route/candidate hashes, complete candidates/scores/explanations, selection, authenticated actor, action, timestamps |
+| `promotions` | append-only versioned evidence: content-derived promotion ID, canonical path, manifest/source/raw/attachment hashes, confirmation envelope hash, actor, case version, timestamps |
+| `audit_events` | append-only versioned hash chain binding assignment and promotion envelopes to actor/action/time |
 | `evidence_items` | source/page/bbox/hash/parser/model/version/confidence |
 | `workflow_runs` | state transition, attempt, timings, error, model/tool versions |
 | `approvals` | review hash, operator, decision, timestamp |
@@ -175,10 +178,38 @@ The model receives only the bounded candidate set and source citations. It retur
 
 ### 5.2 Routing gates
 
+The current human-gated release binds operator intent to one exact evidence view. A route hash covers the
+canonical source hash, candidates, scores/explanations, and catalog version; a second digest covers the canonical
+candidate array itself. Recommendations are evidence only and are never silently selected. Immediately before an
+assignment or promotion, the UI reads routing again and compares the route hash, candidate digest, canonical
+candidate JSON, and case version/state. Any difference clears the selected client/project, displays the refreshed
+evidence, and requires a new explicit operator selection.
+
+The sidecar repeats these checks while holding one SQLite `BEGIN IMMEDIATE` transaction. Assignment appends one
+canonical, versioned routing-confirmation envelope before its version-gated case update. Content-derived IDs,
+canonical bytes, SHA-256 digests, and no-update/no-delete triggers bind every candidate, explanation, score, selected
+client/project, authenticated actor principal, case/catalog version, intended action, and timestamp. Promotion
+validates that envelope, recomputes current routing in the same transaction, and stops if either routing digest changed.
+Every `MailStore` connection enables and verifies SQLite recursive triggers before any schema use and fails closed when
+that setting is unavailable, preventing `INSERT OR REPLACE` from bypassing the append-only delete guards.
+Its append-only evidence envelope binds the canonical path, complete manifest, source/raw/attachment hashes,
+confirmation envelope hash, actor, case version, action, and timestamps. The audit log is a separately canonicalized
+append-only hash chain and must agree with both envelopes. Reads, audit retrieval, preflight, promotion, replay,
+restart, and migration validate all linked evidence before returning authority. Historical confirmations remain
+available through `GET /v1/messages/:id/routing-audit`; live `routing_candidates` rows may be replaced without erasing
+confirmed evidence.
+
+Assignments created before this migration have no defensible historical candidate snapshot and are not backfilled.
+Legacy confirmations, promotions, or audit rows without complete canonical evidence fail closed on migration and
+restart; unavailable history is never fabricated. The former direct `POST .../promoted` mutation route returns
+`410 Gone` without reading a project ID or changing storage. All supported promotion flows require the route hash,
+candidate hash, confirmation ID, confirmation-envelope hash, case version, and a principal propagated from the
+authenticated Basic Auth operator through the daemon.
+
 | Result | System action |
 |---|---|
-| Exact deterministic match, no contradiction | File and continue automatically |
-| Model and deterministic score agree above the calibrated gate | File provisionally, continue extraction, mark reversible auto-route |
+| Exact deterministic match, no contradiction | Present the recommendation and require operator confirmation |
+| Model and deterministic score agree above the calibrated gate | Present the recommendation and require operator confirmation; never file automatically |
 | Two plausible projects or conflicting identifiers | Continue extraction in quarantine; ask operator to choose from candidates |
 | Known client but confidently new project | Create provisional project, then ask operator to confirm name/client before CAD |
 | Unknown client | Create unassigned case; never fabricate a client |
@@ -293,7 +324,8 @@ No intake agent gets shell, send-mail, file-delete, or approval authority.
 - Provider-neutral contract proven with a Microsoft Graph-compatible test fake.
 - Client/project relational catalog and OS-like tree.
 - Explainable deterministic candidates from verified identities and token-boundary project aliases.
-- Existing/new project operator selection with version/hash compare-and-swap assignment.
+- Existing/new project operator selection with version/hash compare-and-swap assignment, selection invalidation on
+  route/candidate drift, and append-only retrieval of the exact confirmed evidence snapshot.
 - Immutable message-specific promotion and metadata-fenced GBrain queue handoff.
 
 Gmail OAuth is credential-ready but not yet proven against a live mailbox. Microsoft Graph is contract-tested but has

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import base64
+import hashlib
 import json
 import sqlite3
 import sys
@@ -13,10 +14,11 @@ import urllib.request
 from email.message import EmailMessage
 from email.policy import SMTP
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 MAIL_DIR = Path(__file__).resolve().parents[1] / "mail-intake"
 sys.path.insert(0, str(MAIL_DIR))
+ACTOR = "basic:test-operator"
 
 from mail_intake import (  # noqa: E402
     MAX_RAW_BYTES,
@@ -75,6 +77,65 @@ def over_attached_mail() -> bytes:
             filename=f"part-{index}.bin",
         )
     return message.as_bytes(policy=SMTP)
+
+
+def assigned_evidence_fixture(temporary: str) -> tuple[MailStore, dict[str, object]]:
+    store = MailStore(temporary)
+    message = store.ingest(
+        sample_mail(subject="RFQ J-204 製作依頼"),
+        source="import",
+        mailbox_id="manual-import",
+    )
+    client = store.create_client(
+        "Evidence Client",
+        identities=[{"kind": "email", "value": "designer@example.jp"}],
+        actor=ACTOR,
+    )
+    project = store.create_project(
+        client["id"],
+        "J-204 Primary",
+        code="J-204",
+        aliases=[{"kind": "rfq", "value": "RFQ J-204"}],
+        actor=ACTOR,
+    )
+    other_project = store.create_project(
+        client["id"], "Unselected Project", code="ALT-900", actor=ACTOR
+    )
+    route = store.routing_context(str(message["id"]))
+    assigned = store.assign_case(
+        str(message["id"]),
+        client_id=client["id"],
+        project_id=project["id"],
+        expected_version=route["case"]["version"],
+        route_hash=route["routeHash"],
+        candidate_snapshot_sha256=route["candidateSnapshotSha256"],
+        actor=ACTOR,
+    )
+    return store, {
+        "message": message,
+        "client": client,
+        "project": project,
+        "otherProject": other_project,
+        "route": route,
+        "assigned": assigned,
+    }
+
+
+def promoted_evidence_fixture(temporary: str) -> tuple[MailStore, dict[str, object]]:
+    store, evidence = assigned_evidence_fixture(temporary)
+    assigned = evidence["assigned"]
+    message = evidence["message"]
+    assert isinstance(assigned, dict)
+    assert isinstance(message, dict)
+    promoted = store.promote_case(
+        str(message["id"]),
+        expected_version=assigned["version"],
+        routing_confirmation_id=assigned["routingConfirmationId"],
+        routing_snapshot_sha256=assigned["routingSnapshotSha256"],
+        actor=ACTOR,
+    )
+    evidence["promoted"] = promoted
+    return store, evidence
 
 
 class FakeImap:
@@ -326,15 +387,8 @@ class MailStoreTests(unittest.TestCase):
                 b"x" * (MAX_RAW_BYTES + 1), source="import", mailbox_id="manual-import"
             )
 
-    def test_promotion_is_idempotent_but_not_retargetable(self) -> None:
-        result = self.store.ingest(
-            sample_mail(), source="import", mailbox_id="manual-import"
-        )
-        first = self.store.mark_promoted(str(result["id"]), "mail-12345678")
-        second = self.store.mark_promoted(str(result["id"]), "mail-12345678")
-        self.assertEqual(first["promotedAt"], second["promotedAt"])
-        with self.assertRaises(IntakeError):
-            self.store.mark_promoted(str(result["id"]), "mail-87654321")
+    def test_storage_has_no_direct_promotion_bypass(self) -> None:
+        self.assertFalse(hasattr(self.store, "mark_promoted"))
 
     @unittest.skipUnless(hasattr(os, "symlink"), "symbolic links are unavailable")
     def test_refuses_symlinked_evidence(self) -> None:
@@ -381,12 +435,14 @@ class CatalogRoutingTests(unittest.TestCase):
             "Example Manufacturing",
             legal_name="Example Manufacturing K.K.",
             identities=[{"kind": "email", "value": "designer@example.jp"}],
+            actor=ACTOR,
         )
         project = self.store.create_project(
             client["id"],
             "J-204 Plate",
             code="J-204",
             aliases=[{"kind": "rfq", "value": "RFQ J-204"}],
+            actor=ACTOR,
         )
         return client, project
 
@@ -404,10 +460,16 @@ class CatalogRoutingTests(unittest.TestCase):
             project_id=project["id"],
             expected_version=context["case"]["version"],
             route_hash=context["routeHash"],
+            candidate_snapshot_sha256=context["candidateSnapshotSha256"],
+            actor=ACTOR,
         )
         self.assertEqual(assigned["status"], "assigned")
         promoted = self.store.promote_case(
-            str(self.message["id"]), expected_version=assigned["version"]
+            str(self.message["id"]),
+            expected_version=assigned["version"],
+            routing_confirmation_id=assigned["routingConfirmationId"],
+            routing_snapshot_sha256=assigned["routingSnapshotSha256"],
+            actor=ACTOR,
         )
         self.assertEqual(promoted["case"]["status"], "promoted")
         self.assertEqual(promoted["indexJob"]["status"], "queued")
@@ -419,7 +481,11 @@ class CatalogRoutingTests(unittest.TestCase):
         self.assertEqual(manifest["rawSha256"], self.message["rawSha256"])
         self.assertEqual(oct(manifest_path.stat().st_mode & 0o777), "0o400")
         replay = self.store.promote_case(
-            str(self.message["id"]), expected_version=promoted["case"]["version"]
+            str(self.message["id"]),
+            expected_version=promoted["case"]["version"],
+            routing_confirmation_id=promoted["case"]["routingConfirmationId"],
+            routing_snapshot_sha256=promoted["case"]["routingSnapshotSha256"],
+            actor=ACTOR,
         )
         self.assertEqual(replay["promotion"]["manifestSha256"], promoted["promotion"]["manifestSha256"])
 
@@ -440,9 +506,15 @@ class CatalogRoutingTests(unittest.TestCase):
                 project_id=project["id"],
                 expected_version=context["case"]["version"],
                 route_hash=context["routeHash"],
+                candidate_snapshot_sha256=context["candidateSnapshotSha256"],
+                actor=ACTOR,
             )
             promoted = self.store.promote_case(
-                str(message["id"]), expected_version=assigned["version"]
+                str(message["id"]),
+                expected_version=assigned["version"],
+                routing_confirmation_id=assigned["routingConfirmationId"],
+                routing_snapshot_sha256=assigned["routingSnapshotSha256"],
+                actor=ACTOR,
             )
             canonical_paths.append(promoted["promotion"]["canonicalPath"])
         self.assertEqual(len(set(canonical_paths)), 2)
@@ -454,8 +526,11 @@ class CatalogRoutingTests(unittest.TestCase):
         other = self.store.create_client(
             "Other Client",
             identities=[{"kind": "email", "value": "other@example.net"}],
+            actor=ACTOR,
         )
-        other_project = self.store.create_project(other["id"], "Other Project", code="O-1")
+        other_project = self.store.create_project(
+            other["id"], "Other Project", code="O-1", actor=ACTOR
+        )
         context = self.store.routing_context(str(self.message["id"]))
         with self.assertRaisesRegex(IntakeError, "does not belong"):
             self.store.assign_case(
@@ -464,6 +539,8 @@ class CatalogRoutingTests(unittest.TestCase):
                 project_id=other_project["id"],
                 expected_version=context["case"]["version"],
                 route_hash=context["routeHash"],
+                candidate_snapshot_sha256=context["candidateSnapshotSha256"],
+                actor=ACTOR,
             )
         assigned = self.store.assign_case(
             str(self.message["id"]),
@@ -471,16 +548,225 @@ class CatalogRoutingTests(unittest.TestCase):
             project_id=project["id"],
             expected_version=context["case"]["version"],
             route_hash=context["routeHash"],
+            candidate_snapshot_sha256=context["candidateSnapshotSha256"],
+            actor=ACTOR,
         )
         with self.assertRaisesRegex(IntakeError, "changed"):
             self.store.promote_case(
-                str(self.message["id"]), expected_version=context["case"]["version"]
+                str(self.message["id"]),
+                expected_version=context["case"]["version"],
+                routing_confirmation_id=assigned["routingConfirmationId"],
+                routing_snapshot_sha256=assigned["routingSnapshotSha256"],
+                actor=ACTOR,
             )
         self.assertEqual(assigned["version"], context["case"]["version"] + 1)
         with self.assertRaisesRegex(IntakeError, "belongs to another client"):
             self.store.create_client(
                 "Collision",
                 identities=[{"kind": "email", "value": "designer@example.jp"}],
+                actor=ACTOR,
+            )
+
+    def test_assignment_serializes_route_hash_with_catalog_writes_across_connections(self) -> None:
+        client, project = self.create_catalog()
+        context = self.store.routing_context(str(self.message["id"]))
+        routing_ready = threading.Event()
+        release_routing = threading.Event()
+        catalog_write_done = threading.Event()
+        assignment_errors: list[BaseException] = []
+        catalog_errors: list[BaseException] = []
+        concurrent_store = MailStore(self.temporary.name)
+        original_routing_context = self.store._routing_context_in_transaction
+
+        def paused_routing_context(message_id: str) -> dict[str, object]:
+            result = original_routing_context(message_id)
+            routing_ready.set()
+            if not release_routing.wait(2):
+                raise RuntimeError("route validation test timed out")
+            return result
+
+        def assign() -> None:
+            try:
+                self.store.assign_case(
+                    str(self.message["id"]),
+                    client_id=client["id"],
+                    project_id=project["id"],
+                    expected_version=context["case"]["version"],
+                    route_hash=context["routeHash"],
+                    candidate_snapshot_sha256=context["candidateSnapshotSha256"],
+                    actor=ACTOR,
+                )
+            except BaseException as error:  # pragma: no cover - asserted below
+                assignment_errors.append(error)
+
+        def mutate_catalog() -> None:
+            try:
+                concurrent_store.create_project(
+                    client["id"], "Concurrent Project", code="C-1", actor=ACTOR
+                )
+                catalog_write_done.set()
+            except BaseException as error:  # pragma: no cover - asserted below
+                catalog_errors.append(error)
+
+        self.store._routing_context_in_transaction = (  # type: ignore[method-assign]
+            paused_routing_context
+        )
+        assignment_thread = threading.Thread(target=assign)
+        catalog_thread = threading.Thread(target=mutate_catalog)
+        try:
+            assignment_thread.start()
+            self.assertTrue(routing_ready.wait(1))
+            catalog_thread.start()
+            self.assertFalse(
+                catalog_write_done.wait(0.15),
+                "catalog write bypassed the assignment route-validation lock",
+            )
+        finally:
+            release_routing.set()
+            assignment_thread.join(2)
+            catalog_thread.join(2)
+            self.store._routing_context_in_transaction = (  # type: ignore[method-assign]
+                original_routing_context
+            )
+            concurrent_store.close()
+
+        self.assertFalse(assignment_thread.is_alive())
+        self.assertFalse(catalog_thread.is_alive())
+        self.assertEqual(assignment_errors, [])
+        self.assertEqual(catalog_errors, [])
+        self.assertTrue(catalog_write_done.is_set())
+
+    def test_refresh_retains_confirmation_and_blocks_stale_project_filing(self) -> None:
+        client, project_a = self.create_catalog()
+        route_a = self.store.routing_context(str(self.message["id"]))
+        self.assertEqual(route_a["recommended"]["projectId"], project_a["id"])
+        assigned_a = self.store.assign_case(
+            str(self.message["id"]),
+            client_id=client["id"],
+            project_id=project_a["id"],
+            expected_version=route_a["case"]["version"],
+            route_hash=route_a["routeHash"],
+            candidate_snapshot_sha256=route_a["candidateSnapshotSha256"],
+            actor=ACTOR,
+        )
+        audit_a = self.store.routing_audit(str(self.message["id"]))
+        self.assertEqual(len(audit_a["confirmations"]), 1)
+        confirmation_a = audit_a["confirmations"][0]
+        self.assertEqual(confirmation_a["selectedProjectId"], project_a["id"])
+        self.assertEqual(
+            confirmation_a["snapshot"]["routing"]["candidates"],
+            route_a["candidates"],
+        )
+
+        project_b = self.store.create_project(
+            client["id"],
+            "J-204 Priority Revision",
+            code="REV-B",
+            aliases=[
+                {"kind": "rfq", "value": "RFQ J-204"},
+                {"kind": "po", "value": "J-204"},
+                {"kind": "alias", "value": "製作依頼"},
+            ],
+            actor=ACTOR,
+        )
+        route_b = self.store.routing_context(str(self.message["id"]))
+        self.assertNotEqual(route_b["routeHash"], route_a["routeHash"])
+        self.assertNotEqual(
+            route_b["candidateSnapshotSha256"], route_a["candidateSnapshotSha256"]
+        )
+        self.assertEqual(route_b["recommended"]["projectId"], project_b["id"])
+        self.assertEqual(route_b["confirmedRouting"], confirmation_a)
+        current_candidate_hashes = {
+            row[0]
+            for row in self.store._db.execute(
+                "SELECT DISTINCT route_hash FROM routing_candidates WHERE case_id = ?",
+                (route_b["case"]["id"],),
+            ).fetchall()
+        }
+        self.assertEqual(current_candidate_hashes, {route_b["routeHash"]})
+        self.assertEqual(
+            self.store.routing_audit(str(self.message["id"]))["confirmations"],
+            [confirmation_a],
+        )
+
+        with self.assertRaisesRegex(IntakeError, "review and confirm again"):
+            self.store.promote_case(
+                str(self.message["id"]),
+                expected_version=assigned_a["version"],
+                routing_confirmation_id=assigned_a["routingConfirmationId"],
+                routing_snapshot_sha256=assigned_a["routingSnapshotSha256"],
+                actor=ACTOR,
+            )
+        self.assertEqual(
+            self.store._db.execute("SELECT COUNT(*) FROM promotions").fetchone()[0], 0
+        )
+        self.assertEqual(
+            self.store._db.execute("SELECT COUNT(*) FROM evidence_index_queue").fetchone()[0],
+            0,
+        )
+
+        assigned_b = self.store.assign_case(
+            str(self.message["id"]),
+            client_id=client["id"],
+            project_id=project_b["id"],
+            expected_version=route_b["case"]["version"],
+            route_hash=route_b["routeHash"],
+            candidate_snapshot_sha256=route_b["candidateSnapshotSha256"],
+            actor=ACTOR,
+        )
+        promoted = self.store.promote_case(
+            str(self.message["id"]),
+            expected_version=assigned_b["version"],
+            routing_confirmation_id=assigned_b["routingConfirmationId"],
+            routing_snapshot_sha256=assigned_b["routingSnapshotSha256"],
+            actor=ACTOR,
+        )
+        self.assertEqual(promoted["case"]["projectId"], project_b["id"])
+        confirmations = self.store.routing_audit(str(self.message["id"]))[
+            "confirmations"
+        ]
+        self.assertEqual(confirmations[0], confirmation_a)
+        self.assertEqual(confirmations[1]["selectedProjectId"], project_b["id"])
+
+    def test_routing_confirmation_tamper_fails_hash_validation(self) -> None:
+        client, project = self.create_catalog()
+        route = self.store.routing_context(str(self.message["id"]))
+        assigned = self.store.assign_case(
+            str(self.message["id"]),
+            client_id=client["id"],
+            project_id=project["id"],
+            expected_version=route["case"]["version"],
+            route_hash=route["routeHash"],
+            candidate_snapshot_sha256=route["candidateSnapshotSha256"],
+            actor=ACTOR,
+        )
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+            self.store._db.execute(
+                "UPDATE routing_confirmations SET snapshot_json = ? WHERE id = ?",
+                ("{}\n", assigned["routingConfirmationId"]),
+            )
+        self.store._db.rollback()
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+            self.store._db.execute(
+                "DELETE FROM routing_confirmations WHERE id = ?",
+                (assigned["routingConfirmationId"],),
+            )
+        self.store._db.rollback()
+        self.store._db.execute("DROP TRIGGER routing_confirmations_no_update")
+        self.store._db.execute(
+            "UPDATE routing_confirmations SET snapshot_json = ? WHERE id = ?",
+            ("{}\n", assigned["routingConfirmationId"]),
+        )
+        self.store._db.commit()
+        with self.assertRaisesRegex(IntakeError, "integrity|unsupported|metadata"):
+            self.store.routing_audit(str(self.message["id"]))
+        with self.assertRaisesRegex(IntakeError, "integrity|unsupported|metadata"):
+            self.store.promote_case(
+                str(self.message["id"]),
+                expected_version=assigned["version"],
+                routing_confirmation_id=assigned["routingConfirmationId"],
+                routing_snapshot_sha256=assigned["routingSnapshotSha256"],
+                actor=ACTOR,
             )
 
     def test_public_mail_domain_cannot_be_business_identity(self) -> None:
@@ -488,6 +774,7 @@ class CatalogRoutingTests(unittest.TestCase):
             self.store.create_client(
                 "Unsafe",
                 identities=[{"kind": "domain", "value": "gmail.com"}],
+                actor=ACTOR,
             )
 
     def test_catalog_tree_has_stable_os_paths(self) -> None:
@@ -502,13 +789,663 @@ class CatalogRoutingTests(unittest.TestCase):
         client = self.store.create_client(
             "Example Manufacturing",
             identities=[{"kind": "email", "value": "designer@example.jp"}],
+            actor=ACTOR,
         )
-        wrong = self.store.create_project(client["id"], "Short code", code="J-20")
-        correct = self.store.create_project(client["id"], "Exact code", code="J-204")
+        wrong = self.store.create_project(
+            client["id"], "Short code", code="J-20", actor=ACTOR
+        )
+        correct = self.store.create_project(
+            client["id"], "Exact code", code="J-204", actor=ACTOR
+        )
         context = self.store.routing_context(str(self.message["id"]))
         project_ids = {candidate["projectId"] for candidate in context["candidates"]}
         self.assertIn(correct["id"], project_ids)
         self.assertNotIn(wrong["id"], project_ids)
+
+
+class EvidenceIntegrityTests(unittest.TestCase):
+    @staticmethod
+    def _drop_update_trigger(store: MailStore, table: str) -> None:
+        store._db.execute(f"DROP TRIGGER {table}_no_update")
+
+    def test_confirmation_promotion_and_audit_tables_are_append_only(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, _evidence = promoted_evidence_fixture(temporary)
+            try:
+                for table in (
+                    "routing_confirmations",
+                    "promotions",
+                    "audit_events",
+                ):
+                    with self.subTest(table=table, operation="update"):
+                        with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                            store._db.execute(f"UPDATE {table} SET actor = actor")
+                        store._db.rollback()
+                    with self.subTest(table=table, operation="delete"):
+                        with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                            store._db.execute(f"DELETE FROM {table}")
+                        store._db.rollback()
+            finally:
+                store.close()
+
+    def test_replace_cannot_bypass_append_only_evidence_triggers(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, _evidence = promoted_evidence_fixture(temporary)
+            try:
+                self.assertEqual(
+                    store._db.execute("PRAGMA recursive_triggers").fetchone()[0], 1
+                )
+                for table in (
+                    "routing_confirmations",
+                    "promotions",
+                    "audit_events",
+                ):
+                    with self.subTest(table=table):
+                        before = tuple(
+                            store._db.execute(
+                                f"SELECT * FROM {table} ORDER BY rowid LIMIT 1"
+                            ).fetchone()
+                        )
+                        with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                            store._db.execute(
+                                f"INSERT OR REPLACE INTO {table} "
+                                f"SELECT * FROM {table} ORDER BY rowid LIMIT 1"
+                            )
+                        store._db.rollback()
+                        after = tuple(
+                            store._db.execute(
+                                f"SELECT * FROM {table} ORDER BY rowid LIMIT 1"
+                            ).fetchone()
+                        )
+                        self.assertEqual(after, before)
+            finally:
+                store.close()
+
+    def test_recursive_triggers_are_required_on_every_connection(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            first = MailStore(temporary)
+            try:
+                first.status()
+                self.assertEqual(
+                    first._db.execute("PRAGMA recursive_triggers").fetchone()[0], 1
+                )
+            finally:
+                first.close()
+
+            restarted = MailStore(temporary)
+            concurrent = MailStore(temporary)
+            try:
+                restarted.status()
+                concurrent.status()
+                for store in (restarted, concurrent):
+                    self.assertEqual(
+                        store._db.execute("PRAGMA recursive_triggers").fetchone()[0],
+                        1,
+                    )
+            finally:
+                restarted.close()
+                concurrent.close()
+
+        connection = MagicMock()
+        enabled = MagicMock()
+        verification = MagicMock()
+        verification.fetchone.return_value = (0,)
+        connection.execute.side_effect = (enabled, verification)
+        with tempfile.TemporaryDirectory() as temporary:
+            with patch("mail_intake.sqlite3.connect", return_value=connection):
+                with self.assertRaisesRegex(
+                    IntakeError, "recursive triggers are required"
+                ):
+                    MailStore(temporary)
+        self.assertEqual(
+            [call.args[0] for call in connection.execute.call_args_list],
+            ["PRAGMA recursive_triggers = ON", "PRAGMA recursive_triggers"],
+        )
+        connection.close.assert_called_once_with()
+
+    def test_canonical_envelopes_bind_all_authoritative_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, evidence = promoted_evidence_fixture(temporary)
+            try:
+                message = evidence["message"]
+                route = evidence["route"]
+                assigned = evidence["assigned"]
+                promoted = evidence["promoted"]
+                audit = store.routing_audit(str(message["id"]))
+                confirmation = audit["confirmations"][0]
+                envelope = confirmation["envelope"]
+                self.assertEqual(envelope["schemaVersion"], 2)
+                self.assertEqual(
+                    envelope["intendedAction"], "confirm_project_routing"
+                )
+                self.assertEqual(envelope["confirmationId"], confirmation["id"])
+                self.assertEqual(envelope["case"]["messageId"], message["id"])
+                self.assertEqual(
+                    envelope["case"]["versionAfter"], assigned["version"]
+                )
+                self.assertEqual(
+                    envelope["case"]["updatedAtAfter"], envelope["confirmedAt"]
+                )
+                self.assertEqual(envelope["routing"]["routeHash"], route["routeHash"])
+                self.assertEqual(
+                    envelope["routing"]["candidateSnapshotSha256"],
+                    route["candidateSnapshotSha256"],
+                )
+                self.assertEqual(
+                    envelope["routing"]["catalogVersion"],
+                    route["routingEvidence"]["catalogVersion"],
+                )
+                self.assertEqual(
+                    envelope["routing"]["candidates"], route["candidates"]
+                )
+                self.assertTrue(
+                    all(
+                        candidate["explanations"] == candidate["evidence"]
+                        for candidate in envelope["routing"]["candidates"]
+                    )
+                )
+                self.assertEqual(envelope["actorPrincipal"], ACTOR)
+
+                promotion = promoted["promotion"]
+                promotion_envelope = promotion["evidence"]
+                self.assertEqual(promotion_envelope["schemaVersion"], 1)
+                self.assertEqual(
+                    promotion_envelope["intendedAction"],
+                    "promote_confirmed_routing",
+                )
+                self.assertEqual(
+                    promotion_envelope["promotionId"], promotion["id"]
+                )
+                self.assertEqual(
+                    promotion_envelope["case"]["updatedAtAfter"],
+                    promotion_envelope["promotedAt"],
+                )
+                self.assertEqual(promotion_envelope["actorPrincipal"], ACTOR)
+                self.assertEqual(
+                    promotion_envelope["confirmation"]["envelopeSha256"],
+                    confirmation["envelopeSha256"],
+                )
+                self.assertEqual(
+                    promotion_envelope["evidence"]["manifest"],
+                    promotion["manifest"],
+                )
+                self.assertEqual(
+                    promotion_envelope["evidence"]["sourceSha256"],
+                    message["rawSha256"],
+                )
+                self.assertEqual(
+                    promotion_envelope["evidence"]["attachmentSha256s"],
+                    [item["sha256"] for item in promotion["attachments"]],
+                )
+                promoted_event = next(
+                    event
+                    for event in audit["auditEvents"]
+                    if event["eventType"] == "case_promoted"
+                )
+                self.assertEqual(promoted_event["actorPrincipal"], ACTOR)
+                self.assertEqual(
+                    promoted_event["occurredAt"], promotion["promotedAt"]
+                )
+                self.assertEqual(
+                    promoted_event["payload"]["promotionEvidenceSha256"],
+                    promotion["evidenceSha256"],
+                )
+            finally:
+                store.close()
+
+    def test_all_bound_evidence_mutants_fail_closed_after_restart(self) -> None:
+        def update(
+            store: MailStore,
+            evidence: dict[str, object],
+            table: str,
+            sql: str,
+            parameters: tuple[object, ...],
+        ) -> None:
+            del evidence
+            if table in {"routing_confirmations", "promotions", "audit_events"}:
+                self._drop_update_trigger(store, table)
+            store._db.execute(sql, parameters)
+
+        def candidate_mutant(
+            store: MailStore, evidence: dict[str, object]
+        ) -> None:
+            del evidence
+            self._drop_update_trigger(store, "routing_confirmations")
+            row = store._db.execute(
+                "SELECT id, envelope_bytes FROM routing_confirmations"
+            ).fetchone()
+            assert row is not None
+            envelope = json.loads(bytes(row["envelope_bytes"]).decode("utf-8"))
+            envelope["routing"]["candidates"][0]["score"] += 1
+            mutated = (
+                json.dumps(
+                    envelope,
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
+                )
+                + "\n"
+            ).encode("utf-8")
+            digest = hashlib.sha256(mutated).hexdigest()
+            store._db.execute(
+                """
+                UPDATE routing_confirmations
+                   SET envelope_bytes = ?, envelope_sha256 = ?,
+                       snapshot_json = ?, snapshot_sha256 = ?
+                 WHERE id = ?
+                """,
+                (mutated, digest, mutated.decode("utf-8"), digest, row["id"]),
+            )
+
+        scenarios = (
+            (
+                "confirmation actor mirror",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "routing_confirmations",
+                    "UPDATE routing_confirmations SET actor = ?",
+                    ("basic:forged-operator",),
+                ),
+            ),
+            (
+                "confirmation timestamp mirror",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "routing_confirmations",
+                    "UPDATE routing_confirmations SET created_at = ?",
+                    ("2026-01-01T00:00:00Z",),
+                ),
+            ),
+            (
+                "full candidate envelope",
+                candidate_mutant,
+            ),
+            (
+                "confirmation selection mirror",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "routing_confirmations",
+                    "UPDATE routing_confirmations SET selected_project_id = ?",
+                    (evidence["otherProject"]["id"],),
+                ),
+            ),
+            (
+                "case selection pointer",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "intake_cases",
+                    "UPDATE intake_cases SET project_id = ?",
+                    (evidence["otherProject"]["id"],),
+                ),
+            ),
+            (
+                "case confirmation id pointer",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "intake_cases",
+                    "UPDATE intake_cases SET routing_confirmation_id = ?",
+                    ("routeconf_" + "0" * 64,),
+                ),
+            ),
+            (
+                "case confirmation hash pointer",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "intake_cases",
+                    "UPDATE intake_cases SET routing_snapshot_sha256 = ?",
+                    ("0" * 64,),
+                ),
+            ),
+            (
+                "promotion actor mirror",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "promotions",
+                    "UPDATE promotions SET actor = ?",
+                    ("basic:forged-operator",),
+                ),
+            ),
+            (
+                "promotion canonical path mirror",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "promotions",
+                    "UPDATE promotions SET canonical_path = canonical_path || ?",
+                    ("-forged",),
+                ),
+            ),
+            (
+                "promotion manifest hash mirror",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "promotions",
+                    "UPDATE promotions SET manifest_sha256 = ?",
+                    ("0" * 64,),
+                ),
+            ),
+            (
+                "promotion confirmation pointer",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "promotions",
+                    "UPDATE promotions SET routing_confirmation_id = ?",
+                    ("routeconf_" + "0" * 64,),
+                ),
+            ),
+            (
+                "promotion timestamp mirror",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "promotions",
+                    "UPDATE promotions SET promoted_at = ?",
+                    ("2026-01-01T00:00:00Z",),
+                ),
+            ),
+            (
+                "message source",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "messages",
+                    "UPDATE messages SET source = ?",
+                    ("forged-provider",),
+                ),
+            ),
+            (
+                "message raw hash",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "messages",
+                    "UPDATE messages SET raw_sha256 = ?",
+                    ("0" * 64,),
+                ),
+            ),
+            (
+                "message subject",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "messages",
+                    "UPDATE messages SET subject = ?",
+                    ("forged subject",),
+                ),
+            ),
+            (
+                "message timestamp",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "messages",
+                    "UPDATE messages SET received_at = ?",
+                    ("2026-01-01T00:00:00Z",),
+                ),
+            ),
+            (
+                "attachment hash",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "attachments",
+                    "UPDATE attachments SET sha256 = ?",
+                    ("0" * 64,),
+                ),
+            ),
+            (
+                "audit actor mirror",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "audit_events",
+                    "UPDATE audit_events SET actor = ? WHERE event_type = ?",
+                    ("basic:forged-operator", "case_promoted"),
+                ),
+            ),
+            (
+                "audit timestamp mirror",
+                lambda store, evidence: update(
+                    store,
+                    evidence,
+                    "audit_events",
+                    "UPDATE audit_events SET created_at = ? WHERE event_type = ?",
+                    ("2026-01-01T00:00:00Z", "case_promoted"),
+                ),
+            ),
+        )
+        for name, mutate in scenarios:
+            with self.subTest(mutant=name), tempfile.TemporaryDirectory() as temporary:
+                store, evidence = promoted_evidence_fixture(temporary)
+                mutate(store, evidence)
+                store._db.commit()
+                store.close()
+
+                def reopen() -> None:
+                    reopened = MailStore(temporary)
+                    reopened.close()
+
+                with self.assertRaises(IntakeError):
+                    reopen()
+
+    def test_tampered_audit_blocks_reads_preflight_and_promotion_replay(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, evidence = promoted_evidence_fixture(temporary)
+            try:
+                self._drop_update_trigger(store, "audit_events")
+                store._db.execute(
+                    "UPDATE audit_events SET actor = ? WHERE event_type = ?",
+                    ("basic:forged-operator", "case_promoted"),
+                )
+                store._db.commit()
+                message = evidence["message"]
+                promoted = evidence["promoted"]
+                assert isinstance(message, dict)
+                assert isinstance(promoted, dict)
+                operations = (
+                    lambda: store.routing_audit(str(message["id"])),
+                    lambda: store.routing_context(str(message["id"])),
+                    store.list_messages,
+                    store.status,
+                    lambda: store.promote_case(
+                        str(message["id"]),
+                        expected_version=promoted["case"]["version"],
+                        routing_confirmation_id=promoted["case"][
+                            "routingConfirmationId"
+                        ],
+                        routing_snapshot_sha256=promoted["case"][
+                            "routingSnapshotSha256"
+                        ],
+                        actor=ACTOR,
+                    ),
+                )
+                for operation in operations:
+                    with self.subTest(operation=operation):
+                        with self.assertRaises(IntakeError):
+                            operation()
+            finally:
+                store.close()
+
+    def test_two_connection_concurrent_promotion_is_exactly_once(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            first, evidence = assigned_evidence_fixture(temporary)
+            second = MailStore(temporary)
+            results: list[dict[str, object]] = []
+            errors: list[BaseException] = []
+            barrier = threading.Barrier(2)
+            message = evidence["message"]
+            assigned = evidence["assigned"]
+            assert isinstance(message, dict)
+            assert isinstance(assigned, dict)
+
+            def promote(store: MailStore) -> None:
+                try:
+                    barrier.wait(2)
+                    results.append(
+                        store.promote_case(
+                            str(message["id"]),
+                            expected_version=assigned["version"],
+                            routing_confirmation_id=assigned[
+                                "routingConfirmationId"
+                            ],
+                            routing_snapshot_sha256=assigned[
+                                "routingSnapshotSha256"
+                            ],
+                            actor=ACTOR,
+                        )
+                    )
+                except BaseException as error:  # pragma: no cover - asserted below
+                    errors.append(error)
+
+            threads = (
+                threading.Thread(target=promote, args=(first,)),
+                threading.Thread(target=promote, args=(second,)),
+            )
+            try:
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(5)
+                self.assertTrue(all(not thread.is_alive() for thread in threads))
+                self.assertEqual(errors, [])
+                self.assertEqual(len(results), 2)
+                self.assertEqual(
+                    {result["promotion"]["id"] for result in results},
+                    {results[0]["promotion"]["id"]},
+                )
+                self.assertEqual(
+                    first._db.execute("SELECT COUNT(*) FROM promotions").fetchone()[0],
+                    1,
+                )
+                self.assertEqual(
+                    first._db.execute(
+                        "SELECT COUNT(*) FROM evidence_index_queue"
+                    ).fetchone()[0],
+                    1,
+                )
+                self.assertEqual(
+                    first._db.execute(
+                        "SELECT COUNT(*) FROM audit_events WHERE event_type = ?",
+                        ("case_promoted",),
+                    ).fetchone()[0],
+                    1,
+                )
+                route = first.routing_context(str(message["id"]))
+                with self.assertRaisesRegex(IntakeError, "cannot be reassigned"):
+                    second.assign_case(
+                        str(message["id"]),
+                        client_id=evidence["client"]["id"],
+                        project_id=evidence["otherProject"]["id"],
+                        expected_version=route["case"]["version"],
+                        route_hash=route["routeHash"],
+                        candidate_snapshot_sha256=route[
+                            "candidateSnapshotSha256"
+                        ],
+                        actor=ACTOR,
+                    )
+                with self.assertRaisesRegex(IntakeError, "another operator"):
+                    second.promote_case(
+                        str(message["id"]),
+                        expected_version=route["case"]["version"],
+                        routing_confirmation_id=route["case"][
+                            "routingConfirmationId"
+                        ],
+                        routing_snapshot_sha256=route["case"][
+                            "routingSnapshotSha256"
+                        ],
+                        actor="basic:second-operator",
+                    )
+            finally:
+                first.close()
+                second.close()
+
+    def test_filesystem_first_sqlite_rollback_retries_exactly_once(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, evidence = assigned_evidence_fixture(temporary)
+            message = evidence["message"]
+            assigned = evidence["assigned"]
+            assert isinstance(message, dict)
+            assert isinstance(assigned, dict)
+            original_audit = store._audit
+
+            def crash_before_commit(*args, **kwargs):
+                if args and args[0] == "case_promoted":
+                    raise RuntimeError("simulated SQLite commit window")
+                return original_audit(*args, **kwargs)
+
+            try:
+                with patch.object(store, "_audit", side_effect=crash_before_commit):
+                    with self.assertRaisesRegex(RuntimeError, "commit window"):
+                        store.promote_case(
+                            str(message["id"]),
+                            expected_version=assigned["version"],
+                            routing_confirmation_id=assigned[
+                                "routingConfirmationId"
+                            ],
+                            routing_snapshot_sha256=assigned[
+                                "routingSnapshotSha256"
+                            ],
+                            actor=ACTOR,
+                        )
+                self.assertEqual(
+                    store._db.execute("SELECT COUNT(*) FROM promotions").fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    store._db.execute(
+                        "SELECT COUNT(*) FROM evidence_index_queue"
+                    ).fetchone()[0],
+                    0,
+                )
+                orphan_manifests = list(
+                    Path(temporary).glob(
+                        f"workspace/clients/*/projects/*/00-mail/{message['id']}/message.json"
+                    )
+                )
+                self.assertEqual(len(orphan_manifests), 1)
+            finally:
+                store.close()
+
+            reopened = MailStore(temporary)
+            try:
+                promoted = reopened.promote_case(
+                    str(message["id"]),
+                    expected_version=assigned["version"],
+                    routing_confirmation_id=assigned["routingConfirmationId"],
+                    routing_snapshot_sha256=assigned["routingSnapshotSha256"],
+                    actor=ACTOR,
+                )
+                self.assertEqual(promoted["case"]["status"], "promoted")
+                self.assertEqual(
+                    reopened._db.execute("SELECT COUNT(*) FROM promotions").fetchone()[0],
+                    1,
+                )
+            finally:
+                reopened.close()
+
+    def test_sqlite_commit_with_missing_files_fails_closed_on_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, evidence = promoted_evidence_fixture(temporary)
+            promoted = evidence["promoted"]
+            assert isinstance(promoted, dict)
+            manifest = (
+                Path(temporary)
+                / promoted["promotion"]["canonicalPath"]
+                / "message.json"
+            )
+            store.close()
+            manifest.unlink()
+            with self.assertRaises(IntakeError):
+                MailStore(temporary)
 
 
 class MailStoreMigrationTests(unittest.TestCase):
@@ -550,7 +1487,226 @@ class MailStoreMigrationTests(unittest.TestCase):
             }
             self.assertIn("provider_message_key", columns)
             self.assertEqual(store.list_catalog(), [])
+            case_columns = {
+                row[1]
+                for row in store._db.execute("PRAGMA table_info(intake_cases)").fetchall()
+            }
+            promotion_columns = {
+                row[1]
+                for row in store._db.execute("PRAGMA table_info(promotions)").fetchall()
+            }
+            self.assertIn("routing_confirmation_id", case_columns)
+            self.assertIn("routing_snapshot_sha256", case_columns)
+            self.assertIn("routing_confirmation_id", promotion_columns)
+            self.assertIn("routing_snapshot_sha256", promotion_columns)
+            self.assertIn("evidence_bytes", promotion_columns)
+            self.assertIn("evidence_sha256", promotion_columns)
+            self.assertIsNotNone(
+                store._db.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' "
+                    "AND name = 'routing_confirmations'"
+                ).fetchone()
+            )
             store.close()
+
+    def test_existing_routing_database_adds_immutable_confirmation_columns(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            database = sqlite3.connect(Path(temporary) / "mail.sqlite3")
+            database.executescript(
+                """
+                CREATE TABLE intake_cases (
+                    id TEXT PRIMARY KEY,
+                    message_id TEXT NOT NULL UNIQUE,
+                    status TEXT NOT NULL DEFAULT 'needs_routing_review',
+                    client_id TEXT,
+                    project_id TEXT,
+                    route_hash TEXT,
+                    version INTEGER NOT NULL DEFAULT 1,
+                    assigned_by TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    promoted_at TEXT
+                );
+                CREATE TABLE promotions (
+                    id TEXT PRIMARY KEY,
+                    case_id TEXT NOT NULL UNIQUE,
+                    message_id TEXT NOT NULL UNIQUE,
+                    client_id TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    canonical_path TEXT NOT NULL UNIQUE,
+                    manifest_sha256 TEXT NOT NULL,
+                    route_hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                """
+            )
+            database.commit()
+            database.close()
+
+            store = MailStore(temporary)
+            case_columns = {
+                row[1]
+                for row in store._db.execute("PRAGMA table_info(intake_cases)").fetchall()
+            }
+            promotion_columns = {
+                row[1]
+                for row in store._db.execute("PRAGMA table_info(promotions)").fetchall()
+            }
+            self.assertIn("routing_confirmation_id", case_columns)
+            self.assertIn("routing_snapshot_sha256", case_columns)
+            self.assertIn("routing_confirmation_id", promotion_columns)
+            self.assertIn("routing_snapshot_sha256", promotion_columns)
+            self.assertIn("evidence_bytes", promotion_columns)
+            confirmation_columns = {
+                row[1]
+                for row in store._db.execute(
+                    "PRAGMA table_info(routing_confirmations)"
+                ).fetchall()
+            }
+            self.assertIn("envelope_bytes", confirmation_columns)
+            store.close()
+
+    def test_evidence_migration_is_idempotent_across_restart(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, evidence = promoted_evidence_fixture(temporary)
+            confirmation_id = evidence["assigned"]["routingConfirmationId"]
+            promotion_id = evidence["promoted"]["promotion"]["id"]
+            store.close()
+
+            for _restart in range(2):
+                reopened = MailStore(temporary)
+                self.assertEqual(
+                    reopened._db.execute(
+                        "SELECT value FROM schema_metadata "
+                        "WHERE key = 'evidence_schema_version'"
+                    ).fetchone()[0],
+                    "2",
+                )
+                self.assertEqual(
+                    reopened._db.execute(
+                        "SELECT id FROM routing_confirmations"
+                    ).fetchone()[0],
+                    confirmation_id,
+                )
+                self.assertEqual(
+                    reopened._db.execute("SELECT id FROM promotions").fetchone()[0],
+                    promotion_id,
+                )
+                trigger_names = {
+                    row[0]
+                    for row in reopened._db.execute(
+                        "SELECT name FROM sqlite_master WHERE type = 'trigger'"
+                    ).fetchall()
+                }
+                self.assertTrue(
+                    {
+                        "routing_confirmations_no_update",
+                        "routing_confirmations_no_delete",
+                        "promotions_no_update",
+                        "promotions_no_delete",
+                        "audit_events_no_update",
+                        "audit_events_no_delete",
+                    }.issubset(trigger_names)
+                )
+                reopened.close()
+
+    def test_future_store_and_envelope_versions_are_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            database = sqlite3.connect(Path(temporary) / "mail.sqlite3")
+            database.executescript(
+                """
+                CREATE TABLE schema_metadata (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                INSERT INTO schema_metadata (key, value)
+                VALUES ('evidence_schema_version', '999');
+                """
+            )
+            database.close()
+            with self.assertRaisesRegex(IntakeError, "future evidence schema"):
+                MailStore(temporary)
+            database = sqlite3.connect(Path(temporary) / "mail.sqlite3")
+            self.assertIsNone(
+                database.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'"
+                ).fetchone()
+            )
+            database.close()
+
+        with tempfile.TemporaryDirectory() as temporary:
+            store, _evidence = promoted_evidence_fixture(temporary)
+            store._db.execute("DROP TRIGGER promotions_no_update")
+            store._db.execute("UPDATE promotions SET evidence_version = 999")
+            store._db.commit()
+            store.close()
+            with self.assertRaisesRegex(IntakeError, "future promotions evidence"):
+                MailStore(temporary)
+
+    def test_legacy_confirmation_evidence_fails_without_fabricating_history(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            database = sqlite3.connect(Path(temporary) / "mail.sqlite3")
+            database.executescript(
+                """
+                CREATE TABLE routing_confirmations (
+                    id TEXT PRIMARY KEY,
+                    case_id TEXT NOT NULL,
+                    case_version INTEGER NOT NULL,
+                    route_hash TEXT NOT NULL,
+                    candidate_snapshot_sha256 TEXT NOT NULL,
+                    snapshot_sha256 TEXT NOT NULL,
+                    snapshot_json TEXT NOT NULL,
+                    selected_client_id TEXT NOT NULL,
+                    selected_project_id TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(case_id, case_version)
+                );
+                INSERT INTO routing_confirmations (
+                    id, case_id, case_version, route_hash,
+                    candidate_snapshot_sha256, snapshot_sha256, snapshot_json,
+                    selected_client_id, selected_project_id, actor, created_at
+                ) VALUES (
+                    'routeconf_legacy', 'case_legacy', 2,
+                    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                    'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+                    'cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
+                    '{}', 'cli_legacy', 'prj_legacy', 'basic:legacy-operator',
+                    '2026-07-01T00:00:00Z'
+                );
+                """
+            )
+            database.close()
+            with self.assertRaisesRegex(IntakeError, "legacy routing confirmation"):
+                MailStore(temporary)
+
+            database = sqlite3.connect(Path(temporary) / "mail.sqlite3")
+            self.assertEqual(
+                database.execute(
+                    "SELECT snapshot_json, actor FROM routing_confirmations"
+                ).fetchone(),
+                ("{}", "basic:legacy-operator"),
+            )
+            columns = {
+                row[1]
+                for row in database.execute(
+                    "PRAGMA table_info(routing_confirmations)"
+                ).fetchall()
+            }
+            if "envelope_bytes" in columns:
+                self.assertIsNone(
+                    database.execute(
+                        "SELECT envelope_bytes FROM routing_confirmations"
+                    ).fetchone()[0]
+                )
+            if database.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audit_events'"
+            ).fetchone():
+                self.assertEqual(
+                    database.execute("SELECT COUNT(*) FROM audit_events").fetchone()[0],
+                    0,
+                )
+            database.close()
 
 
 class ImapSyncTests(unittest.TestCase):
@@ -662,10 +1818,13 @@ class MailHttpTests(unittest.TestCase):
         body: bytes | None = None,
         authenticated: bool = True,
         content_type: str | None = None,
+        actor_principal: str | None = ACTOR,
     ):
         headers = {}
         if authenticated:
             headers["Authorization"] = "Bearer test-token"
+        if actor_principal is not None:
+            headers["X-Shinrai-Actor-Principal"] = actor_principal
         if content_type:
             headers["Content-Type"] = content_type
         return urllib.request.urlopen(
@@ -684,6 +1843,7 @@ class MailHttpTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.request("/v1/status", authenticated=False)
         self.assertEqual(caught.exception.code, 401)
+        caught.exception.close()
 
     def test_import_list_detail_and_raw_download(self) -> None:
         raw = sample_mail()
@@ -709,6 +1869,67 @@ class MailHttpTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.request("/v1/sync", method="POST", body=b"x")
         self.assertEqual(caught.exception.code, 400)
+        caught.exception.close()
+
+    def test_mutating_routes_require_an_authenticated_actor_principal(self) -> None:
+        for principal in (None, "operator literal", "system"):
+            with self.subTest(principal=principal):
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    self.request(
+                        "/v1/import",
+                        method="POST",
+                        body=sample_mail(),
+                        content_type="message/rfc822",
+                        actor_principal=principal,
+                    )
+                self.assertEqual(caught.exception.code, 403)
+                caught.exception.close()
+        self.assertEqual(self.runtime.store.status()["messageCount"], 0)
+
+    def test_legacy_direct_promotion_is_gone_without_mutation(self) -> None:
+        with self.request(
+            "/v1/import",
+            method="POST",
+            body=sample_mail(),
+            content_type="message/rfc822",
+        ) as response:
+            message_id = json.loads(response.read())["message"]["id"]
+        client = self.runtime.store.create_client(
+            "Bypass Client",
+            identities=[{"kind": "email", "value": "designer@example.jp"}],
+            actor=ACTOR,
+        )
+        self.runtime.store.create_project(
+            client["id"], "Expected Project", code="J-204", actor=ACTOR
+        )
+        arbitrary_project = self.runtime.store.create_project(
+            client["id"], "Arbitrary Project", code="ALT-404", actor=ACTOR
+        )
+
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            self.request(
+                f"/v1/messages/{message_id}/promoted",
+                method="POST",
+                body=json.dumps({"projectId": arbitrary_project["id"]}).encode(),
+                content_type="application/json",
+            )
+        self.assertEqual(caught.exception.code, 410)
+        self.assertEqual(
+            json.loads(caught.exception.read()),
+            {"error": "legacy direct promotion is gone; use confirmed routing promotion"},
+        )
+        caught.exception.close()
+
+        message = self.runtime.store.get_message(message_id)
+        self.assertIsNotNone(message)
+        assert message is not None
+        self.assertEqual(message["status"], "new")
+        self.assertIsNone(message["projectId"])
+        for table in ("routing_confirmations", "promotions", "evidence_index_queue"):
+            count = self.runtime.store._db.execute(
+                f"SELECT COUNT(*) FROM {table}"
+            ).fetchone()[0]
+            self.assertEqual(count, 0, table)
 
     def test_catalog_assignment_and_promotion_contract(self) -> None:
         with self.request(
@@ -749,15 +1970,28 @@ class MailHttpTests(unittest.TestCase):
                     "projectId": project["id"],
                     "expectedVersion": route["case"]["version"],
                     "routeHash": route["routeHash"],
+                    "candidateSnapshotSha256": route["candidateSnapshotSha256"],
                 }
             ).encode(),
             content_type="application/json",
         ) as response:
             assigned = json.loads(response.read())["case"]
+        with self.request(f"/v1/messages/{message_id}/routing-audit") as response:
+            routing_audit = json.loads(response.read())
+        self.assertEqual(routing_audit["currentConfirmationId"], assigned["routingConfirmationId"])
+        self.assertEqual(
+            routing_audit["confirmations"][0]["selectedProjectId"], project["id"]
+        )
         with self.request(
             f"/v1/messages/{message_id}/promotion",
             method="POST",
-            body=json.dumps({"expectedVersion": assigned["version"]}).encode(),
+            body=json.dumps(
+                {
+                    "expectedVersion": assigned["version"],
+                    "routingConfirmationId": assigned["routingConfirmationId"],
+                    "routingSnapshotSha256": assigned["routingSnapshotSha256"],
+                }
+            ).encode(),
             content_type="application/json",
         ) as response:
             promoted = json.loads(response.read())

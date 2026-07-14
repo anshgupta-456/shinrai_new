@@ -25,7 +25,12 @@ names, deduplicates IMAP delivery by mailbox + UIDVALIDITY + UID, records
 oversized rejects, and never renders source HTML. TLS-only IMAP is optional;
 without credentials the same evidence path can be tested through `.eml`
 import. Deterministic evidence ranks catalog candidates, but every assignment and
-new-project decision is still confirmed by an operator. The design of record is
+new-project decision is still confirmed by an operator. Recommendations never select a
+project automatically. Each selection is bound to the exact route hash and canonical
+candidate snapshot the operator reviewed; changed evidence clears the selection and
+blocks assignment and promotion until the operator chooses again. Confirmed candidates,
+scores, explanations, and selected IDs are retained in an append-only, hash-validated
+routing audit even after later catalog refreshes. The design of record is
 [`docs/FACTORY-INTAKE-ARCHITECTURE.md`](../../docs/FACTORY-INTAKE-ARCHITECTURE.md).
 
 Drawing review accepts PDF, PNG, JPEG, and WebP sources. Trusted helpers stage
@@ -53,7 +58,7 @@ state and generated projects remain in the isolated `/app/.od` volume.
 2. Create the private environment file from `.env.example`.
 3. Run `bash ops/ws-factory-open-design-deploy.sh`.
 
-The deploy command runs the mail evidence contract tests and takes verified snapshots before and after a redeploy. The
+The deploy command applies the reviewed edition patches in order, runs the mail evidence contract tests, and takes verified snapshots before and after a redeploy. The
 daily campus backup runs the installed `factory-open-design-backup.sh` hook,
 which briefly pauses the design and mail services, archives both data volumes,
 validates both extracted SQLite databases, and stages the archive under

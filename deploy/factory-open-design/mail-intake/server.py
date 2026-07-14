@@ -14,6 +14,7 @@ from mail_intake import (
     GmailAdapter,
     IntakeError,
     MailStore,
+    authenticated_actor_principal,
     gmail_config_from_env,
     imap_config_from_env,
     masked_mailbox,
@@ -156,6 +157,11 @@ class IntakeHandler(BaseHTTPRequestHandler):
     def _path_parts(self) -> list[str]:
         return [unquote(part) for part in urlparse(self.path).path.split("/") if part]
 
+    def _authenticated_actor(self) -> str:
+        return authenticated_actor_principal(
+            self.headers.get("X-Shinrai-Actor-Principal", "")
+        )
+
     def do_GET(self) -> None:
         try:
             parts = self._path_parts()
@@ -186,6 +192,16 @@ class IntakeHandler(BaseHTTPRequestHandler):
                 self._json(
                     HTTPStatus.OK,
                     self.runtime.store.routing_context(parts[2]),
+                )
+                return
+            if (
+                len(parts) == 4
+                and parts[:2] == ["v1", "messages"]
+                and parts[3] == "routing-audit"
+            ):
+                self._json(
+                    HTTPStatus.OK,
+                    self.runtime.store.routing_audit(parts[2]),
                 )
                 return
             if len(parts) == 3 and parts[:2] == ["v1", "messages"]:
@@ -224,6 +240,26 @@ class IntakeHandler(BaseHTTPRequestHandler):
             if not self._authenticate():
                 return
             parts = self._path_parts()
+            if (
+                len(parts) == 4
+                and parts[:2] == ["v1", "messages"]
+                and parts[3] == "promoted"
+            ):
+                self._json(
+                    HTTPStatus.GONE,
+                    {
+                        "error": (
+                            "legacy direct promotion is gone; "
+                            "use confirmed routing promotion"
+                        )
+                    },
+                )
+                return
+            try:
+                actor = self._authenticated_actor()
+            except IntakeError as error:
+                self._json(HTTPStatus.FORBIDDEN, {"error": str(error)})
+                return
             if parts == ["v1", "import"]:
                 if self.headers.get_content_type() not in {"message/rfc822", "application/octet-stream"}:
                     raise IntakeError("import requires message/rfc822 content")
@@ -247,6 +283,7 @@ class IntakeHandler(BaseHTTPRequestHandler):
                     payload.get("displayName"),
                     legal_name=payload.get("legalName"),
                     identities=payload.get("identities"),
+                    actor=actor,
                 )
                 self._json(HTTPStatus.CREATED, {"client": client})
                 return
@@ -263,6 +300,7 @@ class IntakeHandler(BaseHTTPRequestHandler):
                     payload.get("name"),
                     code=payload.get("code"),
                     aliases=payload.get("aliases"),
+                    actor=actor,
                 )
                 self._json(HTTPStatus.CREATED, {"project": project})
                 return
@@ -280,6 +318,8 @@ class IntakeHandler(BaseHTTPRequestHandler):
                     project_id=payload.get("projectId"),
                     expected_version=payload.get("expectedVersion"),
                     route_hash=payload.get("routeHash"),
+                    candidate_snapshot_sha256=payload.get("candidateSnapshotSha256"),
+                    actor=actor,
                 )
                 self._json(HTTPStatus.OK, {"case": case})
                 return
@@ -292,21 +332,13 @@ class IntakeHandler(BaseHTTPRequestHandler):
                 if not isinstance(payload, dict):
                     raise IntakeError("promotion payload must be an object")
                 result = self.runtime.store.promote_case(
-                    parts[2], expected_version=payload.get("expectedVersion")
+                    parts[2],
+                    expected_version=payload.get("expectedVersion"),
+                    routing_confirmation_id=payload.get("routingConfirmationId"),
+                    routing_snapshot_sha256=payload.get("routingSnapshotSha256"),
+                    actor=actor,
                 )
                 self._json(HTTPStatus.OK, result)
-                return
-            if (
-                len(parts) == 4
-                and parts[:2] == ["v1", "messages"]
-                and parts[3] == "promoted"
-            ):
-                payload = json.loads(self._read_body(16_384))
-                project_id = payload.get("projectId") if isinstance(payload, dict) else None
-                if not isinstance(project_id, str):
-                    raise IntakeError("projectId is required")
-                message = self.runtime.store.mark_promoted(parts[2], project_id)
-                self._json(HTTPStatus.OK, {"message": message})
                 return
             self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
         except KeyError:
