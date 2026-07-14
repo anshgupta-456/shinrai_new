@@ -59,12 +59,8 @@ test("retired Factory helper modules cannot return to shared Core", () => {
     for (const file of retired) assert.equal(relativeFiles.includes(file), false, file);
 });
 
-test("the legacy path is an external redirect, not a Core product route", () => {
+test("Factory's Core launcher is not overridden by a legacy external redirect", () => {
     const config = readFileSync(path.join(frontendRoot, "next.config.ts"), "utf8");
-    assert.match(
-        config,
-        /const factoryApp = process\.env\.FACTORY_APP_URL \?\? ["']https:\/\/factory\.shristyverse\.com["']/u,
-    );
-    assert.match(config, /source:\s*["']\/factory\/:path\*["']/u);
-    assert.match(config, /source:\s*["']\/factory\/:path\*["'],\s*destination:\s*factoryApp/u);
+    assert.doesNotMatch(config, /factory\.shristyverse\.com/u);
+    assert.doesNotMatch(config, /async redirects\(\)/u);
 });
