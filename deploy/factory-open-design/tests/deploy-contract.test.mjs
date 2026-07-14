@@ -98,6 +98,10 @@ test("Factory public ingress is Core-session gated at the /factory base path", (
 test("Factory executor uses the tool-capable on-prem vision lane", () => {
   const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
   const llmProxy = readFileSync(join(repoRoot, "deploy", "factory-open-design", "LlmCaddyfile"), "utf8");
+  const editionPatch = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "patches", "0001-shinrai-factory-edition.patch"),
+    "utf8",
+  );
 
   assert.match(llmProxy, /reverse_proxy llm-qwen9b:8080/u);
   assert.doesNotMatch(llmProxy, /reverse_proxy llm-genius:8080/u);
@@ -111,6 +115,11 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /PUT app-config HTTP/u);
   assert.match(deployScript, /Factory model selection migration failed/u);
   assert.doesNotMatch(deployScript, /models\?\.\["shinrai-genius"\]/u);
+  assert.match(editionPatch, /model\.id === 'shinrai\/qwen35-9b-vision'/u);
+  assert.match(editionPatch, /model: 'shinrai\/qwen35-9b-vision'/u);
+  assert.match(editionPatch, /SHINRAI Engineering/u);
+  assert.doesNotMatch(editionPatch, /shinrai\/shinrai-genius/u);
+  assert.doesNotMatch(editionPatch, /'shinrai-genius'/u);
 });
 
 test("Factory deploy initializes and verifies the exact pin before reconstruction tests", () => {

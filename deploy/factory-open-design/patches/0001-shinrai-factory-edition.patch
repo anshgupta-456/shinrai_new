@@ -380,12 +380,12 @@ index fbe27e6378c25dc7cad97c330771720c94ee9104..c1fb8771cabfb87fc5e513be522446f1
 +  if (process.env.SHINRAI_FACTORY_EDITION !== '1' || agent.id !== 'opencode') {
 +    return agent;
 +  }
-+  const configured = agent.models.find((model) => model.id === 'shinrai/shinrai-genius');
++  const configured = agent.models.find((model) => model.id === 'shinrai/qwen35-9b-vision');
 +  return {
 +    ...agent,
 +    models: [{
-+      ...(configured ?? { id: 'shinrai/shinrai-genius' }),
-+      label: 'SHINRAI Genius',
++      ...(configured ?? { id: 'shinrai/qwen35-9b-vision' }),
++      label: 'SHINRAI Engineering',
 +    }],
 +  };
 +}
@@ -703,13 +703,13 @@ index 454f97ee1e2096557b16333aaba12da1bfd979f0..c349cee25e79d3f0e2149ff2b506f741
 @@ -315,0 +316,16 @@ process.exit(0);
 +    const originalConfigContent = process.env.OPENCODE_CONFIG_CONTENT;
 +    process.env.OPENCODE_CONFIG_CONTENT = JSON.stringify({
-+      model: 'shinrai/shinrai-genius',
++      model: 'shinrai/qwen35-9b-vision',
 +      enabled_providers: ['shinrai'],
 +      provider: {
 +        shinrai: {
 +          npm: '@ai-sdk/openai-compatible',
 +          models: {
-+            'shinrai-genius': {
++            'qwen35-9b-vision': {
 +              modalities: { input: ['text', 'image'], output: ['text'] },
 +              options: { cache_prompt: false },
 +            },
@@ -787,11 +787,11 @@ index 454f97ee1e2096557b16333aaba12da1bfd979f0..c349cee25e79d3f0e2149ff2b506f741
 -        expect(allowedCwd).toBeTruthy();
 -      },
 -    );
-+          expect(parsed.model).toBe('shinrai/shinrai-genius');
++          expect(parsed.model).toBe('shinrai/qwen35-9b-vision');
 +          expect(parsed.enabled_providers).toEqual(['shinrai']);
 +          expect(parsed.provider?.shinrai).toMatchObject({
 +            models: {
-+              'shinrai-genius': {
++              'qwen35-9b-vision': {
 +                modalities: { input: ['text', 'image'], output: ['text'] },
 +                options: { cache_prompt: false },
 +              },
@@ -1108,14 +1108,14 @@ index 2d49e60d9d60fd74a373ed4e3459de2d3f0f1986..ea9042a5866dec18b02e0c8671f8defe
 +      {
 +        allowedDirectories: ['/tmp/od-project'],
 +        baseConfigContent: JSON.stringify({
-+          model: 'shinrai/shinrai-genius',
++          model: 'shinrai/qwen35-9b-vision',
 +          enabled_providers: ['shinrai'],
 +          provider: {
 +            shinrai: {
 +              npm: '@ai-sdk/openai-compatible',
 +              options: { baseURL: 'http://factory-llm-proxy:8080/v1' },
 +              models: {
-+                'shinrai-genius': {
++                'qwen35-9b-vision': {
 +                  modalities: { input: ['text', 'image'], output: ['text'] },
 +                  options: { cache_prompt: false },
 +                },
@@ -1135,12 +1135,12 @@ index 2d49e60d9d60fd74a373ed4e3459de2d3f0f1986..ea9042a5866dec18b02e0c8671f8defe
 +      permission?: Record<string, unknown>;
 +    };
 +
-+    expect(parsed.model).toBe('shinrai/shinrai-genius');
++    expect(parsed.model).toBe('shinrai/qwen35-9b-vision');
 +    expect(parsed.enabled_providers).toEqual(['shinrai']);
 +    expect(parsed.provider?.shinrai).toMatchObject({
 +      npm: '@ai-sdk/openai-compatible',
 +      models: {
-+        'shinrai-genius': {
++        'qwen35-9b-vision': {
 +          modalities: { input: ['text', 'image'], output: ['text'] },
 +          options: { cache_prompt: false },
 +        },
@@ -1227,7 +1227,7 @@ index 116511f19748e108b9960556af605ba73fcb795c..c29b2d185f49166d34ad31e356848448
 +
 +  expect(agents.map((agent) => agent.id)).toEqual(['opencode']);
 +  expect(agents[0]?.models).toEqual([
-+    { id: 'shinrai/shinrai-genius', label: 'SHINRAI Genius' },
++    { id: 'shinrai/qwen35-9b-vision', label: 'SHINRAI Engineering' },
 +  ]);
 +});
 +
@@ -1306,7 +1306,7 @@ index 6194016caed65e2c9086ccb462324414ff7233a1..8d0a22a63c118e1062f1ade7ea063264
 +      ...(config.agentModels ?? {}),
 +      opencode: {
 +        ...(config.agentModels?.opencode ?? {}),
-+        model: 'shinrai/shinrai-genius',
++        model: 'shinrai/qwen35-9b-vision',
 +      },
 +    },
 +    onboardingCompleted: true,
