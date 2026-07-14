@@ -1122,7 +1122,10 @@ def _open_gate_file(runtime_root: Path, name: str, *, create: bool) -> int:
 
 def _runtime_root_for(data_root: Path) -> tuple[Path, int]:
     digest = hashlib.sha256(os.fsencode(str(data_root))).hexdigest()[:32]
-    runtime_root = data_root.parent / f"{_SYNC_GATE_RUNTIME_PREFIX}{digest}"
+    # The data root can be a Docker mountpoint whose parent is read-only.
+    # Keep the shared gate within the secured root so its device and lifetime
+    # remain bound to the mail store.
+    runtime_root = data_root / f"{_SYNC_GATE_RUNTIME_PREFIX}{digest}"
     try:
         runtime_root.mkdir(mode=0o700)
     except FileExistsError:
