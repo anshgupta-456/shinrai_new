@@ -78,6 +78,12 @@ const nextConfig: NextConfig = {
             beforeFiles: [
                 {
                     source: "/factory/:path*",
+                    has: [
+                        {
+                            type: "cookie",
+                            key: "__Secure-shinrai-factory-session",
+                        },
+                    ],
                     destination: `${factoryProxyTarget}/factory/:path*`,
                 },
             ],

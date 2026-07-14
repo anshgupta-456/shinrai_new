@@ -7,6 +7,8 @@ const config = readFileSync(path.join(import.meta.dirname, "../../next.config.ts
 
 test("Factory launcher remains local while its workspace is privately proxied", () => {
     assert.match(config, /source:\s*"\/factory\/:path\*"/u);
+    assert.match(config, /type:\s*"cookie"/u);
+    assert.match(config, /key:\s*"__Secure-shinrai-factory-session"/u);
     assert.match(config, /destination:\s*`\$\{factoryProxyTarget\}\/factory\/:path\*`/u);
     assert.match(config, /beforeFiles:/u);
     assert.match(config, /factory-open-design-proxy:7457/u);
