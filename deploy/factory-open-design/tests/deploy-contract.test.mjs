@@ -104,6 +104,10 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(compose, /"model":"shinrai\/qwen35-9b-vision"/u);
   assert.match(compose, /"modalities":\{"input":\["text","image"\],"output":\["text"\]\}/u);
   assert.match(compose, /"limit":\{"context":32768,"output":8192\}/u);
+  assert.match(deployScript, /up -d --force-recreate --no-deps factory-llm-proxy/u);
+  assert.match(deployScript, /models\?\.\["qwen35-9b-vision"\]/u);
+  assert.match(deployScript, /shinrai\/qwen35-9b-vision/u);
+  assert.doesNotMatch(deployScript, /models\?\.\["shinrai-genius"\]/u);
 });
 
 test("Factory deploy initializes and verifies the exact pin before reconstruction tests", () => {

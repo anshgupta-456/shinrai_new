@@ -170,6 +170,10 @@ docker build \
   --tag "$UPSTREAM_IMAGE" \
   "$build_context"
 
+# Caddy loads this mounted configuration only at process start. Recreate the
+# isolated model bridge even when its Compose service definition is unchanged.
+docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" \
+  up -d --force-recreate --no-deps factory-llm-proxy
 docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --build --remove-orphans
 
 installed_opencode="$(docker exec shinrai-factory-open-design opencode --version)"
@@ -178,7 +182,7 @@ installed_opencode="$(docker exec shinrai-factory-open-design opencode --version
 
 factory_model_contract="$(docker exec shinrai-factory-open-design node -e '
   const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
-  const model = config.provider?.shinrai?.models?.["shinrai-genius"] || {};
+  const model = config.provider?.shinrai?.models?.["qwen35-9b-vision"] || {};
   process.stdout.write([
     String(model.options?.cache_prompt),
     (model.modalities?.input || []).join(","),
@@ -233,11 +237,11 @@ model_ids="$(docker exec shinrai-factory-open-design node -e '
       process.exit(1);
     });
 ')"
-[[ ",$model_ids," == *,shinrai-genius,* ]] || \
+[[ ",$model_ids," == *,qwen35-9b-vision,* ]] || \
   die "SHINRAI local model is unavailable through the isolated bridge: $model_ids"
 
 configured_models="$(docker exec shinrai-factory-open-design opencode models 2>/dev/null | sed '/^[[:space:]]*$/d')"
-[[ "$configured_models" == "shinrai/shinrai-genius" ]] || \
+[[ "$configured_models" == "shinrai/qwen35-9b-vision" ]] || \
   die "unexpected OpenCode model catalogue: $configured_models"
 
 for removed_catalogue in \
@@ -404,7 +408,7 @@ factory_surface="$(docker exec shinrai-factory-open-design node -e '
       process.exit(1);
     });
 ')"
-[[ "$factory_surface" == "opencode|shinrai/shinrai-genius|0" ]] || \
+[[ "$factory_surface" == "opencode|shinrai/qwen35-9b-vision|0" ]] || \
   die "unexpected Factory agent/plugin surface: $factory_surface"
 
 if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
