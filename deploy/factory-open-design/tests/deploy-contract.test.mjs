@@ -57,6 +57,16 @@ test("Factory deploy requires the mail evidence service to report ready", () => 
   assert.match(deployScript, /mail intake readiness check timed out/u);
 });
 
+test("Factory mail storage uses a stable non-root service identity", () => {
+  const mailDockerfile = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "mail-intake", "Dockerfile"),
+    "utf8",
+  );
+  assert.match(mailDockerfile, /addgroup -S -g 1001 shinrai/u);
+  assert.match(mailDockerfile, /adduser -S -D -H -u 1001 -G shinrai shinrai/u);
+  assert.match(mailDockerfile, /USER shinrai/u);
+});
+
 test("Factory public ingress is Core-session gated at the /factory base path", () => {
   const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
   const caddy = readFileSync(join(repoRoot, "deploy", "factory-open-design", "Caddyfile"), "utf8");
