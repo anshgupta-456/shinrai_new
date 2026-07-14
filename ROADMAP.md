@@ -8,6 +8,7 @@
 > **We rebuild deliberately — better architecture, real datasets, and survivability first.**
 >
 > ▶ **LIVE STATUS: see `STATUS.md` — AUTHORITATIVE (phase numbering + progress follow STATUS, not this file).**
+> ▶ **FACTORY CURRENT ROADMAP: `docs/FACTORY-ROADMAP-2026-07-14.md`.** It supersedes older Factory plans below.
 > P0–P4 ✅ DONE (full build ladder) · P5 fixtures ✅ · **P6 LIVE + P7 VERIFIED on public domains (2026-06-11)** ·
 > ▶ P8 IN PROGRESS (security✅ load✅ restore-drill✅ OAuth executors✅ → brand engraving + GA hardening).
 > NOTE: STATUS renumbered the later phases (ingest/retrieval landed as P4·6–P4·7; P5=real datasets,

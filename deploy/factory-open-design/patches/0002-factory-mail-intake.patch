@@ -1,0 +1,1287 @@
+diff --git a/apps/daemon/src/factory-mail-routes.ts b/apps/daemon/src/factory-mail-routes.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..dd797463b5eb8cae490c867774aa740f1eaa4075
+--- /dev/null
++++ b/apps/daemon/src/factory-mail-routes.ts
+@@ -0,0 +1,168 @@
++import type { Express, Request, Response } from 'express';
++import express from 'express';
++
++const MAX_MAIL_BYTES = 20 * 1024 * 1024;
++const MAIL_REQUEST_TIMEOUT_MS = 35_000;
++
++type FetchLike = typeof fetch;
++
++export type FactoryMailRouteOptions = {
++  mailBaseUrl: string;
++  internalToken: string;
++  fetchImpl?: FetchLike;
++};
++
++function safeInternalBaseUrl(value: string): string {
++  const url = new URL(value);
++  const allowedHosts = new Set(['factory-mail-intake', '127.0.0.1', 'localhost']);
++  if (
++    url.protocol !== 'http:' ||
++    !allowedHosts.has(url.hostname) ||
++    url.username ||
++    url.password ||
++    url.pathname !== '/' ||
++    url.search ||
++    url.hash
++  ) {
++    throw new Error('FACTORY_MAIL_URL must be an internal HTTP service URL');
++  }
++  return url.toString().replace(/\/$/, '');
++}
++
++async function readJson(response: globalThis.Response): Promise<any> {
++  const text = await response.text();
++  let payload: any = null;
++  try {
++    payload = text ? JSON.parse(text) : null;
++  } catch {
++    throw new Error(`upstream returned invalid JSON (HTTP ${response.status})`);
++  }
++  if (!response.ok) {
++    const message = typeof payload?.error === 'string'
++      ? payload.error
++      : typeof payload?.error?.message === 'string'
++        ? payload.error.message
++        : `upstream request failed (HTTP ${response.status})`;
++    const error = new Error(message) as Error & { status?: number };
++    error.status = response.status;
++    throw error;
++  }
++  return payload;
++}
++
++export function registerFactoryMailRoutes(app: Express, options: FactoryMailRouteOptions): void {
++  const mailBaseUrl = safeInternalBaseUrl(options.mailBaseUrl);
++  const fetchImpl = options.fetchImpl ?? fetch;
++  if (!options.internalToken) throw new Error('FACTORY_MAIL_INTERNAL_TOKEN is required');
++
++  const mailFetch = (path: string, init: RequestInit = {}) => fetchImpl(`${mailBaseUrl}${path}`, {
++    ...init,
++    headers: {
++      authorization: `Bearer ${options.internalToken}`,
++      ...(init.headers ?? {}),
++    },
++    signal: init.signal ?? AbortSignal.timeout(MAIL_REQUEST_TIMEOUT_MS),
++  });
++
++  const proxyJson = (pathForRequest: (req: Request) => string) => async (req: Request, res: Response) => {
++    try {
++      const upstream = await mailFetch(pathForRequest(req));
++      const payload = await readJson(upstream);
++      res.setHeader('Cache-Control', 'no-store');
++      res.json(payload);
++    } catch (caught) {
++      sendRouteError(res, caught);
++    }
++  };
++
++  app.get('/api/factory/mail/status', proxyJson(() => '/v1/status'));
++  app.get('/api/factory/mail/messages', proxyJson((req) => {
++    const limit = typeof req.query.limit === 'string' ? req.query.limit : '100';
++    return `/v1/messages?limit=${encodeURIComponent(limit)}`;
++  }));
++  app.get('/api/factory/mail/messages/:id', proxyJson((req) =>
++    `/v1/messages/${encodeURIComponent(String(req.params.id ?? ''))}`,
++  ));
++
++  app.get('/api/factory/mail/messages/:id/raw', async (req, res) => {
++    await proxyBinary(
++      res,
++      mailFetch,
++      `/v1/messages/${encodeURIComponent(String(req.params.id ?? ''))}/raw`,
++      'message/rfc822',
++    );
++  });
++
++  app.get('/api/factory/mail/messages/:id/attachments/:attachmentId', async (req, res) => {
++    await proxyBinary(
++      res,
++      mailFetch,
++      `/v1/messages/${encodeURIComponent(String(req.params.id ?? ''))}/attachments/${encodeURIComponent(String(req.params.attachmentId ?? ''))}`,
++      'application/octet-stream',
++    );
++  });
++
++  app.post('/api/factory/mail/sync', async (_req, res) => {
++    try {
++      const payload = await readJson(await mailFetch('/v1/sync', { method: 'POST' }));
++      res.json(payload);
++    } catch (caught) {
++      sendRouteError(res, caught);
++    }
++  });
++
++  app.post(
++    '/api/factory/mail/import',
++    express.raw({ type: ['message/rfc822', 'application/octet-stream'], limit: MAX_MAIL_BYTES }),
++    async (req, res) => {
++      try {
++        if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
++          return res.status(400).json({ error: 'An RFC822 .eml file is required' });
++        }
++        const payload = await readJson(await mailFetch('/v1/import', {
++          method: 'POST',
++          headers: { 'content-type': 'message/rfc822' },
++          body: req.body,
++        }));
++        res.json(payload);
++      } catch (caught) {
++        sendRouteError(res, caught);
++      }
++    },
++  );
++
++}
++
++async function proxyBinary(
++  res: Response,
++  mailFetch: (path: string, init?: RequestInit) => Promise<globalThis.Response>,
++  path: string,
++  fallbackContentType: string,
++): Promise<void> {
++  try {
++    const upstream = await mailFetch(path);
++    if (!upstream.ok) {
++      await readJson(upstream);
++      return;
++    }
++    const content = Buffer.from(await upstream.arrayBuffer());
++    res.setHeader('Content-Type', upstream.headers.get('content-type') ?? fallbackContentType);
++    const disposition = upstream.headers.get('content-disposition');
++    if (disposition) res.setHeader('Content-Disposition', disposition);
++    res.setHeader('Cache-Control', 'no-store');
++    res.setHeader('X-Content-Type-Options', 'nosniff');
++    res.send(content);
++  } catch (caught) {
++    sendRouteError(res, caught);
++  }
++}
++
++function sendRouteError(res: Response, caught: unknown): void {
++  const status = typeof (caught as any)?.status === 'number'
++    ? Math.min(599, Math.max(400, (caught as any).status))
++    : caught instanceof TypeError
++      ? 503
++      : 502;
++  const message = caught instanceof Error ? caught.message : 'Factory mail service failed';
++  res.status(status).json({ error: message.slice(0, 400) });
++}
+diff --git a/apps/daemon/src/server.ts b/apps/daemon/src/server.ts
+index b694311a1f95fdc41daa88ade483d1c7d45a19d8..32ffa4b31edbd162510aacd4579b6e9990cb203b 100644
+--- a/apps/daemon/src/server.ts
++++ b/apps/daemon/src/server.ts
+@@ -11,0 +12 @@ import multer from 'multer';
++import { registerFactoryMailRoutes } from './factory-mail-routes.js';
+@@ -2910,0 +2912,6 @@ export async function startServer({
++  if (factoryEdition) {
++    registerFactoryMailRoutes(app, {
++      mailBaseUrl: process.env.FACTORY_MAIL_URL ?? 'http://factory-mail-intake:7460',
++      internalToken: process.env.FACTORY_MAIL_INTERNAL_TOKEN ?? '',
++    });
++  }
+diff --git a/apps/daemon/tests/factory-mail-routes.test.ts b/apps/daemon/tests/factory-mail-routes.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d4d93fdc4707ec9939ebe67ed0528e5ec65fe367
+--- /dev/null
++++ b/apps/daemon/tests/factory-mail-routes.test.ts
+@@ -0,0 +1,90 @@
++import type { Server } from 'node:http';
++import express from 'express';
++import { afterEach, describe, expect, it, vi } from 'vitest';
++import { registerFactoryMailRoutes } from '../src/factory-mail-routes.js';
++
++const TOKEN = 'internal-test-token';
++let server: Server | null = null;
++
++afterEach(async () => {
++  vi.restoreAllMocks();
++  if (server) {
++    const active = server;
++    server = null;
++    await new Promise<void>((resolve) => active.close(() => resolve()));
++  }
++});
++
++async function start(fetchImpl: typeof fetch): Promise<string> {
++  const app = express();
++  registerFactoryMailRoutes(app, {
++    mailBaseUrl: 'http://factory-mail-intake:7460',
++    internalToken: TOKEN,
++    fetchImpl,
++  });
++  server = app.listen(0, '127.0.0.1');
++  await new Promise<void>((resolve) => server!.once('listening', resolve));
++  const address = server.address();
++  if (!address || typeof address === 'string') throw new Error('server did not bind');
++  return `http://127.0.0.1:${address.port}`;
++}
++
++const message = {
++  id: '4bdd9e30-e13e-45fd-b79e-9656d4f663c0',
++  subject: '製作依頼 J-204',
++  from: ['designer@example.jp'],
++  to: ['factory@example.test'],
++  cc: [],
++  receivedAt: '2026-07-12T00:00:00Z',
++  sentAt: '2026-07-11T18:04:05Z',
++  bodyText: '材質: SUS304',
++  rawSha256: 'a'.repeat(64),
++  status: 'new',
++  projectId: null,
++  attachments: [{
++    id: 'attachment-1',
++    name: '部品図.pdf',
++    storedName: `01-${'b'.repeat(12)}-部品図.pdf`,
++    mimeType: 'application/pdf',
++    size: 13,
++    sha256: 'b'.repeat(64),
++  }],
++};
++
++describe('Factory mail routes', () => {
++  it('proxies inbox reads without exposing the internal token', async () => {
++    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
++    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
++      const url = String(input);
++      calls.push({ url, init });
++      return Response.json({ messages: [message] });
++    }) as unknown as typeof fetch;
++    const base = await start(fetchMock);
++    const response = await fetch(`${base}/api/factory/mail/messages?limit=20`);
++    const responseText = await response.text();
++    expect(response.status).toBe(200);
++    expect(JSON.parse(responseText)).toEqual({ messages: [message] });
++    expect(calls).toHaveLength(1);
++    expect(calls[0]?.url).toBe('http://factory-mail-intake:7460/v1/messages?limit=20');
++    expect(new Headers(calls[0]?.init?.headers).get('authorization')).toBe(`Bearer ${TOKEN}`);
++    expect(responseText).not.toContain(TOKEN);
++  });
++
++  it('imports raw RFC822 bytes unchanged', async () => {
++    const raw = Buffer.from('From: client@example.test\r\nSubject: RFQ\r\n\r\nBody\r\n');
++    let observed: Buffer | null = null;
++    const fetchMock = vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
++      observed = Buffer.from(init?.body as Uint8Array);
++      return Response.json({ message });
++    }) as unknown as typeof fetch;
++    const base = await start(fetchMock);
++    const response = await fetch(`${base}/api/factory/mail/import`, {
++      method: 'POST',
++      headers: { 'content-type': 'message/rfc822' },
++      body: raw,
++    });
++    expect(response.status).toBe(200);
++    expect(observed).toEqual(raw);
++  });
++
++});
+diff --git a/apps/web/src/components/EntryNavRail.tsx b/apps/web/src/components/EntryNavRail.tsx
+index 65d6e70d1fe4bd1e7f9114b9900ab334ca9e7af4..24d0f6ab90176db86a32dcf53222edf680bb754d 100644
+--- a/apps/web/src/components/EntryNavRail.tsx
++++ b/apps/web/src/components/EntryNavRail.tsx
+@@ -19,0 +20 @@ export type EntryView =
++  | 'mail'
+@@ -162,0 +164,11 @@ export function EntryNavRail({
++        {SHINRAI_FACTORY_EDITION ? (
++          <NavButton
++            active={view === 'mail'}
++            ariaLabel={locale === 'ja' ? '受信トレイ' : 'Inbox'}
++            tooltip={locale === 'ja' ? '受信トレイ' : 'Inbox'}
++            onClick={() => selectView('mail')}
++            testId="entry-nav-mail"
++          >
++            <Icon name="mail" size={18} />
++          </NavButton>
++        ) : null}
+diff --git a/apps/web/src/components/EntryShell.tsx b/apps/web/src/components/EntryShell.tsx
+index 26e1cf42112f057931619642006ec9a8dbb8a70c..22e862bd7b354412be81182649f6d9c5dbb22ad1 100644
+--- a/apps/web/src/components/EntryShell.tsx
++++ b/apps/web/src/components/EntryShell.tsx
+@@ -118,0 +119 @@ import {
++import { FactoryMailView } from './FactoryMailView';
+@@ -1222,0 +1224,5 @@ export function EntryShell({
++            {SHINRAI_FACTORY_EDITION ? (
++              <div data-testid="entry-view-mail" data-active={view === 'mail' ? 'true' : 'false'} {...inactiveViewProps(view === 'mail')}>
++                <FactoryMailView active={view === 'mail'} />
++              </div>
++            ) : null}
+diff --git a/apps/web/src/components/FactoryMailView.module.css b/apps/web/src/components/FactoryMailView.module.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..62dfe6917c49d904eb7476489cbe5359801e68a1
+--- /dev/null
++++ b/apps/web/src/components/FactoryMailView.module.css
+@@ -0,0 +1,444 @@
++.root {
++  width: min(1440px, 100%);
++  margin: 0 auto;
++  padding: 24px 28px 40px;
++}
++
++.header {
++  min-height: 88px;
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 24px;
++  border-bottom: 1px solid var(--border);
++}
++
++.titleBlock {
++  min-width: 0;
++  display: flex;
++  align-items: baseline;
++  gap: 14px;
++}
++
++.eyebrow {
++  color: var(--accent);
++  font-size: 10px;
++  font-weight: 700;
++}
++
++.titleBlock h1 {
++  margin: 0;
++  color: var(--text-strong);
++  font-size: 28px;
++  font-weight: 700;
++  letter-spacing: 0;
++}
++
++.connection,
++.receivedBadge {
++  display: inline-flex;
++  align-items: center;
++  gap: 7px;
++  color: var(--text-muted);
++  font-size: 11px;
++  white-space: nowrap;
++}
++
++.connection > span {
++  width: 7px;
++  height: 7px;
++  border-radius: 50%;
++  background: var(--text-faint);
++}
++
++.connection[data-connected='true'] {
++  color: var(--green);
++}
++
++.connection[data-connected='true'] > span {
++  background: var(--green);
++}
++
++.actions {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++}
++
++.primaryButton,
++.secondaryButton {
++  min-height: 36px;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  gap: 8px;
++  padding: 0 13px;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  font: inherit;
++  font-size: 12px;
++  font-weight: 600;
++  cursor: pointer;
++}
++
++.primaryButton {
++  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
++  color: var(--bg);
++  background: var(--accent);
++}
++
++.secondaryButton {
++  color: var(--text-strong);
++  background: var(--bg-panel);
++}
++
++.primaryButton:disabled,
++.secondaryButton:disabled {
++  opacity: 0.45;
++  cursor: default;
++}
++
++.primaryButton:focus-visible,
++.secondaryButton:focus-visible,
++.messageRow:focus-visible,
++.attachmentRow:focus-visible,
++.evidenceFooter a:focus-visible {
++  outline: 2px solid var(--accent);
++  outline-offset: 2px;
++}
++
++.hiddenInput {
++  display: none;
++}
++
++.error {
++  min-height: 40px;
++  display: flex;
++  align-items: center;
++  margin-top: 12px;
++  padding: 0 13px;
++  border: 1px solid color-mix(in srgb, var(--red) 45%, var(--border));
++  border-radius: 6px;
++  color: var(--red);
++  background: color-mix(in srgb, var(--red) 7%, var(--bg));
++  font-size: 12px;
++}
++
++.workspace {
++  min-height: min(720px, calc(100vh - 220px));
++  display: grid;
++  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
++  margin-top: 20px;
++  border: 1px solid var(--border);
++  border-radius: 8px;
++  background: var(--bg-panel);
++  overflow: hidden;
++}
++
++.listPane {
++  min-width: 0;
++  border-right: 1px solid var(--border);
++  background: color-mix(in srgb, var(--bg-panel) 80%, var(--bg));
++}
++
++.listHeader,
++.sectionHeader {
++  min-height: 45px;
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 12px;
++  padding: 0 16px;
++  border-bottom: 1px solid var(--border);
++  color: var(--text-muted);
++  font-size: 11px;
++  font-weight: 650;
++}
++
++.messageList {
++  max-height: min(675px, calc(100vh - 265px));
++  overflow: auto;
++}
++
++.messageRow {
++  width: 100%;
++  min-height: 116px;
++  display: grid;
++  gap: 6px;
++  padding: 14px 16px;
++  border: 0;
++  border-bottom: 1px solid var(--border);
++  border-radius: 0;
++  color: var(--text-muted);
++  background: transparent;
++  font: inherit;
++  text-align: left;
++  cursor: pointer;
++}
++
++.messageRow:hover {
++  background: color-mix(in srgb, var(--accent) 5%, var(--bg-panel));
++}
++
++.messageRow[data-selected='true'] {
++  box-shadow: inset 3px 0 0 var(--accent);
++  background: color-mix(in srgb, var(--accent) 9%, var(--bg-panel));
++}
++
++.sender,
++.subject,
++.preview {
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.sender {
++  color: var(--text-strong);
++  font-size: 12px;
++  font-weight: 650;
++}
++
++.subject {
++  color: var(--text-strong);
++  font-size: 13px;
++}
++
++.preview {
++  font-size: 11px;
++}
++
++.rowMeta {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 10px;
++  color: var(--text-faint);
++  font-size: 10px;
++}
++
++.attachmentCount {
++  display: inline-flex;
++  align-items: center;
++  gap: 4px;
++}
++
++.listState,
++.detailState {
++  min-height: 180px;
++  display: grid;
++  place-items: center;
++  color: var(--text-faint);
++  font-size: 12px;
++}
++
++.detailPane {
++  min-width: 0;
++  display: flex;
++  flex-direction: column;
++  background: var(--bg-panel);
++}
++
++.messageHeader {
++  padding: 24px 28px 20px;
++  border-bottom: 1px solid var(--border);
++}
++
++.messageTitleRow {
++  display: flex;
++  align-items: flex-start;
++  justify-content: space-between;
++  gap: 20px;
++}
++
++.messageTitleRow h2 {
++  min-width: 0;
++  margin: 0;
++  overflow-wrap: anywhere;
++  color: var(--text-strong);
++  font-size: 20px;
++  font-weight: 680;
++  line-height: 1.35;
++  letter-spacing: 0;
++}
++
++.receivedBadge {
++  min-height: 24px;
++  padding: 0 8px;
++  border: 1px solid var(--border);
++  border-radius: 5px;
++  background: var(--bg);
++}
++
++.envelope {
++  display: grid;
++  gap: 7px;
++  margin: 18px 0 0;
++  font-size: 11px;
++}
++
++.envelope > div {
++  display: grid;
++  grid-template-columns: 72px minmax(0, 1fr);
++  gap: 12px;
++}
++
++.envelope dt {
++  color: var(--text-faint);
++}
++
++.envelope dd {
++  min-width: 0;
++  margin: 0;
++  overflow-wrap: anywhere;
++  color: var(--text-muted);
++}
++
++.body {
++  flex: 1;
++  min-height: 220px;
++  padding: 28px;
++  white-space: pre-wrap;
++  overflow-wrap: anywhere;
++  color: var(--text-strong);
++  font-size: 13px;
++  line-height: 1.7;
++}
++
++.evidenceSection {
++  border-top: 1px solid var(--border);
++}
++
++.sectionHeader h3 {
++  margin: 0;
++  color: var(--text-strong);
++  font-size: 12px;
++  font-weight: 650;
++}
++
++.attachmentList {
++  display: grid;
++}
++
++.attachmentRow {
++  min-height: 60px;
++  display: grid;
++  grid-template-columns: 34px minmax(0, 1fr) 18px;
++  align-items: center;
++  gap: 12px;
++  padding: 9px 16px;
++  border-bottom: 1px solid var(--border);
++  color: var(--text-muted);
++  text-decoration: none;
++}
++
++.attachmentRow:hover {
++  background: color-mix(in srgb, var(--accent) 5%, var(--bg-panel));
++}
++
++.fileIcon {
++  width: 32px;
++  height: 32px;
++  display: grid;
++  place-items: center;
++  border: 1px solid var(--border);
++  border-radius: 5px;
++  color: var(--accent);
++  background: var(--bg);
++}
++
++.fileName {
++  min-width: 0;
++  display: grid;
++  gap: 3px;
++}
++
++.fileName strong,
++.fileName span {
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++.fileName strong {
++  color: var(--text-strong);
++  font-size: 12px;
++}
++
++.fileName span {
++  color: var(--text-faint);
++  font-size: 10px;
++}
++
++.evidenceFooter {
++  min-height: 48px;
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 18px;
++  padding: 0 16px;
++  border-top: 1px solid var(--border);
++  color: var(--text-faint);
++  font-size: 10px;
++}
++
++.evidenceFooter a {
++  display: inline-flex;
++  align-items: center;
++  gap: 6px;
++  color: var(--text-muted);
++  text-decoration: none;
++}
++
++@media (max-width: 820px) {
++  .root {
++    padding: 18px 14px 30px;
++  }
++
++  .header,
++  .titleBlock {
++    align-items: flex-start;
++  }
++
++  .header {
++    flex-direction: column;
++    padding: 12px 0 16px;
++  }
++
++  .titleBlock {
++    flex-wrap: wrap;
++  }
++
++  .actions,
++  .actions button {
++    width: 100%;
++  }
++
++  .workspace {
++    display: block;
++    min-height: 0;
++  }
++
++  .listPane {
++    border-right: 0;
++    border-bottom: 1px solid var(--border);
++  }
++
++  .messageList {
++    max-height: 310px;
++  }
++
++  .messageHeader,
++  .body {
++    padding: 20px;
++  }
++
++  .messageTitleRow {
++    display: grid;
++  }
++
++  .receivedBadge {
++    width: fit-content;
++  }
++}
+diff --git a/apps/web/src/components/FactoryMailView.tsx b/apps/web/src/components/FactoryMailView.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..626d708d3e172cfc625ebd4c8dcc067bcccd7ac8
+--- /dev/null
++++ b/apps/web/src/components/FactoryMailView.tsx
+@@ -0,0 +1,338 @@
++import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
++import { useI18n } from '../i18n';
++import { Icon } from './Icon';
++import styles from './FactoryMailView.module.css';
++
++type MailSummary = {
++  id: string;
++  source: 'imap' | 'import';
++  mailboxId: string;
++  messageId: string;
++  rawSha256: string;
++  receivedAt: string;
++  sentAt: string;
++  from: string[];
++  to: string[];
++  cc: string[];
++  subject: string;
++  bodyText: string;
++  status: 'new' | 'promoted';
++  projectId: string | null;
++  attachmentCount: number;
++};
++
++type MailAttachment = {
++  id: string;
++  ordinal: number;
++  name: string;
++  storedName: string;
++  mimeType: string;
++  disposition: string;
++  size: number;
++  sha256: string;
++};
++
++type MailDetail = MailSummary & { attachments: MailAttachment[] };
++
++type MailStatus = {
++  messageCount: number;
++  newCount: number;
++  rejectedCount: number;
++  imapConfigured: boolean;
++  mailbox: string | null;
++  syncInProgress: boolean;
++};
++
++const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
++
++async function jsonResponse<T>(response: Response): Promise<T> {
++  const payload = await response.json().catch(() => null) as any;
++  if (!response.ok) {
++    throw new Error(typeof payload?.error === 'string' ? payload.error : `HTTP ${response.status}`);
++  }
++  return payload as T;
++}
++
++function formatBytes(value: number, locale: string): string {
++  if (value < 1024) return `${value} B`;
++  if (value < 1024 * 1024) return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value / 1024)} KB`;
++  return `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(value / (1024 * 1024))} MB`;
++}
++
++function senderLabel(message: MailSummary): string {
++  return message.from[0] || 'Unknown sender';
++}
++
++interface Props {
++  active: boolean;
++}
++
++export function FactoryMailView({ active }: Props) {
++  const { locale } = useI18n();
++  const ja = locale === 'ja';
++  const language = ja ? 'ja-JP' : 'en-US';
++  const fileInputRef = useRef<HTMLInputElement | null>(null);
++  const [status, setStatus] = useState<MailStatus | null>(null);
++  const [messages, setMessages] = useState<MailSummary[]>([]);
++  const [selectedId, setSelectedId] = useState<string | null>(null);
++  const [detail, setDetail] = useState<MailDetail | null>(null);
++  const [loading, setLoading] = useState(false);
++  const [detailLoading, setDetailLoading] = useState(false);
++  const [working, setWorking] = useState<'sync' | 'import' | null>(null);
++  const [error, setError] = useState<string | null>(null);
++
++  const loadInbox = useCallback(async (signal?: AbortSignal) => {
++    setLoading(true);
++    try {
++      const [statusPayload, messagesPayload] = await Promise.all([
++        jsonResponse<MailStatus>(await fetch('/api/factory/mail/status', { cache: 'no-store', signal })),
++        jsonResponse<{ messages: MailSummary[] }>(await fetch('/api/factory/mail/messages?limit=100', { cache: 'no-store', signal })),
++      ]);
++      setStatus(statusPayload);
++      setMessages(messagesPayload.messages);
++      setSelectedId((current) =>
++        current && messagesPayload.messages.some((message) => message.id === current)
++          ? current
++          : messagesPayload.messages[0]?.id ?? null,
++      );
++      setError(null);
++    } catch (caught) {
++      if ((caught as Error).name !== 'AbortError') {
++        setError(caught instanceof Error ? caught.message : 'Mail service unavailable');
++      }
++    } finally {
++      setLoading(false);
++    }
++  }, []);
++
++  useEffect(() => {
++    if (!active) return;
++    const controller = new AbortController();
++    void loadInbox(controller.signal);
++    const timer = window.setInterval(() => void loadInbox(controller.signal), 15_000);
++    return () => {
++      window.clearInterval(timer);
++      controller.abort();
++    };
++  }, [active, loadInbox]);
++
++  useEffect(() => {
++    if (!active || !selectedId) {
++      setDetail(null);
++      return;
++    }
++    const controller = new AbortController();
++    setDetailLoading(true);
++    fetch(`/api/factory/mail/messages/${encodeURIComponent(selectedId)}`, {
++      cache: 'no-store',
++      signal: controller.signal,
++    })
++      .then((response) => jsonResponse<{ message: MailDetail }>(response))
++      .then((payload) => {
++        setDetail(payload.message);
++        setError(null);
++      })
++      .catch((caught) => {
++        if ((caught as Error).name !== 'AbortError') {
++          setError(caught instanceof Error ? caught.message : 'Message unavailable');
++        }
++      })
++      .finally(() => setDetailLoading(false));
++    return () => controller.abort();
++  }, [active, selectedId]);
++
++  const selectedSummary = useMemo(
++    () => messages.find((message) => message.id === selectedId) ?? null,
++    [messages, selectedId],
++  );
++
++  const synchronize = async () => {
++    setWorking('sync');
++    try {
++      await jsonResponse(await fetch('/api/factory/mail/sync', { method: 'POST' }));
++      await loadInbox();
++      setError(null);
++    } catch (caught) {
++      setError(caught instanceof Error ? caught.message : 'Synchronization failed');
++    } finally {
++      setWorking(null);
++    }
++  };
++
++  const importMail = async (file: File) => {
++    if (file.size < 1 || file.size > MAX_IMPORT_BYTES) {
++      setError(ja ? 'EML ファイルは 20 MB 以下にしてください。' : 'The EML file must be 20 MB or smaller.');
++      return;
++    }
++    setWorking('import');
++    try {
++      const payload = await jsonResponse<{ message: MailSummary }>(await fetch('/api/factory/mail/import', {
++        method: 'POST',
++        headers: { 'content-type': 'message/rfc822' },
++        body: await file.arrayBuffer(),
++      }));
++      await loadInbox();
++      setSelectedId(payload.message.id);
++      setError(null);
++    } catch (caught) {
++      setError(caught instanceof Error ? caught.message : 'Import failed');
++    } finally {
++      setWorking(null);
++      if (fileInputRef.current) fileInputRef.current.value = '';
++    }
++  };
++
++  const dateFormatter = useMemo(
++    () => new Intl.DateTimeFormat(language, { dateStyle: 'medium', timeStyle: 'short' }),
++    [language],
++  );
++  const formatDate = (value: string) => {
++    const date = new Date(value);
++    return Number.isNaN(date.getTime()) ? value : dateFormatter.format(date);
++  };
++
++  return (
++    <div className={styles.root} data-testid="factory-mail-view">
++      <header className={styles.header}>
++        <div className={styles.titleBlock}>
++          <span className={styles.eyebrow}>SHINRAI FACTORY</span>
++          <h1>{ja ? '受信トレイ' : 'Inbox'}</h1>
++          <span className={styles.connection} data-connected={status?.imapConfigured ? 'true' : undefined}>
++            <span aria-hidden />
++            {status?.imapConfigured
++              ? status.mailbox
++              : ja ? 'インポートモード' : 'Import mode'}
++          </span>
++        </div>
++        <div className={styles.actions}>
++          <input
++            ref={fileInputRef}
++            type="file"
++            accept=".eml,message/rfc822"
++            className={styles.hiddenInput}
++            onChange={(event) => {
++              const file = event.target.files?.[0];
++              if (file) void importMail(file);
++            }}
++          />
++          <button
++            type="button"
++            className={styles.secondaryButton}
++            onClick={() => fileInputRef.current?.click()}
++            disabled={working !== null}
++          >
++            <Icon name="upload" size={16} />
++            {working === 'import' ? (ja ? '取込中' : 'Importing') : (ja ? 'EML 取込' : 'Import EML')}
++          </button>
++          <button
++            type="button"
++            className={styles.primaryButton}
++            onClick={() => void synchronize()}
++            disabled={working !== null || !status?.imapConfigured}
++          >
++            <Icon name={working === 'sync' ? 'spinner' : 'refresh'} size={16} />
++            {working === 'sync' ? (ja ? '同期中' : 'Syncing') : (ja ? '同期' : 'Sync')}
++          </button>
++        </div>
++      </header>
++
++      {error ? <div className={styles.error} role="alert">{error}</div> : null}
++
++      <div className={styles.workspace}>
++        <section className={styles.listPane} aria-label={ja ? 'メール一覧' : 'Messages'}>
++          <div className={styles.listHeader}>
++            <span>{ja ? '受信' : 'Received'}</span>
++            <span>{status?.messageCount ?? messages.length}</span>
++          </div>
++          <div className={styles.messageList}>
++            {loading && messages.length === 0 ? (
++              <div className={styles.listState}>{ja ? '読込中' : 'Loading'}</div>
++            ) : messages.length === 0 ? (
++              <div className={styles.listState}>{ja ? 'メールはありません' : 'No messages'}</div>
++            ) : messages.map((message) => (
++              <button
++                key={message.id}
++                type="button"
++                className={styles.messageRow}
++                data-selected={message.id === selectedId ? 'true' : undefined}
++                onClick={() => setSelectedId(message.id)}
++              >
++                <span className={styles.sender}>{senderLabel(message)}</span>
++                <span className={styles.subject}>{message.subject}</span>
++                <span className={styles.preview}>{message.bodyText || (ja ? '本文なし' : 'No message body')}</span>
++                <span className={styles.rowMeta}>
++                  <span>{formatDate(message.receivedAt)}</span>
++                  {message.attachmentCount > 0 ? (
++                    <span className={styles.attachmentCount} aria-label={ja ? `${message.attachmentCount} 件の添付` : `${message.attachmentCount} attachments`}>
++                      <Icon name="attach" size={13} />
++                      {message.attachmentCount}
++                    </span>
++                  ) : null}
++                </span>
++              </button>
++            ))}
++          </div>
++        </section>
++
++        <section className={styles.detailPane} aria-label={ja ? 'メール詳細' : 'Message detail'}>
++          {detailLoading && !detail ? (
++            <div className={styles.detailState}>{ja ? '読込中' : 'Loading'}</div>
++          ) : detail && selectedSummary ? (
++            <>
++              <header className={styles.messageHeader}>
++                <div className={styles.messageTitleRow}>
++                  <h2>{detail.subject}</h2>
++                  <span className={styles.receivedBadge}>{ja ? '受信済み' : 'Received'}</span>
++                </div>
++                <dl className={styles.envelope}>
++                  <div><dt>{ja ? '差出人' : 'From'}</dt><dd>{detail.from.join(', ') || '-'}</dd></div>
++                  <div><dt>{ja ? '宛先' : 'To'}</dt><dd>{detail.to.join(', ') || '-'}</dd></div>
++                  {detail.cc.length > 0 ? <div><dt>Cc</dt><dd>{detail.cc.join(', ')}</dd></div> : null}
++                  <div><dt>{ja ? '受信日時' : 'Received'}</dt><dd>{formatDate(detail.receivedAt)}</dd></div>
++                </dl>
++              </header>
++
++              <div className={styles.body}>{detail.bodyText || (ja ? '本文はありません。' : 'No message body.')}</div>
++
++              <section className={styles.evidenceSection}>
++                <div className={styles.sectionHeader}>
++                  <h3>{ja ? '添付ファイル' : 'Attachments'}</h3>
++                  <span>{detail.attachments.length}</span>
++                </div>
++                {detail.attachments.length > 0 ? (
++                  <div className={styles.attachmentList}>
++                    {detail.attachments.map((attachment) => (
++                      <a
++                        key={attachment.id}
++                        className={styles.attachmentRow}
++                        href={`/api/factory/mail/messages/${encodeURIComponent(detail.id)}/attachments/${encodeURIComponent(attachment.id)}`}
++                        download={attachment.name}
++                      >
++                        <span className={styles.fileIcon}><Icon name="file-text" size={18} /></span>
++                        <span className={styles.fileName}>
++                          <strong>{attachment.name}</strong>
++                          <span>{attachment.mimeType} · {formatBytes(attachment.size, language)}</span>
++                        </span>
++                        <Icon name="download" size={16} />
++                      </a>
++                    ))}
++                  </div>
++                ) : null}
++              </section>
++
++              <footer className={styles.evidenceFooter}>
++                <span>SHA-256 {detail.rawSha256.slice(0, 16)}…</span>
++                <a href={`/api/factory/mail/messages/${encodeURIComponent(detail.id)}/raw`} download={`${detail.id}.eml`}>
++                  <Icon name="download" size={14} />
++                  {ja ? '原文を保存' : 'Download source'}
++                </a>
++              </footer>
++            </>
++          ) : (
++            <div className={styles.detailState}>{ja ? 'メールを選択' : 'Select a message'}</div>
++          )}
++        </section>
++      </div>
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/Icon.tsx b/apps/web/src/components/Icon.tsx
+index 8f1c80802bee5b123934a47cc9296291a7c1c7bd..80adf6a0ae9562132e9e58dd2ef5ec565fcdc61d 100644
+--- a/apps/web/src/components/Icon.tsx
++++ b/apps/web/src/components/Icon.tsx
+@@ -50,0 +51 @@ export type IconName =
++  | 'mail'
+@@ -477,0 +479,7 @@ export function Icon({ name, size = 14, strokeWidth = 1.6, ...rest }: Props) {
++    case 'mail':
++      return (
++        <svg {...common}>
++          <rect x="3" y="5" width="18" height="14" rx="2" />
++          <path d="m3 7 9 6 9-6" />
++        </svg>
++      );
+diff --git a/apps/web/src/components/WorkspaceTabsBar.tsx b/apps/web/src/components/WorkspaceTabsBar.tsx
+index 172f1b6d82e12af602c57ef4b8301fd87b6e85ab..4e548f486aa604bcf89eeec7479b6f4d50577b56 100644
+--- a/apps/web/src/components/WorkspaceTabsBar.tsx
++++ b/apps/web/src/components/WorkspaceTabsBar.tsx
+@@ -480,2 +480,2 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false
+-    () => state.tabs.map((tab) => displayTabFor(tab, projectById, t)),
+-    [state.tabs, projectById, t],
++    () => state.tabs.map((tab) => displayTabFor(tab, projectById, t, factoryJapanese)),
++    [state.tabs, projectById, t, factoryJapanese],
+@@ -960 +960 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false
+-          const display = displayTabById.get(tab.id) ?? displayTabFor(tab, projectById, t);
++          const display = displayTabById.get(tab.id) ?? displayTabFor(tab, projectById, t, factoryJapanese);
+@@ -1121 +1121 @@ export function WorkspaceTabsBar({ route, projects, onboardingCompleted = false
+-                ?? displayTabFor(previewTab, projectById, t);
++                ?? displayTabFor(previewTab, projectById, t, factoryJapanese);
+@@ -1178,0 +1179 @@ function displayTabFor(
++  factoryJapanese = false,
+@@ -1200,0 +1202 @@ function displayTabFor(
++    mail: factoryJapanese ? '受信トレイ' : 'Inbox',
+@@ -1211,0 +1214 @@ function displayTabFor(
++    mail: 'mail',
+diff --git a/apps/web/src/router.ts b/apps/web/src/router.ts
+index eaf91247a631090c9bf02f634da5b2971869ccf0..9f7569907bc2e8ce0d52b1266340a27a80fb3815 100644
+--- a/apps/web/src/router.ts
++++ b/apps/web/src/router.ts
+@@ -15,0 +16 @@ export type EntryHomeView =
++  | 'mail'
+@@ -62,0 +64,3 @@ export function parseRoute(
++    if (parts[0] === 'mail') {
++      return { kind: 'home', view: 'mail' };
++    }
+@@ -150,0 +155 @@ export function buildPath(
++    if (route.view === 'mail') return factoryEdition ? '/mail' : '/';
+diff --git a/apps/web/tests/components/FactoryMailView.test.tsx b/apps/web/tests/components/FactoryMailView.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..898ecd860fe5ff8752a739874facbeea40a1fb92
+--- /dev/null
++++ b/apps/web/tests/components/FactoryMailView.test.tsx
+@@ -0,0 +1,119 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen, waitFor } from '@testing-library/react';
++import { afterEach, describe, expect, it, vi } from 'vitest';
++import { FactoryMailView } from '../../src/components/FactoryMailView';
++import { I18nProvider } from '../../src/i18n';
++
++const summary = {
++  id: 'message-1',
++  source: 'import',
++  mailboxId: 'manual-import',
++  messageId: '<rfq@example.jp>',
++  rawSha256: 'abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890',
++  receivedAt: '2026-07-13T00:00:00Z',
++  sentAt: '2026-07-12T23:50:00Z',
++  from: ['design@example.jp'],
++  to: ['factory@example.test'],
++  cc: [],
++  subject: '製作依頼 J-204',
++  bodyText: '材質 SUS304、図面を添付します。',
++  status: 'new',
++  projectId: null,
++  attachmentCount: 1,
++} as const;
++
++function installFetch(imapConfigured = true) {
++  const fetchMock = vi.fn(async (input: string | URL | Request) => {
++    const url = String(input);
++    if (url === '/api/factory/mail/status') {
++      return Response.json({
++        messageCount: 1,
++        newCount: 1,
++        rejectedCount: 0,
++        imapConfigured,
++        mailbox: imapConfigured ? 'de***@example.jp' : null,
++        syncInProgress: false,
++      });
++    }
++    if (url.startsWith('/api/factory/mail/messages?')) {
++      return Response.json({ messages: [summary] });
++    }
++    if (url === '/api/factory/mail/messages/message-1') {
++      return Response.json({
++        message: {
++          ...summary,
++          attachments: [{
++            id: 'attachment-1',
++            ordinal: 1,
++            name: '部品図.pdf',
++            storedName: '01-deadbeef0000-部品図.pdf',
++            mimeType: 'application/pdf',
++            disposition: 'attachment',
++            size: 2048,
++            sha256: 'deadbeef'.repeat(8),
++          }],
++        },
++      });
++    }
++    throw new Error(`unexpected fetch: ${url}`);
++  }) as unknown as typeof fetch;
++  vi.stubGlobal('fetch', fetchMock);
++  return fetchMock;
++}
++
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++});
++
++describe('FactoryMailView', () => {
++  it('renders a compact evidence inbox and exact attachment links', async () => {
++    installFetch();
++    render(
++      <I18nProvider initial="en">
++        <FactoryMailView active />
++      </I18nProvider>,
++    );
++
++    expect(screen.getByRole('heading', { name: 'Inbox' })).toBeVisible();
++    expect(await screen.findByText('製作依頼 J-204')).toBeVisible();
++    expect(await screen.findByText('部品図.pdf')).toBeVisible();
++    expect(screen.getByText('de***@example.jp')).toBeVisible();
++
++    const attachment = screen.getByRole('link', { name: /部品図\.pdf/ });
++    expect(attachment).toHaveAttribute(
++      'href',
++      '/api/factory/mail/messages/message-1/attachments/attachment-1',
++    );
++    expect(screen.getByRole('link', { name: 'Download source' })).toHaveAttribute(
++      'href',
++      '/api/factory/mail/messages/message-1/raw',
++    );
++  });
++
++  it('keeps Japanese mode Japanese-only', async () => {
++    installFetch(false);
++    render(
++      <I18nProvider initial="ja">
++        <FactoryMailView active />
++      </I18nProvider>,
++    );
++
++    expect(screen.getByRole('heading', { name: '受信トレイ' })).toBeVisible();
++    expect(screen.getByText('インポートモード')).toBeVisible();
++    await screen.findByText('部品図.pdf');
++    expect(screen.queryByRole('heading', { name: 'Inbox' })).not.toBeInTheDocument();
++    expect(screen.getByRole('button', { name: '同期' })).toBeDisabled();
++  });
++
++  it('does not poll while the view is inactive', async () => {
++    const fetchMock = installFetch();
++    render(
++      <I18nProvider initial="en">
++        <FactoryMailView active={false} />
++      </I18nProvider>,
++    );
++    await waitFor(() => expect(fetchMock).not.toHaveBeenCalled());
++  });
++});
+diff --git a/apps/web/tests/factory-edition-router.test.ts b/apps/web/tests/factory-edition-router.test.ts
+index 5164a2e2e3ee546ac7693240edf2780f8af05ba0..89b17fc7ff194a30928e37927ea6583899c43cdc 100644
+--- a/apps/web/tests/factory-edition-router.test.ts
++++ b/apps/web/tests/factory-edition-router.test.ts
+@@ -5,0 +6 @@ describe('Factory edition routes', () => {
++    expect(buildPath({ kind: 'home', view: 'mail' }, true)).toBe('/mail');
+@@ -7,0 +9 @@ describe('Factory edition routes', () => {
++    expect(parseRoute('/mail', true)).toEqual({ kind: 'home', view: 'mail' });

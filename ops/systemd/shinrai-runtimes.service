@@ -1,5 +1,5 @@
-# shinrai-runtimes.service — bring the hermes agent runtimes (corporate :8801,
-# education :8802, factory :8805) up after boot. Producer: SHRISTYVERSE G.K (JAPAN).
+# shinrai-runtimes.service — bring the Core hermes agent runtimes (corporate
+# :8801 and education :8802) up after boot. Producer: SHRISTYVERSE G.K (JAPAN).
 #
 # The docker planes (llm-stack, product, OCR) self-heal via restart policies;
 # the hermes gateways are host processes and need this unit. It runs the same
@@ -10,7 +10,7 @@
 #   cp /home/dev/projects/shinrai-ws/ops/systemd/shinrai-runtimes.service /etc/systemd/system/
 #   systemctl daemon-reload && systemctl enable --now shinrai-runtimes.service
 [Unit]
-Description=SHINRAI hermes agent runtimes (corporate/education/factory)
+Description=SHINRAI Core hermes agent runtimes (corporate/education)
 After=docker.service network-online.target
 Wants=docker.service
 

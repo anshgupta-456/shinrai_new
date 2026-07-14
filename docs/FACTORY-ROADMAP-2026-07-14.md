@@ -1,0 +1,76 @@
+# Factory Release Roadmap - 2026-07-14
+
+## Release Position
+
+Factory is a standalone, pinned Open Design edition with a secure mail-to-project
+foundation. The accepted source slices are integrated and locally verified. This
+release is an intake and filing foundation, not a production CAD system.
+
+## Completed In The Mainline Candidate
+
+- Open Design `0.14.2` is pinned at commit
+  `4567a0d57557b29eb79ef1f7a40826f2b801d982`; SHINRAI changes are reproducible
+  edition patches rather than edits to the upstream submodule.
+- Factory is isolated from Corporate and Education, with its own deployment,
+  data, backup, health, and egress boundaries.
+- The active product surface is limited to Drawing review, Design workspace,
+  and Engineering review. Manufacturing exports and unverified 3D claims remain
+  disabled.
+- Mail intake preserves byte-exact RFC822 evidence and content-addressed
+  attachments. Replay is idempotent and malformed or oversized input is bounded.
+- Provider-neutral mail contracts include Gmail history/full-sync behavior and a
+  Graph-compatible test adapter. Live provider credentials are not yet qualified.
+- A relational client/project catalog owns business identity. Explainable sender,
+  domain, and project-alias candidates are generated, but assignment requires a
+  human compare-and-swap confirmation.
+- Confirmed filing creates immutable, message-specific OS-like paths and emits
+  metadata-fenced evidence records.
+- Promotion is crash-atomic: business state and queue publication cannot expose a
+  partially promoted attachment.
+- English-only and Japanese-only product modes remain explicit.
+
+## Verification Completed
+
+- Factory Python mail, routing, and promotion suite: 72 passed.
+- Factory deployment/helper Node suite: 13 passed.
+- Operator verifier: 6 passed.
+- Core auth boundary focused gate: passed.
+- Project layout, Bash syntax, and `git diff --check`: passed.
+- The four edition patches apply to the exact Open Design pin with
+  `--unidiff-zero --recount --whitespace=error-all`.
+
+These are source and reconstruction gates. The integrated release has not yet
+completed the canonical workstation deploy, restore drill, or live-provider and
+browser acceptance pass.
+
+## Not Completed Or Not Accepted
+
+| Gate | Current state | Acceptance requirement |
+| --- | --- | --- |
+| Evidence frontier integration | The independently accepted evidence branch conflicts semantically with the accepted promotion schema and is not merged. | One combined schema and migration, committed-only queue semantics, provenance tests, and an independent rereview. |
+| Human approval signer | Rejected: a Basic Auth principal can be remapped through mutable ACL state, and export checks do not bind all routing/promotion actors. | Immutable human principal, isolated signer, complete source/evidence hash binding, revocation tests, and cross-actor export validation. |
+| Release hardening | Rejected: locale/string compatibility, global raw-path ordering, and BOM preservation defects remain. | Fix all three findings and rerun backup, rollback, migration, and strict-v3 compatibility tests. |
+| CI release gate | Focused corrections pass, but the full Core, Factory, hosted, and browser matrix was not completed or committed. | One reproducible required workflow on the exact release SHA, including failure-identity tests. |
+| Live mail providers | Gmail OAuth is credential-ready; Graph is contract-tested only. | Gmail history/push and Graph delta qualification with cursor recovery, replay, and least-privilege evidence. |
+| GBrain v2 | Queue records exist; no active metadata-filtered index worker is claimed. | Idempotent worker, tenant/client/project filters, deletion policy, retrieval provenance, and zero cross-client leakage. |
+| Page understanding | No accepted page-ordered OCR/VLM review pipeline in the reset product. | Page-by-page evidence ledger, editable reconstruction, uncertainty display, review hash, and corpus evaluation. |
+| Deterministic CAD | Not present in the reset product. | Confirmed SketchIR, constraint validation, deterministic B-rep generation, STEP/DXF validation, and zero-false-ready corpus gate. |
+| Quotations | Deliberately future scope. | Client-approved rules, templates, costing inputs, approval policy, and audit trail. |
+
+## Delivery Sequence
+
+1. Combine evidence provenance and crash-atomic promotion into one reviewed schema.
+2. Replace mutable operator identity with an isolated, immutable approval signer.
+3. Repair release hardening and make the exact-SHA CI matrix mandatory.
+4. Deploy that SHA to the canonical workstation; prove backup, restore, rollback,
+   desktop/mobile, English/Japanese, and live mailbox behavior.
+5. Activate GBrain v2 indexing and page-ordered document review with labeled
+   routing and extraction gates.
+6. Add deterministic CAD only after operator-confirmed geometry can pass corpus
+   topology and dimension checks. Add quotation rules last.
+
+## Product Rule
+
+No model output becomes business truth, project assignment, human approval, or
+manufacturing geometry without deterministic evidence binding and the required
+human checkpoint. Confidence labels cannot substitute for those gates.

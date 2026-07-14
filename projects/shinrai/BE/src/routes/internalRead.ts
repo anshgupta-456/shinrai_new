@@ -58,7 +58,7 @@ function requireServiceNs(req: Request, res: Response, next: NextFunction): void
     }
     const tenant = req.header("x-shinrai-tenant") ?? "";
     const product = req.header("x-shinrai-product") ?? "";
-    if (!tenant || (product !== "corporate" && product !== "education" && product !== "factory")) {
+    if (!tenant || (product !== "corporate" && product !== "education")) {
         res.status(422).json({ error: "tenant/product headers required" });
         return;
     }

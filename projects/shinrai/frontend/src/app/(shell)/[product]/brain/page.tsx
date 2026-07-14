@@ -25,28 +25,17 @@ function BrainPageInner() {
     const q = params.get("q") ?? undefined;
     const [selected, setSelected] = useState<BrainSearchResult | null>(null);
     const education = product === "education";
-    const factory = product === "factory";
     const gapPrompt = education
         ? messages.agentBrainEducationGapPrompt
-        : factory
-          ? messages.agentBrainFactoryGapPrompt
-          : messages.agentBrainGapPrompt;
+        : messages.agentBrainGapPrompt;
 
     return (
         <div className="flex h-full min-h-0 flex-col">
             <PageHeader
                 title={messages.brain}
-                variant={factory ? "compact" : "default"}
-                subtitle={
-                    factory
-                        ? undefined
-                        : education
-                        ? messages.brainEducationHint
-                        : messages.brainCorporateHint
-                }
+                subtitle={education ? messages.brainEducationHint : messages.brainCorporateHint}
             />
-            {!factory && (
-                <div className="page-cockpit-rail shrink-0">
+            <div className="page-cockpit-rail shrink-0">
                     <AgentBriefing
                         page="brain"
                         status={
@@ -100,14 +89,13 @@ function BrainPageInner() {
                             },
                         ]}
                     />
-                </div>
-            )}
+            </div>
             <div
                 className="page-cockpit-scroll min-h-0 flex-1 space-y-5"
                 aria-label={messages.brain}
             >
-                <BrainSearch onSelect={setSelected} initialQuery={q} key={q ?? "_"} minimal={factory} />
-                {!factory && <MemoryPanel />}
+                <BrainSearch onSelect={setSelected} initialQuery={q} key={q ?? "_"} />
+                <MemoryPanel />
             </div>
             <AssistantDock
                 page="brain"

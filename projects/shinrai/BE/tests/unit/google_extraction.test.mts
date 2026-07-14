@@ -48,7 +48,6 @@ import assert from "node:assert/strict";
 //    singletons) load. Order matters: these must be set before the dynamic
 //    imports below. ──────────────────────────────────────────────────────────
 process.env.SHINRAI_DB_PATH = ":memory:";
-delete process.env.SHINRAI_ALLOW_DEV_LOGIN; // no bcrypt dev-login seeding
 // Force the agent runtime to be "unavailable" for BOTH products so the real
 // runChatTurn throws synchronously → the fail-soft branch is exercised with no
 // network. (driveCalendarSuggestion's catch handles AgentRuntimeUnavailable.)

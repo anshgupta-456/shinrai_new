@@ -131,7 +131,7 @@ const server = app.listen(0, "127.0.0.1");
 await new Promise((r) => server.on("listening", r));
 const BE = `http://127.0.0.1:${server.address().port}`;
 
-const token = jwt.sign({ sub: "tenant-corp" }, JWT_SECRET, { algorithm: "HS256", expiresIn: "1h" });
+const token = jwt.sign({ sub: "tenant-corp", scope: "shinrai:ops:corporate" }, JWT_SECRET, { algorithm: "HS256", expiresIn: "1h" });
 const H = {
     Authorization: `Bearer ${token}`,
     "x-shinrai-product": "corporate",

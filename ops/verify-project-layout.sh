@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PRODUCTS=(Corporate Factory Education)
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+CORE_PRODUCTS=(Corporate Education)
 SURFACES=(FE BE AI Infra Docs)
 
 fail() {
@@ -15,7 +15,7 @@ check_path() {
   [[ -e "$path" ]] || fail "missing or broken path: ${path#"$ROOT"/}"
 }
 
-for product in "${PRODUCTS[@]}"; do
+for product in "${CORE_PRODUCTS[@]}"; do
   root="$ROOT/projects/$product"
   check_path "$root/product.json"
   check_path "$root/README.md"
@@ -50,9 +50,6 @@ for link in \
   "$ROOT/projects/Corporate/FE/source" "$ROOT/projects/Corporate/BE/source" \
   "$ROOT/projects/Corporate/AI/source" "$ROOT/projects/Corporate/Infra/source" \
   "$ROOT/projects/Corporate/Docs/source" \
-  "$ROOT/projects/Factory/FE/source" "$ROOT/projects/Factory/BE/source" \
-  "$ROOT/projects/Factory/AI/source" "$ROOT/projects/Factory/Infra/source" \
-  "$ROOT/projects/Factory/Docs/source" \
   "$ROOT/projects/Education/FE/source" "$ROOT/projects/Education/BE/source" \
   "$ROOT/projects/Education/AI/source" "$ROOT/projects/Education/Infra/source" \
   "$ROOT/projects/Education/Docs/source"; do
@@ -68,4 +65,55 @@ PY
   esac
 done
 
-printf '[project-layout] PASS: 3 products x 5 surfaces; all canonical targets resolve inside %s\n' "$ROOT"
+factory_mode="$(git -C "$ROOT" ls-files -s projects/Factory | awk '{print $1}')"
+[[ "$factory_mode" == "160000" ]] || fail "projects/Factory must be a git submodule"
+grep -Fq 'path = projects/Factory' "$ROOT/.gitmodules" || fail "Factory submodule path is missing"
+grep -Fq 'url = https://github.com/nexu-io/open-design' "$ROOT/.gitmodules" || fail "Factory upstream is not Open Design"
+
+for path in \
+  "$ROOT/deploy/factory-open-design/docker-compose.yml" \
+  "$ROOT/deploy/factory-open-design/Caddyfile" \
+  "$ROOT/deploy/factory-open-design/patches/0002-factory-mail-intake.patch" \
+  "$ROOT/deploy/factory-open-design/patches/0003-factory-routing-catalog.patch" \
+  "$ROOT/deploy/factory-open-design/patches/0004-factory-routing-refresh.patch" \
+  "$ROOT/deploy/factory-open-design/mail-intake/Dockerfile" \
+  "$ROOT/deploy/factory-open-design/mail-intake/mail_intake.py" \
+  "$ROOT/deploy/factory-open-design/mail-intake/server.py" \
+  "$ROOT/deploy/factory-open-design/tests/test_mail_intake.py" \
+  "$ROOT/ops/ws-factory-open-design-backup.sh" \
+  "$ROOT/ops/ws-factory-open-design-deploy.sh" \
+  "$ROOT/docs/FACTORY-PHASE-1-RESET.md"; do
+  check_path "$path"
+done
+
+for retired in \
+  "$ROOT/projects/shinrai/factory" \
+  "$ROOT/products/factory" \
+  "$ROOT/ops/ws-factory-mfg-smoke.sh" \
+  "$ROOT/ops/ws-qwen9b-live-test.sh"; do
+  [[ ! -e "$retired" && ! -L "$retired" ]] || \
+    fail "retired Factory path still exists: ${retired#"$ROOT"/}"
+done
+
+legacy_factory_ref_patterns=(
+  'ws-factory-mfg-smoke\.sh'
+  'ws-qwen9b-live-test\.sh'
+  'projects/shinrai/factory/'
+  '(^|[^[:alnum:]_])8420([^[:alnum:]_]|$)'
+  '(^|[^[:alnum:]_-])shinrai-factory([^[:alnum:]_-]|$)'
+)
+
+for pattern in "${legacy_factory_ref_patterns[@]}"; do
+  if matches="$(
+    git -C "$ROOT" grep -n -E "$pattern" -- ops deploy \
+      ':(exclude)ops/verify-project-layout.sh'
+  )"; then
+    fail "retired Factory infrastructure reference remains:
+$matches"
+  else
+    grep_status=$?
+    [[ "$grep_status" -eq 1 ]] || fail "could not scan for retired Factory infrastructure references"
+  fi
+done
+
+printf '[project-layout] PASS: Corporate/Education Core surfaces + standalone Open Design Factory\n'

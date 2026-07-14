@@ -1,0 +1,681 @@
+diff --git a/apps/daemon/src/factory-mail-routes.ts b/apps/daemon/src/factory-mail-routes.ts
+index 4331cc8..eec2f24 100644
+--- a/apps/daemon/src/factory-mail-routes.ts
++++ b/apps/daemon/src/factory-mail-routes.ts
+@@ -5,0 +6 @@ const MAIL_REQUEST_TIMEOUT_MS = 35_000;
++const OPERATOR_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._@+\-]{0,127}$/;
+@@ -52,0 +54,20 @@ async function readJson(response: globalThis.Response): Promise<any> {
++function authenticatedActorPrincipal(req: Request): string {
++  const operatorId = req.get('x-shinrai-operator') ?? '';
++  if (!OPERATOR_ID_RE.test(operatorId)) {
++    const error = new Error('authenticated operator identity is required') as Error & {
++      status?: number;
++    };
++    error.status = 403;
++    throw error;
++  }
++  return `basic:${operatorId}`;
++}
++
++function withoutClientActorFields(body: Record<string, unknown>): Record<string, unknown> {
++  const clean = { ...body };
++  for (const key of ['actor', 'actorPrincipal', 'confirmedBy', 'promotedBy', 'createdBy']) {
++    delete clean[key];
++  }
++  return clean;
++}
++
+@@ -79,0 +101 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
++      const actor = authenticatedActorPrincipal(req);
+@@ -85,2 +107,5 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
+-        headers: { 'content-type': 'application/json' },
+-        body: JSON.stringify(req.body),
++        headers: {
++          'content-type': 'application/json',
++          'x-shinrai-actor-principal': actor,
++        },
++        body: JSON.stringify(withoutClientActorFields(req.body as Record<string, unknown>)),
+@@ -107,0 +133,3 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
++  app.get('/api/factory/mail/messages/:id/routing-audit', proxyJson((req) =>
++    `/v1/messages/${encodeURIComponent(String(req.params.id ?? ''))}/routing-audit`,
++  ));
+@@ -127 +155 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
+-  app.post('/api/factory/mail/sync', async (_req, res) => {
++  app.post('/api/factory/mail/sync', async (req, res) => {
+@@ -129 +157,5 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
+-      const payload = await readJson(await mailFetch('/v1/sync', { method: 'POST' }));
++      const actor = authenticatedActorPrincipal(req);
++      const payload = await readJson(await mailFetch('/v1/sync', {
++        method: 'POST',
++        headers: { 'x-shinrai-actor-principal': actor },
++      }));
+@@ -140,0 +173 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
++        const actor = authenticatedActorPrincipal(req);
+@@ -146 +179,4 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
+-          headers: { 'content-type': 'message/rfc822' },
++          headers: {
++            'content-type': 'message/rfc822',
++            'x-shinrai-actor-principal': actor,
++          },
+@@ -168,0 +205,5 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
++  app.post('/api/factory/mail/messages/:id/promoted', (_req, res) => {
++    res.status(410).json({
++      error: 'legacy direct promotion is gone; use confirmed routing promotion',
++    });
++  });
+diff --git a/apps/daemon/tests/factory-mail-routes.test.ts b/apps/daemon/tests/factory-mail-routes.test.ts
+index 670aa66..9ab06a5 100644
+--- a/apps/daemon/tests/factory-mail-routes.test.ts
++++ b/apps/daemon/tests/factory-mail-routes.test.ts
+@@ -6,0 +7 @@ const TOKEN = 'internal-test-token';
++const OPERATOR_ID = 'test.operator@example.jp';
+@@ -75,0 +77 @@ describe('Factory mail routes', () => {
++    let observedHeaders = new Headers();
+@@ -77,0 +80 @@ describe('Factory mail routes', () => {
++      observedHeaders = new Headers(init?.headers);
+@@ -83 +86,4 @@ describe('Factory mail routes', () => {
+-      headers: { 'content-type': 'message/rfc822' },
++      headers: {
++        'content-type': 'message/rfc822',
++        'x-shinrai-operator': OPERATOR_ID,
++      },
+@@ -87,0 +94 @@ describe('Factory mail routes', () => {
++    expect(observedHeaders.get('x-shinrai-actor-principal')).toBe(`basic:${OPERATOR_ID}`);
+@@ -99,2 +106,8 @@ describe('Factory mail routes', () => {
+-      headers: { 'content-type': 'application/json' },
+-      body: JSON.stringify({ displayName: 'Example Manufacturing' }),
++      headers: {
++        'content-type': 'application/json',
++        'x-shinrai-operator': OPERATOR_ID,
++      },
++      body: JSON.stringify({
++        displayName: 'Example Manufacturing',
++        actor: 'basic:forged-operator',
++      }),
+@@ -104,0 +118,2 @@ describe('Factory mail routes', () => {
++    expect(new Headers(calls[0]?.init?.headers).get('x-shinrai-actor-principal'))
++      .toBe(`basic:${OPERATOR_ID}`);
+@@ -109,0 +125,15 @@ describe('Factory mail routes', () => {
++  it('proxies immutable routing audit reads with no-store', async () => {
++    const calls: string[] = [];
++    const fetchMock = vi.fn(async (input: string | URL | Request) => {
++      calls.push(String(input));
++      return Response.json({ caseId: 'case-1', confirmations: [] });
++    }) as unknown as typeof fetch;
++    const base = await start(fetchMock);
++    const response = await fetch(`${base}/api/factory/mail/messages/message-1/routing-audit`);
++    expect(response.status).toBe(200);
++    expect(response.headers.get('cache-control')).toBe('no-store');
++    expect(calls).toEqual([
++      'http://factory-mail-intake:7460/v1/messages/message-1/routing-audit',
++    ]);
++  });
++
+@@ -115 +145,4 @@ describe('Factory mail routes', () => {
+-      headers: { 'content-type': 'application/json' },
++      headers: {
++        'content-type': 'application/json',
++        'x-shinrai-operator': OPERATOR_ID,
++      },
+@@ -121,0 +155,32 @@ describe('Factory mail routes', () => {
++  it('rejects mutating routes without a valid edge-authenticated operator', async () => {
++    const fetchMock = vi.fn() as unknown as typeof fetch;
++    const base = await start(fetchMock);
++    const missing = await fetch(`${base}/api/factory/mail/catalog/clients`, {
++      method: 'POST',
++      headers: { 'content-type': 'application/json' },
++      body: JSON.stringify({ displayName: 'Missing operator' }),
++    });
++    const malformed = await fetch(`${base}/api/factory/mail/sync`, {
++      method: 'POST',
++      headers: { 'x-shinrai-operator': 'bad actor' },
++    });
++    expect(missing.status).toBe(403);
++    expect(malformed.status).toBe(403);
++    expect(fetchMock).not.toHaveBeenCalled();
++  });
++
++  it('returns gone for the legacy direct promotion route without forwarding', async () => {
++    const fetchMock = vi.fn() as unknown as typeof fetch;
++    const base = await start(fetchMock);
++    const response = await fetch(`${base}/api/factory/mail/messages/message-1/promoted`, {
++      method: 'POST',
++      headers: { 'content-type': 'application/json' },
++      body: JSON.stringify({ projectId: 'prj_arbitrary' }),
++    });
++    expect(response.status).toBe(410);
++    expect(await response.json()).toEqual({
++      error: 'legacy direct promotion is gone; use confirmed routing promotion',
++    });
++    expect(fetchMock).not.toHaveBeenCalled();
++  });
++
+diff --git a/apps/web/src/components/FactoryMailView.tsx b/apps/web/src/components/FactoryMailView.tsx
+index ad65df8..51f0bf4 100644
+--- a/apps/web/src/components/FactoryMailView.tsx
++++ b/apps/web/src/components/FactoryMailView.tsx
+@@ -76,0 +77,2 @@ type IntakeCase = {
++  routingConfirmationId: string | null;
++  routingSnapshotSha256: string | null;
+@@ -92,0 +95 @@ type RoutingContext = {
++  candidateSnapshotSha256: string;
+@@ -97,0 +101,8 @@ type RoutingContext = {
++  confirmedRouting: {
++    id: string;
++    routeHash: string;
++    candidateSnapshotSha256: string;
++    snapshotSha256: string;
++    selectedClientId: string;
++    selectedProjectId: string;
++  } | null;
+@@ -99,0 +111,42 @@ type RoutingContext = {
++type RoutingEvidenceIdentity = {
++  routeHash: string;
++  candidateSnapshotSha256: string;
++  canonicalCandidates: string;
++};
++
++function canonicalCandidates(candidates: RoutingCandidate[]): string {
++  return JSON.stringify(candidates.map((candidate) => ({
++    clientId: candidate.clientId,
++    clientName: candidate.clientName,
++    projectId: candidate.projectId,
++    projectName: candidate.projectName,
++    score: candidate.score,
++    evidence: [...candidate.evidence].sort(),
++  })).sort((left, right) => (
++    right.score - left.score
++    || left.clientId.localeCompare(right.clientId)
++    || (left.projectId ?? '').localeCompare(right.projectId ?? '')
++  )));
++}
++
++function routingEvidenceIdentity(routing: RoutingContext): RoutingEvidenceIdentity {
++  return {
++    routeHash: routing.routeHash,
++    candidateSnapshotSha256: routing.candidateSnapshotSha256,
++    canonicalCandidates: canonicalCandidates(routing.candidates),
++  };
++}
++
++function sameRoutingEvidence(
++  left: RoutingEvidenceIdentity | null,
++  right: RoutingEvidenceIdentity | null,
++): boolean {
++  return Boolean(
++    left
++    && right
++    && left.routeHash === right.routeHash
++    && left.candidateSnapshotSha256 === right.candidateSnapshotSha256
++    && left.canonicalCandidates === right.canonicalCandidates,
++  );
++}
++
+@@ -132,0 +186 @@ export function FactoryMailView({ active }: Props) {
++  const [selectionEvidence, setSelectionEvidence] = useState<RoutingEvidenceIdentity | null>(null);
+@@ -178,4 +232,17 @@ export function FactoryMailView({ active }: Props) {
+-      const nextClient = routingPayload.case.clientId ?? routingPayload.recommended?.clientId ?? '';
+-      const nextProject = routingPayload.case.projectId ?? routingPayload.recommended?.projectId ?? '';
+-      setSelectedClientId(nextClient);
+-      setSelectedProjectId(nextProject);
++      const evidence = routingEvidenceIdentity(routingPayload);
++      const confirmed = routingPayload.confirmedRouting;
++      const assignmentIsCurrent = routingPayload.case.status === 'assigned'
++        && routingPayload.case.routeHash === evidence.routeHash
++        && routingPayload.case.routingConfirmationId === confirmed?.id
++        && routingPayload.case.routingSnapshotSha256 === confirmed?.snapshotSha256
++        && confirmed?.routeHash === evidence.routeHash
++        && confirmed?.candidateSnapshotSha256 === evidence.candidateSnapshotSha256;
++      if (routingPayload.case.status === 'promoted' || assignmentIsCurrent) {
++        setSelectedClientId(routingPayload.case.clientId ?? '');
++        setSelectedProjectId(routingPayload.case.projectId ?? '');
++        setSelectionEvidence(assignmentIsCurrent ? evidence : null);
++      } else {
++        setSelectedClientId('');
++        setSelectedProjectId('');
++        setSelectionEvidence(null);
++      }
+@@ -221,0 +289 @@ export function FactoryMailView({ active }: Props) {
++      setSelectionEvidence(null);
+@@ -273,0 +342 @@ export function FactoryMailView({ active }: Props) {
++      setSelectionEvidence(null);
+@@ -288 +357 @@ export function FactoryMailView({ active }: Props) {
+-      const payload = await jsonResponse<{ project: Project }>(await fetch(`/api/factory/mail/catalog/clients/${encodeURIComponent(selectedClientId)}/projects`, {
++      await jsonResponse<{ project: Project }>(await fetch(`/api/factory/mail/catalog/clients/${encodeURIComponent(selectedClientId)}/projects`, {
+@@ -294 +363,2 @@ export function FactoryMailView({ active }: Props) {
+-      setSelectedProjectId(payload.project.id);
++      setSelectedProjectId('');
++      setSelectionEvidence(null);
+@@ -304,0 +375,3 @@ export function FactoryMailView({ active }: Props) {
++  const currentRoutingEvidence = routing ? routingEvidenceIdentity(routing) : null;
++  const selectionIsCurrent = sameRoutingEvidence(selectionEvidence, currentRoutingEvidence);
++
+@@ -306 +379,8 @@ export function FactoryMailView({ active }: Props) {
+-    if (!detail || !routing || !selectedClientId || !selectedProjectId) return;
++    if (
++      !detail
++      || !routing
++      || !selectedClientId
++      || !selectedProjectId
++      || !selectionEvidence
++      || !selectionIsCurrent
++    ) return;
+@@ -309 +389,27 @@ export function FactoryMailView({ active }: Props) {
+-      let currentCase = routing.case;
++      const latestRouting = await jsonResponse<RoutingContext>(await fetch(
++        `/api/factory/mail/messages/${encodeURIComponent(detail.id)}/routing`,
++        { cache: 'no-store' },
++      ));
++      setRouting(latestRouting);
++      const latestEvidence = routingEvidenceIdentity(latestRouting);
++      const evidenceChanged = !sameRoutingEvidence(selectionEvidence, latestEvidence)
++        || !sameRoutingEvidence(currentRoutingEvidence, latestEvidence);
++      if (
++        evidenceChanged
++        || latestRouting.case.version !== routing.case.version
++        || latestRouting.case.status !== routing.case.status
++        || latestRouting.case.clientId !== routing.case.clientId
++        || latestRouting.case.projectId !== routing.case.projectId
++      ) {
++        setSelectedClientId('');
++        setSelectedProjectId('');
++        setSelectionEvidence(null);
++        throw new Error(evidenceChanged
++          ? (ja
++            ? '整理候補が更新されました。最新の根拠を確認し、取引先と案件を選び直してください。'
++            : 'Routing evidence changed. Review the refreshed candidates and select again.')
++          : (ja
++            ? '整理状態が変更されました。最新の割り当てを確認してください。'
++            : 'Filing changed. Review the latest assignment before continuing.'));
++      }
++      let currentCase = latestRouting.case;
+@@ -313,0 +420,3 @@ export function FactoryMailView({ active }: Props) {
++        || currentCase.routeHash !== latestEvidence.routeHash
++        || !currentCase.routingConfirmationId
++        || !currentCase.routingSnapshotSha256
+@@ -322 +431,2 @@ export function FactoryMailView({ active }: Props) {
+-            routeHash: routing.routeHash,
++            routeHash: selectionEvidence.routeHash,
++            candidateSnapshotSha256: selectionEvidence.candidateSnapshotSha256,
+@@ -327,0 +438,5 @@ export function FactoryMailView({ active }: Props) {
++        if (!currentCase.routingConfirmationId || !currentCase.routingSnapshotSha256) {
++          throw new Error(ja
++            ? '整理確認の証跡がありません。案件を選び直してください。'
++            : 'The routing confirmation is missing. Select the project again.');
++        }
+@@ -331 +446,5 @@ export function FactoryMailView({ active }: Props) {
+-          body: JSON.stringify({ expectedVersion: currentCase.version }),
++          body: JSON.stringify({
++            expectedVersion: currentCase.version,
++            routingConfirmationId: currentCase.routingConfirmationId,
++            routingSnapshotSha256: currentCase.routingSnapshotSha256,
++          }),
+@@ -336 +455,20 @@ export function FactoryMailView({ active }: Props) {
+-      setError(caught instanceof Error ? caught.message : 'Filing failed');
++      const message = caught instanceof Error ? caught.message : 'Filing failed';
++      if (/^(?:routing (?:evidence|candidates|confirmation)|case) changed/i.test(message)) {
++        setSelectedClientId('');
++        setSelectedProjectId('');
++        setSelectionEvidence(null);
++        try {
++          const refreshed = await jsonResponse<RoutingContext>(await fetch(
++            `/api/factory/mail/messages/${encodeURIComponent(detail.id)}/routing`,
++            { cache: 'no-store' },
++          ));
++          setRouting(refreshed);
++        } catch {
++          // Keep the original conflict visible when the evidence refresh is unavailable.
++        }
++        setError(ja
++          ? '整理候補が更新されました。最新の根拠を確認し、取引先と案件を選び直してください。'
++          : 'Routing evidence changed. Review the refreshed candidates and select again.');
++      } else {
++        setError(message);
++      }
+@@ -528,0 +667 @@ export function FactoryMailView({ active }: Props) {
++                        setSelectionEvidence(null);
+@@ -542 +681,7 @@ export function FactoryMailView({ active }: Props) {
+-                      onChange={(event) => setSelectedProjectId(event.target.value)}
++                      onChange={(event) => {
++                        const projectId = event.target.value;
++                        setSelectedProjectId(projectId);
++                        setSelectionEvidence(
++                          projectId && routing ? routingEvidenceIdentity(routing) : null,
++                        );
++                      }}
+@@ -598 +743,6 @@ export function FactoryMailView({ active }: Props) {
+-                    disabled={!selectedClientId || !selectedProjectId || working !== null}
++                    disabled={
++                      !selectedClientId
++                      || !selectedProjectId
++                      || !selectionIsCurrent
++                      || working !== null
++                    }
+diff --git a/apps/web/tests/components/FactoryMailView.test.tsx b/apps/web/tests/components/FactoryMailView.test.tsx
+index 4435f3d..f4a7c89 100644
+--- a/apps/web/tests/components/FactoryMailView.test.tsx
++++ b/apps/web/tests/components/FactoryMailView.test.tsx
+@@ -26 +26,12 @@ const summary = {
+-function installFetch(imapConfigured = true) {
++const CLIENT_ID = `cli_${'1'.repeat(32)}`;
++const PROJECT_A_ID = `prj_${'2'.repeat(32)}`;
++const PROJECT_B_ID = `prj_${'4'.repeat(32)}`;
++
++function installFetch(
++  imapConfigured = true,
++  options: {
++    changeCandidatesAfterFirstRead?: boolean;
++    changeCandidatesBeforeAssignment?: boolean;
++    mutateCaseAfterFirstRead?: boolean;
++  } = {},
++) {
+@@ -28,0 +40,4 @@ function installFetch(imapConfigured = true) {
++  let routeHash = 'route-hash-a';
++  let candidateSnapshotSha256 = 'candidate-hash-a';
++  let candidateKey: 'a' | 'b' = 'a';
++  let routingReads = 0;
+@@ -30 +45 @@ function installFetch(imapConfigured = true) {
+-    id: `cli_${'1'.repeat(32)}`,
++    id: CLIENT_ID,
+@@ -36,9 +51,20 @@ function installFetch(imapConfigured = true) {
+-    projects: [{
+-      id: `prj_${'2'.repeat(32)}`,
+-      clientId: `cli_${'1'.repeat(32)}`,
+-      slug: 'j-204',
+-      name: 'J-204 Plate',
+-      code: 'J-204',
+-      status: 'active',
+-      path: 'projects/j-204',
+-    }],
++    projects: [
++      {
++        id: PROJECT_A_ID,
++        clientId: CLIENT_ID,
++        slug: 'j-204-a',
++        name: 'J-204 Project A',
++        code: 'J-204-A',
++        status: 'active',
++        path: 'projects/j-204-a',
++      },
++      {
++        id: PROJECT_B_ID,
++        clientId: CLIENT_ID,
++        slug: 'j-204-b',
++        name: 'J-204 Project B',
++        code: 'J-204-B',
++        status: 'active',
++        path: 'projects/j-204-b',
++      },
++    ],
+@@ -45,0 +72,17 @@ function installFetch(imapConfigured = true) {
++  let caseClientId: string | null = null;
++  let caseProjectId: string | null = null;
++  let caseRouteHash: string | null = null;
++  let routingConfirmationId: string | null = null;
++  let routingSnapshotSha256: string | null = null;
++  let confirmedCandidateHash: string | null = null;
++  const routingCandidate = (key: 'a' | 'b') => {
++    const project = key === 'a' ? client.projects[0] : client.projects[1];
++    return {
++      clientId: client.id,
++      clientName: client.displayName,
++      projectId: project.id,
++      projectName: project.name,
++      score: key === 'a' ? 290 : 360,
++      evidence: [`code:J-204-${key.toUpperCase()}`, `verified_email:design@example.jp`],
++    };
++  };
+@@ -68,0 +112,27 @@ function installFetch(imapConfigured = true) {
++      routingReads += 1;
++      const responseRouteHash = routeHash;
++      const responseCaseVersion = caseVersion;
++      const responseCaseStatus = caseStatus;
++      const responseClientId = caseClientId;
++      const responseProjectId = caseProjectId;
++      const responseCaseRouteHash = caseRouteHash;
++      const responseConfirmationId = routingConfirmationId;
++      const responseSnapshotSha256 = routingSnapshotSha256;
++      const responseCandidateHash = candidateSnapshotSha256;
++      const responseCandidate = routingCandidate(candidateKey);
++      const responseConfirmedCandidateHash = confirmedCandidateHash;
++      if (routingReads === 1 && options.changeCandidatesAfterFirstRead) {
++        routeHash = 'route-hash-b';
++        candidateSnapshotSha256 = 'candidate-hash-b';
++        candidateKey = 'b';
++      }
++      if (routingReads === 1 && options.mutateCaseAfterFirstRead) {
++        caseVersion += 1;
++        caseStatus = 'assigned';
++        caseClientId = client.id;
++        caseProjectId = PROJECT_B_ID;
++        caseRouteHash = routeHash;
++        routingConfirmationId = `routeconf_${'9'.repeat(64)}`;
++        routingSnapshotSha256 = '9'.repeat(64);
++        confirmedCandidateHash = candidateSnapshotSha256;
++      }
+@@ -73,16 +143,8 @@ function installFetch(imapConfigured = true) {
+-          status: caseStatus,
+-          clientId: caseStatus === 'needs_routing_review' ? null : client.id,
+-          projectId: caseStatus === 'needs_routing_review' ? null : client.projects[0].id,
+-          routeHash: 'route-hash',
+-          version: caseVersion,
+-          promotedAt: caseStatus === 'promoted' ? '2026-07-13T01:00:00Z' : null,
+-        },
+-        routeHash: 'route-hash',
+-        candidates: [],
+-        recommended: {
+-          clientId: client.id,
+-          clientName: client.displayName,
+-          projectId: client.projects[0].id,
+-          projectName: client.projects[0].name,
+-          score: 290,
+-          evidence: ['verified_email:design@example.jp', 'code:J-204'],
++          status: responseCaseStatus,
++          clientId: responseClientId,
++          projectId: responseProjectId,
++          routeHash: responseCaseRouteHash,
++          routingConfirmationId: responseConfirmationId,
++          routingSnapshotSha256: responseSnapshotSha256,
++          version: responseCaseVersion,
++          promotedAt: responseCaseStatus === 'promoted' ? '2026-07-13T01:00:00Z' : null,
+@@ -89,0 +152,4 @@ function installFetch(imapConfigured = true) {
++        routeHash: responseRouteHash,
++        candidateSnapshotSha256: responseCandidateHash,
++        candidates: [responseCandidate],
++        recommended: responseCandidate,
+@@ -91,2 +157,15 @@ function installFetch(imapConfigured = true) {
+-        promotion: caseStatus === 'promoted'
+-          ? { canonicalPath: 'workspace/clients/example/projects/j-204', manifestSha256: 'f'.repeat(64) }
++        confirmedRouting: responseConfirmationId
++          ? {
++            id: responseConfirmationId,
++            routeHash: responseCaseRouteHash,
++            candidateSnapshotSha256: responseConfirmedCandidateHash,
++            snapshotSha256: responseSnapshotSha256,
++            selectedClientId: responseClientId,
++            selectedProjectId: responseProjectId,
++          }
++          : null,
++        promotion: responseCaseStatus === 'promoted'
++          ? {
++            canonicalPath: `workspace/clients/example/projects/${responseProjectId}`,
++            manifestSha256: 'f'.repeat(64),
++          }
+@@ -94 +173 @@ function installFetch(imapConfigured = true) {
+-        indexJob: caseStatus === 'promoted' ? { id: 'index-1', status: 'queued' } : null,
++        indexJob: responseCaseStatus === 'promoted' ? { id: 'index-1', status: 'queued' } : null,
+@@ -97,0 +177,20 @@ function installFetch(imapConfigured = true) {
++      const request = JSON.parse(String(init.body ?? '{}')) as {
++        clientId?: string;
++        projectId?: string;
++        routeHash?: string;
++        candidateSnapshotSha256?: string;
++      };
++      if (options.changeCandidatesBeforeAssignment && routeHash === 'route-hash-a') {
++        routeHash = 'route-hash-b';
++        candidateSnapshotSha256 = 'candidate-hash-b';
++        candidateKey = 'b';
++      }
++      if (
++        request.routeHash !== routeHash
++        || request.candidateSnapshotSha256 !== candidateSnapshotSha256
++      ) {
++        return Response.json(
++          { error: 'routing evidence changed; reload before assigning' },
++          { status: 409 },
++        );
++      }
+@@ -98,0 +198,7 @@ function installFetch(imapConfigured = true) {
++      caseClientId = request.clientId ?? null;
++      caseProjectId = request.projectId ?? null;
++      caseRouteHash = routeHash;
++      const confirmationChar = caseProjectId === PROJECT_A_ID ? 'a' : 'b';
++      routingConfirmationId = `routeconf_${confirmationChar.repeat(64)}`;
++      routingSnapshotSha256 = (caseProjectId === PROJECT_A_ID ? 'c' : 'd').repeat(64);
++      confirmedCandidateHash = candidateSnapshotSha256;
+@@ -105,3 +211,5 @@ function installFetch(imapConfigured = true) {
+-          clientId: client.id,
+-          projectId: client.projects[0].id,
+-          routeHash: 'route-hash',
++          clientId: caseClientId,
++          projectId: caseProjectId,
++          routeHash: caseRouteHash,
++          routingConfirmationId,
++          routingSnapshotSha256,
+@@ -113,0 +222,10 @@ function installFetch(imapConfigured = true) {
++      const request = JSON.parse(String(init.body ?? '{}')) as {
++        routingConfirmationId?: string;
++        routingSnapshotSha256?: string;
++      };
++      if (
++        request.routingConfirmationId !== routingConfirmationId
++        || request.routingSnapshotSha256 !== routingSnapshotSha256
++      ) {
++        return Response.json({ error: 'routing confirmation changed' }, { status: 409 });
++      }
+@@ -140,0 +259,5 @@ function installFetch(imapConfigured = true) {
++function selectProject(projectId: string) {
++  fireEvent.change(screen.getByLabelText('Client'), { target: { value: CLIENT_ID } });
++  fireEvent.change(screen.getByLabelText('Project'), { target: { value: projectId } });
++}
++
+@@ -158,0 +282,3 @@ describe('FactoryMailView', () => {
++    expect(screen.getByLabelText('Client')).toHaveValue('');
++    expect(screen.getByLabelText('Project')).toHaveValue('');
++    expect(screen.getByRole('button', { name: 'File to project' })).toBeDisabled();
+@@ -193,0 +320 @@ describe('FactoryMailView', () => {
++    selectProject(PROJECT_A_ID);
+@@ -196 +323 @@ describe('FactoryMailView', () => {
+-    expect(screen.getByText('workspace/clients/example/projects/j-204')).toBeVisible();
++    expect(screen.getByText(`workspace/clients/example/projects/${PROJECT_A_ID}`)).toBeVisible();
+@@ -200,0 +328,101 @@ describe('FactoryMailView', () => {
++    expect(JSON.parse(String(assignment?.[1]?.body))).toMatchObject({
++      projectId: PROJECT_A_ID,
++      routeHash: 'route-hash-a',
++      candidateSnapshotSha256: 'candidate-hash-a',
++    });
++    expect(JSON.parse(String(promotion?.[1]?.body))).toMatchObject({
++      routingConfirmationId: `routeconf_${'a'.repeat(64)}`,
++      routingSnapshotSha256: 'c'.repeat(64),
++    });
++  });
++
++  it('cannot file old project A after refreshed evidence recommends project B', async () => {
++    const fetchMock = installFetch(true, { changeCandidatesAfterFirstRead: true });
++    render(
++      <I18nProvider initial="en">
++        <FactoryMailView active />
++      </I18nProvider>,
++    );
++    await screen.findByText('Matched evidence');
++    expect(screen.getByText('code:J-204-A · verified_email:design@example.jp')).toBeVisible();
++    selectProject(PROJECT_A_ID);
++    fireEvent.click(screen.getByRole('button', { name: 'File to project' }));
++    expect(await screen.findByText(
++      'Routing evidence changed. Review the refreshed candidates and select again.',
++    )).toBeVisible();
++    expect(screen.getByText('code:J-204-B · verified_email:design@example.jp')).toBeVisible();
++    expect(screen.getByLabelText('Client')).toHaveValue('');
++    expect(screen.getByLabelText('Project')).toHaveValue('');
++    expect(screen.getByRole('button', { name: 'File to project' })).toBeDisabled();
++    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/assignment'))).toBe(false);
++    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/promotion'))).toBe(false);
++
++    selectProject(PROJECT_B_ID);
++    fireEvent.click(screen.getByRole('button', { name: 'File to project' }));
++    expect(await screen.findByText('Queued for evidence index')).toBeVisible();
++    const assignments = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/assignment'));
++    const promotions = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/promotion'));
++    expect(assignments).toHaveLength(1);
++    expect(promotions).toHaveLength(1);
++    expect(JSON.parse(String(assignments[0]?.[1]?.body))).toMatchObject({
++      expectedVersion: 1,
++      projectId: PROJECT_B_ID,
++      routeHash: 'route-hash-b',
++      candidateSnapshotSha256: 'candidate-hash-b',
++    });
++  });
++
++  it('invalidates project A when evidence changes after preflight but before assignment', async () => {
++    const fetchMock = installFetch(true, { changeCandidatesBeforeAssignment: true });
++    render(
++      <I18nProvider initial="en">
++        <FactoryMailView active />
++      </I18nProvider>,
++    );
++    await screen.findByText('Matched evidence');
++    selectProject(PROJECT_A_ID);
++    fireEvent.click(screen.getByRole('button', { name: 'File to project' }));
++    expect(await screen.findByText(
++      'Routing evidence changed. Review the refreshed candidates and select again.',
++    )).toBeVisible();
++    expect(screen.getByText('code:J-204-B · verified_email:design@example.jp')).toBeVisible();
++    expect(screen.getByLabelText('Client')).toHaveValue('');
++    expect(screen.getByLabelText('Project')).toHaveValue('');
++    expect(screen.getByRole('button', { name: 'File to project' })).toBeDisabled();
++
++    const assignments = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/assignment'));
++    const promotions = fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/promotion'));
++    expect(assignments).toHaveLength(1);
++    expect(JSON.parse(String(assignments[0]?.[1]?.body))).toMatchObject({
++      expectedVersion: 1,
++      projectId: PROJECT_A_ID,
++      routeHash: 'route-hash-a',
++      candidateSnapshotSha256: 'candidate-hash-a',
++    });
++    expect(promotions).toHaveLength(0);
++  });
++
++  it('requires reconfirmation when another operator changes the case', async () => {
++    const fetchMock = installFetch(true, { mutateCaseAfterFirstRead: true });
++    render(
++      <I18nProvider initial="en">
++        <FactoryMailView active />
++      </I18nProvider>,
++    );
++    await screen.findByText('Matched evidence');
++    selectProject(PROJECT_A_ID);
++    fireEvent.click(screen.getByRole('button', { name: 'File to project' }));
++    expect(await screen.findByText(
++      'Filing changed. Review the latest assignment before continuing.',
++    )).toBeVisible();
++    const fileButton = screen.getByRole('button', { name: 'File to project' });
++    expect(screen.getByLabelText('Client')).toHaveValue('');
++    expect(screen.getByLabelText('Project')).toHaveValue('');
++    expect(fileButton).toBeDisabled();
++
++    fireEvent.click(fileButton);
++    await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => (
++      String(url) === '/api/factory/mail/messages/message-1/routing'
++    ))).toHaveLength(2));
++    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/assignment'))).toBe(false);
++    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/promotion'))).toBe(false);
+diff --git a/deploy/Dockerfile b/deploy/Dockerfile
+index 7e8eeca..3e120b0 100644
+--- a/deploy/Dockerfile
++++ b/deploy/Dockerfile
+@@ -39 +39,3 @@ COPY apps ./apps
+-RUN pnpm --filter @open-design/daemon build && \
++RUN pnpm --filter @open-design/web exec vitest run -c vitest.config.ts \
++      --maxWorkers=2 tests/components/FactoryMailView.test.tsx && \
++    pnpm --filter @open-design/daemon build && \

@@ -15,10 +15,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 export function ProfileMenu() {
-    const { session, messages, product, setProduct, locale, setLocale, theme, setTheme, setSession } =
-        useApp();
+    const { session, messages, product, locale, setLocale, theme, setTheme, setSession } = useApp();
     const router = useRouter();
     const [open, setOpen] = useState(false);
+    const [switching, setSwitching] = useState(false);
+    const [switchError, setSwitchError] = useState<string | null>(null);
     const ref = useRef<HTMLDivElement>(null);
 
     useEffect(() => {
@@ -44,10 +45,12 @@ export function ProfileMenu() {
         children,
         onClick,
         href,
+        disabled,
     }: {
         children: React.ReactNode;
         onClick?: () => void;
         href?: string;
+        disabled?: boolean;
     }) => {
         const cls =
             "flex w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-[color-mix(in_srgb,var(--line)_45%,transparent)]";
@@ -56,7 +59,7 @@ export function ProfileMenu() {
                 {children}
             </Link>
         ) : (
-            <button type="button" className={cls} onClick={onClick}>
+            <button type="button" className={cls} onClick={onClick} disabled={disabled}>
                 {children}
             </button>
         );
@@ -82,11 +85,7 @@ export function ProfileMenu() {
                         <div className="min-w-0">
                             <p className="truncate text-sm font-medium">{session.tenantId}</p>
                             <p className="truncate text-xs text-[var(--color-muted)]">
-                                {product === "corporate"
-                                    ? messages.corporate
-                                    : product === "education"
-                                      ? messages.education
-                                      : messages.factory}
+                                {product === "corporate" ? messages.corporate : messages.education}
                             </p>
                         </div>
                     </div>
@@ -118,14 +117,13 @@ export function ProfileMenu() {
                         </div>
                     </div>
                     <Row
+                        disabled={switching}
                         onClick={() => {
                             void (async () => {
-                                const next =
-                                    product === "corporate"
-                                        ? "education"
-                                        : product === "education"
-                                          ? "factory"
-                                          : "corporate";
+                                if (switching) return;
+                                const next = product === "corporate" ? "education" : "corporate";
+                                setSwitching(true);
+                                setSwitchError(null);
                                 try {
                                     const switched = await switchProduct(session.token, next);
                                     setSession({
@@ -134,24 +132,25 @@ export function ProfileMenu() {
                                         tenantId: switched.tenantId,
                                         product: switched.product,
                                     });
-                                    setProduct(switched.product);
                                     router.push(productPath(switched.product, "assistant"));
+                                    setOpen(false);
                                 } catch {
-                                    setProduct(next);
-                                    router.push(productPath(next, "assistant"));
+                                    setSwitchError(messages.switchProductFailed);
+                                } finally {
+                                    setSwitching(false);
                                 }
-                                setOpen(false);
                             })();
                         }}
                     >
                         <span aria-hidden>⇄</span>
                         {messages.switchProduct}:{" "}
-                        {product === "corporate"
-                            ? messages.education
-                            : product === "education"
-                              ? messages.factory
-                              : messages.corporate}
+                        {product === "corporate" ? messages.education : messages.corporate}
                     </Row>
+                    {switchError && (
+                        <p className="px-4 pb-2 text-xs text-[var(--danger)]" role="status" aria-live="polite">
+                            {switchError}
+                        </p>
+                    )}
                     <hr className="border-[var(--line)]" />
                     <Row href={productPath(product, "settings")}>
                         <span aria-hidden>⚙</span>

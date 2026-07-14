@@ -37,7 +37,6 @@ export default function ApprovalsPage() {
     const [loading, setLoading] = useState(false);
     const cardRefs = useRef<(HTMLElement | null)[]>([]);
     const education = product === "education";
-    const factory = product === "factory";
 
     const loadCounts = useCallback(async () => {
         if (!session) return;
@@ -118,19 +117,15 @@ export default function ApprovalsPage() {
         <div className="flex h-full min-h-0 flex-col">
             <PageHeader
                 title={messages.pendingApprovals}
-                variant={factory ? "compact" : "default"}
                 subtitle={
-                    factory
-                        ? undefined
-                        : education
+                    education
                         ? messages.approvalsEducationSubtitle
                         : messages.approvalsCorporateSubtitle
                 }
             />
             <div className="page-cockpit-scroll min-h-0 flex-1">
                 <div className="mx-auto flex w-full max-w-6xl flex-col gap-4">
-                    {!factory && (
-                        <PageCommandCenter
+                    <PageCommandCenter
                             title={messages.approvalsCommandCenter}
                             items={[
                                 {
@@ -157,15 +152,10 @@ export default function ApprovalsPage() {
                                     state: counts.rejected > 0 ? "waiting" : "ready",
                                 },
                             ]}
-                        />
-                    )}
+                    />
 
                     <section
-                        className={
-                            factory
-                                ? "grid min-h-0 gap-4"
-                                : "grid min-h-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]"
-                        }
+                        className="grid min-h-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]"
                     >
                         <div className="min-w-0">
                             <div
@@ -204,9 +194,7 @@ export default function ApprovalsPage() {
                                     icon={<NavIconApprovals className="h-7 w-7" />}
                                     title={messages.noApprovals}
                                     description={
-                                        factory
-                                            ? undefined
-                                            : education
+                                        education
                                             ? messages.approvalsEducationEmptyHint
                                             : messages.approvalsCorporateEmptyHint
                                     }
@@ -293,8 +281,7 @@ export default function ApprovalsPage() {
                             )}
                         </div>
 
-                        {!factory && (
-                            <aside className="shinrai-card h-fit p-4 md:p-5">
+                        <aside className="shinrai-card h-fit p-4 md:p-5">
                                 <h2 className="text-sm font-semibold">
                                     {messages.approvalsTrustRailTitle}
                                 </h2>
@@ -321,8 +308,7 @@ export default function ApprovalsPage() {
                                         detail={messages.approvalsTrustPointAuditDetail}
                                     />
                                 </dl>
-                            </aside>
-                        )}
+                        </aside>
                     </section>
                 </div>
             </div>

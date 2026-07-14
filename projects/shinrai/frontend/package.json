@@ -15,7 +15,6 @@
     "@astryxdesign/theme-neutral": "^0.1.1",
     "@fontsource/zen-kaku-gothic-new": "^5.2.7",
     "@fontsource/zen-old-mincho": "^5.2.8",
-    "jsonwebtoken": "^9.0.2",
     "next": "^15.1.0",
     "pdfjs-dist": "^4.10.38",
     "react": "^19.0.0",
@@ -28,7 +27,6 @@
   "devDependencies": {
     "@astryxdesign/cli": "^0.1.1",
     "@tailwindcss/postcss": "^4.0.0",
-    "@types/jsonwebtoken": "^9.0.7",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

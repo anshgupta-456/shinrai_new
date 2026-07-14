@@ -2,22 +2,21 @@
 
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { resetAuthBlock, setUnauthorizedHandler } from "./coreClient";
-import { catalogs, type Locale, type Messages, type Product } from "./i18n";
+import { catalogs, isProduct, type Locale, type Messages, type Product } from "./i18n";
+import {
+    parseStoredPreferences,
+    parseStoredSession,
+    type SessionState,
+    type StoredPreferences,
+    type ThemeMode,
+} from "./productState";
 import { isJwtExpired } from "./sessionAuth";
 
-export type ThemeMode = "light" | "dark" | "system";
-
-interface SessionState {
-    token: string;
-    tenantId: string;
-    product: Product;
-    locale: Locale;
-    theme: ThemeMode;
-}
+export type { SessionState, ThemeMode } from "./productState";
 
 const SESSION_STORAGE_KEY = "shinrai.session";
 const PREFS_STORAGE_KEY = "shinrai.prefs";
-const DEFAULT_PREFS: Pick<SessionState, "locale" | "theme" | "product"> = {
+const DEFAULT_PREFS: StoredPreferences = {
     locale: "en",
     theme: "system",
     product: "corporate",
@@ -43,46 +42,50 @@ function readSession(): SessionState | null {
         localStorage.removeItem("shinrai.session");
         const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
         if (!raw) return null;
-        const parsed = JSON.parse(raw) as SessionState;
-        if (!parsed.token || !parsed.tenantId || !parsed.product) return null;
+        const parsed = parseStoredSession(JSON.parse(raw));
+        if (!parsed) {
+            sessionStorage.removeItem(SESSION_STORAGE_KEY);
+            return null;
+        }
         if (isJwtExpired(parsed.token)) {
             sessionStorage.removeItem(SESSION_STORAGE_KEY);
             return null;
         }
         return parsed;
     } catch {
+        try {
+            sessionStorage.removeItem(SESSION_STORAGE_KEY);
+        } catch {
+            /* storage unavailable */
+        }
         return null;
     }
 }
 
-function readPrefs(): Pick<SessionState, "locale" | "theme" | "product"> | null {
+function readPrefs(): StoredPreferences | null {
     if (typeof window === "undefined") return null;
     try {
         const raw = localStorage.getItem(PREFS_STORAGE_KEY);
         if (!raw) return null;
-        const parsed = JSON.parse(raw) as Partial<SessionState>;
-        return {
-            locale: parsed.locale === "ja" ? "ja" : "en",
-            theme:
-                parsed.theme === "light" || parsed.theme === "dark" || parsed.theme === "system"
-                    ? parsed.theme
-                    : "system",
-            product:
-                parsed.product === "education"
-                    ? "education"
-                    : parsed.product === "factory"
-                      ? "factory"
-                      : "corporate",
-        };
+        const parsed = parseStoredPreferences(JSON.parse(raw));
+        if (!parsed) localStorage.removeItem(PREFS_STORAGE_KEY);
+        return parsed;
     } catch {
+        try {
+            localStorage.removeItem(PREFS_STORAGE_KEY);
+        } catch {
+            /* storage unavailable */
+        }
         return null;
     }
 }
 
-function writePrefs(s: Pick<SessionState, "locale" | "theme" | "product">): void {
+function writePrefs(s: StoredPreferences): void {
+    const validated = parseStoredPreferences(s);
+    if (!validated) throw new TypeError("Invalid Core preferences");
     localStorage.setItem(
         PREFS_STORAGE_KEY,
-        JSON.stringify({ locale: s.locale, theme: s.theme, product: s.product }),
+        JSON.stringify(validated),
     );
 }
 
@@ -99,7 +102,7 @@ function applyTheme(mode: ThemeMode) {
 
 export function AppProvider({ children }: { children: ReactNode }) {
     const [session, setSessionState] = useState<SessionState | null>(null);
-    const [prefs, setPrefs] = useState<Pick<SessionState, "locale" | "theme" | "product">>(DEFAULT_PREFS);
+    const [prefs, setPrefs] = useState<StoredPreferences>(DEFAULT_PREFS);
     const [hydrated, setHydrated] = useState(false);
 
     useEffect(() => {
@@ -134,14 +137,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }, []);
 
     const setSession = (s: SessionState | null) => {
-        setSessionState(s);
         if (s) {
-            sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(s));
-            setPrefs({ locale: s.locale, theme: s.theme, product: s.product });
-            writePrefs(s);
-            applyTheme(s.theme ?? "system");
+            const validated = parseStoredSession(s);
+            if (!validated) {
+                setSessionState(null);
+                sessionStorage.removeItem(SESSION_STORAGE_KEY);
+                throw new TypeError("Invalid Core session");
+            }
+            setSessionState(validated);
+            sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(validated));
+            setPrefs({ locale: validated.locale, theme: validated.theme, product: validated.product });
+            writePrefs(validated);
+            applyTheme(validated.theme);
             resetAuthBlock();
         } else {
+            setSessionState(null);
             sessionStorage.removeItem(SESSION_STORAGE_KEY);
         }
     };
@@ -178,6 +188,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
 
     const setProduct = (p: Product) => {
+        if (!isProduct(p)) throw new TypeError("Invalid Core product");
         if (session) {
             setSession({ ...session, product: p });
             return;
