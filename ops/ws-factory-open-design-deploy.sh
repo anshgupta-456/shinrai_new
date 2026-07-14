@@ -66,6 +66,8 @@ grep -q 'SHINRAI_REVIEW_DATA_END' "$DRAWING_REVIEW_TEMPLATE" || \
 if grep -Eq '\b(alert|confirm)[[:space:]]*\(' "$DRAWING_REVIEW_TEMPLATE"; then
   die "drawing review template contains sandbox-blocked modal calls"
 fi
+# Literal backticks are part of the skill contract, not shell interpolation.
+# shellcheck disable=SC2016
 grep -q 'A handwritten lowercase `t` must not be read as `±`' \
   "$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/SKILL.md" || \
   die "drawing skill is missing the sheet-thickness notation guard"
@@ -91,7 +93,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
 
 renderer_test_dir="$(mktemp -d /tmp/shinrai-review-renderer.XXXXXX)"
 mkdir -p "$renderer_test_dir/.factory/pages/sample"
-touch "$renderer_test_dir/.factory/pages/sample/page-001.png"
+printf 'png' > "$renderer_test_dir/.factory/pages/sample/page-001.png"
 cat >"$renderer_test_dir/.factory/review-data.json" <<'JSON'
 {
   "documentId": "renderer-self-test",
