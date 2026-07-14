@@ -46,5 +46,21 @@
 		}
 	}
 
+	# Open Design's client router owns every other Factory document URL. Keep the
+	# public mount prefix intact so refreshes and bookmarked project/file routes
+	# resolve through the same router that generated them.
+	@factory_workspace path /factory/*
+	handle @factory_workspace {
+		forward_auth factory-auth-gateway:7461 {
+			uri /auth
+			copy_headers X-Shinrai-Operator
+		}
+
+		reverse_proxy factory-open-design:7456 {
+			header_up Authorization "Bearer {$OD_API_TOKEN}"
+			flush_interval -1
+		}
+	}
+
 	respond "not found" 404
 }
