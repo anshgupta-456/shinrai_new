@@ -15,10 +15,12 @@ accepted-catalog rollback image until PR #34 is corrected and independently
 accepted. This release is an intake and filing foundation, not a production CAD
 system.
 
-On 2026-07-14, accepted `main` was reconciled across GitHub, Forgejo, the
-canonical Mac checkout, and the workstation at
-`c6a0954329650c6df8efa1084c4e797187b40583`. Human browser audit confirmed
-the Factory Basic Auth edge and the bilingual Corporate/Education login surface.
+On 2026-07-14, the pre-roadmap acceptance commit
+`c6a0954329650c6df8efa1084c4e797187b40583` was reconciled across GitHub,
+Forgejo, the canonical Mac checkout, and the workstation. The current
+roadmap-bearing `main` commit is recorded in the release audit. Human browser
+audit confirmed the Factory Basic Auth edge and the bilingual
+Corporate/Education login surface.
 Canonical assistant routes redirect to login, while bare `/corporate` and
 `/education` return 404 and require a route-level fix.
 
