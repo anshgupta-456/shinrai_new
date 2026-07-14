@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import base64
 import binascii
+import ctypes
+import errno
+import fcntl
 import hashlib
 import hmac
 import html
@@ -11,10 +14,13 @@ import os
 import re
 import sqlite3
 import ssl
+import stat
+import sys
 import tempfile
 import threading
 import unicodedata
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email import policy
@@ -34,13 +40,36 @@ MAX_ATTACHMENTS = 32
 MAX_FETCH_PER_SYNC = 40
 CATALOG_ID_RE = re.compile(r"^(cli|prj|case)_[0-9a-f]{32}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-STORE_EVIDENCE_SCHEMA_VERSION = 2
+STORE_EVIDENCE_SCHEMA_VERSION = 3
 ROUTING_CONFIRMATION_ENVELOPE_VERSION = 2
 PROMOTION_EVIDENCE_VERSION = 1
 PROMOTION_MANIFEST_VERSION = 2
+PROMOTION_INTENT_ENVELOPE_VERSION = 1
+PROMOTION_JOURNAL_EVENT_VERSION = 1
+PROMOTION_RECOVERY_RECORD_VERSION = 1
 AUDIT_EVENT_ENVELOPE_VERSION = 1
 ROUTING_CONFIRMATION_ACTION = "confirm_project_routing"
 PROMOTION_ACTION = "promote_confirmed_routing"
+PROMOTION_INTENT_ACTION = "publish_confirmed_promotion"
+PROMOTION_STAGING_ROOT = ".promotion-staging"
+PROMOTION_QUARANTINE_ROOT = ".promotion-quarantine"
+PROMOTION_LEASE_FILE = ".promotion.lock"
+PROMOTION_FILE_MODE = 0o400
+PROMOTION_DIRECTORY_MODE = 0o700
+PROMOTION_SEALED_DIRECTORY_MODE = 0o500
+PROMOTION_STATES = frozenset(
+    {"prepared", "files_published", "committed", "aborted", "quarantined"}
+)
+PROMOTION_TRANSITIONS = frozenset(
+    {
+        (None, "prepared"),
+        ("prepared", "files_published"),
+        ("prepared", "aborted"),
+        ("prepared", "quarantined"),
+        ("files_published", "committed"),
+        ("files_published", "quarantined"),
+    }
+)
 ACTOR_PRINCIPAL_RE = re.compile(r"^basic:[A-Za-z0-9][A-Za-z0-9._@+\-]{0,127}$")
 PUBLIC_MAIL_DOMAINS = frozenset(
     {
@@ -57,6 +86,218 @@ PUBLIC_MAIL_DOMAINS = frozenset(
 
 class IntakeError(Exception):
     pass
+
+
+class _PublicationLeaseState:
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.depth = 0
+        self.descriptor: int | None = None
+        self.owner_thread: int | None = None
+
+
+_PUBLICATION_LEASE_STATES_LOCK = threading.Lock()
+_PUBLICATION_LEASE_STATES: dict[str, _PublicationLeaseState] = {}
+_BOOTSTRAP_LEASES_LOCK = threading.Lock()
+_BOOTSTRAP_LEASES: dict[str, threading.RLock] = {}
+
+
+def _publication_lease_state(root: Path) -> _PublicationLeaseState:
+    key = str(root)
+    with _PUBLICATION_LEASE_STATES_LOCK:
+        state = _PUBLICATION_LEASE_STATES.get(key)
+        if state is None:
+            state = _PublicationLeaseState()
+            _PUBLICATION_LEASE_STATES[key] = state
+        return state
+
+
+def _bootstrap_thread_lease(key: str) -> threading.RLock:
+    with _BOOTSTRAP_LEASES_LOCK:
+        lease = _BOOTSTRAP_LEASES.get(key)
+        if lease is None:
+            lease = threading.RLock()
+            _BOOTSTRAP_LEASES[key] = lease
+        return lease
+
+
+def _directory_open_flags() -> int:
+    return (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+
+
+def _validate_bootstrap_directory(
+    descriptor: int, path: Path, *, expected_device: int | None = None
+) -> os.stat_result:
+    try:
+        current = os.fstat(descriptor)
+        linked = os.stat(path, follow_symlinks=False)
+    except OSError as error:
+        raise IntakeError("mail data bootstrap directory validation failed") from error
+    if (
+        not stat.S_ISDIR(current.st_mode)
+        or not stat.S_ISDIR(linked.st_mode)
+        or (current.st_dev, current.st_ino) != (linked.st_dev, linked.st_ino)
+        or (expected_device is not None and current.st_dev != expected_device)
+        or os.get_inheritable(descriptor)
+    ):
+        raise IntakeError("mail data bootstrap directory changed or is unsafe")
+    return current
+
+
+@contextmanager
+def _directory_bootstrap_lease(
+    directory_fd: int, *, path: Path, key: str
+) -> Iterable[os.stat_result]:
+    thread_lease = _bootstrap_thread_lease(key)
+    with thread_lease:
+        before = _validate_bootstrap_directory(directory_fd, path)
+        try:
+            fcntl.flock(directory_fd, fcntl.LOCK_EX)
+        except OSError as error:
+            raise IntakeError("mail data bootstrap lease could not be acquired") from error
+        try:
+            current = _validate_bootstrap_directory(
+                directory_fd, path, expected_device=int(before.st_dev)
+            )
+            yield current
+        finally:
+            try:
+                fcntl.flock(directory_fd, fcntl.LOCK_UN)
+            except OSError as error:
+                raise IntakeError(
+                    "mail data bootstrap lease could not be released"
+                ) from error
+
+
+def _bootstrap_mail_root(target: Path) -> None:
+    if (
+        not target.is_absolute()
+        or target == target.parent
+        or target.name in {"", ".", ".."}
+    ):
+        raise IntakeError("mail data directory target is unsafe")
+    parent = target.parent
+    try:
+        parent_status = os.lstat(parent)
+    except FileNotFoundError:
+        _bootstrap_mail_root(parent)
+        try:
+            parent_status = os.lstat(parent)
+        except FileNotFoundError as error:
+            raise IntakeError("mail data directory parent bootstrap failed") from error
+    if not stat.S_ISDIR(parent_status.st_mode):
+        raise IntakeError("mail data directory parent is unsafe")
+    try:
+        parent_fd = os.open(parent, _directory_open_flags())
+    except OSError as error:
+        raise IntakeError("mail data directory parent is unavailable") from error
+    try:
+        os.set_inheritable(parent_fd, False)
+        current_parent = _validate_bootstrap_directory(parent_fd, parent)
+        with _directory_bootstrap_lease(
+            parent_fd,
+            path=parent,
+            key=f"parent:{current_parent.st_dev}:{current_parent.st_ino}",
+        ) as leased_parent:
+            created = False
+            try:
+                os.mkdir(target.name, PROMOTION_DIRECTORY_MODE, dir_fd=parent_fd)
+                created = True
+            except FileExistsError:
+                pass
+            except OSError as error:
+                raise IntakeError("mail data directory could not be bootstrapped") from error
+            try:
+                target_fd = os.open(
+                    target.name, _directory_open_flags(), dir_fd=parent_fd
+                )
+            except OSError as error:
+                raise IntakeError(
+                    "mail data bootstrap path is unavailable or unsafe"
+                ) from error
+            os.set_inheritable(target_fd, False)
+            try:
+                current = os.fstat(target_fd)
+                linked = os.stat(
+                    target.name, dir_fd=parent_fd, follow_symlinks=False
+                )
+                if (
+                    not stat.S_ISDIR(current.st_mode)
+                    or not stat.S_ISDIR(linked.st_mode)
+                    or (current.st_dev, current.st_ino)
+                    != (linked.st_dev, linked.st_ino)
+                    or current.st_dev != leased_parent.st_dev
+                    or current.st_uid != os.geteuid()
+                    or linked.st_uid != os.geteuid()
+                    or stat.S_IMODE(current.st_mode) & 0o022
+                    or stat.S_IMODE(linked.st_mode) & 0o022
+                    or stat.S_IMODE(current.st_mode) & 0o500 != 0o500
+                    or stat.S_IMODE(linked.st_mode) & 0o500 != 0o500
+                    or os.get_inheritable(target_fd)
+                ):
+                    raise IntakeError("mail data bootstrap path is unsafe")
+                if created:
+                    if stat.S_IMODE(current.st_mode) != PROMOTION_DIRECTORY_MODE:
+                        os.fchmod(target_fd, PROMOTION_DIRECTORY_MODE)
+                    os.fsync(target_fd)
+                    os.fsync(parent_fd)
+            finally:
+                os.close(target_fd)
+    finally:
+        os.close(parent_fd)
+
+
+def _promotion_publish_platform() -> tuple[str, int]:
+    if sys.platform.startswith("linux"):
+        return "renameat2", 0x00000001  # RENAME_NOREPLACE
+    if sys.platform == "darwin":
+        return "renameatx_np", 0x00000004  # RENAME_EXCL
+    raise IntakeError(
+        "promotion publication requires Linux renameat2 or Darwin renameatx_np"
+    )
+
+
+def _rename_no_replace_at(
+    source_directory_fd: int,
+    source_name: str,
+    target_directory_fd: int,
+    target_name: str,
+) -> None:
+    function_name, flags = _promotion_publish_platform()
+    libc = ctypes.CDLL(None, use_errno=True)
+    try:
+        rename_no_replace = getattr(libc, function_name)
+    except AttributeError as error:
+        raise IntakeError(
+            f"promotion publication primitive {function_name} is unavailable"
+        ) from error
+    rename_no_replace.argtypes = (
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    )
+    rename_no_replace.restype = ctypes.c_int
+    ctypes.set_errno(0)
+    result = rename_no_replace(
+        source_directory_fd,
+        os.fsencode(source_name),
+        target_directory_fd,
+        os.fsencode(target_name),
+        flags,
+    )
+    if result == 0:
+        return
+    error_number = ctypes.get_errno()
+    if error_number == errno.EEXIST:
+        raise FileExistsError(error_number, os.strerror(error_number), target_name)
+    raise OSError(error_number, os.strerror(error_number), target_name)
 
 
 class ProviderError(IntakeError):
@@ -371,6 +612,51 @@ class ParsedMail:
     sent_at: str
     body_text: str
     attachments: list[ParsedAttachment]
+
+
+@dataclass(frozen=True)
+class PromotionPlan:
+    envelope: dict[str, object]
+    staged_content: dict[str, bytes]
+
+
+@dataclass(frozen=True)
+class _GuardedDirectory:
+    path: str
+    parent_path: str | None
+    name: str | None
+    descriptor: int
+    device: int
+    inode: int
+    owner: int
+    links: int
+    mode: int
+    size: int
+    modified_ns: int
+    changed_ns: int
+
+
+@dataclass(frozen=True)
+class _GuardedFile:
+    path: str
+    parent_path: str
+    name: str
+    descriptor: int
+    device: int
+    inode: int
+    owner: int
+    links: int
+    mode: int
+    size: int
+    modified_ns: int
+    changed_ns: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class _PromotionCommitGuard:
+    directories: dict[str, _GuardedDirectory]
+    files: tuple[_GuardedFile, ...]
 
 
 @dataclass(frozen=True)
@@ -732,76 +1018,742 @@ def parse_mail(raw: bytes, received_at: str) -> ParsedMail:
     )
 
 
-def _fsync_directory(path: Path) -> None:
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    descriptor = os.open(path, flags)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
-
-
-def _atomic_write(path: Path, content: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if path.exists():
-        if path.is_symlink() or not path.is_file():
-            raise IntakeError(f"refusing unsafe evidence target: {path.name}")
-        if hashlib.sha256(path.read_bytes()).digest() == hashlib.sha256(content).digest():
-            return
-        raise IntakeError(f"refusing to replace immutable evidence: {path.name}")
-    fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-        os.chmod(path, 0o400)
-        _fsync_directory(path.parent)
-    finally:
-        try:
-            os.unlink(temporary)
-        except FileNotFoundError:
-            pass
-
-
 class MailStore:
-    def __init__(self, data_dir: str | Path) -> None:
-        self.root = Path(data_dir).resolve()
-        self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
-        os.chmod(self.root, 0o700)
+    def __init__(
+        self,
+        data_dir: str | Path,
+        *,
+        promotion_fault: Callable[[str, str | None], None] | None = None,
+    ) -> None:
+        self._promotion_fault = promotion_fault
         self._lock = threading.RLock()
-        self._db = sqlite3.connect(self.root / "mail.sqlite3", check_same_thread=False, timeout=10)
+        self._root_fd = -1
+        self._root_device = -1
+        self._publication_lease_fd = -1
+        self._publication_lease_created = False
+        self._publication_lease_state: _PublicationLeaseState
+        database: sqlite3.Connection | None = None
         try:
-            try:
-                self._db.execute("PRAGMA recursive_triggers = ON")
-                recursive_triggers = self._db.execute(
-                    "PRAGMA recursive_triggers"
-                ).fetchone()
-            except sqlite3.Error as error:
-                raise IntakeError(
-                    "SQLite recursive triggers are required for immutable evidence"
-                ) from error
-            if recursive_triggers != (1,):
-                raise IntakeError(
-                    "SQLite recursive triggers are required for immutable evidence"
-                )
-
-            self._db.row_factory = sqlite3.Row
-            self._db.execute("PRAGMA foreign_keys = ON")
-            self._db.execute("PRAGMA journal_mode = WAL")
-            self._db.execute("PRAGMA synchronous = FULL")
-            self._db.execute("PRAGMA trusted_schema = OFF")
-            self._db.execute("PRAGMA busy_timeout = 10000")
-            self._migrate()
+            self.root = self._canonical_mail_root(data_dir)
+            self._root_fd = os.open(self.root, _directory_open_flags())
+            os.set_inheritable(self._root_fd, False)
+            root_descriptor = os.fstat(self._root_fd)
+            linked_root = os.stat(self.root, follow_symlinks=False)
+            if (
+                not stat.S_ISDIR(root_descriptor.st_mode)
+                or not stat.S_ISDIR(linked_root.st_mode)
+                or (root_descriptor.st_dev, root_descriptor.st_ino)
+                != (linked_root.st_dev, linked_root.st_ino)
+                or root_descriptor.st_uid != os.geteuid()
+                or linked_root.st_uid != os.geteuid()
+                or stat.S_IMODE(root_descriptor.st_mode) & 0o022
+                or stat.S_IMODE(root_descriptor.st_mode) & 0o500 != 0o500
+                or os.get_inheritable(self._root_fd)
+            ):
+                raise IntakeError("mail data directory is unsafe")
+            self._root_device = int(root_descriptor.st_dev)
+            self._publication_lease_state = _publication_lease_state(self.root)
+            with self._constructor_bootstrap_lease():
+                (
+                    self._publication_lease_fd,
+                    self._publication_lease_created,
+                ) = self._open_publication_lease_file()
+                with self._publication_lease(initialize=True):
+                    try:
+                        self._prepare_sqlite_store_file("mail.sqlite3", create=True)
+                        for sidecar in ("mail.sqlite3-wal", "mail.sqlite3-shm"):
+                            self._prepare_sqlite_store_file(sidecar, create=False)
+                        database = sqlite3.connect(
+                            self.root / "mail.sqlite3",
+                            check_same_thread=False,
+                            timeout=10,
+                        )
+                        self._db = database
+                        self._initialize_database()
+                    except BaseException:
+                        if database is not None:
+                            database.close()
+                            database = None
+                        raise
         except BaseException:
-            self._db.close()
+            if self._publication_lease_fd >= 0:
+                os.close(self._publication_lease_fd)
+            if self._root_fd >= 0:
+                os.close(self._root_fd)
             raise
 
+    @staticmethod
+    def _canonical_mail_root(data_dir: str | Path) -> Path:
+        requested_root = Path(data_dir).expanduser()
+        try:
+            if requested_root.is_symlink():
+                raise IntakeError("mail data directory must not be a symlink")
+            target = requested_root.resolve(strict=False)
+        except (OSError, RuntimeError) as error:
+            raise IntakeError("mail data directory path is unsafe") from error
+        _bootstrap_mail_root(target)
+        try:
+            current = os.lstat(target)
+        except FileNotFoundError as error:
+            raise IntakeError("mail data directory bootstrap failed") from error
+        if not stat.S_ISDIR(current.st_mode):
+            raise IntakeError("mail data directory is unsafe")
+        try:
+            return target.resolve(strict=True)
+        except (OSError, RuntimeError) as error:
+            raise IntakeError("mail data directory path is unsafe") from error
+
     def close(self) -> None:
-        with self._lock:
+        with self._publication_lease(), self._lock:
             self._db.close()
+        with self._lock:
+            os.close(self._publication_lease_fd)
+            os.close(self._root_fd)
+
+    @contextmanager
+    def _constructor_bootstrap_lease(self) -> Iterable[None]:
+        thread_lease = _bootstrap_thread_lease(f"root:{self.root}")
+        with thread_lease:
+            self._validate_mail_root_descriptor(require_normalized=False)
+            try:
+                fcntl.flock(self._root_fd, fcntl.LOCK_EX)
+            except OSError as error:
+                raise IntakeError(
+                    "mail data root bootstrap lease could not be acquired"
+                ) from error
+            try:
+                self._validate_mail_root_descriptor(require_normalized=False)
+                yield
+            finally:
+                try:
+                    fcntl.flock(self._root_fd, fcntl.LOCK_UN)
+                except OSError as error:
+                    raise IntakeError(
+                        "mail data root bootstrap lease could not be released"
+                    ) from error
+
+    def _initialize_database(self) -> None:
+        try:
+            self._db.execute("PRAGMA recursive_triggers = ON")
+            recursive_triggers = self._db.execute(
+                "PRAGMA recursive_triggers"
+            ).fetchone()
+        except sqlite3.Error as error:
+            raise IntakeError(
+                "SQLite recursive triggers are required for immutable evidence"
+            ) from error
+        if recursive_triggers != (1,):
+            raise IntakeError(
+                "SQLite recursive triggers are required for immutable evidence"
+            )
+
+        self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA foreign_keys = ON")
+        self._db.execute("PRAGMA synchronous = FULL")
+        self._db.execute("PRAGMA trusted_schema = OFF")
+        self._db.execute("PRAGMA busy_timeout = 10000")
+        for sidecar in ("mail.sqlite3-wal", "mail.sqlite3-shm"):
+            self._prepare_sqlite_store_file(sidecar, create=False)
+        self._verify_sqlite_quick_check()
+        self._db.execute("PRAGMA journal_mode = WAL")
+        for sidecar in ("mail.sqlite3-wal", "mail.sqlite3-shm"):
+            self._prepare_sqlite_store_file(sidecar, create=False)
+        self._migrate()
+        self._reconcile_promotion_publications()
+        self._validate_integrity_state()
+
+    def _promotion_boundary(self, name: str, intent_id: str | None = None) -> None:
+        if self._promotion_fault is not None:
+            self._promotion_fault(name, intent_id)
+
+    def _validate_mail_root_descriptor(
+        self, *, require_normalized: bool
+    ) -> os.stat_result:
+        try:
+            current = os.fstat(self._root_fd)
+            linked = os.stat(self.root, follow_symlinks=False)
+        except OSError as error:
+            raise IntakeError("mail data directory validation failed") from error
+        mode = stat.S_IMODE(current.st_mode)
+        if current.st_dev != self._root_device:
+            raise IntakeError("mail data directory is on the wrong filesystem")
+        if (
+            not stat.S_ISDIR(current.st_mode)
+            or not stat.S_ISDIR(linked.st_mode)
+            or (current.st_dev, current.st_ino) != (linked.st_dev, linked.st_ino)
+            or current.st_uid != os.geteuid()
+            or linked.st_uid != os.geteuid()
+            or mode & 0o022
+            or mode & 0o500 != 0o500
+            or (require_normalized and mode != PROMOTION_DIRECTORY_MODE)
+            or os.get_inheritable(self._root_fd)
+        ):
+            raise IntakeError("mail data directory changed or is unsafe")
+        return current
+
+    def _open_publication_lease_file(self) -> tuple[int, bool]:
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        close_on_exec = getattr(os, "O_CLOEXEC", None)
+        if no_follow is None or close_on_exec is None:
+            raise IntakeError("secure promotion publication lease is unavailable")
+        flags = os.O_RDWR | no_follow | close_on_exec
+        descriptor: int | None = None
+        created = False
+        for _attempt in range(2):
+            try:
+                descriptor = os.open(
+                    PROMOTION_LEASE_FILE, flags, dir_fd=self._root_fd
+                )
+                break
+            except FileNotFoundError:
+                try:
+                    descriptor = os.open(
+                        PROMOTION_LEASE_FILE,
+                        flags | os.O_CREAT | os.O_EXCL,
+                        0o600,
+                        dir_fd=self._root_fd,
+                    )
+                    created = True
+                    break
+                except FileExistsError:
+                    continue
+            except OSError as error:
+                raise IntakeError(
+                    "promotion publication lease is unavailable or unsafe"
+                ) from error
+        if descriptor is None:
+            raise IntakeError("promotion publication lease changed during open")
+        try:
+            os.set_inheritable(descriptor, False)
+            current = os.fstat(descriptor)
+            linked = os.stat(
+                PROMOTION_LEASE_FILE,
+                dir_fd=self._root_fd,
+                follow_symlinks=False,
+            )
+            if (
+                not stat.S_ISREG(current.st_mode)
+                or not stat.S_ISREG(linked.st_mode)
+                or (current.st_dev, current.st_ino)
+                != (linked.st_dev, linked.st_ino)
+                or current.st_dev != self._root_device
+                or current.st_uid != os.geteuid()
+                or linked.st_uid != os.geteuid()
+                or current.st_nlink != 1
+                or linked.st_nlink != 1
+                or stat.S_IMODE(current.st_mode) & 0o022
+                or stat.S_IMODE(linked.st_mode) & 0o022
+                or os.get_inheritable(descriptor)
+            ):
+                raise IntakeError(
+                    "promotion publication lease is unsafe or on the wrong filesystem"
+                )
+            self._validate_publication_lease_descriptor(
+                descriptor, require_normalized=False
+            )
+            return descriptor, created
+        except BaseException:
+            os.close(descriptor)
+            raise
+
+    def _validate_publication_lease_descriptor(
+        self, descriptor: int, *, require_normalized: bool = True
+    ) -> os.stat_result:
+        try:
+            current = os.fstat(descriptor)
+            linked = os.stat(
+                PROMOTION_LEASE_FILE,
+                dir_fd=self._root_fd,
+                follow_symlinks=False,
+            )
+        except OSError as error:
+            raise IntakeError("promotion publication lease validation failed") from error
+        if (
+            not stat.S_ISREG(current.st_mode)
+            or not stat.S_ISREG(linked.st_mode)
+            or (current.st_dev, current.st_ino) != (linked.st_dev, linked.st_ino)
+            or current.st_dev != self._root_device
+            or current.st_uid != os.geteuid()
+            or linked.st_uid != os.geteuid()
+            or current.st_nlink != 1
+            or linked.st_nlink != 1
+            or stat.S_IMODE(current.st_mode) & 0o022
+            or stat.S_IMODE(linked.st_mode) & 0o022
+            or (
+                require_normalized
+                and (
+                    stat.S_IMODE(current.st_mode) != 0o600
+                    or stat.S_IMODE(linked.st_mode) != 0o600
+                )
+            )
+            or os.get_inheritable(descriptor)
+        ):
+            raise IntakeError(
+                "promotion publication lease changed or is on the wrong filesystem"
+            )
+        return current
+
+    def _normalize_constructor_namespace(self) -> None:
+        self._assert_publication_lease_held()
+        root = self._validate_mail_root_descriptor(require_normalized=False)
+        lease = self._validate_publication_lease_descriptor(
+            self._publication_lease_fd, require_normalized=False
+        )
+        root_changed = stat.S_IMODE(root.st_mode) != PROMOTION_DIRECTORY_MODE
+        lease_changed = stat.S_IMODE(lease.st_mode) != 0o600
+        if root_changed:
+            os.fchmod(self._root_fd, PROMOTION_DIRECTORY_MODE)
+            os.fsync(self._root_fd)
+        if lease_changed:
+            os.fchmod(self._publication_lease_fd, 0o600)
+            os.fsync(self._publication_lease_fd)
+        if self._publication_lease_created or lease_changed:
+            os.fsync(self._publication_lease_fd)
+            os.fsync(self._root_fd)
+        self._publication_lease_created = False
+        self._validate_mail_root_descriptor(require_normalized=True)
+        self._validate_publication_lease_descriptor(self._publication_lease_fd)
+
+    def _assert_publication_lease_held(self) -> None:
+        state = self._publication_lease_state
+        if (
+            state.depth < 1
+            or state.descriptor != self._publication_lease_fd
+            or state.owner_thread != threading.get_ident()
+        ):
+            raise IntakeError("filesystem mutation requires the publication lease")
+
+    @contextmanager
+    def _publication_lease(self, *, initialize: bool = False) -> Iterable[None]:
+        state = self._publication_lease_state
+        with state.lock:
+            current_thread = threading.get_ident()
+            if state.depth > 0:
+                if (
+                    state.descriptor != self._publication_lease_fd
+                    or state.owner_thread != current_thread
+                ):
+                    raise IntakeError(
+                        "another MailStore owns the in-process publication lease"
+                    )
+                if initialize:
+                    raise IntakeError("publication lease initialization is reentrant")
+                state.depth += 1
+                try:
+                    yield
+                finally:
+                    state.depth -= 1
+                return
+            self._validate_mail_root_descriptor(require_normalized=not initialize)
+            self._validate_publication_lease_descriptor(
+                self._publication_lease_fd,
+                require_normalized=not initialize,
+            )
+            try:
+                fcntl.flock(self._publication_lease_fd, fcntl.LOCK_EX)
+            except OSError as error:
+                raise IntakeError(
+                    "promotion publication lease could not be acquired"
+                ) from error
+            state.descriptor = self._publication_lease_fd
+            state.owner_thread = current_thread
+            state.depth = 1
+            try:
+                if initialize:
+                    self._normalize_constructor_namespace()
+                else:
+                    self._validate_mail_root_descriptor(require_normalized=True)
+                self._validate_publication_lease_descriptor(
+                    self._publication_lease_fd
+                )
+                yield
+            finally:
+                descriptor = state.descriptor
+                state.depth = 0
+                state.descriptor = None
+                state.owner_thread = None
+                if descriptor is None:
+                    raise IntakeError("promotion publication lease state is invalid")
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+                except OSError as error:
+                    raise IntakeError(
+                        "promotion publication lease could not be released"
+                    ) from error
+
+    def _verify_sqlite_quick_check(self) -> None:
+        try:
+            rows = self._db.execute("PRAGMA quick_check(1)").fetchall()
+        except sqlite3.Error as error:
+            raise IntakeError("SQLite quick check failed") from error
+        if len(rows) != 1 or str(rows[0][0]).strip().lower() != "ok":
+            detail = str(rows[0][0])[:200] if rows else "no result"
+            raise IntakeError(f"SQLite quick check failed: {detail}")
+
+    def _prepare_sqlite_store_file(self, name: str, *, create: bool) -> None:
+        self._assert_publication_lease_held()
+        if Path(name).name != name:
+            raise IntakeError("SQLite store path is unsafe")
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        close_on_exec = getattr(os, "O_CLOEXEC", None)
+        if no_follow is None or close_on_exec is None:
+            raise IntakeError("secure SQLite store access is unavailable")
+        flags = os.O_RDWR | no_follow | close_on_exec
+        descriptor: int | None = None
+        created = False
+        for _attempt in range(2):
+            try:
+                descriptor = os.open(name, flags, dir_fd=self._root_fd)
+                break
+            except FileNotFoundError:
+                if not create:
+                    return
+                try:
+                    descriptor = os.open(
+                        name,
+                        flags | os.O_CREAT | os.O_EXCL,
+                        0o600,
+                        dir_fd=self._root_fd,
+                    )
+                    created = True
+                    break
+                except FileExistsError:
+                    continue
+            except OSError as error:
+                raise IntakeError("SQLite store file is unavailable or unsafe") from error
+        if descriptor is None:
+            raise IntakeError("SQLite store file changed during secure open")
+        try:
+            os.set_inheritable(descriptor, False)
+            current = os.fstat(descriptor)
+            linked = os.stat(name, dir_fd=self._root_fd, follow_symlinks=False)
+            if (
+                not stat.S_ISREG(current.st_mode)
+                or not stat.S_ISREG(linked.st_mode)
+                or (current.st_dev, current.st_ino) != (linked.st_dev, linked.st_ino)
+                or current.st_dev != self._root_device
+                or current.st_uid != os.geteuid()
+                or linked.st_uid != os.geteuid()
+                or current.st_nlink != 1
+                or linked.st_nlink != 1
+                or os.get_inheritable(descriptor)
+            ):
+                raise IntakeError("SQLite store file is unsafe or on the wrong filesystem")
+            mode_changed = stat.S_IMODE(current.st_mode) != 0o600
+            if mode_changed:
+                os.fchmod(descriptor, 0o600)
+            if created or mode_changed:
+                os.fsync(descriptor)
+                os.fsync(self._root_fd)
+        finally:
+            os.close(descriptor)
+
+    @staticmethod
+    def _promotion_relative_path(value: object, label: str) -> Path:
+        raw = str(value or "")
+        path = Path(raw)
+        if (
+            not raw
+            or path.is_absolute()
+            or str(path) != raw
+            or any(part in {"", ".", ".."} for part in path.parts)
+        ):
+            raise IntakeError(f"{label} is unsafe")
+        return path
+
+    def _validate_directory_descriptor(self, fd: int, *, label: str) -> os.stat_result:
+        try:
+            descriptor = os.fstat(fd)
+            inheritable = os.get_inheritable(fd)
+        except OSError as error:
+            raise IntakeError(f"{label} directory validation failed") from error
+        if (
+            not stat.S_ISDIR(descriptor.st_mode)
+            or descriptor.st_dev != self._root_device
+            or descriptor.st_uid != os.geteuid()
+            or stat.S_IMODE(descriptor.st_mode) & 0o022
+            or stat.S_IMODE(descriptor.st_mode) & 0o500 != 0o500
+            or inheritable
+        ):
+            raise IntakeError(f"{label} directory is unsafe or on the wrong filesystem")
+        return descriptor
+
+    def _promotion_fsync(
+        self, fd: int, boundary: str, intent_id: str | None = None
+    ) -> None:
+        self._promotion_boundary(f"before_{boundary}", intent_id)
+        os.fsync(fd)
+        self._promotion_boundary(f"after_{boundary}", intent_id)
+
+    def _atomic_write_evidence(self, path: Path, content: bytes) -> None:
+        self._assert_publication_lease_held()
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if path.exists():
+            if path.is_symlink() or not path.is_file():
+                raise IntakeError(f"refusing unsafe evidence target: {path.name}")
+            if hashlib.sha256(path.read_bytes()).digest() == hashlib.sha256(
+                content
+            ).digest():
+                return
+            raise IntakeError(f"refusing to replace immutable evidence: {path.name}")
+        fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, path)
+            os.chmod(path, PROMOTION_FILE_MODE)
+            directory = os.open(path.parent, _directory_open_flags())
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+
+    def _open_relative_directory(
+        self,
+        relative: object | None,
+        *,
+        create: bool,
+        intent_id: str | None = None,
+    ) -> int:
+        if create:
+            self._assert_publication_lease_held()
+        parts: tuple[str, ...]
+        if relative in {None, ""}:
+            parts = ()
+        else:
+            parts = self._promotion_relative_path(
+                relative, "promotion directory path"
+            ).parts
+        current_fd = os.dup(self._root_fd)
+        os.set_inheritable(current_fd, False)
+        self._validate_directory_descriptor(current_fd, label="mail data")
+        directory_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_DIRECTORY", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_CLOEXEC", 0)
+        )
+        traversed: list[str] = []
+        try:
+            for part in parts:
+                traversed.append(part)
+                created = False
+                if create:
+                    try:
+                        os.mkdir(part, PROMOTION_DIRECTORY_MODE, dir_fd=current_fd)
+                        created = True
+                    except FileExistsError:
+                        pass
+                    except OSError as error:
+                        raise IntakeError(
+                            "promotion directory could not be created safely"
+                        ) from error
+                try:
+                    next_fd = os.open(part, directory_flags, dir_fd=current_fd)
+                except FileNotFoundError:
+                    raise
+                except OSError as error:
+                    raise IntakeError(
+                        "promotion directory path is unavailable or unsafe"
+                    ) from error
+                os.set_inheritable(next_fd, False)
+                try:
+                    self._validate_directory_descriptor(
+                        next_fd, label="/".join(traversed)
+                    )
+                    if created:
+                        self._promotion_fsync(
+                            current_fd,
+                            "promotion_parent_directory_fsync",
+                            intent_id,
+                        )
+                except BaseException:
+                    os.close(next_fd)
+                    raise
+                os.close(current_fd)
+                current_fd = next_fd
+            return current_fd
+        except BaseException:
+            os.close(current_fd)
+            raise
+
+    def _open_relative_parent(
+        self,
+        relative: object,
+        *,
+        create: bool,
+        intent_id: str | None = None,
+    ) -> tuple[int, str]:
+        path = self._promotion_relative_path(relative, "promotion file path")
+        parent = str(path.parent) if path.parent != Path(".") else None
+        return (
+            self._open_relative_directory(
+                parent, create=create, intent_id=intent_id
+            ),
+            path.name,
+        )
+
+    def _secure_file_bytes(
+        self,
+        relative: object,
+        expected_sha256: object,
+        *,
+        expected_size: int | None = None,
+        expected_mode: int = PROMOTION_FILE_MODE,
+    ) -> bytes:
+        digest_value = _sha256_digest(expected_sha256, "file sha256")
+        try:
+            parent_fd, name = self._open_relative_parent(relative, create=False)
+        except FileNotFoundError as error:
+            raise IntakeError("stored evidence is unavailable or unsafe") from error
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        close_on_exec = getattr(os, "O_CLOEXEC", None)
+        if no_follow is None or close_on_exec is None:
+            os.close(parent_fd)
+            raise IntakeError("secure promotion file access is unavailable")
+        try:
+            try:
+                fd = os.open(
+                    name,
+                    os.O_RDONLY | no_follow | close_on_exec,
+                    dir_fd=parent_fd,
+                )
+            except OSError as error:
+                raise IntakeError("stored evidence is unavailable or unsafe") from error
+            try:
+                os.set_inheritable(fd, False)
+                before = os.fstat(fd)
+                current_before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                identity = before.st_dev, before.st_ino
+                if (
+                    not stat.S_ISREG(before.st_mode)
+                    or not stat.S_ISREG(current_before.st_mode)
+                    or identity != (current_before.st_dev, current_before.st_ino)
+                    or before.st_dev != self._root_device
+                    or before.st_uid != os.geteuid()
+                    or current_before.st_uid != os.geteuid()
+                    or before.st_nlink != 1
+                    or current_before.st_nlink != 1
+                    or stat.S_IMODE(before.st_mode) != expected_mode
+                    or stat.S_IMODE(current_before.st_mode) != expected_mode
+                    or (expected_size is not None and before.st_size != expected_size)
+                    or os.get_inheritable(fd)
+                ):
+                    raise IntakeError(
+                        "stored evidence integrity or safety check failed"
+                    )
+                chunks: list[bytes] = []
+                while True:
+                    chunk = os.read(fd, 1024 * 1024)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                content = b"".join(chunks)
+                after = os.fstat(fd)
+                current_after = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                if (
+                    (after.st_dev, after.st_ino) != identity
+                    or (current_after.st_dev, current_after.st_ino) != identity
+                    or after.st_nlink != 1
+                    or current_after.st_nlink != 1
+                    or after.st_size != before.st_size
+                    or current_after.st_size != before.st_size
+                    or stat.S_IMODE(after.st_mode) != expected_mode
+                    or stat.S_IMODE(current_after.st_mode) != expected_mode
+                ):
+                    raise IntakeError("stored evidence changed during read")
+            finally:
+                os.close(fd)
+        finally:
+            os.close(parent_fd)
+        if expected_size is not None and len(content) != expected_size:
+            raise IntakeError("stored evidence size check failed")
+        if not hmac.compare_digest(_sha256_bytes(content), digest_value):
+            raise IntakeError("stored evidence failed its integrity check")
+        return content
+
+    def _write_immutable_staged_file(
+        self,
+        relative: str,
+        content: bytes,
+        *,
+        intent_id: str | None,
+    ) -> None:
+        self._assert_publication_lease_held()
+        expected_sha256 = _sha256_bytes(content)
+        parent_fd, name = self._open_relative_parent(
+            relative, create=True, intent_id=intent_id
+        )
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        close_on_exec = getattr(os, "O_CLOEXEC", None)
+        if no_follow is None or close_on_exec is None:
+            os.close(parent_fd)
+            raise IntakeError("secure promotion staging is unavailable")
+        try:
+            self._promotion_boundary("before_stage_file_create", intent_id)
+            try:
+                fd = os.open(
+                    name,
+                    os.O_WRONLY
+                    | os.O_CREAT
+                    | os.O_EXCL
+                    | no_follow
+                    | close_on_exec,
+                    0o600,
+                    dir_fd=parent_fd,
+                )
+            except FileExistsError:
+                retained = self._secure_file_bytes(
+                    relative,
+                    expected_sha256,
+                    expected_size=len(content),
+                )
+                if not hmac.compare_digest(retained, content):
+                    raise IntakeError("staging content collision")
+                return
+            except OSError as error:
+                raise IntakeError("promotion staging file creation failed") from error
+            try:
+                os.set_inheritable(fd, False)
+                descriptor = os.fstat(fd)
+                if (
+                    not stat.S_ISREG(descriptor.st_mode)
+                    or descriptor.st_dev != self._root_device
+                    or descriptor.st_uid != os.geteuid()
+                    or descriptor.st_nlink != 1
+                    or os.get_inheritable(fd)
+                ):
+                    raise IntakeError("promotion staging file is unsafe")
+                offset = 0
+                while offset < len(content):
+                    written = os.write(fd, content[offset:])
+                    if written <= 0:
+                        raise IntakeError("promotion staging write made no progress")
+                    offset += written
+                self._promotion_fsync(fd, "stage_file_content_fsync", intent_id)
+                os.fchmod(fd, PROMOTION_FILE_MODE)
+                self._promotion_fsync(fd, "stage_file_mode_fsync", intent_id)
+            finally:
+                os.close(fd)
+            self._promotion_fsync(parent_fd, "stage_file_parent_fsync", intent_id)
+            self._promotion_boundary("after_stage_file_persisted", intent_id)
+        finally:
+            os.close(parent_fd)
+        retained = self._secure_file_bytes(
+            relative,
+            expected_sha256,
+            expected_size=len(content),
+        )
+        if not hmac.compare_digest(retained, content):
+            raise IntakeError("promotion staging verification failed")
 
     def _table_exists(self, table: str) -> bool:
         return self._db.execute(
@@ -835,6 +1787,21 @@ class MailStore:
                 "envelope_version",
                 ROUTING_CONFIRMATION_ENVELOPE_VERSION,
             ),
+            (
+                "promotion_intents",
+                "intent_version",
+                PROMOTION_INTENT_ENVELOPE_VERSION,
+            ),
+            (
+                "promotion_journal",
+                "event_version",
+                PROMOTION_JOURNAL_EVENT_VERSION,
+            ),
+            (
+                "promotion_recovery_records",
+                "record_version",
+                PROMOTION_RECOVERY_RECORD_VERSION,
+            ),
             ("promotions", "evidence_version", PROMOTION_EVIDENCE_VERSION),
             ("audit_events", "envelope_version", AUDIT_EVENT_ENVELOPE_VERSION),
         )
@@ -850,6 +1817,7 @@ class MailStore:
                 raise IntakeError(f"future {table} evidence version is not supported")
 
     def _migrate(self) -> None:
+        self._assert_publication_lease_held()
         with self._lock, self._db:
             self._reject_future_evidence_schema()
             self._db.executescript(
@@ -928,6 +1896,7 @@ class MailStore:
                     legal_name TEXT,
                     status TEXT NOT NULL DEFAULT 'active'
                         CHECK(status IN ('active', 'inactive')),
+                    version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -949,6 +1918,7 @@ class MailStore:
                     code TEXT,
                     status TEXT NOT NULL DEFAULT 'active'
                         CHECK(status IN ('provisional', 'active', 'closed')),
+                    version INTEGER NOT NULL DEFAULT 1 CHECK(version >= 1),
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     UNIQUE(client_id, slug),
@@ -1025,6 +1995,79 @@ class MailStore:
                 BEGIN
                     SELECT RAISE(ABORT, 'routing confirmations are immutable');
                 END;
+                CREATE TABLE IF NOT EXISTS promotion_intents (
+                    id TEXT PRIMARY KEY,
+                    case_id TEXT NOT NULL UNIQUE REFERENCES intake_cases(id) ON DELETE RESTRICT,
+                    message_id TEXT NOT NULL UNIQUE REFERENCES messages(id) ON DELETE RESTRICT,
+                    client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+                    staging_path TEXT NOT NULL UNIQUE,
+                    final_path TEXT NOT NULL UNIQUE,
+                    actor TEXT NOT NULL,
+                    nonce TEXT NOT NULL UNIQUE,
+                    created_at TEXT NOT NULL,
+                    intent_version INTEGER NOT NULL,
+                    action TEXT NOT NULL,
+                    intent_sha256 TEXT NOT NULL UNIQUE,
+                    intent_bytes BLOB NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS promotion_intents_no_update
+                BEFORE UPDATE ON promotion_intents
+                BEGIN
+                    SELECT RAISE(ABORT, 'promotion intents are immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS promotion_intents_no_delete
+                BEFORE DELETE ON promotion_intents
+                BEGIN
+                    SELECT RAISE(ABORT, 'promotion intents are immutable');
+                END;
+                CREATE TABLE IF NOT EXISTS promotion_journal (
+                    id TEXT PRIMARY KEY,
+                    intent_id TEXT NOT NULL REFERENCES promotion_intents(id) ON DELETE RESTRICT,
+                    sequence INTEGER NOT NULL CHECK(sequence >= 1),
+                    from_state TEXT,
+                    state TEXT NOT NULL CHECK(
+                        state IN ('prepared', 'files_published', 'committed', 'aborted', 'quarantined')
+                    ),
+                    occurred_at TEXT NOT NULL,
+                    event_version INTEGER NOT NULL,
+                    previous_event_sha256 TEXT,
+                    event_sha256 TEXT NOT NULL UNIQUE,
+                    event_bytes BLOB NOT NULL,
+                    UNIQUE(intent_id, sequence)
+                );
+                CREATE INDEX IF NOT EXISTS promotion_journal_intent_idx
+                    ON promotion_journal(intent_id, sequence);
+                CREATE TRIGGER IF NOT EXISTS promotion_journal_no_update
+                BEFORE UPDATE ON promotion_journal
+                BEGIN
+                    SELECT RAISE(ABORT, 'promotion journal is append-only');
+                END;
+                CREATE TRIGGER IF NOT EXISTS promotion_journal_no_delete
+                BEFORE DELETE ON promotion_journal
+                BEGIN
+                    SELECT RAISE(ABORT, 'promotion journal is append-only');
+                END;
+                CREATE TABLE IF NOT EXISTS promotion_recovery_records (
+                    id TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL CHECK(kind IN ('staging_orphan', 'final_orphan')),
+                    original_path TEXT NOT NULL,
+                    quarantine_path TEXT NOT NULL UNIQUE,
+                    discovered_at TEXT NOT NULL,
+                    record_version INTEGER NOT NULL,
+                    record_sha256 TEXT NOT NULL UNIQUE,
+                    record_bytes BLOB NOT NULL
+                );
+                CREATE TRIGGER IF NOT EXISTS promotion_recovery_records_no_update
+                BEFORE UPDATE ON promotion_recovery_records
+                BEGIN
+                    SELECT RAISE(ABORT, 'promotion recovery records are append-only');
+                END;
+                CREATE TRIGGER IF NOT EXISTS promotion_recovery_records_no_delete
+                BEFORE DELETE ON promotion_recovery_records
+                BEGIN
+                    SELECT RAISE(ABORT, 'promotion recovery records are append-only');
+                END;
                 CREATE TABLE IF NOT EXISTS promotions (
                     id TEXT PRIMARY KEY,
                     case_id TEXT NOT NULL UNIQUE REFERENCES intake_cases(id) ON DELETE RESTRICT,
@@ -1044,7 +2087,8 @@ class MailStore:
                     evidence_version INTEGER,
                     action TEXT,
                     evidence_sha256 TEXT,
-                    evidence_bytes BLOB
+                    evidence_bytes BLOB,
+                    intent_id TEXT UNIQUE REFERENCES promotion_intents(id) ON DELETE RESTRICT
                 );
                 CREATE TRIGGER IF NOT EXISTS promotions_no_update
                 BEFORE UPDATE ON promotions
@@ -1068,8 +2112,25 @@ class MailStore:
                     attempts INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
-                    last_error TEXT
+                    last_error TEXT,
+                    promotion_id TEXT,
+                    promotion_intent_id TEXT REFERENCES promotion_intents(id) ON DELETE RESTRICT,
+                    payload_sha256 TEXT
                 );
+                CREATE TRIGGER IF NOT EXISTS evidence_index_queue_evidence_no_update
+                BEFORE UPDATE OF
+                    id, case_id, client_id, project_id, source_sha256,
+                    metadata_json, created_at, promotion_id,
+                    promotion_intent_id, payload_sha256
+                ON evidence_index_queue
+                BEGIN
+                    SELECT RAISE(ABORT, 'index queue evidence is immutable');
+                END;
+                CREATE TRIGGER IF NOT EXISTS evidence_index_queue_no_delete
+                BEFORE DELETE ON evidence_index_queue
+                BEGIN
+                    SELECT RAISE(ABORT, 'index queue evidence is immutable');
+                END;
                 CREATE TABLE IF NOT EXISTS audit_events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     event_type TEXT NOT NULL,
@@ -1103,6 +2164,11 @@ class MailStore:
             }
             if "provider_message_key" not in message_columns:
                 self._db.execute("ALTER TABLE messages ADD COLUMN provider_message_key TEXT")
+            for table in ("clients", "projects"):
+                if "version" not in self._table_columns(table):
+                    self._db.execute(
+                        f"ALTER TABLE {table} ADD COLUMN version INTEGER NOT NULL DEFAULT 1"
+                    )
             case_columns = {
                 row["name"]
                 for row in self._db.execute("PRAGMA table_info(intake_cases)").fetchall()
@@ -1148,10 +2214,21 @@ class MailStore:
                 ("action", "TEXT"),
                 ("evidence_sha256", "TEXT"),
                 ("evidence_bytes", "BLOB"),
+                ("intent_id", "TEXT"),
             ):
                 if column not in promotion_columns:
                     self._db.execute(
                         f"ALTER TABLE promotions ADD COLUMN {column} {definition}"
+                    )
+            queue_columns = self._table_columns("evidence_index_queue")
+            for column, definition in (
+                ("promotion_id", "TEXT"),
+                ("promotion_intent_id", "TEXT"),
+                ("payload_sha256", "TEXT"),
+            ):
+                if column not in queue_columns:
+                    self._db.execute(
+                        f"ALTER TABLE evidence_index_queue ADD COLUMN {column} {definition}"
                     )
             audit_columns = self._table_columns("audit_events")
             for column, definition in (
@@ -1174,8 +2251,105 @@ class MailStore:
                 "ON promotions(evidence_sha256, id)"
             )
             self._db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS promotions_intent_idx "
+                "ON promotions(intent_id) WHERE intent_id IS NOT NULL"
+            )
+            self._db.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS evidence_index_intent_idx "
+                "ON evidence_index_queue(promotion_intent_id) "
+                "WHERE promotion_intent_id IS NOT NULL"
+            )
+            self._db.execute(
                 "CREATE UNIQUE INDEX IF NOT EXISTS audit_event_uid_idx "
                 "ON audit_events(event_uid) WHERE event_uid IS NOT NULL"
+            )
+            self._db.executescript(
+                """
+                CREATE TRIGGER IF NOT EXISTS promotions_require_committed_intent
+                BEFORE INSERT ON promotions
+                WHEN NEW.intent_id IS NULL
+                  OR NOT EXISTS (
+                      SELECT 1
+                        FROM promotion_journal AS journal
+                       WHERE journal.intent_id = NEW.intent_id
+                         AND journal.state = 'committed'
+                         AND journal.sequence = (
+                             SELECT MAX(latest.sequence)
+                               FROM promotion_journal AS latest
+                              WHERE latest.intent_id = NEW.intent_id
+                         )
+                  )
+                BEGIN
+                    SELECT RAISE(ABORT, 'promotion requires committed publication intent');
+                END;
+                CREATE TRIGGER IF NOT EXISTS evidence_index_requires_committed_intent
+                BEFORE INSERT ON evidence_index_queue
+                WHEN NEW.promotion_intent_id IS NULL
+                  OR NEW.promotion_id IS NULL
+                  OR NOT EXISTS (
+                      SELECT 1
+                        FROM promotions AS promotion
+                        JOIN promotion_journal AS journal
+                          ON journal.intent_id = promotion.intent_id
+                       WHERE promotion.id = NEW.promotion_id
+                         AND promotion.intent_id = NEW.promotion_intent_id
+                         AND journal.state = 'committed'
+                         AND journal.sequence = (
+                             SELECT MAX(latest.sequence)
+                               FROM promotion_journal AS latest
+                              WHERE latest.intent_id = promotion.intent_id
+                         )
+                  )
+                BEGIN
+                    SELECT RAISE(ABORT, 'index evidence requires committed promotion');
+                END;
+                CREATE TRIGGER IF NOT EXISTS intake_case_promotion_requires_evidence
+                BEFORE UPDATE OF status ON intake_cases
+                WHEN NEW.status = 'promoted' AND OLD.status != 'promoted'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM promotions
+                       WHERE promotions.case_id = NEW.id
+                  )
+                BEGIN
+                    SELECT RAISE(ABORT, 'case promotion requires committed evidence');
+                END;
+                CREATE TRIGGER IF NOT EXISTS message_promotion_requires_evidence
+                BEFORE UPDATE OF status ON messages
+                WHEN NEW.status = 'promoted' AND OLD.status != 'promoted'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM promotions
+                       WHERE promotions.message_id = NEW.id
+                  )
+                BEGIN
+                    SELECT RAISE(ABORT, 'message promotion requires committed evidence');
+                END;
+                DROP VIEW IF EXISTS committed_evidence_index_queue;
+                CREATE VIEW committed_evidence_index_queue AS
+                SELECT queue.*
+                  FROM evidence_index_queue AS queue
+                  JOIN promotions AS promotion
+                    ON promotion.case_id = queue.case_id
+                 WHERE (
+                       queue.promotion_intent_id IS NULL
+                   AND queue.promotion_id IS NULL
+                   AND promotion.intent_id IS NULL
+                 )
+                    OR (
+                       queue.promotion_intent_id = promotion.intent_id
+                   AND queue.promotion_id = promotion.id
+                   AND EXISTS (
+                       SELECT 1
+                         FROM promotion_journal AS journal
+                        WHERE journal.intent_id = promotion.intent_id
+                          AND journal.state = 'committed'
+                          AND journal.sequence = (
+                              SELECT MAX(latest.sequence)
+                                FROM promotion_journal AS latest
+                               WHERE latest.intent_id = promotion.intent_id
+                          )
+                   )
+                 );
+                """
             )
             self._db.execute(
                 """
@@ -1196,7 +2370,6 @@ class MailStore:
                 ,
                 (str(STORE_EVIDENCE_SCHEMA_VERSION),),
             )
-            self._validate_integrity_state()
 
     def _row_to_summary(self, row: sqlite3.Row) -> dict[str, object]:
         promotion_row = self._db.execute(
@@ -1263,7 +2436,8 @@ class MailStore:
         dedupe_key = hashlib.sha256(dedupe_source.encode("utf-8")).hexdigest()
         message_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"shinrai-factory-mail:{dedupe_key}"))
 
-        with self._lock:
+        with self._publication_lease(), self._lock:
+            self._assert_publication_lease_held()
             existing = self._db.execute(
                 "SELECT * FROM messages WHERE dedupe_key = ?", (dedupe_key,)
             ).fetchone()
@@ -1276,7 +2450,7 @@ class MailStore:
             attachment_rows: list[tuple[object, ...]] = []
             written: list[Path] = []
             try:
-                _atomic_write(raw_path, raw)
+                self._atomic_write_evidence(raw_path, raw)
                 written.append(raw_path)
                 for attachment in parsed.attachments:
                     stored_name = (
@@ -1284,7 +2458,7 @@ class MailStore:
                     )
                     relative = f"attachments/{message_id}/{stored_name}"
                     target = self.root / relative
-                    _atomic_write(target, attachment.content)
+                    self._atomic_write_evidence(target, attachment.content)
                     written.append(target)
                     attachment_id = str(
                         uuid.uuid5(
@@ -1415,25 +2589,7 @@ class MailStore:
         }
 
     def _read_regular(self, relative: str, expected_sha256: str) -> bytes:
-        relative_path = Path(relative)
-        if relative_path.is_absolute() or ".." in relative_path.parts:
-            raise IntakeError("stored evidence is unavailable or unsafe")
-        candidate = self.root / relative_path
-        current = self.root
-        for component in relative_path.parts:
-            current = current / component
-            try:
-                if current.is_symlink():
-                    raise IntakeError("stored evidence is unavailable or unsafe")
-            except OSError as error:
-                raise IntakeError("stored evidence is unavailable or unsafe") from error
-        target = candidate.resolve()
-        if self.root not in target.parents or not target.is_file():
-            raise IntakeError("stored evidence is unavailable or unsafe")
-        content = target.read_bytes()
-        if not hmac.compare_digest(hashlib.sha256(content).hexdigest(), expected_sha256):
-            raise IntakeError("stored evidence failed its integrity check")
-        return content
+        return self._secure_file_bytes(relative, expected_sha256)
 
     def read_raw(self, message_id: str) -> bytes:
         with self._lock:
@@ -2629,6 +3785,2516 @@ class MailStore:
         assert updated is not None
         return self._case_payload(updated)
 
+    def _build_promotion_plan(
+        self,
+        *,
+        case: sqlite3.Row,
+        confirmation: dict[str, object],
+        client: sqlite3.Row,
+        project: sqlite3.Row,
+        message: sqlite3.Row,
+        attachments: list[sqlite3.Row],
+        actor: str,
+    ) -> PromotionPlan:
+        principal = _actor_principal(actor)
+        client_segment = f"{client['slug']}--{client['id']}"
+        project_segment = f"{project['slug']}--{project['id']}"
+        client_root = Path("workspace") / "clients" / client_segment
+        project_root = client_root / "projects" / project_segment
+        mail_dir = project_root / "00-mail" / str(message["id"])
+        canonical_path = str(mail_dir)
+
+        raw = self._read_regular(message["raw_path"], message["raw_sha256"])
+        attachment_manifest: list[dict[str, object]] = []
+        attachment_content: list[tuple[str, bytes]] = []
+        for attachment in attachments:
+            content = self._read_regular(attachment["path"], attachment["sha256"])
+            target = mail_dir / "attachments" / str(attachment["stored_name"])
+            attachment_manifest.append(
+                {
+                    "id": attachment["id"],
+                    "ordinal": attachment["ordinal"],
+                    "name": attachment["original_name"],
+                    "storedName": attachment["stored_name"],
+                    "mimeType": attachment["mime_type"],
+                    "disposition": attachment["disposition"],
+                    "size": attachment["size"],
+                    "sha256": attachment["sha256"],
+                    "path": str(target),
+                }
+            )
+            attachment_content.append((str(target), content))
+
+        manifest = {
+            "schemaVersion": PROMOTION_MANIFEST_VERSION,
+            "caseId": case["id"],
+            "caseVersion": case["version"],
+            "messageId": message["id"],
+            "clientId": client["id"],
+            "projectId": project["id"],
+            "routeHash": case["route_hash"],
+            "routingConfirmationId": confirmation["id"],
+            "routingEnvelopeSha256": confirmation["envelopeSha256"],
+            "candidateSnapshotSha256": confirmation["candidateSnapshotSha256"],
+            "sourceSha256": message["raw_sha256"],
+            "rawSha256": message["raw_sha256"],
+            "source": message["source"],
+            "mailboxId": message["mailbox_id"],
+            "uidValidity": message["uid_validity"],
+            "uid": message["uid"],
+            "providerMessageKey": message["provider_message_key"],
+            "messageIdHeader": message["message_id_header"],
+            "receivedAt": message["received_at"],
+            "sentAt": message["sent_at"],
+            "from": json.loads(message["from_json"]),
+            "to": json.loads(message["to_json"]),
+            "cc": json.loads(message["cc_json"]),
+            "subject": message["subject"],
+            "bodyText": message["body_text"],
+            "createdAt": message["created_at"],
+            "attachments": attachment_manifest,
+        }
+        manifest_bytes = _canonical_json(manifest)
+        manifest_sha256 = _sha256_bytes(manifest_bytes)
+        client_bytes = _canonical_json(
+            {
+                "id": client["id"],
+                "version": client["version"],
+                "displayName": client["display_name"],
+                "legalName": client["legal_name"],
+            }
+        )
+        project_bytes = _canonical_json(
+            {
+                "id": project["id"],
+                "version": project["version"],
+                "clientId": client["id"],
+                "name": project["name"],
+                "code": project["code"],
+            }
+        )
+        planned_at = utc_now()
+        promotion_evidence = self._build_promotion_evidence(
+            promotion_id=None,
+            case_id=case["id"],
+            message_id=message["id"],
+            case_version_before=case["version"],
+            case_created_at=case["created_at"],
+            case_updated_at_before=case["updated_at"],
+            client_id=client["id"],
+            project_id=project["id"],
+            confirmation_id=confirmation["id"],
+            confirmation_envelope_sha256=confirmation["envelopeSha256"],
+            route_hash=confirmation["routeHash"],
+            candidate_snapshot_sha256=confirmation["candidateSnapshotSha256"],
+            confirmed_at=confirmation["createdAt"],
+            actor=principal,
+            promoted_at=planned_at,
+            canonical_path=canonical_path,
+            manifest_sha256=manifest_sha256,
+            manifest=manifest,
+        )
+        promotion_evidence_bytes = _canonical_json(promotion_evidence)
+        promotion_evidence_sha256 = _sha256_bytes(promotion_evidence_bytes)
+        promotion_id = str(promotion_evidence["promotionId"])
+        index_id = uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            f"shinrai-index:{case['id']}:{message['raw_sha256']}",
+        ).hex
+        index_payload = {
+            "tenant_id": "factory-default",
+            "product": "factory",
+            "client_id": client["id"],
+            "project_id": project["id"],
+            "case_id": case["id"],
+            "message_id": message["id"],
+            "source_sha256": message["raw_sha256"],
+            "manifest_sha256": manifest_sha256,
+            "routing_confirmation_id": confirmation["id"],
+            "routing_envelope_sha256": confirmation["envelopeSha256"],
+            "promotion_id": promotion_id,
+            "promotion_evidence_sha256": promotion_evidence_sha256,
+            "actor_principal": principal,
+            "canonical_path": canonical_path,
+            "evidence_status": "committed",
+        }
+        index_payload_bytes = _canonical_json(index_payload)
+        index_payload_sha256 = _sha256_bytes(index_payload_bytes)
+
+        file_content = [
+            (
+                "client_catalog",
+                "catalog/client.json",
+                str(client_root / "client.json"),
+                client_bytes,
+            ),
+            (
+                "project_catalog",
+                "catalog/project.json",
+                str(project_root / "project.json"),
+                project_bytes,
+            ),
+            ("raw_message", "mail/original.eml", str(mail_dir / "original.eml"), raw),
+        ]
+        if len(attachment_manifest) != len(attachment_content):
+            raise IntakeError("promotion attachment staging plan is inconsistent")
+        for attachment, (_, content) in zip(
+            attachment_manifest, attachment_content
+        ):
+            file_content.append(
+                (
+                    "attachment",
+                    f"mail/attachments/{attachment['storedName']}",
+                    str(attachment["path"]),
+                    content,
+                )
+            )
+        file_content.append(
+            (
+                "promotion_manifest",
+                "mail/message.json",
+                str(mail_dir / "message.json"),
+                manifest_bytes,
+            )
+        )
+        content_descriptor = [
+            {
+                "role": role,
+                "stageRelativePath": stage_relative,
+                "finalPath": final_path,
+                "sha256": _sha256_bytes(content),
+                "size": len(content),
+                "mode": PROMOTION_FILE_MODE,
+            }
+            for role, stage_relative, final_path, content in file_content
+        ]
+        file_manifest_sha256 = _sha256_bytes(_canonical_json(content_descriptor))
+        staging_root = f"{PROMOTION_STAGING_ROOT}/sha256-{file_manifest_sha256}"
+        files = [
+            {
+                **entry,
+                "stagingPath": str(Path(staging_root) / entry["stageRelativePath"]),
+            }
+            for entry in content_descriptor
+        ]
+        staged_content = {
+            str(Path(staging_root) / stage_relative): content
+            for _role, stage_relative, _final_path, content in file_content
+        }
+        nonce = uuid.uuid4().hex
+        confirmation_envelope = confirmation.get("envelope")
+        if not isinstance(confirmation_envelope, dict):
+            raise IntakeError("routing confirmation envelope is unavailable")
+        seed = {
+            "schemaVersion": PROMOTION_INTENT_ENVELOPE_VERSION,
+            "intendedAction": PROMOTION_INTENT_ACTION,
+            "nonce": nonce,
+            "createdAt": planned_at,
+            "actorPrincipal": principal,
+            "case": {
+                "id": case["id"],
+                "messageId": message["id"],
+                "versionBefore": case["version"],
+                "versionAfter": case["version"] + 1,
+                "createdAt": case["created_at"],
+                "updatedAtBefore": case["updated_at"],
+            },
+            "catalog": {
+                "client": {
+                    "id": client["id"],
+                    "version": client["version"],
+                    "updatedAt": client["updated_at"],
+                    "snapshotSha256": _sha256_bytes(client_bytes),
+                },
+                "project": {
+                    "id": project["id"],
+                    "clientId": client["id"],
+                    "version": project["version"],
+                    "updatedAt": project["updated_at"],
+                    "snapshotSha256": _sha256_bytes(project_bytes),
+                },
+            },
+            "confirmation": {
+                "id": confirmation["id"],
+                "envelopeSha256": confirmation["envelopeSha256"],
+                "snapshotSha256": confirmation["snapshotSha256"],
+                "routeHash": confirmation["routeHash"],
+                "candidateSnapshotSha256": confirmation[
+                    "candidateSnapshotSha256"
+                ],
+                "confirmedAt": confirmation["createdAt"],
+                "envelope": confirmation_envelope,
+            },
+            "publication": {
+                "stagingRoot": staging_root,
+                "stagingMailPath": str(Path(staging_root) / "mail"),
+                "finalCanonicalPath": canonical_path,
+                "fileManifestSha256": file_manifest_sha256,
+                "files": files,
+            },
+            "source": {
+                "sourceSha256": message["raw_sha256"],
+                "rawSha256": message["raw_sha256"],
+                "attachmentSha256s": [
+                    attachment["sha256"] for attachment in attachment_manifest
+                ],
+            },
+            "promotion": {
+                "id": promotion_id,
+                "evidenceSha256": promotion_evidence_sha256,
+                "evidence": promotion_evidence,
+            },
+            "index": {
+                "id": index_id,
+                "payloadSha256": index_payload_sha256,
+                "payload": index_payload,
+            },
+        }
+        intent_id = _content_id("promotion_intent_", seed)
+        return PromotionPlan(
+            envelope={**seed, "intentId": intent_id},
+            staged_content=staged_content,
+        )
+
+    def _validated_promotion_intent(self, row: sqlite3.Row) -> dict[str, object]:
+        intent_bytes = self._envelope_bytes(row, "intent_bytes", "promotion intent")
+        try:
+            envelope = json.loads(intent_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise IntakeError("promotion intent is unreadable") from error
+        if not isinstance(envelope, dict) or _canonical_json(envelope) != intent_bytes:
+            raise IntakeError("promotion intent is not canonical")
+        version = envelope.get("schemaVersion")
+        if isinstance(version, int) and version > PROMOTION_INTENT_ENVELOPE_VERSION:
+            raise IntakeError("future promotion intent is not supported")
+        if version != PROMOTION_INTENT_ENVELOPE_VERSION:
+            raise IntakeError("promotion intent version is unsupported")
+        intent_sha256 = _sha256_bytes(intent_bytes)
+        if not hmac.compare_digest(str(row["intent_sha256"]), intent_sha256):
+            raise IntakeError("promotion intent integrity check failed")
+        seed = dict(envelope)
+        intent_id = str(seed.pop("intentId", ""))
+        if not hmac.compare_digest(intent_id, _content_id("promotion_intent_", seed)):
+            raise IntakeError("promotion intent id validation failed")
+        if envelope.get("intendedAction") != PROMOTION_INTENT_ACTION:
+            raise IntakeError("promotion intent action is invalid")
+        principal = _actor_principal(envelope.get("actorPrincipal"))
+        nonce = str(envelope.get("nonce") or "")
+        if not re.fullmatch(r"[0-9a-f]{32}", nonce):
+            raise IntakeError("promotion intent nonce is invalid")
+        created_at = _timestamp(envelope.get("createdAt"), "intent createdAt")
+        case = envelope.get("case")
+        catalog = envelope.get("catalog")
+        confirmation = envelope.get("confirmation")
+        publication = envelope.get("publication")
+        source = envelope.get("source")
+        promotion = envelope.get("promotion")
+        index = envelope.get("index")
+        if not all(
+            isinstance(value, dict)
+            for value in (
+                case,
+                catalog,
+                confirmation,
+                publication,
+                source,
+                promotion,
+                index,
+            )
+        ):
+            raise IntakeError("promotion intent metadata is invalid")
+        assert isinstance(case, dict)
+        assert isinstance(catalog, dict)
+        assert isinstance(confirmation, dict)
+        assert isinstance(publication, dict)
+        assert isinstance(source, dict)
+        assert isinstance(promotion, dict)
+        assert isinstance(index, dict)
+        client = catalog.get("client")
+        project = catalog.get("project")
+        if not isinstance(client, dict) or not isinstance(project, dict):
+            raise IntakeError("promotion intent catalog snapshot is invalid")
+        case_id = _catalog_id(case.get("id"), "case")
+        message_id = _bounded_text(case.get("messageId"), "messageId", maximum=160)
+        client_id = _catalog_id(client.get("id"), "cli")
+        project_id = _catalog_id(project.get("id"), "prj")
+        if project.get("clientId") != client_id:
+            raise IntakeError("promotion intent catalog binding is invalid")
+        for version_value in (
+            case.get("versionBefore"),
+            case.get("versionAfter"),
+            client.get("version"),
+            project.get("version"),
+        ):
+            if (
+                isinstance(version_value, bool)
+                or not isinstance(version_value, int)
+                or version_value < 1
+            ):
+                raise IntakeError("promotion intent version binding is invalid")
+        if case["versionAfter"] != case["versionBefore"] + 1:
+            raise IntakeError("promotion intent case transition is invalid")
+        confirmation_envelope = confirmation.get("envelope")
+        if not isinstance(confirmation_envelope, dict):
+            raise IntakeError("promotion intent confirmation envelope is invalid")
+        if not hmac.compare_digest(
+            _sha256_bytes(_canonical_json(confirmation_envelope)),
+            _sha256_digest(
+                confirmation.get("envelopeSha256"),
+                "confirmation envelope sha256",
+            ),
+        ):
+            raise IntakeError("promotion intent confirmation envelope hash mismatch")
+        staging_root = str(publication.get("stagingRoot") or "")
+        final_path = str(publication.get("finalCanonicalPath") or "")
+        self._promotion_relative_path(staging_root, "promotion staging root")
+        self._promotion_relative_path(final_path, "promotion final path")
+        file_manifest_sha256 = _sha256_digest(
+            publication.get("fileManifestSha256"), "file manifest sha256"
+        )
+        if staging_root != f"{PROMOTION_STAGING_ROOT}/sha256-{file_manifest_sha256}":
+            raise IntakeError("promotion staging path is not content-addressed")
+        files = publication.get("files")
+        if not isinstance(files, list) or len(files) < 4:
+            raise IntakeError("promotion file manifest is invalid")
+        content_descriptor: list[dict[str, object]] = []
+        staging_paths: set[str] = set()
+        final_paths: set[str] = set()
+        for item in files:
+            if not isinstance(item, dict):
+                raise IntakeError("promotion file manifest entry is invalid")
+            stage_relative = str(item.get("stageRelativePath") or "")
+            staging_path = str(item.get("stagingPath") or "")
+            final_file_path = str(item.get("finalPath") or "")
+            self._promotion_relative_path(stage_relative, "staging relative path")
+            self._promotion_relative_path(staging_path, "staging file path")
+            self._promotion_relative_path(final_file_path, "final file path")
+            if staging_path != str(Path(staging_root) / stage_relative):
+                raise IntakeError("promotion staging file binding is invalid")
+            if staging_path in staging_paths or final_file_path in final_paths:
+                raise IntakeError("promotion file manifest contains duplicate paths")
+            staging_paths.add(staging_path)
+            final_paths.add(final_file_path)
+            size = item.get("size")
+            if isinstance(size, bool) or not isinstance(size, int) or size < 0:
+                raise IntakeError("promotion file size is invalid")
+            if item.get("mode") != PROMOTION_FILE_MODE:
+                raise IntakeError("promotion file mode is invalid")
+            content_descriptor.append(
+                {
+                    "role": _bounded_text(item.get("role"), "file role", maximum=80),
+                    "stageRelativePath": stage_relative,
+                    "finalPath": final_file_path,
+                    "sha256": _sha256_digest(item.get("sha256"), "file sha256"),
+                    "size": size,
+                    "mode": PROMOTION_FILE_MODE,
+                }
+            )
+        if not hmac.compare_digest(
+            _sha256_bytes(_canonical_json(content_descriptor)), file_manifest_sha256
+        ):
+            raise IntakeError("promotion file manifest hash mismatch")
+        if publication.get("stagingMailPath") != str(Path(staging_root) / "mail"):
+            raise IntakeError("promotion staging mail path is invalid")
+        final_root = Path(final_path)
+        project_root = final_root.parent.parent
+        client_root = project_root.parent.parent
+        if (
+            final_root.name != message_id
+            or final_root.parent.name != "00-mail"
+            or project_root.parent.name != "projects"
+            or client_root.parent != Path("workspace/clients")
+            or not project_root.name.endswith(f"--{project_id}")
+            or not client_root.name.endswith(f"--{client_id}")
+        ):
+            raise IntakeError("promotion final canonical path binding is invalid")
+        role_entries: dict[
+            str, list[tuple[dict[str, object], dict[str, object]]]
+        ] = {}
+        for original, descriptor in zip(files, content_descriptor):
+            role_entries.setdefault(str(descriptor["role"]), []).append(
+                (original, descriptor)
+            )
+        required_roles = {
+            "client_catalog",
+            "project_catalog",
+            "raw_message",
+            "promotion_manifest",
+        }
+        if set(role_entries) - (required_roles | {"attachment"}) or any(
+            len(role_entries.get(role, [])) != 1 for role in required_roles
+        ):
+            raise IntakeError("promotion file role manifest is invalid")
+        expected_role_paths = {
+            "client_catalog": ("catalog/client.json", client_root / "client.json"),
+            "project_catalog": (
+                "catalog/project.json",
+                project_root / "project.json",
+            ),
+            "raw_message": ("mail/original.eml", final_root / "original.eml"),
+            "promotion_manifest": (
+                "mail/message.json",
+                final_root / "message.json",
+            ),
+        }
+        for role, (expected_stage, expected_final) in expected_role_paths.items():
+            original, _descriptor = role_entries[role][0]
+            if (
+                original.get("stageRelativePath") != expected_stage
+                or original.get("stagingPath")
+                != str(Path(staging_root) / expected_stage)
+                or original.get("finalPath") != str(expected_final)
+            ):
+                raise IntakeError("promotion file role path binding is invalid")
+        for original, _descriptor in role_entries.get("attachment", []):
+            stage_relative = Path(str(original["stageRelativePath"]))
+            final_file = Path(str(original["finalPath"]))
+            if (
+                stage_relative.parent != Path("mail/attachments")
+                or final_file.parent != final_root / "attachments"
+                or stage_relative.name != final_file.name
+            ):
+                raise IntakeError("promotion attachment path binding is invalid")
+        _timestamp(case.get("createdAt"), "intent case createdAt")
+        _timestamp(case.get("updatedAtBefore"), "intent case updatedAtBefore")
+        _timestamp(client.get("updatedAt"), "intent client updatedAt")
+        _timestamp(project.get("updatedAt"), "intent project updatedAt")
+        _timestamp(confirmation.get("confirmedAt"), "intent confirmedAt")
+        client_snapshot_sha256 = _sha256_digest(
+            client.get("snapshotSha256"), "intent client snapshot sha256"
+        )
+        project_snapshot_sha256 = _sha256_digest(
+            project.get("snapshotSha256"), "intent project snapshot sha256"
+        )
+        source_sha256 = _sha256_digest(
+            source.get("sourceSha256"), "intent source sha256"
+        )
+        raw_sha256 = _sha256_digest(source.get("rawSha256"), "intent raw sha256")
+        attachment_sha256s = source.get("attachmentSha256s")
+        if not isinstance(attachment_sha256s, list):
+            raise IntakeError("promotion attachment hash manifest is invalid")
+        attachment_sha256s = [
+            _sha256_digest(value, "intent attachment sha256")
+            for value in attachment_sha256s
+        ]
+        if not re.fullmatch(r"[0-9a-f]{32}", str(index.get("id") or "")):
+            raise IntakeError("promotion index id is invalid")
+        promotion_evidence = promotion.get("evidence")
+        if not isinstance(promotion_evidence, dict):
+            raise IntakeError("promotion intent evidence is invalid")
+        if not hmac.compare_digest(
+            _sha256_bytes(_canonical_json(promotion_evidence)),
+            _sha256_digest(
+                promotion.get("evidenceSha256"), "promotion evidence sha256"
+            ),
+        ):
+            raise IntakeError("promotion intent evidence hash mismatch")
+        index_payload = index.get("payload")
+        if not isinstance(index_payload, dict):
+            raise IntakeError("promotion index payload is invalid")
+        if not hmac.compare_digest(
+            _sha256_bytes(_canonical_json(index_payload)),
+            _sha256_digest(index.get("payloadSha256"), "index payload sha256"),
+        ):
+            raise IntakeError("promotion index payload hash mismatch")
+        canonical_evidence = promotion_evidence.get("evidence")
+        if not isinstance(canonical_evidence, dict):
+            raise IntakeError("promotion intent canonical evidence is invalid")
+        role_sha256s = {
+            role: str(entries[0][1]["sha256"])
+            for role, entries in role_entries.items()
+            if role != "attachment"
+        }
+        if (
+            role_sha256s["client_catalog"] != client_snapshot_sha256
+            or role_sha256s["project_catalog"] != project_snapshot_sha256
+            or role_sha256s["raw_message"] != raw_sha256
+            or source_sha256 != raw_sha256
+            or role_sha256s["promotion_manifest"]
+            != canonical_evidence.get("manifestSha256")
+            or [str(entry[1]["sha256"]) for entry in role_entries.get("attachment", [])]
+            != attachment_sha256s
+        ):
+            raise IntakeError("promotion file hash binding is invalid")
+        expected_columns = {
+            "id": intent_id,
+            "case_id": case_id,
+            "message_id": message_id,
+            "client_id": client_id,
+            "project_id": project_id,
+            "staging_path": staging_root,
+            "final_path": final_path,
+            "actor": principal,
+            "nonce": nonce,
+            "created_at": created_at,
+            "intent_version": PROMOTION_INTENT_ENVELOPE_VERSION,
+            "action": PROMOTION_INTENT_ACTION,
+            "intent_sha256": intent_sha256,
+        }
+        for column, expected in expected_columns.items():
+            if row[column] != expected:
+                raise IntakeError("promotion intent metadata mismatch")
+        return envelope
+
+    def _validated_promotion_journal(
+        self, intent: dict[str, object]
+    ) -> list[dict[str, object]]:
+        intent_id = str(intent["intentId"])
+        rows = self._db.execute(
+            "SELECT * FROM promotion_journal WHERE intent_id = ? ORDER BY sequence",
+            (intent_id,),
+        ).fetchall()
+        if not rows:
+            raise IntakeError("promotion intent has no state journal")
+        previous_sha256: str | None = None
+        previous_state: str | None = None
+        previous_occurred_at: datetime | None = None
+        events: list[dict[str, object]] = []
+        for expected_sequence, row in enumerate(rows, 1):
+            event_bytes = self._envelope_bytes(
+                row, "event_bytes", "promotion journal event"
+            )
+            try:
+                envelope = json.loads(event_bytes.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                raise IntakeError("promotion journal event is unreadable") from error
+            if not isinstance(envelope, dict) or _canonical_json(envelope) != event_bytes:
+                raise IntakeError("promotion journal event is not canonical")
+            version = envelope.get("schemaVersion")
+            if isinstance(version, int) and version > PROMOTION_JOURNAL_EVENT_VERSION:
+                raise IntakeError("future promotion journal event is not supported")
+            if version != PROMOTION_JOURNAL_EVENT_VERSION:
+                raise IntakeError("promotion journal event version is unsupported")
+            event_sha256 = _sha256_bytes(event_bytes)
+            if not hmac.compare_digest(str(row["event_sha256"]), event_sha256):
+                raise IntakeError("promotion journal event integrity check failed")
+            seed = dict(envelope)
+            event_id = str(seed.pop("eventId", ""))
+            if not hmac.compare_digest(
+                event_id, _content_id("promotion_journal_", seed)
+            ):
+                raise IntakeError("promotion journal event id validation failed")
+            sequence = envelope.get("sequence")
+            state = envelope.get("state")
+            from_state = envelope.get("fromState")
+            if sequence != expected_sequence or state not in PROMOTION_STATES:
+                raise IntakeError("promotion journal sequence or state is invalid")
+            if from_state != previous_state or (from_state, state) not in PROMOTION_TRANSITIONS:
+                raise IntakeError("promotion journal contains an impossible transition")
+            if envelope.get("intentId") != intent_id:
+                raise IntakeError("promotion journal intent binding mismatch")
+            if envelope.get("previousEventSha256") != previous_sha256:
+                raise IntakeError("promotion journal hash chain is invalid")
+            details = envelope.get("details")
+            if not isinstance(details, dict):
+                raise IntakeError("promotion journal details are invalid")
+            occurred_at = _timestamp(
+                envelope.get("occurredAt"), "promotion journal occurredAt"
+            )
+            parsed_occurred_at = datetime.fromisoformat(
+                occurred_at[:-1] + "+00:00"
+            )
+            if (
+                previous_occurred_at is not None
+                and parsed_occurred_at < previous_occurred_at
+            ):
+                raise IntakeError("promotion journal timestamps are not monotonic")
+            expected_columns = {
+                "id": event_id,
+                "intent_id": intent_id,
+                "sequence": sequence,
+                "from_state": from_state,
+                "state": state,
+                "occurred_at": occurred_at,
+                "event_version": PROMOTION_JOURNAL_EVENT_VERSION,
+                "previous_event_sha256": previous_sha256,
+                "event_sha256": event_sha256,
+            }
+            for column, expected in expected_columns.items():
+                if row[column] != expected:
+                    raise IntakeError("promotion journal metadata mismatch")
+            events.append(envelope)
+            previous_sha256 = event_sha256
+            previous_state = str(state)
+            previous_occurred_at = parsed_occurred_at
+        return events
+
+    def _append_promotion_journal(
+        self,
+        intent: dict[str, object],
+        state: str,
+        *,
+        details: dict[str, object],
+        occurred_at: str | None = None,
+    ) -> dict[str, object]:
+        intent_id = str(intent["intentId"])
+        rows = self._db.execute(
+            "SELECT * FROM promotion_journal WHERE intent_id = ? ORDER BY sequence",
+            (intent_id,),
+        ).fetchall()
+        if rows:
+            events = self._validated_promotion_journal(intent)
+            previous = events[-1]
+            previous_state = str(previous["state"])
+            previous_sha256 = _sha256_bytes(_canonical_json(previous))
+            sequence = int(previous["sequence"]) + 1
+        else:
+            previous_state = None
+            previous_sha256 = None
+            sequence = 1
+        if (previous_state, state) not in PROMOTION_TRANSITIONS:
+            raise IntakeError("promotion journal transition is invalid")
+        event_time = _timestamp(
+            occurred_at or utc_now(), "promotion journal occurredAt"
+        )
+        seed = {
+            "schemaVersion": PROMOTION_JOURNAL_EVENT_VERSION,
+            "intentId": intent_id,
+            "sequence": sequence,
+            "fromState": previous_state,
+            "state": state,
+            "occurredAt": event_time,
+            "previousEventSha256": previous_sha256,
+            "details": details,
+        }
+        event_id = _content_id("promotion_journal_", seed)
+        envelope = {**seed, "eventId": event_id}
+        event_bytes = _canonical_json(envelope)
+        event_sha256 = _sha256_bytes(event_bytes)
+        self._db.execute(
+            """
+            INSERT INTO promotion_journal (
+                id, intent_id, sequence, from_state, state, occurred_at,
+                event_version, previous_event_sha256, event_sha256, event_bytes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                event_id,
+                intent_id,
+                sequence,
+                previous_state,
+                state,
+                event_time,
+                PROMOTION_JOURNAL_EVENT_VERSION,
+                previous_sha256,
+                event_sha256,
+                event_bytes,
+            ),
+        )
+        return envelope
+
+    def _insert_promotion_intent(self, plan: PromotionPlan) -> dict[str, object]:
+        envelope = plan.envelope
+        case = envelope["case"]
+        catalog = envelope["catalog"]
+        publication = envelope["publication"]
+        assert isinstance(case, dict)
+        assert isinstance(catalog, dict)
+        assert isinstance(publication, dict)
+        client = catalog["client"]
+        project = catalog["project"]
+        assert isinstance(client, dict)
+        assert isinstance(project, dict)
+        intent_bytes = _canonical_json(envelope)
+        intent_sha256 = _sha256_bytes(intent_bytes)
+        self._db.execute(
+            """
+            INSERT INTO promotion_intents (
+                id, case_id, message_id, client_id, project_id, staging_path,
+                final_path, actor, nonce, created_at, intent_version, action,
+                intent_sha256, intent_bytes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                envelope["intentId"],
+                case["id"],
+                case["messageId"],
+                client["id"],
+                project["id"],
+                publication["stagingRoot"],
+                publication["finalCanonicalPath"],
+                envelope["actorPrincipal"],
+                envelope["nonce"],
+                envelope["createdAt"],
+                PROMOTION_INTENT_ENVELOPE_VERSION,
+                PROMOTION_INTENT_ACTION,
+                intent_sha256,
+                intent_bytes,
+            ),
+        )
+        row = self._db.execute(
+            "SELECT * FROM promotion_intents WHERE id = ?",
+            (envelope["intentId"],),
+        ).fetchone()
+        assert row is not None
+        intent = self._validated_promotion_intent(row)
+        self._append_promotion_journal(
+            intent,
+            "prepared",
+            occurred_at=str(envelope["createdAt"]),
+            details={
+                "intentSha256": intent_sha256,
+                "stagingRoot": publication["stagingRoot"],
+                "finalCanonicalPath": publication["finalCanonicalPath"],
+                "fileManifestSha256": publication["fileManifestSha256"],
+            },
+        )
+        return intent
+
+    @staticmethod
+    def _promotion_files(intent: dict[str, object]) -> list[dict[str, object]]:
+        publication = intent.get("publication")
+        if not isinstance(publication, dict) or not isinstance(
+            publication.get("files"), list
+        ):
+            raise IntakeError("promotion intent file manifest is unavailable")
+        files = publication["files"]
+        if not all(isinstance(item, dict) for item in files):
+            raise IntakeError("promotion intent file manifest is invalid")
+        return files
+
+    def _relative_entry_kind(self, relative: object) -> str:
+        try:
+            parent_fd, name = self._open_relative_parent(relative, create=False)
+        except FileNotFoundError:
+            return "missing"
+        try:
+            try:
+                current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                return "missing"
+            except OSError as error:
+                raise IntakeError("promotion path could not be inspected safely") from error
+            if current.st_dev != self._root_device or current.st_uid != os.geteuid():
+                raise IntakeError("promotion path is on the wrong filesystem or owner")
+            if stat.S_ISREG(current.st_mode):
+                return "file"
+            if stat.S_ISDIR(current.st_mode):
+                return "directory"
+            raise IntakeError("promotion path is a symlink or special file")
+        finally:
+            os.close(parent_fd)
+
+    def _list_directory_entries(self, relative: object) -> list[tuple[str, str]]:
+        try:
+            directory_fd = self._open_relative_directory(relative, create=False)
+        except FileNotFoundError:
+            return []
+        entries: list[tuple[str, str]] = []
+        try:
+            try:
+                with os.scandir(directory_fd) as iterator:
+                    ordered = sorted(iterator, key=lambda item: item.name)
+            except OSError as error:
+                raise IntakeError("promotion directory listing failed") from error
+            for entry in ordered:
+                try:
+                    current = entry.stat(follow_symlinks=False)
+                except OSError as error:
+                    raise IntakeError("promotion directory entry is unavailable") from error
+                if (
+                    current.st_dev != self._root_device
+                    or current.st_uid != os.geteuid()
+                ):
+                    raise IntakeError(
+                        "promotion directory entry crossed a filesystem boundary"
+                    )
+                if stat.S_ISDIR(current.st_mode):
+                    kind = "directory"
+                elif stat.S_ISREG(current.st_mode):
+                    kind = "file"
+                else:
+                    raise IntakeError(
+                        "promotion directory contains a symlink or special file"
+                    )
+                entries.append((entry.name, kind))
+            return entries
+        finally:
+            os.close(directory_fd)
+
+    def _inventory_directory(self, relative: object) -> tuple[set[str], set[str]]:
+        root_fd = self._open_relative_directory(relative, create=False)
+        files: set[str] = set()
+        directories: set[str] = set()
+        directory_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_DIRECTORY", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_CLOEXEC", 0)
+        )
+
+        def scan(fd: int, prefix: Path) -> None:
+            try:
+                with os.scandir(fd) as entries:
+                    ordered = sorted(entries, key=lambda item: item.name)
+            except OSError as error:
+                raise IntakeError("promotion directory inventory failed") from error
+            for entry in ordered:
+                try:
+                    current = entry.stat(follow_symlinks=False)
+                except OSError as error:
+                    raise IntakeError("promotion inventory entry is unavailable") from error
+                child = prefix / entry.name
+                child_text = str(child)
+                if (
+                    current.st_dev != self._root_device
+                    or current.st_uid != os.geteuid()
+                ):
+                    raise IntakeError("promotion inventory crossed a filesystem boundary")
+                if stat.S_ISREG(current.st_mode):
+                    if (
+                        current.st_nlink != 1
+                        or stat.S_IMODE(current.st_mode) != PROMOTION_FILE_MODE
+                    ):
+                        raise IntakeError("promotion inventory contains an unsafe file")
+                    files.add(child_text)
+                    continue
+                if not stat.S_ISDIR(current.st_mode):
+                    raise IntakeError("promotion inventory contains a symlink or special file")
+                if (
+                    stat.S_IMODE(current.st_mode) & 0o022
+                    or stat.S_IMODE(current.st_mode) & 0o500 != 0o500
+                ):
+                    raise IntakeError("promotion inventory contains an unsafe directory")
+                directories.add(child_text)
+                try:
+                    child_fd = os.open(entry.name, directory_flags, dir_fd=fd)
+                except OSError as error:
+                    raise IntakeError("promotion inventory directory is unsafe") from error
+                os.set_inheritable(child_fd, False)
+                try:
+                    self._validate_directory_descriptor(
+                        child_fd, label="promotion inventory"
+                    )
+                    scan(child_fd, child)
+                finally:
+                    os.close(child_fd)
+
+        try:
+            scan(root_fd, Path())
+            return files, directories
+        finally:
+            os.close(root_fd)
+
+    def _validate_stage_inventory(
+        self, intent: dict[str, object], *, require_complete: bool
+    ) -> None:
+        publication = intent["publication"]
+        assert isinstance(publication, dict)
+        staging_root = str(publication["stagingRoot"])
+        if self._relative_entry_kind(staging_root) == "missing":
+            if require_complete:
+                raise IntakeError("promotion staging directory is missing")
+            return
+        actual_files, actual_directories = self._inventory_directory(staging_root)
+        expected_files = {
+            str(item["stageRelativePath"])
+            for item in self._promotion_files(intent)
+        }
+        expected_directories: set[str] = set()
+        for path_text in expected_files:
+            path = Path(path_text).parent
+            while path != Path("."):
+                expected_directories.add(str(path))
+                path = path.parent
+        if not actual_files.issubset(expected_files):
+            raise IntakeError("promotion staging contains unjournaled files")
+        if not actual_directories.issubset(expected_directories):
+            raise IntakeError("promotion staging contains unjournaled directories")
+        if require_complete and (
+            actual_files != expected_files or actual_directories != expected_directories
+        ):
+            raise IntakeError("promotion staging is incomplete")
+
+    def _validate_final_mail_inventory(self, intent: dict[str, object]) -> None:
+        publication = intent["publication"]
+        assert isinstance(publication, dict)
+        final_root = Path(str(publication["finalCanonicalPath"]))
+        actual_files, actual_directories = self._inventory_directory(str(final_root))
+        expected_files: set[str] = set()
+        for item in self._promotion_files(intent):
+            final_path = Path(str(item["finalPath"]))
+            try:
+                relative = final_path.relative_to(final_root)
+            except ValueError:
+                continue
+            expected_files.add(str(relative))
+        expected_directories: set[str] = set()
+        for path_text in expected_files:
+            path = Path(path_text).parent
+            while path != Path("."):
+                expected_directories.add(str(path))
+                path = path.parent
+        if actual_files != expected_files or actual_directories != expected_directories:
+            raise IntakeError("published promotion directory contains unjournaled entries")
+
+    @staticmethod
+    def _stat_fingerprint(current: os.stat_result) -> tuple[int, ...]:
+        return (
+            int(current.st_dev),
+            int(current.st_ino),
+            int(current.st_uid),
+            int(current.st_nlink),
+            stat.S_IMODE(current.st_mode),
+            int(current.st_size),
+            int(current.st_mtime_ns),
+            int(current.st_ctime_ns),
+        )
+
+    def _seal_published_mail_tree(self, intent: dict[str, object]) -> None:
+        self._assert_publication_lease_held()
+        publication = intent["publication"]
+        assert isinstance(publication, dict)
+        intent_id = str(intent["intentId"])
+        final_root = str(publication["finalCanonicalPath"])
+        root_fd = self._open_relative_directory(final_root, create=False)
+        directory_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_DIRECTORY", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_CLOEXEC", 0)
+        )
+
+        def seal(directory_fd: int) -> None:
+            try:
+                with os.scandir(directory_fd) as entries:
+                    ordered = sorted(entries, key=lambda entry: entry.name)
+            except OSError as error:
+                raise IntakeError("published mail tree could not be sealed") from error
+            for entry in ordered:
+                try:
+                    linked = entry.stat(follow_symlinks=False)
+                except OSError as error:
+                    raise IntakeError(
+                        "published mail tree changed while sealing"
+                    ) from error
+                if stat.S_ISREG(linked.st_mode):
+                    if (
+                        linked.st_dev != self._root_device
+                        or linked.st_uid != os.geteuid()
+                        or linked.st_nlink != 1
+                        or stat.S_IMODE(linked.st_mode) != PROMOTION_FILE_MODE
+                    ):
+                        raise IntakeError(
+                            "published mail tree contains an unsafe file"
+                        )
+                    continue
+                if not stat.S_ISDIR(linked.st_mode):
+                    raise IntakeError(
+                        "published mail tree contains a symlink or special file"
+                    )
+                try:
+                    child_fd = os.open(
+                        entry.name, directory_flags, dir_fd=directory_fd
+                    )
+                except OSError as error:
+                    raise IntakeError(
+                        "published mail directory changed while sealing"
+                    ) from error
+                os.set_inheritable(child_fd, False)
+                try:
+                    current_child = self._validate_directory_descriptor(
+                        child_fd, label="published mail"
+                    )
+                    if (current_child.st_dev, current_child.st_ino) != (
+                        linked.st_dev,
+                        linked.st_ino,
+                    ):
+                        raise IntakeError(
+                            "published mail directory changed while sealing"
+                        )
+                    seal(child_fd)
+                finally:
+                    os.close(child_fd)
+            current = os.fstat(directory_fd)
+            if stat.S_IMODE(current.st_mode) != PROMOTION_SEALED_DIRECTORY_MODE:
+                os.fchmod(directory_fd, PROMOTION_SEALED_DIRECTORY_MODE)
+            self._promotion_fsync(
+                directory_fd, "published_mail_seal_fsync", intent_id
+            )
+
+        try:
+            seal(root_fd)
+        finally:
+            os.close(root_fd)
+
+    def _guarded_directory_from_descriptor(
+        self,
+        *,
+        path: str,
+        parent_path: str | None,
+        name: str | None,
+        descriptor: int,
+        linked: os.stat_result,
+    ) -> _GuardedDirectory:
+        current = self._validate_directory_descriptor(
+            descriptor, label=path or "mail data"
+        )
+        if self._stat_fingerprint(current) != self._stat_fingerprint(linked):
+            raise IntakeError("promotion directory namespace changed")
+        return _GuardedDirectory(
+            path=path,
+            parent_path=parent_path,
+            name=name,
+            descriptor=descriptor,
+            device=int(current.st_dev),
+            inode=int(current.st_ino),
+            owner=int(current.st_uid),
+            links=int(current.st_nlink),
+            mode=stat.S_IMODE(current.st_mode),
+            size=int(current.st_size),
+            modified_ns=int(current.st_mtime_ns),
+            changed_ns=int(current.st_ctime_ns),
+        )
+
+    @staticmethod
+    def _guarded_directory_fingerprint(
+        guarded: _GuardedDirectory,
+    ) -> tuple[int, ...]:
+        return (
+            guarded.device,
+            guarded.inode,
+            guarded.owner,
+            guarded.links,
+            guarded.mode,
+            guarded.size,
+            guarded.modified_ns,
+            guarded.changed_ns,
+        )
+
+    @staticmethod
+    def _guarded_file_fingerprint(guarded: _GuardedFile) -> tuple[int, ...]:
+        return (
+            guarded.device,
+            guarded.inode,
+            guarded.owner,
+            guarded.links,
+            guarded.mode,
+            guarded.size,
+            guarded.modified_ns,
+            guarded.changed_ns,
+        )
+
+    def _hash_guarded_file(self, descriptor: int) -> str:
+        try:
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            digest = hashlib.sha256()
+            while True:
+                chunk = os.read(descriptor, 1024 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
+            return digest.hexdigest()
+        except OSError as error:
+            raise IntakeError("promotion final file changed during validation") from error
+
+    def _capture_promotion_commit_guard(
+        self, intent: dict[str, object]
+    ) -> _PromotionCommitGuard:
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        close_on_exec = getattr(os, "O_CLOEXEC", None)
+        if no_follow is None or close_on_exec is None:
+            raise IntakeError("secure promotion commit validation is unavailable")
+        directory_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_DIRECTORY", 0)
+            | no_follow
+            | close_on_exec
+        )
+        file_flags = os.O_RDONLY | no_follow | close_on_exec
+        final_files = self._promotion_files(intent)
+        directory_paths: set[Path] = set()
+        parsed_paths: list[tuple[dict[str, object], Path]] = []
+        for item in final_files:
+            final_path = self._promotion_relative_path(
+                item["finalPath"], "promotion final file path"
+            )
+            parsed_paths.append((item, final_path))
+            parent = final_path.parent
+            while parent != Path("."):
+                directory_paths.add(parent)
+                parent = parent.parent
+
+        directories: dict[str, _GuardedDirectory] = {}
+        files: list[_GuardedFile] = []
+        root_fd: int | None = None
+        try:
+            root_fd = os.dup(self._root_fd)
+            os.set_inheritable(root_fd, False)
+            linked_root = os.stat(self.root, follow_symlinks=False)
+            directories[""] = self._guarded_directory_from_descriptor(
+                path="",
+                parent_path=None,
+                name=None,
+                descriptor=root_fd,
+                linked=linked_root,
+            )
+            root_fd = None
+            for path in sorted(directory_paths, key=lambda value: len(value.parts)):
+                path_key = str(path)
+                parent_key = "" if path.parent == Path(".") else str(path.parent)
+                parent = directories.get(parent_key)
+                if parent is None:
+                    raise IntakeError("promotion directory guard is incomplete")
+                descriptor: int | None = None
+                try:
+                    descriptor = os.open(
+                        path.name, directory_flags, dir_fd=parent.descriptor
+                    )
+                    os.set_inheritable(descriptor, False)
+                    linked = os.stat(
+                        path.name,
+                        dir_fd=parent.descriptor,
+                        follow_symlinks=False,
+                    )
+                    directories[path_key] = self._guarded_directory_from_descriptor(
+                        path=path_key,
+                        parent_path=parent_key,
+                        name=path.name,
+                        descriptor=descriptor,
+                        linked=linked,
+                    )
+                    descriptor = None
+                except BaseException:
+                    if descriptor is not None:
+                        os.close(descriptor)
+                    raise
+
+            seen_paths: set[str] = set()
+            for item, final_path in parsed_paths:
+                path_key = str(final_path)
+                if path_key in seen_paths:
+                    raise IntakeError("promotion final file path is duplicated")
+                seen_paths.add(path_key)
+                parent_key = (
+                    "" if final_path.parent == Path(".") else str(final_path.parent)
+                )
+                parent = directories.get(parent_key)
+                if parent is None:
+                    raise IntakeError("promotion file guard parent is unavailable")
+                descriptor = None
+                try:
+                    descriptor = os.open(
+                        final_path.name, file_flags, dir_fd=parent.descriptor
+                    )
+                    os.set_inheritable(descriptor, False)
+                    before = os.fstat(descriptor)
+                    linked = os.stat(
+                        final_path.name,
+                        dir_fd=parent.descriptor,
+                        follow_symlinks=False,
+                    )
+                    expected_mode = int(item["mode"])
+                    expected_size = int(item["size"])
+                    if (
+                        not stat.S_ISREG(before.st_mode)
+                        or self._stat_fingerprint(before)
+                        != self._stat_fingerprint(linked)
+                        or before.st_dev != self._root_device
+                        or before.st_uid != os.geteuid()
+                        or before.st_nlink != 1
+                        or stat.S_IMODE(before.st_mode) != expected_mode
+                        or before.st_size != expected_size
+                        or os.get_inheritable(descriptor)
+                    ):
+                        raise IntakeError(
+                            "promotion final file inode or metadata is unsafe"
+                        )
+                    actual_sha256 = self._hash_guarded_file(descriptor)
+                    after = os.fstat(descriptor)
+                    linked_after = os.stat(
+                        final_path.name,
+                        dir_fd=parent.descriptor,
+                        follow_symlinks=False,
+                    )
+                    if (
+                        self._stat_fingerprint(after)
+                        != self._stat_fingerprint(before)
+                        or self._stat_fingerprint(linked_after)
+                        != self._stat_fingerprint(before)
+                        or not hmac.compare_digest(
+                            actual_sha256,
+                            _sha256_digest(item["sha256"], "file sha256"),
+                        )
+                    ):
+                        raise IntakeError(
+                            "promotion final file changed during validation"
+                        )
+                    files.append(
+                        _GuardedFile(
+                            path=path_key,
+                            parent_path=parent_key,
+                            name=final_path.name,
+                            descriptor=descriptor,
+                            device=int(before.st_dev),
+                            inode=int(before.st_ino),
+                            owner=int(before.st_uid),
+                            links=int(before.st_nlink),
+                            mode=stat.S_IMODE(before.st_mode),
+                            size=int(before.st_size),
+                            modified_ns=int(before.st_mtime_ns),
+                            changed_ns=int(before.st_ctime_ns),
+                            sha256=actual_sha256,
+                        )
+                    )
+                    descriptor = None
+                except BaseException:
+                    if descriptor is not None:
+                        os.close(descriptor)
+                    raise
+            return _PromotionCommitGuard(
+                directories=directories, files=tuple(files)
+            )
+        except BaseException as error:
+            if root_fd is not None:
+                os.close(root_fd)
+            for guarded_file in files:
+                os.close(guarded_file.descriptor)
+            for guarded_directory in directories.values():
+                os.close(guarded_directory.descriptor)
+            if isinstance(error, OSError):
+                raise IntakeError(
+                    "promotion final namespace changed during commit validation"
+                ) from error
+            raise
+
+    def _guarded_link_stat(
+        self,
+        guarded: _GuardedDirectory | _GuardedFile,
+        directories: dict[str, _GuardedDirectory],
+    ) -> os.stat_result:
+        try:
+            if isinstance(guarded, _GuardedDirectory) and guarded.parent_path is None:
+                return os.stat(self.root, follow_symlinks=False)
+            parent = directories.get(guarded.parent_path or "")
+            if parent is None or guarded.name is None:
+                raise IntakeError("promotion commit guard parent is unavailable")
+            return os.stat(
+                guarded.name,
+                dir_fd=parent.descriptor,
+                follow_symlinks=False,
+            )
+        except OSError as error:
+            raise IntakeError("promotion final namespace changed before commit") from error
+
+    def _revalidate_promotion_commit_guard(
+        self,
+        intent: dict[str, object],
+        guard: _PromotionCommitGuard,
+    ) -> None:
+        def verify_metadata() -> None:
+            for guarded_directory in guard.directories.values():
+                current = os.fstat(guarded_directory.descriptor)
+                linked = self._guarded_link_stat(
+                    guarded_directory, guard.directories
+                )
+                expected = self._guarded_directory_fingerprint(guarded_directory)
+                if (
+                    not stat.S_ISDIR(current.st_mode)
+                    or self._stat_fingerprint(current) != expected
+                    or self._stat_fingerprint(linked) != expected
+                ):
+                    raise IntakeError(
+                        "promotion final directory namespace or metadata changed"
+                    )
+            for guarded_file in guard.files:
+                current = os.fstat(guarded_file.descriptor)
+                linked = self._guarded_link_stat(guarded_file, guard.directories)
+                expected = self._guarded_file_fingerprint(guarded_file)
+                if (
+                    not stat.S_ISREG(current.st_mode)
+                    or self._stat_fingerprint(current) != expected
+                    or self._stat_fingerprint(linked) != expected
+                ):
+                    raise IntakeError(
+                        "promotion final file inode or metadata changed before commit"
+                    )
+
+        verify_metadata()
+        for guarded_file in guard.files:
+            if not hmac.compare_digest(
+                self._hash_guarded_file(guarded_file.descriptor),
+                guarded_file.sha256,
+            ):
+                raise IntakeError("promotion final file bytes changed before commit")
+        self._validate_final_mail_inventory(intent)
+        verify_metadata()
+
+    @staticmethod
+    def _close_promotion_commit_guard(guard: _PromotionCommitGuard) -> None:
+        for guarded_file in guard.files:
+            os.close(guarded_file.descriptor)
+        for guarded_directory in guard.directories.values():
+            os.close(guarded_directory.descriptor)
+
+    def _validate_publication_distribution(
+        self, intent: dict[str, object], *, require_final: bool
+    ) -> None:
+        publication = intent["publication"]
+        assert isinstance(publication, dict)
+        final_root = str(publication["finalCanonicalPath"])
+        final_kind = self._relative_entry_kind(final_root)
+        if final_kind not in {"missing", "directory"}:
+            raise IntakeError("promotion final canonical path is unsafe")
+        if require_final and final_kind != "directory":
+            raise IntakeError("published promotion directory is missing")
+        for item in self._promotion_files(intent):
+            staging_path = str(item["stagingPath"])
+            final_path = str(item["finalPath"])
+            stage_kind = self._relative_entry_kind(staging_path)
+            destination_kind = self._relative_entry_kind(final_path)
+            if stage_kind not in {"missing", "file"} or destination_kind not in {
+                "missing",
+                "file",
+            }:
+                raise IntakeError("promotion publication contains an unsafe target")
+            if stage_kind == "missing" and destination_kind == "missing":
+                raise IntakeError("promotion publication lost a journaled file")
+            if require_final and destination_kind != "file":
+                raise IntakeError("published promotion file is missing")
+            for path_text, kind in (
+                (staging_path, stage_kind),
+                (final_path, destination_kind),
+            ):
+                if kind == "file":
+                    self._secure_file_bytes(
+                        path_text,
+                        item["sha256"],
+                        expected_size=int(item["size"]),
+                        expected_mode=int(item["mode"]),
+                    )
+        self._validate_stage_inventory(intent, require_complete=False)
+        if final_kind == "directory":
+            self._validate_final_mail_inventory(intent)
+
+    def _materialize_promotion_stage(self, plan: PromotionPlan) -> None:
+        self._assert_publication_lease_held()
+        intent = plan.envelope
+        intent_id = str(intent["intentId"])
+        self._promotion_boundary("before_stage_materialization", intent_id)
+        for item in self._promotion_files(intent):
+            staging_path = str(item["stagingPath"])
+            content = plan.staged_content.get(staging_path)
+            if content is None:
+                raise IntakeError("promotion staging content is unavailable")
+            if not hmac.compare_digest(_sha256_bytes(content), str(item["sha256"])):
+                raise IntakeError("promotion staging plan hash mismatch")
+            self._write_immutable_staged_file(
+                staging_path, content, intent_id=intent_id
+            )
+        self._validate_stage_inventory(intent, require_complete=True)
+        publication = intent["publication"]
+        assert isinstance(publication, dict)
+        stage_fd = self._open_relative_directory(
+            publication["stagingRoot"], create=False
+        )
+        try:
+            self._promotion_fsync(stage_fd, "staging_root_fsync", intent_id)
+        finally:
+            os.close(stage_fd)
+        staging_parent_fd = self._open_relative_directory(
+            PROMOTION_STAGING_ROOT, create=False
+        )
+        try:
+            self._promotion_fsync(
+                staging_parent_fd, "staging_parent_fsync", intent_id
+            )
+        finally:
+            os.close(staging_parent_fd)
+        self._promotion_boundary("after_stage_materialization", intent_id)
+
+    def _unlink_verified_stage_file(
+        self, item: dict[str, object], intent_id: str
+    ) -> None:
+        self._assert_publication_lease_held()
+        staging_path = str(item["stagingPath"])
+        if self._relative_entry_kind(staging_path) == "missing":
+            return
+        self._secure_file_bytes(
+            staging_path,
+            item["sha256"],
+            expected_size=int(item["size"]),
+            expected_mode=int(item["mode"]),
+        )
+        parent_fd, name = self._open_relative_parent(staging_path, create=False)
+        try:
+            self._promotion_boundary("before_verified_stage_unlink", intent_id)
+            os.unlink(name, dir_fd=parent_fd)
+            self._promotion_fsync(
+                parent_fd, "verified_stage_unlink_parent_fsync", intent_id
+            )
+            self._promotion_boundary("after_verified_stage_unlink", intent_id)
+        finally:
+            os.close(parent_fd)
+
+    def _publish_staged_file(
+        self, item: dict[str, object], intent_id: str
+    ) -> None:
+        self._assert_publication_lease_held()
+        staging_path = str(item["stagingPath"])
+        final_path = str(item["finalPath"])
+        destination_kind = self._relative_entry_kind(final_path)
+        if destination_kind == "file":
+            self._secure_file_bytes(
+                final_path,
+                item["sha256"],
+                expected_size=int(item["size"]),
+                expected_mode=int(item["mode"]),
+            )
+            destination_fd, _destination_name = self._open_relative_parent(
+                final_path, create=False
+            )
+            try:
+                self._promotion_fsync(
+                    destination_fd, "file_publish_destination_fsync", intent_id
+                )
+            finally:
+                os.close(destination_fd)
+            self._unlink_verified_stage_file(item, intent_id)
+            return
+        if destination_kind != "missing":
+            raise IntakeError("promotion publication target is unsafe")
+        self._secure_file_bytes(
+            staging_path,
+            item["sha256"],
+            expected_size=int(item["size"]),
+            expected_mode=int(item["mode"]),
+        )
+        source_fd, source_name = self._open_relative_parent(
+            staging_path, create=False
+        )
+        destination_fd, destination_name = self._open_relative_parent(
+            final_path, create=True, intent_id=intent_id
+        )
+        try:
+            source_descriptor = self._validate_directory_descriptor(
+                source_fd, label="promotion staging parent"
+            )
+            destination_descriptor = self._validate_directory_descriptor(
+                destination_fd, label="promotion final parent"
+            )
+            if source_descriptor.st_dev != destination_descriptor.st_dev:
+                raise IntakeError("promotion staging and final paths use different filesystems")
+            self._promotion_boundary("before_file_publish_rename", intent_id)
+            try:
+                _rename_no_replace_at(
+                    source_fd,
+                    source_name,
+                    destination_fd,
+                    destination_name,
+                )
+            except FileExistsError:
+                self._secure_file_bytes(
+                    final_path,
+                    item["sha256"],
+                    expected_size=int(item["size"]),
+                    expected_mode=int(item["mode"]),
+                )
+                self._unlink_verified_stage_file(item, intent_id)
+                return
+            self._promotion_boundary("after_file_publish_rename", intent_id)
+            self._promotion_fsync(
+                destination_fd, "file_publish_destination_fsync", intent_id
+            )
+            self._promotion_fsync(
+                source_fd, "file_publish_source_fsync", intent_id
+            )
+        finally:
+            os.close(destination_fd)
+            os.close(source_fd)
+        self._secure_file_bytes(
+            final_path,
+            item["sha256"],
+            expected_size=int(item["size"]),
+            expected_mode=int(item["mode"]),
+        )
+
+    def _remove_empty_staging_directories(
+        self, intent: dict[str, object]
+    ) -> None:
+        self._assert_publication_lease_held()
+        publication = intent["publication"]
+        assert isinstance(publication, dict)
+        staging_root = Path(str(publication["stagingRoot"]))
+        directories: set[Path] = set()
+        for item in self._promotion_files(intent):
+            path = Path(str(item["stagingPath"])).parent
+            while path != staging_root.parent:
+                directories.add(path)
+                if path == staging_root:
+                    break
+                path = path.parent
+        for directory in sorted(directories, key=lambda value: len(value.parts), reverse=True):
+            try:
+                parent_fd, name = self._open_relative_parent(
+                    str(directory), create=False
+                )
+            except (FileNotFoundError, IntakeError):
+                continue
+            try:
+                try:
+                    os.rmdir(name, dir_fd=parent_fd)
+                except FileNotFoundError:
+                    continue
+                except OSError as error:
+                    if error.errno in {errno.ENOTEMPTY, errno.EEXIST}:
+                        continue
+                    raise IntakeError("promotion staging cleanup failed") from error
+                self._promotion_fsync(
+                    parent_fd,
+                    "staging_cleanup_parent_fsync",
+                    str(intent["intentId"]),
+                )
+            finally:
+                os.close(parent_fd)
+
+    def _publish_promotion_files(self, intent: dict[str, object]) -> None:
+        self._assert_publication_lease_held()
+        intent_id = str(intent["intentId"])
+        self._promotion_boundary("before_files_publication", intent_id)
+        self._validate_publication_distribution(intent, require_final=False)
+        files = self._promotion_files(intent)
+        for role in ("client_catalog", "project_catalog"):
+            item = next(entry for entry in files if entry["role"] == role)
+            self._publish_staged_file(item, intent_id)
+
+        publication = intent["publication"]
+        assert isinstance(publication, dict)
+        staging_mail = str(publication["stagingMailPath"])
+        final_mail = str(publication["finalCanonicalPath"])
+        final_kind = self._relative_entry_kind(final_mail)
+        if final_kind == "directory":
+            self._validate_final_mail_inventory(intent)
+        elif final_kind == "missing":
+            if self._relative_entry_kind(staging_mail) != "directory":
+                raise IntakeError("promotion staging mail directory is missing")
+            source_fd, source_name = self._open_relative_parent(
+                staging_mail, create=False
+            )
+            destination_fd, destination_name = self._open_relative_parent(
+                final_mail, create=True, intent_id=intent_id
+            )
+            try:
+                source_descriptor = self._validate_directory_descriptor(
+                    source_fd, label="promotion staging mail parent"
+                )
+                destination_descriptor = self._validate_directory_descriptor(
+                    destination_fd, label="promotion final mail parent"
+                )
+                if source_descriptor.st_dev != destination_descriptor.st_dev:
+                    raise IntakeError(
+                        "promotion staging and final paths use different filesystems"
+                    )
+                self._promotion_boundary("before_directory_publish_rename", intent_id)
+                try:
+                    _rename_no_replace_at(
+                        source_fd,
+                        source_name,
+                        destination_fd,
+                        destination_name,
+                    )
+                except FileExistsError:
+                    self._validate_final_mail_inventory(intent)
+                else:
+                    self._promotion_boundary(
+                        "after_directory_publish_rename", intent_id
+                    )
+                    self._promotion_fsync(
+                        source_fd,
+                        "directory_publish_source_fsync",
+                        intent_id,
+                    )
+            finally:
+                os.close(destination_fd)
+                os.close(source_fd)
+        else:
+            raise IntakeError("promotion final canonical target is unsafe")
+        final_directory_fd = self._open_relative_directory(final_mail, create=False)
+        try:
+            self._promotion_fsync(
+                final_directory_fd, "published_mail_directory_fsync", intent_id
+            )
+        finally:
+            os.close(final_directory_fd)
+        final_parent_fd, _final_name = self._open_relative_parent(
+            final_mail, create=False
+        )
+        try:
+            self._promotion_fsync(
+                final_parent_fd, "directory_publish_destination_fsync", intent_id
+            )
+        finally:
+            os.close(final_parent_fd)
+        for item in files:
+            if str(item["stageRelativePath"]).startswith("mail/"):
+                self._unlink_verified_stage_file(item, intent_id)
+        self._validate_publication_distribution(intent, require_final=True)
+        self._remove_empty_staging_directories(intent)
+        self._seal_published_mail_tree(intent)
+        self._validate_publication_distribution(intent, require_final=True)
+        self._promotion_boundary("after_files_publication", intent_id)
+
+    def _promotion_intent_by_id(self, intent_id: str) -> dict[str, object]:
+        row = self._db.execute(
+            "SELECT * FROM promotion_intents WHERE id = ?", (intent_id,)
+        ).fetchone()
+        if row is None:
+            raise IntakeError("promotion intent is unavailable")
+        return self._validated_promotion_intent(row)
+
+    def _promotion_intent_state(self, intent: dict[str, object]) -> str:
+        events = self._validated_promotion_journal(intent)
+        return str(events[-1]["state"])
+
+    def _validate_promotion_intent_bindings(
+        self,
+        intent: dict[str, object],
+        *,
+        committed: bool,
+    ) -> None:
+        case_snapshot = intent["case"]
+        catalog = intent["catalog"]
+        confirmation_snapshot = intent["confirmation"]
+        source = intent["source"]
+        promotion = intent["promotion"]
+        index = intent["index"]
+        publication = intent["publication"]
+        assert isinstance(case_snapshot, dict)
+        assert isinstance(catalog, dict)
+        assert isinstance(confirmation_snapshot, dict)
+        assert isinstance(source, dict)
+        assert isinstance(promotion, dict)
+        assert isinstance(index, dict)
+        assert isinstance(publication, dict)
+        client_snapshot = catalog["client"]
+        project_snapshot = catalog["project"]
+        assert isinstance(client_snapshot, dict)
+        assert isinstance(project_snapshot, dict)
+
+        case = self._db.execute(
+            "SELECT * FROM intake_cases WHERE id = ?", (case_snapshot["id"],)
+        ).fetchone()
+        confirmation_row = self._db.execute(
+            "SELECT * FROM routing_confirmations WHERE id = ?",
+            (confirmation_snapshot["id"],),
+        ).fetchone()
+        client = self._db.execute(
+            "SELECT * FROM clients WHERE id = ?", (client_snapshot["id"],)
+        ).fetchone()
+        project = self._db.execute(
+            "SELECT * FROM projects WHERE id = ?", (project_snapshot["id"],)
+        ).fetchone()
+        message = self._db.execute(
+            "SELECT * FROM messages WHERE id = ?", (case_snapshot["messageId"],)
+        ).fetchone()
+        if None in (case, confirmation_row, client, project, message):
+            raise IntakeError("promotion intent references unavailable evidence")
+        assert case is not None
+        assert confirmation_row is not None
+        assert client is not None
+        assert project is not None
+        assert message is not None
+        confirmation = self._validated_confirmation_payload(confirmation_row)
+        if (
+            confirmation["id"] != confirmation_snapshot["id"]
+            or confirmation["envelopeSha256"]
+            != confirmation_snapshot["envelopeSha256"]
+            or confirmation["snapshotSha256"]
+            != confirmation_snapshot["snapshotSha256"]
+            or confirmation["routeHash"] != confirmation_snapshot["routeHash"]
+            or confirmation["candidateSnapshotSha256"]
+            != confirmation_snapshot["candidateSnapshotSha256"]
+            or confirmation["createdAt"] != confirmation_snapshot["confirmedAt"]
+            or confirmation["envelope"] != confirmation_snapshot["envelope"]
+        ):
+            raise IntakeError("promotion intent confirmation changed")
+        expected_case = {
+            "message_id": case_snapshot["messageId"],
+            "client_id": client_snapshot["id"],
+            "project_id": project_snapshot["id"],
+            "route_hash": confirmation_snapshot["routeHash"],
+            "routing_confirmation_id": confirmation_snapshot["id"],
+            "routing_snapshot_sha256": confirmation_snapshot["envelopeSha256"],
+            "assigned_by": confirmation["actorPrincipal"],
+        }
+        for column, expected in expected_case.items():
+            if case[column] != expected:
+                raise IntakeError("promotion intent case binding changed")
+        if committed:
+            if (
+                case["status"] != "promoted"
+                or case["version"] != case_snapshot["versionAfter"]
+            ):
+                raise IntakeError("committed promotion case state is invalid")
+        elif (
+            case["status"] != "assigned"
+            or case["version"] != case_snapshot["versionBefore"]
+            or case["updated_at"] != case_snapshot["updatedAtBefore"]
+        ):
+            raise IntakeError("prepared promotion case state changed")
+        if (
+            client["version"] != client_snapshot["version"]
+            or client["updated_at"] != client_snapshot["updatedAt"]
+            or project["version"] != project_snapshot["version"]
+            or project["updated_at"] != project_snapshot["updatedAt"]
+            or project["client_id"] != client["id"]
+        ):
+            raise IntakeError("promotion intent catalog version changed")
+        if (
+            message["raw_sha256"] != source["rawSha256"]
+            or source["sourceSha256"] != source["rawSha256"]
+        ):
+            raise IntakeError("promotion intent source hash changed")
+        attachment_rows = self._db.execute(
+            "SELECT sha256 FROM attachments WHERE message_id = ? ORDER BY ordinal",
+            (message["id"],),
+        ).fetchall()
+        if [row["sha256"] for row in attachment_rows] != source[
+            "attachmentSha256s"
+        ]:
+            raise IntakeError("promotion intent attachment hashes changed")
+        promotion_evidence = promotion.get("evidence")
+        if not isinstance(promotion_evidence, dict):
+            raise IntakeError("promotion intent evidence is invalid")
+        evidence = promotion_evidence.get("evidence")
+        if not isinstance(evidence, dict):
+            raise IntakeError("promotion intent canonical evidence is invalid")
+        if (
+            promotion_evidence.get("promotionId") != promotion.get("id")
+            or evidence.get("canonicalPath")
+            != publication.get("finalCanonicalPath")
+            or evidence.get("sourceSha256") != source.get("sourceSha256")
+            or evidence.get("rawSha256") != source.get("rawSha256")
+            or evidence.get("attachmentSha256s")
+            != source.get("attachmentSha256s")
+        ):
+            raise IntakeError("promotion intent evidence binding is invalid")
+        index_payload = index.get("payload")
+        if not isinstance(index_payload, dict) or (
+            index_payload.get("promotion_id") != promotion.get("id")
+            or index_payload.get("promotion_evidence_sha256")
+            != promotion.get("evidenceSha256")
+            or index_payload.get("canonical_path")
+            != publication.get("finalCanonicalPath")
+            or index_payload.get("evidence_status") != "committed"
+        ):
+            raise IntakeError("promotion intent index binding is invalid")
+
+    def _publish_and_mark_promotion_files_published(
+        self, intent_id: str
+    ) -> dict[str, object]:
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            intent = self._promotion_intent_by_id(intent_id)
+            state = self._promotion_intent_state(intent)
+            if state == "prepared":
+                self._validate_promotion_intent_bindings(intent, committed=False)
+                self._publish_promotion_files(intent)
+                self._validate_publication_distribution(intent, require_final=True)
+                publication = intent["publication"]
+                assert isinstance(publication, dict)
+                self._append_promotion_journal(
+                    intent,
+                    "files_published",
+                    details={
+                        "finalCanonicalPath": publication["finalCanonicalPath"],
+                        "fileManifestSha256": publication["fileManifestSha256"],
+                    },
+                )
+                self._promotion_boundary(
+                    "before_files_published_commit", intent_id
+                )
+                self._db.commit()
+                self._promotion_boundary("after_files_published_commit", intent_id)
+            elif state in {"files_published", "committed"}:
+                self._db.rollback()
+            else:
+                raise IntakeError(
+                    f"promotion intent cannot publish files from state {state}"
+                )
+            return intent
+        except BaseException:
+            if self._db.in_transaction:
+                self._db.rollback()
+            raise
+
+    def _finalize_promotion_intent(self, intent_id: str) -> None:
+        commit_guard: _PromotionCommitGuard | None = None
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            intent = self._promotion_intent_by_id(intent_id)
+            state = self._promotion_intent_state(intent)
+            if state == "committed":
+                self._db.rollback()
+                return
+            if state != "files_published":
+                raise IntakeError(
+                    f"promotion intent cannot finalize from state {state}"
+                )
+            self._validate_promotion_intent_bindings(intent, committed=False)
+            self._validate_publication_distribution(intent, require_final=True)
+            case_snapshot = intent["case"]
+            catalog = intent["catalog"]
+            confirmation = intent["confirmation"]
+            promotion = intent["promotion"]
+            index = intent["index"]
+            publication = intent["publication"]
+            assert isinstance(case_snapshot, dict)
+            assert isinstance(catalog, dict)
+            assert isinstance(confirmation, dict)
+            assert isinstance(promotion, dict)
+            assert isinstance(index, dict)
+            assert isinstance(publication, dict)
+            client = catalog["client"]
+            project = catalog["project"]
+            promotion_evidence = promotion["evidence"]
+            index_payload = index["payload"]
+            assert isinstance(client, dict)
+            assert isinstance(project, dict)
+            assert isinstance(promotion_evidence, dict)
+            assert isinstance(index_payload, dict)
+            evidence = promotion_evidence["evidence"]
+            assert isinstance(evidence, dict)
+            promoted_at = str(promotion_evidence["promotedAt"])
+
+            self._append_promotion_journal(
+                intent,
+                "committed",
+                details={
+                    "promotionId": promotion["id"],
+                    "promotionEvidenceSha256": promotion["evidenceSha256"],
+                    "indexJobId": index["id"],
+                    "indexPayloadSha256": index["payloadSha256"],
+                    "caseVersion": case_snapshot["versionAfter"],
+                    "effectivePromotedAt": promoted_at,
+                },
+            )
+            self._promotion_boundary("after_committed_journal_insert", intent_id)
+            self._db.execute(
+                """
+                INSERT INTO promotions (
+                    id, case_id, message_id, client_id, project_id, canonical_path,
+                    manifest_sha256, route_hash, routing_confirmation_id,
+                    routing_snapshot_sha256, created_at,
+                    confirmation_envelope_sha256, case_version, actor, promoted_at,
+                    evidence_version, action, evidence_sha256, evidence_bytes,
+                    intent_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    promotion["id"],
+                    case_snapshot["id"],
+                    case_snapshot["messageId"],
+                    client["id"],
+                    project["id"],
+                    publication["finalCanonicalPath"],
+                    evidence["manifestSha256"],
+                    confirmation["routeHash"],
+                    confirmation["id"],
+                    confirmation["envelopeSha256"],
+                    promoted_at,
+                    confirmation["envelopeSha256"],
+                    case_snapshot["versionAfter"],
+                    intent["actorPrincipal"],
+                    promoted_at,
+                    PROMOTION_EVIDENCE_VERSION,
+                    PROMOTION_ACTION,
+                    promotion["evidenceSha256"],
+                    _canonical_json(promotion_evidence),
+                    intent_id,
+                ),
+            )
+            self._promotion_boundary("after_promotion_insert", intent_id)
+            self._db.execute(
+                """
+                INSERT INTO evidence_index_queue (
+                    id, case_id, client_id, project_id, source_sha256,
+                    metadata_json, created_at, updated_at, promotion_id,
+                    promotion_intent_id, payload_sha256
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    index["id"],
+                    case_snapshot["id"],
+                    client["id"],
+                    project["id"],
+                    index_payload["source_sha256"],
+                    _canonical_json(index_payload).decode("utf-8").strip(),
+                    promoted_at,
+                    promoted_at,
+                    promotion["id"],
+                    intent_id,
+                    index["payloadSha256"],
+                ),
+            )
+            self._promotion_boundary("after_index_enqueue", intent_id)
+            case_cursor = self._db.execute(
+                """
+                UPDATE intake_cases
+                   SET status = 'promoted', version = version + 1,
+                       promoted_at = ?, updated_at = ?
+                 WHERE id = ? AND version = ? AND status = 'assigned'
+                   AND routing_confirmation_id = ?
+                   AND routing_snapshot_sha256 = ?
+                   AND route_hash = ? AND client_id = ? AND project_id = ?
+                """,
+                (
+                    promoted_at,
+                    promoted_at,
+                    case_snapshot["id"],
+                    case_snapshot["versionBefore"],
+                    confirmation["id"],
+                    confirmation["envelopeSha256"],
+                    confirmation["routeHash"],
+                    client["id"],
+                    project["id"],
+                ),
+            )
+            if case_cursor.rowcount != 1:
+                raise IntakeError("case changed before promotion finalization")
+            self._promotion_boundary("after_case_cas", intent_id)
+            message_cursor = self._db.execute(
+                """
+                UPDATE messages
+                   SET status = 'promoted', project_id = ?, promoted_at = ?
+                 WHERE id = ? AND status = 'new' AND project_id IS NULL
+                """,
+                (
+                    project["id"],
+                    promoted_at,
+                    case_snapshot["messageId"],
+                ),
+            )
+            if message_cursor.rowcount != 1:
+                raise IntakeError("message changed before promotion finalization")
+            self._promotion_boundary("after_message_cas", intent_id)
+            self._audit(
+                "case_promoted",
+                "case",
+                str(case_snapshot["id"]),
+                str(intent["actorPrincipal"]),
+                {
+                    "promotionId": promotion["id"],
+                    "promotionIntentId": intent_id,
+                    "promotionEvidenceSha256": promotion["evidenceSha256"],
+                    "canonicalPath": publication["finalCanonicalPath"],
+                    "manifestSha256": evidence["manifestSha256"],
+                    "indexJobId": index["id"],
+                    "indexPayloadSha256": index["payloadSha256"],
+                    "routingConfirmationId": confirmation["id"],
+                    "routingEnvelopeSha256": confirmation["envelopeSha256"],
+                },
+                created_at=promoted_at,
+            )
+            self._promotion_boundary("after_promotion_audit_insert", intent_id)
+            self._validate_publication_distribution(intent, require_final=True)
+            commit_guard = self._capture_promotion_commit_guard(intent)
+            self._promotion_boundary("after_final_bytes_revalidated", intent_id)
+            self._promotion_boundary("before_promotion_finalize_commit", intent_id)
+            self._revalidate_promotion_commit_guard(intent, commit_guard)
+            self._db.commit()
+            self._promotion_boundary("after_promotion_finalize_commit", intent_id)
+        except BaseException:
+            if self._db.in_transaction:
+                self._db.rollback()
+            raise
+        finally:
+            if commit_guard is not None:
+                self._close_promotion_commit_guard(commit_guard)
+
+    def _quarantine_promotion_intent(
+        self, intent_id: str, error: IntakeError
+    ) -> None:
+        with self._publication_lease(), self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                intent = self._promotion_intent_by_id(intent_id)
+                state = self._promotion_intent_state(intent)
+                if (state, "quarantined") not in PROMOTION_TRANSITIONS:
+                    self._db.rollback()
+                    return
+                reason = str(error)[:500]
+                self._append_promotion_journal(
+                    intent,
+                    "quarantined",
+                    details={
+                        "reason": reason,
+                        "reasonSha256": _sha256_bytes(reason.encode("utf-8")),
+                    },
+                )
+                self._db.commit()
+            except BaseException:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
+
+    def _resume_promotion_intent(self, intent_id: str) -> None:
+        with self._publication_lease(), self._lock:
+            try:
+                intent = self._promotion_intent_by_id(intent_id)
+                state = self._promotion_intent_state(intent)
+                if state == "prepared":
+                    self._publish_and_mark_promotion_files_published(intent_id)
+                    state = self._promotion_intent_state(
+                        self._promotion_intent_by_id(intent_id)
+                    )
+                if state == "files_published":
+                    self._finalize_promotion_intent(intent_id)
+                    state = self._promotion_intent_state(
+                        self._promotion_intent_by_id(intent_id)
+                    )
+                if state != "committed":
+                    raise IntakeError(
+                        "promotion intent recovery stopped in terminal state "
+                        f"{state}"
+                    )
+            except IntakeError as error:
+                self._quarantine_promotion_intent(intent_id, error)
+                raise
+
+    def _validated_promotion_recovery_record(
+        self, row: sqlite3.Row
+    ) -> dict[str, object]:
+        record_bytes = self._envelope_bytes(
+            row, "record_bytes", "promotion recovery record"
+        )
+        try:
+            envelope = json.loads(record_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise IntakeError("promotion recovery record is unreadable") from error
+        if not isinstance(envelope, dict) or _canonical_json(envelope) != record_bytes:
+            raise IntakeError("promotion recovery record is not canonical")
+        version = envelope.get("schemaVersion")
+        if isinstance(version, int) and version > PROMOTION_RECOVERY_RECORD_VERSION:
+            raise IntakeError("future promotion recovery record is not supported")
+        if version != PROMOTION_RECOVERY_RECORD_VERSION:
+            raise IntakeError("promotion recovery record version is unsupported")
+        record_sha256 = _sha256_bytes(record_bytes)
+        if not hmac.compare_digest(str(row["record_sha256"]), record_sha256):
+            raise IntakeError("promotion recovery record integrity check failed")
+        seed = dict(envelope)
+        record_id = str(seed.pop("recordId", ""))
+        if not hmac.compare_digest(
+            record_id, _content_id("promotion_recovery_", seed)
+        ):
+            raise IntakeError("promotion recovery record id validation failed")
+        kind = str(envelope.get("kind") or "")
+        if kind not in {"staging_orphan", "final_orphan"}:
+            raise IntakeError("promotion recovery record kind is invalid")
+        original_path = str(envelope.get("originalPath") or "")
+        quarantine_path = str(envelope.get("quarantinePath") or "")
+        self._promotion_relative_path(original_path, "recovery original path")
+        self._promotion_relative_path(quarantine_path, "recovery quarantine path")
+        if not quarantine_path.startswith(f"{PROMOTION_QUARANTINE_ROOT}/"):
+            raise IntakeError("promotion recovery quarantine path is invalid")
+        discovered_at = _timestamp(
+            envelope.get("discoveredAt"), "recovery discoveredAt"
+        )
+        nonce = str(envelope.get("nonce") or "")
+        if not re.fullmatch(r"[0-9a-f]{32}", nonce):
+            raise IntakeError("promotion recovery nonce is invalid")
+        expected_columns = {
+            "id": record_id,
+            "kind": kind,
+            "original_path": original_path,
+            "quarantine_path": quarantine_path,
+            "discovered_at": discovered_at,
+            "record_version": PROMOTION_RECOVERY_RECORD_VERSION,
+            "record_sha256": record_sha256,
+        }
+        for column, expected in expected_columns.items():
+            if row[column] != expected:
+                raise IntakeError("promotion recovery record metadata mismatch")
+        return envelope
+
+    def _load_promotion_intents_in_transaction(self) -> list[dict[str, object]]:
+        if not self._db.in_transaction:
+            raise IntakeError("promotion intent reload requires a transaction")
+        rows = self._db.execute(
+            "SELECT * FROM promotion_intents ORDER BY created_at, id"
+        ).fetchall()
+        return [self._validated_promotion_intent(row) for row in rows]
+
+    def _promotion_publication_claims_in_transaction(
+        self, intents: list[dict[str, object]]
+    ) -> tuple[set[str], set[str]]:
+        if not self._db.in_transaction:
+            raise IntakeError("promotion claim validation requires a transaction")
+        staging_claims: set[str] = set()
+        final_claims: set[str] = set()
+        for intent in intents:
+            publication = intent.get("publication")
+            if not isinstance(publication, dict):
+                raise IntakeError("promotion publication evidence is invalid")
+            if self._promotion_intent_state(intent) != "aborted":
+                staging_claims.add(str(publication["stagingRoot"]))
+                final_claims.add(str(publication["finalCanonicalPath"]))
+        final_claims.update(
+            str(row["canonical_path"])
+            for row in self._db.execute(
+                "SELECT canonical_path FROM promotions"
+            ).fetchall()
+        )
+        return staging_claims, final_claims
+
+    def _ensure_promotion_recovery_record_in_transaction(
+        self, kind: str, original_path: str
+    ) -> dict[str, object]:
+        if not self._db.in_transaction:
+            raise IntakeError("promotion recovery classification requires a transaction")
+        existing_rows = self._db.execute(
+            "SELECT * FROM promotion_recovery_records WHERE original_path = ? "
+            "ORDER BY discovered_at DESC, id DESC",
+            (original_path,),
+        ).fetchall()
+        for existing in existing_rows:
+            record = self._validated_promotion_recovery_record(existing)
+            if self._relative_entry_kind(record["quarantinePath"]) == "missing":
+                return record
+        if kind not in {"staging_orphan", "final_orphan"}:
+            raise IntakeError("promotion recovery kind is invalid")
+        self._promotion_relative_path(original_path, "recovery original path")
+        discovered_at = utc_now()
+        nonce = uuid.uuid4().hex
+        quarantine_token = _sha256_bytes(
+            _canonical_json(
+                {
+                    "kind": kind,
+                    "originalPath": original_path,
+                    "discoveredAt": discovered_at,
+                    "nonce": nonce,
+                }
+            )
+        )
+        quarantine_path = (
+            f"{PROMOTION_QUARANTINE_ROOT}/recovery-{quarantine_token}"
+        )
+        seed = {
+            "schemaVersion": PROMOTION_RECOVERY_RECORD_VERSION,
+            "kind": kind,
+            "originalPath": original_path,
+            "quarantinePath": quarantine_path,
+            "discoveredAt": discovered_at,
+            "nonce": nonce,
+            "reason": "unreferenced publication bytes are not authoritative",
+        }
+        record_id = _content_id("promotion_recovery_", seed)
+        envelope = {**seed, "recordId": record_id}
+        record_bytes = _canonical_json(envelope)
+        record_sha256 = _sha256_bytes(record_bytes)
+        self._db.execute(
+            """
+            INSERT INTO promotion_recovery_records (
+                id, kind, original_path, quarantine_path, discovered_at,
+                record_version, record_sha256, record_bytes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                record_id,
+                kind,
+                original_path,
+                quarantine_path,
+                discovered_at,
+                PROMOTION_RECOVERY_RECORD_VERSION,
+                record_sha256,
+                record_bytes,
+            ),
+        )
+        row = self._db.execute(
+            "SELECT * FROM promotion_recovery_records WHERE id = ?", (record_id,)
+        ).fetchone()
+        assert row is not None
+        return self._validated_promotion_recovery_record(row)
+
+    def _ensure_promotion_recovery_record(
+        self, kind: str, original_path: str
+    ) -> dict[str, object]:
+        with self._publication_lease(), self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                intents = self._load_promotion_intents_in_transaction()
+                staging_claims, final_claims = (
+                    self._promotion_publication_claims_in_transaction(intents)
+                )
+                claims = staging_claims if kind == "staging_orphan" else final_claims
+                if original_path in claims:
+                    raise IntakeError(
+                        "promotion recovery path is claimed by a current intent"
+                    )
+                record = self._ensure_promotion_recovery_record_in_transaction(
+                    kind, original_path
+                )
+                self._db.commit()
+                return record
+            except BaseException:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
+
+    def _apply_promotion_recovery_record_in_transaction(
+        self,
+        record: dict[str, object],
+        intents: list[dict[str, object]],
+    ) -> None:
+        self._assert_publication_lease_held()
+        if not self._db.in_transaction:
+            raise IntakeError("promotion quarantine requires a transaction")
+        original_path = str(record["originalPath"])
+        quarantine_path = str(record["quarantinePath"])
+        staging_claims, final_claims = (
+            self._promotion_publication_claims_in_transaction(intents)
+        )
+        kind = str(record["kind"])
+        claims = staging_claims if kind == "staging_orphan" else final_claims
+        original_kind = self._relative_entry_kind(original_path)
+        quarantine_kind = self._relative_entry_kind(quarantine_path)
+        if quarantine_kind == "directory":
+            if original_kind == "missing" or original_path in claims:
+                self._seal_promotion_recovery_directory(quarantine_path)
+                return
+            if original_kind != "missing":
+                raise IntakeError(
+                    "promotion recovery record has duplicate filesystem state"
+                )
+        if original_path in claims:
+            raise IntakeError(
+                "promotion recovery path became claimed by a current intent"
+            )
+        if original_kind != "directory" or quarantine_kind != "missing":
+            raise IntakeError("promotion recovery record has an impossible filesystem state")
+        original_fd = self._open_relative_directory(original_path, create=False)
+        try:
+            current_original = self._validate_directory_descriptor(
+                original_fd, label="promotion recovery source"
+            )
+            if stat.S_IMODE(current_original.st_mode) != PROMOTION_DIRECTORY_MODE:
+                os.fchmod(original_fd, PROMOTION_DIRECTORY_MODE)
+                self._promotion_fsync(
+                    original_fd, "recovery_source_unseal_fsync"
+                )
+        finally:
+            os.close(original_fd)
+        source_fd, source_name = self._open_relative_parent(
+            original_path, create=False
+        )
+        destination_fd, destination_name = self._open_relative_parent(
+            quarantine_path, create=True
+        )
+        try:
+            source_descriptor = self._validate_directory_descriptor(
+                source_fd, label="promotion recovery source parent"
+            )
+            destination_descriptor = self._validate_directory_descriptor(
+                destination_fd, label="promotion recovery destination parent"
+            )
+            if source_descriptor.st_dev != destination_descriptor.st_dev:
+                raise IntakeError("promotion quarantine is on the wrong filesystem")
+            _rename_no_replace_at(
+                source_fd,
+                source_name,
+                destination_fd,
+                destination_name,
+            )
+            self._promotion_fsync(
+                destination_fd, "recovery_destination_fsync"
+            )
+            self._promotion_fsync(source_fd, "recovery_source_fsync")
+        finally:
+            os.close(destination_fd)
+            os.close(source_fd)
+        self._seal_promotion_recovery_directory(quarantine_path)
+        if (
+            self._relative_entry_kind(original_path) != "missing"
+            or self._relative_entry_kind(quarantine_path) != "directory"
+        ):
+            raise IntakeError("promotion orphan quarantine did not become durable")
+
+    def _seal_promotion_recovery_directory(self, relative: str) -> None:
+        self._assert_publication_lease_held()
+        descriptor = self._open_relative_directory(relative, create=False)
+        try:
+            current = self._validate_directory_descriptor(
+                descriptor, label="promotion recovery quarantine"
+            )
+            if stat.S_IMODE(current.st_mode) != PROMOTION_SEALED_DIRECTORY_MODE:
+                os.fchmod(descriptor, PROMOTION_SEALED_DIRECTORY_MODE)
+            self._promotion_fsync(
+                descriptor, "recovery_quarantine_seal_fsync"
+            )
+        finally:
+            os.close(descriptor)
+
+    def _apply_promotion_recovery_record(
+        self, record: dict[str, object]
+    ) -> None:
+        with self._publication_lease(), self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute(
+                    "SELECT * FROM promotion_recovery_records WHERE id = ?",
+                    (record.get("recordId"),),
+                ).fetchone()
+                if row is None:
+                    raise IntakeError("promotion recovery record is unavailable")
+                current_record = self._validated_promotion_recovery_record(row)
+                if current_record != record:
+                    raise IntakeError("promotion recovery record changed")
+                intents = self._load_promotion_intents_in_transaction()
+                self._apply_promotion_recovery_record_in_transaction(
+                    current_record, intents
+                )
+                self._db.commit()
+            except BaseException:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
+
+    def _reconcile_promotion_recovery_records(self) -> None:
+        with self._publication_lease(), self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                intents = self._load_promotion_intents_in_transaction()
+                rows = self._db.execute(
+                    "SELECT * FROM promotion_recovery_records "
+                    "ORDER BY discovered_at, id"
+                ).fetchall()
+                records = [
+                    self._validated_promotion_recovery_record(row) for row in rows
+                ]
+                for record in records:
+                    self._apply_promotion_recovery_record_in_transaction(
+                        record, intents
+                    )
+                expected = {
+                    Path(str(record["quarantinePath"])).name for record in records
+                }
+                for name, kind in self._list_directory_entries(
+                    PROMOTION_QUARANTINE_ROOT
+                ):
+                    if kind != "directory" or name not in expected:
+                        raise IntakeError(
+                            "promotion quarantine contains unjournaled entries"
+                        )
+                self._db.commit()
+            except BaseException:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
+
+    def _scan_promotion_staging_orphans(
+        self, intents: list[dict[str, object]]
+    ) -> list[dict[str, object]]:
+        if not self._db.in_transaction:
+            raise IntakeError("promotion orphan classification requires a transaction")
+        known = {
+            Path(str(intent["publication"]["stagingRoot"])).name
+            for intent in intents
+            if isinstance(intent.get("publication"), dict)
+            and self._promotion_intent_state(intent) != "aborted"
+        }
+        records: list[dict[str, object]] = []
+        for name, kind in self._list_directory_entries(PROMOTION_STAGING_ROOT):
+            if name in known:
+                continue
+            if kind != "directory" or not re.fullmatch(r"sha256-[0-9a-f]{64}", name):
+                raise IntakeError("promotion staging contains an unsafe orphan")
+            original_path = f"{PROMOTION_STAGING_ROOT}/{name}"
+            records.append(
+                self._ensure_promotion_recovery_record_in_transaction(
+                    "staging_orphan", original_path
+                )
+            )
+        return records
+
+    def _published_mail_directories(self) -> set[str]:
+        discovered: set[str] = set()
+        for client_name, client_kind in self._list_directory_entries(
+            "workspace/clients"
+        ):
+            if client_kind != "directory":
+                raise IntakeError("Factory client workspace contains an unsafe entry")
+            projects_root = f"workspace/clients/{client_name}/projects"
+            for project_name, project_kind in self._list_directory_entries(
+                projects_root
+            ):
+                if project_kind != "directory":
+                    raise IntakeError("Factory project workspace contains an unsafe entry")
+                mail_root = f"{projects_root}/{project_name}/00-mail"
+                for message_name, message_kind in self._list_directory_entries(
+                    mail_root
+                ):
+                    if message_kind != "directory":
+                        raise IntakeError("Factory mail workspace contains an unsafe entry")
+                    discovered.add(f"{mail_root}/{message_name}")
+        return discovered
+
+    def _scan_promotion_final_orphans(
+        self, intents: list[dict[str, object]]
+    ) -> list[dict[str, object]]:
+        if not self._db.in_transaction:
+            raise IntakeError("promotion orphan classification requires a transaction")
+        known = {
+            str(intent["publication"]["finalCanonicalPath"])
+            for intent in intents
+            if isinstance(intent.get("publication"), dict)
+            and self._promotion_intent_state(intent) != "aborted"
+        }
+        known.update(
+            str(row["canonical_path"])
+            for row in self._db.execute(
+                "SELECT canonical_path FROM promotions"
+            ).fetchall()
+        )
+        records: list[dict[str, object]] = []
+        for original_path in sorted(self._published_mail_directories() - known):
+            records.append(
+                self._ensure_promotion_recovery_record_in_transaction(
+                    "final_orphan", original_path
+                )
+            )
+        return records
+
+    def _classify_promotion_orphans(self) -> None:
+        with self._publication_lease(), self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                intents = self._load_promotion_intents_in_transaction()
+                self._promotion_boundary("after_orphan_intent_snapshot", None)
+                self._scan_promotion_staging_orphans(intents)
+                self._scan_promotion_final_orphans(intents)
+                self._db.commit()
+            except BaseException:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
+
+    def _reconcile_promotion_publications(self) -> None:
+        with self._publication_lease(), self._lock:
+            self._reconcile_promotion_recovery_records()
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                intents = self._load_promotion_intents_in_transaction()
+                for intent in intents:
+                    if self._promotion_intent_state(intent) == "quarantined":
+                        raise IntakeError(
+                            "quarantined promotion intent blocks startup"
+                        )
+                self._db.commit()
+            except BaseException:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
+            for intent in intents:
+                state = self._promotion_intent_state(intent)
+                if state == "aborted":
+                    continue
+                if state != "committed":
+                    self._resume_promotion_intent(str(intent["intentId"]))
+                else:
+                    self._publish_promotion_files(intent)
+            self._classify_promotion_orphans()
+            self._reconcile_promotion_recovery_records()
+
     def _build_promotion_evidence(
         self,
         *,
@@ -2968,6 +6634,21 @@ class MailStore:
             or message["promoted_at"] != envelope["promotedAt"]
         ):
             raise IntakeError("promotion message pointer mismatch")
+        intent_id_value = row["intent_id"]
+        publication_state = "legacy_committed"
+        if intent_id_value is not None:
+            intent = self._promotion_intent_by_id(str(intent_id_value))
+            if self._promotion_intent_state(intent) != "committed":
+                raise IntakeError("promotion intent is not committed")
+            intent_promotion = intent.get("promotion")
+            if not isinstance(intent_promotion, dict) or (
+                intent_promotion.get("id") != envelope["promotionId"]
+                or intent_promotion.get("evidenceSha256") != evidence_sha256
+                or intent_promotion.get("evidence") != envelope
+            ):
+                raise IntakeError("promotion intent evidence binding mismatch")
+            self._validate_publication_distribution(intent, require_final=True)
+            publication_state = "committed"
         return {
             "id": envelope["promotionId"],
             "caseId": case["id"],
@@ -2986,6 +6667,8 @@ class MailStore:
             "confirmationId": confirmation_ref["id"],
             "confirmationEnvelopeSha256": confirmation_ref["envelopeSha256"],
             "evidenceSha256": evidence_sha256,
+            "intentId": intent_id_value,
+            "publicationState": publication_state,
             "intendedAction": envelope["intendedAction"],
             "evidence": envelope,
         }
@@ -3001,7 +6684,7 @@ class MailStore:
             raise IntakeError("promotion case binding mismatch")
         return promotion
 
-    def _validate_integrity_state(self) -> None:
+    def _validate_integrity_state(self, *, allow_incomplete: bool = False) -> None:
         confirmations = [
             self._validated_confirmation_payload(row)
             for row in self._db.execute(
@@ -3038,9 +6721,190 @@ class MailStore:
             if message["status"] != "promoted" and promotion is not None:
                 raise IntakeError("unpromoted message has immutable promotion evidence")
 
+        intent_rows = self._db.execute(
+            "SELECT * FROM promotion_intents ORDER BY created_at, id"
+        ).fetchall()
+        intents: dict[str, dict[str, object]] = {}
+        states: dict[str, str] = {}
+        for row in intent_rows:
+            intent = self._validated_promotion_intent(row)
+            intent_id = str(intent["intentId"])
+            state = self._promotion_intent_state(intent)
+            intents[intent_id] = intent
+            states[intent_id] = state
+            if state == "quarantined":
+                raise IntakeError("quarantined promotion intent blocks evidence reads")
+            if state in {"prepared", "files_published"}:
+                if not allow_incomplete:
+                    raise IntakeError("incomplete promotion intent blocks evidence reads")
+                self._validate_promotion_intent_bindings(intent, committed=False)
+                self._validate_publication_distribution(
+                    intent, require_final=state == "files_published"
+                )
+            elif state == "committed":
+                self._validate_promotion_intent_bindings(intent, committed=True)
+                self._validate_publication_distribution(intent, require_final=True)
+                promotion_row = self._db.execute(
+                    "SELECT id FROM promotions WHERE intent_id = ?", (intent_id,)
+                ).fetchone()
+                queue_row = self._db.execute(
+                    "SELECT id FROM evidence_index_queue "
+                    "WHERE promotion_intent_id = ?",
+                    (intent_id,),
+                ).fetchone()
+                if promotion_row is None or queue_row is None:
+                    raise IntakeError(
+                        "committed promotion intent lacks authoritative evidence"
+                    )
+            elif state == "aborted":
+                if self._db.execute(
+                    "SELECT 1 FROM promotions WHERE intent_id = ?", (intent_id,)
+                ).fetchone() is not None or self._db.execute(
+                    "SELECT 1 FROM evidence_index_queue "
+                    "WHERE promotion_intent_id = ?",
+                    (intent_id,),
+                ).fetchone() is not None:
+                    raise IntakeError("aborted promotion intent has authoritative evidence")
+                publication = intent.get("publication")
+                if not isinstance(publication, dict) or any(
+                    self._relative_entry_kind(path) != "missing"
+                    for path in (
+                        publication.get("stagingRoot"),
+                        publication.get("finalCanonicalPath"),
+                    )
+                ):
+                    raise IntakeError("aborted promotion intent retains publication bytes")
+
+        for row in self._db.execute(
+            "SELECT * FROM evidence_index_queue ORDER BY id"
+        ).fetchall():
+            intent_id_value = row["promotion_intent_id"]
+            if intent_id_value is None:
+                if row["promotion_id"] is not None or row["payload_sha256"] is not None:
+                    raise IntakeError("legacy index evidence has partial intent metadata")
+                legacy_promotion_row = self._db.execute(
+                    "SELECT * FROM promotions WHERE case_id = ?", (row["case_id"],)
+                ).fetchone()
+                if (
+                    legacy_promotion_row is None
+                    or legacy_promotion_row["intent_id"] is not None
+                ):
+                    raise IntakeError(
+                        "legacy index evidence lacks committed promotion evidence"
+                    )
+                legacy_promotion = self._validated_promotion_payload(
+                    legacy_promotion_row
+                )
+                if (
+                    row["client_id"] != legacy_promotion["clientId"]
+                    or row["project_id"] != legacy_promotion["projectId"]
+                    or row["source_sha256"] != legacy_promotion["sourceSha256"]
+                ):
+                    raise IntakeError("legacy index evidence binding mismatch")
+                try:
+                    legacy_metadata = json.loads(str(row["metadata_json"]))
+                except json.JSONDecodeError as error:
+                    raise IntakeError("legacy index evidence is unreadable") from error
+                if (
+                    not isinstance(legacy_metadata, dict)
+                    or _canonical_json(legacy_metadata).decode("utf-8").strip()
+                    != row["metadata_json"]
+                ):
+                    raise IntakeError("legacy index evidence is not canonical")
+                expected_legacy_metadata = {
+                    "tenant_id": "factory-default",
+                    "product": "factory",
+                    "client_id": legacy_promotion["clientId"],
+                    "project_id": legacy_promotion["projectId"],
+                    "case_id": legacy_promotion["caseId"],
+                    "message_id": legacy_promotion["messageId"],
+                    "source_sha256": legacy_promotion["sourceSha256"],
+                    "manifest_sha256": legacy_promotion["manifestSha256"],
+                    "routing_confirmation_id": legacy_promotion["confirmationId"],
+                    "routing_envelope_sha256": legacy_promotion[
+                        "confirmationEnvelopeSha256"
+                    ],
+                    "promotion_id": legacy_promotion["id"],
+                    "promotion_evidence_sha256": legacy_promotion[
+                        "evidenceSha256"
+                    ],
+                    "actor_principal": legacy_promotion["actorPrincipal"],
+                    "canonical_path": legacy_promotion["canonicalPath"],
+                    "evidence_status": "immutable_received",
+                }
+                if legacy_metadata != expected_legacy_metadata:
+                    raise IntakeError("legacy index evidence binding mismatch")
+                continue
+            intent_id = str(intent_id_value)
+            intent = intents.get(intent_id)
+            if intent is None or states.get(intent_id) != "committed":
+                raise IntakeError("index queue references an uncommitted promotion")
+            index = intent.get("index")
+            promotion = intent.get("promotion")
+            case_snapshot = intent.get("case")
+            catalog = intent.get("catalog")
+            if not all(
+                isinstance(value, dict)
+                for value in (index, promotion, case_snapshot, catalog)
+            ):
+                raise IntakeError("index queue intent metadata is invalid")
+            assert isinstance(index, dict)
+            assert isinstance(promotion, dict)
+            assert isinstance(case_snapshot, dict)
+            assert isinstance(catalog, dict)
+            client = catalog.get("client")
+            project = catalog.get("project")
+            if not isinstance(client, dict) or not isinstance(project, dict):
+                raise IntakeError("index queue catalog metadata is invalid")
+            payload = index.get("payload")
+            if not isinstance(payload, dict):
+                raise IntakeError("index queue payload is invalid")
+            payload_bytes = _canonical_json(payload)
+            if (
+                row["id"] != index.get("id")
+                or row["case_id"] != case_snapshot.get("id")
+                or row["client_id"] != client.get("id")
+                or row["project_id"] != project.get("id")
+                or row["promotion_id"] != promotion.get("id")
+                or row["source_sha256"] != payload.get("source_sha256")
+                or row["payload_sha256"] != index.get("payloadSha256")
+                or row["metadata_json"] != payload_bytes.decode("utf-8").strip()
+                or not hmac.compare_digest(
+                    _sha256_bytes(payload_bytes), str(row["payload_sha256"])
+                )
+            ):
+                raise IntakeError("index queue committed evidence mismatch")
+
+        recovery_rows = self._db.execute(
+            "SELECT * FROM promotion_recovery_records ORDER BY discovered_at, id"
+        ).fetchall()
+        for row in recovery_rows:
+            record = self._validated_promotion_recovery_record(row)
+            if self._relative_entry_kind(record["quarantinePath"]) != "directory":
+                raise IntakeError("promotion recovery quarantine is unavailable")
+
         self._validated_audit_records()
 
     def promote_case(
+        self,
+        message_id: str,
+        *,
+        expected_version: object,
+        routing_confirmation_id: object,
+        routing_snapshot_sha256: object,
+        actor: str,
+    ) -> dict[str, object]:
+        with self._publication_lease():
+            self._reconcile_promotion_recovery_records()
+            return self._promote_case_under_publication_lease(
+                message_id,
+                expected_version=expected_version,
+                routing_confirmation_id=routing_confirmation_id,
+                routing_snapshot_sha256=routing_snapshot_sha256,
+                actor=actor,
+            )
+
+    def _promote_case_under_publication_lease(
         self,
         message_id: str,
         *,
@@ -3058,287 +6922,169 @@ class MailStore:
             raise IntakeError("routingConfirmationId is invalid")
         if not SHA256_RE.fullmatch(supplied_snapshot_sha256):
             raise IntakeError("routingSnapshotSha256 must be a SHA-256 digest")
-        with self._lock, self._db:
+
+        intent_id: str | None = None
+        confirmation: dict[str, object] | None = None
+        prepared_new_intent = False
+        with self._lock:
             self._db.execute("BEGIN IMMEDIATE")
-            self._validate_integrity_state()
-            case = self._db.execute(
+            try:
+                self._validate_integrity_state(allow_incomplete=True)
+                case = self._db.execute(
+                    "SELECT * FROM intake_cases WHERE message_id = ?", (message_id,)
+                ).fetchone()
+                if case is None:
+                    raise KeyError(message_id)
+                confirmation = self._confirmation_for_case(case)
+                if confirmation is None:
+                    raise IntakeError("case has no immutable routing confirmation")
+                if not hmac.compare_digest(
+                    supplied_confirmation_id, str(confirmation["id"])
+                ) or not hmac.compare_digest(
+                    supplied_snapshot_sha256, str(confirmation["snapshotSha256"])
+                ):
+                    raise IntakeError(
+                        "routing confirmation changed; reload before filing"
+                    )
+
+                existing = self._db.execute(
+                    "SELECT * FROM promotions WHERE case_id = ?", (case["id"],)
+                ).fetchone()
+                if existing is not None:
+                    promotion = self._validated_promotion_payload(existing)
+                    if promotion["actorPrincipal"] != principal:
+                        raise IntakeError(
+                            "promotion was committed by another operator"
+                        )
+                    queue = self._db.execute(
+                        "SELECT id, status FROM evidence_index_queue WHERE case_id = ?",
+                        (case["id"],),
+                    ).fetchone()
+                    self._db.rollback()
+                    result = {
+                        "case": self._case_payload(case),
+                        "promotion": promotion,
+                        "routingConfirmation": confirmation,
+                    }
+                    if queue is not None:
+                        result["indexJob"] = {
+                            "id": queue["id"],
+                            "status": queue["status"],
+                        }
+                    return result
+
+                intent_row = self._db.execute(
+                    "SELECT * FROM promotion_intents WHERE case_id = ?",
+                    (case["id"],),
+                ).fetchone()
+                if intent_row is not None:
+                    intent = self._validated_promotion_intent(intent_row)
+                    intent_confirmation = intent["confirmation"]
+                    assert isinstance(intent_confirmation, dict)
+                    if intent["actorPrincipal"] != principal:
+                        raise IntakeError(
+                            "promotion was prepared by another operator"
+                        )
+                    if (
+                        intent_confirmation["id"] != supplied_confirmation_id
+                        or intent_confirmation["snapshotSha256"]
+                        != supplied_snapshot_sha256
+                    ):
+                        raise IntakeError(
+                            "prepared promotion confirmation does not match"
+                        )
+                    intent_id = str(intent["intentId"])
+                    self._db.rollback()
+                else:
+                    if (
+                        case["status"] != "assigned"
+                        or not case["client_id"]
+                        or not case["project_id"]
+                    ):
+                        raise IntakeError("case must be assigned before filing")
+                    if case["version"] != expected_version:
+                        raise IntakeError("case changed; reload before filing")
+                    current_routing = self._routing_context_in_transaction(message_id)
+                    if not hmac.compare_digest(
+                        str(confirmation["routeHash"]),
+                        str(current_routing["routeHash"]),
+                    ) or not hmac.compare_digest(
+                        str(confirmation["candidateSnapshotSha256"]),
+                        str(current_routing["candidateSnapshotSha256"]),
+                    ):
+                        raise IntakeError(
+                            "routing evidence changed; review and confirm again before filing"
+                        )
+                    client = self._db.execute(
+                        "SELECT * FROM clients WHERE id = ?", (case["client_id"],)
+                    ).fetchone()
+                    project = self._db.execute(
+                        "SELECT * FROM projects WHERE id = ? AND client_id = ?",
+                        (case["project_id"], case["client_id"]),
+                    ).fetchone()
+                    message = self._db.execute(
+                        "SELECT * FROM messages WHERE id = ?", (message_id,)
+                    ).fetchone()
+                    attachments = self._db.execute(
+                        "SELECT * FROM attachments WHERE message_id = ? ORDER BY ordinal",
+                        (message_id,),
+                    ).fetchall()
+                    if client is None or project is None or message is None:
+                        raise IntakeError(
+                            "assigned catalog records are unavailable"
+                        )
+                    plan = self._build_promotion_plan(
+                        case=case,
+                        confirmation=confirmation,
+                        client=client,
+                        project=project,
+                        message=message,
+                        attachments=attachments,
+                        actor=principal,
+                    )
+                    self._materialize_promotion_stage(plan)
+                    intent = self._insert_promotion_intent(plan)
+                    intent_id = str(intent["intentId"])
+                    prepared_new_intent = True
+                    self._promotion_boundary(
+                        "before_prepared_intent_commit", intent_id
+                    )
+                    self._db.commit()
+            except BaseException:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
+
+        assert intent_id is not None
+        assert confirmation is not None
+        if prepared_new_intent:
+            self._promotion_boundary("after_prepared_intent_commit", intent_id)
+        self._resume_promotion_intent(intent_id)
+        with self._lock:
+            intent = self._promotion_intent_by_id(intent_id)
+            if self._promotion_intent_state(intent) != "committed":
+                raise IntakeError("promotion did not reach committed state")
+            updated = self._db.execute(
                 "SELECT * FROM intake_cases WHERE message_id = ?", (message_id,)
             ).fetchone()
-            if case is None:
-                raise KeyError(message_id)
-            confirmation = self._confirmation_for_case(case)
-            if confirmation is None:
-                raise IntakeError("case has no immutable routing confirmation")
-            if not hmac.compare_digest(
-                supplied_confirmation_id, str(confirmation["id"])
-            ) or not hmac.compare_digest(
-                supplied_snapshot_sha256, str(confirmation["snapshotSha256"])
-            ):
-                raise IntakeError("routing confirmation changed; reload before filing")
-            existing = self._db.execute(
-                "SELECT * FROM promotions WHERE case_id = ?", (case["id"],)
+            if updated is None:
+                raise IntakeError("committed promotion case is unavailable")
+            promotion = self._promotion_for_case(updated)
+            if promotion is None:
+                raise IntakeError("committed promotion evidence is unavailable")
+            queue = self._db.execute(
+                "SELECT id, status FROM evidence_index_queue "
+                "WHERE promotion_intent_id = ?",
+                (intent_id,),
             ).fetchone()
-            if existing is not None:
-                promotion = self._validated_promotion_payload(existing)
-                if promotion["actorPrincipal"] != principal:
-                    raise IntakeError("promotion was committed by another operator")
-                return {
-                    "case": self._case_payload(case),
-                    "promotion": promotion,
-                    "routingConfirmation": confirmation,
-                }
-            if case["status"] != "assigned" or not case["client_id"] or not case["project_id"]:
-                raise IntakeError("case must be assigned before filing")
-            if case["version"] != expected_version:
-                raise IntakeError("case changed; reload before filing")
-            current_routing = self._routing_context_in_transaction(message_id)
-            if not hmac.compare_digest(
-                str(confirmation["routeHash"]), str(current_routing["routeHash"])
-            ) or not hmac.compare_digest(
-                str(confirmation["candidateSnapshotSha256"]),
-                str(current_routing["candidateSnapshotSha256"]),
-            ):
-                raise IntakeError(
-                    "routing evidence changed; review and confirm again before filing"
-                )
-            client = self._db.execute(
-                "SELECT * FROM clients WHERE id = ?", (case["client_id"],)
-            ).fetchone()
-            project = self._db.execute(
-                "SELECT * FROM projects WHERE id = ? AND client_id = ?",
-                (case["project_id"], case["client_id"]),
-            ).fetchone()
-            message = self._db.execute(
-                "SELECT * FROM messages WHERE id = ?", (message_id,)
-            ).fetchone()
-            attachments = self._db.execute(
-                "SELECT * FROM attachments WHERE message_id = ? ORDER BY ordinal", (message_id,)
-            ).fetchall()
-            if client is None or project is None or message is None:
-                raise IntakeError("assigned catalog records are unavailable")
-
-            client_segment = f"{client['slug']}--{client['id']}"
-            project_segment = f"{project['slug']}--{project['id']}"
-            client_root = Path("workspace") / "clients" / client_segment
-            canonical = client_root / "projects" / project_segment
-            mail_dir = canonical / "00-mail" / message_id
-            _atomic_write(
-                self.root / client_root / "client.json",
-                _canonical_json(
-                    {
-                        "id": client["id"],
-                        "displayName": client["display_name"],
-                        "legalName": client["legal_name"],
-                    }
-                ),
-            )
-            _atomic_write(
-                self.root / canonical / "project.json",
-                _canonical_json(
-                    {
-                        "id": project["id"],
-                        "clientId": client["id"],
-                        "name": project["name"],
-                        "code": project["code"],
-                    }
-                ),
-            )
-            raw = self._read_regular(message["raw_path"], message["raw_sha256"])
-            _atomic_write(self.root / mail_dir / "original.eml", raw)
-            attachment_manifest: list[dict[str, object]] = []
-            for attachment in attachments:
-                content = self._read_regular(attachment["path"], attachment["sha256"])
-                target = mail_dir / "attachments" / attachment["stored_name"]
-                _atomic_write(self.root / target, content)
-                attachment_manifest.append(
-                    {
-                        "id": attachment["id"],
-                        "ordinal": attachment["ordinal"],
-                        "name": attachment["original_name"],
-                        "storedName": attachment["stored_name"],
-                        "mimeType": attachment["mime_type"],
-                        "disposition": attachment["disposition"],
-                        "size": attachment["size"],
-                        "sha256": attachment["sha256"],
-                        "path": str(target),
-                    }
-                )
-            manifest = {
-                "schemaVersion": PROMOTION_MANIFEST_VERSION,
-                "caseId": case["id"],
-                "caseVersion": case["version"],
-                "messageId": message_id,
-                "clientId": client["id"],
-                "projectId": project["id"],
-                "routeHash": case["route_hash"],
-                "routingConfirmationId": confirmation["id"],
-                "routingEnvelopeSha256": confirmation["envelopeSha256"],
-                "candidateSnapshotSha256": confirmation["candidateSnapshotSha256"],
-                "sourceSha256": message["raw_sha256"],
-                "rawSha256": message["raw_sha256"],
-                "source": message["source"],
-                "mailboxId": message["mailbox_id"],
-                "uidValidity": message["uid_validity"],
-                "uid": message["uid"],
-                "providerMessageKey": message["provider_message_key"],
-                "messageIdHeader": message["message_id_header"],
-                "receivedAt": message["received_at"],
-                "sentAt": message["sent_at"],
-                "from": json.loads(message["from_json"]),
-                "to": json.loads(message["to_json"]),
-                "cc": json.loads(message["cc_json"]),
-                "subject": message["subject"],
-                "bodyText": message["body_text"],
-                "createdAt": message["created_at"],
-                "attachments": attachment_manifest,
+            if queue is None:
+                raise IntakeError("committed promotion index evidence is unavailable")
+            return {
+                "case": self._case_payload(updated),
+                "promotion": promotion,
+                "indexJob": {"id": queue["id"], "status": queue["status"]},
+                "routingConfirmation": confirmation,
             }
-            manifest_bytes = _canonical_json(manifest)
-            manifest_sha = hashlib.sha256(manifest_bytes).hexdigest()
-            _atomic_write(self.root / mail_dir / "message.json", manifest_bytes)
-
-            index_id = uuid.uuid5(
-                uuid.NAMESPACE_URL, f"shinrai-index:{case['id']}:{message['raw_sha256']}"
-            ).hex
-            now = utc_now()
-            canonical_path = str(mail_dir)
-            promotion_evidence = self._build_promotion_evidence(
-                promotion_id=None,
-                case_id=case["id"],
-                message_id=message_id,
-                case_version_before=case["version"],
-                case_created_at=case["created_at"],
-                case_updated_at_before=case["updated_at"],
-                client_id=client["id"],
-                project_id=project["id"],
-                confirmation_id=confirmation["id"],
-                confirmation_envelope_sha256=confirmation["envelopeSha256"],
-                route_hash=confirmation["routeHash"],
-                candidate_snapshot_sha256=confirmation["candidateSnapshotSha256"],
-                confirmed_at=confirmation["createdAt"],
-                actor=principal,
-                promoted_at=now,
-                canonical_path=canonical_path,
-                manifest_sha256=manifest_sha,
-                manifest=manifest,
-            )
-            promotion_id = str(promotion_evidence["promotionId"])
-            promotion_evidence_bytes = _canonical_json(promotion_evidence)
-            promotion_evidence_sha256 = _sha256_bytes(promotion_evidence_bytes)
-            self._db.execute(
-                """
-                INSERT INTO promotions (
-                    id, case_id, message_id, client_id, project_id, canonical_path,
-                    manifest_sha256, route_hash, routing_confirmation_id,
-                    routing_snapshot_sha256, created_at,
-                    confirmation_envelope_sha256, case_version, actor, promoted_at,
-                    evidence_version, action, evidence_sha256, evidence_bytes
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    promotion_id,
-                    case["id"],
-                    message_id,
-                    client["id"],
-                    project["id"],
-                    canonical_path,
-                    manifest_sha,
-                    confirmation["routeHash"],
-                    confirmation["id"],
-                    confirmation["envelopeSha256"],
-                    now,
-                    confirmation["envelopeSha256"],
-                    case["version"] + 1,
-                    principal,
-                    now,
-                    PROMOTION_EVIDENCE_VERSION,
-                    PROMOTION_ACTION,
-                    promotion_evidence_sha256,
-                    promotion_evidence_bytes,
-                ),
-            )
-            metadata = {
-                "tenant_id": "factory-default",
-                "product": "factory",
-                "client_id": client["id"],
-                "project_id": project["id"],
-                "case_id": case["id"],
-                "message_id": message_id,
-                "source_sha256": message["raw_sha256"],
-                "manifest_sha256": manifest_sha,
-                "routing_confirmation_id": confirmation["id"],
-                "routing_envelope_sha256": confirmation["envelopeSha256"],
-                "promotion_id": promotion_id,
-                "promotion_evidence_sha256": promotion_evidence_sha256,
-                "actor_principal": principal,
-                "canonical_path": canonical_path,
-                "evidence_status": "immutable_received",
-            }
-            self._db.execute(
-                """
-                INSERT INTO evidence_index_queue (
-                    id, case_id, client_id, project_id, source_sha256,
-                    metadata_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    index_id,
-                    case["id"],
-                    client["id"],
-                    project["id"],
-                    message["raw_sha256"],
-                    _canonical_json(metadata).decode("utf-8").strip(),
-                    now,
-                    now,
-                ),
-            )
-            cursor = self._db.execute(
-                """
-                UPDATE intake_cases
-                   SET status = 'promoted', version = version + 1,
-                       promoted_at = ?, updated_at = ?
-                 WHERE id = ? AND version = ? AND status = 'assigned'
-                """,
-                (now, now, case["id"], expected_version),
-            )
-            if cursor.rowcount != 1:
-                raise IntakeError("case changed; reload before filing")
-            self._db.execute(
-                """
-                UPDATE messages
-                   SET status = 'promoted', project_id = ?, promoted_at = COALESCE(promoted_at, ?)
-                 WHERE id = ?
-                """,
-                (project["id"], now, message_id),
-            )
-            self._audit(
-                "case_promoted",
-                "case",
-                str(case["id"]),
-                principal,
-                {
-                    "promotionId": promotion_id,
-                    "promotionEvidenceSha256": promotion_evidence_sha256,
-                    "canonicalPath": canonical_path,
-                    "manifestSha256": manifest_sha,
-                    "indexJobId": index_id,
-                    "routingConfirmationId": confirmation["id"],
-                    "routingEnvelopeSha256": confirmation["envelopeSha256"],
-                },
-                created_at=now,
-            )
-            self._validate_integrity_state()
-            updated = self._db.execute(
-                "SELECT * FROM intake_cases WHERE id = ?", (case["id"],)
-            ).fetchone()
-        assert updated is not None
-        promotion = self._promotion_for_case(updated)
-        assert promotion is not None
-        return {
-            "case": self._case_payload(updated),
-            "promotion": promotion,
-            "indexJob": {"id": index_id, "status": "queued"},
-            "routingConfirmation": confirmation,
-        }
 
     def mailbox_state(self, mailbox_id: str) -> dict[str, object] | None:
         with self._lock:
@@ -3398,7 +7144,8 @@ class MailStore:
             )
             queued_index_count = int(
                 self._db.execute(
-                    "SELECT COUNT(*) FROM evidence_index_queue WHERE status = 'queued'"
+                    "SELECT COUNT(*) FROM committed_evidence_index_queue "
+                    "WHERE status = 'queued'"
                 ).fetchone()[0]
             )
             state_rows = self._db.execute(

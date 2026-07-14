@@ -82,7 +82,11 @@ The first implementation can use SQLite with WAL and short transactions. The sch
 | `intake_cases` | source message, assigned client/project, workflow state |
 | `routing_candidates` | replaceable current candidate view, evidence features, score |
 | `routing_confirmations` | append-only versioned envelope: confirmation/case/message IDs, case/catalog versions, route/candidate hashes, complete candidates/scores/explanations, selection, authenticated actor, action, timestamps |
+| `promotion_intents` | append-only canonical publication contract: confirmation envelope/hash, actor, case/catalog versions, staging/final paths, source and attachment hashes, complete file manifest, index payload hash, timestamps, nonce |
+| `promotion_journal` | append-only hash-chained state transitions for `prepared`, `files_published`, `committed`, `aborted`, and `quarantined` |
 | `promotions` | append-only versioned evidence: content-derived promotion ID, canonical path, manifest/source/raw/attachment hashes, confirmation envelope hash, actor, case version, timestamps |
+| `promotion_recovery_records` | append-only records written before unknown staging or final directories move to quarantine |
+| `evidence_index_queue` | immutable committed evidence identity plus mutable retry status, attempts, and last error |
 | `audit_events` | append-only versioned hash chain binding assignment and promotion envelopes to actor/action/time |
 | `evidence_items` | source/page/bbox/hash/parser/model/version/confidence |
 | `workflow_runs` | state transition, attempt, timings, error, model/tool versions |
@@ -123,6 +127,85 @@ clients/
 ```
 
 The immutable mail store remains the source evidence vault. Project files are materialized copies with hashes, never the only copy.
+
+### 3.4 Crash-atomic promotion publication
+
+Publication is an ordered protocol across SQLite and one filesystem:
+
+1. Bootstrap without mutating an active publication namespace. A missing mail
+   root is created descriptor-by-descriptor on one filesystem while holding an
+   advisory lease on each opened direct-parent directory. Missing parents are
+   established recursively under the same rule, and every constructor takes
+   the direct-parent lease even when the target now exists, so a newly visible
+   root cannot be used before its mode and parent fsync are complete. Every
+   constructor then takes a non-mutating advisory lock on the opened root
+   directory, opens or exclusively creates `.promotion.lock`, and acquires that
+   permanent lease before root/lock mode normalization, fsync, SQLite
+   main/WAL/SHM prepare/connect/close, quick check, migration, recovery, or
+   failure cleanup. The lock order is parent bootstrap, root bootstrap,
+   publication lease, then SQLite write lease; all connections/processes share it.
+2. Read the confirmed source through descriptor-relative, no-follow paths and
+   validate regular-file type, owner, device, link count, mode, size, and hash.
+3. Exclusively materialize the complete file set under
+   `.promotion-staging/sha256-<file-manifest-hash>`, then fsync every file and
+   affected directory.
+4. Commit the immutable intent and its first `prepared` journal event. No final
+   canonical path exists before this durable point.
+5. Publish catalog files and the complete message directory with atomic
+   same-filesystem, no-replace renames. A preexisting target is accepted only
+   when its exact digest, size, mode, type, owner, device, and link count match.
+6. Fsync both rename parents and the published message directory, seal the
+   published mail directories to owner read/execute only, validate the exact
+   final inventory, then commit `files_published`.
+7. In one `BEGIN IMMEDIATE` transaction append `committed`, insert immutable
+   promotion and audit evidence, enqueue the hash-bound index payload, and CAS
+   the confirmed case/message versions. Retain descriptor-anchored handles for
+   every final file and ancestor directory across this transaction. After the
+   last injectable boundary, compare each linked path to the retained inode and
+   recheck link count, owner/device, mode, size, modification/change metadata,
+   full SHA-256, and exact mail inventory. The SQLite commit is the next
+   operation; any changed path rolls back and journals `quarantined`.
+
+The parent and root bootstrap leases perform no guarded namespace mutation for
+an established store; a constructor waiting behind an active publisher
+therefore cannot change root ctime, inode, mode, or any descendant.
+Raw/attachment intake writes also hold the publication lease because their
+mkdir/replace/chmod/rollback cleanup changes the guarded root namespace. SQLite
+store normalization, staging, publication, sealing, and quarantine helpers
+verify that the current thread owns the expected lease descriptor before any
+create, chmod, unlink, rmdir, rename, or replace operation. The only
+pre-publication mutations are missing path-component creation under its direct
+parent bootstrap lease and exclusive creation of the permanent lock while every
+constructor holds the root bootstrap lease.
+
+Startup runs reconciliation before any API can serve. `prepared` resumes file
+publication; `files_published` resumes only the final CAS transaction;
+`committed` revalidates all bytes and evidence and consumes exact staging
+leftovers. `aborted` is terminal, cannot own promotion/index evidence, and any
+remaining staged or final directory is recorded and moved to quarantine.
+`quarantined` is terminal and blocks startup pending independent repair.
+Unknown content-addressed staging directories and unknown `00-mail` message
+directories are never promotion evidence. Under the publication lease, startup
+reloads all intents inside `BEGIN IMMEDIATE`, classifies unknown paths, and
+commits append-only recovery records. It then opens a new `BEGIN IMMEDIATE`,
+reloads and revalidates intents again, refuses any path now claimed by a current
+intent, and only then atomically moves the orphan under
+`.promotion-quarantine`. The lease remains held across both phases, so no
+publisher can expose an uncommitted stage between classification and quarantine.
+
+Before migration or reconciliation, startup runs `PRAGMA quick_check(1)` and
+requires the sole result to be `ok`; SQLite errors, future schemas, and any
+reported corruption fail closed. The argument limits reported errors to one; it
+does not bound runtime or pages read. The check is whole-database work, so cold
+startup latency and I/O grow with database size and storage throughput. Operators
+must size and monitor this blocking startup gate and perform repair or restore
+offline rather than bypass it.
+
+The consumer surface is `committed_evidence_index_queue`, not the raw queue.
+Protocol rows enter it only when the latest journal event is `committed` and
+the queue points to the same intent and promotion. Valid pre-protocol rows keep
+their canonical v2 promotion/audit evidence and are reported as
+`legacy_committed`; migration never fabricates an intent or journal chain.
 
 ## 4. Mail provider strategy
 

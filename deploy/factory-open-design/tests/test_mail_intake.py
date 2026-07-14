@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import os
 import base64
+import errno
 import hashlib
 import json
 import sqlite3
+import stat
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -36,6 +40,7 @@ from mail_intake import (  # noqa: E402
     sync_provider_once,
     sync_imap_once,
 )
+import mail_intake as mail_module  # noqa: E402
 import server as mail_server  # noqa: E402
 
 
@@ -828,6 +833,37 @@ class EvidenceIntegrityTests(unittest.TestCase):
             finally:
                 store.close()
 
+    def test_index_queue_evidence_is_immutable_but_retry_state_is_mutable(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, _evidence = promoted_evidence_fixture(temporary)
+            try:
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                    store._db.execute(
+                        "UPDATE evidence_index_queue SET metadata_json = '{}'"
+                    )
+                store._db.rollback()
+                with self.assertRaisesRegex(sqlite3.IntegrityError, "immutable"):
+                    store._db.execute("DELETE FROM evidence_index_queue")
+                store._db.rollback()
+                store._db.execute(
+                    "UPDATE evidence_index_queue "
+                    "SET status = 'failed', attempts = attempts + 1, "
+                    "updated_at = ?, last_error = ?",
+                    ("2026-07-14T00:00:00Z", "retryable test failure"),
+                )
+                self.assertEqual(
+                    tuple(
+                        store._db.execute(
+                            "SELECT status, attempts, last_error "
+                            "FROM evidence_index_queue"
+                        ).fetchone()
+                    ),
+                    ("failed", 1, "retryable test failure"),
+                )
+                store._db.rollback()
+            finally:
+                store.close()
+
     def test_replace_cannot_bypass_append_only_evidence_triggers(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             store, _evidence = promoted_evidence_fixture(temporary)
@@ -860,6 +896,100 @@ class EvidenceIntegrityTests(unittest.TestCase):
                         self.assertEqual(after, before)
             finally:
                 store.close()
+
+    def test_publication_intent_journal_and_recovery_records_are_append_only(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, _evidence = promoted_evidence_fixture(temporary)
+            orphan_name = f"sha256-{'a' * 64}"
+            orphan = Path(temporary) / ".promotion-staging" / orphan_name
+            orphan.mkdir(parents=True, mode=0o700)
+            record = store._ensure_promotion_recovery_record(
+                "staging_orphan", f".promotion-staging/{orphan_name}"
+            )
+            store._apply_promotion_recovery_record(record)
+            try:
+                for table in (
+                    "promotion_intents",
+                    "promotion_journal",
+                    "promotion_recovery_records",
+                ):
+                    with self.subTest(table=table, operation="update"):
+                        with self.assertRaisesRegex(
+                            sqlite3.IntegrityError, "immutable|append-only"
+                        ):
+                            store._db.execute(f"UPDATE {table} SET id = id")
+                        store._db.rollback()
+                    with self.subTest(table=table, operation="delete"):
+                        with self.assertRaisesRegex(
+                            sqlite3.IntegrityError, "immutable|append-only"
+                        ):
+                            store._db.execute(f"DELETE FROM {table}")
+                        store._db.rollback()
+                    with self.subTest(table=table, operation="replace"):
+                        before = tuple(
+                            store._db.execute(
+                                f"SELECT * FROM {table} ORDER BY rowid LIMIT 1"
+                            ).fetchone()
+                        )
+                        with self.assertRaisesRegex(
+                            sqlite3.IntegrityError, "immutable|append-only"
+                        ):
+                            store._db.execute(
+                                f"INSERT OR REPLACE INTO {table} "
+                                f"SELECT * FROM {table} ORDER BY rowid LIMIT 1"
+                            )
+                        store._db.rollback()
+                        after = tuple(
+                            store._db.execute(
+                                f"SELECT * FROM {table} ORDER BY rowid LIMIT 1"
+                            ).fetchone()
+                        )
+                        self.assertEqual(after, before)
+            finally:
+                store.close()
+
+    def test_uncommitted_queue_rows_are_hidden_and_fail_startup(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, evidence = assigned_evidence_fixture(temporary)
+            assigned = evidence["assigned"]
+            message = evidence["message"]
+            assert isinstance(assigned, dict)
+            assert isinstance(message, dict)
+            store._db.execute("DROP TRIGGER evidence_index_requires_committed_intent")
+            store._db.execute(
+                """
+                INSERT INTO evidence_index_queue (
+                    id, case_id, client_id, project_id, source_sha256,
+                    metadata_json, status, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)
+                """,
+                (
+                    "idx_uncommitted",
+                    assigned["id"],
+                    assigned["clientId"],
+                    assigned["projectId"],
+                    message["rawSha256"],
+                    "{}",
+                    "2026-07-14T00:00:00Z",
+                    "2026-07-14T00:00:00Z",
+                ),
+            )
+            store._db.commit()
+            self.assertEqual(
+                store._db.execute("SELECT COUNT(*) FROM evidence_index_queue").fetchone()[0],
+                1,
+            )
+            self.assertEqual(
+                store._db.execute(
+                    "SELECT COUNT(*) FROM committed_evidence_index_queue"
+                ).fetchone()[0],
+                0,
+            )
+            store.close()
+            with self.assertRaisesRegex(
+                IntakeError, "lacks committed promotion evidence"
+            ):
+                MailStore(temporary)
 
     def test_recursive_triggers_are_required_on_every_connection(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -1432,6 +1562,63 @@ class EvidenceIntegrityTests(unittest.TestCase):
             finally:
                 reopened.close()
 
+    def test_startup_reconciles_filesystem_first_sqlite_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, evidence = assigned_evidence_fixture(temporary)
+            message = evidence["message"]
+            assigned = evidence["assigned"]
+            assert isinstance(message, dict)
+            assert isinstance(assigned, dict)
+            original_audit = store._audit
+
+            def crash_before_commit(*args, **kwargs):
+                if args and args[0] == "case_promoted":
+                    raise RuntimeError("simulated publication commit interruption")
+                return original_audit(*args, **kwargs)
+
+            try:
+                with patch.object(store, "_audit", side_effect=crash_before_commit):
+                    with self.assertRaisesRegex(RuntimeError, "commit interruption"):
+                        store.promote_case(
+                            str(message["id"]),
+                            expected_version=assigned["version"],
+                            routing_confirmation_id=assigned[
+                                "routingConfirmationId"
+                            ],
+                            routing_snapshot_sha256=assigned[
+                                "routingSnapshotSha256"
+                            ],
+                            actor=ACTOR,
+                        )
+            finally:
+                store.close()
+
+            reopened = MailStore(temporary)
+            try:
+                case = reopened.routing_context(str(message["id"]))["case"]
+                self.assertEqual(case["status"], "promoted")
+                self.assertEqual(
+                    reopened._db.execute(
+                        "SELECT COUNT(*) FROM promotions"
+                    ).fetchone()[0],
+                    1,
+                )
+                self.assertEqual(
+                    reopened._db.execute(
+                        "SELECT COUNT(*) FROM evidence_index_queue"
+                    ).fetchone()[0],
+                    1,
+                )
+                self.assertEqual(
+                    reopened._db.execute(
+                        "SELECT COUNT(*) FROM audit_events WHERE event_type = ?",
+                        ("case_promoted",),
+                    ).fetchone()[0],
+                    1,
+                )
+            finally:
+                reopened.close()
+
     def test_sqlite_commit_with_missing_files_fails_closed_on_restart(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             store, evidence = promoted_evidence_fixture(temporary)
@@ -1443,9 +1630,1632 @@ class EvidenceIntegrityTests(unittest.TestCase):
                 / "message.json"
             )
             store.close()
+            manifest.parent.chmod(0o700)
             manifest.unlink()
+            manifest.parent.chmod(0o500)
             with self.assertRaises(IntakeError):
                 MailStore(temporary)
+
+
+class PromotionAtomicityTests(unittest.TestCase):
+    @staticmethod
+    def _promotion_arguments(evidence: dict[str, object]) -> dict[str, object]:
+        message = evidence["message"]
+        assigned = evidence["assigned"]
+        assert isinstance(message, dict)
+        assert isinstance(assigned, dict)
+        return {
+            "message_id": str(message["id"]),
+            "expected_version": assigned["version"],
+            "routing_confirmation_id": assigned["routingConfirmationId"],
+            "routing_snapshot_sha256": assigned["routingSnapshotSha256"],
+            "actor": ACTOR,
+        }
+
+    def _promote(
+        self, store: MailStore, evidence: dict[str, object]
+    ) -> dict[str, object]:
+        return store.promote_case(**self._promotion_arguments(evidence))
+
+    def _assert_exactly_once_committed(
+        self, store: MailStore, evidence: dict[str, object]
+    ) -> None:
+        assigned = evidence["assigned"]
+        assert isinstance(assigned, dict)
+        self.assertEqual(
+            store._db.execute("SELECT COUNT(*) FROM promotion_intents").fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            store._db.execute("SELECT COUNT(*) FROM promotions").fetchone()[0], 1
+        )
+        self.assertEqual(
+            store._db.execute(
+                "SELECT COUNT(*) FROM evidence_index_queue"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            store._db.execute(
+                "SELECT COUNT(*) FROM committed_evidence_index_queue"
+            ).fetchone()[0],
+            1,
+        )
+        self.assertEqual(
+            store._db.execute(
+                "SELECT COUNT(*) FROM audit_events WHERE event_type = ?",
+                ("case_promoted",),
+            ).fetchone()[0],
+            1,
+        )
+        journal = store._db.execute(
+            "SELECT state, sequence FROM promotion_journal "
+            "ORDER BY sequence DESC LIMIT 1"
+        ).fetchone()
+        self.assertEqual((journal["state"], journal["sequence"]), ("committed", 3))
+        intent = json.loads(
+            store._db.execute(
+                "SELECT intent_bytes FROM promotion_intents"
+            ).fetchone()[0]
+        )
+        self.assertEqual(
+            intent["confirmation"]["id"], assigned["routingConfirmationId"]
+        )
+        self.assertEqual(
+            intent["confirmation"]["snapshotSha256"],
+            assigned["routingSnapshotSha256"],
+        )
+        self.assertEqual(
+            intent["confirmation"]["routeHash"], assigned["routeHash"]
+        )
+        self.assertEqual(intent["actorPrincipal"], ACTOR)
+        self.assertEqual(
+            hashlib.sha256(
+                mail_module._canonical_json(intent["index"]["payload"])
+            ).hexdigest(),
+            intent["index"]["payloadSha256"],
+        )
+        self.assertEqual(
+            len({item["finalPath"] for item in intent["publication"]["files"]}),
+            len(intent["publication"]["files"]),
+        )
+        replay = self._promote(store, evidence)
+        self.assertEqual(replay["promotion"]["publicationState"], "committed")
+
+    def _run_killed_promotion(
+        self,
+        temporary: str,
+        evidence: dict[str, object],
+        boundary: str,
+    ) -> subprocess.CompletedProcess[str]:
+        payload = json.dumps(self._promotion_arguments(evidence))
+        program = """
+import json
+import os
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from mail_intake import MailStore
+
+data_dir = sys.argv[2]
+boundary = sys.argv[3]
+arguments = json.loads(sys.argv[4])
+
+def kill(name, intent_id):
+    del intent_id
+    if name == boundary:
+        os._exit(91)
+
+store = MailStore(data_dir, promotion_fault=kill)
+store.promote_case(**arguments)
+store.close()
+"""
+        return subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                program,
+                str(MAIL_DIR),
+                temporary,
+                boundary,
+                payload,
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+    def test_process_kill_at_every_publication_boundary_converges(self) -> None:
+        pre_intent_boundaries = {
+            "after_stage_file_persisted",
+            "after_stage_materialization",
+            "before_prepared_intent_commit",
+        }
+        boundaries = (
+            "after_stage_file_persisted",
+            "after_stage_materialization",
+            "before_prepared_intent_commit",
+            "after_prepared_intent_commit",
+            "after_file_publish_rename",
+            "after_directory_publish_rename",
+            "after_files_publication",
+            "after_files_published_commit",
+            "after_committed_journal_insert",
+            "after_promotion_insert",
+            "after_index_enqueue",
+            "after_case_cas",
+            "after_message_cas",
+            "after_promotion_audit_insert",
+            "after_final_bytes_revalidated",
+            "before_promotion_finalize_commit",
+            "after_promotion_finalize_commit",
+        )
+        for boundary in boundaries:
+            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as temporary:
+                store, evidence = assigned_evidence_fixture(temporary)
+                store.close()
+                killed = self._run_killed_promotion(temporary, evidence, boundary)
+                self.assertEqual(
+                    killed.returncode,
+                    91,
+                    msg=f"stdout={killed.stdout}\nstderr={killed.stderr}",
+                )
+                recovered = MailStore(temporary)
+                try:
+                    if boundary in pre_intent_boundaries:
+                        message = evidence["message"]
+                        assert isinstance(message, dict)
+                        self.assertEqual(
+                            recovered.routing_context(str(message["id"]))["case"][
+                                "status"
+                            ],
+                            "assigned",
+                        )
+                        self.assertEqual(
+                            recovered._db.execute(
+                                "SELECT COUNT(*) FROM promotion_recovery_records"
+                            ).fetchone()[0],
+                            1,
+                        )
+                        self._promote(recovered, evidence)
+                    self._assert_exactly_once_committed(recovered, evidence)
+                finally:
+                    recovered.close()
+
+    def test_post_validation_inode_replacement_cannot_commit(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, evidence = assigned_evidence_fixture(temporary)
+            replaced = False
+            retained = Path(temporary) / "reviewer-retained-original.eml"
+
+            def replace_after_validation(
+                name: str, intent_id: str | None
+            ) -> None:
+                nonlocal replaced
+                if name != "after_final_bytes_revalidated" or replaced:
+                    return
+                self.assertIsNotNone(intent_id)
+                intent = json.loads(
+                    store._db.execute(
+                        "SELECT intent_bytes FROM promotion_intents WHERE id = ?",
+                        (intent_id,),
+                    ).fetchone()[0]
+                )
+                raw_entry = next(
+                    item
+                    for item in intent["publication"]["files"]
+                    if item["role"] == "raw_message"
+                )
+                final_path = Path(temporary) / raw_entry["finalPath"]
+                original_bytes = final_path.read_bytes()
+                final_path.parent.chmod(0o700)
+                final_path.rename(retained)
+                final_path.write_bytes(original_bytes)
+                final_path.chmod(0o400)
+                final_path.parent.chmod(0o500)
+                replaced = True
+
+            store._promotion_fault = replace_after_validation
+            try:
+                with self.assertRaisesRegex(IntakeError, "changed|namespace|inode"):
+                    self._promote(store, evidence)
+                self.assertTrue(replaced)
+                self.assertEqual(
+                    store._db.execute("SELECT COUNT(*) FROM promotions").fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    store._db.execute(
+                        "SELECT COUNT(*) FROM evidence_index_queue"
+                    ).fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    store._db.execute(
+                        "SELECT state FROM promotion_journal "
+                        "ORDER BY sequence DESC LIMIT 1"
+                    ).fetchone()[0],
+                    "quarantined",
+                )
+            finally:
+                store.close()
+            with self.assertRaisesRegex(IntakeError, "quarantined"):
+                MailStore(temporary)
+
+    def test_constructor_cannot_mutate_namespace_after_final_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            publisher, evidence = assigned_evidence_fixture(temporary)
+            root = Path(temporary)
+            final_validated = threading.Event()
+            release_commit = threading.Event()
+            constructor_chmod = threading.Event()
+            errors: list[BaseException] = []
+            results: list[dict[str, object]] = []
+            concurrent_stores: list[MailStore] = []
+            validated_snapshot: list[tuple[object, ...]] = []
+
+            def namespace_snapshot() -> tuple[object, ...]:
+                entries: list[tuple[object, ...]] = []
+                for path in [root, *sorted(root.rglob("*"))]:
+                    current = path.lstat()
+                    entries.append(
+                        (
+                            str(path.relative_to(root)) if path != root else "",
+                            current.st_dev,
+                            current.st_ino,
+                            current.st_uid,
+                            current.st_nlink,
+                            stat.S_IFMT(current.st_mode),
+                            stat.S_IMODE(current.st_mode),
+                            current.st_size,
+                            current.st_mtime_ns,
+                            current.st_ctime_ns,
+                            (
+                                hashlib.sha256(path.read_bytes()).hexdigest()
+                                if stat.S_ISREG(current.st_mode)
+                                else None
+                            ),
+                        )
+                    )
+                return tuple(entries)
+
+            original_revalidate = publisher._revalidate_promotion_commit_guard
+
+            def pause_after_revalidation(
+                intent: dict[str, object], guard: object
+            ) -> None:
+                original_revalidate(intent, guard)  # type: ignore[arg-type]
+                validated_snapshot.append(namespace_snapshot())
+                final_validated.set()
+                if not release_commit.wait(5):
+                    raise RuntimeError("publisher commit release timed out")
+
+            original_chmod = mail_module.os.chmod
+
+            def observed_chmod(path: object, mode: int, *args: object, **kwargs: object):
+                result = original_chmod(path, mode, *args, **kwargs)
+                try:
+                    if Path(path).resolve() == root.resolve():
+                        constructor_chmod.set()
+                except (OSError, TypeError):
+                    pass
+                return result
+
+            def publish() -> None:
+                try:
+                    publisher._revalidate_promotion_commit_guard = pause_after_revalidation  # type: ignore[method-assign]
+                    results.append(self._promote(publisher, evidence))
+                except BaseException as error:  # pragma: no cover - asserted below
+                    errors.append(error)
+
+            def construct() -> None:
+                try:
+                    concurrent_stores.append(MailStore(temporary))
+                except BaseException as error:  # pragma: no cover - asserted below
+                    errors.append(error)
+
+            publisher_thread = threading.Thread(target=publish)
+            constructor_thread = threading.Thread(target=construct)
+            try:
+                with patch.object(mail_module.os, "chmod", side_effect=observed_chmod):
+                    publisher_thread.start()
+                    self.assertTrue(final_validated.wait(5))
+                    constructor_thread.start()
+                    mutated_before_commit = constructor_chmod.wait(0.35)
+                    before_commit_snapshot = namespace_snapshot()
+                    release_commit.set()
+                    publisher_thread.join(10)
+                    constructor_thread.join(10)
+                self.assertFalse(publisher_thread.is_alive())
+                self.assertFalse(constructor_thread.is_alive())
+                self.assertFalse(mutated_before_commit)
+                self.assertEqual(before_commit_snapshot, validated_snapshot[0])
+                self.assertEqual(errors, [])
+                self.assertEqual(len(results), 1)
+                self.assertEqual(len(concurrent_stores), 1)
+                self._assert_exactly_once_committed(publisher, evidence)
+            finally:
+                release_commit.set()
+                publisher_thread.join(10)
+                constructor_thread.join(10)
+                for store in concurrent_stores:
+                    store.close()
+                publisher.close()
+
+    def test_constructor_post_validation_schedule_repeats_across_processes(self) -> None:
+        publisher_program = """
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from mail_intake import MailStore
+
+validated = Path(sys.argv[4])
+release = Path(sys.argv[5])
+store = MailStore(sys.argv[2])
+original = store._revalidate_promotion_commit_guard
+
+def pause_after_revalidation(intent, guard):
+    original(intent, guard)
+    validated.write_text("validated", encoding="utf-8")
+    while not release.exists():
+        time.sleep(0.01)
+
+store._revalidate_promotion_commit_guard = pause_after_revalidation
+store.promote_case(**json.loads(sys.argv[3]))
+store.close()
+"""
+        constructor_program = """
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import mail_intake
+from mail_intake import MailStore
+
+marker = Path(sys.argv[3])
+original_chmod = mail_intake.os.chmod
+
+def observed_chmod(path, mode, *args, **kwargs):
+    result = original_chmod(path, mode, *args, **kwargs)
+    marker.write_text("chmod", encoding="utf-8")
+    return result
+
+mail_intake.os.chmod = observed_chmod
+store = MailStore(sys.argv[2])
+store.close()
+"""
+
+        def wait_for(path: Path, timeout: float) -> bool:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if path.exists():
+                    return True
+                time.sleep(0.01)
+            return path.exists()
+
+        def namespace_snapshot(root: Path) -> tuple[object, ...]:
+            entries: list[tuple[object, ...]] = []
+            for path in [root, *sorted(root.rglob("*"))]:
+                current = path.lstat()
+                entries.append(
+                    (
+                        str(path.relative_to(root)) if path != root else "",
+                        current.st_dev,
+                        current.st_ino,
+                        current.st_uid,
+                        current.st_nlink,
+                        stat.S_IFMT(current.st_mode),
+                        stat.S_IMODE(current.st_mode),
+                        current.st_size,
+                        current.st_mtime_ns,
+                        current.st_ctime_ns,
+                        (
+                            hashlib.sha256(path.read_bytes()).hexdigest()
+                            if stat.S_ISREG(current.st_mode)
+                            else None
+                        ),
+                    )
+                )
+            return tuple(entries)
+
+        for repetition in range(4):
+            with (
+                self.subTest(repetition=repetition),
+                tempfile.TemporaryDirectory() as temporary,
+                tempfile.TemporaryDirectory() as control,
+            ):
+                seed, evidence = assigned_evidence_fixture(temporary)
+                seed.close()
+                control_root = Path(control)
+                validated = control_root / "validated"
+                release = control_root / "release"
+                constructor_mutation = control_root / "constructor-mutation"
+                publisher = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-c",
+                        publisher_program,
+                        str(MAIL_DIR),
+                        temporary,
+                        json.dumps(self._promotion_arguments(evidence)),
+                        str(validated),
+                        str(release),
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                constructor: subprocess.Popen[str] | None = None
+                try:
+                    self.assertTrue(wait_for(validated, 5))
+                    root = Path(temporary)
+                    validated_namespace = namespace_snapshot(root)
+                    constructor = subprocess.Popen(
+                        [
+                            sys.executable,
+                            "-c",
+                            constructor_program,
+                            str(MAIL_DIR),
+                            temporary,
+                            str(constructor_mutation),
+                        ],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    )
+                    deadline = time.monotonic() + 0.35
+                    changed_before_commit = False
+                    while time.monotonic() < deadline:
+                        if constructor_mutation.exists():
+                            changed_before_commit = True
+                            break
+                        if namespace_snapshot(root) != validated_namespace:
+                            changed_before_commit = True
+                            break
+                        time.sleep(0.01)
+                    blocked_before_commit = constructor.poll() is None
+                    before_commit_namespace = namespace_snapshot(root)
+                    release.touch()
+                    publisher_stdout, publisher_stderr = publisher.communicate(
+                        timeout=15
+                    )
+                    constructor_stdout, constructor_stderr = constructor.communicate(
+                        timeout=15
+                    )
+                    self.assertEqual(
+                        publisher.returncode,
+                        0,
+                        msg=f"stdout={publisher_stdout}\nstderr={publisher_stderr}",
+                    )
+                    self.assertEqual(
+                        constructor.returncode,
+                        0,
+                        msg=f"stdout={constructor_stdout}\nstderr={constructor_stderr}",
+                    )
+                    self.assertTrue(blocked_before_commit)
+                    self.assertFalse(changed_before_commit)
+                    self.assertEqual(before_commit_namespace, validated_namespace)
+                finally:
+                    release.touch()
+                    for process in (publisher, constructor):
+                        if process is None:
+                            continue
+                        if process.poll() is None:
+                            process.terminate()
+                        try:
+                            process.communicate(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.communicate(timeout=5)
+
+                recovered = MailStore(temporary)
+                try:
+                    self._assert_exactly_once_committed(recovered, evidence)
+                finally:
+                    recovered.close()
+
+    def test_concurrent_first_constructors_bootstrap_missing_root_and_lock(self) -> None:
+        constructor_program = """
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from mail_intake import MailStore
+
+start = Path(sys.argv[3])
+while not start.exists():
+    time.sleep(0.01)
+store = MailStore(sys.argv[2])
+store.status()
+store.close()
+"""
+        for scenario in ("missing_root", "missing_lock"):
+            with (
+                self.subTest(scenario=scenario),
+                tempfile.TemporaryDirectory() as parent,
+                tempfile.TemporaryDirectory() as control,
+            ):
+                root = Path(parent) / "nested" / "mail"
+                if scenario == "missing_lock":
+                    root.mkdir(parents=True, mode=0o700)
+                    seed = MailStore(root)
+                    seed.close()
+                    (root / ".promotion.lock").unlink()
+                start = Path(control) / "start"
+                processes = [
+                    subprocess.Popen(
+                        [
+                            sys.executable,
+                            "-c",
+                            constructor_program,
+                            str(MAIL_DIR),
+                            str(root),
+                            str(start),
+                        ],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    )
+                    for _index in range(4)
+                ]
+                start.touch()
+                try:
+                    for process in processes:
+                        stdout, stderr = process.communicate(timeout=20)
+                        self.assertEqual(
+                            process.returncode,
+                            0,
+                            msg=f"stdout={stdout}\nstderr={stderr}",
+                        )
+                finally:
+                    for process in processes:
+                        if process.poll() is None:
+                            process.terminate()
+                        try:
+                            process.communicate(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.communicate(timeout=5)
+
+                root_status = root.lstat()
+                lease_status = (root / ".promotion.lock").lstat()
+                self.assertTrue(stat.S_ISDIR(root_status.st_mode))
+                self.assertEqual(stat.S_IMODE(root_status.st_mode), 0o700)
+                self.assertTrue(stat.S_ISREG(lease_status.st_mode))
+                self.assertEqual(stat.S_IMODE(lease_status.st_mode), 0o600)
+                self.assertEqual(lease_status.st_nlink, 1)
+                self.assertEqual(
+                    list(Path(parent).rglob(".promotion-bootstrap-*.lock")), []
+                )
+                reopened = MailStore(root)
+                try:
+                    self.assertEqual(
+                        reopened._db.execute("PRAGMA quick_check(1)").fetchone()[0],
+                        "ok",
+                    )
+                finally:
+                    reopened.close()
+
+    def test_first_constructor_root_creation_handoff_is_serialized(self) -> None:
+        with tempfile.TemporaryDirectory() as parent:
+            root = Path(parent) / "nested" / "mail"
+            root.parent.mkdir(mode=0o700)
+            root_created = threading.Event()
+            release_creator = threading.Event()
+            errors: list[BaseException] = []
+            stores: list[MailStore] = []
+            original_mkdir = mail_module.os.mkdir
+
+            def pause_after_root_mkdir(
+                path: object, mode: int = 0o777, *, dir_fd: int | None = None
+            ) -> None:
+                original_mkdir(path, mode, dir_fd=dir_fd)
+                if path == root.name and not root_created.is_set():
+                    root_created.set()
+                    if not release_creator.wait(5):
+                        raise RuntimeError("root bootstrap release timed out")
+
+            def construct() -> None:
+                try:
+                    stores.append(MailStore(root))
+                except BaseException as error:  # pragma: no cover - asserted below
+                    errors.append(error)
+
+            creator = threading.Thread(target=construct)
+            observer = threading.Thread(target=construct)
+            try:
+                with patch.object(
+                    mail_module.os, "mkdir", side_effect=pause_after_root_mkdir
+                ):
+                    creator.start()
+                    self.assertTrue(root_created.wait(5))
+                    created_status = root.lstat()
+                    created_identity = (
+                        created_status.st_dev,
+                        created_status.st_ino,
+                        stat.S_IMODE(created_status.st_mode),
+                        created_status.st_mtime_ns,
+                        created_status.st_ctime_ns,
+                    )
+                    observer.start()
+                    observer.join(0.35)
+                    current_status = root.lstat()
+                    self.assertTrue(observer.is_alive())
+                    self.assertEqual(
+                        (
+                            current_status.st_dev,
+                            current_status.st_ino,
+                            stat.S_IMODE(current_status.st_mode),
+                            current_status.st_mtime_ns,
+                            current_status.st_ctime_ns,
+                        ),
+                        created_identity,
+                    )
+                    self.assertFalse((root / ".promotion.lock").exists())
+                    self.assertFalse((root / "mail.sqlite3").exists())
+                    release_creator.set()
+                    creator.join(10)
+                    observer.join(10)
+                self.assertFalse(creator.is_alive())
+                self.assertFalse(observer.is_alive())
+                self.assertEqual(errors, [])
+                self.assertEqual(len(stores), 2)
+            finally:
+                release_creator.set()
+                creator.join(10)
+                observer.join(10)
+                for store in stores:
+                    store.close()
+
+    def test_internal_namespace_mutators_require_publication_lease(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = MailStore(temporary)
+            root = Path(temporary)
+            try:
+                mutations = (
+                    lambda: store._prepare_sqlite_store_file(
+                        "lease-audit.sqlite3", create=True
+                    ),
+                    lambda: store._open_relative_directory(
+                        "lease-audit-directory", create=True
+                    ),
+                    lambda: store._atomic_write_evidence(
+                        root / "lease-audit.bin", b"must not be written"
+                    ),
+                    lambda: store._write_immutable_staged_file(
+                        ".promotion-staging/lease-audit.bin",
+                        b"must not be staged",
+                        intent_id=None,
+                    ),
+                    store._migrate,
+                )
+                for mutation in mutations:
+                    with self.subTest(mutation=repr(mutation)):
+                        with self.assertRaisesRegex(
+                            IntakeError, "requires the publication lease"
+                        ):
+                            mutation()
+                self.assertFalse((root / "lease-audit.sqlite3").exists())
+                self.assertFalse((root / "lease-audit-directory").exists())
+                self.assertFalse((root / "lease-audit.bin").exists())
+            finally:
+                store.close()
+
+    def test_startup_orphan_scan_cannot_use_stale_intent_snapshot(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            publisher, evidence = assigned_evidence_fixture(temporary)
+            snapshot_loaded = threading.Event()
+            release_startup = threading.Event()
+            prepared_ready = threading.Event()
+            release_publisher = threading.Event()
+            errors: list[BaseException] = []
+            results: list[dict[str, object]] = []
+
+            def startup_fault(name: str, intent_id: str | None) -> None:
+                del intent_id
+                if name == "after_orphan_intent_snapshot":
+                    snapshot_loaded.set()
+                    if not release_startup.wait(5):
+                        raise RuntimeError("startup schedule timed out")
+
+            def publisher_fault(name: str, intent_id: str | None) -> None:
+                del intent_id
+                if name == "before_prepared_intent_commit":
+                    prepared_ready.set()
+                    if not release_publisher.wait(5):
+                        raise RuntimeError("publisher schedule timed out")
+
+            def start_store() -> None:
+                try:
+                    startup = MailStore(temporary, promotion_fault=startup_fault)
+                    startup.close()
+                except BaseException as error:  # pragma: no cover - asserted below
+                    errors.append(error)
+
+            def publish() -> None:
+                try:
+                    publisher._promotion_fault = publisher_fault
+                    results.append(self._promote(publisher, evidence))
+                except BaseException as error:  # pragma: no cover - asserted below
+                    errors.append(error)
+
+            startup_thread = threading.Thread(target=start_store)
+            publisher_thread = threading.Thread(target=publish)
+            try:
+                startup_thread.start()
+                self.assertTrue(snapshot_loaded.wait(5))
+                publisher_thread.start()
+                publisher_reached_prepared_during_scan = prepared_ready.wait(0.35)
+                release_startup.set()
+                self.assertTrue(prepared_ready.wait(5))
+                release_publisher.set()
+                startup_thread.join(10)
+                publisher_thread.join(10)
+                self.assertFalse(startup_thread.is_alive())
+                self.assertFalse(publisher_thread.is_alive())
+                self.assertFalse(publisher_reached_prepared_during_scan)
+                self.assertEqual(errors, [])
+                self.assertEqual(len(results), 1)
+            finally:
+                release_startup.set()
+                release_publisher.set()
+                startup_thread.join(10)
+                publisher_thread.join(10)
+                publisher.close()
+
+            recovered = MailStore(temporary)
+            try:
+                self._assert_exactly_once_committed(recovered, evidence)
+                self.assertEqual(
+                    recovered._db.execute(
+                        "SELECT COUNT(*) FROM promotion_recovery_records"
+                    ).fetchone()[0],
+                    0,
+                )
+            finally:
+                recovered.close()
+
+    def test_startup_publisher_lease_schedule_repeats_across_processes(self) -> None:
+        startup_program = """
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from mail_intake import MailStore
+
+marker = Path(sys.argv[3])
+release = Path(sys.argv[4])
+
+def fault(name, intent_id):
+    del intent_id
+    if name == "after_orphan_intent_snapshot":
+        marker.write_text("snapshot", encoding="utf-8")
+        while not release.exists():
+            time.sleep(0.01)
+
+store = MailStore(sys.argv[2], promotion_fault=fault)
+store.close()
+"""
+        publisher_program = """
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+from mail_intake import MailStore
+
+marker = Path(sys.argv[4])
+release = Path(sys.argv[5])
+
+def fault(name, intent_id):
+    del intent_id
+    if name == "before_prepared_intent_commit":
+        marker.write_text("prepared", encoding="utf-8")
+        while not release.exists():
+            time.sleep(0.01)
+
+store = MailStore(sys.argv[2], promotion_fault=fault)
+store.promote_case(**json.loads(sys.argv[3]))
+store.close()
+"""
+
+        def wait_for(path: Path, timeout: float) -> bool:
+            deadline = time.monotonic() + timeout
+            while time.monotonic() < deadline:
+                if path.exists():
+                    return True
+                time.sleep(0.01)
+            return path.exists()
+
+        for repetition in range(4):
+            with self.subTest(repetition=repetition), tempfile.TemporaryDirectory() as temporary:
+                seed, evidence = assigned_evidence_fixture(temporary)
+                seed.close()
+                root = Path(temporary)
+                snapshot_marker = root / f"startup-snapshot-{repetition}"
+                release_startup = root / f"release-startup-{repetition}"
+                prepared_marker = root / f"publisher-prepared-{repetition}"
+                release_publisher = root / f"release-publisher-{repetition}"
+                startup = subprocess.Popen(
+                    [
+                        sys.executable,
+                        "-c",
+                        startup_program,
+                        str(MAIL_DIR),
+                        temporary,
+                        str(snapshot_marker),
+                        str(release_startup),
+                    ],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+                publisher: subprocess.Popen[str] | None = None
+                try:
+                    self.assertTrue(wait_for(snapshot_marker, 5))
+                    publisher = subprocess.Popen(
+                        [
+                            sys.executable,
+                            "-c",
+                            publisher_program,
+                            str(MAIL_DIR),
+                            temporary,
+                            json.dumps(self._promotion_arguments(evidence)),
+                            str(prepared_marker),
+                            str(release_publisher),
+                        ],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.PIPE,
+                        text=True,
+                    )
+                    reached_prepared_during_scan = wait_for(prepared_marker, 0.35)
+                    release_startup.touch()
+                    release_publisher.touch()
+                    startup_stdout, startup_stderr = startup.communicate(timeout=10)
+                    self.assertEqual(
+                        startup.returncode,
+                        0,
+                        msg=f"stdout={startup_stdout}\nstderr={startup_stderr}",
+                    )
+                    if not wait_for(prepared_marker, 15):
+                        publisher_stdout, publisher_stderr = publisher.communicate(
+                            timeout=10
+                        )
+                        self.fail(
+                            "publisher did not reach prepared after startup released; "
+                            f"returncode={publisher.returncode} "
+                            f"stdout={publisher_stdout} stderr={publisher_stderr}"
+                        )
+                    publisher_stdout, publisher_stderr = publisher.communicate(timeout=10)
+                    self.assertEqual(
+                        publisher.returncode,
+                        0,
+                        msg=f"stdout={publisher_stdout}\nstderr={publisher_stderr}",
+                    )
+                    self.assertFalse(reached_prepared_during_scan)
+                finally:
+                    release_startup.touch()
+                    release_publisher.touch()
+                    for process in (startup, publisher):
+                        if process is None:
+                            continue
+                        if process.poll() is None:
+                            process.terminate()
+                        try:
+                            process.communicate(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            process.communicate(timeout=5)
+
+                recovered = MailStore(temporary)
+                try:
+                    self._assert_exactly_once_committed(recovered, evidence)
+                    self.assertEqual(
+                        recovered._db.execute(
+                            "SELECT COUNT(*) FROM promotion_recovery_records"
+                        ).fetchone()[0],
+                        0,
+                    )
+                finally:
+                    recovered.close()
+
+    def test_quick_check_detects_corruption_in_otherwise_unread_page(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = MailStore(temporary)
+            store._db.execute(
+                "CREATE TABLE reviewer_unread_pages "
+                "(id INTEGER PRIMARY KEY, payload BLOB NOT NULL)"
+            )
+            store._db.execute(
+                "INSERT INTO reviewer_unread_pages (payload) VALUES (?)",
+                (b"reviewer-corruption-fixture" * 64,),
+            )
+            store._db.commit()
+            root_page = store._db.execute(
+                "SELECT rootpage FROM sqlite_master "
+                "WHERE type = 'table' AND name = 'reviewer_unread_pages'"
+            ).fetchone()[0]
+            page_size = store._db.execute("PRAGMA page_size").fetchone()[0]
+            store._db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
+            store.close()
+
+            database_path = Path(temporary) / "mail.sqlite3"
+            descriptor = os.open(database_path, os.O_RDWR | os.O_CLOEXEC)
+            try:
+                os.lseek(descriptor, (root_page - 1) * page_size, os.SEEK_SET)
+                os.write(descriptor, b"\x00")
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+
+            logical_probe = sqlite3.connect(database_path)
+            try:
+                self.assertIsNotNone(
+                    logical_probe.execute("SELECT COUNT(*) FROM messages").fetchone()
+                )
+            finally:
+                logical_probe.close()
+            with self.assertRaisesRegex(IntakeError, "quick check|integrity"):
+                MailStore(temporary)
+
+    def test_fsync_and_commit_failures_recover_exactly_once(self) -> None:
+        pre_intent_boundaries = {"before_stage_file_content_fsync"}
+        boundaries = (
+            "before_stage_file_content_fsync",
+            "before_file_publish_destination_fsync",
+            "before_directory_publish_destination_fsync",
+            "before_files_published_commit",
+            "before_promotion_finalize_commit",
+        )
+        for boundary in boundaries:
+            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as temporary:
+                fired = False
+
+                def fail_once(name: str, intent_id: str | None) -> None:
+                    nonlocal fired
+                    del intent_id
+                    if name == boundary and not fired:
+                        fired = True
+                        raise OSError(errno.EIO, f"injected {boundary}")
+
+                store, evidence = assigned_evidence_fixture(temporary)
+                store._promotion_fault = fail_once
+                try:
+                    with self.assertRaises(OSError):
+                        self._promote(store, evidence)
+                    self.assertTrue(fired)
+                finally:
+                    store.close()
+                recovered = MailStore(temporary)
+                try:
+                    if boundary in pre_intent_boundaries:
+                        self._promote(recovered, evidence)
+                    self._assert_exactly_once_committed(recovered, evidence)
+                finally:
+                    recovered.close()
+
+    def test_exact_preexisting_targets_are_fsynced_before_adoption(self) -> None:
+        boundaries = (
+            "before_file_publish_destination_fsync",
+            "before_directory_publish_destination_fsync",
+        )
+        for boundary in boundaries:
+            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as temporary:
+                stopped_after_publication = False
+
+                def stop_after_publication(
+                    name: str, intent_id: str | None
+                ) -> None:
+                    nonlocal stopped_after_publication
+                    del intent_id
+                    if name == "after_files_publication" and not stopped_after_publication:
+                        stopped_after_publication = True
+                        raise OSError(errno.EIO, "publication acknowledgement lost")
+
+                store, evidence = assigned_evidence_fixture(temporary)
+                store._promotion_fault = stop_after_publication
+                with self.assertRaises(OSError):
+                    self._promote(store, evidence)
+                intent_id = store._db.execute(
+                    "SELECT id FROM promotion_intents"
+                ).fetchone()[0]
+                self.assertEqual(
+                    store._db.execute(
+                        "SELECT state FROM promotion_journal "
+                        "ORDER BY sequence DESC LIMIT 1"
+                    ).fetchone()[0],
+                    "prepared",
+                )
+                adoption_fsync_seen = False
+
+                def stop_adoption_fsync(
+                    name: str, current_intent_id: str | None
+                ) -> None:
+                    nonlocal adoption_fsync_seen
+                    self.assertEqual(current_intent_id, intent_id)
+                    if name == boundary and not adoption_fsync_seen:
+                        adoption_fsync_seen = True
+                        raise OSError(errno.EIO, "adoption fsync failed")
+
+                store._promotion_fault = stop_adoption_fsync
+                try:
+                    with self.assertRaises(OSError):
+                        store._resume_promotion_intent(intent_id)
+                    self.assertTrue(adoption_fsync_seen)
+                finally:
+                    store.close()
+                recovered = MailStore(temporary)
+                try:
+                    self._assert_exactly_once_committed(recovered, evidence)
+                finally:
+                    recovered.close()
+
+    def test_startup_rejects_unsafe_sqlite_store_files(self) -> None:
+        scenarios = (
+            "symlink",
+            "hardlink",
+            "fifo",
+            "wal_symlink",
+            "lease_symlink",
+            "lease_hardlink",
+        )
+        for scenario in scenarios:
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temporary:
+                store = MailStore(temporary)
+                store.close()
+                database = Path(temporary) / "mail.sqlite3"
+                if scenario == "symlink":
+                    external = Path(temporary) / "external.sqlite3"
+                    database.rename(external)
+                    database.symlink_to(external.name)
+                elif scenario == "hardlink":
+                    os.link(database, Path(temporary) / "mail.sqlite3.link")
+                elif scenario == "fifo":
+                    database.unlink()
+                    os.mkfifo(database)
+                elif scenario == "wal_symlink":
+                    wal = Path(temporary) / "mail.sqlite3-wal"
+                    wal.unlink(missing_ok=True)
+                    wal.symlink_to("mail.sqlite3")
+                elif scenario == "lease_symlink":
+                    lease = Path(temporary) / ".promotion.lock"
+                    lease.unlink()
+                    lease.symlink_to("mail.sqlite3")
+                else:
+                    lease = Path(temporary) / ".promotion.lock"
+                    os.link(lease, Path(temporary) / ".promotion.lock.link")
+                expected_error = (
+                    "publication lease"
+                    if scenario.startswith("lease_")
+                    else "SQLite store file"
+                )
+                with self.assertRaisesRegex(IntakeError, expected_error):
+                    MailStore(temporary)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            store = MailStore(temporary)
+            store.close()
+            real_fstat = os.fstat
+
+            def wrong_device(descriptor: int) -> os.stat_result:
+                current = real_fstat(descriptor)
+                if not stat.S_ISREG(current.st_mode):
+                    return current
+                values = list(current)
+                values[2] = current.st_dev + 1
+                return os.stat_result(values)
+
+            with patch.object(mail_module.os, "fstat", side_effect=wrong_device):
+                with self.assertRaisesRegex(IntakeError, "wrong filesystem"):
+                    MailStore(temporary)
+
+    def test_rename_failure_restarts_from_prepared(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, evidence = assigned_evidence_fixture(temporary)
+            try:
+                with patch.object(
+                    mail_module,
+                    "_rename_no_replace_at",
+                    side_effect=OSError(errno.EIO, "injected rename failure"),
+                ):
+                    with self.assertRaises(OSError):
+                        self._promote(store, evidence)
+                state = store._db.execute(
+                    "SELECT state FROM promotion_journal ORDER BY sequence DESC LIMIT 1"
+                ).fetchone()[0]
+                self.assertEqual(state, "prepared")
+            finally:
+                store.close()
+            recovered = MailStore(temporary)
+            try:
+                self._assert_exactly_once_committed(recovered, evidence)
+            finally:
+                recovered.close()
+
+    def test_mismatched_preexisting_target_is_quarantined_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, evidence = assigned_evidence_fixture(temporary)
+            client = evidence["client"]
+            project = evidence["project"]
+            message = evidence["message"]
+            assert isinstance(client, dict)
+            assert isinstance(project, dict)
+            assert isinstance(message, dict)
+            client_segment = f"{client['slug']}--{client['id']}"
+            project_segment = f"{project['slug']}--{project['id']}"
+            target = (
+                Path(temporary)
+                / "workspace"
+                / "clients"
+                / client_segment
+                / "projects"
+                / project_segment
+                / "00-mail"
+                / str(message["id"])
+            )
+            target.mkdir(parents=True, mode=0o700)
+            poison = target / "message.json"
+            poison.write_bytes(b"not the confirmed manifest")
+            poison.chmod(0o400)
+            try:
+                with self.assertRaises(IntakeError):
+                    self._promote(store, evidence)
+                state = store._db.execute(
+                    "SELECT state FROM promotion_journal ORDER BY sequence DESC LIMIT 1"
+                ).fetchone()[0]
+                self.assertEqual(state, "quarantined")
+                self.assertEqual(
+                    store._db.execute("SELECT COUNT(*) FROM promotions").fetchone()[0],
+                    0,
+                )
+            finally:
+                store.close()
+            with self.assertRaisesRegex(IntakeError, "quarantined"):
+                MailStore(temporary)
+
+    def test_staging_and_published_mutation_quarantine_incomplete_intent(self) -> None:
+        scenarios = (
+            ("after_prepared_intent_commit", "stagingPath"),
+            ("after_files_published_commit", "finalPath"),
+        )
+        for boundary, path_key in scenarios:
+            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as temporary:
+                def interrupt(name: str, intent_id: str | None) -> None:
+                    del intent_id
+                    if name == boundary:
+                        raise RuntimeError(f"interrupt {boundary}")
+
+                store, evidence = assigned_evidence_fixture(temporary)
+                store._promotion_fault = interrupt
+                try:
+                    with self.assertRaises(RuntimeError):
+                        self._promote(store, evidence)
+                    intent = json.loads(
+                        store._db.execute(
+                            "SELECT intent_bytes FROM promotion_intents"
+                        ).fetchone()[0]
+                    )
+                    file_entry = next(
+                        item
+                        for item in intent["publication"]["files"]
+                        if item["role"] == "raw_message"
+                    )
+                    path = Path(temporary) / file_entry[path_key]
+                    path.chmod(0o600)
+                    path.write_bytes(b"mutated after durable boundary")
+                    path.chmod(0o400)
+                finally:
+                    store.close()
+                with self.assertRaises(IntakeError):
+                    MailStore(temporary)
+                database = sqlite3.connect(Path(temporary) / "mail.sqlite3")
+                try:
+                    state = database.execute(
+                        "SELECT state FROM promotion_journal "
+                        "ORDER BY sequence DESC LIMIT 1"
+                    ).fetchone()[0]
+                    self.assertEqual(state, "quarantined")
+                    self.assertEqual(
+                        database.execute("SELECT COUNT(*) FROM promotions").fetchone()[0],
+                        0,
+                    )
+                finally:
+                    database.close()
+
+    def test_staging_rejects_symlink_special_and_hardlinked_files(self) -> None:
+        scenarios = ("symlink", "fifo", "hardlink")
+        for scenario in scenarios:
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as temporary:
+                def interrupt(name: str, intent_id: str | None) -> None:
+                    del intent_id
+                    if name == "after_prepared_intent_commit":
+                        raise RuntimeError("prepared for unsafe staging mutation")
+
+                store, evidence = assigned_evidence_fixture(temporary)
+                store._promotion_fault = interrupt
+                try:
+                    with self.assertRaises(RuntimeError):
+                        self._promote(store, evidence)
+                    intent = json.loads(
+                        store._db.execute(
+                            "SELECT intent_bytes FROM promotion_intents"
+                        ).fetchone()[0]
+                    )
+                    raw_entry = next(
+                        item
+                        for item in intent["publication"]["files"]
+                        if item["role"] == "raw_message"
+                    )
+                    stage_path = Path(temporary) / raw_entry["stagingPath"]
+                    stage_path.unlink()
+                    if scenario == "symlink":
+                        stage_path.symlink_to(Path(temporary) / "raw" / "missing.eml")
+                    elif scenario == "fifo":
+                        os.mkfifo(stage_path, 0o400)
+                    else:
+                        source = Path(temporary) / intent["case"]["messageId"]
+                        source.write_bytes(b"hardlinked staging poison")
+                        source.chmod(0o400)
+                        os.link(source, stage_path)
+                finally:
+                    store.close()
+                with self.assertRaises(IntakeError):
+                    MailStore(temporary)
+                database = sqlite3.connect(Path(temporary) / "mail.sqlite3")
+                try:
+                    self.assertEqual(
+                        database.execute(
+                            "SELECT state FROM promotion_journal "
+                            "ORDER BY sequence DESC LIMIT 1"
+                        ).fetchone()[0],
+                        "quarantined",
+                    )
+                finally:
+                    database.close()
+
+    def test_source_hardlink_path_escape_and_wrong_filesystem_fail_closed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, evidence = assigned_evidence_fixture(temporary)
+            message = evidence["message"]
+            assert isinstance(message, dict)
+            raw_path = Path(temporary) / "raw" / f"{message['id']}.eml"
+            hardlink = Path(temporary) / "raw-hardlink.eml"
+            os.link(raw_path, hardlink)
+            try:
+                with self.assertRaisesRegex(IntakeError, "integrity|unsafe"):
+                    self._promote(store, evidence)
+                self.assertEqual(
+                    store._db.execute(
+                        "SELECT COUNT(*) FROM promotion_intents"
+                    ).fetchone()[0],
+                    0,
+                )
+                for escaped in ("../escape", "/absolute/escape", "a/../../escape"):
+                    with self.subTest(escaped=escaped):
+                        with self.assertRaises(IntakeError):
+                            store._promotion_relative_path(escaped, "test path")
+                hardlink.unlink()
+                original_device = store._root_device
+                store._root_device = original_device + 1
+                try:
+                    with self.assertRaisesRegex(IntakeError, "wrong filesystem"):
+                        self._promote(store, evidence)
+                finally:
+                    store._root_device = original_device
+            finally:
+                store.close()
+
+    def test_unjournaled_staging_and_final_orphans_are_recorded_and_quarantined(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = MailStore(temporary)
+            store.close()
+            staging = (
+                Path(temporary)
+                / ".promotion-staging"
+                / f"sha256-{'b' * 64}"
+            )
+            staging.mkdir(parents=True, mode=0o700)
+            staged_leaf = staging / "partial"
+            staged_leaf.write_bytes(b"partial uncommitted bytes")
+            final = (
+                Path(temporary)
+                / "workspace"
+                / "clients"
+                / "orphan-client"
+                / "projects"
+                / "orphan-project"
+                / "00-mail"
+                / "orphan-message"
+            )
+            final.mkdir(parents=True, mode=0o700)
+            final_leaf = final / "message.json"
+            final_leaf.write_bytes(b"uncommitted final bytes")
+
+            recovered = MailStore(temporary)
+            try:
+                records = recovered._db.execute(
+                    "SELECT kind, original_path, quarantine_path "
+                    "FROM promotion_recovery_records ORDER BY kind"
+                ).fetchall()
+                self.assertEqual(
+                    {row["kind"] for row in records},
+                    {"staging_orphan", "final_orphan"},
+                )
+                self.assertFalse(staging.exists())
+                self.assertFalse(final.exists())
+                self.assertTrue(
+                    all(
+                        (Path(temporary) / row["quarantine_path"]).is_dir()
+                        for row in records
+                    )
+                )
+                self.assertEqual(recovered.status()["queuedIndexCount"], 0)
+            finally:
+                recovered.close()
+
+    def test_aborted_intent_leftovers_are_recorded_and_quarantined(self) -> None:
+        scenarios = (
+            ("after_prepared_intent_commit", "staging_orphan"),
+            ("after_files_publication", "final_orphan"),
+        )
+        for boundary, recovery_kind in scenarios:
+            with self.subTest(boundary=boundary), tempfile.TemporaryDirectory() as temporary:
+                def interrupt(name: str, intent_id: str | None) -> None:
+                    del intent_id
+                    if name == boundary:
+                        raise RuntimeError(f"interrupt {boundary}")
+
+                store, evidence = assigned_evidence_fixture(temporary)
+                store._promotion_fault = interrupt
+                try:
+                    with self.assertRaises(RuntimeError):
+                        self._promote(store, evidence)
+                    store._promotion_fault = None
+                    intent_row = store._db.execute(
+                        "SELECT * FROM promotion_intents"
+                    ).fetchone()
+                    self.assertIsNotNone(intent_row)
+                    intent = store._validated_promotion_intent(intent_row)
+                    store._db.execute("BEGIN IMMEDIATE")
+                    store._append_promotion_journal(
+                        intent,
+                        "aborted",
+                        details={"reason": "operator cancelled before commit"},
+                    )
+                    store._db.commit()
+                    publication = intent["publication"]
+                    assert isinstance(publication, dict)
+                    retained_path = (
+                        publication["stagingRoot"]
+                        if recovery_kind == "staging_orphan"
+                        else publication["finalCanonicalPath"]
+                    )
+                    self.assertTrue((Path(temporary) / str(retained_path)).exists())
+                finally:
+                    store.close()
+
+                recovered = MailStore(temporary)
+                try:
+                    message = evidence["message"]
+                    assert isinstance(message, dict)
+                    self.assertEqual(
+                        recovered.routing_context(str(message["id"]))["case"]["status"],
+                        "assigned",
+                    )
+                    self.assertEqual(
+                        recovered._db.execute("SELECT COUNT(*) FROM promotions").fetchone()[0],
+                        0,
+                    )
+                    self.assertEqual(
+                        recovered._db.execute(
+                            "SELECT COUNT(*) FROM evidence_index_queue"
+                        ).fetchone()[0],
+                        0,
+                    )
+                    record = recovered._db.execute(
+                        "SELECT kind, original_path, quarantine_path "
+                        "FROM promotion_recovery_records"
+                    ).fetchone()
+                    self.assertIsNotNone(record)
+                    self.assertEqual(record["kind"], recovery_kind)
+                    self.assertEqual(record["original_path"], retained_path)
+                    self.assertFalse((Path(temporary) / str(retained_path)).exists())
+                    self.assertTrue(
+                        (Path(temporary) / record["quarantine_path"]).is_dir()
+                    )
+                finally:
+                    recovered.close()
+
+    def test_concurrent_promotions_for_different_projects_keep_exact_routes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            first, first_evidence = assigned_evidence_fixture(temporary)
+            second_message = first.ingest(
+                sample_mail(subject="RFQ Z-900 separate project"),
+                source="gmail",
+                mailbox_id="second-account",
+                provider_message_key="second-message",
+            )
+            second_client = first.create_client(
+                "Second Evidence Client",
+                identities=[{"kind": "domain", "value": "second.example.jp"}],
+                actor=ACTOR,
+            )
+            second_project = first.create_project(
+                second_client["id"],
+                "Z-900 Project",
+                code="Z-900",
+                actor=ACTOR,
+            )
+            second_route = first.routing_context(str(second_message["id"]))
+            second_assigned = first.assign_case(
+                str(second_message["id"]),
+                client_id=second_client["id"],
+                project_id=second_project["id"],
+                expected_version=second_route["case"]["version"],
+                route_hash=second_route["routeHash"],
+                candidate_snapshot_sha256=second_route[
+                    "candidateSnapshotSha256"
+                ],
+                actor=ACTOR,
+            )
+            first_route = first.routing_context(str(first_evidence["message"]["id"]))
+            first_evidence["route"] = first_route
+            first_evidence["assigned"] = first.assign_case(
+                str(first_evidence["message"]["id"]),
+                client_id=first_evidence["client"]["id"],
+                project_id=first_evidence["project"]["id"],
+                expected_version=first_route["case"]["version"],
+                route_hash=first_route["routeHash"],
+                candidate_snapshot_sha256=first_route[
+                    "candidateSnapshotSha256"
+                ],
+                actor=ACTOR,
+            )
+            second_evidence = {
+                "message": second_message,
+                "assigned": second_assigned,
+            }
+            concurrent = MailStore(temporary)
+            barrier = threading.Barrier(2)
+            results: list[dict[str, object]] = []
+            errors: list[BaseException] = []
+
+            def promote(store: MailStore, evidence: dict[str, object]) -> None:
+                try:
+                    barrier.wait(2)
+                    results.append(self._promote(store, evidence))
+                except BaseException as error:  # pragma: no cover - asserted below
+                    errors.append(error)
+
+            threads = (
+                threading.Thread(target=promote, args=(first, first_evidence)),
+                threading.Thread(target=promote, args=(concurrent, second_evidence)),
+            )
+            try:
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join(10)
+                self.assertTrue(all(not thread.is_alive() for thread in threads))
+                self.assertEqual(errors, [])
+                self.assertEqual(len(results), 2)
+                self.assertEqual(
+                    len({result["promotion"]["canonicalPath"] for result in results}),
+                    2,
+                )
+                self.assertEqual(
+                    first._db.execute(
+                        "SELECT COUNT(*) FROM promotion_intents"
+                    ).fetchone()[0],
+                    2,
+                )
+                self.assertEqual(
+                    first._db.execute("SELECT COUNT(*) FROM promotions").fetchone()[0],
+                    2,
+                )
+                intents = [
+                    json.loads(row[0])
+                    for row in first._db.execute(
+                        "SELECT intent_bytes FROM promotion_intents"
+                    ).fetchall()
+                ]
+                expected_confirmations = {
+                    first_evidence["assigned"]["routingConfirmationId"],
+                    second_assigned["routingConfirmationId"],
+                }
+                self.assertEqual(
+                    {intent["confirmation"]["id"] for intent in intents},
+                    expected_confirmations,
+                )
+            finally:
+                first.close()
+                concurrent.close()
+
+    def test_corrupted_and_impossible_journal_states_fail_startup(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, _evidence = promoted_evidence_fixture(temporary)
+            store.close()
+            database = sqlite3.connect(Path(temporary) / "mail.sqlite3")
+            database.execute("DROP TRIGGER promotion_journal_no_update")
+            database.execute(
+                "UPDATE promotion_journal SET event_bytes = ? WHERE sequence = 2",
+                (b"{}",),
+            )
+            database.commit()
+            database.close()
+            with self.assertRaisesRegex(IntakeError, "journal"):
+                MailStore(temporary)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            store, _evidence = promoted_evidence_fixture(temporary)
+            previous = json.loads(
+                store._db.execute(
+                    "SELECT event_bytes FROM promotion_journal "
+                    "ORDER BY sequence DESC LIMIT 1"
+                ).fetchone()[0]
+            )
+            previous_sha256 = hashlib.sha256(
+                mail_module._canonical_json(previous)
+            ).hexdigest()
+            seed = {
+                "schemaVersion": 1,
+                "intentId": previous["intentId"],
+                "sequence": previous["sequence"] + 1,
+                "fromState": "committed",
+                "state": "prepared",
+                "occurredAt": "2026-07-14T00:00:00Z",
+                "previousEventSha256": previous_sha256,
+                "details": {},
+            }
+            event_id = mail_module._content_id("promotion_journal_", seed)
+            envelope = {**seed, "eventId": event_id}
+            event_bytes = mail_module._canonical_json(envelope)
+            store._db.execute(
+                """
+                INSERT INTO promotion_journal (
+                    id, intent_id, sequence, from_state, state, occurred_at,
+                    event_version, previous_event_sha256, event_sha256, event_bytes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    event_id,
+                    previous["intentId"],
+                    seed["sequence"],
+                    seed["fromState"],
+                    seed["state"],
+                    seed["occurredAt"],
+                    1,
+                    previous_sha256,
+                    hashlib.sha256(event_bytes).hexdigest(),
+                    event_bytes,
+                ),
+            )
+            store._db.commit()
+            store.close()
+            with self.assertRaisesRegex(IntakeError, "impossible transition"):
+                MailStore(temporary)
+
+    def test_future_intent_and_journal_versions_fail_startup(self) -> None:
+        mutations = (
+            ("promotion_intents", "promotion_intents_no_update", "intent_version"),
+            ("promotion_journal", "promotion_journal_no_update", "event_version"),
+        )
+        for table, trigger, column in mutations:
+            with self.subTest(table=table), tempfile.TemporaryDirectory() as temporary:
+                store, _evidence = promoted_evidence_fixture(temporary)
+                store._db.execute(f"DROP TRIGGER {trigger}")
+                store._db.execute(f"UPDATE {table} SET {column} = 999")
+                store._db.commit()
+                store.close()
+                with self.assertRaisesRegex(IntakeError, "future"):
+                    MailStore(temporary)
 
 
 class MailStoreMigrationTests(unittest.TestCase):
@@ -1580,7 +3390,7 @@ class MailStoreMigrationTests(unittest.TestCase):
                         "SELECT value FROM schema_metadata "
                         "WHERE key = 'evidence_schema_version'"
                     ).fetchone()[0],
-                    "2",
+                    "3",
                 )
                 self.assertEqual(
                     reopened._db.execute(
@@ -1608,6 +3418,98 @@ class MailStoreMigrationTests(unittest.TestCase):
                         "audit_events_no_delete",
                     }.issubset(trigger_names)
                 )
+                reopened.close()
+
+    def test_v2_promotion_migration_does_not_fabricate_publication_history(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store, evidence = promoted_evidence_fixture(temporary)
+            promotion = evidence["promoted"]["promotion"]
+            promotion_id = promotion["id"]
+            legacy_metadata = {
+                "tenant_id": "factory-default",
+                "product": "factory",
+                "client_id": promotion["clientId"],
+                "project_id": promotion["projectId"],
+                "case_id": promotion["caseId"],
+                "message_id": promotion["messageId"],
+                "source_sha256": promotion["sourceSha256"],
+                "manifest_sha256": promotion["manifestSha256"],
+                "routing_confirmation_id": promotion["confirmationId"],
+                "routing_envelope_sha256": promotion[
+                    "confirmationEnvelopeSha256"
+                ],
+                "promotion_id": promotion["id"],
+                "promotion_evidence_sha256": promotion["evidenceSha256"],
+                "actor_principal": promotion["actorPrincipal"],
+                "canonical_path": promotion["canonicalPath"],
+                "evidence_status": "immutable_received",
+            }
+            store._db.executescript(
+                """
+                DROP TRIGGER promotions_no_update;
+                DROP TRIGGER promotion_journal_no_delete;
+                DROP TRIGGER promotion_intents_no_delete;
+                DROP TRIGGER evidence_index_queue_evidence_no_update;
+                DROP TRIGGER evidence_index_queue_no_delete;
+                UPDATE evidence_index_queue
+                   SET promotion_id = NULL,
+                       promotion_intent_id = NULL,
+                       payload_sha256 = NULL;
+                UPDATE promotions SET intent_id = NULL;
+                DELETE FROM promotion_journal;
+                DELETE FROM promotion_intents;
+                UPDATE schema_metadata
+                   SET value = '2'
+                 WHERE key = 'evidence_schema_version';
+                """
+            )
+            store._db.execute(
+                "UPDATE evidence_index_queue SET metadata_json = ?",
+                (
+                    mail_module._canonical_json(legacy_metadata)
+                    .decode("utf-8")
+                    .strip(),
+                ),
+            )
+            store._db.commit()
+            store.close()
+
+            reopened = MailStore(temporary)
+            try:
+                self.assertEqual(
+                    reopened._db.execute(
+                        "SELECT value FROM schema_metadata "
+                        "WHERE key = 'evidence_schema_version'"
+                    ).fetchone()[0],
+                    "3",
+                )
+                self.assertEqual(
+                    reopened._db.execute(
+                        "SELECT COUNT(*) FROM promotion_intents"
+                    ).fetchone()[0],
+                    0,
+                )
+                self.assertEqual(
+                    reopened._db.execute(
+                        "SELECT COUNT(*) FROM promotion_journal"
+                    ).fetchone()[0],
+                    0,
+                )
+                row = reopened._db.execute(
+                    "SELECT * FROM promotions WHERE id = ?", (promotion_id,)
+                ).fetchone()
+                self.assertIsNotNone(row)
+                self.assertEqual(
+                    reopened._validated_promotion_payload(row)["publicationState"],
+                    "legacy_committed",
+                )
+                self.assertEqual(
+                    reopened._db.execute(
+                        "SELECT COUNT(*) FROM committed_evidence_index_queue"
+                    ).fetchone()[0],
+                    1,
+                )
+            finally:
                 reopened.close()
 
     def test_future_store_and_envelope_versions_are_rejected(self) -> None:

@@ -33,6 +33,48 @@ scores, explanations, and selected IDs are retained in an append-only, hash-vali
 routing audit even after later catalog refreshes. The design of record is
 [`docs/FACTORY-INTAKE-ARCHITECTURE.md`](../../docs/FACTORY-INTAKE-ARCHITECTURE.md).
 
+Promotion publication uses a crash-reconciled SQLite/filesystem protocol. All
+bytes are first written with exclusive creation into a read-only,
+content-addressed staging directory on the mail volume; descriptor-based reads
+reject symlinks, special files, hardlinks, unsafe modes, path escapes, owner
+changes, and filesystem changes. Files and every affected directory are
+fsynced. A missing data root is created descriptor-by-descriptor while holding
+an advisory lease on each opened direct-parent directory; every constructor
+participates in that same parent lease, so none can observe a newly created
+root before its mode and parent fsync are complete. Every constructor then takes
+a non-mutating advisory lock on the opened root directory before it opens or exclusively creates
+`.promotion.lock`, and acquires the permanent publication lease before any
+root/lock normalization, SQLite prepare/connect/check/migrate/reconcile, or
+failure cleanup. Every startup, recovery, intake evidence writer, and publisher
+holds that same permanent lease before a guarded filesystem mutation or SQLite
+write lease. Internal namespace mutation helpers verify lease ownership by
+descriptor and thread before touching disk. A
+canonical, append-only `prepared` intent and journal event are committed before
+any final path is published. Catalog files and the complete message directory
+move with same-filesystem no-replace renames, exact existing bytes are safely
+adopted, and the published mail tree is sealed owner-read/execute-only. A
+`files_published` event is committed before one CAS transaction appends
+`committed`, promotion evidence, audit evidence, and the index job while
+advancing the case and message. Finalization retains descriptor-anchored
+directory and file handles across the transaction and rechecks path/inode/link,
+mode, size, timestamps, complete hashes, and exact mail inventory after the last
+fault boundary; the SQLite commit is the next operation.
+
+Every service start validates the SQLite file and sidecars, runs
+`PRAGMA quick_check(1)` before migration or recovery writes, replays all
+incomplete intents before serving, and revalidates committed bytes and canonical
+evidence. Orphan classification first reloads intents inside `BEGIN IMMEDIATE`
+under the publication lease and commits an append-only recovery record. Before
+the quarantine rename, it starts another `BEGIN IMMEDIATE`, reloads and
+revalidates current intents, and refuses to move a newly claimed path. Corruption,
+impossible/future journal state, mismatched final bytes, or a quarantined intent
+blocks startup. `quick_check(1)` bounds returned errors, not work: it scans the
+database, so startup latency and I/O scale with database size and volume
+throughput. Index consumers use `committed_evidence_index_queue`; queue evidence
+identity is immutable while retry status, attempt count, and errors remain
+mutable. Schema migration keeps valid pre-protocol promotions explicitly
+`legacy_committed` and does not create fictional intents or journal events.
+
 Drawing review accepts PDF, PNG, JPEG, and WebP sources. Trusted helpers stage
 all source pages in deterministic numerical order; the local multimodal agent
 reads each page, writes a provenance ledger, and renders one editable review
