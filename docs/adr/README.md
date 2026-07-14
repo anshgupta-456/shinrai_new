@@ -1,0 +1,65 @@
+---
+title: Architecture Decision Records
+tags:
+  - adr
+  - decisions
+---
+
+# Architecture Decision Records (ADR)
+
+This directory records the **why** behind SHINRAI's structural decisions. Each ADR is a
+short, immutable record: once accepted, it is superseded rather than edited.
+
+!!! info "Provenance"
+    These ADRs were reconstructed from the binding design documents
+    (`docs/DECISIONS-2026-06-10.md`, `docs/DESIGN-V2-SYNTHESIS.md`,
+    `docs/ARCHITECTURE-PRODUCT-SPLIT.md`, `docs/MOAT-IN-LOOP-PLAN.md`,
+    `docs/GBRAIN-PLAN.md`) and the implementation itself. Where the original rationale
+    was not written down, the ADR says so rather than inventing one.
+
+## Index
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-sqlite-per-namespace.md) | One SQLite file per namespace in GBrain | Accepted |
+| [0002](0002-sketchir-intermediate-representation.md) | SketchIR as the canonical Factory IR | Accepted |
+| [0003](0003-openscad-cad-emit.md) | OpenSCAD for render + deterministic multi-emitter CAD | Accepted |
+| [0004](0004-hmac-approve-then-send.md) | HMAC approve-then-send (the moat) | Accepted |
+| [0005](0005-edu-corp-namespace-separation.md) | Edu ⊥ Corp structural separation | Accepted |
+
+## Template
+
+Create `NNNN-short-slug.md`:
+
+```markdown
+---
+title: "ADR-NNNN: <decision>"
+tags: [adr]
+---
+
+# ADR-NNNN: <decision>
+
+- **Status:** Proposed | Accepted | Superseded by ADR-XXXX
+- **Date:** YYYY-MM-DD
+- **Deciders:** <who>
+
+## Context
+What forces were at play — technical, product, compliance.
+
+## Decision
+What we chose, stated as a fact.
+
+## Consequences
+What becomes easier, what becomes harder, what is now forbidden.
+
+## Alternatives considered
+What was rejected and why.
+```
+
+## Candidate future ADRs (placeholders — do not invent content)
+
+- Why the deterministic **Pipeline A** goes before the VLM (`FACTORY_PIPELINE_MODE`).
+- Why the hermes runtime is a **vendored fork** with additive overlays (see `hermes/VENDOR.md`).
+- Why GBrain's **graph layer is gated OFF** pending a golden extraction eval.
+- Why the **conductor** classifies turns on the fast lane (and the unimplemented VERIFIER role).
+- Why **self-rewrite of weights/scaffolding was rejected** (2026-06-10 decisions).

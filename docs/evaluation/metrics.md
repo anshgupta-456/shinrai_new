@@ -1,0 +1,131 @@
+---
+title: Factory metric definitions
+tags:
+  - factory
+  - evaluation
+  - metrics
+---
+
+# Factory metric definitions
+
+Precise definitions of every metric used by the FACTORY eval stack — geometry P/R/F1, the
+engineering layer, the pipeline-outcome taxonomy, EUD facet scoring, and the ingest-side JA
+bigram-recall gate. Implementations: `projects/shinrai/factory/eval/bench_metrics.py`,
+`eval/eud_accuracy.py`, and `projects/shinrai/ingest/eval/ja_eval.py`. Harnesses that consume
+them: [evaluation/benchmarks](benchmarks.md).
+
+```mermaid
+graph TD
+    G[(golden SketchIR)] --> SG[score_geometry<br/>Counts → P/R/F1]
+    P[(predicted SketchIR)] --> SG
+    EGT[(eng ground truth)] --> SEN[score_engineering]
+    EUD[(EUD)] --> SEN
+    R[pipeline ValidationResult] --> PO[pipeline_outcome<br/>ready · clarify · wrong_cad · verify_fail]
+    G --> PO
+    SG --> AGG[aggregate → report_table]
+    SEN --> AGG
+    GT[(JA ground-truth text)] --> BR[bigram_recall ≥ 0.907<br/>ingest gate]
+    HYP[(OCR hypothesis)] --> BR
+```
+
+## Counts, precision, recall, F1
+
+Everything geometric aggregates through one dataclass, `Counts(tp, fp, fn)`
+(`bench_metrics.py`), accumulated per feature per drawing and summed across a corpus
+(`aggregate`), then printed by `report_table`:
+
+- **precision** = `tp / (tp + fp)`; if there are no predictions at all, defined as `1.0` when
+  there are also no misses, else `0.0`.
+- **recall** = `tp / (tp + fn)`; defined as `1.0` when the golden set is empty.
+- **F1** = `2PR / (P + R)`, `0.0` when `P + R = 0`.
+
+**Numeric equality** is relative: `_num_eq(a, b, tol)` ⇔ `|a − b| / max(|a|, |b|, 1.0) ≤ tol`,
+with **tol defaulting to 0.02** (2 %). Value lists are matched greedily (`_match_values`): each
+golden number consumes the first tolerant match in the prediction; leftovers are FP, unmatched
+goldens are FN.
+
+## `score_geometry(golden, pred, tol=0.02)` {#score_geometry}
+
+Per-feature `Counts` for the geometry layer of one drawing:
+
+| Feature | Definition |
+|---|---|
+| `entity_kinds` | Multiset overlap of entity `kind` counters: TP = Σ min(golden_count, pred_count) per kind; FP/FN are the surpluses on each side |
+| `holes` | Greedy tolerant match of hole **diameters** (features with `kind=hole`, diameter > 0) |
+| `dims` | Greedy tolerant match of **all numbers**: every `dimensions[].value` plus entity intrinsics (`width`, `height`, `diameter`, `radius` > 0) |
+| `extrude` | Binary presence+value of the primary op: the first `extrude.height` in golden vs pred — TP 1 iff pred exists and matches within tol; FP 1 iff pred exists but wrong; FN 1 iff missed. Only emitted when the golden has an extrude |
+
+## `score_engineering(eng_gt, eud)` {#score_engineering}
+
+Per-feature `Counts` for the non-geometric layer. Requires the EUD (not SketchIR), because
+material/tolerance/intent live there. Each facet is binary per drawing and only emitted when the
+ground truth carries it:
+
+| Feature | Hit condition |
+|---|---|
+| `material` | Whitespace-stripped, lower-cased substring containment between GT material and `eud.material` (falling back to `title_block.material`) |
+| `tolerance` | GT tolerance string appears in the concatenated raw text of EUD annotations with `kind=tolerance` (with/without a leading `0.`) |
+| `intent` | Some `eud.handwritten_notes[].operation` equals the GT handwritten operation |
+
+## `pipeline_outcome(result, golden, tol=0.02)` {#pipeline_outcome}
+
+Classifies one full-pipeline `ValidationResult` into the four official buckets:
+
+| Label | Condition |
+|---|---|
+| `ready` | `result.ok` **and** `_geometry_correct` — the pipeline shipped a correct model |
+| `wrong_cad` | `result.ok` but geometry wrong — **the worst bucket**: a confident wrong solid |
+| `clarify` | not ok, with clarify codes — the designed fail-closed path |
+| `verify_fail` | not ok, no clarify codes — verification rejected without a question |
+
+`_geometry_correct` is deliberately coarse: entity-kind counters identical **and** hole count
+identical **and** every golden number tolerantly present (`fn == 0` on the `dims` match).
+`Outcome.pipeline_a` records whether deterministic Pipeline A handled the drawing (from
+`ir.metadata.pipeline_a` / `source_stage == "pipeline_a"`), giving the **Pipeline A skip rate**.
+
+!!! warning "wrong_cad is the metric that matters"
+    The trust model is "`needs_clarify` over wrong CAD" ([architecture/factory](../architecture/factory.md)).
+    A model that raises `clarify` more but never emits `wrong_cad` beats one with higher `ready`
+    and non-zero `wrong_cad`.
+
+## EUD facet scoring (`eud_accuracy.py`) {#eud-facet-scoring}
+
+Scores the EUD → SketchIR path per facet; each drawing contributes pass/fail per facet **that
+applies to it**, aggregate = per-facet pass rate + overall mean:
+
+| Facet | Pass condition |
+|---|---|
+| `units` | Predicted units equal golden (`mm`/`in`) |
+| `view` | Predicted view equals golden |
+| `entity_kinds` | Entity `kind` counter matches |
+| `entity_count` | Total entity count matches |
+| `hole_count` | Count of `kind=hole` features matches |
+| `dims` | Golden dimension values (incl. entity intrinsics and hole diameters) recovered within `--tol` (default 2 %, relative) |
+| `primary_op` | The primary modeling op (kind + magnitude) matches |
+
+Measured: **65.8 % overall** on the 14-drawing corpus, image-only, `gemma3:12b` stand-in —
+with `hole_count` 0 % and `primary_op` 10 % image-only (OCR-dependent facets; run modes in
+[benchmarks](benchmarks.md)).
+
+## JA char-bigram recall (ingest gate) {#ja-char-bigram-recall}
+
+Defined in `projects/shinrai/ingest/eval/ja_eval.py`; scores OCR **content recovery** on Japanese
+documents, order-insensitively (strict CER is inflated by reading-order differences between
+pypdf and OCR):
+
+1. `normalize(text)` = Unicode **NFKC** normalization, then strip **all** whitespace.
+2. `char_bigrams(text)` = multiset (`Counter`) of consecutive character pairs of the normalized text.
+3. `bigram_recall(GT, HYP)` = `|bigrams(GT) ∩ bigrams(HYP)| / |bigrams(GT)|` over multisets
+   (empty GT ⇒ 1.0).
+
+**Gate (binding):** JP-scan char-bigram recall **≥ 0.907** end-to-end through the real sidecar,
+with an OCR latency budget of **≤ 15 s/page** (CPU Paddle) — only on green is the ingest spine
+blessed. Factory's OCR-owned numbers inherit this bar. See
+[services/ingest](../services/ingest.md) and [services/ocr](../services/ocr.md).
+
+## Related
+
+- [evaluation/benchmarks](benchmarks.md) — the harnesses that emit these numbers
+- [evaluation/datasets](datasets.md) — goldens and corpora
+- [pipelines/factory](../pipelines/factory.md) — where verify/clarify sit in the flow
+- [architecture/factory](../architecture/factory.md) — the trust model these metrics enforce

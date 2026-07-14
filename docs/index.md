@@ -57,7 +57,7 @@ Products are gated at runtime by `SHINRAI_ALLOWED_PRODUCTS` (backend) and
 
 -   :material-sitemap: **Understanding the system?**
 
-    See the [Overall System](architecture/overall-system.md) architecture and the [C4 diagrams](architecture/overall-system.md#c4-model).
+    See the [Overall System](architecture/overall-system.md) architecture and its [C4 diagrams](architecture/overall-system.md#level-1-system-context).
 
 -   :material-factory: **Working on Factory?**
 
