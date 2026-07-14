@@ -178,13 +178,23 @@ index b694311a1f95fdc41daa88ade483d1c7d45a19d8..32ffa4b31edbd162510aacd4579b6e99
 +++ b/apps/daemon/src/server.ts
 @@ -11,0 +12 @@ import multer from 'multer';
 +import { registerFactoryMailRoutes } from './factory-mail-routes.js';
-@@ -2910,0 +2912,6 @@ export async function startServer({
+@@ -2949,9 +2950,15 @@ export async function startServer({
+     imports: importDeps,
+     auth: authDeps,
+     projectStore: projectStoreDeps,
+     conversations: conversationDeps,
+     projectFiles: projectFileDeps,
+     validation: validationDeps,
+   });
+-
 +  if (factoryEdition) {
 +    registerFactoryMailRoutes(app, {
 +      mailBaseUrl: process.env.FACTORY_MAIL_URL ?? 'http://factory-mail-intake:7460',
 +      internalToken: process.env.FACTORY_MAIL_INTERNAL_TOKEN ?? '',
 +    });
 +  }
++
+   // Resource catalog
 diff --git a/apps/daemon/tests/factory-mail-routes.test.ts b/apps/daemon/tests/factory-mail-routes.test.ts
 new file mode 100644
 index 0000000000000000000000000000000000000000..d4d93fdc4707ec9939ebe67ed0528e5ec65fe367

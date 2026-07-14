@@ -3,8 +3,12 @@
 ## Release Position
 
 Factory is a standalone, pinned Open Design edition with a secure mail-to-project
-foundation. The accepted source slices are integrated and locally verified. This
-release is an intake and filing foundation, not a production CAD system.
+foundation. The evidence/provenance integration and legacy-mode migration are
+merged on GitHub `main` through PRs #31 and #32. The first canonical workstation
+deployment stopped before Compose or data cutover because the reconstructed
+daemon did not compile; the bounded reconstruction hotfix is locally verified but
+is not yet merged or deployed. This release is an intake and filing foundation,
+not a production CAD system.
 
 ## Completed In The Mainline Candidate
 
@@ -45,12 +49,14 @@ release is an intake and filing foundation, not a production CAD system.
 
 - Factory Python mail, routing, migration, recovery, and promotion suite:
   188 passed.
-- Factory deployment/helper Node suite: 14 passed.
+- Factory deployment/helper Node suite: 15 passed.
 - Operator verifier: 6 passed.
 - Core auth boundary focused gate: passed.
 - Project layout, Bash syntax, and `git diff --check`: passed.
 - The four edition patches apply to the exact Open Design pin with
   `--unidiff-zero --recount --whitespace=error-all`.
+- The reconstructed production Docker image completes its focused web tests,
+  daemon TypeScript build, Next.js production build, and runtime image assembly.
 
 These are source and reconstruction gates. The integrated release has not yet
 completed the canonical workstation deploy, restore drill, or live-provider and
@@ -60,7 +66,7 @@ browser acceptance pass.
 
 | Gate | Current state | Acceptance requirement |
 | --- | --- | --- |
-| Evidence frontier integration | Implemented in the integration candidate: combined v4 schema, exact released-main migration, committed-only queue semantics, append-only orphan policy, and adversarial recovery tests pass. It is not merged or deployed. | Independent rereview of this exact candidate and merge only after no P0/P1/P2 findings. |
+| Production reconstruction | The first deployment stopped before Compose or data cutover because patch `0002` inserted the mail route registration before the preceding call closed. The context-bound correction reconstructs and builds locally. | Independent exact-head review, merge through GitHub `main`, repeat the canonical WS deploy, and prove that the deployed image matches the accepted source. |
 | Human approval signer | Rejected: a Basic Auth principal can be remapped through mutable ACL state, and export checks do not bind all routing/promotion actors. | Immutable human principal, isolated signer, complete source/evidence hash binding, revocation tests, and cross-actor export validation. |
 | Release hardening | Rejected: locale/string compatibility, global raw-path ordering, and BOM preservation defects remain. | Fix all three findings and rerun backup, rollback, migration, and strict-v3 compatibility tests. |
 | CI release gate | Focused corrections pass, but the full Core, Factory, hosted, and browser matrix was not completed or committed. | One reproducible required workflow on the exact release SHA, including failure-identity tests. |
@@ -72,12 +78,11 @@ browser acceptance pass.
 
 ## Delivery Sequence
 
-1. Independently review and merge the combined evidence/provenance and
-   crash-atomic promotion schema.
-2. Replace mutable operator identity with an isolated, immutable approval signer.
-3. Repair release hardening and make the exact-SHA CI matrix mandatory.
-4. Deploy the accepted SHA to the canonical workstation; prove backup, restore, rollback,
+1. Independently review and merge the production reconstruction hotfix.
+2. Deploy the accepted SHA to the canonical workstation; prove backup, restore, rollback,
    desktop/mobile, English/Japanese, and live mailbox behavior.
+3. Replace mutable operator identity with an isolated, immutable approval signer.
+4. Repair release hardening and make the exact-SHA CI matrix mandatory.
 5. Activate GBrain v2 indexing and page-ordered document review with labeled
    routing and extraction gates.
 6. Add deterministic CAD only after operator-confirmed geometry can pass corpus
