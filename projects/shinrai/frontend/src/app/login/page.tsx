@@ -7,6 +7,11 @@ import { languageName } from "@/lib/localeNames";
 import { productPath } from "@/lib/product-routes";
 import { PRODUCT_LOGO, type Product } from "@/lib/i18n";
 import { parseProductAuthResponse } from "@/lib/productState";
+import {
+    authProductForLoginLane,
+    initialLoginLane,
+    type LoginLane,
+} from "@/lib/login-flow";
 
 export default function LoginPage() {
     const { setSession, messages, locale, setLocale, product: preferredProduct } = useApp();
@@ -14,7 +19,14 @@ export default function LoginPage() {
 
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
-    const [product, setProduct] = useState<Product>(preferredProduct);
+    const [product, setProduct] = useState<LoginLane>(() =>
+        initialLoginLane(
+            typeof window === "undefined"
+                ? null
+                : new URLSearchParams(window.location.search).get("next"),
+            preferredProduct,
+        ),
+    );
     const [error, setError] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
 
@@ -32,17 +44,18 @@ export default function LoginPage() {
         setBusy(true);
         setError(null);
         try {
+            const authProduct = authProductForLoginLane(product);
             const res = await fetch(`${authBase}/auth/login`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ email: email.trim(), password, product }),
+                body: JSON.stringify({ email: email.trim(), password, product: authProduct }),
             });
             if (!res.ok) {
                 const text = await res.text();
                 throw new Error(text || "auth failed");
             }
             const data = parseProductAuthResponse(await res.json());
-            if (!data || data.product !== product) throw new Error("invalid authentication response");
+            if (!data || data.product !== authProduct) throw new Error("invalid authentication response");
             setSession({
                 token: data.token,
                 tenantId: data.tenantId,
@@ -63,7 +76,7 @@ export default function LoginPage() {
         }
     };
 
-    const ProductPill = ({ p, label }: { p: Product; label: string }) => (
+    const ProductPill = ({ p, label }: { p: LoginLane; label: string }) => (
         <button
             type="button"
             onClick={() => setProduct(p)}
@@ -158,9 +171,10 @@ export default function LoginPage() {
                     {/* Product segmented (cockpit choice at login) */}
                     <div>
                         <div className="mb-1.5 text-sm font-medium">{messages.product}</div>
-                        <div className="flex gap-2">
+                        <div className="grid grid-cols-3 gap-2">
                             <ProductPill p="corporate" label={messages.corporate} />
                             <ProductPill p="education" label={messages.education} />
+                            <ProductPill p="factory" label={messages.factory} />
                         </div>
                     </div>
 
