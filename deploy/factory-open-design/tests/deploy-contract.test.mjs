@@ -79,7 +79,7 @@ test("Factory public ingress is Core-session gated at the /factory base path", (
   assert.match(caddy, /handle @factory_entry_session/u);
   assert.match(caddy, /@factory_entry path \/factory \/factory\//u);
   assert.match(caddy, /reverse_proxy core-fe:3137/u);
-  assert.match(caddy, /@factory_internal path \/factory\/_next\/\* \/factory\/api\/\* \/factory\/app-icon\.png/u);
+  assert.match(caddy, /@factory_internal path \/factory\/_next\/\* \/factory\/api\/\* \/factory\/artifacts\/\* \/factory\/frames\/\* \/factory\/app-icon\.png/u);
   assert.match(caddy, /handle @factory_internal/u);
   assert.match(caddy, /uri strip_prefix \/factory/u);
   assert.doesNotMatch(caddy, /handle_path \/factory\/\*/u);
@@ -179,6 +179,9 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
     );
     const nextConfig = readFileSync(join(reconstruction, "apps", "web", "next.config.ts"), "utf8");
     assert.match(nextConfig, /basePath: '\/factory'/u, "Factory web build must keep the /factory mount");
+    const router = readFileSync(join(reconstruction, "apps", "web", "src", "router.ts"), "utf8");
+    assert.match(router, /pathname\.slice\('\/factory'\.length\)/u, "Factory router must parse mounted paths");
+    assert.match(router, /`\/factory\$\{relativePath\}`/u, "Factory router must build mounted paths");
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }

@@ -1,9 +1,49 @@
 diff --git a/apps/web/next.config.ts b/apps/web/next.config.ts
 --- a/apps/web/next.config.ts
 +++ b/apps/web/next.config.ts
-@@ -158,6 +158,7 @@
- const nextConfig: NextConfig = {
+@@ -158,0 +159 @@ const nextConfig: NextConfig = {
 +  basePath: '/factory',
-   allowedDevOrigins: configuredAllowedDevHosts(),
-   outputFileTracingRoot: WORKSPACE_ROOT,
-   reactStrictMode: true,
+diff --git a/apps/web/src/router.ts b/apps/web/src/router.ts
+--- a/apps/web/src/router.ts
++++ b/apps/web/src/router.ts
+@@ -61 +61,4 @@ export function parseRoute(
+-  const parts = pathname.replace(/\/+$/, '').split('/').filter(Boolean);
++  const relativePathname = factoryEdition && (pathname === '/factory' || pathname.startsWith('/factory/'))
++    ? pathname.slice('/factory'.length) || '/'
++    : pathname;
++  const parts = relativePathname.replace(/\/+$/, '').split('/').filter(Boolean);
+@@ -150 +153 @@ export function parseRoute(
+-export function buildPath(
++function buildRelativePath(
+@@ -186,0 +190,9 @@ export function buildPath(
++export function buildPath(
++  route: Route,
++  factoryEdition = SHINRAI_FACTORY_EDITION,
++): string {
++  const relativePath = buildRelativePath(route, factoryEdition);
++  if (!factoryEdition) return relativePath;
++  return relativePath === '/' ? '/factory/' : `/factory${relativePath}`;
++}
++
+diff --git a/apps/web/tests/factory-edition-router.test.ts b/apps/web/tests/factory-edition-router.test.ts
+--- a/apps/web/tests/factory-edition-router.test.ts
++++ b/apps/web/tests/factory-edition-router.test.ts
+@@ -6,3 +6,3 @@ describe('Factory edition routes', () => {
+-    expect(buildPath({ kind: 'home', view: 'mail' }, true)).toBe('/mail');
+-    expect(buildPath({ kind: 'home', view: 'tasks' }, true)).toBe('/workflows');
+-    expect(buildPath({ kind: 'home', view: 'integrations' }, true)).toBe('/connections');
++    expect(buildPath({ kind: 'home', view: 'mail' }, true)).toBe('/factory/mail');
++    expect(buildPath({ kind: 'home', view: 'tasks' }, true)).toBe('/factory/workflows');
++    expect(buildPath({ kind: 'home', view: 'integrations' }, true)).toBe('/factory/connections');
+@@ -11,0 +12 @@ describe('Factory edition routes', () => {
++    expect(parseRoute('/factory/workflows', true)).toEqual({ kind: 'home', view: 'tasks' });
+@@ -26 +27 @@ describe('Factory edition routes', () => {
+-      expect(buildPath(route, true)).toBe('/');
++      expect(buildPath(route, true)).toBe('/factory/');
+@@ -33,0 +35,6 @@ describe('Factory edition routes', () => {
++    expect(parseRoute('/factory/projects/job-1', true)).toEqual({
++      kind: 'project',
++      projectId: 'job-1',
++      conversationId: null,
++      fileName: null,
++    });

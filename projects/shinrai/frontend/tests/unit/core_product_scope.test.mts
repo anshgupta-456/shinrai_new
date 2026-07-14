@@ -37,7 +37,7 @@ test("shared Core source permits only the Factory session bridge, never Factory 
     assert.deepEqual([...new Set(violations)].sort(), [...FACTORY_SESSION_BRIDGE_FILES].sort());
 });
 
-test("Factory bridge keeps the validated session HttpOnly, secure in production, and path-scoped", () => {
+test("Factory bridge keeps the validated session HttpOnly and secure for same-origin proxy routes", () => {
     const route = readFileSync(
         path.join(frontendRoot, "src/app/api/factory/session/route.ts"),
         "utf8",
@@ -45,7 +45,7 @@ test("Factory bridge keeps the validated session HttpOnly, secure in production,
     assert.match(route, /auth\/factory\/session/u);
     assert.match(route, /httpOnly:\s*true/u);
     assert.match(route, /secure:\s*process\.env\.NODE_ENV === "production"/u);
-    assert.match(route, /path:\s*"\/factory"/u);
+    assert.match(route, /path:\s*"\/"/u);
     assert.doesNotMatch(route, /NEXT_PUBLIC|localStorage|sessionStorage/u);
 });
 

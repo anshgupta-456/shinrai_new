@@ -89,14 +89,34 @@ const nextConfig: NextConfig = {
             ],
             afterFiles: [
                 { source: "/favicon.ico", destination: "/icon" },
-            {
-                source: "/agent/:path*",
-                destination: `${beTarget}/agent/:path*`,
-            },
-            {
-                source: "/health",
-                destination: `${beTarget}/health`,
-            },
+                {
+                    source: "/api/:path*",
+                    has: [{ type: "cookie", key: "__Secure-shinrai-factory-session" }],
+                    destination: `${factoryProxyTarget}/factory/api/:path*`,
+                },
+                {
+                    source: "/artifacts/:path*",
+                    has: [{ type: "cookie", key: "__Secure-shinrai-factory-session" }],
+                    destination: `${factoryProxyTarget}/factory/artifacts/:path*`,
+                },
+                {
+                    source: "/frames/:path*",
+                    has: [{ type: "cookie", key: "__Secure-shinrai-factory-session" }],
+                    destination: `${factoryProxyTarget}/factory/frames/:path*`,
+                },
+                {
+                    source: "/app-icon.png",
+                    has: [{ type: "cookie", key: "__Secure-shinrai-factory-session" }],
+                    destination: `${factoryProxyTarget}/factory/app-icon.png`,
+                },
+                {
+                    source: "/agent/:path*",
+                    destination: `${beTarget}/agent/:path*`,
+                },
+                {
+                    source: "/health",
+                    destination: `${beTarget}/health`,
+                },
             ],
         };
     },

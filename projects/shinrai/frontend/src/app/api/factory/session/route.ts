@@ -40,7 +40,10 @@ export async function POST(request: Request) {
         // Cloudflare terminates TLS before the internal Core FE hop, so the
         // request URL is not a trustworthy indicator of the public scheme.
         secure: process.env.NODE_ENV === "production",
-        path: "/factory",
+        // Open Design's pinned client uses root-relative daemon, artifact,
+        // and frame URLs. Core routes those requests to the isolated Factory
+        // proxy only when this dedicated cookie is present.
+        path: "/",
     });
     response.headers.set("Cache-Control", "no-store");
     return response;
