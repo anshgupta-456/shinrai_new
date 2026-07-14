@@ -1,0 +1,13 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import test from "node:test";
+
+const config = readFileSync(path.join(import.meta.dirname, "../../next.config.ts"), "utf8");
+
+test("Factory launcher remains local while its workspace is privately proxied", () => {
+    assert.match(config, /source:\s*"\/factory\/:path\*"/u);
+    assert.match(config, /destination:\s*`\$\{factoryProxyTarget\}\/factory\/:path\*`/u);
+    assert.match(config, /beforeFiles:/u);
+    assert.match(config, /factory-open-design-proxy:7457/u);
+});

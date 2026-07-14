@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const beTarget = process.env.CORE_API_PROXY_TARGET ?? "http://127.0.0.1:3051";
+const factoryProxyTarget = process.env.FACTORY_PROXY_TARGET ?? "http://factory-open-design-proxy:7457";
 const apiBase = process.env.NEXT_PUBLIC_SHINRAI_API_BASE ?? "";
 const isDev = process.env.NODE_ENV !== "production";
 function originOf(value: string): string {
@@ -64,8 +65,20 @@ const nextConfig: NextConfig = {
         return [{ source: "/(.*)", headers: securityHeaders }];
     },
     async rewrites() {
-        return [
-            { source: "/favicon.ico", destination: "/icon" },
+        return {
+            // The exact /factory route is the Core launcher: it mints the
+            // HttpOnly Factory bridge cookie. Every trailing-slash route is
+            // then served by the isolated Factory proxy on shinrai-net. This
+            // keeps the workflow intact when the edge tunnel's root host rule
+            // would otherwise swallow the Factory path rule.
+            beforeFiles: [
+                {
+                    source: "/factory/:path*",
+                    destination: `${factoryProxyTarget}/factory/:path*`,
+                },
+            ],
+            afterFiles: [
+                { source: "/favicon.ico", destination: "/icon" },
             {
                 source: "/agent/:path*",
                 destination: `${beTarget}/agent/:path*`,
@@ -74,7 +87,8 @@ const nextConfig: NextConfig = {
                 source: "/health",
                 destination: `${beTarget}/health`,
             },
-        ];
+            ],
+        };
     },
 };
 
