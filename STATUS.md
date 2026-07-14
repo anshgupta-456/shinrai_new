@@ -1,8 +1,17 @@
 # STATUS — SHINRAI rebuild · one-glance current state
-> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-07-13
+> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-07-14
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
+**▶ 2026-07-14 FACTORY ACCEPTED MAINLINE ASSEMBLED; SOURCE-VERIFIED, NOT YET DEPLOYED.**
+The clean Open Design baseline plus accepted immutable mail intake, client/project catalog, human-confirmed routing,
+OS-like filing, and crash-atomic promotion are integrated. Local gates pass: Factory Python 72/72, deployment/helper
+Node 13/13, operator 6/6, focused Core auth, project layout, Bash syntax, exact-pin patch reconstruction, and diff checks.
+The release does not claim active GBrain indexing, page understanding, deterministic CAD, quotation, live-provider
+qualification, or canonical WS/browser acceptance. Approval, release-hardening, CI, and the incompatible standalone
+evidence fork remain unmerged until their recorded findings are closed. Current scope and ordered gates:
+`docs/FACTORY-ROADMAP-2026-07-14.md`.
+
 **▶ 2026-07-13 CORE AUTH P1 FOLLOW-UP BUILT; SOURCE-VERIFIED, NOT DEPLOYED.**
 The bootstrap password is now an operator-owned bounded `0600` regular, non-symlink file mounted read-only only into
 `core-be`; environment and rendered Compose carry only its in-container path. The deploy validates `product.env`, the

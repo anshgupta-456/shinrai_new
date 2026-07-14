@@ -15,6 +15,18 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-14 FACTORY ACCEPTED MAINLINE ASSEMBLED; SOURCE-VERIFIED, DEPLOY GATE OPEN.**
+> The clean Factory baseline and independently accepted mail-intake, relational catalog, immutable routing-evidence,
+> and crash-atomic promotion slices are reconstructed in one linear candidate. Open Design remains an unmodified
+> submodule pinned at `4567a0d57557b29eb79ef1f7a40826f2b801d982`; SHINRAI owns four reproducible edition patches.
+> Local gates pass: Factory Python **72/72**, deploy/helper Node **13/13**, operator verifier **6/6**, focused Core auth,
+> project layout, Bash syntax, patch reconstruction, and `git diff --check`. This is an intake-and-filing foundation,
+> not a CAD release. The evidence-frontier fork was not merged because its accepted standalone schema conflicts with
+> the accepted promotion fork; approval, release-hardening, and CI branches also remain unmerged after independent
+> findings. Live Gmail/Graph, active GBrain indexing, page-ordered extraction, deterministic CAD, quotation, canonical
+> WS deploy, restore, and browser acceptance remain gates. Authoritative scope and sequence:
+> `docs/FACTORY-ROADMAP-2026-07-14.md`.
+
 > 🟠 **2026-07-14 PR #25 INDEPENDENT AUTH-BOUNDARY FINDINGS CLOSED; SOURCE-VERIFIED, NOT DEPLOYED.**
 > Runtime shutdown now accepts only `pgrep` status 1 as stopped; status 0 retries and every other status fails closed.
 > Operator bootstrap owns a singleton active principal: first migration revokes all enabled pre-boundary accounts, normal
