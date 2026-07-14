@@ -75,8 +75,12 @@ test("Factory public ingress is Core-session gated at the /factory base path", (
 
   assert.match(caddy, /forward_auth factory-auth-gateway:7461/u);
   assert.match(caddy, /copy_headers X-Shinrai-Operator/u);
-  assert.match(caddy, /handle_path \/factory\/\*/u);
-  assert.doesNotMatch(caddy, /@factory path \/factory \/factory\/\*/u);
+  assert.match(caddy, /@factory_entry path \/factory \/factory\//u);
+  assert.match(caddy, /handle @factory_entry/u);
+  assert.match(caddy, /@factory_internal path \/factory\/_next\/\* \/factory\/api\/\* \/factory\/app-icon\.png/u);
+  assert.match(caddy, /handle @factory_internal/u);
+  assert.match(caddy, /uri strip_prefix \/factory/u);
+  assert.doesNotMatch(caddy, /handle_path \/factory\/\*/u);
   assert.doesNotMatch(caddy, /basic_auth/u);
   assert.match(compose, /factory-auth-gateway:/u);
   assert.match(compose, /FACTORY_AUTH_CORE_SESSION_URL: http:\/\/core-be:3001\/auth\/factory\/session/u);
