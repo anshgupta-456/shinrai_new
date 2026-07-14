@@ -110,6 +110,16 @@ const nextConfig: NextConfig = {
                     destination: `${factoryProxyTarget}/factory/app-icon.png`,
                 },
                 {
+                    source: "/agent-icons/:path*",
+                    has: [{ type: "cookie", key: "__Secure-shinrai-factory-session" }],
+                    destination: `${factoryProxyTarget}/factory/agent-icons/:path*`,
+                },
+                {
+                    source: "/remixicon.woff2",
+                    has: [{ type: "cookie", key: "__Secure-shinrai-factory-session" }],
+                    destination: `${factoryProxyTarget}/factory/remixicon.woff2`,
+                },
+                {
                     source: "/agent/:path*",
                     destination: `${beTarget}/agent/:path*`,
                 },

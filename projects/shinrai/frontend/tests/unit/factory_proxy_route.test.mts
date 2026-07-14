@@ -16,4 +16,6 @@ test("Factory launcher remains local while its workspace is privately proxied", 
     assert.match(config, /source:\s*"\/api\/:path\*"[\s\S]*destination:\s*`\$\{factoryProxyTarget\}\/factory\/api\/:path\*`/u);
     assert.match(config, /source:\s*"\/artifacts\/:path\*"[\s\S]*destination:\s*`\$\{factoryProxyTarget\}\/factory\/artifacts\/:path\*`/u);
     assert.match(config, /source:\s*"\/frames\/:path\*"[\s\S]*destination:\s*`\$\{factoryProxyTarget\}\/factory\/frames\/:path\*`/u);
+    assert.match(config, /source:\s*"\/agent-icons\/:path\*"[\s\S]*destination:\s*`\$\{factoryProxyTarget\}\/factory\/agent-icons\/:path\*`/u);
+    assert.match(config, /source:\s*"\/remixicon\.woff2"[\s\S]*destination:\s*`\$\{factoryProxyTarget\}\/factory\/remixicon\.woff2`/u);
 });

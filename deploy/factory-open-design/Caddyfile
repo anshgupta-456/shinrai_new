@@ -32,7 +32,7 @@
 		reverse_proxy core-fe:3137
 	}
 
-	@factory_internal path /factory/_next/* /factory/api/* /factory/artifacts/* /factory/frames/* /factory/app-icon.png
+	@factory_internal path /factory/_next/* /factory/api/* /factory/artifacts/* /factory/frames/* /factory/app-icon.png /factory/agent-icons/* /factory/remixicon.woff2
 	handle @factory_internal {
 		uri strip_prefix /factory
 		forward_auth factory-auth-gateway:7461 {
