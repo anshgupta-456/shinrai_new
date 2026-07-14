@@ -61,6 +61,10 @@ const nextConfig: NextConfig = {
     output: "standalone",
     reactStrictMode: true,
     poweredByHeader: false,
+    // /factory is the Core cookie bridge, while /factory/ belongs to the
+    // standalone Factory workspace. Do not collapse those two paths before
+    // the private rewrite below can route the authenticated request.
+    skipTrailingSlashRedirect: true,
     async headers() {
         return [{ source: "/(.*)", headers: securityHeaders }];
     },

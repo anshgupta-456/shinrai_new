@@ -10,4 +10,5 @@ test("Factory launcher remains local while its workspace is privately proxied", 
     assert.match(config, /destination:\s*`\$\{factoryProxyTarget\}\/factory\/:path\*`/u);
     assert.match(config, /beforeFiles:/u);
     assert.match(config, /factory-open-design-proxy:7457/u);
+    assert.match(config, /skipTrailingSlashRedirect:\s*true/u);
 });
