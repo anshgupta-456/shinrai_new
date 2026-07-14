@@ -1,7 +1,7 @@
 FROM python:3.13-alpine
 
-RUN addgroup -S shinrai \
-    && adduser -S -G shinrai -h /app shinrai \
+RUN addgroup -S -g 1001 shinrai \
+    && adduser -S -D -H -u 1001 -G shinrai shinrai \
     && mkdir -p /data \
     && chown shinrai:shinrai /data
 
