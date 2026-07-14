@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,6 +67,8 @@ test("renders the trusted interactive template and escapes untrusted drawing tex
     assert.doesNotMatch(html, /confirmAll|operator-confirmation|concept_only/u);
     assert.match(html, /editable_review/u);
     assert.match(html, /non_manufacturing/u);
+    assert.match(html, /data:image\/png;base64,cG5n/u);
+    assert.doesNotMatch(html, /\.factory\/pages\/drawing-001\/page-001\.png/u);
   });
 });
 
@@ -146,5 +148,20 @@ test("accepts supported source image formats and rejects missing or non-zero-pad
     const missing = render(project);
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /source page does not exist/u);
+  });
+});
+
+test("rejects a symlinked source page instead of embedding its target", async () => {
+  await withProject(async (project) => {
+    const pagePath = join(project, ".factory/pages/drawing-001/page-001.png");
+    const targetPath = join(project, ".factory/pages/drawing-001/target.png");
+    await rm(pagePath);
+    await writeFile(targetPath, "target", "utf8");
+    await symlink(targetPath, pagePath);
+    await writeFile(join(project, ".factory/review-data.json"), JSON.stringify(baseReviewData()), "utf8");
+
+    const result = render(project);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /source page must be a regular project file/u);
   });
 });

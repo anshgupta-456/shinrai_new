@@ -1,12 +1,21 @@
 #!/usr/bin/env node
 
-import { lstat, mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, readFile, rename, writeFile } from "node:fs/promises";
+import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const START_MARKER = "    // SHINRAI_REVIEW_DATA_START\n";
 const END_MARKER = "    // SHINRAI_REVIEW_DATA_END\n";
 const ALLOWED_STATES = new Set(["pending"]);
+const MAX_SOURCE_PAGE_BYTES = 20 * 1024 * 1024;
+const MAX_EMBEDDED_SOURCE_BYTES = 64 * 1024 * 1024;
+const SOURCE_IMAGE_MIME = new Map([
+  [".jpg", "image/jpeg"],
+  [".jpeg", "image/jpeg"],
+  [".png", "image/png"],
+  [".webp", "image/webp"],
+]);
 
 function fail(message) {
   process.stderr.write(`[shinrai-review-renderer] ${message}\n`);
@@ -90,8 +99,10 @@ function resolveInsideProject(pathValue, label) {
   return absolute;
 }
 
-async function validateSourcePages(data) {
+async function embedSourcePages(data) {
   const seen = new Set();
+  const embeddedPages = [];
+  let totalBytes = 0;
   for (let index = 0; index < data.pages.length; index += 1) {
     const src = data.pages[index].src;
     if (!/^\.factory\/pages\/[^/]+\/page-\d{3}\.(?:png|jpe?g|webp)$/iu.test(src)) {
@@ -110,7 +121,33 @@ async function validateSourcePages(data) {
     if (sourceStat.isSymbolicLink() || !sourceStat.isFile()) {
       fail(`source page must be a regular project file: ${src}`);
     }
+    if (sourceStat.size <= 0 || sourceStat.size > MAX_SOURCE_PAGE_BYTES) {
+      fail(`source page size is outside the supported range: ${src}`);
+    }
+
+    let sourceHandle;
+    try {
+      sourceHandle = await open(sourcePath, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const openedStat = await sourceHandle.stat();
+      if (!openedStat.isFile() || openedStat.dev !== sourceStat.dev || openedStat.ino !== sourceStat.ino) {
+        fail(`source page changed during validation: ${src}`);
+      }
+      totalBytes += openedStat.size;
+      if (totalBytes > MAX_EMBEDDED_SOURCE_BYTES) {
+        fail("source pages exceed the maximum embedded review size");
+      }
+      const mime = SOURCE_IMAGE_MIME.get(extname(src).toLowerCase());
+      if (!mime) fail(`source page has an unsupported image extension: ${src}`);
+      const bytes = await sourceHandle.readFile();
+      embeddedPages.push({ ...data.pages[index], src: `data:${mime};base64,${bytes.toString("base64")}` });
+    } catch (error) {
+      if (error?.code === "ELOOP") fail(`source page must not be a symlink: ${src}`);
+      throw error;
+    } finally {
+      await sourceHandle?.close();
+    }
   }
+  return { ...data, pages: embeddedPages };
 }
 
 function serializeForInlineScript(value) {
@@ -137,7 +174,7 @@ try {
   fail(`could not read valid JSON from ${args.data}: ${error.message}`);
 }
 validateReviewData(reviewData);
-await validateSourcePages(reviewData);
+const renderedReviewData = await embedSourcePages(reviewData);
 
 const template = await readFile(templatePath, "utf8");
 const start = template.indexOf(START_MARKER);
@@ -146,7 +183,7 @@ if (start < 0 || end < 0 || end <= start) fail("template review-data markers are
 
 const prefix = template.slice(0, start + START_MARKER.length);
 const suffix = template.slice(end);
-const rendered = `${prefix}    const reviewData = ${serializeForInlineScript(reviewData)};\n${suffix}`;
+const rendered = `${prefix}    const reviewData = ${serializeForInlineScript(renderedReviewData)};\n${suffix}`;
 const temporaryPath = `${outputPath}.tmp-${process.pid}`;
 
 await mkdir(dirname(outputPath), { recursive: true });
