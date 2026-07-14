@@ -262,6 +262,32 @@ if [[ "$healthy" -ne 1 ]]; then
   die "health check timed out"
 fi
 
+mail_ready=0
+mail_ready_payload=""
+for _ in $(seq 1 60); do
+  mail_ready_payload="$(
+    docker exec shinrai-factory-mail-intake \
+      wget -qO- http://127.0.0.1:7460/ready 2>/dev/null || true
+  )"
+  if FACTORY_MAIL_READY_PAYLOAD="$mail_ready_payload" node -e '
+    try {
+      const payload = JSON.parse(process.env.FACTORY_MAIL_READY_PAYLOAD || "{}");
+      if (payload.ready !== true) process.exit(1);
+    } catch {
+      process.exit(1);
+    }
+  '; then
+    mail_ready=1
+    break
+  fi
+  sleep 2
+done
+
+if [[ "$mail_ready" -ne 1 ]]; then
+  docker logs --tail 80 shinrai-factory-mail-intake >&2 || true
+  die "mail intake readiness check timed out: $mail_ready_payload"
+fi
+
 identity_html="$(docker exec shinrai-factory-open-design node -e '
   fetch("http://127.0.0.1:7456/")
     .then((response) => {

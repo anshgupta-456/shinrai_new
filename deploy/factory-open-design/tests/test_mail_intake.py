@@ -3126,6 +3126,51 @@ class MailStoreTests(unittest.TestCase):
         self.assertEqual(self.store.status()["evidenceOrphans"]["count"], 0)
         self.assert_message_not_exposed(self.store, message_id)
 
+    def test_detached_snapshot_normalizes_legacy_read_only_database_modes(self) -> None:
+        for mode in (0o640, 0o644):
+            with self.subTest(mode=oct(mode)), tempfile.TemporaryDirectory() as temporary:
+                store = MailStore(temporary)
+                store.close()
+                database_path = Path(temporary) / "mail.sqlite3"
+                database_path.chmod(mode)
+
+                report = inspect_evidence_orphans_offline(
+                    temporary,
+                    snapshot_copy=True,
+                )
+
+                self.assertEqual(
+                    report["format"],
+                    "factory-mail-orphan-inventory-v1",
+                )
+                self.assertEqual(stat.S_IMODE(database_path.stat().st_mode), 0o600)
+
+    def test_detached_snapshot_normalizes_legacy_evidence_directory_modes(self) -> None:
+        for mode in (0o750, 0o755):
+            with self.subTest(mode=oct(mode)), tempfile.TemporaryDirectory() as temporary:
+                store = MailStore(temporary)
+                store.close()
+                evidence_roots = (
+                    Path(temporary) / "raw",
+                    Path(temporary) / "attachments",
+                )
+                for evidence_root in evidence_roots:
+                    evidence_root.mkdir(mode=0o700)
+                    evidence_root.chmod(mode)
+
+                report = inspect_evidence_orphans_offline(
+                    temporary,
+                    snapshot_copy=True,
+                )
+
+                self.assertEqual(report["evidenceOrphans"]["state"], "clean")
+                self.assertEqual(report["evidenceOrphans"]["unsafeCount"], 0)
+                for evidence_root in evidence_roots:
+                    self.assertEqual(
+                        stat.S_IMODE(evidence_root.stat().st_mode),
+                        0o700,
+                    )
+
     def test_offline_reconcile_rejects_backup_after_catalog_state_changes(self) -> None:
         raw = sample_mail(subject="Full database backup binding")
         original_boundary = self.store._initial_evidence_boundary
@@ -5685,7 +5730,7 @@ class MailStoreMigrationTests(unittest.TestCase):
                 else:
                     path.touch(mode=0o600)
                 if unsafe_kind == "permissions":
-                    path.chmod(0o640)
+                    path.chmod(0o666)
                 elif unsafe_kind == "link-count":
                     os.link(path, parent_path / "mail-hardlink.sqlite3")
 
@@ -6042,6 +6087,153 @@ class MailStoreMigrationTests(unittest.TestCase):
                 resumed._validate_integrated_schema()
             finally:
                 resumed.close()
+
+    def test_legacy_read_only_database_modes_normalize_before_main_migration(self) -> None:
+        for mode in (0o640, 0o644):
+            with self.subTest(mode=oct(mode)), tempfile.TemporaryDirectory() as temporary:
+                create_current_main_promotion_database(temporary)
+                database_path = Path(temporary) / "mail.sqlite3"
+                database_path.chmod(mode)
+
+                store = MailStore(temporary)
+                try:
+                    self.assertEqual(
+                        store._db.execute("PRAGMA user_version").fetchone()[0],
+                        INTEGRATED_MAIL_SCHEMA_VERSION,
+                    )
+                    self.assertEqual(
+                        stat.S_IMODE(database_path.stat().st_mode),
+                        0o600,
+                    )
+                finally:
+                    store.close()
+
+    def test_legacy_evidence_directory_modes_normalize_before_main_migration(self) -> None:
+        for mode in (0o750, 0o755):
+            with self.subTest(mode=oct(mode)), tempfile.TemporaryDirectory() as temporary:
+                create_current_main_promotion_database(temporary)
+                evidence_roots = (
+                    Path(temporary) / "raw",
+                    Path(temporary) / "attachments",
+                )
+                for evidence_root in evidence_roots:
+                    evidence_root.mkdir(mode=0o700)
+                    evidence_root.chmod(mode)
+
+                store = MailStore(temporary)
+                try:
+                    self.assertEqual(
+                        store._db.execute("PRAGMA user_version").fetchone()[0],
+                        INTEGRATED_MAIL_SCHEMA_VERSION,
+                    )
+                    self.assertEqual(store.status()["evidenceOrphans"]["unsafeCount"], 0)
+                    for evidence_root in evidence_roots:
+                        self.assertEqual(
+                            stat.S_IMODE(evidence_root.stat().st_mode),
+                            0o700,
+                        )
+                finally:
+                    store.close()
+
+    def test_writable_legacy_evidence_directory_mode_fails_closed(self) -> None:
+        for evidence_name in ("raw", "attachments"):
+            with self.subTest(evidence_name=evidence_name), tempfile.TemporaryDirectory() as temporary:
+                create_current_main_promotion_database(temporary)
+                evidence_root = Path(temporary) / evidence_name
+                evidence_root.mkdir(mode=0o700)
+                evidence_root.chmod(0o777)
+
+                with self.assertRaisesRegex(
+                    IntakeError,
+                    f"legacy {evidence_name} evidence directory.*unsafe",
+                ):
+                    MailStore(temporary)
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symbolic links are unavailable")
+    def test_legacy_evidence_directory_normalization_rejects_path_replacement(self) -> None:
+        with tempfile.TemporaryDirectory() as parent:
+            data = Path(parent) / "data"
+            data.mkdir(mode=0o700)
+            create_current_main_promotion_database(data)
+            raw = data / "raw"
+            raw.mkdir(mode=0o700)
+            raw.chmod(0o755)
+            raw_identity = (raw.stat().st_dev, raw.stat().st_ino)
+            retired = data / "retired-raw"
+            external = Path(parent) / "external"
+            external.mkdir(mode=0o700)
+            external_mode = stat.S_IMODE(external.stat().st_mode)
+            original_fchmod = mail_intake_module.os.fchmod
+            replaced = False
+
+            def replace_after_normalization(fd: int, mode: int) -> None:
+                nonlocal replaced
+                original_fchmod(fd, mode)
+                descriptor = os.fstat(fd)
+                if (
+                    not replaced
+                    and stat.S_ISDIR(descriptor.st_mode)
+                    and (descriptor.st_dev, descriptor.st_ino) == raw_identity
+                ):
+                    replaced = True
+                    raw.rename(retired)
+                    raw.symlink_to(external, target_is_directory=True)
+
+            with patch.object(
+                mail_intake_module.os,
+                "fchmod",
+                side_effect=replace_after_normalization,
+            ):
+                with self.assertRaisesRegex(
+                    IntakeError,
+                    "legacy raw evidence directory.*changed",
+                ):
+                    MailStore(data)
+            self.assertTrue(replaced)
+            self.assertEqual(stat.S_IMODE(external.stat().st_mode), external_mode)
+
+    @unittest.skipUnless(hasattr(os, "symlink"), "symbolic links are unavailable")
+    def test_legacy_mode_normalization_rejects_path_replacement(self) -> None:
+        with tempfile.TemporaryDirectory() as parent:
+            data = Path(parent) / "data"
+            data.mkdir(mode=0o700)
+            create_current_main_promotion_database(data)
+            database_path = data / "mail.sqlite3"
+            database_path.chmod(0o644)
+            database_identity = (
+                database_path.stat().st_dev,
+                database_path.stat().st_ino,
+            )
+            retired = data / "retired-mail.sqlite3"
+            external = Path(parent) / "external.sqlite3"
+            external.write_bytes(b"external database must remain untouched")
+            external.chmod(0o600)
+            external_before = external.read_bytes()
+            original_fchmod = mail_intake_module.os.fchmod
+            replaced = False
+
+            def replace_after_normalization(fd: int, mode: int) -> None:
+                nonlocal replaced
+                original_fchmod(fd, mode)
+                descriptor = os.fstat(fd)
+                if (
+                    not replaced
+                    and (descriptor.st_dev, descriptor.st_ino) == database_identity
+                ):
+                    replaced = True
+                    database_path.rename(retired)
+                    database_path.symlink_to(external)
+
+            with patch.object(
+                mail_intake_module.os,
+                "fchmod",
+                side_effect=replace_after_normalization,
+            ):
+                with self.assertRaisesRegex(IntakeError, "mail database.*unsafe"):
+                    MailStore(data)
+            self.assertTrue(replaced)
+            self.assertEqual(external.read_bytes(), external_before)
+            self.assertEqual(stat.S_IMODE(external.stat().st_mode), 0o600)
 
     def test_evidence_migration_is_idempotent_across_restart(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
