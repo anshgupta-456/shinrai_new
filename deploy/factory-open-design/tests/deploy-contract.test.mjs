@@ -75,8 +75,10 @@ test("Factory public ingress is Core-session gated at the /factory base path", (
 
   assert.match(caddy, /forward_auth factory-auth-gateway:7461/u);
   assert.match(caddy, /copy_headers X-Shinrai-Operator/u);
+  assert.match(caddy, /@factory_entry_session \{[\s\S]*path \/factory \/factory\/[\s\S]*__Secure-shinrai-factory-session=/u);
+  assert.match(caddy, /handle @factory_entry_session/u);
   assert.match(caddy, /@factory_entry path \/factory \/factory\//u);
-  assert.match(caddy, /handle @factory_entry/u);
+  assert.match(caddy, /reverse_proxy core-fe:3137/u);
   assert.match(caddy, /@factory_internal path \/factory\/_next\/\* \/factory\/api\/\* \/factory\/app-icon\.png/u);
   assert.match(caddy, /handle @factory_internal/u);
   assert.match(caddy, /uri strip_prefix \/factory/u);
@@ -84,6 +86,7 @@ test("Factory public ingress is Core-session gated at the /factory base path", (
   assert.doesNotMatch(caddy, /basic_auth/u);
   assert.match(compose, /factory-auth-gateway:/u);
   assert.match(compose, /FACTORY_AUTH_CORE_SESSION_URL: http:\/\/core-be:3001\/auth\/factory\/session/u);
+  assert.match(tunnel, /path: \^\/factory\$/u);
   assert.match(tunnel, /path: \^\/factory\/\.\*\$/u);
   assert.doesNotMatch(tunnel, /hostname: factory\.shristyverse\.com/u);
   assert.match(gateway, /__Secure-shinrai-factory-session/u);
