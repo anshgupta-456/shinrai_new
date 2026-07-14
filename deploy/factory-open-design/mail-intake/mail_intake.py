@@ -18,8 +18,10 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 import unicodedata
 import uuid
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -29,7 +31,7 @@ from email.parser import BytesParser
 from email.utils import getaddresses, parsedate_to_datetime
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import Callable, Iterable, Protocol
+from typing import Callable, Iterable, Protocol, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
@@ -38,39 +40,717 @@ MAX_RAW_BYTES = 20 * 1024 * 1024
 MAX_BODY_CHARS = 200_000
 MAX_ATTACHMENTS = 32
 MAX_FETCH_PER_SYNC = 40
-CATALOG_ID_RE = re.compile(r"^(cli|prj|case)_[0-9a-f]{32}$")
-SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
-STORE_EVIDENCE_SCHEMA_VERSION = 3
-ROUTING_CONFIRMATION_ENVELOPE_VERSION = 2
-PROMOTION_EVIDENCE_VERSION = 1
-PROMOTION_MANIFEST_VERSION = 2
-PROMOTION_INTENT_ENVELOPE_VERSION = 1
-PROMOTION_JOURNAL_EVENT_VERSION = 1
-PROMOTION_RECOVERY_RECORD_VERSION = 1
-AUDIT_EVENT_ENVELOPE_VERSION = 1
-ROUTING_CONFIRMATION_ACTION = "confirm_project_routing"
-PROMOTION_ACTION = "promote_confirmed_routing"
-PROMOTION_INTENT_ACTION = "publish_confirmed_promotion"
-PROMOTION_STAGING_ROOT = ".promotion-staging"
-PROMOTION_QUARANTINE_ROOT = ".promotion-quarantine"
-PROMOTION_LEASE_FILE = ".promotion.lock"
-PROMOTION_FILE_MODE = 0o400
-PROMOTION_DIRECTORY_MODE = 0o700
-PROMOTION_SEALED_DIRECTORY_MODE = 0o500
-PROMOTION_STATES = frozenset(
-    {"prepared", "files_published", "committed", "aborted", "quarantined"}
+MAIL_SCHEMA_VERSION = 3
+SUPPORTED_MAIL_SCHEMA_VERSIONS = frozenset(range(MAIL_SCHEMA_VERSION + 1))
+INTEGRATED_MAIL_SCHEMA_VERSION = 4
+INTEGRATED_MAIL_SCHEMA_SHA256 = (
+    "db4dbf209e072f022e672e5960328b0933c1962c8ca01110313a0a1db62e8fd9"
 )
-PROMOTION_TRANSITIONS = frozenset(
+INTEGRATED_MAIL_SCHEMA_SHA256S = frozenset(
     {
-        (None, "prepared"),
-        ("prepared", "files_published"),
-        ("prepared", "aborted"),
-        ("prepared", "quarantined"),
-        ("files_published", "committed"),
-        ("files_published", "quarantined"),
+        INTEGRATED_MAIL_SCHEMA_SHA256,
+        "8072c48c8c63a48aba307c6a0a55a89a5336d7ee857955dfb493bd8131efa41b",
+        "7ac369bdda639946c42ed5279a716f8e9294f40bc580d1f1223db6458e66735f",
+        "da0ea94ac5c1bdcf5991c02bce59da751c53184b73485464184aaf8beb87c894",
+        "3eec87158a3e543b957fc529509dbb82b1d758c636edc949e91e7981e2bfbcb1",
     }
 )
-ACTOR_PRINCIPAL_RE = re.compile(r"^basic:[A-Za-z0-9][A-Za-z0-9._@+\-]{0,127}$")
+EMPTY_LEGACY_PROMOTION_SCHEMA_SHA256 = (
+    "619b6aa281721afe0e87896e73462835d9a69ecfda3184800f7bdd60476627d8"
+)
+CURRENT_MAIN_PROMOTION_SCHEMA_SHA256 = (
+    "f6620f35262429edb81ef88fff5e2cadd6f5c9221c9411b32c212b7395a7898e"
+)
+GMAIL_CURSOR_VERSION = 3
+GMAIL_MAX_PENDING_MESSAGES = 10_000
+GMAIL_MAX_TOKEN_FINGERPRINTS = 64
+GMAIL_MAX_RECOVERY_RESTARTS = 3
+GMAIL_MAX_PAGES_PER_GENERATION = 10_000
+GMAIL_MAIL_POLICY = "all-mail-bootstrap+all-message-history-v2"
+IMAP_INITIAL_CURSOR_GENERATION = 1
+IMAP_MAX_UID = (1 << 32) - 1
+IMAP_MAX_UID_ATTEMPTS = 3
+IMAP_MAX_UNRESOLVED_PER_SYNC = 20
+IMAP_MAX_RECOVERY_UIDS = 100
+IMAP_OPERATOR_REQUEUE_REASON = "operator recovery requested"
+INITIAL_EVIDENCE_ORPHAN_MAX_COUNT = 1024
+INITIAL_EVIDENCE_ORPHAN_MAX_BYTES = 1024 * 1024 * 1024
+INITIAL_EVIDENCE_ORPHAN_WARNING_COUNT = 768
+INITIAL_EVIDENCE_ORPHAN_WARNING_BYTES = 768 * 1024 * 1024
+INITIAL_EVIDENCE_ORPHAN_SCAN_MAX_ENTRIES = 100_000
+INITIAL_EVIDENCE_MIN_FREE_BYTES = 512 * 1024 * 1024
+_MAIL_TABLE_DDL = {
+    "mailbox_state": """
+        CREATE TABLE mailbox_state (
+            mailbox_id TEXT PRIMARY KEY,
+            uid_validity INTEGER,
+            last_uid INTEGER NOT NULL DEFAULT 0,
+            cursor_generation INTEGER NOT NULL DEFAULT 0,
+            bootstrap_complete INTEGER NOT NULL DEFAULT 0
+                CHECK(bootstrap_complete IN (0, 1)),
+            reconcile_required INTEGER NOT NULL DEFAULT 0
+                CHECK(reconcile_required IN (0, 1)),
+            last_sync_at TEXT,
+            last_error TEXT
+        )
+    """,
+    "messages": """
+        CREATE TABLE messages (
+            id TEXT PRIMARY KEY,
+            dedupe_key TEXT NOT NULL UNIQUE,
+            source TEXT NOT NULL,
+            mailbox_id TEXT NOT NULL,
+            uid_validity INTEGER,
+            uid INTEGER,
+            provider_message_key TEXT,
+            message_id_header TEXT NOT NULL,
+            raw_sha256 TEXT NOT NULL,
+            raw_path TEXT NOT NULL,
+            received_at TEXT NOT NULL,
+            sent_at TEXT NOT NULL,
+            from_json TEXT NOT NULL,
+            to_json TEXT NOT NULL,
+            cc_json TEXT NOT NULL,
+            subject TEXT NOT NULL,
+            body_text TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'new'
+                CHECK(status IN ('new', 'promoted')),
+            project_id TEXT,
+            created_at TEXT NOT NULL,
+            promoted_at TEXT
+        )
+    """,
+    "attachments": """
+        CREATE TABLE attachments (
+            id TEXT PRIMARY KEY,
+            message_id TEXT NOT NULL
+                REFERENCES messages(id) ON DELETE CASCADE,
+            ordinal INTEGER NOT NULL,
+            original_name TEXT NOT NULL,
+            stored_name TEXT NOT NULL,
+            mime_type TEXT NOT NULL,
+            disposition TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            sha256 TEXT NOT NULL,
+            path TEXT NOT NULL,
+            UNIQUE(message_id, ordinal)
+        )
+    """,
+    "rejections": """
+        CREATE TABLE rejections (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            mailbox_id TEXT NOT NULL,
+            uid_validity INTEGER NOT NULL,
+            uid INTEGER NOT NULL,
+            reason TEXT NOT NULL,
+            size INTEGER,
+            created_at TEXT NOT NULL,
+            UNIQUE(mailbox_id, uid_validity, uid)
+        )
+    """,
+    "imap_unresolved_uids": """
+        CREATE TABLE imap_unresolved_uids (
+            mailbox_id TEXT NOT NULL,
+            uid_validity INTEGER NOT NULL,
+            uid INTEGER NOT NULL CHECK(uid BETWEEN 1 AND 4294967295),
+            status TEXT NOT NULL
+                CHECK(status IN ('pending', 'quarantined', 'resolved', 'vanished')),
+            failure_kind TEXT NOT NULL
+                CHECK(failure_kind IN ('transient', 'permanent')),
+            attempts INTEGER NOT NULL CHECK(attempts >= 1),
+            size INTEGER,
+            first_seen_at TEXT NOT NULL,
+            last_attempt_at TEXT NOT NULL,
+            resolved_at TEXT,
+            last_error TEXT NOT NULL,
+            PRIMARY KEY(mailbox_id, uid_validity, uid)
+        )
+    """,
+    "provider_cursors": """
+        CREATE TABLE provider_cursors (
+            provider TEXT NOT NULL,
+            account_id TEXT NOT NULL,
+            cursor TEXT,
+            health_status TEXT NOT NULL DEFAULT 'healthy'
+                CHECK(health_status IN ('healthy', 'recovering', 'unhealthy', 'error')),
+            error_count INTEGER NOT NULL DEFAULT 0 CHECK(error_count >= 0),
+            last_sync_at TEXT,
+            last_error TEXT,
+            PRIMARY KEY(provider, account_id)
+        )
+    """,
+    "clients": """
+        CREATE TABLE clients (
+            id TEXT PRIMARY KEY,
+            slug TEXT NOT NULL UNIQUE,
+            display_name TEXT NOT NULL,
+            legal_name TEXT,
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK(status IN ('active', 'inactive')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """,
+    "client_identities": """
+        CREATE TABLE client_identities (
+            id TEXT PRIMARY KEY,
+            client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL CHECK(kind IN ('email', 'domain')),
+            value TEXT NOT NULL,
+            verified INTEGER NOT NULL DEFAULT 1 CHECK(verified IN (0, 1)),
+            source TEXT NOT NULL DEFAULT 'operator',
+            created_at TEXT NOT NULL,
+            UNIQUE(kind, value)
+        )
+    """,
+    "projects": """
+        CREATE TABLE projects (
+            id TEXT PRIMARY KEY,
+            client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
+            slug TEXT NOT NULL,
+            name TEXT NOT NULL,
+            code TEXT,
+            status TEXT NOT NULL DEFAULT 'active'
+                CHECK(status IN ('provisional', 'active', 'closed')),
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(client_id, slug),
+            UNIQUE(client_id, code)
+        )
+    """,
+    "project_aliases": """
+        CREATE TABLE project_aliases (
+            id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            kind TEXT NOT NULL CHECK(kind IN ('code', 'name', 'po', 'rfq', 'alias')),
+            value TEXT NOT NULL,
+            normalized_value TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            UNIQUE(project_id, kind, normalized_value)
+        )
+    """,
+    "intake_cases": """
+        CREATE TABLE intake_cases (
+            id TEXT PRIMARY KEY,
+            message_id TEXT NOT NULL UNIQUE
+                REFERENCES messages(id) ON DELETE RESTRICT,
+            status TEXT NOT NULL DEFAULT 'needs_routing_review'
+                CHECK(status IN ('needs_routing_review', 'assigned', 'promoted')),
+            client_id TEXT REFERENCES clients(id) ON DELETE RESTRICT,
+            project_id TEXT REFERENCES projects(id) ON DELETE RESTRICT,
+            route_hash TEXT,
+            version INTEGER NOT NULL DEFAULT 1,
+            assigned_by TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            promoted_at TEXT,
+            catalog_hash TEXT
+        )
+    """,
+    "routing_candidates": """
+        CREATE TABLE routing_candidates (
+            case_id TEXT NOT NULL REFERENCES intake_cases(id) ON DELETE CASCADE,
+            candidate_key TEXT NOT NULL,
+            client_id TEXT REFERENCES clients(id) ON DELETE CASCADE,
+            project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+            score INTEGER NOT NULL,
+            evidence_json TEXT NOT NULL,
+            route_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            PRIMARY KEY(case_id, candidate_key)
+        )
+    """,
+    "promotions": """
+        CREATE TABLE promotions (
+            id TEXT PRIMARY KEY,
+            case_id TEXT NOT NULL UNIQUE
+                REFERENCES intake_cases(id) ON DELETE RESTRICT,
+            message_id TEXT NOT NULL UNIQUE
+                REFERENCES messages(id) ON DELETE RESTRICT,
+            client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+            canonical_path TEXT NOT NULL UNIQUE,
+            manifest_sha256 TEXT NOT NULL,
+            route_hash TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+    """,
+    "evidence_index_queue": """
+        CREATE TABLE evidence_index_queue (
+            id TEXT PRIMARY KEY,
+            case_id TEXT NOT NULL UNIQUE
+                REFERENCES intake_cases(id) ON DELETE RESTRICT,
+            client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
+            project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+            source_sha256 TEXT NOT NULL,
+            metadata_json TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'queued'
+                CHECK(status IN ('queued', 'processing', 'indexed', 'failed')),
+            attempts INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            last_error TEXT
+        )
+    """,
+    "audit_events": """
+        CREATE TABLE audit_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            event_type TEXT NOT NULL,
+            entity_type TEXT NOT NULL,
+            entity_id TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+    """,
+}
+
+_MAIL_INDEX_DDL = {
+    "messages_received_idx": """
+        CREATE INDEX messages_received_idx
+            ON messages(received_at DESC, id DESC)
+    """,
+    "imap_unresolved_status_idx": """
+        CREATE INDEX imap_unresolved_status_idx
+            ON imap_unresolved_uids(mailbox_id, uid_validity, status, uid)
+    """,
+    "project_alias_value_idx": """
+        CREATE INDEX project_alias_value_idx
+            ON project_aliases(normalized_value, project_id)
+    """,
+    "audit_entity_idx": """
+        CREATE INDEX audit_entity_idx
+            ON audit_events(entity_type, entity_id, id)
+    """,
+}
+_MAIL_INDEX_TABLES = {
+    "messages_received_idx": "messages",
+    "imap_unresolved_status_idx": "imap_unresolved_uids",
+    "project_alias_value_idx": "project_aliases",
+    "audit_entity_idx": "audit_events",
+}
+
+_MAIL_LEGACY_TABLE_DDL = {
+    "mailbox_state_v0": """
+        CREATE TABLE mailbox_state (
+            mailbox_id TEXT PRIMARY KEY,
+            uid_validity INTEGER,
+            last_uid INTEGER NOT NULL DEFAULT 0,
+            last_sync_at TEXT,
+            last_error TEXT
+        )
+    """,
+    "mailbox_state_v2": """
+        CREATE TABLE mailbox_state (
+            mailbox_id TEXT PRIMARY KEY,
+            uid_validity INTEGER,
+            last_uid INTEGER NOT NULL DEFAULT 0,
+            cursor_generation INTEGER NOT NULL DEFAULT 0,
+            bootstrap_complete INTEGER NOT NULL DEFAULT 0
+                CHECK(bootstrap_complete IN (0, 1)),
+            last_sync_at TEXT,
+            last_error TEXT
+        )
+    """,
+    "messages_v0": _MAIL_TABLE_DDL["messages"].replace(
+        "            provider_message_key TEXT,\n", ""
+    ),
+    "provider_cursors_v1": """
+        CREATE TABLE provider_cursors (
+            provider TEXT NOT NULL,
+            account_id TEXT NOT NULL,
+            cursor TEXT,
+            last_sync_at TEXT,
+            last_error TEXT,
+            PRIMARY KEY(provider, account_id)
+        )
+    """,
+    "intake_cases_v1": _MAIL_TABLE_DDL["intake_cases"].replace(
+        ",\n            catalog_hash TEXT", ""
+    ),
+}
+
+
+def _released_schema(
+    *,
+    tables: Iterable[str],
+    overrides: dict[str, str] | None = None,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    table_names = tuple(tables)
+    replacements = overrides or {}
+    table_sql = tuple(replacements.get(name, _MAIL_TABLE_DDL[name]) for name in table_names)
+    index_sql = tuple(
+        sql
+        for name, sql in _MAIL_INDEX_DDL.items()
+        if _MAIL_INDEX_TABLES[name] in table_names
+    )
+    return table_sql, index_sql
+
+
+_MAIL_SCHEMA_V0_BASE = _released_schema(
+    tables=("mailbox_state", "messages", "attachments", "rejections"),
+    overrides={
+        "mailbox_state": _MAIL_LEGACY_TABLE_DDL["mailbox_state_v0"],
+        "messages": _MAIL_LEGACY_TABLE_DDL["messages_v0"],
+    },
+)
+_MAIL_SCHEMA_V1 = _released_schema(
+    tables=tuple(name for name in _MAIL_TABLE_DDL if name != "imap_unresolved_uids"),
+    overrides={
+        "mailbox_state": _MAIL_LEGACY_TABLE_DDL["mailbox_state_v0"],
+        "provider_cursors": _MAIL_LEGACY_TABLE_DDL["provider_cursors_v1"],
+        "intake_cases": _MAIL_LEGACY_TABLE_DDL["intake_cases_v1"],
+    },
+)
+_MAIL_SCHEMA_V2 = _released_schema(
+    tables=_MAIL_TABLE_DDL,
+    overrides={
+        "mailbox_state": _MAIL_LEGACY_TABLE_DDL["mailbox_state_v2"],
+        "provider_cursors": _MAIL_LEGACY_TABLE_DDL["provider_cursors_v1"],
+    },
+)
+_MAIL_SCHEMA_V3 = _released_schema(tables=_MAIL_TABLE_DDL)
+_MAIL_RELEASED_SCHEMAS = {
+    0: (_MAIL_SCHEMA_V0_BASE, _MAIL_SCHEMA_V1),
+    1: (_MAIL_SCHEMA_V1,),
+    2: (_MAIL_SCHEMA_V2,),
+    3: (_MAIL_SCHEMA_V3,),
+}
+
+
+def _sqlite_sql_tokens(sql: str | None) -> tuple[str, ...]:
+    """Tokenize stored SQLite DDL while discarding only whitespace and comments."""
+    if not sql:
+        return ()
+    tokens: list[str] = []
+    index = 0
+    while index < len(sql):
+        char = sql[index]
+        if char.isspace():
+            index += 1
+            continue
+        if sql.startswith("--", index):
+            newline = sql.find("\n", index + 2)
+            index = len(sql) if newline < 0 else newline + 1
+            continue
+        if sql.startswith("/*", index):
+            end = sql.find("*/", index + 2)
+            if end < 0:
+                tokens.append("<unterminated-comment>")
+                break
+            index = end + 2
+            continue
+        if char in {"'", '"', "`"}:
+            quote_char = char
+            end = index + 1
+            while end < len(sql):
+                if sql[end] == quote_char:
+                    if end + 1 < len(sql) and sql[end + 1] == quote_char:
+                        end += 2
+                        continue
+                    end += 1
+                    break
+                end += 1
+            tokens.append(sql[index:end] if quote_char == "'" else sql[index:end].lower())
+            index = end
+            continue
+        if char == "[":
+            end = sql.find("]", index + 1)
+            end = len(sql) if end < 0 else end + 1
+            tokens.append(sql[index:end].lower())
+            index = end
+            continue
+        if char.isalnum() or char in {"_", "$"}:
+            end = index + 1
+            while end < len(sql) and (sql[end].isalnum() or sql[end] in {"_", "$"}):
+                end += 1
+            tokens.append(sql[index:end].lower())
+            index = end
+            continue
+        matched = next(
+            (
+                operator
+                for operator in ("->>", "<=", ">=", "<>", "!=", "==", "||", "->")
+                if sql.startswith(operator, index)
+            ),
+            None,
+        )
+        if matched is not None:
+            tokens.append(matched)
+            index += len(matched)
+            continue
+        tokens.append(char)
+        index += 1
+    return tuple(tokens)
+
+
+def _quoted_identifier(value: str) -> str:
+    return '"' + value.replace('"', '""') + '"'
+
+
+def _sqlite_schema_signature(connection: sqlite3.Connection) -> tuple[object, ...]:
+    objects = connection.execute(
+        "SELECT type, name, tbl_name, sql FROM sqlite_master "
+        "WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+    ).fetchall()
+    table_names = sorted(str(row[1]) for row in objects if str(row[0]) == "table")
+    tables: list[tuple[object, ...]] = []
+    for table in table_names:
+        quoted_table = _quoted_identifier(table)
+        table_row = next(row for row in objects if row[0] == "table" and row[1] == table)
+        columns = tuple(
+            (
+                int(row[0]),
+                str(row[1]),
+                str(row[2]).upper(),
+                int(row[3]),
+                None if row[4] is None else str(row[4]),
+                int(row[5]),
+                int(row[6]),
+            )
+            for row in connection.execute(f"PRAGMA table_xinfo({quoted_table})").fetchall()
+        )
+        foreign_keys = tuple(
+            sorted(
+                (
+                    int(row[0]),
+                    int(row[1]),
+                    str(row[2]),
+                    str(row[3]),
+                    str(row[4]),
+                    str(row[5]).upper(),
+                    str(row[6]).upper(),
+                    str(row[7]).upper(),
+                )
+                for row in connection.execute(
+                    f"PRAGMA foreign_key_list({quoted_table})"
+                ).fetchall()
+            )
+        )
+        indexes: list[tuple[object, ...]] = []
+        for row in connection.execute(f"PRAGMA index_list({quoted_table})").fetchall():
+            index_name = str(row[1])
+            origin = str(row[3])
+            quoted_index = _quoted_identifier(index_name)
+            index_sql_row = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?",
+                (index_name,),
+            ).fetchone()
+            index_columns = tuple(
+                (
+                    int(item[0]),
+                    int(item[1]),
+                    None if item[2] is None else str(item[2]),
+                    int(item[3]),
+                    None if item[4] is None else str(item[4]).upper(),
+                    int(item[5]),
+                )
+                for item in connection.execute(
+                    f"PRAGMA index_xinfo({quoted_index})"
+                ).fetchall()
+            )
+            indexes.append(
+                (
+                    index_name if origin == "c" else None,
+                    int(row[2]),
+                    origin,
+                    int(row[4]),
+                    index_columns,
+                    _sqlite_sql_tokens(index_sql_row[0] if index_sql_row else None),
+                )
+            )
+        tables.append(
+            (
+                table,
+                _sqlite_sql_tokens(table_row[3]),
+                columns,
+                foreign_keys,
+                tuple(sorted(indexes, key=repr)),
+            )
+        )
+    other_objects = tuple(
+        (
+            str(row[0]),
+            str(row[1]),
+            str(row[2]),
+            _sqlite_sql_tokens(row[3]),
+        )
+        for row in objects
+        if str(row[0]) not in {"table", "index"}
+    )
+    return tuple(tables), other_objects
+
+
+def _sqlite_schema_sha256(connection: sqlite3.Connection) -> str:
+    signature = _sqlite_schema_signature(connection)
+    return hashlib.sha256(repr(signature).encode("utf-8")).hexdigest()
+
+
+def _execute_schema(
+    connection: sqlite3.Connection,
+    schema: tuple[tuple[str, ...], tuple[str, ...]],
+    *,
+    if_not_exists: bool = False,
+    boundary: Callable[[str], None] | None = None,
+) -> None:
+    for ordinal, statement in enumerate((*schema[0], *schema[1])):
+        sql = statement.strip()
+        if if_not_exists:
+            sql = sql.replace("CREATE TABLE ", "CREATE TABLE IF NOT EXISTS ", 1)
+            sql = sql.replace("CREATE INDEX ", "CREATE INDEX IF NOT EXISTS ", 1)
+        connection.execute(sql)
+        if boundary is not None:
+            boundary(f"schema-statement-{ordinal:02d}")
+
+
+def _execute_transactional_script(connection: object, script: str) -> None:
+    database = cast(sqlite3.Connection, connection)
+    pending = ""
+    for line in script.splitlines(keepends=True):
+        pending += line
+        if not sqlite3.complete_statement(pending):
+            continue
+        statement = pending.strip()
+        pending = ""
+        if statement:
+            database.execute(statement)
+    if pending.strip():
+        raise IntakeError("promotion schema script is incomplete")
+
+
+def _upgrade_schema_material(
+    connection: sqlite3.Connection,
+    current_version: int,
+    *,
+    boundary: Callable[[str], None] | None = None,
+) -> None:
+    def execute(sql: str, phase: str) -> None:
+        connection.execute(sql)
+        if boundary is not None:
+            boundary(phase)
+
+    _execute_schema(
+        connection,
+        _MAIL_SCHEMA_V3,
+        if_not_exists=True,
+        boundary=boundary,
+    )
+    message_columns = {
+        str(row[1]) for row in connection.execute("PRAGMA table_info(messages)").fetchall()
+    }
+    if "provider_message_key" not in message_columns:
+        execute(
+            "ALTER TABLE messages ADD COLUMN provider_message_key TEXT",
+            "alter-messages-provider-key",
+        )
+    mailbox_columns = {
+        str(row[1])
+        for row in connection.execute("PRAGMA table_info(mailbox_state)").fetchall()
+    }
+    if "cursor_generation" not in mailbox_columns:
+        execute(
+            "ALTER TABLE mailbox_state "
+            "ADD COLUMN cursor_generation INTEGER NOT NULL DEFAULT 0",
+            "alter-mailbox-cursor-generation",
+        )
+    if "bootstrap_complete" not in mailbox_columns:
+        execute(
+            "ALTER TABLE mailbox_state "
+            "ADD COLUMN bootstrap_complete INTEGER NOT NULL DEFAULT 0 "
+            "CHECK(bootstrap_complete IN (0, 1))",
+            "alter-mailbox-bootstrap-complete",
+        )
+    if "reconcile_required" not in mailbox_columns:
+        execute(
+            "ALTER TABLE mailbox_state "
+            "ADD COLUMN reconcile_required INTEGER NOT NULL DEFAULT 0 "
+            "CHECK(reconcile_required IN (0, 1))",
+            "alter-mailbox-reconcile-required",
+        )
+    provider_columns = {
+        str(row[1])
+        for row in connection.execute("PRAGMA table_info(provider_cursors)").fetchall()
+    }
+    if "health_status" not in provider_columns:
+        execute(
+            "ALTER TABLE provider_cursors "
+            "ADD COLUMN health_status TEXT NOT NULL DEFAULT 'healthy' "
+            "CHECK(health_status IN ('healthy', 'recovering', 'unhealthy', 'error'))",
+            "alter-provider-health-status",
+        )
+    if "error_count" not in provider_columns:
+        execute(
+            "ALTER TABLE provider_cursors "
+            "ADD COLUMN error_count INTEGER NOT NULL DEFAULT 0 CHECK(error_count >= 0)",
+            "alter-provider-error-count",
+        )
+    case_columns = {
+        str(row[1])
+        for row in connection.execute("PRAGMA table_info(intake_cases)").fetchall()
+    }
+    if "catalog_hash" not in case_columns:
+        execute(
+            "ALTER TABLE intake_cases ADD COLUMN catalog_hash TEXT",
+            "alter-intake-catalog-hash",
+        )
+    execute(
+        """
+        INSERT OR IGNORE INTO intake_cases (
+            id, message_id, status, version, created_at, updated_at
+        )
+        SELECT 'case_' || replace(id, '-', ''), id, 'needs_routing_review', 1,
+               created_at, created_at
+          FROM messages
+        """,
+        "backfill-intake-cases",
+    )
+    execute(
+        """
+        UPDATE promotions
+           SET canonical_path = canonical_path || '/00-mail/' || message_id
+         WHERE canonical_path NOT LIKE '%/00-mail/' || message_id
+        """,
+        "backfill-promotion-paths",
+    )
+    if current_version < MAIL_SCHEMA_VERSION:
+        execute(
+            """
+            UPDATE provider_cursors
+               SET health_status = 'error', error_count = 1
+             WHERE last_error IS NOT NULL
+               AND health_status = 'healthy' AND error_count = 0
+            """,
+            "backfill-provider-health",
+        )
+
+
+def _released_schema_signatures() -> dict[int, tuple[tuple[object, ...], ...]]:
+    signatures: dict[int, list[tuple[object, ...]]] = {
+        version: [] for version in SUPPORTED_MAIL_SCHEMA_VERSIONS
+    }
+    upgraded: list[tuple[object, ...]] = []
+    for version, schemas in _MAIL_RELEASED_SCHEMAS.items():
+        for schema in schemas:
+            database = sqlite3.connect(":memory:")
+            try:
+                _execute_schema(database, schema)
+                signature = _sqlite_schema_signature(database)
+                signatures[version].append(signature)
+                if version < MAIL_SCHEMA_VERSION:
+                    _upgrade_schema_material(database, version)
+                    upgraded.append(_sqlite_schema_signature(database))
+            finally:
+                database.close()
+    signatures[MAIL_SCHEMA_VERSION].extend(upgraded)
+    return {
+        version: tuple(dict.fromkeys(items))
+        for version, items in signatures.items()
+    }
+
+
+_MAIL_RELEASED_SCHEMA_SIGNATURES = _released_schema_signatures()
+PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{7,127}$")
+CATALOG_ID_RE = re.compile(r"^(cli|prj|case)_[0-9a-f]{32}$")
 PUBLIC_MAIL_DOMAINS = frozenset(
     {
         "gmail.com",
@@ -82,199 +762,243 @@ PUBLIC_MAIL_DOMAINS = frozenset(
         "yahoo.com",
     }
 )
+_MIGRATION_LOCK = threading.Lock()
+_SQLITE_INIT_RETRIES = 5
+_SQLITE_REPAIR_ATTEMPTS = 8
+_SQLITE_REPAIR_BUSY_TIMEOUT_MS = 50
+_SQLITE_REPAIR_BACKOFF_SECONDS = 0.01
+_SYNC_GATE_RUNTIME_PREFIX = ".factory-mail-sync-"
+_SYNC_GATE_DATA_IDENTITY_FILE = "data-directory.identity"
+_SYNC_GATE_RUNTIME_BINDING_FILE = ".mail-sync-runtime.anchor"
+_SYNC_GATE_ANCHOR_FILE = "coordination.anchor"
+_SYNC_GATE_INTENT_FILE = "operation-intent.lock"
+_SYNC_GATE_READINESS_FILE = "readiness-lease.lock"
+_MAIL_OFFLINE_LOCK_FILE = ".mail-intake-offline.lock"
+_INITIAL_EVIDENCE_ORPHAN_PREFIX = ".mail-intake-orphan-"
+_MAIL_DATABASE_FINGERPRINT_ALGORITHM = "sha256-sqlite-logical-state-v2"
+_INITIAL_EVIDENCE_ORPHAN_POLICY = (
+    "Initial-intake failures are append-only: hidden prepublication files and "
+    "unreferenced canonical leaves are never removed online. Exact retries may adopt "
+    "only record-scoped byte-identical hidden leaves or exact canonical leaves; "
+    "mismatches require offline, quiesced database/filesystem reconciliation after "
+    "backup. API reads remain database-keyed."
+)
+if sys.platform.startswith("linux"):
+    _INITIAL_EVIDENCE_PUBLISH_PLATFORM = "linux-renameat2-production"
+elif sys.platform == "darwin":
+    _INITIAL_EVIDENCE_PUBLISH_PLATFORM = "darwin-renameatx_np-test"
+else:
+    _INITIAL_EVIDENCE_PUBLISH_PLATFORM = "unsupported"
 
 
 class IntakeError(Exception):
     pass
 
 
-class _PublicationLeaseState:
-    def __init__(self) -> None:
-        self.lock = threading.RLock()
-        self.depth = 0
-        self.descriptor: int | None = None
-        self.owner_thread: int | None = None
+@dataclass(frozen=True)
+class EvidenceOrphanLimits:
+    max_count: int = INITIAL_EVIDENCE_ORPHAN_MAX_COUNT
+    max_bytes: int = INITIAL_EVIDENCE_ORPHAN_MAX_BYTES
+    warning_count: int = INITIAL_EVIDENCE_ORPHAN_WARNING_COUNT
+    warning_bytes: int = INITIAL_EVIDENCE_ORPHAN_WARNING_BYTES
+    scan_max_entries: int = INITIAL_EVIDENCE_ORPHAN_SCAN_MAX_ENTRIES
+    min_free_bytes: int = INITIAL_EVIDENCE_MIN_FREE_BYTES
 
+    def __post_init__(self) -> None:
+        if not 1 <= self.max_count <= 1_000_000:
+            raise IntakeError("orphan max count is outside the supported range")
+        if not 1 <= self.max_bytes <= 1 << 50:
+            raise IntakeError("orphan max bytes is outside the supported range")
+        if not 1 <= self.warning_count < self.max_count:
+            raise IntakeError("orphan warning count must be below max count")
+        if not 1 <= self.warning_bytes < self.max_bytes:
+            raise IntakeError("orphan warning bytes must be below max bytes")
+        if not self.max_count < self.scan_max_entries <= 10_000_000:
+            raise IntakeError("orphan scan limit must exceed max count")
+        if not 0 <= self.min_free_bytes <= 1 << 50:
+            raise IntakeError("minimum free bytes is outside the supported range")
 
-_PUBLICATION_LEASE_STATES_LOCK = threading.Lock()
-_PUBLICATION_LEASE_STATES: dict[str, _PublicationLeaseState] = {}
-_BOOTSTRAP_LEASES_LOCK = threading.Lock()
-_BOOTSTRAP_LEASES: dict[str, threading.RLock] = {}
+    @classmethod
+    def from_env(cls, env: dict[str, str] | None = None) -> EvidenceOrphanLimits:
+        source = os.environ if env is None else env
 
-
-def _publication_lease_state(root: Path) -> _PublicationLeaseState:
-    key = str(root)
-    with _PUBLICATION_LEASE_STATES_LOCK:
-        state = _PUBLICATION_LEASE_STATES.get(key)
-        if state is None:
-            state = _PublicationLeaseState()
-            _PUBLICATION_LEASE_STATES[key] = state
-        return state
-
-
-def _bootstrap_thread_lease(key: str) -> threading.RLock:
-    with _BOOTSTRAP_LEASES_LOCK:
-        lease = _BOOTSTRAP_LEASES.get(key)
-        if lease is None:
-            lease = threading.RLock()
-            _BOOTSTRAP_LEASES[key] = lease
-        return lease
-
-
-def _directory_open_flags() -> int:
-    return (
-        os.O_RDONLY
-        | getattr(os, "O_DIRECTORY", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-    )
-
-
-def _validate_bootstrap_directory(
-    descriptor: int, path: Path, *, expected_device: int | None = None
-) -> os.stat_result:
-    try:
-        current = os.fstat(descriptor)
-        linked = os.stat(path, follow_symlinks=False)
-    except OSError as error:
-        raise IntakeError("mail data bootstrap directory validation failed") from error
-    if (
-        not stat.S_ISDIR(current.st_mode)
-        or not stat.S_ISDIR(linked.st_mode)
-        or (current.st_dev, current.st_ino) != (linked.st_dev, linked.st_ino)
-        or (expected_device is not None and current.st_dev != expected_device)
-        or os.get_inheritable(descriptor)
-    ):
-        raise IntakeError("mail data bootstrap directory changed or is unsafe")
-    return current
-
-
-@contextmanager
-def _directory_bootstrap_lease(
-    directory_fd: int, *, path: Path, key: str
-) -> Iterable[os.stat_result]:
-    thread_lease = _bootstrap_thread_lease(key)
-    with thread_lease:
-        before = _validate_bootstrap_directory(directory_fd, path)
-        try:
-            fcntl.flock(directory_fd, fcntl.LOCK_EX)
-        except OSError as error:
-            raise IntakeError("mail data bootstrap lease could not be acquired") from error
-        try:
-            current = _validate_bootstrap_directory(
-                directory_fd, path, expected_device=int(before.st_dev)
-            )
-            yield current
-        finally:
+        def value(name: str, default: int) -> int:
+            raw = source.get(name)
+            if raw is None or raw == "":
+                return default
             try:
-                fcntl.flock(directory_fd, fcntl.LOCK_UN)
-            except OSError as error:
-                raise IntakeError(
-                    "mail data bootstrap lease could not be released"
-                ) from error
+                parsed = int(raw)
+            except ValueError as error:
+                raise IntakeError(f"{name} must be an integer") from error
+            return parsed
+
+        return cls(
+            max_count=value(
+                "FACTORY_MAIL_ORPHAN_MAX_COUNT",
+                INITIAL_EVIDENCE_ORPHAN_MAX_COUNT,
+            ),
+            max_bytes=value(
+                "FACTORY_MAIL_ORPHAN_MAX_BYTES",
+                INITIAL_EVIDENCE_ORPHAN_MAX_BYTES,
+            ),
+            warning_count=value(
+                "FACTORY_MAIL_ORPHAN_WARNING_COUNT",
+                INITIAL_EVIDENCE_ORPHAN_WARNING_COUNT,
+            ),
+            warning_bytes=value(
+                "FACTORY_MAIL_ORPHAN_WARNING_BYTES",
+                INITIAL_EVIDENCE_ORPHAN_WARNING_BYTES,
+            ),
+            scan_max_entries=value(
+                "FACTORY_MAIL_ORPHAN_SCAN_MAX_ENTRIES",
+                INITIAL_EVIDENCE_ORPHAN_SCAN_MAX_ENTRIES,
+            ),
+            min_free_bytes=value(
+                "FACTORY_MAIL_MIN_FREE_BYTES",
+                INITIAL_EVIDENCE_MIN_FREE_BYTES,
+            ),
+        )
 
 
-def _bootstrap_mail_root(target: Path) -> None:
-    if (
-        not target.is_absolute()
-        or target == target.parent
-        or target.name in {"", ".", ".."}
-    ):
-        raise IntakeError("mail data directory target is unsafe")
-    parent = target.parent
-    try:
-        parent_status = os.lstat(parent)
-    except FileNotFoundError:
-        _bootstrap_mail_root(parent)
-        try:
-            parent_status = os.lstat(parent)
-        except FileNotFoundError as error:
-            raise IntakeError("mail data directory parent bootstrap failed") from error
-    if not stat.S_ISDIR(parent_status.st_mode):
-        raise IntakeError("mail data directory parent is unsafe")
-    try:
-        parent_fd = os.open(parent, _directory_open_flags())
-    except OSError as error:
-        raise IntakeError("mail data directory parent is unavailable") from error
-    try:
-        os.set_inheritable(parent_fd, False)
-        current_parent = _validate_bootstrap_directory(parent_fd, parent)
-        with _directory_bootstrap_lease(
-            parent_fd,
-            path=parent,
-            key=f"parent:{current_parent.st_dev}:{current_parent.st_ino}",
-        ) as leased_parent:
-            created = False
+@dataclass(frozen=True)
+class EvidenceOrphanEntry:
+    relative: str
+    kind: str
+    size: int
+    sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class EvidenceOrphanInventory:
+    entries: tuple[EvidenceOrphanEntry, ...]
+    scanned_entries: int
+    unsafe_entries: int
+    missing_references: int
+    scan_truncated: bool
+    free_bytes: int
+
+
+class EvidenceReplayRequired(IntakeError):
+    pass
+
+
+class ProviderError(IntakeError):
+    def __init__(self, message: str, *, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+_FORKED_MAIL_RUNTIME_ERROR = "mail runtime cannot be used after fork; start a new interpreter"
+_SYNC_GATE_FILESYSTEM_CONTRACT = (
+    "mail sync gate contract: single-host POSIX local filesystem with coherent flock; "
+    "NFS/CIFS unsupported unless proven"
+)
+_MAIL_RUNTIME_LOCK = threading.Lock()
+_MAIL_RUNTIME_ACTIVE_STORES = 0
+_MAIL_RUNTIME_GENERATION = 0
+_MAIL_RUNTIME_INHERITED_AFTER_FORK = False
+_MAIL_RUNTIME_OWNER_PID = os.getpid()
+
+
+def _mark_mail_runtime_inherited_after_fork() -> None:
+    """Replace inherited registry locks and fence inherited SQLite runtimes."""
+    global _MAIL_RUNTIME_GENERATION, _MAIL_RUNTIME_INHERITED_AFTER_FORK
+    global _MAIL_RUNTIME_LOCK, _MAIL_RUNTIME_OWNER_PID, _MIGRATION_LOCK
+    global _SYNC_GATE_REGISTRY, _SYNC_GATE_REGISTRY_LOCK
+
+    # Do not acquire a lock here: another parent thread may own it at fork.
+    inherited_states = tuple(_SYNC_GATE_REGISTRY.values())
+    for state in inherited_states:
+        for descriptor in (
+            state.readiness_fd,
+            state.intent_fd,
+            state.anchor_fd,
+            state.runtime_fd,
+            state.runtime_binding_fd,
+        ):
             try:
-                os.mkdir(target.name, PROMOTION_DIRECTORY_MODE, dir_fd=parent_fd)
-                created = True
-            except FileExistsError:
+                os.close(descriptor)
+            except OSError:
                 pass
-            except OSError as error:
-                raise IntakeError("mail data directory could not be bootstrapped") from error
-            try:
-                target_fd = os.open(
-                    target.name, _directory_open_flags(), dir_fd=parent_fd
-                )
-            except OSError as error:
-                raise IntakeError(
-                    "mail data bootstrap path is unavailable or unsafe"
-                ) from error
-            os.set_inheritable(target_fd, False)
-            try:
-                current = os.fstat(target_fd)
-                linked = os.stat(
-                    target.name, dir_fd=parent_fd, follow_symlinks=False
-                )
-                if (
-                    not stat.S_ISDIR(current.st_mode)
-                    or not stat.S_ISDIR(linked.st_mode)
-                    or (current.st_dev, current.st_ino)
-                    != (linked.st_dev, linked.st_ino)
-                    or current.st_dev != leased_parent.st_dev
-                    or current.st_uid != os.geteuid()
-                    or linked.st_uid != os.geteuid()
-                    or stat.S_IMODE(current.st_mode) & 0o022
-                    or stat.S_IMODE(linked.st_mode) & 0o022
-                    or stat.S_IMODE(current.st_mode) & 0o500 != 0o500
-                    or stat.S_IMODE(linked.st_mode) & 0o500 != 0o500
-                    or os.get_inheritable(target_fd)
-                ):
-                    raise IntakeError("mail data bootstrap path is unsafe")
-                if created:
-                    if stat.S_IMODE(current.st_mode) != PROMOTION_DIRECTORY_MODE:
-                        os.fchmod(target_fd, PROMOTION_DIRECTORY_MODE)
-                    os.fsync(target_fd)
-                    os.fsync(parent_fd)
-            finally:
-                os.close(target_fd)
-    finally:
-        os.close(parent_fd)
+    _MAIL_RUNTIME_INHERITED_AFTER_FORK = _MAIL_RUNTIME_ACTIVE_STORES > 0
+    _MAIL_RUNTIME_GENERATION += 1
+    _MAIL_RUNTIME_OWNER_PID = os.getpid()
+    _MAIL_RUNTIME_LOCK = threading.Lock()
+    _MIGRATION_LOCK = threading.Lock()
+    _SYNC_GATE_REGISTRY_LOCK = threading.Lock()
+    _SYNC_GATE_REGISTRY = {}
 
 
-def _promotion_publish_platform() -> tuple[str, int]:
-    if sys.platform.startswith("linux"):
-        return "renameat2", 0x00000001  # RENAME_NOREPLACE
-    if sys.platform == "darwin":
-        return "renameatx_np", 0x00000004  # RENAME_EXCL
-    raise IntakeError(
-        "promotion publication requires Linux renameat2 or Darwin renameatx_np"
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_mark_mail_runtime_inherited_after_fork)
+
+
+def _mail_runtime_is_inherited() -> bool:
+    return _MAIL_RUNTIME_INHERITED_AFTER_FORK or (
+        _MAIL_RUNTIME_ACTIVE_STORES > 0 and _MAIL_RUNTIME_OWNER_PID != os.getpid()
     )
 
 
-def _rename_no_replace_at(
+def _register_mail_store_runtime() -> tuple[int, int]:
+    global _MAIL_RUNTIME_ACTIVE_STORES
+    if _mail_runtime_is_inherited():
+        raise IntakeError(_FORKED_MAIL_RUNTIME_ERROR)
+    with _MAIL_RUNTIME_LOCK:
+        if _mail_runtime_is_inherited():
+            raise IntakeError(_FORKED_MAIL_RUNTIME_ERROR)
+        _MAIL_RUNTIME_ACTIVE_STORES += 1
+        return os.getpid(), _MAIL_RUNTIME_GENERATION
+
+
+def _release_mail_store_runtime() -> None:
+    global _MAIL_RUNTIME_ACTIVE_STORES
+    if _mail_runtime_is_inherited():
+        raise IntakeError(_FORKED_MAIL_RUNTIME_ERROR)
+    with _MAIL_RUNTIME_LOCK:
+        if _MAIL_RUNTIME_ACTIVE_STORES <= 0:
+            raise IntakeError("mail runtime registry is inconsistent")
+        _MAIL_RUNTIME_ACTIVE_STORES -= 1
+
+
+def _sync_gate_open_flags() -> int:
+    if os.name != "posix" or not hasattr(fcntl, "flock"):
+        raise IntakeError(_SYNC_GATE_FILESYSTEM_CONTRACT)
+    directory = getattr(os, "O_DIRECTORY", None)
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    close_on_exec = getattr(os, "O_CLOEXEC", None)
+    if directory is None or no_follow is None or close_on_exec is None:
+        raise IntakeError(_SYNC_GATE_FILESYSTEM_CONTRACT)
+    return os.O_RDONLY | directory | no_follow | close_on_exec
+
+
+def _rename_initial_evidence_no_replace_at(
     source_directory_fd: int,
     source_name: str,
     target_directory_fd: int,
     target_name: str,
 ) -> None:
-    function_name, flags = _promotion_publish_platform()
+    """Atomically publish without replacement and without any cleanup unlink.
+
+    Linux is the production contract. Darwin exists solely to exercise matching
+    semantics in the macOS test environment. Other platforms fail closed.
+    """
     libc = ctypes.CDLL(None, use_errno=True)
+    if _INITIAL_EVIDENCE_PUBLISH_PLATFORM == "linux-renameat2-production":
+        function_name = "renameat2"
+        flags = 0x00000001  # RENAME_NOREPLACE
+    elif _INITIAL_EVIDENCE_PUBLISH_PLATFORM == "darwin-renameatx_np-test":
+        function_name = "renameatx_np"
+        flags = 0x00000004  # RENAME_EXCL
+    else:
+        raise IntakeError(
+            "initial evidence publication requires Linux renameat2 in production "
+            "or Darwin renameatx_np for parity tests"
+        )
     try:
         rename_no_replace = getattr(libc, function_name)
     except AttributeError as error:
         raise IntakeError(
-            f"promotion publication primitive {function_name} is unavailable"
+            f"initial evidence publication primitive {function_name} is unavailable"
         ) from error
     rename_no_replace.argtypes = (
         ctypes.c_int,
@@ -300,10 +1024,1429 @@ def _rename_no_replace_at(
     raise OSError(error_number, os.strerror(error_number), target_name)
 
 
-class ProviderError(IntakeError):
-    def __init__(self, message: str, *, status: int | None = None) -> None:
-        super().__init__(message)
-        self.status = status
+def _validate_directory_fd(root: Path, fd: int, *, label: str) -> tuple[int, int]:
+    try:
+        descriptor = os.fstat(fd)
+        current = os.lstat(root)
+        inheritable = os.get_inheritable(fd)
+    except OSError as error:
+        raise IntakeError(f"{label} directory validation failed") from error
+    if (
+        not stat.S_ISDIR(descriptor.st_mode)
+        or stat.S_ISLNK(current.st_mode)
+        or descriptor.st_dev != current.st_dev
+        or descriptor.st_ino != current.st_ino
+        or descriptor.st_uid != os.geteuid()
+        or stat.S_IMODE(descriptor.st_mode) != 0o700
+        or inheritable
+    ):
+        raise IntakeError(f"{label} directory is unsafe")
+    return descriptor.st_dev, descriptor.st_ino
+
+
+def _open_secure_directory(
+    root: Path, *, label: str, normalize_permissions: bool = True
+) -> int:
+    flags = _sync_gate_open_flags()
+    try:
+        fd = os.open(root, flags)
+    except OSError as error:
+        raise IntakeError(f"{label} directory could not be opened safely") from error
+    try:
+        try:
+            os.set_inheritable(fd, False)
+            descriptor = os.fstat(fd)
+            if not stat.S_ISDIR(descriptor.st_mode) or descriptor.st_uid != os.geteuid():
+                raise IntakeError(f"{label} directory is unsafe")
+            if normalize_permissions:
+                os.fchmod(fd, 0o700)
+        except OSError as error:
+            raise IntakeError(f"{label} directory descriptor setup failed") from error
+        _validate_directory_fd(root, fd, label=label)
+        return fd
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+
+
+def _validate_gate_file(
+    path: Path, fd: int, *, label: str, require_single_link: bool = True
+) -> None:
+    try:
+        descriptor = os.fstat(fd)
+        current = os.lstat(path)
+        inheritable = os.get_inheritable(fd)
+    except OSError as error:
+        raise IntakeError(f"{label} validation failed") from error
+    if (
+        not stat.S_ISREG(descriptor.st_mode)
+        or stat.S_ISLNK(current.st_mode)
+        or descriptor.st_dev != current.st_dev
+        or descriptor.st_ino != current.st_ino
+        or (require_single_link and descriptor.st_nlink != 1)
+        or descriptor.st_uid != os.geteuid()
+        or stat.S_IMODE(descriptor.st_mode) != 0o600
+        or inheritable
+    ):
+        raise IntakeError(f"{label} is unsafe")
+
+
+def _open_gate_file(runtime_root: Path, name: str, *, create: bool) -> int:
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    close_on_exec = getattr(os, "O_CLOEXEC", None)
+    if no_follow is None or close_on_exec is None:
+        raise IntakeError(_SYNC_GATE_FILESYSTEM_CONTRACT)
+    path = runtime_root / name
+    flags = os.O_RDWR | no_follow | close_on_exec
+    if create:
+        flags |= os.O_CREAT
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as error:
+        raise IntakeError("mail sync gate file could not be opened safely") from error
+    try:
+        os.set_inheritable(fd, False)
+        os.fchmod(fd, 0o600)
+        _validate_gate_file(path, fd, label="mail sync gate file")
+        return fd
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+
+
+def _runtime_root_for(data_root: Path) -> tuple[Path, int]:
+    digest = hashlib.sha256(os.fsencode(str(data_root))).hexdigest()[:32]
+    runtime_root = data_root.parent / f"{_SYNC_GATE_RUNTIME_PREFIX}{digest}"
+    try:
+        runtime_root.mkdir(mode=0o700)
+    except FileExistsError:
+        pass
+    runtime_fd = _open_secure_directory(runtime_root, label="mail sync runtime")
+    _validate_directory_fd(runtime_root, runtime_fd, label="mail sync runtime")
+    return runtime_root, runtime_fd
+
+
+def _bind_runtime_data_identity(
+    runtime_root: Path, data_identity: tuple[int, int]
+) -> None:
+    path = runtime_root / _SYNC_GATE_DATA_IDENTITY_FILE
+    expected = f"{data_identity[0]}:{data_identity[1]}\n".encode("ascii")
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    close_on_exec = getattr(os, "O_CLOEXEC", None)
+    if no_follow is None or close_on_exec is None:
+        raise IntakeError(_SYNC_GATE_FILESYSTEM_CONTRACT)
+    temporary: Path | None = None
+    try:
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{_SYNC_GATE_DATA_IDENTITY_FILE}.",
+            dir=runtime_root,
+        )
+        temporary = Path(temporary_name)
+        os.set_inheritable(descriptor, False)
+        os.fchmod(descriptor, 0o600)
+        if os.write(descriptor, expected) != len(expected):
+            raise IntakeError("mail sync gate identity write was incomplete")
+        os.fsync(descriptor)
+        os.close(descriptor)
+        descriptor = -1
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            pass
+        else:
+            return
+
+        try:
+            descriptor = os.open(path, os.O_RDONLY | no_follow | close_on_exec)
+        except OSError as error:
+            raise IntakeError("mail sync gate identity could not be opened safely") from error
+        try:
+            _validate_gate_file(
+                path,
+                descriptor,
+                label="mail sync gate identity",
+                require_single_link=False,
+            )
+            actual = os.read(descriptor, 128)
+        finally:
+            os.close(descriptor)
+            descriptor = -1
+        if not hmac.compare_digest(actual, expected):
+            raise IntakeError("mail data directory identity drift")
+    except OSError as error:
+        raise IntakeError("mail sync gate identity could not be created safely") from error
+    finally:
+        if "descriptor" in locals() and descriptor >= 0:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+        if temporary is not None:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+
+
+def _descriptor_identity(fd: int) -> tuple[int, int]:
+    descriptor = os.fstat(fd)
+    return descriptor.st_dev, descriptor.st_ino
+
+
+def _coordination_anchor_bytes(
+    data_identity: tuple[int, int],
+    intent_identity: tuple[int, int],
+    readiness_identity: tuple[int, int],
+) -> bytes:
+    return (
+        "factory-mail-coordination-v1\n"
+        f"data={data_identity[0]}:{data_identity[1]}\n"
+        f"intent={intent_identity[0]}:{intent_identity[1]}\n"
+        f"readiness={readiness_identity[0]}:{readiness_identity[1]}\n"
+    ).encode("ascii")
+
+
+def _open_coordination_anchor(
+    runtime_root: Path,
+    *,
+    create_payload: bytes | None = None,
+) -> tuple[int, bytes]:
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    close_on_exec = getattr(os, "O_CLOEXEC", None)
+    if no_follow is None or close_on_exec is None:
+        raise IntakeError(_SYNC_GATE_FILESYSTEM_CONTRACT)
+    path = runtime_root / _SYNC_GATE_ANCHOR_FILE
+    flags = os.O_RDONLY | no_follow | close_on_exec
+    if create_payload is not None:
+        flags = os.O_RDWR | os.O_CREAT | os.O_EXCL | no_follow | close_on_exec
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as error:
+        raise IntakeError("mail sync coordination anchor could not be opened safely") from error
+    try:
+        os.set_inheritable(fd, False)
+        if create_payload is not None:
+            os.fchmod(fd, 0o600)
+            if os.write(fd, create_payload) != len(create_payload):
+                raise IntakeError("mail sync coordination anchor write was incomplete")
+            os.fsync(fd)
+            os.lseek(fd, 0, os.SEEK_SET)
+        _validate_gate_file(path, fd, label="mail sync coordination anchor")
+        content = os.read(fd, 512)
+        if len(content) >= 512 or os.read(fd, 1):
+            raise IntakeError("mail sync coordination anchor is invalid")
+        return fd, content
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+
+
+def _open_coordination_files(
+    runtime_root: Path,
+    data_identity: tuple[int, int],
+) -> tuple[int, int, int, tuple[int, int], tuple[int, int]]:
+    try:
+        anchor_fd, anchor = _open_coordination_anchor(runtime_root)
+    except IntakeError as error:
+        try:
+            anchor_missing = not (runtime_root / _SYNC_GATE_ANCHOR_FILE).exists()
+        except OSError:
+            anchor_missing = False
+        if not anchor_missing:
+            raise
+        intent_fd = _open_gate_file(runtime_root, _SYNC_GATE_INTENT_FILE, create=True)
+        try:
+            readiness_fd = _open_gate_file(
+                runtime_root, _SYNC_GATE_READINESS_FILE, create=True
+            )
+        except Exception:
+            os.close(intent_fd)
+            raise
+        intent_identity = _descriptor_identity(intent_fd)
+        readiness_identity = _descriptor_identity(readiness_fd)
+        expected = _coordination_anchor_bytes(
+            data_identity, intent_identity, readiness_identity
+        )
+        try:
+            anchor_fd, anchor = _open_coordination_anchor(
+                runtime_root, create_payload=expected
+            )
+        except IntakeError:
+            os.close(readiness_fd)
+            os.close(intent_fd)
+            try:
+                anchor_fd, anchor = _open_coordination_anchor(runtime_root)
+            except IntakeError:
+                raise error
+            intent_fd = _open_gate_file(
+                runtime_root, _SYNC_GATE_INTENT_FILE, create=False
+            )
+            try:
+                readiness_fd = _open_gate_file(
+                    runtime_root, _SYNC_GATE_READINESS_FILE, create=False
+                )
+            except Exception:
+                os.close(intent_fd)
+                os.close(anchor_fd)
+                raise
+    else:
+        intent_fd = _open_gate_file(runtime_root, _SYNC_GATE_INTENT_FILE, create=False)
+        try:
+            readiness_fd = _open_gate_file(
+                runtime_root, _SYNC_GATE_READINESS_FILE, create=False
+            )
+        except Exception:
+            os.close(intent_fd)
+            os.close(anchor_fd)
+            raise
+
+    intent_identity = _descriptor_identity(intent_fd)
+    readiness_identity = _descriptor_identity(readiness_fd)
+    expected = _coordination_anchor_bytes(
+        data_identity, intent_identity, readiness_identity
+    )
+    if not hmac.compare_digest(anchor, expected):
+        os.close(readiness_fd)
+        os.close(intent_fd)
+        os.close(anchor_fd)
+        raise IntakeError("mail sync coordination anchor identity drift")
+    return anchor_fd, intent_fd, readiness_fd, intent_identity, readiness_identity
+
+
+def _validate_data_directory_identity(
+    root: Path, expected: tuple[int, int]
+) -> None:
+    fd = _open_secure_directory(
+        root, label="mail data", normalize_permissions=False
+    )
+    try:
+        actual = _validate_directory_fd(root, fd, label="mail data")
+    finally:
+        os.close(fd)
+    if actual != expected:
+        raise IntakeError("mail data directory identity drift")
+
+
+_MAIL_DATABASE_FILE = "mail.sqlite3"
+_MAIL_DATABASE_SIDECARS = (
+    "mail.sqlite3-wal",
+    "mail.sqlite3-shm",
+    "mail.sqlite3-journal",
+)
+_MAIL_DATABASE_OPEN_BOUNDARIES = (
+    "descriptor-opened",
+    "before-connect",
+    "after-connect",
+)
+
+
+def _validate_owned_regular_descriptor(
+    fd: int,
+    current: os.stat_result,
+    *,
+    label: str,
+) -> tuple[int, int]:
+    try:
+        descriptor = os.fstat(fd)
+        inheritable = os.get_inheritable(fd)
+    except OSError as error:
+        raise IntakeError(f"{label} validation failed") from error
+    if (
+        not stat.S_ISREG(descriptor.st_mode)
+        or not stat.S_ISREG(current.st_mode)
+        or descriptor.st_dev != current.st_dev
+        or descriptor.st_ino != current.st_ino
+        or descriptor.st_uid != os.geteuid()
+        or current.st_uid != os.geteuid()
+        or stat.S_IMODE(descriptor.st_mode) != 0o600
+        or descriptor.st_nlink != 1
+        or current.st_nlink != 1
+        or inheritable
+    ):
+        raise IntakeError(f"{label} is unsafe")
+    return descriptor.st_dev, descriptor.st_ino
+
+
+def _open_owned_regular_at(
+    directory_fd: int,
+    name: str,
+    *,
+    label: str,
+    create: bool,
+) -> tuple[int, tuple[int, int], bool]:
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    close_on_exec = getattr(os, "O_CLOEXEC", None)
+    if no_follow is None or close_on_exec is None:
+        raise IntakeError(_SYNC_GATE_FILESYSTEM_CONTRACT)
+    flags = os.O_RDWR | no_follow | close_on_exec
+    created = False
+    try:
+        fd = os.open(name, flags, dir_fd=directory_fd)
+    except FileNotFoundError:
+        if not create:
+            raise
+        try:
+            fd = os.open(
+                name,
+                flags | os.O_CREAT | os.O_EXCL,
+                0o600,
+                dir_fd=directory_fd,
+            )
+            created = True
+        except FileExistsError:
+            try:
+                fd = os.open(name, flags, dir_fd=directory_fd)
+            except OSError as error:
+                raise IntakeError(f"{label} could not be opened safely") from error
+        except OSError as error:
+            raise IntakeError(f"{label} could not be created safely") from error
+    except OSError as error:
+        raise IntakeError(f"{label} could not be opened safely") from error
+    try:
+        os.set_inheritable(fd, False)
+        if created:
+            os.fchmod(fd, 0o600)
+            os.fsync(fd)
+        current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        identity = _validate_owned_regular_descriptor(fd, current, label=label)
+        return fd, identity, created
+    except Exception:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
+        raise
+
+
+def _canonical_evidence_reference(relative: str) -> str:
+    path = Path(relative)
+    parts = path.parts
+    valid = (
+        not path.is_absolute()
+        and not any(part in {"", ".", ".."} for part in parts)
+        and (
+            (len(parts) == 2 and parts[0] == "raw")
+            or (len(parts) == 3 and parts[0] == "attachments")
+        )
+    )
+    if not valid:
+        raise IntakeError("mail database contains an unsafe evidence path")
+    return "/".join(parts)
+
+
+def _initial_evidence_orphan_record_prefix(relative: str) -> str:
+    canonical = _canonical_evidence_reference(relative)
+    record_scope = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return f"{_INITIAL_EVIDENCE_ORPHAN_PREFIX}{record_scope}-"
+
+
+def _evidence_reference_paths(connection: object) -> set[str]:
+    database = cast(sqlite3.Connection, connection)
+    try:
+        rows = database.execute(
+            "SELECT raw_path FROM messages UNION SELECT path FROM attachments"
+        ).fetchall()
+    except sqlite3.Error as error:
+        raise IntakeError("evidence orphan inventory database lookup failed") from error
+    return {_canonical_evidence_reference(str(row[0])) for row in rows}
+
+
+def _hash_evidence_inventory_leaf(
+    parent_fd: int,
+    name: str,
+    current: os.stat_result,
+) -> str:
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    close_on_exec = getattr(os, "O_CLOEXEC", None)
+    if no_follow is None or close_on_exec is None:
+        raise IntakeError(_SYNC_GATE_FILESYSTEM_CONTRACT)
+    try:
+        leaf_fd = os.open(
+            name,
+            os.O_RDONLY | no_follow | close_on_exec,
+            dir_fd=parent_fd,
+        )
+    except OSError as error:
+        raise IntakeError("evidence orphan inventory leaf could not be opened") from error
+    try:
+        os.set_inheritable(leaf_fd, False)
+        descriptor = os.fstat(leaf_fd)
+        identity = descriptor.st_dev, descriptor.st_ino
+        if (
+            not stat.S_ISREG(descriptor.st_mode)
+            or identity != (current.st_dev, current.st_ino)
+            or descriptor.st_uid != os.geteuid()
+            or stat.S_IMODE(descriptor.st_mode) != 0o400
+            or descriptor.st_nlink != 1
+            or descriptor.st_size != current.st_size
+            or os.get_inheritable(leaf_fd)
+        ):
+            raise IntakeError("evidence orphan inventory leaf is unsafe")
+        digest = hashlib.sha256()
+        while True:
+            chunk = os.read(leaf_fd, 1024 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+        descriptor_after = os.fstat(leaf_fd)
+        current_after = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+        if (
+            (descriptor_after.st_dev, descriptor_after.st_ino) != identity
+            or (current_after.st_dev, current_after.st_ino) != identity
+            or not stat.S_ISREG(current_after.st_mode)
+            or descriptor_after.st_uid != os.geteuid()
+            or current_after.st_uid != os.geteuid()
+            or stat.S_IMODE(descriptor_after.st_mode) != 0o400
+            or stat.S_IMODE(current_after.st_mode) != 0o400
+            or descriptor_after.st_nlink != 1
+            or current_after.st_nlink != 1
+            or descriptor_after.st_size != current.st_size
+            or current_after.st_size != current.st_size
+        ):
+            raise IntakeError("evidence orphan inventory leaf changed during read")
+        return digest.hexdigest()
+    except OSError as error:
+        raise IntakeError("evidence orphan inventory leaf read failed") from error
+    finally:
+        os.close(leaf_fd)
+
+
+def _scan_evidence_orphans(
+    data_fd: int,
+    connection: object,
+    limits: EvidenceOrphanLimits,
+    *,
+    include_hashes: bool,
+) -> EvidenceOrphanInventory:
+    references = _evidence_reference_paths(connection)
+    seen_references: set[str] = set()
+    entries: list[EvidenceOrphanEntry] = []
+    scanned_entries = 0
+    unsafe_entries = 0
+    scan_truncated = False
+    directory_flags = _sync_gate_open_flags()
+
+    def walk(directory_fd: int, components: tuple[str, ...]) -> None:
+        nonlocal scanned_entries, unsafe_entries, scan_truncated
+        if scan_truncated:
+            return
+        names: list[str] = []
+        try:
+            with os.scandir(directory_fd) as iterator:
+                for directory_entry in iterator:
+                    if len(names) >= limits.scan_max_entries - scanned_entries:
+                        scan_truncated = True
+                        return
+                    names.append(directory_entry.name)
+        except OSError as error:
+            raise IntakeError("evidence orphan inventory directory scan failed") from error
+
+        for name in sorted(names):
+            scanned_entries += 1
+            try:
+                current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            except OSError as error:
+                raise IntakeError("evidence orphan inventory entry changed") from error
+            relative = "/".join((*components, name))
+            if stat.S_ISDIR(current.st_mode):
+                directory_allowed = components == ("attachments",)
+                if (
+                    not directory_allowed
+                    or current.st_uid != os.geteuid()
+                    or stat.S_IMODE(current.st_mode) != 0o700
+                ):
+                    unsafe_entries += 1
+                    continue
+                try:
+                    child_fd = os.open(name, directory_flags, dir_fd=directory_fd)
+                except OSError as error:
+                    raise IntakeError(
+                        "evidence orphan inventory directory could not be opened"
+                    ) from error
+                try:
+                    descriptor = os.fstat(child_fd)
+                    if (
+                        (descriptor.st_dev, descriptor.st_ino)
+                        != (current.st_dev, current.st_ino)
+                        or descriptor.st_uid != os.geteuid()
+                        or stat.S_IMODE(descriptor.st_mode) != 0o700
+                    ):
+                        raise IntakeError(
+                            "evidence orphan inventory directory changed"
+                        )
+                    walk(child_fd, (*components, name))
+                finally:
+                    os.close(child_fd)
+                continue
+
+            safe_regular = (
+                stat.S_ISREG(current.st_mode)
+                and current.st_uid == os.geteuid()
+                and stat.S_IMODE(current.st_mode) == 0o400
+                and current.st_nlink == 1
+            )
+            if not safe_regular:
+                unsafe_entries += 1
+            if relative in references and safe_regular:
+                seen_references.add(relative)
+                continue
+            kind = (
+                "hidden"
+                if name.startswith(_INITIAL_EVIDENCE_ORPHAN_PREFIX)
+                else "canonical" if safe_regular else "unsafe"
+            )
+            digest = (
+                _hash_evidence_inventory_leaf(directory_fd, name, current)
+                if include_hashes and safe_regular
+                else None
+            )
+            entries.append(
+                EvidenceOrphanEntry(
+                    relative=relative,
+                    kind=kind,
+                    size=max(0, int(current.st_size)) if stat.S_ISREG(current.st_mode) else 0,
+                    sha256=digest,
+                )
+            )
+
+    for root_name in ("raw", "attachments"):
+        try:
+            root_fd = os.open(root_name, directory_flags, dir_fd=data_fd)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            unsafe_entries += 1
+            continue
+        try:
+            descriptor = os.fstat(root_fd)
+            if (
+                not stat.S_ISDIR(descriptor.st_mode)
+                or descriptor.st_uid != os.geteuid()
+                or stat.S_IMODE(descriptor.st_mode) != 0o700
+            ):
+                unsafe_entries += 1
+                continue
+            walk(root_fd, (root_name,))
+        finally:
+            os.close(root_fd)
+
+    try:
+        filesystem = os.fstatvfs(data_fd)
+    except OSError as error:
+        raise IntakeError("mail evidence filesystem capacity is unavailable") from error
+    return EvidenceOrphanInventory(
+        entries=tuple(sorted(entries, key=lambda item: item.relative)),
+        scanned_entries=scanned_entries,
+        unsafe_entries=unsafe_entries,
+        missing_references=len(references - seen_references),
+        scan_truncated=scan_truncated,
+        free_bytes=max(0, int(filesystem.f_bavail) * int(filesystem.f_frsize)),
+    )
+
+
+def _evidence_orphan_status(
+    inventory: EvidenceOrphanInventory,
+    limits: EvidenceOrphanLimits,
+) -> dict[str, object]:
+    count = len(inventory.entries)
+    byte_count = sum(entry.size for entry in inventory.entries)
+    hidden = tuple(entry for entry in inventory.entries if entry.kind == "hidden")
+    canonical = tuple(
+        entry for entry in inventory.entries if entry.kind == "canonical"
+    )
+    alerts: list[str] = []
+    blocked = False
+    warning = False
+
+    def flag(condition: bool, code: str, *, is_blocked: bool) -> None:
+        nonlocal blocked, warning
+        if not condition:
+            return
+        alerts.append(code)
+        blocked = blocked or is_blocked
+        warning = warning or not is_blocked
+
+    flag(inventory.scan_truncated, "orphan_scan_incomplete", is_blocked=True)
+    flag(inventory.unsafe_entries > 0, "evidence_tree_unsafe", is_blocked=True)
+    flag(
+        inventory.missing_references > 0,
+        "referenced_evidence_missing",
+        is_blocked=True,
+    )
+    flag(count >= limits.max_count, "orphan_count_blocked", is_blocked=True)
+    flag(byte_count >= limits.max_bytes, "orphan_bytes_blocked", is_blocked=True)
+    flag(
+        limits.min_free_bytes > 0 and inventory.free_bytes < limits.min_free_bytes,
+        "filesystem_free_space_low",
+        is_blocked=True,
+    )
+    flag(
+        limits.warning_count <= count < limits.max_count,
+        "orphan_count_warning",
+        is_blocked=False,
+    )
+    flag(
+        limits.warning_bytes <= byte_count < limits.max_bytes,
+        "orphan_bytes_warning",
+        is_blocked=False,
+    )
+    state = "blocked" if blocked else "warning" if warning else "clean"
+    return {
+        "policy": "append_only_online_offline_backup_gated_reconcile",
+        "state": state,
+        "ready": state == "clean",
+        "count": count,
+        "bytes": byte_count,
+        "hiddenCount": len(hidden),
+        "hiddenBytes": sum(entry.size for entry in hidden),
+        "canonicalCount": len(canonical),
+        "canonicalBytes": sum(entry.size for entry in canonical),
+        "unsafeCount": inventory.unsafe_entries,
+        "missingReferenceCount": inventory.missing_references,
+        "scannedEntries": inventory.scanned_entries,
+        "scanTruncated": inventory.scan_truncated,
+        "freeBytes": inventory.free_bytes,
+        "alerts": alerts,
+        "limits": {
+            "warningCount": limits.warning_count,
+            "maxCount": limits.max_count,
+            "warningBytes": limits.warning_bytes,
+            "maxBytes": limits.max_bytes,
+            "scanMaxEntries": limits.scan_max_entries,
+            "minFreeBytes": limits.min_free_bytes,
+        },
+    }
+
+
+def _sqlite_fingerprint_value(value: object) -> bytes:
+    if value is None:
+        return b"null"
+    if isinstance(value, int):
+        return b"integer:" + str(value).encode("ascii")
+    if isinstance(value, float):
+        return b"real:" + value.hex().encode("ascii")
+    if isinstance(value, str):
+        return b"text:" + value.encode("utf-8")
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return b"blob:" + bytes(value)
+    raise IntakeError("mail database contains an unsupported SQLite value")
+
+
+def _database_evidence_fingerprint(connection: object) -> str:
+    database = cast(sqlite3.Connection, connection)
+    digest = hashlib.sha256()
+
+    def add(value: object) -> None:
+        encoded = _sqlite_fingerprint_value(value)
+        digest.update(len(encoded).to_bytes(8, "big"))
+        digest.update(encoded)
+
+    try:
+        add(_MAIL_DATABASE_FINGERPRINT_ALGORITHM)
+        for pragma in ("application_id", "user_version"):
+            row = database.execute(f"PRAGMA {pragma}").fetchone()
+            if row is None:
+                raise IntakeError("mail database fingerprint pragma is unavailable")
+            add("pragma")
+            add(pragma)
+            add(row[0])
+
+        schema_rows = database.execute(
+            "SELECT type, name, tbl_name, sql FROM sqlite_schema "
+            "ORDER BY type, name, tbl_name, sql"
+        ).fetchall()
+        add("schema")
+        add(len(schema_rows))
+        for row in schema_rows:
+            add("schema-entry")
+            for value in row:
+                add(value)
+
+        table_names = sorted(
+            str(row[1]) for row in schema_rows if str(row[0]) == "table"
+        )
+        add("tables")
+        add(len(table_names))
+        for table_name in table_names:
+            quoted = '"' + table_name.replace('"', '""') + '"'
+            probe = database.execute(f"SELECT * FROM {quoted} LIMIT 0")
+            if probe.description is None:
+                raise IntakeError("mail database table shape is unavailable")
+            column_count = len(probe.description)
+            if column_count < 1:
+                raise IntakeError("mail database contains a zero-column table")
+            order_by = ", ".join(str(index) for index in range(1, column_count + 1))
+            add("table")
+            add(table_name)
+            add(column_count)
+            row_count = 0
+            for row in database.execute(
+                f"SELECT * FROM {quoted} ORDER BY {order_by}"
+            ):
+                add("row")
+                for value in row:
+                    add(value)
+                row_count += 1
+            add("row-count")
+            add(row_count)
+    except sqlite3.Error as error:
+        raise IntakeError("mail evidence database fingerprint failed") from error
+    return digest.hexdigest()
+
+
+def _validate_optional_sqlite_sidecars(
+    directory_fd: int,
+) -> dict[str, tuple[int, int]]:
+    identities: dict[str, tuple[int, int]] = {}
+    for name in _MAIL_DATABASE_SIDECARS:
+        try:
+            fd, identity, _created = _open_owned_regular_at(
+                directory_fd,
+                name,
+                label=f"mail database sidecar {name}",
+                create=False,
+            )
+        except FileNotFoundError:
+            continue
+        else:
+            os.close(fd)
+            identities[name] = identity
+    return identities
+
+
+def _bind_data_to_runtime_directory(
+    data_root: Path,
+    runtime_identity: tuple[int, int],
+) -> tuple[int, int]:
+    data_fd = _open_secure_directory(
+        data_root, label="mail data", normalize_permissions=False
+    )
+    binding_fd = -1
+    try:
+        binding_fd, binding_identity, created = _open_owned_regular_at(
+            data_fd,
+            _SYNC_GATE_RUNTIME_BINDING_FILE,
+            label="mail sync runtime binding",
+            create=True,
+        )
+        payload = (
+            f"factory-mail-runtime-v1\n{runtime_identity[0]}:{runtime_identity[1]}\n"
+        ).encode("ascii")
+        fcntl.flock(binding_fd, fcntl.LOCK_EX)
+        try:
+            os.lseek(binding_fd, 0, os.SEEK_SET)
+            actual = os.read(binding_fd, len(payload) + 1)
+            if created or not actual:
+                os.ftruncate(binding_fd, 0)
+                os.lseek(binding_fd, 0, os.SEEK_SET)
+                if os.write(binding_fd, payload) != len(payload):
+                    raise IntakeError("mail sync runtime binding write was incomplete")
+                os.fsync(binding_fd)
+                os.lseek(binding_fd, 0, os.SEEK_SET)
+                actual = os.read(binding_fd, len(payload) + 1)
+        finally:
+            fcntl.flock(binding_fd, fcntl.LOCK_UN)
+        if not hmac.compare_digest(actual, payload):
+            raise IntakeError("mail sync runtime directory identity drift")
+        return binding_fd, binding_identity
+    except Exception:
+        if binding_fd >= 0:
+            os.close(binding_fd)
+        raise
+    finally:
+        os.close(data_fd)
+
+
+class _VolumeSyncGateState:
+    def __init__(
+        self,
+        root: Path,
+        data_identity: tuple[int, int],
+        runtime_root: Path,
+        runtime_fd: int,
+        runtime_binding_fd: int,
+        runtime_binding_identity: tuple[int, int],
+        anchor_fd: int,
+        intent_fd: int,
+        readiness_fd: int,
+        intent_identity: tuple[int, int],
+        readiness_identity: tuple[int, int],
+    ) -> None:
+        self.root = root
+        self.data_identity = data_identity
+        self.runtime_root = runtime_root
+        self.runtime_fd = runtime_fd
+        self.runtime_binding_fd = runtime_binding_fd
+        self.runtime_binding_identity = runtime_binding_identity
+        self.anchor_fd = anchor_fd
+        self.intent_fd = intent_fd
+        self.readiness_fd = readiness_fd
+        self.intent_identity = intent_identity
+        self.readiness_identity = readiness_identity
+        # Retained for descriptor lifecycle diagnostics.
+        self.fd = readiness_fd
+        self.pid = os.getpid()
+        self.operation_lock = threading.Lock()
+        self.metadata_lock = threading.Lock()
+        self.mode = "idle"
+        self.failed = False
+        self.references = 1
+        self.lease_owner_thread: int | None = None
+        self.lease_owner_gate: int | None = None
+        self.lease_mode: str | None = None
+        self.lease_depth = 0
+
+
+_SYNC_GATE_REGISTRY_LOCK = threading.Lock()
+_SYNC_GATE_REGISTRY: dict[str, _VolumeSyncGateState] = {}
+
+
+class VolumeSyncGate:
+    """Stable parent-anchored coordination for sync/recovery and readiness.
+
+    An exclusive operation first claims a non-blocking operation intent. Once
+    claimed, it can block only in the kernel on a readiness lease that began
+    before that intent. Both locks are released by the kernel on process death.
+    """
+
+    def __init__(self, root: Path, data_identity: tuple[int, int]) -> None:
+        if _mail_runtime_is_inherited():
+            raise IntakeError(_FORKED_MAIL_RUNTIME_ERROR)
+        self.path = root
+        self._data_identity = data_identity
+        _validate_data_directory_identity(self.path, self._data_identity)
+        runtime_root, runtime_fd = _runtime_root_for(self.path)
+        try:
+            runtime_binding_fd, runtime_binding_identity = (
+                _bind_data_to_runtime_directory(
+                    self.path, _descriptor_identity(runtime_fd)
+                )
+            )
+        except Exception:
+            os.close(runtime_fd)
+            raise
+        try:
+            _bind_runtime_data_identity(runtime_root, self._data_identity)
+        except Exception:
+            os.close(runtime_binding_fd)
+            os.close(runtime_fd)
+            raise
+        self._key = str(runtime_root)
+        self._closed = False
+        with _SYNC_GATE_REGISTRY_LOCK:
+            state = _SYNC_GATE_REGISTRY.get(self._key)
+            if state is not None and state.pid != os.getpid():
+                for descriptor in (
+                    state.readiness_fd,
+                    state.intent_fd,
+                    state.anchor_fd,
+                    state.runtime_fd,
+                    state.runtime_binding_fd,
+                ):
+                    try:
+                        os.close(descriptor)
+                    except OSError:
+                        pass
+                state.fd = -1
+                state.readiness_fd = -1
+                state.intent_fd = -1
+                state.anchor_fd = -1
+                state.runtime_fd = -1
+                state.runtime_binding_fd = -1
+                state.failed = True
+                state.mode = "error"
+                _SYNC_GATE_REGISTRY.pop(self._key, None)
+                state = None
+            if state is None:
+                try:
+                    (
+                        anchor_fd,
+                        intent_fd,
+                        readiness_fd,
+                        intent_identity,
+                        readiness_identity,
+                    ) = _open_coordination_files(runtime_root, self._data_identity)
+                except Exception:
+                    os.close(runtime_binding_fd)
+                    os.close(runtime_fd)
+                    raise
+                state = _VolumeSyncGateState(
+                    self.path,
+                    self._data_identity,
+                    runtime_root,
+                    runtime_fd,
+                    runtime_binding_fd,
+                    runtime_binding_identity,
+                    anchor_fd,
+                    intent_fd,
+                    readiness_fd,
+                    intent_identity,
+                    readiness_identity,
+                )
+                _SYNC_GATE_REGISTRY[self._key] = state
+            else:
+                os.close(runtime_binding_fd)
+                os.close(runtime_fd)
+                if state.data_identity != self._data_identity:
+                    raise IntakeError("mail data directory identity drift")
+                state.references += 1
+            self._state = state
+
+    @staticmethod
+    def _set_state(
+        state: _VolumeSyncGateState,
+        *,
+        mode: str | None = None,
+        failed: bool | None = None,
+    ) -> None:
+        with state.metadata_lock:
+            if mode is not None:
+                state.mode = mode
+            if failed is not None:
+                state.failed = failed
+
+    @staticmethod
+    def _is_contended(error: OSError) -> bool:
+        return error.errno in {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK}
+
+    def _usable_state(self) -> _VolumeSyncGateState:
+        if _mail_runtime_is_inherited():
+            raise IntakeError(_FORKED_MAIL_RUNTIME_ERROR)
+        if self._closed:
+            raise IntakeError("mail sync gate is closed")
+        state = self._state
+        if state.pid != os.getpid():
+            raise IntakeError("mail sync gate cannot be reused after fork")
+        with state.metadata_lock:
+            if state.failed:
+                raise IntakeError("mail sync gate is unavailable")
+        try:
+            _validate_data_directory_identity(state.root, state.data_identity)
+            _validate_directory_fd(
+                state.runtime_root, state.runtime_fd, label="mail sync runtime"
+            )
+            binding_current = os.lstat(
+                state.root / _SYNC_GATE_RUNTIME_BINDING_FILE
+            )
+            if (
+                _validate_owned_regular_descriptor(
+                    state.runtime_binding_fd,
+                    binding_current,
+                    label="mail sync runtime binding",
+                )
+                != state.runtime_binding_identity
+            ):
+                raise IntakeError("mail sync runtime binding identity drift")
+            runtime_identity = _descriptor_identity(state.runtime_fd)
+            expected_binding = (
+                f"factory-mail-runtime-v1\n{runtime_identity[0]}:{runtime_identity[1]}\n"
+            ).encode("ascii")
+            os.lseek(state.runtime_binding_fd, 0, os.SEEK_SET)
+            if not hmac.compare_digest(
+                os.read(state.runtime_binding_fd, len(expected_binding) + 1),
+                expected_binding,
+            ):
+                raise IntakeError("mail sync runtime directory identity drift")
+            _validate_gate_file(
+                state.runtime_root / _SYNC_GATE_ANCHOR_FILE,
+                state.anchor_fd,
+                label="mail sync coordination anchor",
+            )
+            _validate_gate_file(
+                state.runtime_root / _SYNC_GATE_INTENT_FILE,
+                state.intent_fd,
+                label="mail sync gate intent",
+            )
+            _validate_gate_file(
+                state.runtime_root / _SYNC_GATE_READINESS_FILE,
+                state.readiness_fd,
+                label="mail sync gate readiness lease",
+            )
+            expected_anchor = _coordination_anchor_bytes(
+                state.data_identity,
+                state.intent_identity,
+                state.readiness_identity,
+            )
+            os.lseek(state.anchor_fd, 0, os.SEEK_SET)
+            actual_anchor = os.read(state.anchor_fd, len(expected_anchor) + 1)
+            if (
+                _descriptor_identity(state.intent_fd) != state.intent_identity
+                or _descriptor_identity(state.readiness_fd) != state.readiness_identity
+                or not hmac.compare_digest(actual_anchor, expected_anchor)
+            ):
+                raise IntakeError("mail sync coordination anchor identity drift")
+        except (IntakeError, OSError) as error:
+            self._set_state(state, mode="error", failed=True)
+            if isinstance(error, IntakeError):
+                raise
+            raise IntakeError("mail sync coordination anchor validation failed") from error
+        return state
+
+    def _unlock(self, descriptor: int, state: _VolumeSyncGateState) -> None:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        except OSError as error:
+            self._set_state(state, mode="error", failed=True)
+            raise IntakeError("mail sync gate release failed") from error
+
+    @contextmanager
+    def _lease(self, mode: str, *, blocking: bool = False) -> Iterator[bool]:
+        if mode not in {"exclusive", "shared"}:
+            raise IntakeError("mail sync gate mode is invalid")
+        if _mail_runtime_is_inherited():
+            raise IntakeError(_FORKED_MAIL_RUNTIME_ERROR)
+        if self._closed:
+            raise IntakeError("mail sync gate is closed")
+        state = self._state
+        thread_id = threading.get_ident()
+        nested = False
+        with state.metadata_lock:
+            if (
+                state.lease_owner_thread == thread_id
+                and state.lease_owner_gate == id(self)
+            ):
+                if state.lease_mode == "shared" and mode == "exclusive":
+                    raise IntakeError("mail sync gate cannot upgrade a shared lease")
+                state.lease_depth += 1
+                nested = True
+            elif state.lease_owner_thread == thread_id and blocking:
+                raise IntakeError(
+                    "mail sync gate cannot block through a different store in one thread"
+                )
+        if nested:
+            nested_error: IntakeError | None = None
+            try:
+                self._usable_state()
+                yield True
+            finally:
+                try:
+                    self._usable_state()
+                except IntakeError as error:
+                    nested_error = error
+                with state.metadata_lock:
+                    state.lease_depth -= 1
+                    if state.lease_depth < 1:
+                        state.failed = True
+                        state.mode = "error"
+                        nested_error = nested_error or IntakeError(
+                            "mail sync gate lease state is inconsistent"
+                        )
+                if nested_error is not None:
+                    raise nested_error
+            return
+
+        if not state.operation_lock.acquire(blocking=blocking):
+            yield False
+            return
+
+        intent_acquired = False
+        readiness_acquired = False
+        acquired = False
+        try:
+            self._set_state(state, mode=f"acquiring-{mode}")
+            state = self._usable_state()
+            if mode == "exclusive":
+                operation = fcntl.LOCK_EX
+                if not blocking:
+                    operation |= fcntl.LOCK_NB
+                try:
+                    fcntl.flock(state.intent_fd, operation)
+                except OSError as error:
+                    if not self._is_contended(error):
+                        self._set_state(state, mode="error", failed=True)
+                        raise IntakeError("mail sync gate intent acquisition failed") from error
+                else:
+                    intent_acquired = True
+                if not intent_acquired:
+                    yield False
+                    return
+                # With intent held, no second exclusive operation can reach this
+                # blocking call; only a response-held shared snapshot can block it.
+                try:
+                    fcntl.flock(state.readiness_fd, fcntl.LOCK_EX)
+                except OSError as error:
+                    self._set_state(state, mode="error", failed=True)
+                    raise IntakeError("mail readiness lease acquisition failed") from error
+                readiness_acquired = True
+            elif blocking:
+                try:
+                    fcntl.flock(state.intent_fd, fcntl.LOCK_SH)
+                except OSError as error:
+                    self._set_state(state, mode="error", failed=True)
+                    raise IntakeError("mail sync gate intent acquisition failed") from error
+                intent_acquired = True
+                try:
+                    fcntl.flock(state.readiness_fd, fcntl.LOCK_SH)
+                except OSError as error:
+                    self._set_state(state, mode="error", failed=True)
+                    raise IntakeError("mail readiness lease acquisition failed") from error
+                readiness_acquired = True
+                self._unlock(state.intent_fd, state)
+                intent_acquired = False
+            else:
+                try:
+                    fcntl.flock(state.readiness_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except OSError as error:
+                    if not self._is_contended(error):
+                        self._set_state(state, mode="error", failed=True)
+                        raise IntakeError("mail readiness lease acquisition failed") from error
+                    yield False
+                    return
+                readiness_acquired = True
+                try:
+                    # A snapshot which loses this race started after operation
+                    # intent; release its lease so it cannot extend the handoff.
+                    fcntl.flock(state.intent_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except OSError as error:
+                    if not self._is_contended(error):
+                        self._set_state(state, mode="error", failed=True)
+                        raise IntakeError("mail sync gate intent probe failed") from error
+                    yield False
+                    return
+                else:
+                    self._unlock(state.intent_fd, state)
+            self._usable_state()
+            with state.metadata_lock:
+                state.mode = mode
+                state.lease_owner_thread = thread_id
+                state.lease_owner_gate = id(self)
+                state.lease_mode = mode
+                state.lease_depth = 1
+            acquired = True
+            yield True
+        finally:
+            release_error: IntakeError | None = None
+            if acquired:
+                try:
+                    self._usable_state()
+                except IntakeError as error:
+                    release_error = error
+            if readiness_acquired:
+                try:
+                    self._unlock(state.readiness_fd, state)
+                except IntakeError as error:
+                    release_error = error
+            if intent_acquired:
+                try:
+                    self._unlock(state.intent_fd, state)
+                except IntakeError as error:
+                    release_error = error
+            if acquired:
+                with state.metadata_lock:
+                    if (
+                        state.lease_owner_thread != thread_id
+                        or state.lease_owner_gate != id(self)
+                        or state.lease_depth != 1
+                    ):
+                        state.failed = True
+                        state.mode = "error"
+                        release_error = release_error or IntakeError(
+                            "mail sync gate lease state is inconsistent"
+                        )
+                    state.lease_owner_thread = None
+                    state.lease_owner_gate = None
+                    state.lease_mode = None
+                    state.lease_depth = 0
+            if not state.failed:
+                self._set_state(state, mode="idle")
+            state.operation_lock.release()
+            if release_error is not None and acquired:
+                raise release_error
+
+    @contextmanager
+    def exclusive(self) -> Iterator[bool]:
+        with self._lease("exclusive", blocking=False) as acquired:
+            yield acquired
+
+    @contextmanager
+    def snapshot(self) -> Iterator[bool]:
+        with self._lease("shared", blocking=False) as acquired:
+            yield acquired
+
+    @contextmanager
+    def guarded(self, mode: str) -> Iterator[bool]:
+        with self._lease(mode, blocking=True) as acquired:
+            yield acquired
+
+    def sync_in_progress(self) -> bool:
+        if _mail_runtime_is_inherited():
+            raise IntakeError(_FORKED_MAIL_RUNTIME_ERROR)
+        if self._closed:
+            return True
+        state = self._state
+        if not state.operation_lock.acquire(blocking=False):
+            with state.metadata_lock:
+                return state.mode != "shared"
+        intent_acquired = False
+        try:
+            state = self._usable_state()
+            self._set_state(state, mode="probing")
+            try:
+                fcntl.flock(state.intent_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except OSError as error:
+                if self._is_contended(error):
+                    return True
+                self._set_state(state, mode="error", failed=True)
+                return True
+            intent_acquired = True
+            self._usable_state()
+            return False
+        except IntakeError:
+            self._set_state(state, mode="error", failed=True)
+            return True
+        finally:
+            if intent_acquired:
+                try:
+                    self._unlock(state.intent_fd, state)
+                except IntakeError:
+                    pass
+            if not state.failed:
+                self._set_state(state, mode="idle")
+            state.operation_lock.release()
+
+    def close(self) -> None:
+        if _mail_runtime_is_inherited():
+            raise IntakeError(_FORKED_MAIL_RUNTIME_ERROR)
+        if self._closed:
+            return
+        state = self._state
+        if state.pid != os.getpid():
+            for descriptor in (
+                state.readiness_fd,
+                state.intent_fd,
+                state.anchor_fd,
+                state.runtime_fd,
+                state.runtime_binding_fd,
+            ):
+                if descriptor >= 0:
+                    try:
+                        os.close(descriptor)
+                    except OSError:
+                        pass
+            state.fd = -1
+            state.readiness_fd = -1
+            state.intent_fd = -1
+            state.anchor_fd = -1
+            state.runtime_fd = -1
+            state.runtime_binding_fd = -1
+            self._closed = True
+            return
+        with _SYNC_GATE_REGISTRY_LOCK:
+            if state.references > 1:
+                state.references -= 1
+                self._closed = True
+                return
+            if not state.operation_lock.acquire(blocking=False):
+                raise IntakeError("cannot close an active mail sync gate")
+            try:
+                for descriptor in (
+                    state.readiness_fd,
+                    state.intent_fd,
+                    state.anchor_fd,
+                    state.runtime_fd,
+                    state.runtime_binding_fd,
+                ):
+                    os.close(descriptor)
+                state.references = 0
+                state.fd = -1
+                state.readiness_fd = -1
+                state.intent_fd = -1
+                state.anchor_fd = -1
+                state.runtime_fd = -1
+                state.runtime_binding_fd = -1
+                _SYNC_GATE_REGISTRY.pop(self._key, None)
+                self._closed = True
+            except OSError as error:
+                self._set_state(state, mode="error", failed=True)
+                raise IntakeError("mail sync gate close failed") from error
+            finally:
+                state.operation_lock.release()
+
+
+class _ForkAwareRuntimeLock:
+    """Pair a local reentrant lock with the stable interprocess lease."""
+
+    def __init__(self, store: MailStore, mode: str) -> None:
+        self._store = store
+        self._mode = mode
+        self._lock = threading.RLock()
+        self._local = threading.local()
+
+    def acquire(self, *args: object, **kwargs: object) -> bool:
+        self._store._assert_runtime_usable()
+        lease = self._store.sync_gate.guarded(self._mode)
+        acquired = bool(lease.__enter__())
+        if not acquired:
+            lease.__exit__(None, None, None)
+            return False
+        try:
+            local_acquired = self._lock.acquire(*args, **kwargs)
+        except BaseException as error:
+            lease.__exit__(type(error), error, error.__traceback__)
+            raise
+        if not local_acquired:
+            lease.__exit__(None, None, None)
+            return False
+        stack = getattr(self._local, "leases", None)
+        if stack is None:
+            stack = []
+            self._local.leases = stack
+        stack.append(lease)
+        return True
+
+    def release(self) -> None:
+        self._store._assert_runtime_usable(validate_data_directory=False)
+        stack = getattr(self._local, "leases", None)
+        if not stack:
+            raise RuntimeError("cannot release an un-acquired mail runtime lock")
+        lease = stack.pop()
+        self._lock.release()
+        lease.__exit__(None, None, None)
+
+    def __enter__(self) -> _ForkAwareRuntimeLock:
+        self.acquire()
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.release()
+
+
+class _GuardedSQLiteConnection:
+    """Reject any inherited SQLite handle before it can be touched after fork."""
+
+    def __init__(self, store: MailStore, connection: sqlite3.Connection) -> None:
+        object.__setattr__(self, "_store", store)
+        object.__setattr__(self, "_connection", connection)
+
+    def __getattr__(self, name: str) -> object:
+        self._store._assert_runtime_usable()
+        return getattr(self._connection, name)
+
+    def close(self) -> None:
+        self._store._assert_runtime_usable(validate_data_directory=False)
+        self._connection.close()
+
+    def __setattr__(self, name: str, value: object) -> None:
+        self._store._assert_runtime_usable()
+        setattr(self._connection, name, value)
+
+    def __enter__(self) -> _GuardedSQLiteConnection:
+        self._store._assert_runtime_usable()
+        self._connection.__enter__()
+        return self
+
+    def __exit__(self, *args: object) -> bool | None:
+        self._store._assert_runtime_usable()
+        return self._connection.__exit__(*args)
 
 
 class _TextExtractor(HTMLParser):
@@ -408,132 +2551,8 @@ def _catalog_id(value: object, prefix: str) -> str:
 
 def _canonical_json(payload: object) -> bytes:
     return (
-        json.dumps(
-            payload,
-            ensure_ascii=False,
-            sort_keys=True,
-            separators=(",", ":"),
-            allow_nan=False,
-        )
-        + "\n"
+        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n"
     ).encode("utf-8")
-
-
-def _sha256_bytes(payload: bytes) -> str:
-    return hashlib.sha256(payload).hexdigest()
-
-
-def _content_id(prefix: str, payload: object) -> str:
-    return f"{prefix}{_sha256_bytes(_canonical_json(payload))}"
-
-
-def _actor_principal(value: object) -> str:
-    principal = str(value or "")
-    if not ACTOR_PRINCIPAL_RE.fullmatch(principal):
-        raise IntakeError("authenticated actor principal is required")
-    return principal
-
-
-def authenticated_actor_principal(value: object) -> str:
-    return _actor_principal(value)
-
-
-def _timestamp(value: object, field: str) -> str:
-    timestamp = str(value or "")
-    if not timestamp.endswith("Z") or len(timestamp) > 40:
-        raise IntakeError(f"{field} is invalid")
-    try:
-        parsed = datetime.fromisoformat(timestamp[:-1] + "+00:00")
-    except ValueError as error:
-        raise IntakeError(f"{field} is invalid") from error
-    if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(parsed):
-        raise IntakeError(f"{field} is invalid")
-    return timestamp
-
-
-def _sha256_digest(value: object, field: str) -> str:
-    digest = str(value or "")
-    if not SHA256_RE.fullmatch(digest):
-        raise IntakeError(f"{field} must be a SHA-256 digest")
-    return digest
-
-
-def _canonical_routing_candidates(
-    candidates: Iterable[dict[str, object]],
-) -> list[dict[str, object]]:
-    canonical: list[dict[str, object]] = []
-    for candidate in candidates:
-        client_id = _catalog_id(candidate.get("clientId"), "cli")
-        project_value = candidate.get("projectId")
-        project_id = None if project_value is None else _catalog_id(project_value, "prj")
-        client_name = str(candidate.get("clientName") or "")
-        project_name_value = candidate.get("projectName")
-        project_name = None if project_name_value is None else str(project_name_value)
-        score = candidate.get("score")
-        evidence = candidate.get("evidence")
-        if not client_name or isinstance(score, bool) or not isinstance(score, int):
-            raise IntakeError("invalid routing candidate")
-        if (project_id is None) != (project_name is None):
-            raise IntakeError("invalid routing candidate project")
-        if not isinstance(evidence, list) or not all(isinstance(item, str) for item in evidence):
-            raise IntakeError("invalid routing candidate evidence")
-        explanations = candidate.get("explanations", evidence)
-        if not isinstance(explanations, list) or not all(
-            isinstance(item, str) for item in explanations
-        ):
-            raise IntakeError("invalid routing candidate explanations")
-        normalized_evidence = sorted(set(evidence))
-        if sorted(set(explanations)) != normalized_evidence:
-            raise IntakeError("routing candidate explanations do not match evidence")
-        canonical.append(
-            {
-                "clientId": client_id,
-                "clientName": client_name,
-                "projectId": project_id,
-                "projectName": project_name,
-                "score": score,
-                "evidence": normalized_evidence,
-                "explanations": normalized_evidence,
-            }
-        )
-    canonical.sort(
-        key=lambda item: (-int(item["score"]), str(item["clientId"]), str(item["projectId"] or ""))
-    )
-    return canonical
-
-
-def _routing_evidence_payload(
-    source_sha256: object,
-    candidates: Iterable[dict[str, object]],
-    catalog_version: Iterable[Iterable[object]],
-) -> dict[str, object]:
-    source_hash = str(source_sha256 or "")
-    if not SHA256_RE.fullmatch(source_hash):
-        raise IntakeError("invalid routing source hash")
-    canonical_catalog: list[list[str]] = []
-    for entry in catalog_version:
-        values = list(entry)
-        if len(values) != 2:
-            raise IntakeError("invalid routing catalog version")
-        catalog_id = str(values[0])
-        updated_at = str(values[1])
-        if not CATALOG_ID_RE.fullmatch(catalog_id) or not updated_at:
-            raise IntakeError("invalid routing catalog version")
-        canonical_catalog.append([catalog_id, updated_at])
-    canonical_catalog.sort(key=lambda item: (item[0], item[1]))
-    return {
-        "sourceSha256": source_hash,
-        "candidates": _canonical_routing_candidates(candidates),
-        "catalogVersion": canonical_catalog,
-    }
-
-
-def _routing_hash(evidence: object) -> str:
-    return hashlib.sha256(_canonical_json(evidence)).hexdigest()
-
-
-def _candidate_snapshot_hash(candidates: object) -> str:
-    return hashlib.sha256(_canonical_json(candidates)).hexdigest()
 
 
 def _normalize_identity(kind: str, value: str) -> str:
@@ -615,51 +2634,6 @@ class ParsedMail:
 
 
 @dataclass(frozen=True)
-class PromotionPlan:
-    envelope: dict[str, object]
-    staged_content: dict[str, bytes]
-
-
-@dataclass(frozen=True)
-class _GuardedDirectory:
-    path: str
-    parent_path: str | None
-    name: str | None
-    descriptor: int
-    device: int
-    inode: int
-    owner: int
-    links: int
-    mode: int
-    size: int
-    modified_ns: int
-    changed_ns: int
-
-
-@dataclass(frozen=True)
-class _GuardedFile:
-    path: str
-    parent_path: str
-    name: str
-    descriptor: int
-    device: int
-    inode: int
-    owner: int
-    links: int
-    mode: int
-    size: int
-    modified_ns: int
-    changed_ns: int
-    sha256: str
-
-
-@dataclass(frozen=True)
-class _PromotionCommitGuard:
-    directories: dict[str, _GuardedDirectory]
-    files: tuple[_GuardedFile, ...]
-
-
-@dataclass(frozen=True)
 class ProviderMessage:
     key: str
     raw: bytes
@@ -671,6 +2645,7 @@ class ProviderBatch:
     mode: str
     cursor: str
     messages: list[ProviderMessage]
+    error: str | None = None
 
 
 class MailProvider(Protocol):
@@ -848,117 +2823,645 @@ class GmailAdapter:
             received_at = utc_now()
         return ProviderMessage(message_id, raw, received_at), history_id
 
-    def _full(self) -> ProviderBatch:
-        payload = self._get(
-            "messages",
-            {"maxResults": str(self.config.max_results), "labelIds": "INBOX"},
-        )
-        refs = payload.get("messages") if isinstance(payload.get("messages"), list) else []
-        ids = [item.get("id") for item in refs if isinstance(item, dict)]
-        messages: list[ProviderMessage] = []
-        cursor = "0"
-        for message_id in ids:
-            if not isinstance(message_id, str) or not message_id:
-                continue
-            message, history_id = self._raw_message(message_id)
-            messages.append(message)
-            if history_id.isdigit() and int(history_id) > int(cursor):
-                cursor = history_id
-        if cursor == "0":
-            profile = self._get("profile")
-            history_id = profile.get("historyId")
-            if not isinstance(history_id, str) or not history_id.isdigit():
-                raise ProviderError("Gmail profile omitted historyId")
-            cursor = history_id
-        return ProviderBatch("full", cursor, messages)
+    @staticmethod
+    def _token_fingerprint(value: str) -> str:
+        return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
-    def fetch(self, cursor: str | None) -> ProviderBatch:
-        if not cursor:
-            return self._full()
-        history_cursor = cursor
-        pending_ids: list[str] = []
-        if cursor.startswith("{"):
-            try:
-                state = json.loads(cursor)
-            except json.JSONDecodeError as error:
-                raise ProviderError("stored Gmail cursor is invalid") from error
-            if not isinstance(state, dict):
-                raise ProviderError("stored Gmail cursor is invalid")
-            history_value = state.get("historyId")
-            pending_value = state.get("pending")
-            if not isinstance(history_value, str) or not history_value.isdigit():
-                raise ProviderError("stored Gmail historyId is invalid")
-            if not isinstance(pending_value, list) or not all(
-                isinstance(item, str) and item for item in pending_value
-            ):
-                raise ProviderError("stored Gmail pending queue is invalid")
-            history_cursor = history_value
-            pending_ids = list(dict.fromkeys(pending_value))
-        if pending_ids:
-            selected = pending_ids[: self.config.max_results]
-            remaining = pending_ids[self.config.max_results :]
-            messages = [self._raw_message(message_id)[0] for message_id in selected]
-            next_cursor = (
-                _canonical_json({"historyId": history_cursor, "pending": remaining})
-                .decode("utf-8")
-                .strip()
-                if remaining
-                else history_cursor
-            )
-            return ProviderBatch("pending", next_cursor, messages)
+    @staticmethod
+    def _valid_history_id(value: object) -> bool:
+        return (
+            isinstance(value, str)
+            and re.fullmatch(r"[1-9][0-9]*", value) is not None
+        )
+
+    @staticmethod
+    def _collection(
+        payload: dict[str, object], key: str, context: str
+    ) -> list[object]:
+        if key not in payload:
+            return []
+        value = payload[key]
+        if not isinstance(value, list):
+            raise ProviderError(f"{context} {key} collection is malformed")
+        return value
+
+    @staticmethod
+    def _label_ids(value: object, context: str, *, required: bool) -> set[str]:
+        if value is None and not required:
+            return set()
+        if not isinstance(value, list) or not all(
+            isinstance(item, str) and 1 <= len(item) <= 128 for item in value
+        ):
+            raise ProviderError(f"{context} labelIds collection is malformed")
+        return set(value)
+
+    @classmethod
+    def _message_ref(
+        cls,
+        value: object,
+        context: str,
+        *,
+        require_labels: bool = False,
+    ) -> tuple[str, set[str]]:
+        if not isinstance(value, dict):
+            raise ProviderError(f"{context} message is malformed")
+        message_id = value.get("id")
+        if not isinstance(message_id, str) or not 1 <= len(message_id) <= 512:
+            raise ProviderError(f"{context} message id is malformed")
+        labels = cls._label_ids(
+            value.get("labelIds"), context, required=require_labels
+        )
+        return message_id, labels
+
+    @classmethod
+    def _full_message_ids(cls, payload: dict[str, object]) -> list[str]:
         message_ids: list[str] = []
-        next_page: str | None = None
-        latest_cursor = history_cursor
+        seen: set[str] = set()
+        for index, item in enumerate(cls._collection(payload, "messages", "Gmail full")):
+            message_id, _ = cls._message_ref(item, f"Gmail full messages[{index}]")
+            if message_id not in seen:
+                seen.add(message_id)
+                message_ids.append(message_id)
+        return message_ids
+
+    @classmethod
+    def _history_message_ids(cls, payload: dict[str, object]) -> list[str]:
+        message_ids: list[str] = []
+        seen: set[str] = set()
+        collection_kinds = (
+            "messages",
+            "messagesAdded",
+            "messagesDeleted",
+            "labelsAdded",
+            "labelsRemoved",
+        )
+        for event_index, event in enumerate(
+            cls._collection(payload, "history", "Gmail history")
+        ):
+            if not isinstance(event, dict):
+                raise ProviderError(f"Gmail history[{event_index}] is malformed")
+            event_id = event.get("id")
+            if event_id is not None and (
+                not isinstance(event_id, str) or not event_id.isdigit()
+            ):
+                raise ProviderError(f"Gmail history[{event_index}] id is malformed")
+            for kind in collection_kinds:
+                for item_index, item in enumerate(
+                    cls._collection(event, kind, f"Gmail history[{event_index}]")
+                ):
+                    context = f"Gmail history[{event_index}].{kind}[{item_index}]"
+                    if kind == "messages":
+                        message_id, _ = cls._message_ref(item, context)
+                        labels: set[str] = set()
+                    else:
+                        if not isinstance(item, dict):
+                            raise ProviderError(f"{context} is malformed")
+                        message_id, message_labels = cls._message_ref(
+                            item.get("message"),
+                            context,
+                            require_labels=kind == "messagesAdded",
+                        )
+                        labels = (
+                            cls._label_ids(
+                                item.get("labelIds"), context, required=True
+                            )
+                            if kind in {"labelsAdded", "labelsRemoved"}
+                            else message_labels
+                        )
+                    active_evidence = kind == "messagesAdded" or (
+                        kind == "labelsAdded" and "INBOX" in labels
+                    )
+                    if active_evidence and message_id not in seen:
+                        seen.add(message_id)
+                        message_ids.append(message_id)
+        return message_ids
+
+    @staticmethod
+    def _page_token(payload: dict[str, object]) -> str | None:
+        value = payload.get("nextPageToken")
+        if value is None:
+            return None
+        if not isinstance(value, str) or not 1 <= len(value) <= 4_096:
+            raise ProviderError("Gmail returned an invalid page token")
+        return value
+
+    @classmethod
+    def _append_fingerprint(
+        cls, values: list[str], material: str
+    ) -> tuple[list[str], bool]:
+        fingerprint = cls._token_fingerprint(material)
+        if fingerprint in values:
+            return values, True
+        return ([*values, fingerprint][-GMAIL_MAX_TOKEN_FINGERPRINTS:], False)
+
+    @staticmethod
+    def _cursor_state(
+        generation: str,
+        mode: str,
+        history_id: str,
+        *,
+        bootstrap_complete: bool,
+        pending: list[str] | None = None,
+        page_token: str | None = None,
+        complete_history_id: str | None = None,
+        restart_count: int = 0,
+        page_count: int = 0,
+        evidence_count: int = 0,
+        page_token_fingerprints: list[str] | None = None,
+        restart_fingerprints: list[str] | None = None,
+        first_page_fingerprints: list[str] | None = None,
+        no_progress_replay: bool = False,
+        last_error: str | None = None,
+    ) -> str:
+        state: dict[str, object] = {
+            "version": GMAIL_CURSOR_VERSION,
+            "mailPolicy": GMAIL_MAIL_POLICY,
+            "generation": generation,
+            "mode": mode,
+            "bootstrapComplete": bootstrap_complete,
+            "historyId": history_id,
+            "restartCount": restart_count,
+            "pageCount": page_count,
+            "evidenceCount": evidence_count,
+        }
+        if pending:
+            state["pending"] = pending
+        if page_token:
+            state["pageToken"] = page_token
+        if complete_history_id:
+            state["completeHistoryId"] = complete_history_id
+        if page_token_fingerprints:
+            state["pageTokenFingerprints"] = page_token_fingerprints
+        if restart_fingerprints:
+            state["restartFingerprints"] = restart_fingerprints
+        if first_page_fingerprints:
+            state["firstPageFingerprints"] = first_page_fingerprints
+        if no_progress_replay:
+            state["noProgressReplay"] = True
+        if last_error:
+            state["lastError"] = last_error[:300]
+        return _canonical_json(state).decode("utf-8").strip()
+
+    @classmethod
+    def _completed_state(cls, generation: str, history_id: str) -> str:
+        return cls._cursor_state(
+            generation,
+            "history",
+            history_id,
+            bootstrap_complete=True,
+        )
+
+    @staticmethod
+    def _progress(state: dict[str, object]) -> dict[str, object]:
+        return {
+            "restart_count": int(state.get("restartCount") or 0),
+            "page_count": int(state.get("pageCount") or 0),
+            "evidence_count": int(state.get("evidenceCount") or 0),
+            "page_token_fingerprints": list(
+                state.get("pageTokenFingerprints", [])
+            ),
+            "restart_fingerprints": list(state.get("restartFingerprints", [])),
+            "first_page_fingerprints": list(
+                state.get("firstPageFingerprints", [])
+            ),
+        }
+
+    def _profile_history_id(self) -> str:
+        profile = self._get("profile")
+        history_id = profile.get("historyId")
+        if not self._valid_history_id(history_id):
+            raise ProviderError("Gmail profile omitted historyId")
+        assert isinstance(history_id, str)
+        return history_id
+
+    def _restart_batch(
+        self,
+        state: dict[str, object],
+        reason: str,
+        *,
+        failed_token: str | None = None,
+    ) -> ProviderBatch:
+        restart_count = int(state.get("restartCount") or 0) + 1
+        restart_fingerprints = list(state.get("restartFingerprints", []))
+        fingerprint_material = failed_token or reason
+        restart_fingerprints, _ = self._append_fingerprint(
+            restart_fingerprints, fingerprint_material
+        )
+        history_id = self._profile_history_id()
+        generation = uuid.uuid4().hex
+        first_page_fingerprints = list(state.get("firstPageFingerprints", []))
+        if restart_count >= GMAIL_MAX_RECOVERY_RESTARTS:
+            error = (
+                f"Gmail sync unhealthy after {restart_count} reconciliation restarts: "
+                f"{reason}; operator reset required"
+            )
+            cursor = self._cursor_state(
+                generation,
+                "unhealthy",
+                history_id,
+                bootstrap_complete=False,
+                restart_count=restart_count,
+                restart_fingerprints=restart_fingerprints,
+                first_page_fingerprints=first_page_fingerprints,
+                last_error=error,
+            )
+            return ProviderBatch("unhealthy", cursor, [], error)
+        error = (
+            f"Gmail reconciliation restart {restart_count}/"
+            f"{GMAIL_MAX_RECOVERY_RESTARTS}: {reason}"
+        )
+        cursor = self._cursor_state(
+            generation,
+            "full",
+            history_id,
+            bootstrap_complete=False,
+            restart_count=restart_count,
+            restart_fingerprints=restart_fingerprints,
+            first_page_fingerprints=first_page_fingerprints,
+        )
+        return ProviderBatch("recovery", cursor, [], error)
+
+    def _start_full(self) -> ProviderBatch:
+        state = {
+            "generation": uuid.uuid4().hex,
+            "mode": "full",
+            "historyId": self._profile_history_id(),
+            "bootstrapComplete": False,
+            "restartCount": 0,
+            "pageCount": 0,
+            "evidenceCount": 0,
+            "pageTokenFingerprints": [],
+            "restartFingerprints": [],
+            "firstPageFingerprints": [],
+        }
+        return self._full(state)
+
+    def _drain_pending(self, state: dict[str, object]) -> ProviderBatch:
+        pending_ids = list(state.get("pending", []))
+        selected = pending_ids[: self.config.max_results]
+        remaining = pending_ids[self.config.max_results :]
+        messages = [self._raw_message(message_id)[0] for message_id in selected]
+        generation = str(state["generation"])
+        history_id = str(state["historyId"])
+        mode = str(state["mode"])
+        page_token = state.get("pageToken")
+        complete_history_id = state.get("completeHistoryId")
+        progress = self._progress(state)
+        no_progress_replay = bool(state.get("noProgressReplay"))
+        progress["evidence_count"] = int(progress["evidence_count"]) + len(selected)
+        if remaining or page_token:
+            cursor = self._cursor_state(
+                generation,
+                mode,
+                history_id,
+                bootstrap_complete=mode == "history",
+                pending=remaining,
+                page_token=str(page_token) if page_token is not None else None,
+                complete_history_id=(
+                    str(complete_history_id)
+                    if complete_history_id is not None
+                    else None
+                ),
+                no_progress_replay=no_progress_replay,
+                **progress,
+            )
+        else:
+            cursor = self._completed_state(
+                generation,
+                str(complete_history_id or history_id),
+            )
+        error = None
+        if no_progress_replay and (remaining or page_token):
+            error = (
+                "Gmail reconciliation is draining a replayed first page; "
+                "continuation retained"
+            )
+        return ProviderBatch("pending", cursor, messages, error)
+
+    def _full(self, state: dict[str, object]) -> ProviderBatch:
+        history_id = str(state["historyId"])
+        generation = str(state["generation"])
+        page_token_value = state.get("pageToken")
+        page_token = str(page_token_value) if page_token_value is not None else None
+        # Historical reconciliation scans All Mail; incremental history activates INBOX evidence.
+        query = {"maxResults": str(self.config.max_results)}
+        if page_token:
+            query["pageToken"] = page_token
         try:
-            while True:
-                query = {"startHistoryId": history_cursor, "historyTypes": "messageAdded"}
-                if next_page:
-                    query["pageToken"] = next_page
-                payload = self._get("history", query)
-                response_cursor = payload.get("historyId")
-                if isinstance(response_cursor, str) and response_cursor.isdigit():
-                    latest_cursor = response_cursor
-                history = payload.get("history") if isinstance(payload.get("history"), list) else []
-                for event in history:
-                    if not isinstance(event, dict):
-                        continue
-                    additions = event.get("messagesAdded")
-                    if not isinstance(additions, list):
-                        continue
-                    for addition in additions:
-                        message = addition.get("message") if isinstance(addition, dict) else None
-                        message_id = message.get("id") if isinstance(message, dict) else None
-                        labels = message.get("labelIds") if isinstance(message, dict) else None
-                        if (
-                            isinstance(message_id, str)
-                            and message_id not in message_ids
-                            and (not isinstance(labels, list) or "INBOX" in labels)
-                        ):
-                            message_ids.append(message_id)
-                            if len(message_ids) > 2_000:
-                                raise ProviderError("Gmail change backlog exceeds the safe pending limit")
-                next_page_value = payload.get("nextPageToken")
-                next_page = next_page_value if isinstance(next_page_value, str) else None
-                if not next_page:
-                    break
+            payload = self._get("messages", query)
         except ProviderError as error:
-            if error.status == 404:
-                return self._full()
+            if page_token and error.status in {400, 404, 410}:
+                return self._restart_batch(
+                    state,
+                    f"full continuation returned HTTP {error.status}",
+                    failed_token=page_token,
+                )
             raise
-        messages: list[ProviderMessage] = []
+        message_ids = self._full_message_ids(payload)
+        if len(message_ids) > GMAIL_MAX_PENDING_MESSAGES:
+            return self._restart_batch(
+                state,
+                "full page exceeded the bounded evidence queue",
+                failed_token=page_token,
+            )
+        progress = self._progress(state)
+        repeated_first_page = False
+        if int(progress["page_count"]) == 0:
+            first_page_fingerprints = list(progress["first_page_fingerprints"])
+            page_material = "full-first-page\0" + "\0".join(sorted(message_ids))
+            first_page_fingerprints, repeated_first_page = self._append_fingerprint(
+                first_page_fingerprints, page_material
+            )
+            progress["first_page_fingerprints"] = first_page_fingerprints
+        page_count = int(progress["page_count"]) + 1
+        if page_count > GMAIL_MAX_PAGES_PER_GENERATION:
+            return self._restart_batch(
+                state,
+                "full pagination exceeded the bounded page limit",
+                failed_token=page_token,
+            )
+        next_page = self._page_token(payload)
+        page_fingerprints = list(progress["page_token_fingerprints"])
+        if next_page:
+            page_fingerprints, cyclic = self._append_fingerprint(
+                page_fingerprints, next_page
+            )
+            if cyclic:
+                return self._restart_batch(
+                    state,
+                    "full pagination returned a cyclic continuation token",
+                    failed_token=next_page,
+                )
         selected = message_ids[: self.config.max_results]
         remaining = message_ids[self.config.max_results :]
-        for message_id in selected:
-            message, _history_id = self._raw_message(message_id)
-            messages.append(message)
-        next_cursor = (
-            _canonical_json({"historyId": latest_cursor, "pending": remaining})
-            .decode("utf-8")
-            .strip()
-            if remaining
-            else latest_cursor
+        messages = [self._raw_message(message_id)[0] for message_id in selected]
+        progress["page_count"] = page_count
+        progress["evidence_count"] = int(progress["evidence_count"]) + len(selected)
+        progress["page_token_fingerprints"] = page_fingerprints
+        if remaining or next_page:
+            cursor = self._cursor_state(
+                generation,
+                "full",
+                history_id,
+                bootstrap_complete=False,
+                pending=remaining,
+                page_token=next_page,
+                complete_history_id=history_id if remaining and not next_page else None,
+                no_progress_replay=repeated_first_page,
+                **progress,
+            )
+        else:
+            cursor = self._completed_state(generation, history_id)
+        no_progress_error = None
+        if repeated_first_page and (remaining or next_page):
+            no_progress_error = (
+                "Gmail reconciliation replayed a previously completed first page; "
+                "continuation retained"
+            )
+        return ProviderBatch("full", cursor, messages, no_progress_error)
+
+    @classmethod
+    def _parse_cursor(cls, cursor: str) -> dict[str, object] | None:
+        try:
+            state = json.loads(cursor)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(state, dict) or state.get("version") != GMAIL_CURSOR_VERSION:
+            return None
+        if state.get("mailPolicy") != GMAIL_MAIL_POLICY:
+            return None
+        required_fields = {
+            "version",
+            "mailPolicy",
+            "generation",
+            "mode",
+            "bootstrapComplete",
+            "historyId",
+            "restartCount",
+            "pageCount",
+            "evidenceCount",
+        }
+        optional_fields = {
+            "pending",
+            "pageToken",
+            "completeHistoryId",
+            "pageTokenFingerprints",
+            "restartFingerprints",
+            "firstPageFingerprints",
+            "noProgressReplay",
+            "lastError",
+        }
+        fields = set(state)
+        if not required_fields.issubset(fields) or not fields.issubset(
+            required_fields | optional_fields
+        ):
+            raise ProviderError("stored Gmail cursor fields are invalid")
+        canonical = _canonical_json(state).decode("utf-8").strip()
+        if cursor != canonical:
+            raise ProviderError("stored Gmail cursor serialization is not canonical")
+        if (
+            type(state["version"]) is not int
+            or state["version"] != GMAIL_CURSOR_VERSION
+        ):
+            raise ProviderError("stored Gmail cursor version is invalid")
+        if (
+            not isinstance(state["mailPolicy"], str)
+            or state["mailPolicy"] != GMAIL_MAIL_POLICY
+        ):
+            raise ProviderError("stored Gmail mail policy is invalid")
+        generation = state.get("generation")
+        history_id = state.get("historyId")
+        mode = state.get("mode")
+        bootstrap_complete = state.get("bootstrapComplete")
+        if not isinstance(generation, str) or re.fullmatch(r"[0-9a-f]{32}", generation) is None:
+            raise ProviderError("stored Gmail generation is invalid")
+        if not cls._valid_history_id(history_id):
+            raise ProviderError("stored Gmail historyId is invalid")
+        if (
+            mode not in {"full", "history", "unhealthy"}
+            or type(bootstrap_complete) is not bool
+        ):
+            raise ProviderError("stored Gmail cursor state is invalid")
+        if bootstrap_complete != (mode == "history"):
+            raise ProviderError("stored Gmail bootstrap state is inconsistent")
+        page_token = state.get("pageToken")
+        if page_token is not None and (
+            not isinstance(page_token, str) or not 1 <= len(page_token) <= 4_096
+        ):
+            raise ProviderError("stored Gmail history page token is invalid")
+        pending = state.get("pending", [])
+        if (
+            not isinstance(pending, list)
+            or len(pending) > GMAIL_MAX_PENDING_MESSAGES
+            or not all(isinstance(item, str) and 1 <= len(item) <= 512 for item in pending)
+            or len(set(pending)) != len(pending)
+        ):
+            raise ProviderError("stored Gmail pending queue is invalid")
+        complete_history_id = state.get("completeHistoryId")
+        if complete_history_id is not None and not cls._valid_history_id(
+            complete_history_id
+        ):
+            raise ProviderError("stored Gmail completion historyId is invalid")
+        counters = {
+            "restartCount": GMAIL_MAX_RECOVERY_RESTARTS,
+            "pageCount": GMAIL_MAX_PAGES_PER_GENERATION,
+            "evidenceCount": 1_000_000_000,
+        }
+        for key, maximum in counters.items():
+            value = state[key]
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
+                raise ProviderError(f"stored Gmail {key} is invalid")
+        for key in (
+            "pageTokenFingerprints",
+            "restartFingerprints",
+            "firstPageFingerprints",
+        ):
+            values = state.get(key, [])
+            if (
+                not isinstance(values, list)
+                or len(values) > GMAIL_MAX_TOKEN_FINGERPRINTS
+                or not all(
+                    isinstance(value, str)
+                    and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+                    for value in values
+                )
+                or len(set(values)) != len(values)
+            ):
+                raise ProviderError(f"stored Gmail {key} is invalid")
+        if page_token and cls._token_fingerprint(page_token) not in state.get(
+            "pageTokenFingerprints", []
+        ):
+            raise ProviderError("stored Gmail page token fingerprint is missing")
+        if mode == "full" and page_token is None and not pending and state["pageCount"] != 0:
+            raise ProviderError("stored Gmail full cursor has no resumable work")
+        if mode == "unhealthy":
+            last_error = state.get("lastError")
+            if (
+                pending
+                or page_token
+                or state["restartCount"] < GMAIL_MAX_RECOVERY_RESTARTS
+                or not isinstance(last_error, str)
+                or not 1 <= len(last_error) <= 300
+            ):
+                raise ProviderError("stored Gmail unhealthy state is invalid")
+        no_progress_replay = state.get("noProgressReplay", False)
+        if not isinstance(no_progress_replay, bool) or (
+            no_progress_replay and (mode != "full" or state["restartCount"] < 1)
+        ):
+            raise ProviderError("stored Gmail no-progress state is invalid")
+        return state
+
+    @classmethod
+    def cursor_is_drained(cls, cursor: str) -> bool:
+        try:
+            state = cls._parse_cursor(cursor)
+        except ProviderError:
+            return False
+        if state is None:
+            return False
+        canonical_fields = {
+            "version",
+            "mailPolicy",
+            "generation",
+            "mode",
+            "bootstrapComplete",
+            "historyId",
+            "restartCount",
+            "pageCount",
+            "evidenceCount",
+        }
+        return (
+            set(state) == canonical_fields
+            and state["mode"] == "history"
+            and state["bootstrapComplete"] is True
+            and state["restartCount"] == 0
+            and state["pageCount"] == 0
+            and state["evidenceCount"] == 0
         )
-        return ProviderBatch("partial", next_cursor, messages)
+
+    def fetch(self, cursor: str | None) -> ProviderBatch:
+        state = self._parse_cursor(cursor) if cursor else None
+        if state is None:
+            return self._start_full()
+        if state["mode"] == "unhealthy":
+            raise ProviderError(str(state["lastError"]))
+        if state.get("pending"):
+            return self._drain_pending(state)
+        if state["mode"] == "full":
+            return self._full(state)
+        generation = str(state["generation"])
+        history_cursor = str(state["historyId"])
+        page_token_value = state.get("pageToken")
+        page_token = str(page_token_value) if page_token_value is not None else None
+        try:
+            query = {
+                "startHistoryId": history_cursor,
+                "maxResults": str(self.config.max_results),
+            }
+            if page_token:
+                query["pageToken"] = page_token
+            payload = self._get("history", query)
+        except ProviderError as error:
+            if error.status in {400, 404, 410}:
+                return self._restart_batch(
+                    state,
+                    f"history continuation returned HTTP {error.status}",
+                    failed_token=page_token,
+                )
+            raise
+        response_cursor = payload.get("historyId")
+        if (
+            not self._valid_history_id(response_cursor)
+            or int(response_cursor) < int(history_cursor)
+        ):
+            raise ProviderError("Gmail history response has an invalid historyId")
+        message_ids = self._history_message_ids(payload)
+        if len(message_ids) > GMAIL_MAX_PENDING_MESSAGES:
+            return self._restart_batch(
+                state,
+                "history page exceeded the bounded evidence queue",
+                failed_token=page_token,
+            )
+        progress = self._progress(state)
+        page_count = int(progress["page_count"]) + 1
+        if page_count > GMAIL_MAX_PAGES_PER_GENERATION:
+            return self._restart_batch(
+                state,
+                "history pagination exceeded the bounded page limit",
+                failed_token=page_token,
+            )
+        next_page = self._page_token(payload)
+        page_fingerprints = list(progress["page_token_fingerprints"])
+        if next_page:
+            page_fingerprints, cyclic = self._append_fingerprint(
+                page_fingerprints, next_page
+            )
+            if cyclic:
+                return self._restart_batch(
+                    state,
+                    "history pagination returned a cyclic continuation token",
+                    failed_token=next_page,
+                )
+        selected = message_ids[: self.config.max_results]
+        remaining = message_ids[self.config.max_results :]
+        messages = [self._raw_message(message_id)[0] for message_id in selected]
+        progress["page_count"] = page_count
+        progress["evidence_count"] = int(progress["evidence_count"]) + len(selected)
+        progress["page_token_fingerprints"] = page_fingerprints
+        if remaining or next_page:
+            cursor = self._cursor_state(
+                generation,
+                "history",
+                history_cursor,
+                bootstrap_complete=True,
+                pending=remaining,
+                page_token=next_page,
+                complete_history_id=response_cursor if remaining and not next_page else None,
+                **progress,
+            )
+        else:
+            cursor = self._completed_state(generation, response_cursor)
+        return ProviderBatch("partial", cursor, messages)
 
 
 def parse_mail(raw: bytes, received_at: str) -> ParsedMail:
@@ -1018,809 +3521,1243 @@ def parse_mail(raw: bytes, received_at: str) -> ParsedMail:
     )
 
 
+def _existing_mail_data_root(data_dir: str | Path) -> Path:
+    configured_root = Path(os.path.abspath(os.fspath(Path(data_dir).expanduser())))
+    if configured_root.parent.is_symlink():
+        raise IntakeError("mail data parent directory is unsafe")
+    resolved_parent = configured_root.parent.resolve(strict=True)
+    root = resolved_parent / configured_root.name
+    try:
+        root_stat = os.lstat(root)
+    except OSError as error:
+        raise IntakeError("mail data directory is unavailable") from error
+    if (
+        stat.S_ISLNK(root_stat.st_mode)
+        or not stat.S_ISDIR(root_stat.st_mode)
+        or root_stat.st_uid != os.geteuid()
+        or stat.S_IMODE(root_stat.st_mode) != 0o700
+    ):
+        raise IntakeError("mail data directory is unsafe")
+    return root
+
+
+class OfflineEvidenceMaintenance:
+    """Quiesced evidence-orphan inspection and backup-matched reconciliation."""
+
+    def __init__(
+        self,
+        data_dir: str | Path,
+        *,
+        snapshot_copy: bool = False,
+        orphan_limits: EvidenceOrphanLimits | None = None,
+    ) -> None:
+        self.root = _existing_mail_data_root(data_dir)
+        self.snapshot_copy = snapshot_copy
+        self.limits = orphan_limits or EvidenceOrphanLimits.from_env()
+        self._closed = False
+        self._data_fd = _open_secure_directory(
+            self.root,
+            label="offline mail data",
+            normalize_permissions=False,
+        )
+        self._offline_lock_fd = -1
+        self._database_fd = -1
+        self._db: sqlite3.Connection | None = None
+        try:
+            if not snapshot_copy:
+                try:
+                    (
+                        self._offline_lock_fd,
+                        _offline_identity,
+                        _offline_created,
+                    ) = _open_owned_regular_at(
+                        self._data_fd,
+                        _MAIL_OFFLINE_LOCK_FILE,
+                        label="mail offline maintenance lock",
+                        create=False,
+                    )
+                except FileNotFoundError as error:
+                    raise IntakeError(
+                        "mail offline maintenance lease is absent; "
+                        "start the corrected service once before maintenance"
+                    ) from error
+                try:
+                    fcntl.flock(
+                        self._offline_lock_fd,
+                        fcntl.LOCK_EX | fcntl.LOCK_NB,
+                    )
+                except OSError as error:
+                    if error.errno in {
+                        errno.EACCES,
+                        errno.EAGAIN,
+                        errno.EWOULDBLOCK,
+                    }:
+                        raise IntakeError(
+                            "mail service is active; offline maintenance requires quiescence"
+                        ) from error
+                    raise IntakeError("mail offline maintenance lease failed") from error
+
+            (
+                self._database_fd,
+                self._database_identity,
+                _database_created,
+            ) = _open_owned_regular_at(
+                self._data_fd,
+                _MAIL_DATABASE_FILE,
+                label="offline mail database",
+                create=False,
+            )
+            database_uri = (
+                "file:"
+                + quote(str(self.root / _MAIL_DATABASE_FILE), safe="/")
+                + "?mode=rw"
+            )
+            self._db = sqlite3.connect(database_uri, uri=True, timeout=0.1)
+            self._db.row_factory = sqlite3.Row
+            self._db.execute("PRAGMA busy_timeout = 100")
+            self._db.execute("PRAGMA foreign_keys = ON")
+            self._db.execute("PRAGMA trusted_schema = OFF")
+            try:
+                self._db.execute("BEGIN EXCLUSIVE")
+            except sqlite3.Error as error:
+                raise IntakeError(
+                    "mail database is active; offline maintenance requires quiescence"
+                ) from error
+            integrity = self._db.execute("PRAGMA quick_check").fetchone()
+            if integrity is None or integrity[0] != "ok":
+                raise IntakeError("mail database quick_check failed")
+            self._assert_database_identity()
+        except Exception:
+            self.close()
+            raise
+
+    def _assert_database_identity(self) -> None:
+        try:
+            current = os.stat(
+                _MAIL_DATABASE_FILE,
+                dir_fd=self._data_fd,
+                follow_symlinks=False,
+            )
+            actual = _validate_owned_regular_descriptor(
+                self._database_fd,
+                current,
+                label="offline mail database",
+            )
+        except (IntakeError, OSError) as error:
+            if isinstance(error, IntakeError):
+                raise
+            raise IntakeError("offline mail database validation failed") from error
+        if actual != self._database_identity:
+            raise IntakeError("offline mail database identity drift")
+
+    @staticmethod
+    def _entry_payload(entry: EvidenceOrphanEntry) -> dict[str, object]:
+        return {
+            "path": entry.relative,
+            "kind": entry.kind,
+            "size": entry.size,
+            "sha256": entry.sha256,
+        }
+
+    def inspect(self) -> dict[str, object]:
+        if self._closed or self._db is None:
+            raise IntakeError("offline evidence maintenance session is closed")
+        self._assert_database_identity()
+        inventory = _scan_evidence_orphans(
+            self._data_fd,
+            self._db,
+            self.limits,
+            include_hashes=True,
+        )
+        entries = [self._entry_payload(entry) for entry in inventory.entries]
+        inventory_digest = hashlib.sha256(_canonical_json(entries)).hexdigest()
+        return {
+            "format": "factory-mail-orphan-inventory-v1",
+            "generatedAt": utc_now(),
+            "databaseFingerprintAlgorithm": _MAIL_DATABASE_FINGERPRINT_ALGORITHM,
+            "databaseFingerprint": _database_evidence_fingerprint(self._db),
+            "inventoryDigest": inventory_digest,
+            "evidenceOrphans": _evidence_orphan_status(inventory, self.limits),
+            "entries": entries,
+        }
+
+    def _open_offline_parent(self, relative: str) -> tuple[int, str]:
+        canonical = _canonical_evidence_reference(relative)
+        path = Path(canonical)
+        parent_fd = os.dup(self._data_fd)
+        os.set_inheritable(parent_fd, False)
+        directory_flags = _sync_gate_open_flags()
+        try:
+            for component in path.parts[:-1]:
+                child_fd = os.open(component, directory_flags, dir_fd=parent_fd)
+                descriptor = os.fstat(child_fd)
+                if (
+                    not stat.S_ISDIR(descriptor.st_mode)
+                    or descriptor.st_uid != os.geteuid()
+                    or stat.S_IMODE(descriptor.st_mode) != 0o700
+                ):
+                    os.close(child_fd)
+                    raise IntakeError("offline orphan parent is unsafe")
+                os.close(parent_fd)
+                parent_fd = child_fd
+            return parent_fd, path.parts[-1]
+        except OSError as error:
+            os.close(parent_fd)
+            raise IntakeError("offline orphan parent is unavailable") from error
+        except Exception:
+            os.close(parent_fd)
+            raise
+
+    def _remove_entry(self, entry: dict[str, object]) -> int:
+        relative = entry.get("path")
+        kind = entry.get("kind")
+        size = entry.get("size")
+        expected_sha256 = entry.get("sha256")
+        if (
+            not isinstance(relative, str)
+            or kind not in {"hidden", "canonical"}
+            or not isinstance(size, int)
+            or isinstance(size, bool)
+            or size < 0
+            or not isinstance(expected_sha256, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)
+        ):
+            raise IntakeError("backup orphan inventory contains an unsafe entry")
+        parent_fd, name = self._open_offline_parent(relative)
+        try:
+            current = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+            actual_kind = (
+                "hidden"
+                if name.startswith(_INITIAL_EVIDENCE_ORPHAN_PREFIX)
+                else "canonical"
+            )
+            if (
+                actual_kind != kind
+                or not stat.S_ISREG(current.st_mode)
+                or current.st_uid != os.geteuid()
+                or stat.S_IMODE(current.st_mode) != 0o400
+                or current.st_nlink != 1
+                or current.st_size != size
+            ):
+                raise IntakeError("offline orphan changed after backup")
+            actual_sha256 = _hash_evidence_inventory_leaf(parent_fd, name, current)
+            if not hmac.compare_digest(actual_sha256, expected_sha256):
+                raise IntakeError("offline orphan bytes changed after backup")
+            current_after = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+            if (
+                (current_after.st_dev, current_after.st_ino)
+                != (current.st_dev, current.st_ino)
+                or current_after.st_uid != os.geteuid()
+                or stat.S_IMODE(current_after.st_mode) != 0o400
+                or current_after.st_nlink != 1
+                or current_after.st_size != size
+            ):
+                raise IntakeError("offline orphan changed before reconcile")
+            os.unlink(name, dir_fd=parent_fd)
+            os.fsync(parent_fd)
+            return size
+        except OSError as error:
+            raise IntakeError("offline orphan reconciliation failed") from error
+        finally:
+            os.close(parent_fd)
+
+    def reconcile(self, backup_report: dict[str, object]) -> dict[str, object]:
+        if backup_report.get("format") != "factory-mail-orphan-inventory-v1":
+            raise IntakeError("backup orphan inventory format is unsupported")
+        current = self.inspect()
+        for key in (
+            "databaseFingerprintAlgorithm",
+            "databaseFingerprint",
+            "inventoryDigest",
+            "entries",
+        ):
+            if backup_report.get(key) != current.get(key):
+                raise IntakeError(
+                    "backup orphan inventory does not match the quiesced data volume"
+                )
+        status_payload = current["evidenceOrphans"]
+        if not isinstance(status_payload, dict) or (
+            int(status_payload.get("unsafeCount", 0)) > 0
+            or int(status_payload.get("missingReferenceCount", 0)) > 0
+            or bool(status_payload.get("scanTruncated"))
+        ):
+            raise IntakeError("unsafe or incomplete orphan inventory cannot be reconciled")
+        entries = current["entries"]
+        if not isinstance(entries, list):
+            raise IntakeError("backup orphan inventory is invalid")
+        removed_bytes = 0
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise IntakeError("backup orphan inventory is invalid")
+            removed_bytes += self._remove_entry(entry)
+        after = self.inspect()
+        return {
+            "backupMatched": True,
+            "removedCount": len(entries),
+            "removedBytes": removed_bytes,
+            "before": current,
+            "after": after,
+        }
+
+    def close(self) -> None:
+        if self._closed:
+            return
+        if self._db is not None:
+            try:
+                self._db.rollback()
+            except sqlite3.Error:
+                pass
+            self._db.close()
+            self._db = None
+        if self._database_fd >= 0:
+            os.close(self._database_fd)
+            self._database_fd = -1
+        if self._offline_lock_fd >= 0:
+            os.close(self._offline_lock_fd)
+            self._offline_lock_fd = -1
+        os.close(self._data_fd)
+        self._closed = True
+
+    def __enter__(self) -> OfflineEvidenceMaintenance:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
+
+
+def inspect_evidence_orphans_offline(
+    data_dir: str | Path,
+    *,
+    snapshot_copy: bool = False,
+    orphan_limits: EvidenceOrphanLimits | None = None,
+) -> dict[str, object]:
+    with OfflineEvidenceMaintenance(
+        data_dir,
+        snapshot_copy=snapshot_copy,
+        orphan_limits=orphan_limits,
+    ) as maintenance:
+        return maintenance.inspect()
+
+
+def reconcile_evidence_orphans_offline(
+    data_dir: str | Path,
+    backup_report: dict[str, object],
+    *,
+    orphan_limits: EvidenceOrphanLimits | None = None,
+) -> dict[str, object]:
+    with OfflineEvidenceMaintenance(
+        data_dir,
+        orphan_limits=orphan_limits,
+    ) as maintenance:
+        return maintenance.reconcile(backup_report)
+
+
+@dataclass
+class _InitialEvidenceParent:
+    components: tuple[str, ...]
+    identities: tuple[tuple[int, int], ...]
+    fd: int
+    closed: bool = False
+
+
+@dataclass
+class _InitialEvidenceMaterialization:
+    relative: str
+    parent: _InitialEvidenceParent
+    leaf_name: str
+    identity: tuple[int, int]
+    expected_content: bytes
+    created: bool
+
+
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+
+STORE_EVIDENCE_SCHEMA_VERSION = 3
+
+ROUTING_CONFIRMATION_ENVELOPE_VERSION = 2
+
+PROMOTION_EVIDENCE_VERSION = 1
+
+PROMOTION_MANIFEST_VERSION = 2
+
+PROMOTION_INTENT_ENVELOPE_VERSION = 1
+
+PROMOTION_JOURNAL_EVENT_VERSION = 1
+
+PROMOTION_RECOVERY_RECORD_VERSION = 1
+
+AUDIT_EVENT_ENVELOPE_VERSION = 1
+
+ROUTING_CONFIRMATION_ACTION = "confirm_project_routing"
+
+PROMOTION_ACTION = "promote_confirmed_routing"
+
+PROMOTION_INTENT_ACTION = "publish_confirmed_promotion"
+
+PROMOTION_STAGING_ROOT = ".promotion-staging"
+
+PROMOTION_QUARANTINE_ROOT = ".promotion-quarantine"
+
+PROMOTION_LEASE_FILE = ".promotion.lock"
+
+PROMOTION_FILE_MODE = 0o400
+
+PROMOTION_DIRECTORY_MODE = 0o700
+
+PROMOTION_SEALED_DIRECTORY_MODE = 0o500
+
+PROMOTION_STATES = frozenset(
+    {"prepared", "files_published", "committed", "aborted", "quarantined"}
+)
+
+PROMOTION_TRANSITIONS = frozenset(
+    {
+        (None, "prepared"),
+        ("prepared", "files_published"),
+        ("prepared", "aborted"),
+        ("prepared", "quarantined"),
+        ("files_published", "committed"),
+        ("files_published", "quarantined"),
+    }
+)
+
+ACTOR_PRINCIPAL_RE = re.compile(r"^basic:[A-Za-z0-9][A-Za-z0-9._@+\-]{0,127}$")
+
+class _PublicationLeaseState:
+    def __init__(self) -> None:
+        self.lock = threading.RLock()
+        self.depth = 0
+        self.descriptor: int | None = None
+        self.owner_thread: int | None = None
+
+_PUBLICATION_LEASE_STATES_LOCK = threading.Lock()
+
+_PUBLICATION_LEASE_STATES: dict[str, _PublicationLeaseState] = {}
+
+_BOOTSTRAP_LEASES_LOCK = threading.Lock()
+
+_BOOTSTRAP_LEASES: dict[str, threading.RLock] = {}
+
+def _publication_lease_state(root: Path) -> _PublicationLeaseState:
+    key = str(root)
+    with _PUBLICATION_LEASE_STATES_LOCK:
+        state = _PUBLICATION_LEASE_STATES.get(key)
+        if state is None:
+            state = _PublicationLeaseState()
+            _PUBLICATION_LEASE_STATES[key] = state
+        return state
+
+def _bootstrap_thread_lease(key: str) -> threading.RLock:
+    with _BOOTSTRAP_LEASES_LOCK:
+        lease = _BOOTSTRAP_LEASES.get(key)
+        if lease is None:
+            lease = threading.RLock()
+            _BOOTSTRAP_LEASES[key] = lease
+        return lease
+
+def _directory_open_flags() -> int:
+    directory = getattr(os, "O_DIRECTORY", None)
+    no_follow = getattr(os, "O_NOFOLLOW", None)
+    close_on_exec = getattr(os, "O_CLOEXEC", None)
+    if not all(isinstance(flag, int) for flag in (directory, no_follow, close_on_exec)):
+        raise IntakeError("secure single-host POSIX mail storage is unavailable")
+    return os.O_RDONLY | directory | no_follow | close_on_exec
+
+def _validate_bootstrap_directory(
+    descriptor: int, path: Path, *, expected_device: int | None = None
+) -> os.stat_result:
+    try:
+        current = os.fstat(descriptor)
+        linked = os.stat(path, follow_symlinks=False)
+    except OSError as error:
+        raise IntakeError("mail data bootstrap directory validation failed") from error
+    if (
+        not stat.S_ISDIR(current.st_mode)
+        or not stat.S_ISDIR(linked.st_mode)
+        or (current.st_dev, current.st_ino) != (linked.st_dev, linked.st_ino)
+        or (expected_device is not None and current.st_dev != expected_device)
+        or os.get_inheritable(descriptor)
+    ):
+        raise IntakeError("mail data bootstrap directory changed or is unsafe")
+    return current
+
+@contextmanager
+def _directory_bootstrap_lease(
+    directory_fd: int, *, path: Path, key: str
+) -> Iterable[os.stat_result]:
+    thread_lease = _bootstrap_thread_lease(key)
+    with thread_lease:
+        before = _validate_bootstrap_directory(directory_fd, path)
+        try:
+            fcntl.flock(directory_fd, fcntl.LOCK_EX)
+        except OSError as error:
+            raise IntakeError("mail data bootstrap lease could not be acquired") from error
+        try:
+            current = _validate_bootstrap_directory(
+                directory_fd, path, expected_device=int(before.st_dev)
+            )
+            yield current
+        finally:
+            try:
+                fcntl.flock(directory_fd, fcntl.LOCK_UN)
+            except OSError as error:
+                raise IntakeError(
+                    "mail data bootstrap lease could not be released"
+                ) from error
+
+def _bootstrap_mail_root(target: Path) -> None:
+    if (
+        not target.is_absolute()
+        or target == target.parent
+        or target.name in {"", ".", ".."}
+    ):
+        raise IntakeError("mail data directory target is unsafe")
+    parent = target.parent
+    try:
+        parent_status = os.lstat(parent)
+    except FileNotFoundError:
+        _bootstrap_mail_root(parent)
+        try:
+            parent_status = os.lstat(parent)
+        except FileNotFoundError as error:
+            raise IntakeError("mail data directory parent bootstrap failed") from error
+    if not stat.S_ISDIR(parent_status.st_mode):
+        raise IntakeError("mail data parent directory is unsafe")
+    try:
+        parent_fd = os.open(parent, _directory_open_flags())
+    except OSError as error:
+        raise IntakeError("mail data directory parent is unavailable") from error
+    try:
+        os.set_inheritable(parent_fd, False)
+        current_parent = _validate_bootstrap_directory(parent_fd, parent)
+        with _directory_bootstrap_lease(
+            parent_fd,
+            path=parent,
+            key=f"parent:{current_parent.st_dev}:{current_parent.st_ino}",
+        ) as leased_parent:
+            created = False
+            try:
+                os.mkdir(target.name, PROMOTION_DIRECTORY_MODE, dir_fd=parent_fd)
+                created = True
+            except FileExistsError:
+                pass
+            except OSError as error:
+                raise IntakeError("mail data directory could not be bootstrapped") from error
+            try:
+                target_fd = os.open(
+                    target.name, _directory_open_flags(), dir_fd=parent_fd
+                )
+            except OSError as error:
+                raise IntakeError("mail data directory is unsafe") from error
+            os.set_inheritable(target_fd, False)
+            try:
+                current = os.fstat(target_fd)
+                linked = os.stat(
+                    target.name, dir_fd=parent_fd, follow_symlinks=False
+                )
+                if (
+                    not stat.S_ISDIR(current.st_mode)
+                    or not stat.S_ISDIR(linked.st_mode)
+                    or (current.st_dev, current.st_ino)
+                    != (linked.st_dev, linked.st_ino)
+                    or current.st_dev != leased_parent.st_dev
+                    or current.st_uid != os.geteuid()
+                    or linked.st_uid != os.geteuid()
+                    or stat.S_IMODE(current.st_mode) & 0o022
+                    or stat.S_IMODE(linked.st_mode) & 0o022
+                    or stat.S_IMODE(current.st_mode) & 0o500 != 0o500
+                    or stat.S_IMODE(linked.st_mode) & 0o500 != 0o500
+                    or os.get_inheritable(target_fd)
+                ):
+                    raise IntakeError("mail data bootstrap path is unsafe")
+                if created:
+                    if stat.S_IMODE(current.st_mode) != PROMOTION_DIRECTORY_MODE:
+                        os.fchmod(target_fd, PROMOTION_DIRECTORY_MODE)
+                    os.fsync(target_fd)
+                    os.fsync(parent_fd)
+            finally:
+                os.close(target_fd)
+    finally:
+        os.close(parent_fd)
+
+def _promotion_publish_platform() -> tuple[str, int]:
+    if sys.platform.startswith("linux"):
+        return "renameat2", 0x00000001  # RENAME_NOREPLACE
+    if sys.platform == "darwin":
+        return "renameatx_np", 0x00000004  # RENAME_EXCL
+    raise IntakeError(
+        "promotion publication requires Linux renameat2 or Darwin renameatx_np"
+    )
+
+def _rename_no_replace_at(
+    source_directory_fd: int,
+    source_name: str,
+    target_directory_fd: int,
+    target_name: str,
+) -> None:
+    function_name, flags = _promotion_publish_platform()
+    libc = ctypes.CDLL(None, use_errno=True)
+    try:
+        rename_no_replace = getattr(libc, function_name)
+    except AttributeError as error:
+        raise IntakeError(
+            f"promotion publication primitive {function_name} is unavailable"
+        ) from error
+    rename_no_replace.argtypes = (
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    )
+    rename_no_replace.restype = ctypes.c_int
+    ctypes.set_errno(0)
+    result = rename_no_replace(
+        source_directory_fd,
+        os.fsencode(source_name),
+        target_directory_fd,
+        os.fsencode(target_name),
+        flags,
+    )
+    if result == 0:
+        return
+    error_number = ctypes.get_errno()
+    if error_number == errno.EEXIST:
+        raise FileExistsError(error_number, os.strerror(error_number), target_name)
+    raise OSError(error_number, os.strerror(error_number), target_name)
+
+def _sha256_bytes(payload: bytes) -> str:
+    return hashlib.sha256(payload).hexdigest()
+
+def _content_id(prefix: str, payload: object) -> str:
+    return f"{prefix}{_sha256_bytes(_canonical_json(payload))}"
+
+def _actor_principal(value: object) -> str:
+    principal = str(value or "")
+    if not ACTOR_PRINCIPAL_RE.fullmatch(principal):
+        raise IntakeError("authenticated actor principal is required")
+    return principal
+
+def authenticated_actor_principal(value: object) -> str:
+    return _actor_principal(value)
+
+def _timestamp(value: object, field: str) -> str:
+    timestamp = str(value or "")
+    if not timestamp.endswith("Z") or len(timestamp) > 40:
+        raise IntakeError(f"{field} is invalid")
+    try:
+        parsed = datetime.fromisoformat(timestamp[:-1] + "+00:00")
+    except ValueError as error:
+        raise IntakeError(f"{field} is invalid") from error
+    if parsed.tzinfo is None or parsed.utcoffset() != timezone.utc.utcoffset(parsed):
+        raise IntakeError(f"{field} is invalid")
+    return timestamp
+
+def _sha256_digest(value: object, field: str) -> str:
+    digest = str(value or "")
+    if not SHA256_RE.fullmatch(digest):
+        raise IntakeError(f"{field} must be a SHA-256 digest")
+    return digest
+
+def _canonical_routing_candidates(
+    candidates: Iterable[dict[str, object]],
+) -> list[dict[str, object]]:
+    canonical: list[dict[str, object]] = []
+    for candidate in candidates:
+        client_id = _catalog_id(candidate.get("clientId"), "cli")
+        project_value = candidate.get("projectId")
+        project_id = None if project_value is None else _catalog_id(project_value, "prj")
+        client_name = str(candidate.get("clientName") or "")
+        project_name_value = candidate.get("projectName")
+        project_name = None if project_name_value is None else str(project_name_value)
+        score = candidate.get("score")
+        evidence = candidate.get("evidence")
+        if not client_name or isinstance(score, bool) or not isinstance(score, int):
+            raise IntakeError("invalid routing candidate")
+        if (project_id is None) != (project_name is None):
+            raise IntakeError("invalid routing candidate project")
+        if not isinstance(evidence, list) or not all(isinstance(item, str) for item in evidence):
+            raise IntakeError("invalid routing candidate evidence")
+        explanations = candidate.get("explanations", evidence)
+        if not isinstance(explanations, list) or not all(
+            isinstance(item, str) for item in explanations
+        ):
+            raise IntakeError("invalid routing candidate explanations")
+        normalized_evidence = sorted(set(evidence))
+        if sorted(set(explanations)) != normalized_evidence:
+            raise IntakeError("routing candidate explanations do not match evidence")
+        canonical.append(
+            {
+                "clientId": client_id,
+                "clientName": client_name,
+                "projectId": project_id,
+                "projectName": project_name,
+                "score": score,
+                "evidence": normalized_evidence,
+                "explanations": normalized_evidence,
+            }
+        )
+    canonical.sort(
+        key=lambda item: (-int(item["score"]), str(item["clientId"]), str(item["projectId"] or ""))
+    )
+    return canonical
+
+def _routing_evidence_payload(
+    source_sha256: object,
+    candidates: Iterable[dict[str, object]],
+    catalog_version: Iterable[Iterable[object]],
+) -> dict[str, object]:
+    source_hash = str(source_sha256 or "")
+    if not SHA256_RE.fullmatch(source_hash):
+        raise IntakeError("invalid routing source hash")
+    canonical_catalog: list[list[str]] = []
+    for entry in catalog_version:
+        values = list(entry)
+        if len(values) != 2:
+            raise IntakeError("invalid routing catalog version")
+        catalog_id = str(values[0])
+        updated_at = str(values[1])
+        if not CATALOG_ID_RE.fullmatch(catalog_id) or not updated_at:
+            raise IntakeError("invalid routing catalog version")
+        canonical_catalog.append([catalog_id, updated_at])
+    canonical_catalog.sort(key=lambda item: (item[0], item[1]))
+    return {
+        "sourceSha256": source_hash,
+        "candidates": _canonical_routing_candidates(candidates),
+        "catalogVersion": canonical_catalog,
+    }
+
+def _routing_hash(evidence: object) -> str:
+    return hashlib.sha256(_canonical_json(evidence)).hexdigest()
+
+def _candidate_snapshot_hash(candidates: object) -> str:
+    return hashlib.sha256(_canonical_json(candidates)).hexdigest()
+
+@dataclass(frozen=True)
+class PromotionPlan:
+    envelope: dict[str, object]
+    staged_content: dict[str, bytes]
+
+@dataclass(frozen=True)
+class _GuardedDirectory:
+    path: str
+    parent_path: str | None
+    name: str | None
+    descriptor: int
+    device: int
+    inode: int
+    owner: int
+    links: int
+    mode: int
+    size: int
+    modified_ns: int
+    changed_ns: int
+
+@dataclass(frozen=True)
+class _GuardedFile:
+    path: str
+    parent_path: str
+    name: str
+    descriptor: int
+    device: int
+    inode: int
+    owner: int
+    links: int
+    mode: int
+    size: int
+    modified_ns: int
+    changed_ns: int
+    sha256: str
+
+@dataclass(frozen=True)
+class _PromotionCommitGuard:
+    directories: dict[str, _GuardedDirectory]
+    files: tuple[_GuardedFile, ...]
+
+
 class MailStore:
     def __init__(
         self,
         data_dir: str | Path,
         *,
+        orphan_limits: EvidenceOrphanLimits | None = None,
         promotion_fault: Callable[[str, str | None], None] | None = None,
     ) -> None:
+        resolved_orphan_limits = orphan_limits or EvidenceOrphanLimits.from_env()
+        self._runtime_pid, self._runtime_generation = _register_mail_store_runtime()
+        self._closed = False
+        self._orphan_limits = resolved_orphan_limits
         self._promotion_fault = promotion_fault
-        self._lock = threading.RLock()
         self._root_fd = -1
         self._root_device = -1
         self._publication_lease_fd = -1
         self._publication_lease_created = False
         self._publication_lease_state: _PublicationLeaseState
-        database: sqlite3.Connection | None = None
+        self._constructor_bootstrap_context: object | None = None
+        self._constructor_publication_context: object | None = None
         try:
-            self.root = self._canonical_mail_root(data_dir)
-            self._root_fd = os.open(self.root, _directory_open_flags())
-            os.set_inheritable(self._root_fd, False)
-            root_descriptor = os.fstat(self._root_fd)
-            linked_root = os.stat(self.root, follow_symlinks=False)
+            # Keep the configured leaf path intact so O_NOFOLLOW can reject it.
+            configured_root = Path(
+                os.path.abspath(os.fspath(Path(data_dir).expanduser()))
+            )
+            _bootstrap_mail_root(configured_root)
+            configured_parent = configured_root.parent
+            if configured_parent.is_symlink():
+                raise IntakeError("mail data parent directory is unsafe")
+            resolved_parent = configured_parent.resolve(strict=True)
+            gate_root = resolved_parent / configured_root.name
+            root_stat = os.lstat(gate_root)
             if (
-                not stat.S_ISDIR(root_descriptor.st_mode)
-                or not stat.S_ISDIR(linked_root.st_mode)
-                or (root_descriptor.st_dev, root_descriptor.st_ino)
-                != (linked_root.st_dev, linked_root.st_ino)
-                or root_descriptor.st_uid != os.geteuid()
-                or linked_root.st_uid != os.geteuid()
-                or stat.S_IMODE(root_descriptor.st_mode) & 0o022
-                or stat.S_IMODE(root_descriptor.st_mode) & 0o500 != 0o500
-                or os.get_inheritable(self._root_fd)
+                stat.S_ISLNK(root_stat.st_mode)
+                or not stat.S_ISDIR(root_stat.st_mode)
+                or root_stat.st_uid != os.geteuid()
             ):
                 raise IntakeError("mail data directory is unsafe")
-            self._root_device = int(root_descriptor.st_dev)
+            self.root = gate_root
+            data_fd = _open_secure_directory(
+                self.root,
+                label="mail data",
+                normalize_permissions=False,
+            )
+            self._data_fd = data_fd
+            self._data_identity = _validate_directory_fd(
+                self.root, self._data_fd, label="mail data"
+            )
+            self._root_fd = os.dup(self._data_fd)
+            os.set_inheritable(self._root_fd, False)
+            self._root_device = int(os.fstat(self._root_fd).st_dev)
             self._publication_lease_state = _publication_lease_state(self.root)
-            with self._constructor_bootstrap_lease():
+            self._constructor_bootstrap_context = self._constructor_bootstrap_lease()
+            self._constructor_bootstrap_context.__enter__()  # type: ignore[attr-defined]
+            (
+                self._publication_lease_fd,
+                self._publication_lease_created,
+            ) = self._open_publication_lease_file()
+            self._constructor_publication_context = self._publication_lease(
+                initialize=True
+            )
+            self._constructor_publication_context.__enter__()  # type: ignore[attr-defined]
+            (
+                self._offline_lock_fd,
+                self._offline_lock_identity,
+                _offline_lock_created,
+            ) = _open_owned_regular_at(
+                self._data_fd,
+                _MAIL_OFFLINE_LOCK_FILE,
+                label="mail offline maintenance lock",
+                create=True,
+            )
+            try:
+                fcntl.flock(
+                    self._offline_lock_fd,
+                    fcntl.LOCK_SH | fcntl.LOCK_NB,
+                )
+            except OSError as error:
+                if error.errno in {errno.EACCES, errno.EAGAIN, errno.EWOULDBLOCK}:
+                    raise IntakeError("offline mail evidence maintenance is active") from error
+                raise IntakeError("mail offline maintenance lock failed") from error
+            self.sync_gate = VolumeSyncGate(self.root, self._data_identity)
+            self._lock = _ForkAwareRuntimeLock(self, "exclusive")
+            self._read_lock = _ForkAwareRuntimeLock(self, "shared")
+            with self.sync_gate.guarded("exclusive") as acquired:
+                if not acquired:
+                    raise IntakeError("mail database initialization gate failed")
+                self._prepare_sqlite_store_file(_MAIL_DATABASE_FILE, create=True)
+                for sidecar in _MAIL_DATABASE_SIDECARS:
+                    self._prepare_sqlite_store_file(sidecar, create=False)
                 (
-                    self._publication_lease_fd,
-                    self._publication_lease_created,
-                ) = self._open_publication_lease_file()
-                with self._publication_lease(initialize=True):
-                    try:
-                        self._prepare_sqlite_store_file("mail.sqlite3", create=True)
-                        for sidecar in ("mail.sqlite3-wal", "mail.sqlite3-shm"):
-                            self._prepare_sqlite_store_file(sidecar, create=False)
-                        database = sqlite3.connect(
-                            self.root / "mail.sqlite3",
-                            check_same_thread=False,
-                            timeout=10,
-                        )
-                        self._db = database
-                        self._initialize_database()
-                    except BaseException:
-                        if database is not None:
-                            database.close()
-                            database = None
-                        raise
+                    self._database_fd,
+                    self._database_identity,
+                    _database_created,
+                ) = _open_owned_regular_at(
+                    self._data_fd,
+                    _MAIL_DATABASE_FILE,
+                    label="mail database",
+                    create=True,
+                )
+                self._database_open_boundary("descriptor-opened")
+                self._database_open_boundary("before-connect")
+                database_uri = (
+                    "file:"
+                    + quote(str(self.root / _MAIL_DATABASE_FILE), safe="/")
+                    + "?mode=rw"
+                )
+                database = sqlite3.connect(
+                    database_uri,
+                    uri=True,
+                    check_same_thread=False,
+                    timeout=30,
+                )
+                try:
+                    self._database_open_boundary("after-connect")
+                except Exception:
+                    database.close()
+                    raise
+                self._db = _GuardedSQLiteConnection(self, database)
+                self._db.row_factory = sqlite3.Row
+                self._initialize_database()
+            self._constructor_publication_context.__exit__(  # type: ignore[attr-defined]
+                None, None, None
+            )
+            self._constructor_publication_context = None
+            self._constructor_bootstrap_context.__exit__(  # type: ignore[attr-defined]
+                None, None, None
+            )
+            self._constructor_bootstrap_context = None
         except BaseException:
-            if self._publication_lease_fd >= 0:
-                os.close(self._publication_lease_fd)
-            if self._root_fd >= 0:
-                os.close(self._root_fd)
+            error_info = sys.exc_info()
+            publication_context = self._constructor_publication_context
+            self._constructor_publication_context = None
+            if publication_context is not None:
+                try:
+                    publication_context.__exit__(*error_info)  # type: ignore[attr-defined]
+                except BaseException:
+                    pass
+            bootstrap_context = self._constructor_bootstrap_context
+            self._constructor_bootstrap_context = None
+            if bootstrap_context is not None:
+                try:
+                    bootstrap_context.__exit__(*error_info)  # type: ignore[attr-defined]
+                except BaseException:
+                    pass
+            try:
+                if hasattr(self, "_db"):
+                    self._db.close()
+            finally:
+                try:
+                    if hasattr(self, "_database_fd"):
+                        os.close(self._database_fd)
+                finally:
+                    try:
+                        if hasattr(self, "sync_gate"):
+                            self.sync_gate.close()
+                    finally:
+                        try:
+                            if hasattr(self, "_offline_lock_fd"):
+                                os.close(self._offline_lock_fd)
+                        finally:
+                            try:
+                                if self._publication_lease_fd >= 0:
+                                    os.close(self._publication_lease_fd)
+                            finally:
+                                try:
+                                    if self._root_fd >= 0:
+                                        os.close(self._root_fd)
+                                finally:
+                                    if hasattr(self, "_data_fd"):
+                                        os.close(self._data_fd)
+                        self._closed = True
+                        _release_mail_store_runtime()
             raise
 
-    @staticmethod
-    def _canonical_mail_root(data_dir: str | Path) -> Path:
-        requested_root = Path(data_dir).expanduser()
+    def _assert_offline_lock_identity(self) -> None:
         try:
-            if requested_root.is_symlink():
-                raise IntakeError("mail data directory must not be a symlink")
-            target = requested_root.resolve(strict=False)
-        except (OSError, RuntimeError) as error:
-            raise IntakeError("mail data directory path is unsafe") from error
-        _bootstrap_mail_root(target)
+            current = os.stat(
+                _MAIL_OFFLINE_LOCK_FILE,
+                dir_fd=self._data_fd,
+                follow_symlinks=False,
+            )
+            actual = _validate_owned_regular_descriptor(
+                self._offline_lock_fd,
+                current,
+                label="mail offline maintenance lock",
+            )
+        except (IntakeError, OSError) as error:
+            if isinstance(error, IntakeError):
+                raise
+            raise IntakeError("mail offline maintenance lock validation failed") from error
+        if actual != self._offline_lock_identity:
+            raise IntakeError("mail offline maintenance lock identity drift")
+
+    def _assert_database_identity(self) -> None:
         try:
-            current = os.lstat(target)
-        except FileNotFoundError as error:
-            raise IntakeError("mail data directory bootstrap failed") from error
-        if not stat.S_ISDIR(current.st_mode):
-            raise IntakeError("mail data directory is unsafe")
-        try:
-            return target.resolve(strict=True)
-        except (OSError, RuntimeError) as error:
-            raise IntakeError("mail data directory path is unsafe") from error
+            current = os.stat(
+                _MAIL_DATABASE_FILE,
+                dir_fd=self._data_fd,
+                follow_symlinks=False,
+            )
+            actual = _validate_owned_regular_descriptor(
+                self._database_fd, current, label="mail database"
+            )
+            sidecars = _validate_optional_sqlite_sidecars(self._data_fd)
+        except (IntakeError, OSError) as error:
+            if isinstance(error, IntakeError):
+                raise
+            raise IntakeError("mail database identity validation failed") from error
+        if actual != self._database_identity:
+            raise IntakeError("mail database identity drift")
+        expected_sidecars = getattr(self, "_database_sidecar_identities", None)
+        if expected_sidecars is not None and sidecars != expected_sidecars:
+            raise IntakeError("mail database sidecar identity drift")
+
+    def _database_open_boundary(self, _phase: str) -> None:
+        if _phase not in _MAIL_DATABASE_OPEN_BOUNDARIES:
+            raise IntakeError("mail database open boundary is invalid")
+        _validate_directory_fd(self.root, self._data_fd, label="mail data")
+        self._assert_database_identity()
+
+    def _assert_runtime_usable(self, *, validate_data_directory: bool = True) -> None:
+        if (
+            _mail_runtime_is_inherited()
+            or self._runtime_pid != os.getpid()
+            or self._runtime_generation != _MAIL_RUNTIME_GENERATION
+        ):
+            raise IntakeError(_FORKED_MAIL_RUNTIME_ERROR)
+        if validate_data_directory and hasattr(self, "_data_identity"):
+            actual = _validate_directory_fd(
+                self.root, self._data_fd, label="mail data"
+            )
+            if actual != self._data_identity:
+                raise IntakeError("mail data directory identity drift")
+            if hasattr(self, "_database_fd"):
+                self._assert_database_identity()
+            if hasattr(self, "_offline_lock_fd"):
+                self._assert_offline_lock_identity()
 
     def close(self) -> None:
-        with self._publication_lease(), self._lock:
+        if self._closed:
+            return
+        self._assert_runtime_usable(validate_data_directory=False)
+        with self._lock._lock:
+            if self._closed:
+                return
+            # Close the gate first. An active lease keeps both the database and
+            # runtime registration intact so the caller can retry coherently.
+            self.sync_gate.close()
             self._db.close()
-        with self._lock:
+            os.close(self._database_fd)
+            os.close(self._offline_lock_fd)
+            self._closed = True
+            _release_mail_store_runtime()
             os.close(self._publication_lease_fd)
             os.close(self._root_fd)
-
-    @contextmanager
-    def _constructor_bootstrap_lease(self) -> Iterable[None]:
-        thread_lease = _bootstrap_thread_lease(f"root:{self.root}")
-        with thread_lease:
-            self._validate_mail_root_descriptor(require_normalized=False)
-            try:
-                fcntl.flock(self._root_fd, fcntl.LOCK_EX)
-            except OSError as error:
-                raise IntakeError(
-                    "mail data root bootstrap lease could not be acquired"
-                ) from error
-            try:
-                self._validate_mail_root_descriptor(require_normalized=False)
-                yield
-            finally:
-                try:
-                    fcntl.flock(self._root_fd, fcntl.LOCK_UN)
-                except OSError as error:
-                    raise IntakeError(
-                        "mail data root bootstrap lease could not be released"
-                    ) from error
+            os.close(self._data_fd)
 
     def _initialize_database(self) -> None:
-        try:
-            self._db.execute("PRAGMA recursive_triggers = ON")
-            recursive_triggers = self._db.execute(
-                "PRAGMA recursive_triggers"
-            ).fetchone()
-        except sqlite3.Error as error:
-            raise IntakeError(
-                "SQLite recursive triggers are required for immutable evidence"
-            ) from error
-        if recursive_triggers != (1,):
-            raise IntakeError(
-                "SQLite recursive triggers are required for immutable evidence"
-            )
+        last_error: sqlite3.OperationalError | None = None
+        with _MIGRATION_LOCK:
+            with self._lock:
+                for attempt in range(_SQLITE_INIT_RETRIES):
+                    try:
+                        self._db.execute("PRAGMA busy_timeout = 30000")
+                        self._db.execute("PRAGMA recursive_triggers = ON")
+                        recursive_triggers = self._db.execute(
+                            "PRAGMA recursive_triggers"
+                        ).fetchone()
+                        if recursive_triggers is None or int(recursive_triggers[0]) != 1:
+                            raise IntakeError(
+                                "SQLite recursive triggers are required for immutable evidence"
+                            )
+                        self._db.execute("PRAGMA foreign_keys = ON")
+                        self._db.execute("PRAGMA journal_mode = WAL")
+                        self._db.execute("PRAGMA synchronous = FULL")
+                        self._db.execute("PRAGMA trusted_schema = OFF")
+                        self._verify_sqlite_quick_check()
+                        self._reject_future_evidence_schema()
+                        self._migrate()
+                        self._migrate_promotion_schema()
+                        self._finalize_integrated_schema()
+                        self._reconcile_promotion_publications()
+                        self._validate_integrity_state()
+                        self._database_sidecar_identities = (
+                            _validate_optional_sqlite_sidecars(self._data_fd)
+                        )
+                        self._assert_database_identity()
+                        return
+                    except sqlite3.OperationalError as error:
+                        if (
+                            "locked" not in str(error).lower()
+                            or attempt + 1 == _SQLITE_INIT_RETRIES
+                        ):
+                            raise
+                        last_error = error
+                        try:
+                            self._db.rollback()
+                        except sqlite3.Error:
+                            pass
+                        time.sleep(0.05 * (attempt + 1))
+        assert last_error is not None
+        raise last_error
 
-        self._db.row_factory = sqlite3.Row
-        self._db.execute("PRAGMA foreign_keys = ON")
-        self._db.execute("PRAGMA synchronous = FULL")
-        self._db.execute("PRAGMA trusted_schema = OFF")
-        self._db.execute("PRAGMA busy_timeout = 10000")
-        for sidecar in ("mail.sqlite3-wal", "mail.sqlite3-shm"):
-            self._prepare_sqlite_store_file(sidecar, create=False)
-        self._verify_sqlite_quick_check()
-        self._db.execute("PRAGMA journal_mode = WAL")
-        for sidecar in ("mail.sqlite3-wal", "mail.sqlite3-shm"):
-            self._prepare_sqlite_store_file(sidecar, create=False)
-        self._migrate()
-        self._reconcile_promotion_publications()
-        self._validate_integrity_state()
+    def _migration_boundary(self, _phase: str) -> None:
+        self._assert_runtime_usable()
 
-    def _promotion_boundary(self, name: str, intent_id: str | None = None) -> None:
-        if self._promotion_fault is not None:
-            self._promotion_fault(name, intent_id)
-
-    def _validate_mail_root_descriptor(
-        self, *, require_normalized: bool
-    ) -> os.stat_result:
-        try:
-            current = os.fstat(self._root_fd)
-            linked = os.stat(self.root, follow_symlinks=False)
-        except OSError as error:
-            raise IntakeError("mail data directory validation failed") from error
-        mode = stat.S_IMODE(current.st_mode)
-        if current.st_dev != self._root_device:
-            raise IntakeError("mail data directory is on the wrong filesystem")
-        if (
-            not stat.S_ISDIR(current.st_mode)
-            or not stat.S_ISDIR(linked.st_mode)
-            or (current.st_dev, current.st_ino) != (linked.st_dev, linked.st_ino)
-            or current.st_uid != os.geteuid()
-            or linked.st_uid != os.geteuid()
-            or mode & 0o022
-            or mode & 0o500 != 0o500
-            or (require_normalized and mode != PROMOTION_DIRECTORY_MODE)
-            or os.get_inheritable(self._root_fd)
-        ):
-            raise IntakeError("mail data directory changed or is unsafe")
-        return current
-
-    def _open_publication_lease_file(self) -> tuple[int, bool]:
-        no_follow = getattr(os, "O_NOFOLLOW", None)
-        close_on_exec = getattr(os, "O_CLOEXEC", None)
-        if no_follow is None or close_on_exec is None:
-            raise IntakeError("secure promotion publication lease is unavailable")
-        flags = os.O_RDWR | no_follow | close_on_exec
-        descriptor: int | None = None
-        created = False
-        for _attempt in range(2):
-            try:
-                descriptor = os.open(
-                    PROMOTION_LEASE_FILE, flags, dir_fd=self._root_fd
-                )
-                break
-            except FileNotFoundError:
-                try:
-                    descriptor = os.open(
-                        PROMOTION_LEASE_FILE,
-                        flags | os.O_CREAT | os.O_EXCL,
-                        0o600,
-                        dir_fd=self._root_fd,
-                    )
-                    created = True
-                    break
-                except FileExistsError:
-                    continue
-            except OSError as error:
-                raise IntakeError(
-                    "promotion publication lease is unavailable or unsafe"
-                ) from error
-        if descriptor is None:
-            raise IntakeError("promotion publication lease changed during open")
-        try:
-            os.set_inheritable(descriptor, False)
-            current = os.fstat(descriptor)
-            linked = os.stat(
-                PROMOTION_LEASE_FILE,
-                dir_fd=self._root_fd,
-                follow_symlinks=False,
-            )
-            if (
-                not stat.S_ISREG(current.st_mode)
-                or not stat.S_ISREG(linked.st_mode)
-                or (current.st_dev, current.st_ino)
-                != (linked.st_dev, linked.st_ino)
-                or current.st_dev != self._root_device
-                or current.st_uid != os.geteuid()
-                or linked.st_uid != os.geteuid()
-                or current.st_nlink != 1
-                or linked.st_nlink != 1
-                or stat.S_IMODE(current.st_mode) & 0o022
-                or stat.S_IMODE(linked.st_mode) & 0o022
-                or os.get_inheritable(descriptor)
-            ):
-                raise IntakeError(
-                    "promotion publication lease is unsafe or on the wrong filesystem"
-                )
-            self._validate_publication_lease_descriptor(
-                descriptor, require_normalized=False
-            )
-            return descriptor, created
-        except BaseException:
-            os.close(descriptor)
-            raise
-
-    def _validate_publication_lease_descriptor(
-        self, descriptor: int, *, require_normalized: bool = True
-    ) -> os.stat_result:
-        try:
-            current = os.fstat(descriptor)
-            linked = os.stat(
-                PROMOTION_LEASE_FILE,
-                dir_fd=self._root_fd,
-                follow_symlinks=False,
-            )
-        except OSError as error:
-            raise IntakeError("promotion publication lease validation failed") from error
-        if (
-            not stat.S_ISREG(current.st_mode)
-            or not stat.S_ISREG(linked.st_mode)
-            or (current.st_dev, current.st_ino) != (linked.st_dev, linked.st_ino)
-            or current.st_dev != self._root_device
-            or current.st_uid != os.geteuid()
-            or linked.st_uid != os.geteuid()
-            or current.st_nlink != 1
-            or linked.st_nlink != 1
-            or stat.S_IMODE(current.st_mode) & 0o022
-            or stat.S_IMODE(linked.st_mode) & 0o022
-            or (
-                require_normalized
-                and (
-                    stat.S_IMODE(current.st_mode) != 0o600
-                    or stat.S_IMODE(linked.st_mode) != 0o600
-                )
-            )
-            or os.get_inheritable(descriptor)
-        ):
-            raise IntakeError(
-                "promotion publication lease changed or is on the wrong filesystem"
-            )
-        return current
-
-    def _normalize_constructor_namespace(self) -> None:
-        self._assert_publication_lease_held()
-        root = self._validate_mail_root_descriptor(require_normalized=False)
-        lease = self._validate_publication_lease_descriptor(
-            self._publication_lease_fd, require_normalized=False
-        )
-        root_changed = stat.S_IMODE(root.st_mode) != PROMOTION_DIRECTORY_MODE
-        lease_changed = stat.S_IMODE(lease.st_mode) != 0o600
-        if root_changed:
-            os.fchmod(self._root_fd, PROMOTION_DIRECTORY_MODE)
-            os.fsync(self._root_fd)
-        if lease_changed:
-            os.fchmod(self._publication_lease_fd, 0o600)
-            os.fsync(self._publication_lease_fd)
-        if self._publication_lease_created or lease_changed:
-            os.fsync(self._publication_lease_fd)
-            os.fsync(self._root_fd)
-        self._publication_lease_created = False
-        self._validate_mail_root_descriptor(require_normalized=True)
-        self._validate_publication_lease_descriptor(self._publication_lease_fd)
-
-    def _assert_publication_lease_held(self) -> None:
-        state = self._publication_lease_state
-        if (
-            state.depth < 1
-            or state.descriptor != self._publication_lease_fd
-            or state.owner_thread != threading.get_ident()
-        ):
-            raise IntakeError("filesystem mutation requires the publication lease")
+    def _promotion_migration_boundary(self, _phase: str) -> None:
+        self._assert_runtime_usable()
 
     @contextmanager
-    def _publication_lease(self, *, initialize: bool = False) -> Iterable[None]:
-        state = self._publication_lease_state
-        with state.lock:
-            current_thread = threading.get_ident()
-            if state.depth > 0:
-                if (
-                    state.descriptor != self._publication_lease_fd
-                    or state.owner_thread != current_thread
-                ):
-                    raise IntakeError(
-                        "another MailStore owns the in-process publication lease"
-                    )
-                if initialize:
-                    raise IntakeError("publication lease initialization is reentrant")
-                state.depth += 1
-                try:
-                    yield
-                finally:
-                    state.depth -= 1
-                return
-            self._validate_mail_root_descriptor(require_normalized=not initialize)
-            self._validate_publication_lease_descriptor(
-                self._publication_lease_fd,
-                require_normalized=not initialize,
-            )
-            try:
-                fcntl.flock(self._publication_lease_fd, fcntl.LOCK_EX)
-            except OSError as error:
-                raise IntakeError(
-                    "promotion publication lease could not be acquired"
-                ) from error
-            state.descriptor = self._publication_lease_fd
-            state.owner_thread = current_thread
-            state.depth = 1
-            try:
-                if initialize:
-                    self._normalize_constructor_namespace()
-                else:
-                    self._validate_mail_root_descriptor(require_normalized=True)
-                self._validate_publication_lease_descriptor(
-                    self._publication_lease_fd
-                )
-                yield
-            finally:
-                descriptor = state.descriptor
-                state.depth = 0
-                state.descriptor = None
-                state.owner_thread = None
-                if descriptor is None:
-                    raise IntakeError("promotion publication lease state is invalid")
-                try:
-                    fcntl.flock(descriptor, fcntl.LOCK_UN)
-                except OSError as error:
-                    raise IntakeError(
-                        "promotion publication lease could not be released"
-                    ) from error
-
-    def _verify_sqlite_quick_check(self) -> None:
+    def _promotion_schema_transaction(self) -> Iterable[None]:
+        self._db.execute("BEGIN IMMEDIATE")
         try:
-            rows = self._db.execute("PRAGMA quick_check(1)").fetchall()
-        except sqlite3.Error as error:
-            raise IntakeError("SQLite quick check failed") from error
-        if len(rows) != 1 or str(rows[0][0]).strip().lower() != "ok":
-            detail = str(rows[0][0])[:200] if rows else "no result"
-            raise IntakeError(f"SQLite quick check failed: {detail}")
-
-    def _prepare_sqlite_store_file(self, name: str, *, create: bool) -> None:
-        self._assert_publication_lease_held()
-        if Path(name).name != name:
-            raise IntakeError("SQLite store path is unsafe")
-        no_follow = getattr(os, "O_NOFOLLOW", None)
-        close_on_exec = getattr(os, "O_CLOEXEC", None)
-        if no_follow is None or close_on_exec is None:
-            raise IntakeError("secure SQLite store access is unavailable")
-        flags = os.O_RDWR | no_follow | close_on_exec
-        descriptor: int | None = None
-        created = False
-        for _attempt in range(2):
-            try:
-                descriptor = os.open(name, flags, dir_fd=self._root_fd)
-                break
-            except FileNotFoundError:
-                if not create:
-                    return
-                try:
-                    descriptor = os.open(
-                        name,
-                        flags | os.O_CREAT | os.O_EXCL,
-                        0o600,
-                        dir_fd=self._root_fd,
-                    )
-                    created = True
-                    break
-                except FileExistsError:
-                    continue
-            except OSError as error:
-                raise IntakeError("SQLite store file is unavailable or unsafe") from error
-        if descriptor is None:
-            raise IntakeError("SQLite store file changed during secure open")
-        try:
-            os.set_inheritable(descriptor, False)
-            current = os.fstat(descriptor)
-            linked = os.stat(name, dir_fd=self._root_fd, follow_symlinks=False)
-            if (
-                not stat.S_ISREG(current.st_mode)
-                or not stat.S_ISREG(linked.st_mode)
-                or (current.st_dev, current.st_ino) != (linked.st_dev, linked.st_ino)
-                or current.st_dev != self._root_device
-                or current.st_uid != os.geteuid()
-                or linked.st_uid != os.geteuid()
-                or current.st_nlink != 1
-                or linked.st_nlink != 1
-                or os.get_inheritable(descriptor)
-            ):
-                raise IntakeError("SQLite store file is unsafe or on the wrong filesystem")
-            mode_changed = stat.S_IMODE(current.st_mode) != 0o600
-            if mode_changed:
-                os.fchmod(descriptor, 0o600)
-            if created or mode_changed:
-                os.fsync(descriptor)
-                os.fsync(self._root_fd)
-        finally:
-            os.close(descriptor)
-
-    @staticmethod
-    def _promotion_relative_path(value: object, label: str) -> Path:
-        raw = str(value or "")
-        path = Path(raw)
-        if (
-            not raw
-            or path.is_absolute()
-            or str(path) != raw
-            or any(part in {"", ".", ".."} for part in path.parts)
-        ):
-            raise IntakeError(f"{label} is unsafe")
-        return path
-
-    def _validate_directory_descriptor(self, fd: int, *, label: str) -> os.stat_result:
-        try:
-            descriptor = os.fstat(fd)
-            inheritable = os.get_inheritable(fd)
-        except OSError as error:
-            raise IntakeError(f"{label} directory validation failed") from error
-        if (
-            not stat.S_ISDIR(descriptor.st_mode)
-            or descriptor.st_dev != self._root_device
-            or descriptor.st_uid != os.geteuid()
-            or stat.S_IMODE(descriptor.st_mode) & 0o022
-            or stat.S_IMODE(descriptor.st_mode) & 0o500 != 0o500
-            or inheritable
-        ):
-            raise IntakeError(f"{label} directory is unsafe or on the wrong filesystem")
-        return descriptor
-
-    def _promotion_fsync(
-        self, fd: int, boundary: str, intent_id: str | None = None
-    ) -> None:
-        self._promotion_boundary(f"before_{boundary}", intent_id)
-        os.fsync(fd)
-        self._promotion_boundary(f"after_{boundary}", intent_id)
-
-    def _atomic_write_evidence(self, path: Path, content: bytes) -> None:
-        self._assert_publication_lease_held()
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if path.exists():
-            if path.is_symlink() or not path.is_file():
-                raise IntakeError(f"refusing unsafe evidence target: {path.name}")
-            if hashlib.sha256(path.read_bytes()).digest() == hashlib.sha256(
-                content
-            ).digest():
-                return
-            raise IntakeError(f"refusing to replace immutable evidence: {path.name}")
-        fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-        try:
-            os.fchmod(fd, 0o600)
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(content)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary, path)
-            os.chmod(path, PROMOTION_FILE_MODE)
-            directory = os.open(path.parent, _directory_open_flags())
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-        finally:
-            try:
-                os.unlink(temporary)
-            except FileNotFoundError:
-                pass
-
-    def _open_relative_directory(
-        self,
-        relative: object | None,
-        *,
-        create: bool,
-        intent_id: str | None = None,
-    ) -> int:
-        if create:
-            self._assert_publication_lease_held()
-        parts: tuple[str, ...]
-        if relative in {None, ""}:
-            parts = ()
-        else:
-            parts = self._promotion_relative_path(
-                relative, "promotion directory path"
-            ).parts
-        current_fd = os.dup(self._root_fd)
-        os.set_inheritable(current_fd, False)
-        self._validate_directory_descriptor(current_fd, label="mail data")
-        directory_flags = (
-            os.O_RDONLY
-            | getattr(os, "O_DIRECTORY", 0)
-            | getattr(os, "O_NOFOLLOW", 0)
-            | getattr(os, "O_CLOEXEC", 0)
-        )
-        traversed: list[str] = []
-        try:
-            for part in parts:
-                traversed.append(part)
-                created = False
-                if create:
-                    try:
-                        os.mkdir(part, PROMOTION_DIRECTORY_MODE, dir_fd=current_fd)
-                        created = True
-                    except FileExistsError:
-                        pass
-                    except OSError as error:
-                        raise IntakeError(
-                            "promotion directory could not be created safely"
-                        ) from error
-                try:
-                    next_fd = os.open(part, directory_flags, dir_fd=current_fd)
-                except FileNotFoundError:
-                    raise
-                except OSError as error:
-                    raise IntakeError(
-                        "promotion directory path is unavailable or unsafe"
-                    ) from error
-                os.set_inheritable(next_fd, False)
-                try:
-                    self._validate_directory_descriptor(
-                        next_fd, label="/".join(traversed)
-                    )
-                    if created:
-                        self._promotion_fsync(
-                            current_fd,
-                            "promotion_parent_directory_fsync",
-                            intent_id,
-                        )
-                except BaseException:
-                    os.close(next_fd)
-                    raise
-                os.close(current_fd)
-                current_fd = next_fd
-            return current_fd
+            yield
+            self._promotion_migration_boundary("commit-before")
         except BaseException:
-            os.close(current_fd)
+            try:
+                self._db.rollback()
+            except sqlite3.Error:
+                pass
             raise
+        else:
+            self._db.commit()
 
-    def _open_relative_parent(
-        self,
-        relative: object,
-        *,
-        create: bool,
-        intent_id: str | None = None,
-    ) -> tuple[int, str]:
-        path = self._promotion_relative_path(relative, "promotion file path")
-        parent = str(path.parent) if path.parent != Path(".") else None
-        return (
-            self._open_relative_directory(
-                parent, create=create, intent_id=intent_id
-            ),
-            path.name,
-        )
+    def _require_recognized_schema(self, current_version: int) -> None:
+        signature = _sqlite_schema_signature(self._db)
+        if current_version == 0 and signature == ((), ()):
+            return
+        if signature not in _MAIL_RELEASED_SCHEMA_SIGNATURES.get(current_version, ()):
+            raise IntakeError(
+                f"mail database schema version {current_version} is unrecognized"
+            )
 
-    def _secure_file_bytes(
-        self,
-        relative: object,
-        expected_sha256: object,
-        *,
-        expected_size: int | None = None,
-        expected_mode: int = PROMOTION_FILE_MODE,
-    ) -> bytes:
-        digest_value = _sha256_digest(expected_sha256, "file sha256")
-        try:
-            parent_fd, name = self._open_relative_parent(relative, create=False)
-        except FileNotFoundError as error:
-            raise IntakeError("stored evidence is unavailable or unsafe") from error
-        no_follow = getattr(os, "O_NOFOLLOW", None)
-        close_on_exec = getattr(os, "O_CLOEXEC", None)
-        if no_follow is None or close_on_exec is None:
-            os.close(parent_fd)
-            raise IntakeError("secure promotion file access is unavailable")
-        try:
+    def _validate_integrated_schema(self) -> None:
+        actual = _sqlite_schema_sha256(self._db)
+        if not any(
+            hmac.compare_digest(actual, expected)
+            for expected in INTEGRATED_MAIL_SCHEMA_SHA256S
+        ):
+            raise IntakeError("integrated mail database schema is unrecognized")
+
+    def _finalize_integrated_schema(self) -> None:
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
             try:
-                fd = os.open(
-                    name,
-                    os.O_RDONLY | no_follow | close_on_exec,
-                    dir_fd=parent_fd,
+                self._db.execute(
+                    f"PRAGMA user_version = {INTEGRATED_MAIL_SCHEMA_VERSION}"
                 )
-            except OSError as error:
-                raise IntakeError("stored evidence is unavailable or unsafe") from error
-            try:
-                os.set_inheritable(fd, False)
-                before = os.fstat(fd)
-                current_before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-                identity = before.st_dev, before.st_ino
-                if (
-                    not stat.S_ISREG(before.st_mode)
-                    or not stat.S_ISREG(current_before.st_mode)
-                    or identity != (current_before.st_dev, current_before.st_ino)
-                    or before.st_dev != self._root_device
-                    or before.st_uid != os.geteuid()
-                    or current_before.st_uid != os.geteuid()
-                    or before.st_nlink != 1
-                    or current_before.st_nlink != 1
-                    or stat.S_IMODE(before.st_mode) != expected_mode
-                    or stat.S_IMODE(current_before.st_mode) != expected_mode
-                    or (expected_size is not None and before.st_size != expected_size)
-                    or os.get_inheritable(fd)
-                ):
-                    raise IntakeError(
-                        "stored evidence integrity or safety check failed"
-                    )
-                chunks: list[bytes] = []
-                while True:
-                    chunk = os.read(fd, 1024 * 1024)
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-                content = b"".join(chunks)
-                after = os.fstat(fd)
-                current_after = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
-                if (
-                    (after.st_dev, after.st_ino) != identity
-                    or (current_after.st_dev, current_after.st_ino) != identity
-                    or after.st_nlink != 1
-                    or current_after.st_nlink != 1
-                    or after.st_size != before.st_size
-                    or current_after.st_size != before.st_size
-                    or stat.S_IMODE(after.st_mode) != expected_mode
-                    or stat.S_IMODE(current_after.st_mode) != expected_mode
-                ):
-                    raise IntakeError("stored evidence changed during read")
-            finally:
-                os.close(fd)
-        finally:
-            os.close(parent_fd)
-        if expected_size is not None and len(content) != expected_size:
-            raise IntakeError("stored evidence size check failed")
-        if not hmac.compare_digest(_sha256_bytes(content), digest_value):
-            raise IntakeError("stored evidence failed its integrity check")
-        return content
-
-    def _write_immutable_staged_file(
-        self,
-        relative: str,
-        content: bytes,
-        *,
-        intent_id: str | None,
-    ) -> None:
-        self._assert_publication_lease_held()
-        expected_sha256 = _sha256_bytes(content)
-        parent_fd, name = self._open_relative_parent(
-            relative, create=True, intent_id=intent_id
-        )
-        no_follow = getattr(os, "O_NOFOLLOW", None)
-        close_on_exec = getattr(os, "O_CLOEXEC", None)
-        if no_follow is None or close_on_exec is None:
-            os.close(parent_fd)
-            raise IntakeError("secure promotion staging is unavailable")
-        try:
-            self._promotion_boundary("before_stage_file_create", intent_id)
-            try:
-                fd = os.open(
-                    name,
-                    os.O_WRONLY
-                    | os.O_CREAT
-                    | os.O_EXCL
-                    | no_follow
-                    | close_on_exec,
-                    0o600,
-                    dir_fd=parent_fd,
-                )
-            except FileExistsError:
-                retained = self._secure_file_bytes(
-                    relative,
-                    expected_sha256,
-                    expected_size=len(content),
-                )
-                if not hmac.compare_digest(retained, content):
-                    raise IntakeError("staging content collision")
-                return
-            except OSError as error:
-                raise IntakeError("promotion staging file creation failed") from error
-            try:
-                os.set_inheritable(fd, False)
-                descriptor = os.fstat(fd)
-                if (
-                    not stat.S_ISREG(descriptor.st_mode)
-                    or descriptor.st_dev != self._root_device
-                    or descriptor.st_uid != os.geteuid()
-                    or descriptor.st_nlink != 1
-                    or os.get_inheritable(fd)
-                ):
-                    raise IntakeError("promotion staging file is unsafe")
-                offset = 0
-                while offset < len(content):
-                    written = os.write(fd, content[offset:])
-                    if written <= 0:
-                        raise IntakeError("promotion staging write made no progress")
-                    offset += written
-                self._promotion_fsync(fd, "stage_file_content_fsync", intent_id)
-                os.fchmod(fd, PROMOTION_FILE_MODE)
-                self._promotion_fsync(fd, "stage_file_mode_fsync", intent_id)
-            finally:
-                os.close(fd)
-            self._promotion_fsync(parent_fd, "stage_file_parent_fsync", intent_id)
-            self._promotion_boundary("after_stage_file_persisted", intent_id)
-        finally:
-            os.close(parent_fd)
-        retained = self._secure_file_bytes(
-            relative,
-            expected_sha256,
-            expected_size=len(content),
-        )
-        if not hmac.compare_digest(retained, content):
-            raise IntakeError("promotion staging verification failed")
-
-    def _table_exists(self, table: str) -> bool:
-        return self._db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
-        ).fetchone() is not None
-
-    def _table_columns(self, table: str) -> set[str]:
-        if not self._table_exists(table):
-            return set()
-        return {
-            str(row["name"])
-            for row in self._db.execute(f"PRAGMA table_info({table})").fetchall()
-        }
-
-    def _reject_future_evidence_schema(self) -> None:
-        if self._table_exists("schema_metadata"):
-            row = self._db.execute(
-                "SELECT value FROM schema_metadata WHERE key = 'evidence_schema_version'"
-            ).fetchone()
-            if row is not None:
+                self._validate_integrated_schema()
+            except BaseException:
                 try:
-                    version = int(row["value"])
-                except (TypeError, ValueError) as error:
-                    raise IntakeError("evidence schema version is invalid") from error
-                if version > STORE_EVIDENCE_SCHEMA_VERSION:
-                    raise IntakeError("future evidence schema version is not supported")
+                    self._db.rollback()
+                except sqlite3.Error:
+                    pass
+                raise
+            else:
+                self._db.commit()
 
-        versioned_tables = (
-            (
-                "routing_confirmations",
-                "envelope_version",
-                ROUTING_CONFIRMATION_ENVELOPE_VERSION,
-            ),
-            (
-                "promotion_intents",
-                "intent_version",
-                PROMOTION_INTENT_ENVELOPE_VERSION,
-            ),
-            (
-                "promotion_journal",
-                "event_version",
-                PROMOTION_JOURNAL_EVENT_VERSION,
-            ),
-            (
-                "promotion_recovery_records",
-                "record_version",
-                PROMOTION_RECOVERY_RECORD_VERSION,
-            ),
-            ("promotions", "evidence_version", PROMOTION_EVIDENCE_VERSION),
-            ("audit_events", "envelope_version", AUDIT_EVENT_ENVELOPE_VERSION),
-        )
-        for table, column, supported in versioned_tables:
-            if column not in self._table_columns(table):
-                continue
-            row = self._db.execute(
-                f"SELECT {column} AS version FROM {table} "
-                f"WHERE {column} > ? ORDER BY {column} DESC LIMIT 1",
-                (supported,),
-            ).fetchone()
-            if row is not None:
-                raise IntakeError(f"future {table} evidence version is not supported")
+    def _reset_empty_legacy_promotion_schema(self, current_version: int) -> bool:
+        if current_version != 0 or not hmac.compare_digest(
+            _sqlite_schema_sha256(self._db),
+            EMPTY_LEGACY_PROMOTION_SCHEMA_SHA256,
+        ):
+            return False
+        self._db.execute("BEGIN IMMEDIATE")
+        try:
+            for table in ("intake_cases", "promotions"):
+                count = int(
+                    self._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                )
+                if count:
+                    raise IntakeError(
+                        "legacy promotion prototype contains data and cannot be reset"
+                    )
+            self._db.execute("DROP TABLE promotions")
+            self._db.execute("DROP TABLE intake_cases")
+        except BaseException:
+            try:
+                self._db.rollback()
+            except sqlite3.Error:
+                pass
+            raise
+        else:
+            self._db.commit()
+        return True
 
     def _migrate(self) -> None:
         self._assert_publication_lease_held()
-        with self._lock, self._db:
+        with self._lock:
+            current_version = int(self._db.execute("PRAGMA user_version").fetchone()[0])
+            if current_version == INTEGRATED_MAIL_SCHEMA_VERSION:
+                metadata_exists = self._db.execute(
+                    "SELECT 1 FROM sqlite_master "
+                    "WHERE type = 'table' AND name = 'schema_metadata'"
+                ).fetchone()
+                if metadata_exists is not None:
+                    evidence_row = self._db.execute(
+                        "SELECT value FROM schema_metadata "
+                        "WHERE key = 'evidence_schema_version'"
+                    ).fetchone()
+                    if evidence_row is not None:
+                        try:
+                            evidence_version = int(str(evidence_row[0]))
+                        except ValueError as error:
+                            raise IntakeError(
+                                "evidence schema version is invalid"
+                            ) from error
+                        if 0 <= evidence_version < STORE_EVIDENCE_SCHEMA_VERSION:
+                            return
+                self._validate_integrated_schema()
+                return
+            if current_version > INTEGRATED_MAIL_SCHEMA_VERSION:
+                raise IntakeError(
+                    f"mail database schema {current_version} is newer than supported "
+                    f"schema {INTEGRATED_MAIL_SCHEMA_VERSION}"
+                )
+            if current_version not in SUPPORTED_MAIL_SCHEMA_VERSIONS:
+                raise IntakeError(
+                    f"mail database schema version {current_version} is unsupported"
+                )
+            if current_version == MAIL_SCHEMA_VERSION:
+                actual = _sqlite_schema_sha256(self._db)
+                if any(
+                    hmac.compare_digest(actual, expected)
+                    for expected in INTEGRATED_MAIL_SCHEMA_SHA256S
+                ):
+                    return
+            current_main_schema = current_version == 0 and hmac.compare_digest(
+                _sqlite_schema_sha256(self._db),
+                CURRENT_MAIN_PROMOTION_SCHEMA_SHA256,
+            )
+            self._reset_empty_legacy_promotion_schema(current_version)
+            if current_main_schema:
+                self._db.execute("BEGIN IMMEDIATE")
+                try:
+                    self._migration_boundary("transaction-begun")
+                    _upgrade_schema_material(
+                        self._db,
+                        current_version,
+                        boundary=self._migration_boundary,
+                    )
+                    self._db.execute(f"PRAGMA user_version = {MAIL_SCHEMA_VERSION}")
+                    self._migration_boundary("user-version-set")
+                    self._migration_boundary("commit-before")
+                except BaseException:
+                    try:
+                        self._db.rollback()
+                    except sqlite3.Error:
+                        pass
+                    raise
+                else:
+                    self._db.commit()
+                return
+            self._require_recognized_schema(current_version)
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._migration_boundary("transaction-begun")
+                _upgrade_schema_material(
+                    self._db,
+                    current_version,
+                    boundary=self._migration_boundary,
+                )
+                self._db.execute(f"PRAGMA user_version = {MAIL_SCHEMA_VERSION}")
+                self._migration_boundary("user-version-set")
+                self._require_recognized_schema(MAIL_SCHEMA_VERSION)
+                self._migration_boundary("final-schema-validated")
+                self._migration_boundary("commit-before")
+            except BaseException:
+                try:
+                    self._db.rollback()
+                except sqlite3.Error:
+                    pass
+                raise
+            else:
+                self._db.commit()
+
+    def _migrate_promotion_schema(self) -> None:
+        self._assert_publication_lease_held()
+        with self._lock, self._promotion_schema_transaction():
             self._reject_future_evidence_schema()
-            self._db.executescript(
+            _execute_transactional_script(
+                self._db,
                 """
                 CREATE TABLE IF NOT EXISTS schema_metadata (
                     key TEXT PRIMARY KEY,
@@ -2159,6 +5096,7 @@ class MailStore:
                 END;
                 """
             )
+            self._promotion_migration_boundary("base-schema-created")
             message_columns = {
                 row["name"] for row in self._db.execute("PRAGMA table_info(messages)").fetchall()
             }
@@ -2263,7 +5201,9 @@ class MailStore:
                 "CREATE UNIQUE INDEX IF NOT EXISTS audit_event_uid_idx "
                 "ON audit_events(event_uid) WHERE event_uid IS NOT NULL"
             )
-            self._db.executescript(
+            self._promotion_migration_boundary("columns-and-indexes-upgraded")
+            _execute_transactional_script(
+                self._db,
                 """
                 CREATE TRIGGER IF NOT EXISTS promotions_require_committed_intent
                 BEFORE INSERT ON promotions
@@ -2351,6 +5291,7 @@ class MailStore:
                  );
                 """
             )
+            self._promotion_migration_boundary("hardening-schema-created")
             self._db.execute(
                 """
                 INSERT OR IGNORE INTO intake_cases (
@@ -2361,6 +5302,7 @@ class MailStore:
                   FROM messages
                 """
             )
+            self._promotion_migration_boundary("cases-backfilled")
             self._db.execute(
                 """
                 INSERT INTO schema_metadata (key, value)
@@ -2370,6 +5312,8 @@ class MailStore:
                 ,
                 (str(STORE_EVIDENCE_SCHEMA_VERSION),),
             )
+            self._promotion_migration_boundary("metadata-updated")
+
 
     def _row_to_summary(self, row: sqlite3.Row) -> dict[str, object]:
         promotion_row = self._db.execute(
@@ -2408,6 +5352,1059 @@ class MailStore:
             "promotedAt": promotion["promotedAt"] if promotion else None,
         }
 
+    @staticmethod
+    def _attachment_spec(
+        message_id: str, attachment: ParsedAttachment
+    ) -> dict[str, object]:
+        stored_name = (
+            f"{attachment.ordinal:02d}-{attachment.sha256[:12]}-{attachment.safe_name}"
+        )
+        relative = f"attachments/{message_id}/{stored_name}"
+        attachment_id = str(
+            uuid.uuid5(
+                uuid.NAMESPACE_URL,
+                f"shinrai-factory-attachment:{message_id}:"
+                f"{attachment.ordinal}:{attachment.sha256}",
+            )
+        )
+        return {
+            "id": attachment_id,
+            "message_id": message_id,
+            "ordinal": attachment.ordinal,
+            "original_name": attachment.original_name,
+            "stored_name": stored_name,
+            "mime_type": attachment.mime_type,
+            "disposition": attachment.disposition,
+            "size": len(attachment.content),
+            "sha256": attachment.sha256,
+            "path": relative,
+            "content": attachment.content,
+        }
+
+    @staticmethod
+    def _attachment_values(spec: dict[str, object]) -> tuple[object, ...]:
+        return tuple(
+            spec[key]
+            for key in (
+                "id",
+                "message_id",
+                "ordinal",
+                "original_name",
+                "stored_name",
+                "mime_type",
+                "disposition",
+                "size",
+                "sha256",
+                "path",
+            )
+        )
+
+    def _stored_evidence_is_intact(
+        self,
+        existing: sqlite3.Row,
+        *,
+        database: sqlite3.Connection | None = None,
+    ) -> bool:
+        connection = database if database is not None else self._db
+        try:
+            message_id = str(existing["id"])
+            if existing["raw_path"] != f"raw/{message_id}.eml":
+                return False
+            raw = self._read_regular(
+                str(existing["raw_path"]), str(existing["raw_sha256"])
+            )
+            parsed = parse_mail(raw, str(existing["received_at"]))
+            specs = [self._attachment_spec(message_id, item) for item in parsed.attachments]
+            rows = connection.execute(
+                "SELECT * FROM attachments WHERE message_id = ? ORDER BY ordinal",
+                (message_id,),
+            ).fetchall()
+            if len(rows) != len(specs):
+                return False
+            metadata_keys = (
+                "id",
+                "message_id",
+                "ordinal",
+                "original_name",
+                "stored_name",
+                "mime_type",
+                "disposition",
+                "size",
+                "sha256",
+                "path",
+            )
+            for row, spec in zip(rows, specs):
+                if any(row[key] != spec[key] for key in metadata_keys):
+                    return False
+                content = self._read_regular(str(row["path"]), str(row["sha256"]))
+                if not hmac.compare_digest(content, bytes(spec["content"])):
+                    return False
+            return True
+        except (IntakeError, KeyError, TypeError, ValueError):
+            return False
+
+    def _repair_boundary(self, _phase: str) -> None:
+        self._assert_runtime_usable()
+
+    def _initial_evidence_boundary(self, _phase: str, _relative: str) -> None:
+        self._assert_runtime_usable()
+
+    def _initial_evidence_orphan_boundary(
+        self, _phase: str, _relative: str
+    ) -> None:
+        # Test-only race boundary. Append-only failure has no filesystem action
+        # after this point, so replacements cannot become cleanup victims.
+        return
+
+    def _evidence_orphan_inventory(
+        self,
+        *,
+        include_hashes: bool = False,
+        database: object | None = None,
+    ) -> EvidenceOrphanInventory:
+        self._assert_runtime_usable()
+        return _scan_evidence_orphans(
+            self._data_fd,
+            self._db if database is None else database,
+            self._orphan_limits,
+            include_hashes=include_hashes,
+        )
+
+    def evidence_orphan_status(self) -> dict[str, object]:
+        with self._read_lock:
+            inventory = self._evidence_orphan_inventory()
+        return _evidence_orphan_status(inventory, self._orphan_limits)
+
+    def _require_initial_evidence_capacity(self, content_size: int) -> None:
+        inventory = self._evidence_orphan_inventory()
+        status_payload = _evidence_orphan_status(inventory, self._orphan_limits)
+        structural_alerts = {
+            "orphan_scan_incomplete",
+            "referenced_evidence_missing",
+        }
+        alerts = set(cast(list[str], status_payload["alerts"]))
+        current_count = cast(int, status_payload["count"])
+        current_bytes = cast(int, status_payload["bytes"])
+        free_bytes = cast(int, status_payload["freeBytes"])
+        if (
+            alerts & structural_alerts
+            or current_count + 1 > self._orphan_limits.max_count
+            or current_bytes + content_size > self._orphan_limits.max_bytes
+            or (
+                self._orphan_limits.min_free_bytes > 0
+                and free_bytes - content_size < self._orphan_limits.min_free_bytes
+            )
+        ):
+            raise IntakeError(
+                "initial evidence orphan capacity is unavailable; "
+                "quiesced backup-gated reconciliation is required"
+            )
+
+    @staticmethod
+    def _initial_directory_identity(directory_fd: int) -> tuple[int, int]:
+        try:
+            descriptor = os.fstat(directory_fd)
+            inheritable = os.get_inheritable(directory_fd)
+        except OSError as error:
+            raise IntakeError("initial evidence directory validation failed") from error
+        if (
+            not stat.S_ISDIR(descriptor.st_mode)
+            or descriptor.st_uid != os.geteuid()
+            or stat.S_IMODE(descriptor.st_mode) != 0o700
+            or inheritable
+        ):
+            raise IntakeError("initial evidence directory is unsafe")
+        return descriptor.st_dev, descriptor.st_ino
+
+    def _open_initial_evidence_parent(
+        self, relative: str
+    ) -> tuple[_InitialEvidenceParent, str]:
+        relative_path = Path(relative)
+        if (
+            relative_path.is_absolute()
+            or not relative_path.parts
+            or any(part in {"", ".", ".."} for part in relative_path.parts)
+        ):
+            raise IntakeError("initial evidence path is unavailable or unsafe")
+        self._assert_runtime_usable()
+        directory_flags = _sync_gate_open_flags()
+        parent_fd = os.dup(self._data_fd)
+        os.set_inheritable(parent_fd, False)
+        components = tuple(relative_path.parts[:-1])
+        identities: list[tuple[int, int]] = []
+        try:
+            for component in components:
+                created = False
+                try:
+                    child_fd = os.open(component, directory_flags, dir_fd=parent_fd)
+                except FileNotFoundError:
+                    try:
+                        os.mkdir(component, mode=0o700, dir_fd=parent_fd)
+                        created = True
+                    except FileExistsError:
+                        pass
+                    child_fd = os.open(component, directory_flags, dir_fd=parent_fd)
+                try:
+                    os.set_inheritable(child_fd, False)
+                    identity = self._initial_directory_identity(child_fd)
+                    if created:
+                        os.fsync(child_fd)
+                        os.fsync(parent_fd)
+                except Exception:
+                    os.close(child_fd)
+                    raise
+                identities.append(identity)
+                os.close(parent_fd)
+                parent_fd = child_fd
+            parent = _InitialEvidenceParent(
+                components=components,
+                identities=tuple(identities),
+                fd=parent_fd,
+            )
+            return parent, relative_path.parts[-1]
+        except OSError as error:
+            os.close(parent_fd)
+            raise IntakeError(
+                "initial evidence directory is unavailable or unsafe"
+            ) from error
+        except Exception:
+            os.close(parent_fd)
+            raise
+
+    def _validate_initial_evidence_parent(
+        self, parent: _InitialEvidenceParent
+    ) -> None:
+        if parent.closed:
+            raise IntakeError("initial evidence parent descriptor is closed")
+        self._assert_runtime_usable()
+        pinned_identity = self._initial_directory_identity(parent.fd)
+        expected_pinned = (
+            parent.identities[-1] if parent.identities else self._data_identity
+        )
+        if pinned_identity != expected_pinned:
+            raise IntakeError("initial evidence parent identity drift")
+
+        current_fd = os.dup(self._data_fd)
+        os.set_inheritable(current_fd, False)
+        directory_flags = _sync_gate_open_flags()
+        try:
+            for component, expected_identity in zip(
+                parent.components, parent.identities
+            ):
+                child_fd = os.open(component, directory_flags, dir_fd=current_fd)
+                try:
+                    os.set_inheritable(child_fd, False)
+                    actual_identity = self._initial_directory_identity(child_fd)
+                except Exception:
+                    os.close(child_fd)
+                    raise
+                os.close(current_fd)
+                current_fd = child_fd
+                if actual_identity != expected_identity:
+                    raise IntakeError("initial evidence parent identity drift")
+            if self._initial_directory_identity(current_fd) != pinned_identity:
+                raise IntakeError("initial evidence parent identity drift")
+        except OSError as error:
+            raise IntakeError(
+                "initial evidence parent is unavailable or unsafe"
+            ) from error
+        finally:
+            os.close(current_fd)
+
+    @staticmethod
+    def _validate_initial_evidence_leaf(
+        parent_fd: int,
+        leaf_name: str,
+        leaf_fd: int,
+        *,
+        expected_identity: tuple[int, int] | None = None,
+        expected_links: int = 1,
+    ) -> tuple[int, int]:
+        try:
+            descriptor = os.fstat(leaf_fd)
+            current = os.stat(
+                leaf_name, dir_fd=parent_fd, follow_symlinks=False
+            )
+            inheritable = os.get_inheritable(leaf_fd)
+        except OSError as error:
+            raise IntakeError("initial evidence leaf validation failed") from error
+        identity = descriptor.st_dev, descriptor.st_ino
+        if (
+            not stat.S_ISREG(descriptor.st_mode)
+            or not stat.S_ISREG(current.st_mode)
+            or identity != (current.st_dev, current.st_ino)
+            or descriptor.st_uid != os.geteuid()
+            or current.st_uid != os.geteuid()
+            or stat.S_IMODE(descriptor.st_mode) != 0o400
+            or stat.S_IMODE(current.st_mode) != 0o400
+            or descriptor.st_nlink != expected_links
+            or current.st_nlink != expected_links
+            or inheritable
+            or (expected_identity is not None and identity != expected_identity)
+        ):
+            raise IntakeError("initial evidence leaf is unavailable or unsafe")
+        return identity
+
+    @staticmethod
+    def _read_initial_evidence_descriptor(leaf_fd: int) -> bytes:
+        content = bytearray()
+        try:
+            while True:
+                chunk = os.read(leaf_fd, 1024 * 1024)
+                if not chunk:
+                    return bytes(content)
+                content.extend(chunk)
+        except OSError as error:
+            raise IntakeError("initial evidence leaf could not be read safely") from error
+
+    @staticmethod
+    def _close_initial_evidence(
+        materialization: _InitialEvidenceMaterialization,
+    ) -> None:
+        if materialization.parent.closed:
+            return
+        os.close(materialization.parent.fd)
+        materialization.parent.closed = True
+
+    def _compare_initial_evidence(
+        self,
+        parent: _InitialEvidenceParent,
+        leaf_name: str,
+        relative: str,
+        content: bytes,
+    ) -> _InitialEvidenceMaterialization | None:
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        close_on_exec = getattr(os, "O_CLOEXEC", None)
+        if no_follow is None or close_on_exec is None:
+            raise IntakeError(_SYNC_GATE_FILESYSTEM_CONTRACT)
+        try:
+            leaf_fd = os.open(
+                leaf_name,
+                os.O_RDONLY | no_follow | close_on_exec,
+                dir_fd=parent.fd,
+            )
+        except FileNotFoundError:
+            return None
+        except OSError as error:
+            raise IntakeError("initial evidence leaf is unavailable or unsafe") from error
+        try:
+            os.set_inheritable(leaf_fd, False)
+            self._initial_evidence_boundary("existing-opened", relative)
+            self._validate_initial_evidence_parent(parent)
+            identity = self._validate_initial_evidence_leaf(
+                parent.fd, leaf_name, leaf_fd
+            )
+            existing = self._read_initial_evidence_descriptor(leaf_fd)
+            self._initial_evidence_boundary("existing-read", relative)
+            self._validate_initial_evidence_parent(parent)
+            self._validate_initial_evidence_leaf(
+                parent.fd,
+                leaf_name,
+                leaf_fd,
+                expected_identity=identity,
+            )
+            if not hmac.compare_digest(existing, content):
+                raise IntakeError(
+                    f"refusing to replace immutable evidence: {leaf_name}"
+                )
+            return _InitialEvidenceMaterialization(
+                relative=relative,
+                parent=parent,
+                leaf_name=leaf_name,
+                identity=identity,
+                expected_content=content,
+                created=False,
+            )
+        finally:
+            os.close(leaf_fd)
+
+    def _validate_initial_evidence_materialization(
+        self, materialization: _InitialEvidenceMaterialization
+    ) -> None:
+        self._validate_initial_evidence_parent(materialization.parent)
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        close_on_exec = getattr(os, "O_CLOEXEC", None)
+        if no_follow is None or close_on_exec is None:
+            raise IntakeError(_SYNC_GATE_FILESYSTEM_CONTRACT)
+        try:
+            leaf_fd = os.open(
+                materialization.leaf_name,
+                os.O_RDONLY | no_follow | close_on_exec,
+                dir_fd=materialization.parent.fd,
+            )
+        except OSError as error:
+            raise IntakeError("initial evidence leaf is unavailable or unsafe") from error
+        try:
+            os.set_inheritable(leaf_fd, False)
+            self._validate_initial_evidence_leaf(
+                materialization.parent.fd,
+                materialization.leaf_name,
+                leaf_fd,
+                expected_identity=materialization.identity,
+            )
+            stored = self._read_initial_evidence_descriptor(leaf_fd)
+            # Reading the pinned descriptor is not sufficient: the canonical
+            # directory entry may have been replaced while that read ran.
+            self._validate_initial_evidence_parent(materialization.parent)
+            self._validate_initial_evidence_leaf(
+                materialization.parent.fd,
+                materialization.leaf_name,
+                leaf_fd,
+                expected_identity=materialization.identity,
+            )
+            if not hmac.compare_digest(stored, materialization.expected_content):
+                raise IntakeError("initial evidence leaf bytes changed before commit")
+        finally:
+            os.close(leaf_fd)
+
+    def _adopt_initial_evidence_orphan(
+        self,
+        parent: _InitialEvidenceParent,
+        leaf_name: str,
+        relative: str,
+        content: bytes,
+    ) -> _InitialEvidenceMaterialization | None:
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        close_on_exec = getattr(os, "O_CLOEXEC", None)
+        if no_follow is None or close_on_exec is None:
+            raise IntakeError(_SYNC_GATE_FILESYSTEM_CONTRACT)
+        record_prefix = _initial_evidence_orphan_record_prefix(relative)
+        candidates: list[str] = []
+        try:
+            with os.scandir(parent.fd) as iterator:
+                for directory_entry in iterator:
+                    if not directory_entry.name.startswith(record_prefix):
+                        continue
+                    candidates.append(directory_entry.name)
+                    if len(candidates) > self._orphan_limits.max_count:
+                        raise IntakeError(
+                            "initial evidence orphan adoption bound was exceeded"
+                        )
+        except OSError as error:
+            raise IntakeError("initial evidence orphan inventory failed") from error
+
+        for candidate_name in sorted(candidates):
+            try:
+                candidate_fd = os.open(
+                    candidate_name,
+                    os.O_RDONLY | no_follow | close_on_exec,
+                    dir_fd=parent.fd,
+                )
+            except OSError as error:
+                raise IntakeError(
+                    "initial evidence orphan candidate is unavailable or unsafe"
+                ) from error
+            try:
+                os.set_inheritable(candidate_fd, False)
+                descriptor = os.fstat(candidate_fd)
+                identity = self._validate_initial_evidence_leaf(
+                    parent.fd,
+                    candidate_name,
+                    candidate_fd,
+                )
+                if descriptor.st_size != len(content):
+                    continue
+                retained = self._read_initial_evidence_descriptor(candidate_fd)
+                self._initial_evidence_boundary("orphan-candidate-read", relative)
+                self._validate_initial_evidence_parent(parent)
+                self._validate_initial_evidence_leaf(
+                    parent.fd,
+                    candidate_name,
+                    candidate_fd,
+                    expected_identity=identity,
+                )
+                if not hmac.compare_digest(retained, content):
+                    continue
+            finally:
+                os.close(candidate_fd)
+
+            self._initial_evidence_boundary("orphan-adopt-before", relative)
+            self._validate_initial_evidence_parent(parent)
+            try:
+                _rename_initial_evidence_no_replace_at(
+                    parent.fd,
+                    candidate_name,
+                    parent.fd,
+                    leaf_name,
+                )
+            except FileExistsError:
+                existing = self._compare_initial_evidence(
+                    parent,
+                    leaf_name,
+                    relative,
+                    content,
+                )
+                if existing is None:
+                    raise IntakeError(
+                        "initial evidence orphan adoption lost its target"
+                    )
+                return existing
+            except OSError as error:
+                raise IntakeError("initial evidence orphan adoption failed") from error
+            os.fsync(parent.fd)
+            materialization = _InitialEvidenceMaterialization(
+                relative=relative,
+                parent=parent,
+                leaf_name=leaf_name,
+                identity=identity,
+                expected_content=content,
+                created=True,
+            )
+            self._validate_initial_evidence_materialization(materialization)
+            self._initial_evidence_boundary("orphan-adopted", relative)
+            return materialization
+        return None
+
+    def _store_initial_evidence(
+        self, relative: str, content: bytes
+    ) -> _InitialEvidenceMaterialization:
+        """Materialize evidence without any online deletion path.
+
+        A failed named temporary or unreferenced canonical leaf is an intentional
+        orphan under ``_INITIAL_EVIDENCE_ORPHAN_POLICY``. Successful publication
+        consumes the temporary name atomically; all other outcomes retain bytes.
+        """
+        self._initial_evidence_boundary("entry", relative)
+        parent, leaf_name = self._open_initial_evidence_parent(relative)
+        temporary_fd = -1
+        temporary_name: str | None = None
+        temporary_identity: tuple[int, int] | None = None
+        completed = False
+        try:
+            self._initial_evidence_boundary("parent-opened", relative)
+            self._validate_initial_evidence_parent(parent)
+            existing = self._compare_initial_evidence(
+                parent, leaf_name, relative, content
+            )
+            if existing is not None:
+                completed = True
+                return existing
+            adopted = self._adopt_initial_evidence_orphan(
+                parent, leaf_name, relative, content
+            )
+            if adopted is not None:
+                completed = True
+                return adopted
+            self._require_initial_evidence_capacity(len(content))
+
+            no_follow = getattr(os, "O_NOFOLLOW", None)
+            close_on_exec = getattr(os, "O_CLOEXEC", None)
+            if no_follow is None or close_on_exec is None:
+                raise IntakeError(_SYNC_GATE_FILESYSTEM_CONTRACT)
+            temporary_name = (
+                f"{_initial_evidence_orphan_record_prefix(relative)}{uuid.uuid4().hex}"
+            )
+            self._initial_evidence_boundary("temp-create-before", relative)
+            self._validate_initial_evidence_parent(parent)
+            temporary_fd = os.open(
+                temporary_name,
+                os.O_WRONLY
+                | os.O_CREAT
+                | os.O_EXCL
+                | no_follow
+                | close_on_exec,
+                0o600,
+                dir_fd=parent.fd,
+            )
+            os.set_inheritable(temporary_fd, False)
+            temporary_descriptor = os.fstat(temporary_fd)
+            temporary_identity = (
+                temporary_descriptor.st_dev,
+                temporary_descriptor.st_ino,
+            )
+            if (
+                not stat.S_ISREG(temporary_descriptor.st_mode)
+                or temporary_descriptor.st_uid != os.geteuid()
+                or temporary_descriptor.st_nlink != 1
+                or os.get_inheritable(temporary_fd)
+            ):
+                raise IntakeError("initial evidence temporary leaf is unsafe")
+            self._initial_evidence_boundary("temp-created", relative)
+            self._validate_initial_evidence_parent(parent)
+
+            offset = 0
+            while offset < len(content):
+                written = os.write(temporary_fd, content[offset:])
+                if written <= 0:
+                    raise IntakeError("initial evidence write made no progress")
+                offset += written
+            os.fsync(temporary_fd)
+            os.fchmod(temporary_fd, 0o400)
+            os.fsync(temporary_fd)
+            # Make the retained temporary durable before attempting publication.
+            os.fsync(parent.fd)
+            self._initial_evidence_boundary("temp-synced", relative)
+            self._validate_initial_evidence_parent(parent)
+            self._validate_initial_evidence_leaf(
+                parent.fd,
+                temporary_name,
+                temporary_fd,
+                expected_identity=temporary_identity,
+            )
+
+            self._initial_evidence_boundary("publish-before", relative)
+            self._validate_initial_evidence_parent(parent)
+            self._validate_initial_evidence_leaf(
+                parent.fd,
+                temporary_name,
+                temporary_fd,
+                expected_identity=temporary_identity,
+            )
+            self._initial_evidence_boundary("publish-source-validated", relative)
+            try:
+                _rename_initial_evidence_no_replace_at(
+                    parent.fd,
+                    temporary_name,
+                    parent.fd,
+                    leaf_name,
+                )
+            except FileExistsError:
+                self._initial_evidence_boundary("publish-lost-race", relative)
+                self._validate_initial_evidence_parent(parent)
+                existing = self._compare_initial_evidence(
+                    parent, leaf_name, relative, content
+                )
+                if existing is None:
+                    raise IntakeError("initial evidence publish race lost its target")
+                completed = True
+                return existing
+            os.fsync(parent.fd)
+
+            target_fd = os.open(
+                leaf_name,
+                os.O_RDONLY | no_follow | close_on_exec,
+                dir_fd=parent.fd,
+            )
+            try:
+                os.set_inheritable(target_fd, False)
+                identity = self._validate_initial_evidence_leaf(
+                    parent.fd,
+                    leaf_name,
+                    target_fd,
+                    expected_identity=temporary_identity,
+                )
+                stored = self._read_initial_evidence_descriptor(target_fd)
+                if not hmac.compare_digest(stored, content):
+                    raise IntakeError("published initial evidence is not byte-exact")
+            finally:
+                os.close(target_fd)
+            materialization = _InitialEvidenceMaterialization(
+                relative=relative,
+                parent=parent,
+                leaf_name=leaf_name,
+                identity=identity,
+                expected_content=content,
+                created=True,
+            )
+            self._initial_evidence_boundary("publish-parent-synced", relative)
+            self._validate_initial_evidence_materialization(materialization)
+            completed = True
+            return materialization
+        except OSError as error:
+            raise IntakeError("initial evidence filesystem operation failed") from error
+        finally:
+            if temporary_fd >= 0:
+                os.close(temporary_fd)
+            if not completed and not parent.closed:
+                os.close(parent.fd)
+                parent.closed = True
+
+    def _open_relative_parent(
+        self, relative_path: Path, *, create: bool = True
+    ) -> tuple[int, str]:
+        if (
+            relative_path.is_absolute()
+            or not relative_path.parts
+            or any(part in {"", ".", ".."} for part in relative_path.parts)
+        ):
+            raise IntakeError("stored evidence is unavailable or unsafe")
+        parent_fd = os.dup(self._data_fd)
+        os.set_inheritable(parent_fd, False)
+        directory_flags = _sync_gate_open_flags()
+        try:
+            for component in relative_path.parts[:-1]:
+                try:
+                    child_fd = os.open(
+                        component,
+                        directory_flags,
+                        dir_fd=parent_fd,
+                    )
+                except FileNotFoundError:
+                    if not create:
+                        raise IntakeError("stored evidence is unavailable or unsafe")
+                    os.mkdir(component, mode=0o700, dir_fd=parent_fd)
+                    child_fd = os.open(
+                        component,
+                        directory_flags,
+                        dir_fd=parent_fd,
+                    )
+                descriptor = os.fstat(child_fd)
+                if (
+                    not stat.S_ISDIR(descriptor.st_mode)
+                    or descriptor.st_uid != os.geteuid()
+                    or stat.S_IMODE(descriptor.st_mode) & 0o022
+                    or os.get_inheritable(child_fd)
+                ):
+                    os.close(child_fd)
+                    raise IntakeError("stored evidence directory is unsafe")
+                os.close(parent_fd)
+                parent_fd = child_fd
+            return parent_fd, relative_path.parts[-1]
+        except OSError as error:
+            os.close(parent_fd)
+            raise IntakeError("stored evidence directory is unavailable or unsafe") from error
+        except Exception:
+            os.close(parent_fd)
+            raise
+
+    def _repair_regular(
+        self, relative: str, content: bytes, expected_sha256: str
+    ) -> bool:
+        if not hmac.compare_digest(hashlib.sha256(content).hexdigest(), expected_sha256):
+            raise IntakeError("replay bytes do not match the immutable evidence hash")
+        self._repair_boundary("file-repair-entry")
+        parent_fd, target_name = self._open_relative_parent(Path(relative))
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        close_on_exec = getattr(os, "O_CLOEXEC", None)
+        if no_follow is None or close_on_exec is None:
+            os.close(parent_fd)
+            raise IntakeError(_SYNC_GATE_FILESYSTEM_CONTRACT)
+        try:
+            try:
+                existing_fd = os.open(
+                    target_name,
+                    os.O_RDONLY | no_follow | close_on_exec,
+                    dir_fd=parent_fd,
+                )
+            except FileNotFoundError:
+                existing_fd = -1
+            except OSError as error:
+                raise IntakeError("stored evidence is unavailable or unsafe") from error
+            if existing_fd >= 0:
+                try:
+                    descriptor = os.fstat(existing_fd)
+                    current = os.stat(
+                        target_name, dir_fd=parent_fd, follow_symlinks=False
+                    )
+                    if (
+                        not stat.S_ISREG(descriptor.st_mode)
+                        or not stat.S_ISREG(current.st_mode)
+                        or descriptor.st_dev != current.st_dev
+                        or descriptor.st_ino != current.st_ino
+                        or descriptor.st_uid != os.geteuid()
+                        or descriptor.st_nlink != 1
+                        or os.get_inheritable(existing_fd)
+                    ):
+                        raise IntakeError("stored evidence is unavailable or unsafe")
+                    existing = bytearray()
+                    while True:
+                        chunk = os.read(existing_fd, 1024 * 1024)
+                        if not chunk:
+                            break
+                        existing.extend(chunk)
+                    if hmac.compare_digest(bytes(existing), content):
+                        return False
+                finally:
+                    os.close(existing_fd)
+
+            temporary_name = f".{target_name}.repair-{uuid.uuid4().hex}"
+            temporary_fd = -1
+            try:
+                self._repair_boundary("file-temp-before")
+                temporary_fd = os.open(
+                    temporary_name,
+                    os.O_WRONLY
+                    | os.O_CREAT
+                    | os.O_EXCL
+                    | no_follow
+                    | close_on_exec,
+                    0o600,
+                    dir_fd=parent_fd,
+                )
+                os.set_inheritable(temporary_fd, False)
+                offset = 0
+                while offset < len(content):
+                    offset += os.write(temporary_fd, content[offset:])
+                os.fsync(temporary_fd)
+                self._repair_boundary("file-temp-after")
+                self._repair_boundary("file-mode-before")
+                os.fchmod(temporary_fd, 0o400)
+                self._repair_boundary("file-mode-after")
+                self._repair_boundary("file-replace-before")
+                os.replace(
+                    temporary_name,
+                    target_name,
+                    src_dir_fd=parent_fd,
+                    dst_dir_fd=parent_fd,
+                )
+                os.fsync(parent_fd)
+                self._repair_boundary("file-replace-after")
+            except OSError as error:
+                raise IntakeError(
+                    "evidence replay repair filesystem operation failed"
+                ) from error
+            finally:
+                if temporary_fd >= 0:
+                    os.close(temporary_fd)
+                try:
+                    os.unlink(temporary_name, dir_fd=parent_fd)
+                except FileNotFoundError:
+                    pass
+            return True
+        finally:
+            os.close(parent_fd)
+            self._repair_boundary("file-repair-exit")
+
+    def _audit_replay_corruption(
+        self, message_id: str, reason: str, payload: dict[str, object]
+    ) -> None:
+        with self._db:
+            self._audit(
+                "evidence_replay_corruption",
+                "message",
+                message_id,
+                "basic:mail-intake",
+                {"reason": reason, **payload},
+            )
+
+    def _commit_replay_repairs(
+        self,
+        existing: sqlite3.Row,
+        missing_specs: list[dict[str, object]],
+        repairs: list[dict[str, object]],
+        expected_raw_sha256: str,
+    ) -> None:
+        database = self._db
+        self._repair_boundary("database-repair-entry")
+        database.execute(f"PRAGMA busy_timeout = {_SQLITE_REPAIR_BUSY_TIMEOUT_MS}")
+        try:
+            for attempt in range(_SQLITE_REPAIR_ATTEMPTS):
+                try:
+                    self._repair_boundary("database-begin-before")
+                    database.execute("BEGIN IMMEDIATE")
+                    self._repair_boundary("database-begin-after")
+                    self._repair_boundary("database-insert-before")
+                    database.executemany(
+                        """
+                        INSERT OR IGNORE INTO attachments (
+                            id, message_id, ordinal, original_name, stored_name,
+                            mime_type, disposition, size, sha256, path
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        [self._attachment_values(spec) for spec in missing_specs],
+                    )
+                    self._repair_boundary("database-insert-after")
+                    winner = database.execute(
+                        "SELECT * FROM messages WHERE id = ?", (existing["id"],)
+                    ).fetchone()
+                    winner_is_intact = (
+                        winner is not None
+                        and self._stored_evidence_is_intact(
+                            winner, database=database
+                        )
+                    )
+                    if winner_is_intact:
+                        self._repair_boundary("database-audit-before")
+                        self._audit(
+                            "evidence_replay_repaired",
+                            "message",
+                            str(existing["id"]),
+                            "basic:mail-intake",
+                            {"rawSha256": expected_raw_sha256, "repairs": repairs},
+                            database=database,
+                        )
+                    else:
+                        self._repair_boundary("database-audit-before")
+                        self._audit(
+                            "evidence_replay_corruption",
+                            "message",
+                            str(existing["id"]),
+                            "basic:mail-intake",
+                            {
+                                "reason": "stored evidence failed post-repair verification",
+                                "rawSha256": expected_raw_sha256,
+                            },
+                            database=database,
+                        )
+                    self._repair_boundary("database-audit-after")
+                    self._repair_boundary("database-commit-before")
+                    database.commit()
+                    self._repair_boundary("database-commit-after")
+                except IntakeError:
+                    try:
+                        database.rollback()
+                    except (IntakeError, sqlite3.Error):
+                        pass
+                    raise
+                except sqlite3.OperationalError as error:
+                    try:
+                        database.rollback()
+                    except sqlite3.Error:
+                        pass
+                    busy = "locked" in str(error).lower() or "busy" in str(error).lower()
+                    if busy and attempt + 1 < _SQLITE_REPAIR_ATTEMPTS:
+                        time.sleep(
+                            min(
+                                0.05,
+                                _SQLITE_REPAIR_BACKOFF_SECONDS * (attempt + 1),
+                            )
+                        )
+                        continue
+                    message = (
+                        "evidence replay repair is blocked by database contention"
+                        if busy
+                        else "evidence replay repair database operation failed"
+                    )
+                    raise IntakeError(message) from error
+                except sqlite3.Error as error:
+                    try:
+                        database.rollback()
+                    except sqlite3.Error:
+                        pass
+                    raise IntakeError(
+                        "evidence replay repair database operation failed"
+                    ) from error
+
+                if not winner_is_intact:
+                    raise IntakeError("stored evidence failed post-repair verification")
+                return
+            raise IntakeError("evidence replay repair retry limit was exhausted")
+        finally:
+            try:
+                database.execute("PRAGMA busy_timeout = 30000")
+            finally:
+                self._repair_boundary("database-repair-exit")
+
+    def _verify_or_repair_replay(
+        self,
+        existing: sqlite3.Row,
+        raw: bytes,
+        received_at: str,
+    ) -> dict[str, object]:
+        message_id = str(existing["id"])
+        replay_sha256 = hashlib.sha256(raw).hexdigest()
+        expected_raw_sha256 = str(existing["raw_sha256"])
+        expected_raw_path = f"raw/{message_id}.eml"
+        if existing["raw_path"] != expected_raw_path:
+            self._audit_replay_corruption(
+                message_id,
+                "stored raw evidence path is not canonical",
+                {"path": existing["raw_path"]},
+            )
+            raise IntakeError("stored raw evidence path failed replay verification")
+        if not hmac.compare_digest(replay_sha256, expected_raw_sha256):
+            self._audit_replay_corruption(
+                message_id,
+                "provider key replayed with different source bytes",
+                {
+                    "expectedRawSha256": expected_raw_sha256,
+                    "replayRawSha256": replay_sha256,
+                },
+            )
+            raise IntakeError("provider message key replayed with different source bytes")
+
+        parsed = parse_mail(raw, received_at)
+        specs = [self._attachment_spec(message_id, item) for item in parsed.attachments]
+        expected_by_ordinal = {int(spec["ordinal"]): spec for spec in specs}
+        rows = self._db.execute(
+            "SELECT * FROM attachments WHERE message_id = ? ORDER BY ordinal",
+            (message_id,),
+        ).fetchall()
+        rows_by_ordinal = {int(row["ordinal"]): row for row in rows}
+        extra_ordinals = sorted(set(rows_by_ordinal) - set(expected_by_ordinal))
+        if extra_ordinals:
+            self._audit_replay_corruption(
+                message_id,
+                "stored attachment inventory contains unexpected rows",
+                {"ordinals": extra_ordinals},
+            )
+            raise IntakeError("stored attachment inventory does not match replayed evidence")
+
+        metadata_keys = (
+            "id",
+            "message_id",
+            "ordinal",
+            "original_name",
+            "stored_name",
+            "mime_type",
+            "disposition",
+            "size",
+            "sha256",
+            "path",
+        )
+        missing_specs: list[dict[str, object]] = []
+        for ordinal, spec in expected_by_ordinal.items():
+            row = rows_by_ordinal.get(ordinal)
+            if row is None:
+                missing_specs.append(spec)
+                continue
+            mismatched = [key for key in metadata_keys if row[key] != spec[key]]
+            if mismatched:
+                self._audit_replay_corruption(
+                    message_id,
+                    "stored attachment metadata differs from replayed evidence",
+                    {"ordinal": ordinal, "fields": mismatched},
+                )
+                raise IntakeError("stored attachment metadata failed replay verification")
+
+        repairs: list[dict[str, object]] = []
+        try:
+            stored_raw = self._read_regular(
+                str(existing["raw_path"]), expected_raw_sha256
+            )
+            if not hmac.compare_digest(stored_raw, raw):
+                raise IntakeError("stored source bytes differ from exact replay")
+        except IntakeError:
+            try:
+                repaired = self._repair_regular(
+                    str(existing["raw_path"]), raw, expected_raw_sha256
+                )
+            except IntakeError as error:
+                self._audit_replay_corruption(
+                    message_id,
+                    "stored raw evidence could not be deterministically repaired",
+                    {"error": str(error)[:300]},
+                )
+                raise
+            if repaired:
+                repairs.append({"kind": "raw_file", "path": existing["raw_path"]})
+
+        for ordinal, spec in expected_by_ordinal.items():
+            row = rows_by_ordinal.get(ordinal)
+            relative = str(spec["path"] if row is None else row["path"])
+            expected_sha256 = str(spec["sha256"])
+            content = bytes(spec["content"])
+            try:
+                stored = self._read_regular(relative, expected_sha256)
+                if not hmac.compare_digest(stored, content):
+                    raise IntakeError("stored attachment bytes differ from exact replay")
+            except IntakeError:
+                try:
+                    repaired = self._repair_regular(relative, content, expected_sha256)
+                except IntakeError as error:
+                    self._audit_replay_corruption(
+                        message_id,
+                        "stored attachment could not be deterministically repaired",
+                        {"ordinal": ordinal, "error": str(error)[:300]},
+                    )
+                    raise
+                if repaired:
+                    repairs.append(
+                        {"kind": "attachment_file", "ordinal": ordinal, "path": relative}
+                    )
+            if row is None:
+                repairs.append({"kind": "attachment_row", "ordinal": ordinal})
+
+        if missing_specs or repairs:
+            self._commit_replay_repairs(
+                existing, missing_specs, repairs, expected_raw_sha256
+            )
+            raise EvidenceReplayRequired(
+                "stored evidence corruption was repaired; exact replay is required "
+                "before cursor advance"
+            )
+        return {**self._row_to_summary(existing), "duplicate": True}
+
     def ingest(
         self,
         raw: bytes,
@@ -2436,51 +6433,39 @@ class MailStore:
         dedupe_key = hashlib.sha256(dedupe_source.encode("utf-8")).hexdigest()
         message_id = str(uuid.uuid5(uuid.NAMESPACE_URL, f"shinrai-factory-mail:{dedupe_key}"))
 
-        with self._publication_lease(), self._lock:
-            self._assert_publication_lease_held()
-            existing = self._db.execute(
-                "SELECT * FROM messages WHERE dedupe_key = ?", (dedupe_key,)
-            ).fetchone()
+        with self._lock:
+            try:
+                existing = self._db.execute(
+                    "SELECT * FROM messages WHERE dedupe_key = ?", (dedupe_key,)
+                ).fetchone()
+            except sqlite3.Error as error:
+                raise IntakeError("mail intake database lookup failed") from error
             if existing is not None:
-                return {**self._row_to_summary(existing), "duplicate": True}
+                try:
+                    return self._verify_or_repair_replay(existing, raw, received)
+                except sqlite3.Error as error:
+                    raise IntakeError(
+                        "evidence replay database operation failed"
+                    ) from error
 
             parsed = parse_mail(raw, received)
             raw_rel = f"raw/{message_id}.eml"
-            raw_path = self.root / raw_rel
             attachment_rows: list[tuple[object, ...]] = []
-            written: list[Path] = []
+            materializations: list[_InitialEvidenceMaterialization] = []
             try:
-                self._atomic_write_evidence(raw_path, raw)
-                written.append(raw_path)
+                materializations.append(self._store_initial_evidence(raw_rel, raw))
                 for attachment in parsed.attachments:
-                    stored_name = (
-                        f"{attachment.ordinal:02d}-{attachment.sha256[:12]}-{attachment.safe_name}"
-                    )
-                    relative = f"attachments/{message_id}/{stored_name}"
-                    target = self.root / relative
-                    self._atomic_write_evidence(target, attachment.content)
-                    written.append(target)
-                    attachment_id = str(
-                        uuid.uuid5(
-                            uuid.NAMESPACE_URL,
-                            f"shinrai-factory-attachment:{message_id}:{attachment.ordinal}:{attachment.sha256}",
+                    spec = self._attachment_spec(message_id, attachment)
+                    materializations.append(
+                        self._store_initial_evidence(
+                            str(spec["path"]), attachment.content
                         )
                     )
-                    attachment_rows.append(
-                        (
-                            attachment_id,
-                            message_id,
-                            attachment.ordinal,
-                            attachment.original_name,
-                            stored_name,
-                            attachment.mime_type,
-                            attachment.disposition,
-                            len(attachment.content),
-                            attachment.sha256,
-                            relative,
-                        )
-                    )
+                    attachment_rows.append(self._attachment_values(spec))
                 created_at = utc_now()
+                self._initial_evidence_boundary("database-write-before", raw_rel)
+                for materialization in materializations:
+                    self._validate_initial_evidence_materialization(materialization)
                 with self._db:
                     self._db.execute(
                         """
@@ -2533,13 +6518,51 @@ class MailStore:
                             created_at,
                         ),
                     )
-            except Exception:
-                for path in reversed(written):
+                    self._initial_evidence_boundary("database-commit-before", raw_rel)
+                    for materialization in materializations:
+                        self._validate_initial_evidence_materialization(
+                            materialization
+                        )
+            except Exception as error:
+                winner: sqlite3.Row | None = None
+                winner_lookup_error: sqlite3.Error | None = None
+                try:
+                    winner = self._db.execute(
+                        "SELECT * FROM messages WHERE dedupe_key = ?", (dedupe_key,)
+                    ).fetchone()
+                except sqlite3.Error as lookup_error:
+                    winner_lookup_error = lookup_error
+                if winner is not None:
+                    for materialization in materializations:
+                        self._close_initial_evidence(materialization)
                     try:
-                        path.unlink()
-                    except FileNotFoundError:
-                        pass
+                        return self._verify_or_repair_replay(winner, raw, received)
+                    except sqlite3.Error as replay_error:
+                        raise IntakeError(
+                            "evidence replay database operation failed"
+                        ) from replay_error
+                # Canonical leaves are append-only even when the database
+                # transaction fails. A later exact retry may adopt them; online
+                # rollback/GC is forbidden by _INITIAL_EVIDENCE_ORPHAN_POLICY.
+                try:
+                    for materialization in reversed(materializations):
+                        if materialization.created:
+                            self._initial_evidence_orphan_boundary(
+                                "database-failure-retain-before-close",
+                                materialization.relative,
+                            )
+                finally:
+                    for materialization in materializations:
+                        self._close_initial_evidence(materialization)
+                if winner_lookup_error is not None:
+                    raise IntakeError(
+                        "mail intake winner lookup failed"
+                    ) from winner_lookup_error
+                if isinstance(error, sqlite3.Error):
+                    raise IntakeError("mail intake database operation failed") from error
                 raise
+            for materialization in materializations:
+                self._close_initial_evidence(materialization)
             row = self._db.execute("SELECT * FROM messages WHERE id = ?", (message_id,)).fetchone()
             assert row is not None
             return {**self._row_to_summary(row), "duplicate": False}
@@ -2588,8 +6611,96 @@ class MailStore:
             ],
         }
 
+    @staticmethod
+    def _validate_stored_evidence_leaf(
+        parent_fd: int,
+        target_name: str,
+        descriptor_fd: int,
+        *,
+        expected_identity: tuple[int, int] | None = None,
+        expected_size: int | None = None,
+    ) -> tuple[tuple[int, int], int]:
+        changed_during_read = expected_identity is not None
+        message = (
+            "stored evidence changed during read"
+            if changed_during_read
+            else "stored evidence is unavailable or unsafe"
+        )
+        try:
+            descriptor = os.fstat(descriptor_fd)
+            current = os.stat(
+                target_name, dir_fd=parent_fd, follow_symlinks=False
+            )
+            inheritable = os.get_inheritable(descriptor_fd)
+        except OSError as error:
+            raise IntakeError(message) from error
+        identity = descriptor.st_dev, descriptor.st_ino
+        current_identity = current.st_dev, current.st_ino
+        if (
+            not stat.S_ISREG(descriptor.st_mode)
+            or not stat.S_ISREG(current.st_mode)
+            or identity != current_identity
+            or descriptor.st_uid != os.geteuid()
+            or current.st_uid != os.geteuid()
+            or stat.S_IMODE(descriptor.st_mode) != 0o400
+            or stat.S_IMODE(current.st_mode) != 0o400
+            or descriptor.st_nlink != 1
+            or current.st_nlink != 1
+            or descriptor.st_size != current.st_size
+            or inheritable
+            or (expected_identity is not None and identity != expected_identity)
+            or (expected_size is not None and descriptor.st_size != expected_size)
+        ):
+            raise IntakeError(message)
+        return identity, int(descriptor.st_size)
+
     def _read_regular(self, relative: str, expected_sha256: str) -> bytes:
-        return self._secure_file_bytes(relative, expected_sha256)
+        self._assert_runtime_usable()
+        parent_fd, target_name = self._open_relative_parent(
+            Path(relative), create=False
+        )
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        close_on_exec = getattr(os, "O_CLOEXEC", None)
+        if no_follow is None or close_on_exec is None:
+            os.close(parent_fd)
+            raise IntakeError(_SYNC_GATE_FILESYSTEM_CONTRACT)
+        try:
+            try:
+                fd = os.open(
+                    target_name,
+                    os.O_RDONLY | no_follow | close_on_exec,
+                    dir_fd=parent_fd,
+                )
+            except OSError as error:
+                raise IntakeError("stored evidence is unavailable or unsafe") from error
+            try:
+                identity, expected_size = self._validate_stored_evidence_leaf(
+                    parent_fd,
+                    target_name,
+                    fd,
+                )
+                chunks: list[bytes] = []
+                while True:
+                    chunk = os.read(fd, 1024 * 1024)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                content = b"".join(chunks)
+                self._validate_stored_evidence_leaf(
+                    parent_fd,
+                    target_name,
+                    fd,
+                    expected_identity=identity,
+                    expected_size=expected_size,
+                )
+            finally:
+                os.close(fd)
+        finally:
+            os.close(parent_fd)
+        self._assert_runtime_usable()
+        if not hmac.compare_digest(hashlib.sha256(content).hexdigest(), expected_sha256):
+            raise IntakeError("stored evidence failed its integrity check")
+        return content
 
     def read_raw(self, message_id: str) -> bytes:
         with self._lock:
@@ -2661,163 +6772,6 @@ class MailStore:
                 self._read_regular(row["path"], row["sha256"]),
             )
 
-    @staticmethod
-    def _envelope_bytes(row: sqlite3.Row, column: str, label: str) -> bytes:
-        value = row[column]
-        if isinstance(value, memoryview):
-            value = value.tobytes()
-        if not isinstance(value, bytes) or not value:
-            raise IntakeError(f"legacy {label} lacks complete canonical evidence")
-        return value
-
-    def _validated_audit_event(
-        self,
-        row: sqlite3.Row,
-        *,
-        expected_previous_sha256: str | None,
-    ) -> dict[str, object]:
-        envelope_bytes = self._envelope_bytes(row, "envelope_bytes", "audit event")
-        try:
-            envelope = json.loads(envelope_bytes.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as error:
-            raise IntakeError("audit event envelope is unreadable") from error
-        if not isinstance(envelope, dict) or _canonical_json(envelope) != envelope_bytes:
-            raise IntakeError("audit event envelope is not canonical")
-        version = envelope.get("schemaVersion")
-        if isinstance(version, int) and version > AUDIT_EVENT_ENVELOPE_VERSION:
-            raise IntakeError("future audit event envelope is not supported")
-        if version != AUDIT_EVENT_ENVELOPE_VERSION:
-            raise IntakeError("legacy audit event lacks complete canonical evidence")
-        envelope_sha256 = _sha256_bytes(envelope_bytes)
-        if not hmac.compare_digest(str(row["envelope_sha256"] or ""), envelope_sha256):
-            raise IntakeError("audit event envelope integrity check failed")
-        event_id = str(envelope.get("eventId") or "")
-        seed = {key: value for key, value in envelope.items() if key != "eventId"}
-        if not hmac.compare_digest(event_id, _content_id("audit_", seed)):
-            raise IntakeError("audit event id validation failed")
-        actor = _actor_principal(envelope.get("actorPrincipal"))
-        occurred_at = _timestamp(envelope.get("occurredAt"), "audit occurredAt")
-        previous = envelope.get("previousEventSha256")
-        if previous is not None:
-            previous = _sha256_digest(previous, "previousEventSha256")
-        payload = envelope.get("payload")
-        if not isinstance(payload, dict):
-            raise IntakeError("audit event payload is invalid")
-        expected_columns = {
-            "event_uid": event_id,
-            "event_type": envelope.get("eventType"),
-            "entity_type": envelope.get("entityType"),
-            "entity_id": envelope.get("entityId"),
-            "actor": actor,
-            "created_at": occurred_at,
-            "previous_event_sha256": previous,
-            "envelope_version": AUDIT_EVENT_ENVELOPE_VERSION,
-            "envelope_sha256": envelope_sha256,
-            "payload_json": _canonical_json(payload).decode("utf-8").strip(),
-        }
-        for column, expected in expected_columns.items():
-            if row[column] != expected:
-                raise IntakeError("audit event metadata mismatch")
-        if previous != expected_previous_sha256:
-            raise IntakeError("audit event chain validation failed")
-        return {
-            "id": event_id,
-            "eventType": envelope["eventType"],
-            "entityType": envelope["entityType"],
-            "entityId": envelope["entityId"],
-            "actorPrincipal": actor,
-            "occurredAt": occurred_at,
-            "previousEventSha256": previous,
-            "envelopeSha256": envelope_sha256,
-            "payload": payload,
-        }
-
-    def _validated_audit_chain(self) -> list[dict[str, object]]:
-        previous: str | None = None
-        validated: list[dict[str, object]] = []
-        for row in self._db.execute("SELECT * FROM audit_events ORDER BY id").fetchall():
-            event = self._validated_audit_event(
-                row, expected_previous_sha256=previous
-            )
-            previous = str(event["envelopeSha256"])
-            validated.append(event)
-        return validated
-
-    def _validated_audit_records(self) -> list[dict[str, object]]:
-        events = self._validated_audit_chain()
-        confirmation_rows = self._db.execute(
-            "SELECT * FROM routing_confirmations ORDER BY case_version, id"
-        ).fetchall()
-        confirmations = {
-            str(item["id"]): item
-            for item in (
-                self._validated_confirmation_payload(row)
-                for row in confirmation_rows
-            )
-        }
-        promotion_rows = self._db.execute(
-            "SELECT * FROM promotions ORDER BY created_at, id"
-        ).fetchall()
-        promotions = {
-            str(item["id"]): item
-            for item in (
-                self._validated_promotion_payload(row) for row in promotion_rows
-            )
-        }
-        assigned_seen: set[str] = set()
-        promoted_seen: set[str] = set()
-        for event in events:
-            payload = event["payload"]
-            assert isinstance(payload, dict)
-            if event["eventType"] == "case_assigned":
-                confirmation_id = str(payload.get("routingConfirmationId") or "")
-                confirmation = confirmations.get(confirmation_id)
-                if confirmation is None:
-                    raise IntakeError("assignment audit references unknown confirmation")
-                if (
-                    event["entityType"] != "case"
-                    or event["entityId"] != confirmation["caseId"]
-                    or event["actorPrincipal"] != confirmation["actorPrincipal"]
-                    or event["occurredAt"] != confirmation["createdAt"]
-                    or payload.get("routingEnvelopeSha256")
-                    != confirmation["envelopeSha256"]
-                    or payload.get("routingEnvelope") != confirmation["envelope"]
-                    or payload.get("clientId") != confirmation["selectedClientId"]
-                    or payload.get("projectId") != confirmation["selectedProjectId"]
-                ):
-                    raise IntakeError("assignment audit evidence mismatch")
-                if confirmation_id in assigned_seen:
-                    raise IntakeError("duplicate assignment audit evidence")
-                assigned_seen.add(confirmation_id)
-            elif event["eventType"] == "case_promoted":
-                promotion_id = str(payload.get("promotionId") or "")
-                promotion = promotions.get(promotion_id)
-                if promotion is None:
-                    raise IntakeError("promotion audit references unknown promotion")
-                if (
-                    event["entityType"] != "case"
-                    or event["entityId"] != promotion["caseId"]
-                    or event["actorPrincipal"] != promotion["actorPrincipal"]
-                    or event["occurredAt"] != promotion["promotedAt"]
-                    or payload.get("promotionEvidenceSha256")
-                    != promotion["evidenceSha256"]
-                    or payload.get("canonicalPath") != promotion["canonicalPath"]
-                    or payload.get("manifestSha256") != promotion["manifestSha256"]
-                    or payload.get("routingConfirmationId")
-                    != promotion["confirmationId"]
-                    or payload.get("routingEnvelopeSha256")
-                    != promotion["confirmationEnvelopeSha256"]
-                ):
-                    raise IntakeError("promotion audit evidence mismatch")
-                if promotion_id in promoted_seen:
-                    raise IntakeError("duplicate promotion audit evidence")
-                promoted_seen.add(promotion_id)
-        if assigned_seen != set(confirmations):
-            raise IntakeError("routing confirmation lacks immutable assignment audit")
-        if promoted_seen != set(promotions):
-            raise IntakeError("promotion lacks immutable audit evidence")
-        return events
-
     def _audit(
         self,
         event_type: str,
@@ -2827,12 +6781,14 @@ class MailStore:
         payload: object,
         *,
         created_at: str | None = None,
+        database: sqlite3.Connection | _GuardedSQLiteConnection | None = None,
     ) -> dict[str, object]:
+        connection = database if database is not None else self._db
         principal = _actor_principal(actor)
         if not isinstance(payload, dict):
             raise IntakeError("audit payload must be an object")
         occurred_at = _timestamp(created_at or utc_now(), "audit occurredAt")
-        previous_row = self._db.execute(
+        previous_row = connection.execute(
             "SELECT envelope_sha256 FROM audit_events ORDER BY id DESC LIMIT 1"
         ).fetchone()
         previous = None
@@ -2854,7 +6810,7 @@ class MailStore:
         envelope = {**seed, "eventId": event_id}
         envelope_bytes = _canonical_json(envelope)
         envelope_sha256 = _sha256_bytes(envelope_bytes)
-        self._db.execute(
+        connection.execute(
             """
             INSERT INTO audit_events (
                 event_type, entity_type, entity_id, actor, payload_json, created_at,
@@ -3140,6 +7096,1650 @@ class MailStore:
         created = self._db.execute("SELECT * FROM intake_cases WHERE id = ?", (case_id,)).fetchone()
         assert created is not None
         return created
+
+    def _catalog_hash(self) -> str:
+        catalog = {
+            table: [
+                list(row)
+                for row in self._db.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
+            ]
+            for table in ("clients", "projects", "client_identities", "project_aliases")
+        }
+        return hashlib.sha256(_canonical_json(catalog)).hexdigest()
+
+    def routing_context(self, message_id: str) -> dict[str, object]:
+        with self._lock:
+            try:
+                self._db.execute("BEGIN IMMEDIATE")
+                self._validate_integrity_state()
+                context = self._routing_context_in_transaction(message_id)
+                self._db.commit()
+            except BaseException:
+                self._db.rollback()
+                raise
+        return context
+
+    def assign_case(
+        self,
+        message_id: str,
+        *,
+        client_id: object,
+        project_id: object,
+        expected_version: object,
+        route_hash: object,
+        candidate_snapshot_sha256: object,
+        actor: str,
+    ) -> dict[str, object]:
+        principal = _actor_principal(actor)
+        client = _catalog_id(client_id, "cli")
+        project = _catalog_id(project_id, "prj")
+        if not isinstance(expected_version, int) or expected_version < 1:
+            raise IntakeError("expectedVersion must be a positive integer")
+        supplied_hash = str(route_hash or "")
+        supplied_candidate_hash = str(candidate_snapshot_sha256 or "")
+        if not SHA256_RE.fullmatch(supplied_hash):
+            raise IntakeError("routeHash must be a SHA-256 digest")
+        if not SHA256_RE.fullmatch(supplied_candidate_hash):
+            raise IntakeError("candidateSnapshotSha256 must be a SHA-256 digest")
+        with self._lock:
+            try:
+                self._db.execute("BEGIN IMMEDIATE")
+                self._validate_integrity_state()
+                context = self._routing_context_in_transaction(message_id)
+                if not hmac.compare_digest(supplied_hash, str(context["routeHash"])):
+                    raise IntakeError("routing evidence changed; reload before assigning")
+                if not hmac.compare_digest(
+                    supplied_candidate_hash, str(context["candidateSnapshotSha256"])
+                ):
+                    raise IntakeError("routing candidates changed; reload before assigning")
+                case = self._db.execute(
+                    "SELECT * FROM intake_cases WHERE message_id = ?", (message_id,)
+                ).fetchone()
+                if case is None:
+                    raise KeyError(message_id)
+                if case["status"] == "promoted":
+                    if case["client_id"] == client and case["project_id"] == project:
+                        result = self._case_payload(case)
+                        self._db.commit()
+                        return result
+                    raise IntakeError("a promoted case cannot be reassigned")
+                owner = self._db.execute(
+                    "SELECT client_id FROM projects WHERE id = ?", (project,)
+                ).fetchone()
+                if owner is None:
+                    raise KeyError(project)
+                if owner["client_id"] != client:
+                    raise IntakeError("project does not belong to the selected client")
+                if case["version"] != expected_version:
+                    raise IntakeError("case changed; reload before assigning")
+                now = utc_now()
+                confirmation = self._insert_routing_confirmation(
+                    case_id=str(case["id"]),
+                    message_id=message_id,
+                    case_version_before=expected_version,
+                    case_created_at=str(case["created_at"]),
+                    case_updated_at_before=str(case["updated_at"]),
+                    route_hash=supplied_hash,
+                    candidate_snapshot_sha256=supplied_candidate_hash,
+                    routing_evidence=context["routingEvidence"],
+                    client_id=client,
+                    project_id=project,
+                    actor=principal,
+                    created_at=now,
+                )
+                cursor = self._db.execute(
+                    """
+                    UPDATE intake_cases
+                       SET status = 'assigned', client_id = ?, project_id = ?, route_hash = ?,
+                           routing_confirmation_id = ?, routing_snapshot_sha256 = ?,
+                           version = version + 1, assigned_by = ?, updated_at = ?
+                     WHERE id = ? AND version = ? AND status IN ('needs_routing_review', 'assigned')
+                    """,
+                    (
+                        client,
+                        project,
+                        supplied_hash,
+                        confirmation["id"],
+                        confirmation["envelopeSha256"],
+                        principal,
+                        now,
+                        case["id"],
+                        expected_version,
+                    ),
+                )
+                if cursor.rowcount != 1:
+                    raise IntakeError("case changed; reload before assigning")
+                self._audit(
+                    "case_assigned",
+                    "case",
+                    str(case["id"]),
+                    principal,
+                    {
+                        "caseVersionBefore": expected_version,
+                        "caseVersionAfter": expected_version + 1,
+                        "clientId": client,
+                        "projectId": project,
+                        "routeHash": supplied_hash,
+                        "candidateSnapshotSha256": supplied_candidate_hash,
+                        "routingConfirmationId": confirmation["id"],
+                        "routingEnvelopeSha256": confirmation["envelopeSha256"],
+                        "routingEnvelope": confirmation["envelope"],
+                    },
+                    created_at=now,
+                )
+                self._validate_integrity_state()
+                updated = self._db.execute(
+                    "SELECT * FROM intake_cases WHERE id = ?", (case["id"],)
+                ).fetchone()
+                self._db.commit()
+            except BaseException:
+                self._db.rollback()
+                raise
+        assert updated is not None
+        return self._case_payload(updated)
+
+    def promote_case(
+        self,
+        message_id: str,
+        *,
+        expected_version: object,
+        routing_confirmation_id: object,
+        routing_snapshot_sha256: object,
+        actor: str,
+    ) -> dict[str, object]:
+        with self._publication_lease():
+            self._reconcile_promotion_recovery_records()
+            return self._promote_case_under_publication_lease(
+                message_id,
+                expected_version=expected_version,
+                routing_confirmation_id=routing_confirmation_id,
+                routing_snapshot_sha256=routing_snapshot_sha256,
+                actor=actor,
+            )
+
+    def mailbox_state(self, mailbox_id: str) -> dict[str, object] | None:
+        with self._read_lock:
+            row = self._db.execute(
+                "SELECT * FROM mailbox_state WHERE mailbox_id = ?", (mailbox_id,)
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def provider_cursor(self, provider: str, account_id: str) -> str | None:
+        with self._read_lock:
+            row = self._db.execute(
+                "SELECT cursor FROM provider_cursors WHERE provider = ? AND account_id = ?",
+                (provider, account_id),
+            ).fetchone()
+        return str(row["cursor"]) if row is not None and row["cursor"] is not None else None
+
+    def configured_evidence_ready(
+        self,
+        *,
+        gmail_account_id: str | None,
+        imap_mailbox_id: str | None,
+    ) -> bool:
+        with self._read_lock:
+            if gmail_account_id is not None:
+                provider_row = self._db.execute(
+                    """
+                    SELECT cursor, health_status, error_count, last_error
+                      FROM provider_cursors
+                     WHERE provider = 'gmail' AND account_id = ?
+                    """,
+                    (gmail_account_id,),
+                ).fetchone()
+                if provider_row is None or (
+                    provider_row["health_status"] != "healthy"
+                    or int(provider_row["error_count"]) != 0
+                    or provider_row["last_error"] is not None
+                ):
+                    return False
+                cursor = provider_row["cursor"]
+                if cursor is None or not GmailAdapter.cursor_is_drained(str(cursor)):
+                    return False
+            if imap_mailbox_id is not None:
+                mailbox_row = self._db.execute(
+                    "SELECT * FROM mailbox_state WHERE mailbox_id = ?",
+                    (imap_mailbox_id,),
+                ).fetchone()
+                if mailbox_row is None or (
+                    not bool(mailbox_row["bootstrap_complete"])
+                    or bool(mailbox_row["reconcile_required"])
+                    or mailbox_row["last_error"] is not None
+                ):
+                    return False
+                unresolved = self._db.execute(
+                    """
+                    SELECT 1 FROM imap_unresolved_uids
+                     WHERE mailbox_id = ? AND uid_validity = ?
+                       AND status IN ('pending', 'quarantined')
+                     LIMIT 1
+                    """,
+                    (imap_mailbox_id, mailbox_row["uid_validity"]),
+                ).fetchone()
+                if unresolved is not None:
+                    return False
+        return True
+
+    def reset_terminal_gmail_frontier(self, account_id: str, *, actor: str) -> None:
+        if not isinstance(account_id, str) or not 1 <= len(account_id) <= 256:
+            raise IntakeError("invalid Gmail account identifier")
+        with self._lock, self._db:
+            row = self._db.execute(
+                """
+                SELECT cursor, health_status FROM provider_cursors
+                 WHERE provider = 'gmail' AND account_id = ?
+                """,
+                (account_id,),
+            ).fetchone()
+            if row is None or row["health_status"] != "unhealthy":
+                raise IntakeError("Gmail frontier is not terminal")
+            prior_cursor = str(row["cursor"] or "")
+            now = utc_now()
+            self._db.execute(
+                """
+                UPDATE provider_cursors
+                   SET cursor = NULL, health_status = 'recovering', error_count = 0,
+                       last_sync_at = ?, last_error = ?
+                 WHERE provider = 'gmail' AND account_id = ?
+                """,
+                (
+                    now,
+                    "operator requested full All Mail reconciliation",
+                    account_id,
+                ),
+            )
+            self._audit(
+                "gmail_frontier_recovery_requested",
+                "provider",
+                f"gmail:{account_id}",
+                actor,
+                {
+                    "action": "full_all_mail_reconciliation",
+                    "priorCursorSha256": hashlib.sha256(
+                        prior_cursor.encode("utf-8")
+                    ).hexdigest(),
+                },
+            )
+
+    def requeue_quarantined_imap_uids(
+        self,
+        mailbox_id: str,
+        *,
+        uid_validity: int,
+        uids: object,
+        actor: str,
+    ) -> int:
+        if not isinstance(uid_validity, int) or isinstance(uid_validity, bool):
+            raise IntakeError("uidValidity must be an integer")
+        if not 1 <= uid_validity <= IMAP_MAX_UID:
+            raise IntakeError("uidValidity is outside the RFC UID range")
+        if not isinstance(uids, list) or not 1 <= len(uids) <= IMAP_MAX_RECOVERY_UIDS:
+            raise IntakeError(
+                f"uids must contain between 1 and {IMAP_MAX_RECOVERY_UIDS} entries"
+            )
+        if any(
+            not isinstance(uid, int)
+            or isinstance(uid, bool)
+            or not 1 <= uid <= IMAP_MAX_UID
+            for uid in uids
+        ):
+            raise IntakeError("uids contains an invalid IMAP UID")
+        normalized_uids = sorted(set(uids))
+        if len(normalized_uids) != len(uids):
+            raise IntakeError("uids must not contain duplicates")
+        placeholders = ",".join("?" for _ in normalized_uids)
+        with self._lock, self._db:
+            state = self._db.execute(
+                "SELECT * FROM mailbox_state WHERE mailbox_id = ?", (mailbox_id,)
+            ).fetchone()
+            if state is None or state["uid_validity"] != uid_validity:
+                raise IntakeError("IMAP recovery does not match the active UIDVALIDITY")
+            rows = self._db.execute(
+                f"""
+                SELECT * FROM imap_unresolved_uids
+                 WHERE mailbox_id = ? AND uid_validity = ? AND uid IN ({placeholders})
+                 ORDER BY uid
+                """,
+                (mailbox_id, uid_validity, *normalized_uids),
+            ).fetchall()
+            if len(rows) != len(normalized_uids) or any(
+                row["status"] != "quarantined" for row in rows
+            ):
+                raise IntakeError("every requested IMAP UID must be quarantined")
+            now = utc_now()
+            for row in rows:
+                self._db.execute(
+                    """
+                    UPDATE imap_unresolved_uids
+                       SET status = 'pending', attempts = 1, resolved_at = NULL,
+                           last_attempt_at = ?, last_error = ?
+                     WHERE mailbox_id = ? AND uid_validity = ? AND uid = ?
+                    """,
+                    (
+                        now,
+                        IMAP_OPERATOR_REQUEUE_REASON,
+                        mailbox_id,
+                        uid_validity,
+                        row["uid"],
+                    ),
+                )
+                self._audit(
+                    "imap_uid_requeued",
+                    "imap_uid",
+                    f"{mailbox_id}:{uid_validity}:{row['uid']}",
+                    actor,
+                    {
+                        "action": "oldest_first_reconciliation",
+                        "priorAttempts": row["attempts"],
+                        "priorFailureKind": row["failure_kind"],
+                    },
+                )
+            rewound_uid = max(
+                0, min(int(state["last_uid"]), normalized_uids[0] - 1)
+            )
+            self._db.execute(
+                """
+                UPDATE mailbox_state
+                   SET last_uid = ?, bootstrap_complete = 0, reconcile_required = 1,
+                       last_sync_at = ?, last_error = ?
+                 WHERE mailbox_id = ?
+                """,
+                (
+                    rewound_uid,
+                    now,
+                    f"{len(normalized_uids)} operator-requeued UID(s)",
+                    mailbox_id,
+                ),
+            )
+        return len(normalized_uids)
+
+    def set_provider_cursor(
+        self,
+        provider: str,
+        account_id: str,
+        *,
+        cursor: str | None,
+        error: str | None,
+    ) -> None:
+        with self._lock, self._db:
+            existing = self._db.execute(
+                """
+                SELECT health_status, error_count, last_error FROM provider_cursors
+                 WHERE provider = ? AND account_id = ?
+                """,
+                (provider, account_id),
+            ).fetchone()
+            health_status = "error" if error else "healthy"
+            cursor_state: object = None
+            if cursor:
+                try:
+                    cursor_state = json.loads(cursor)
+                except json.JSONDecodeError:
+                    cursor_state = None
+            if isinstance(cursor_state, dict):
+                if cursor_state.get("mode") == "unhealthy":
+                    health_status = "unhealthy"
+                elif (
+                    provider == "gmail"
+                    and cursor_state.get("bootstrapComplete") is False
+                ):
+                    health_status = "recovering"
+            prior_error_count = int(existing["error_count"]) if existing is not None else 0
+            if error:
+                error_count = min(1_000_000_000, prior_error_count + 1)
+            elif health_status == "recovering":
+                error_count = prior_error_count
+            else:
+                error_count = 0
+            stored_error = error
+            if stored_error is None and health_status == "recovering" and existing is not None:
+                stored_error = existing["last_error"]
+            self._db.execute(
+                """
+                INSERT INTO provider_cursors (
+                    provider, account_id, cursor, health_status, error_count,
+                    last_sync_at, last_error
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(provider, account_id) DO UPDATE SET
+                    cursor = excluded.cursor,
+                    health_status = excluded.health_status,
+                    error_count = excluded.error_count,
+                    last_sync_at = excluded.last_sync_at,
+                    last_error = excluded.last_error
+                """,
+                (
+                    provider,
+                    account_id,
+                    cursor,
+                    health_status,
+                    error_count,
+                    utc_now(),
+                    stored_error,
+                ),
+            )
+
+    def status(self) -> dict[str, object]:
+        with self._read_lock:
+            self._validate_integrity_state()
+            message_count = int(
+                self._db.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+            )
+            new_count = int(
+                self._db.execute(
+                    "SELECT COUNT(*) FROM messages WHERE status = 'new'"
+                ).fetchone()[0]
+            )
+            rejected_count = int(
+                self._db.execute("SELECT COUNT(*) FROM rejections").fetchone()[0]
+            )
+            needs_routing_count = int(
+                self._db.execute(
+                    "SELECT COUNT(*) FROM intake_cases WHERE status = 'needs_routing_review'"
+                ).fetchone()[0]
+            )
+            queued_index_count = int(
+                self._db.execute(
+                    "SELECT COUNT(*) FROM committed_evidence_index_queue "
+                    "WHERE status = 'queued'"
+                ).fetchone()[0]
+            )
+            state_rows = self._db.execute(
+                "SELECT * FROM mailbox_state ORDER BY mailbox_id"
+            ).fetchall()
+            provider_rows = self._db.execute(
+                "SELECT * FROM provider_cursors ORDER BY provider, account_id"
+            ).fetchall()
+            unresolved_rows = self._db.execute(
+                """
+                SELECT mailbox_id, uid_validity, status, failure_kind, COUNT(*) AS count
+                  FROM imap_unresolved_uids
+                 GROUP BY mailbox_id, uid_validity, status, failure_kind
+                 ORDER BY mailbox_id, uid_validity, status, failure_kind
+                """
+            ).fetchall()
+            orphan_status = _evidence_orphan_status(
+                self._evidence_orphan_inventory(),
+                self._orphan_limits,
+            )
+        return {
+            "messageCount": message_count,
+            "newCount": new_count,
+            "rejectedCount": rejected_count,
+            "needsRoutingCount": needs_routing_count,
+            "queuedIndexCount": queued_index_count,
+            "mailboxes": [dict(row) for row in state_rows],
+            "providerCursors": [dict(row) for row in provider_rows],
+            "imapEvidenceGaps": [dict(row) for row in unresolved_rows],
+            "evidenceOrphans": orphan_status,
+        }
+
+    def record_rejection(
+        self,
+        mailbox_id: str,
+        *,
+        uid_validity: int,
+        uid: int,
+        reason: str,
+        size: int | None,
+    ) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                """
+                INSERT INTO rejections (
+                    mailbox_id, uid_validity, uid, reason, size, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(mailbox_id, uid_validity, uid) DO UPDATE SET
+                    reason = excluded.reason,
+                    size = excluded.size
+                """,
+                (mailbox_id, uid_validity, uid, reason[:300], size, utc_now()),
+            )
+
+    def imap_tracked_uids(self, mailbox_id: str, uid_validity: int) -> set[int]:
+        with self._read_lock:
+            message_rows = self._db.execute(
+                """
+                SELECT * FROM messages
+                 WHERE source = 'imap' AND mailbox_id = ? AND uid_validity = ?
+                 ORDER BY uid, id
+                """,
+                (mailbox_id, uid_validity),
+            ).fetchall()
+            gap_rows = self._db.execute(
+                """
+                SELECT uid, status FROM imap_unresolved_uids
+                 WHERE mailbox_id = ? AND uid_validity = ?
+                   AND status IN ('pending', 'quarantined')
+                 ORDER BY uid
+                """,
+                (mailbox_id, uid_validity),
+            ).fetchall()
+            verified_uids = {
+                int(row["uid"])
+                for row in message_rows
+                if self._stored_evidence_is_intact(row)
+            }
+        return verified_uids | {int(row["uid"]) for row in gap_rows}
+
+    def pending_imap_uids(
+        self, mailbox_id: str, uid_validity: int, *, limit: int
+    ) -> list[dict[str, object]]:
+        bounded = min(IMAP_MAX_UNRESOLVED_PER_SYNC, max(1, limit))
+        with self._read_lock:
+            rows = self._db.execute(
+                """
+                SELECT * FROM imap_unresolved_uids
+                 WHERE mailbox_id = ? AND uid_validity = ? AND status = 'pending'
+                 ORDER BY attempts, uid
+                 LIMIT ?
+                """,
+                (mailbox_id, uid_validity, bounded),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def imap_gap_counts(self, mailbox_id: str, uid_validity: int) -> dict[str, int]:
+        with self._read_lock:
+            rows = self._db.execute(
+                """
+                SELECT status, COUNT(*) AS count
+                  FROM imap_unresolved_uids
+                 WHERE mailbox_id = ? AND uid_validity = ?
+                 GROUP BY status
+                """,
+                (mailbox_id, uid_validity),
+            ).fetchall()
+        return {str(row["status"]): int(row["count"]) for row in rows}
+
+    def record_imap_failure(
+        self,
+        mailbox_id: str,
+        *,
+        uid_validity: int,
+        uid: int,
+        reason: str,
+        size: int | None,
+        permanent: bool,
+    ) -> dict[str, object]:
+        if not 1 <= uid <= IMAP_MAX_UID:
+            raise IntakeError("cannot queue an invalid IMAP UID")
+        bounded_reason = reason[:300]
+        now = utc_now()
+        with self._lock, self._db:
+            existing = self._db.execute(
+                """
+                SELECT * FROM imap_unresolved_uids
+                 WHERE mailbox_id = ? AND uid_validity = ? AND uid = ?
+                """,
+                (mailbox_id, uid_validity, uid),
+            ).fetchone()
+            prior_attempts = (
+                0
+                if existing is not None
+                and existing["status"] == "pending"
+                and existing["last_error"] == IMAP_OPERATOR_REQUEUE_REASON
+                else int(existing["attempts"])
+                if existing is not None and existing["status"] == "pending"
+                else 0
+            )
+            attempts = min(IMAP_MAX_UID_ATTEMPTS, prior_attempts + 1)
+            status = (
+                "quarantined"
+                if permanent or attempts >= IMAP_MAX_UID_ATTEMPTS
+                else "pending"
+            )
+            failure_kind = "permanent" if permanent else "transient"
+            self._db.execute(
+                """
+                INSERT INTO imap_unresolved_uids (
+                    mailbox_id, uid_validity, uid, status, failure_kind,
+                    attempts, size, first_seen_at, last_attempt_at,
+                    resolved_at, last_error
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+                ON CONFLICT(mailbox_id, uid_validity, uid) DO UPDATE SET
+                    status = excluded.status,
+                    failure_kind = excluded.failure_kind,
+                    attempts = excluded.attempts,
+                    size = excluded.size,
+                    last_attempt_at = excluded.last_attempt_at,
+                    resolved_at = NULL,
+                    last_error = excluded.last_error
+                """,
+                (
+                    mailbox_id,
+                    uid_validity,
+                    uid,
+                    status,
+                    failure_kind,
+                    attempts,
+                    size,
+                    now,
+                    now,
+                    bounded_reason,
+                ),
+            )
+            self._audit(
+                "imap_uid_quarantined" if status == "quarantined" else "imap_uid_unresolved",
+                "imap_uid",
+                f"{mailbox_id}:{uid_validity}:{uid}",
+                "basic:mail-intake",
+                {
+                    "attempts": attempts,
+                    "failureKind": failure_kind,
+                    "reason": bounded_reason,
+                    "size": size,
+                    "status": status,
+                },
+            )
+            row = self._db.execute(
+                """
+                SELECT * FROM imap_unresolved_uids
+                 WHERE mailbox_id = ? AND uid_validity = ? AND uid = ?
+                """,
+                (mailbox_id, uid_validity, uid),
+            ).fetchone()
+        assert row is not None
+        return dict(row)
+
+    def mark_imap_uid_status(
+        self,
+        mailbox_id: str,
+        *,
+        uid_validity: int,
+        uid: int,
+        status: str,
+        reason: str,
+    ) -> bool:
+        if status not in {"resolved", "vanished"}:
+            raise IntakeError("invalid IMAP evidence gap resolution")
+        now = utc_now()
+        with self._lock, self._db:
+            existing = self._db.execute(
+                """
+                SELECT * FROM imap_unresolved_uids
+                 WHERE mailbox_id = ? AND uid_validity = ? AND uid = ?
+                """,
+                (mailbox_id, uid_validity, uid),
+            ).fetchone()
+            if existing is None or existing["status"] != "pending":
+                return False
+            self._db.execute(
+                """
+                UPDATE imap_unresolved_uids
+                   SET status = ?, resolved_at = ?, last_attempt_at = ?, last_error = ?
+                 WHERE mailbox_id = ? AND uid_validity = ? AND uid = ?
+                """,
+                (
+                    status,
+                    now,
+                    now,
+                    reason[:300],
+                    mailbox_id,
+                    uid_validity,
+                    uid,
+                ),
+            )
+            self._audit(
+                f"imap_uid_{status}",
+                "imap_uid",
+                f"{mailbox_id}:{uid_validity}:{uid}",
+                "basic:mail-intake",
+                {"attempts": existing["attempts"], "reason": reason[:300]},
+            )
+        return True
+
+    def retire_imap_uidvalidity(self, mailbox_id: str, active_uid_validity: int) -> int:
+        now = utc_now()
+        with self._lock, self._db:
+            rows = self._db.execute(
+                """
+                SELECT * FROM imap_unresolved_uids
+                 WHERE mailbox_id = ? AND uid_validity != ? AND status = 'pending'
+                 ORDER BY uid_validity, uid
+                """,
+                (mailbox_id, active_uid_validity),
+            ).fetchall()
+            for row in rows:
+                reason = f"UIDVALIDITY changed to {active_uid_validity}"
+                self._db.execute(
+                    """
+                    UPDATE imap_unresolved_uids
+                       SET status = 'vanished', resolved_at = ?, last_attempt_at = ?,
+                           last_error = ?
+                     WHERE mailbox_id = ? AND uid_validity = ? AND uid = ?
+                    """,
+                    (
+                        now,
+                        now,
+                        reason,
+                        mailbox_id,
+                        row["uid_validity"],
+                        row["uid"],
+                    ),
+                )
+                self._audit(
+                    "imap_uid_vanished",
+                    "imap_uid",
+                    f"{mailbox_id}:{row['uid_validity']}:{row['uid']}",
+                    "basic:mail-intake",
+                    {"attempts": row["attempts"], "reason": reason},
+                )
+        return len(rows)
+
+    def record_imap_search_anomaly(
+        self, mailbox_id: str, uid_validity: int, fingerprints: list[str]
+    ) -> None:
+        with self._lock, self._db:
+            self._audit(
+                "imap_search_tokens_rejected",
+                "mailbox",
+                mailbox_id,
+                "basic:mail-intake",
+                {
+                    "uidValidity": uid_validity,
+                    "count": len(fingerprints),
+                    "fingerprints": fingerprints[:20],
+                },
+            )
+
+    def set_mailbox_state(
+        self,
+        mailbox_id: str,
+        *,
+        uid_validity: int | None,
+        last_uid: int,
+        cursor_generation: int,
+        bootstrap_complete: bool,
+        error: str | None,
+        reconcile_required: bool = False,
+    ) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                """
+                INSERT INTO mailbox_state (
+                    mailbox_id, uid_validity, last_uid, cursor_generation,
+                    bootstrap_complete, reconcile_required, last_sync_at, last_error
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(mailbox_id) DO UPDATE SET
+                    uid_validity = excluded.uid_validity,
+                    last_uid = excluded.last_uid,
+                    cursor_generation = excluded.cursor_generation,
+                    bootstrap_complete = excluded.bootstrap_complete,
+                    reconcile_required = excluded.reconcile_required,
+                    last_sync_at = excluded.last_sync_at,
+                    last_error = excluded.last_error
+                """,
+                (
+                    mailbox_id,
+                    uid_validity,
+                    last_uid,
+                    cursor_generation,
+                    int(bootstrap_complete),
+                    int(reconcile_required),
+                    utc_now(),
+                    error,
+                ),
+            )
+
+    def _open_promotion_parent(
+        self,
+        relative: object,
+        *,
+        create: bool,
+        intent_id: str | None = None,
+    ) -> tuple[int, str]:
+        path = self._promotion_relative_path(relative, "promotion file path")
+        parent = str(path.parent) if path.parent != Path(".") else None
+        return (
+            self._open_relative_directory(
+                parent, create=create, intent_id=intent_id
+            ),
+            path.name,
+        )
+
+    @staticmethod
+    def _canonical_mail_root(data_dir: str | Path) -> Path:
+        requested_root = Path(data_dir).expanduser()
+        try:
+            if requested_root.is_symlink():
+                raise IntakeError("mail data directory must not be a symlink")
+            target = requested_root.resolve(strict=False)
+        except (OSError, RuntimeError) as error:
+            raise IntakeError("mail data directory path is unsafe") from error
+        _bootstrap_mail_root(target)
+        try:
+            current = os.lstat(target)
+        except FileNotFoundError as error:
+            raise IntakeError("mail data directory bootstrap failed") from error
+        if not stat.S_ISDIR(current.st_mode):
+            raise IntakeError("mail data directory is unsafe")
+        try:
+            return target.resolve(strict=True)
+        except (OSError, RuntimeError) as error:
+            raise IntakeError("mail data directory path is unsafe") from error
+
+    @contextmanager
+    def _constructor_bootstrap_lease(self) -> Iterable[None]:
+        thread_lease = _bootstrap_thread_lease(f"root:{self.root}")
+        with thread_lease:
+            self._validate_mail_root_descriptor(require_normalized=False)
+            try:
+                fcntl.flock(self._root_fd, fcntl.LOCK_EX)
+            except OSError as error:
+                raise IntakeError(
+                    "mail data root bootstrap lease could not be acquired"
+                ) from error
+            try:
+                self._validate_mail_root_descriptor(require_normalized=False)
+                yield
+            finally:
+                try:
+                    fcntl.flock(self._root_fd, fcntl.LOCK_UN)
+                except OSError as error:
+                    raise IntakeError(
+                        "mail data root bootstrap lease could not be released"
+                    ) from error
+
+    def _promotion_boundary(self, name: str, intent_id: str | None = None) -> None:
+        if self._promotion_fault is not None:
+            self._promotion_fault(name, intent_id)
+
+    def _validate_mail_root_descriptor(
+        self, *, require_normalized: bool
+    ) -> os.stat_result:
+        try:
+            current = os.fstat(self._root_fd)
+            linked = os.stat(self.root, follow_symlinks=False)
+        except OSError as error:
+            raise IntakeError("mail data directory validation failed") from error
+        mode = stat.S_IMODE(current.st_mode)
+        if current.st_dev != self._root_device:
+            raise IntakeError("mail data directory is on the wrong filesystem")
+        if (
+            not stat.S_ISDIR(current.st_mode)
+            or not stat.S_ISDIR(linked.st_mode)
+            or (current.st_dev, current.st_ino) != (linked.st_dev, linked.st_ino)
+            or current.st_uid != os.geteuid()
+            or linked.st_uid != os.geteuid()
+            or mode & 0o022
+            or mode & 0o500 != 0o500
+            or (require_normalized and mode != PROMOTION_DIRECTORY_MODE)
+            or os.get_inheritable(self._root_fd)
+        ):
+            raise IntakeError("mail data directory changed or is unsafe")
+        return current
+
+    def _open_publication_lease_file(self) -> tuple[int, bool]:
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        close_on_exec = getattr(os, "O_CLOEXEC", None)
+        if no_follow is None or close_on_exec is None:
+            raise IntakeError("secure promotion publication lease is unavailable")
+        flags = os.O_RDWR | no_follow | close_on_exec
+        descriptor: int | None = None
+        created = False
+        for _attempt in range(2):
+            try:
+                descriptor = os.open(
+                    PROMOTION_LEASE_FILE, flags, dir_fd=self._root_fd
+                )
+                break
+            except FileNotFoundError:
+                try:
+                    descriptor = os.open(
+                        PROMOTION_LEASE_FILE,
+                        flags | os.O_CREAT | os.O_EXCL,
+                        0o600,
+                        dir_fd=self._root_fd,
+                    )
+                    created = True
+                    break
+                except FileExistsError:
+                    continue
+            except OSError as error:
+                raise IntakeError(
+                    "promotion publication lease is unavailable or unsafe"
+                ) from error
+        if descriptor is None:
+            raise IntakeError("promotion publication lease changed during open")
+        try:
+            os.set_inheritable(descriptor, False)
+            current = os.fstat(descriptor)
+            linked = os.stat(
+                PROMOTION_LEASE_FILE,
+                dir_fd=self._root_fd,
+                follow_symlinks=False,
+            )
+            if (
+                not stat.S_ISREG(current.st_mode)
+                or not stat.S_ISREG(linked.st_mode)
+                or (current.st_dev, current.st_ino)
+                != (linked.st_dev, linked.st_ino)
+                or current.st_dev != self._root_device
+                or current.st_uid != os.geteuid()
+                or linked.st_uid != os.geteuid()
+                or current.st_nlink != 1
+                or linked.st_nlink != 1
+                or stat.S_IMODE(current.st_mode) & 0o022
+                or stat.S_IMODE(linked.st_mode) & 0o022
+                or os.get_inheritable(descriptor)
+            ):
+                raise IntakeError(
+                    "promotion publication lease is unsafe or on the wrong filesystem"
+                )
+            self._validate_publication_lease_descriptor(
+                descriptor, require_normalized=False
+            )
+            return descriptor, created
+        except BaseException:
+            os.close(descriptor)
+            raise
+
+    def _validate_publication_lease_descriptor(
+        self, descriptor: int, *, require_normalized: bool = True
+    ) -> os.stat_result:
+        try:
+            current = os.fstat(descriptor)
+            linked = os.stat(
+                PROMOTION_LEASE_FILE,
+                dir_fd=self._root_fd,
+                follow_symlinks=False,
+            )
+        except OSError as error:
+            raise IntakeError("promotion publication lease validation failed") from error
+        if (
+            not stat.S_ISREG(current.st_mode)
+            or not stat.S_ISREG(linked.st_mode)
+            or (current.st_dev, current.st_ino) != (linked.st_dev, linked.st_ino)
+            or current.st_dev != self._root_device
+            or current.st_uid != os.geteuid()
+            or linked.st_uid != os.geteuid()
+            or current.st_nlink != 1
+            or linked.st_nlink != 1
+            or stat.S_IMODE(current.st_mode) & 0o022
+            or stat.S_IMODE(linked.st_mode) & 0o022
+            or (
+                require_normalized
+                and (
+                    stat.S_IMODE(current.st_mode) != 0o600
+                    or stat.S_IMODE(linked.st_mode) != 0o600
+                )
+            )
+            or os.get_inheritable(descriptor)
+        ):
+            raise IntakeError(
+                "promotion publication lease changed or is on the wrong filesystem"
+            )
+        return current
+
+    def _normalize_constructor_namespace(self) -> None:
+        self._assert_publication_lease_held()
+        root = self._validate_mail_root_descriptor(require_normalized=False)
+        lease = self._validate_publication_lease_descriptor(
+            self._publication_lease_fd, require_normalized=False
+        )
+        root_changed = stat.S_IMODE(root.st_mode) != PROMOTION_DIRECTORY_MODE
+        lease_changed = stat.S_IMODE(lease.st_mode) != 0o600
+        if root_changed:
+            os.fchmod(self._root_fd, PROMOTION_DIRECTORY_MODE)
+            os.fsync(self._root_fd)
+        if lease_changed:
+            os.fchmod(self._publication_lease_fd, 0o600)
+            os.fsync(self._publication_lease_fd)
+        if self._publication_lease_created or lease_changed:
+            os.fsync(self._publication_lease_fd)
+            os.fsync(self._root_fd)
+        self._publication_lease_created = False
+        self._validate_mail_root_descriptor(require_normalized=True)
+        self._validate_publication_lease_descriptor(self._publication_lease_fd)
+
+    def _assert_publication_lease_held(self) -> None:
+        state = self._publication_lease_state
+        if (
+            state.depth < 1
+            or state.descriptor != self._publication_lease_fd
+            or state.owner_thread != threading.get_ident()
+        ):
+            raise IntakeError("filesystem mutation requires the publication lease")
+
+    @contextmanager
+    def _publication_lease(self, *, initialize: bool = False) -> Iterable[None]:
+        if self._closed:
+            raise IntakeError("mail store is closed")
+        state = self._publication_lease_state
+        with state.lock:
+            current_thread = threading.get_ident()
+            if state.depth > 0:
+                if (
+                    state.descriptor != self._publication_lease_fd
+                    or state.owner_thread != current_thread
+                ):
+                    raise IntakeError(
+                        "another MailStore owns the in-process publication lease"
+                    )
+                if initialize:
+                    raise IntakeError("publication lease initialization is reentrant")
+                state.depth += 1
+                try:
+                    yield
+                finally:
+                    state.depth -= 1
+                return
+            self._validate_mail_root_descriptor(require_normalized=not initialize)
+            self._validate_publication_lease_descriptor(
+                self._publication_lease_fd,
+                require_normalized=not initialize,
+            )
+            try:
+                fcntl.flock(self._publication_lease_fd, fcntl.LOCK_EX)
+            except OSError as error:
+                raise IntakeError(
+                    "promotion publication lease could not be acquired"
+                ) from error
+            state.descriptor = self._publication_lease_fd
+            state.owner_thread = current_thread
+            state.depth = 1
+            try:
+                if initialize:
+                    self._normalize_constructor_namespace()
+                else:
+                    self._validate_mail_root_descriptor(require_normalized=True)
+                self._validate_publication_lease_descriptor(
+                    self._publication_lease_fd
+                )
+                yield
+            finally:
+                descriptor = state.descriptor
+                state.depth = 0
+                state.descriptor = None
+                state.owner_thread = None
+                if descriptor is None:
+                    raise IntakeError("promotion publication lease state is invalid")
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+                except OSError as error:
+                    raise IntakeError(
+                        "promotion publication lease could not be released"
+                    ) from error
+
+    def _verify_sqlite_quick_check(self) -> None:
+        try:
+            rows = self._db.execute("PRAGMA quick_check(1)").fetchall()
+        except sqlite3.Error as error:
+            raise IntakeError("SQLite quick check failed") from error
+        if len(rows) != 1 or str(rows[0][0]).strip().lower() != "ok":
+            detail = str(rows[0][0])[:200] if rows else "no result"
+            raise IntakeError(f"SQLite quick check failed: {detail}")
+
+    def _prepare_sqlite_store_file(self, name: str, *, create: bool) -> None:
+        self._assert_publication_lease_held()
+        if Path(name).name != name:
+            raise IntakeError("SQLite store path is unsafe")
+        label = (
+            "mail database"
+            if name == _MAIL_DATABASE_FILE
+            else f"mail database sidecar {name}"
+        )
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        close_on_exec = getattr(os, "O_CLOEXEC", None)
+        if no_follow is None or close_on_exec is None:
+            raise IntakeError("secure SQLite store access is unavailable")
+        flags = os.O_RDWR | no_follow | close_on_exec
+        descriptor: int | None = None
+        created = False
+        for _attempt in range(2):
+            try:
+                descriptor = os.open(name, flags, dir_fd=self._root_fd)
+                break
+            except FileNotFoundError:
+                if not create:
+                    return
+                try:
+                    descriptor = os.open(
+                        name,
+                        flags | os.O_CREAT | os.O_EXCL,
+                        0o600,
+                        dir_fd=self._root_fd,
+                    )
+                    created = True
+                    break
+                except FileExistsError:
+                    continue
+            except OSError as error:
+                raise IntakeError(f"{label} could not be opened safely") from error
+        if descriptor is None:
+            raise IntakeError(f"{label} changed during secure open")
+        try:
+            os.set_inheritable(descriptor, False)
+            current = os.fstat(descriptor)
+            linked = os.stat(name, dir_fd=self._root_fd, follow_symlinks=False)
+            if (
+                not stat.S_ISREG(current.st_mode)
+                or not stat.S_ISREG(linked.st_mode)
+                or (current.st_dev, current.st_ino) != (linked.st_dev, linked.st_ino)
+                or current.st_dev != self._root_device
+                or current.st_uid != os.geteuid()
+                or linked.st_uid != os.geteuid()
+                or current.st_nlink != 1
+                or linked.st_nlink != 1
+                or stat.S_IMODE(current.st_mode) != 0o600
+                or stat.S_IMODE(linked.st_mode) != 0o600
+                or os.get_inheritable(descriptor)
+            ):
+                raise IntakeError(f"{label} is unsafe or on the wrong filesystem")
+            if created:
+                os.fsync(descriptor)
+                os.fsync(self._root_fd)
+        finally:
+            os.close(descriptor)
+
+    @staticmethod
+    def _promotion_relative_path(value: object, label: str) -> Path:
+        raw = str(value or "")
+        path = Path(raw)
+        if (
+            not raw
+            or path.is_absolute()
+            or str(path) != raw
+            or any(part in {"", ".", ".."} for part in path.parts)
+        ):
+            raise IntakeError(f"{label} is unsafe")
+        return path
+
+    def _validate_directory_descriptor(self, fd: int, *, label: str) -> os.stat_result:
+        try:
+            descriptor = os.fstat(fd)
+            inheritable = os.get_inheritable(fd)
+        except OSError as error:
+            raise IntakeError(f"{label} directory validation failed") from error
+        if (
+            not stat.S_ISDIR(descriptor.st_mode)
+            or descriptor.st_dev != self._root_device
+            or descriptor.st_uid != os.geteuid()
+            or stat.S_IMODE(descriptor.st_mode) & 0o022
+            or stat.S_IMODE(descriptor.st_mode) & 0o500 != 0o500
+            or inheritable
+        ):
+            raise IntakeError(f"{label} directory is unsafe or on the wrong filesystem")
+        return descriptor
+
+    def _promotion_fsync(
+        self, fd: int, boundary: str, intent_id: str | None = None
+    ) -> None:
+        self._promotion_boundary(f"before_{boundary}", intent_id)
+        os.fsync(fd)
+        self._promotion_boundary(f"after_{boundary}", intent_id)
+
+    def _atomic_write_evidence(self, path: Path, content: bytes) -> None:
+        self._assert_publication_lease_held()
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if path.exists():
+            if path.is_symlink() or not path.is_file():
+                raise IntakeError(f"refusing unsafe evidence target: {path.name}")
+            if hashlib.sha256(path.read_bytes()).digest() == hashlib.sha256(
+                content
+            ).digest():
+                return
+            raise IntakeError(f"refusing to replace immutable evidence: {path.name}")
+        fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+        try:
+            os.fchmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, path)
+            os.chmod(path, PROMOTION_FILE_MODE)
+            directory = os.open(path.parent, _directory_open_flags())
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+
+    def _open_relative_directory(
+        self,
+        relative: object | None,
+        *,
+        create: bool,
+        intent_id: str | None = None,
+    ) -> int:
+        if create:
+            self._assert_publication_lease_held()
+        parts: tuple[str, ...]
+        if relative in {None, ""}:
+            parts = ()
+        else:
+            parts = self._promotion_relative_path(
+                relative, "promotion directory path"
+            ).parts
+        current_fd = os.dup(self._root_fd)
+        os.set_inheritable(current_fd, False)
+        self._validate_directory_descriptor(current_fd, label="mail data")
+        directory_flags = (
+            os.O_RDONLY
+            | getattr(os, "O_DIRECTORY", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
+            | getattr(os, "O_CLOEXEC", 0)
+        )
+        traversed: list[str] = []
+        try:
+            for part in parts:
+                traversed.append(part)
+                created = False
+                if create:
+                    try:
+                        os.mkdir(part, PROMOTION_DIRECTORY_MODE, dir_fd=current_fd)
+                        created = True
+                    except FileExistsError:
+                        pass
+                    except OSError as error:
+                        raise IntakeError(
+                            "promotion directory could not be created safely"
+                        ) from error
+                try:
+                    next_fd = os.open(part, directory_flags, dir_fd=current_fd)
+                except FileNotFoundError:
+                    raise
+                except OSError as error:
+                    raise IntakeError(
+                        "promotion directory path is unavailable or unsafe"
+                    ) from error
+                os.set_inheritable(next_fd, False)
+                try:
+                    self._validate_directory_descriptor(
+                        next_fd, label="/".join(traversed)
+                    )
+                    if created:
+                        self._promotion_fsync(
+                            current_fd,
+                            "promotion_parent_directory_fsync",
+                            intent_id,
+                        )
+                except BaseException:
+                    os.close(next_fd)
+                    raise
+                os.close(current_fd)
+                current_fd = next_fd
+            return current_fd
+        except BaseException:
+            os.close(current_fd)
+            raise
+
+    def _secure_file_bytes(
+        self,
+        relative: object,
+        expected_sha256: object,
+        *,
+        expected_size: int | None = None,
+        expected_mode: int = PROMOTION_FILE_MODE,
+    ) -> bytes:
+        digest_value = _sha256_digest(expected_sha256, "file sha256")
+        try:
+            parent_fd, name = self._open_promotion_parent(relative, create=False)
+        except FileNotFoundError as error:
+            raise IntakeError("stored evidence is unavailable or unsafe") from error
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        close_on_exec = getattr(os, "O_CLOEXEC", None)
+        if no_follow is None or close_on_exec is None:
+            os.close(parent_fd)
+            raise IntakeError("secure promotion file access is unavailable")
+        try:
+            try:
+                fd = os.open(
+                    name,
+                    os.O_RDONLY | no_follow | close_on_exec,
+                    dir_fd=parent_fd,
+                )
+            except OSError as error:
+                raise IntakeError("stored evidence is unavailable or unsafe") from error
+            try:
+                os.set_inheritable(fd, False)
+                before = os.fstat(fd)
+                current_before = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                identity = before.st_dev, before.st_ino
+                if (
+                    not stat.S_ISREG(before.st_mode)
+                    or not stat.S_ISREG(current_before.st_mode)
+                    or identity != (current_before.st_dev, current_before.st_ino)
+                    or before.st_dev != self._root_device
+                    or before.st_uid != os.geteuid()
+                    or current_before.st_uid != os.geteuid()
+                    or before.st_nlink != 1
+                    or current_before.st_nlink != 1
+                    or stat.S_IMODE(before.st_mode) != expected_mode
+                    or stat.S_IMODE(current_before.st_mode) != expected_mode
+                    or (expected_size is not None and before.st_size != expected_size)
+                    or os.get_inheritable(fd)
+                ):
+                    raise IntakeError(
+                        "stored evidence integrity or safety check failed"
+                    )
+                chunks: list[bytes] = []
+                while True:
+                    chunk = os.read(fd, 1024 * 1024)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                content = b"".join(chunks)
+                after = os.fstat(fd)
+                current_after = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
+                if (
+                    (after.st_dev, after.st_ino) != identity
+                    or (current_after.st_dev, current_after.st_ino) != identity
+                    or after.st_nlink != 1
+                    or current_after.st_nlink != 1
+                    or after.st_size != before.st_size
+                    or current_after.st_size != before.st_size
+                    or stat.S_IMODE(after.st_mode) != expected_mode
+                    or stat.S_IMODE(current_after.st_mode) != expected_mode
+                ):
+                    raise IntakeError("stored evidence changed during read")
+            finally:
+                os.close(fd)
+        finally:
+            os.close(parent_fd)
+        if expected_size is not None and len(content) != expected_size:
+            raise IntakeError("stored evidence size check failed")
+        if not hmac.compare_digest(_sha256_bytes(content), digest_value):
+            raise IntakeError("stored evidence failed its integrity check")
+        return content
+
+    def _write_immutable_staged_file(
+        self,
+        relative: str,
+        content: bytes,
+        *,
+        intent_id: str | None,
+    ) -> None:
+        self._assert_publication_lease_held()
+        expected_sha256 = _sha256_bytes(content)
+        parent_fd, name = self._open_promotion_parent(
+            relative, create=True, intent_id=intent_id
+        )
+        no_follow = getattr(os, "O_NOFOLLOW", None)
+        close_on_exec = getattr(os, "O_CLOEXEC", None)
+        if no_follow is None or close_on_exec is None:
+            os.close(parent_fd)
+            raise IntakeError("secure promotion staging is unavailable")
+        try:
+            self._promotion_boundary("before_stage_file_create", intent_id)
+            try:
+                fd = os.open(
+                    name,
+                    os.O_WRONLY
+                    | os.O_CREAT
+                    | os.O_EXCL
+                    | no_follow
+                    | close_on_exec,
+                    0o600,
+                    dir_fd=parent_fd,
+                )
+            except FileExistsError:
+                retained = self._secure_file_bytes(
+                    relative,
+                    expected_sha256,
+                    expected_size=len(content),
+                )
+                if not hmac.compare_digest(retained, content):
+                    raise IntakeError("staging content collision")
+                return
+            except OSError as error:
+                raise IntakeError("promotion staging file creation failed") from error
+            try:
+                os.set_inheritable(fd, False)
+                descriptor = os.fstat(fd)
+                if (
+                    not stat.S_ISREG(descriptor.st_mode)
+                    or descriptor.st_dev != self._root_device
+                    or descriptor.st_uid != os.geteuid()
+                    or descriptor.st_nlink != 1
+                    or os.get_inheritable(fd)
+                ):
+                    raise IntakeError("promotion staging file is unsafe")
+                offset = 0
+                while offset < len(content):
+                    written = os.write(fd, content[offset:])
+                    if written <= 0:
+                        raise IntakeError("promotion staging write made no progress")
+                    offset += written
+                self._promotion_fsync(fd, "stage_file_content_fsync", intent_id)
+                os.fchmod(fd, PROMOTION_FILE_MODE)
+                self._promotion_fsync(fd, "stage_file_mode_fsync", intent_id)
+            finally:
+                os.close(fd)
+            self._promotion_fsync(parent_fd, "stage_file_parent_fsync", intent_id)
+            self._promotion_boundary("after_stage_file_persisted", intent_id)
+        finally:
+            os.close(parent_fd)
+        retained = self._secure_file_bytes(
+            relative,
+            expected_sha256,
+            expected_size=len(content),
+        )
+        if not hmac.compare_digest(retained, content):
+            raise IntakeError("promotion staging verification failed")
+
+    def _table_exists(self, table: str) -> bool:
+        return self._db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+        ).fetchone() is not None
+
+    def _table_columns(self, table: str) -> set[str]:
+        if not self._table_exists(table):
+            return set()
+        return {
+            str(row["name"])
+            for row in self._db.execute(f"PRAGMA table_info({table})").fetchall()
+        }
+
+    def _reject_future_evidence_schema(self) -> None:
+        if self._table_exists("schema_metadata"):
+            row = self._db.execute(
+                "SELECT value FROM schema_metadata WHERE key = 'evidence_schema_version'"
+            ).fetchone()
+            if row is not None:
+                try:
+                    version = int(row["value"])
+                except (TypeError, ValueError) as error:
+                    raise IntakeError("evidence schema version is invalid") from error
+                if version > STORE_EVIDENCE_SCHEMA_VERSION:
+                    raise IntakeError("future evidence schema version is not supported")
+
+        versioned_tables = (
+            (
+                "routing_confirmations",
+                "envelope_version",
+                ROUTING_CONFIRMATION_ENVELOPE_VERSION,
+            ),
+            (
+                "promotion_intents",
+                "intent_version",
+                PROMOTION_INTENT_ENVELOPE_VERSION,
+            ),
+            (
+                "promotion_journal",
+                "event_version",
+                PROMOTION_JOURNAL_EVENT_VERSION,
+            ),
+            (
+                "promotion_recovery_records",
+                "record_version",
+                PROMOTION_RECOVERY_RECORD_VERSION,
+            ),
+            ("promotions", "evidence_version", PROMOTION_EVIDENCE_VERSION),
+            ("audit_events", "envelope_version", AUDIT_EVENT_ENVELOPE_VERSION),
+        )
+        for table, column, supported in versioned_tables:
+            if column not in self._table_columns(table):
+                continue
+            row = self._db.execute(
+                f"SELECT {column} AS version FROM {table} "
+                f"WHERE {column} > ? ORDER BY {column} DESC LIMIT 1",
+                (supported,),
+            ).fetchone()
+            if row is not None:
+                raise IntakeError(f"future {table} evidence version is not supported")
+
+    @staticmethod
+    def _envelope_bytes(row: sqlite3.Row, column: str, label: str) -> bytes:
+        value = row[column]
+        if isinstance(value, memoryview):
+            value = value.tobytes()
+        if not isinstance(value, bytes) or not value:
+            raise IntakeError(f"legacy {label} lacks complete canonical evidence")
+        return value
+
+    def _validated_audit_event(
+        self,
+        row: sqlite3.Row,
+        *,
+        expected_previous_sha256: str | None,
+    ) -> dict[str, object]:
+        envelope_bytes = self._envelope_bytes(row, "envelope_bytes", "audit event")
+        try:
+            envelope = json.loads(envelope_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            raise IntakeError("audit event envelope is unreadable") from error
+        if not isinstance(envelope, dict) or _canonical_json(envelope) != envelope_bytes:
+            raise IntakeError("audit event envelope is not canonical")
+        version = envelope.get("schemaVersion")
+        if isinstance(version, int) and version > AUDIT_EVENT_ENVELOPE_VERSION:
+            raise IntakeError("future audit event envelope is not supported")
+        if version != AUDIT_EVENT_ENVELOPE_VERSION:
+            raise IntakeError("legacy audit event lacks complete canonical evidence")
+        envelope_sha256 = _sha256_bytes(envelope_bytes)
+        if not hmac.compare_digest(str(row["envelope_sha256"] or ""), envelope_sha256):
+            raise IntakeError("audit event envelope integrity check failed")
+        event_id = str(envelope.get("eventId") or "")
+        seed = {key: value for key, value in envelope.items() if key != "eventId"}
+        if not hmac.compare_digest(event_id, _content_id("audit_", seed)):
+            raise IntakeError("audit event id validation failed")
+        actor = _actor_principal(envelope.get("actorPrincipal"))
+        occurred_at = _timestamp(envelope.get("occurredAt"), "audit occurredAt")
+        previous = envelope.get("previousEventSha256")
+        if previous is not None:
+            previous = _sha256_digest(previous, "previousEventSha256")
+        payload = envelope.get("payload")
+        if not isinstance(payload, dict):
+            raise IntakeError("audit event payload is invalid")
+        expected_columns = {
+            "event_uid": event_id,
+            "event_type": envelope.get("eventType"),
+            "entity_type": envelope.get("entityType"),
+            "entity_id": envelope.get("entityId"),
+            "actor": actor,
+            "created_at": occurred_at,
+            "previous_event_sha256": previous,
+            "envelope_version": AUDIT_EVENT_ENVELOPE_VERSION,
+            "envelope_sha256": envelope_sha256,
+            "payload_json": _canonical_json(payload).decode("utf-8").strip(),
+        }
+        for column, expected in expected_columns.items():
+            if row[column] != expected:
+                raise IntakeError("audit event metadata mismatch")
+        if previous != expected_previous_sha256:
+            raise IntakeError("audit event chain validation failed")
+        return {
+            "id": event_id,
+            "eventType": envelope["eventType"],
+            "entityType": envelope["entityType"],
+            "entityId": envelope["entityId"],
+            "actorPrincipal": actor,
+            "occurredAt": occurred_at,
+            "previousEventSha256": previous,
+            "envelopeSha256": envelope_sha256,
+            "payload": payload,
+        }
+
+    def _validated_audit_chain(self) -> list[dict[str, object]]:
+        previous: str | None = None
+        validated: list[dict[str, object]] = []
+        for row in self._db.execute("SELECT * FROM audit_events ORDER BY id").fetchall():
+            event = self._validated_audit_event(
+                row, expected_previous_sha256=previous
+            )
+            previous = str(event["envelopeSha256"])
+            validated.append(event)
+        return validated
+
+    def _validated_audit_records(self) -> list[dict[str, object]]:
+        events = self._validated_audit_chain()
+        confirmation_rows = self._db.execute(
+            "SELECT * FROM routing_confirmations ORDER BY case_version, id"
+        ).fetchall()
+        confirmations = {
+            str(item["id"]): item
+            for item in (
+                self._validated_confirmation_payload(row)
+                for row in confirmation_rows
+            )
+        }
+        promotion_rows = self._db.execute(
+            "SELECT * FROM promotions ORDER BY created_at, id"
+        ).fetchall()
+        promotions = {
+            str(item["id"]): item
+            for item in (
+                self._validated_promotion_payload(row) for row in promotion_rows
+            )
+        }
+        assigned_seen: set[str] = set()
+        promoted_seen: set[str] = set()
+        for event in events:
+            payload = event["payload"]
+            assert isinstance(payload, dict)
+            if event["eventType"] == "case_assigned":
+                confirmation_id = str(payload.get("routingConfirmationId") or "")
+                confirmation = confirmations.get(confirmation_id)
+                if confirmation is None:
+                    raise IntakeError("assignment audit references unknown confirmation")
+                if (
+                    event["entityType"] != "case"
+                    or event["entityId"] != confirmation["caseId"]
+                    or event["actorPrincipal"] != confirmation["actorPrincipal"]
+                    or event["occurredAt"] != confirmation["createdAt"]
+                    or payload.get("routingEnvelopeSha256")
+                    != confirmation["envelopeSha256"]
+                    or payload.get("routingEnvelope") != confirmation["envelope"]
+                    or payload.get("clientId") != confirmation["selectedClientId"]
+                    or payload.get("projectId") != confirmation["selectedProjectId"]
+                ):
+                    raise IntakeError("assignment audit evidence mismatch")
+                if confirmation_id in assigned_seen:
+                    raise IntakeError("duplicate assignment audit evidence")
+                assigned_seen.add(confirmation_id)
+            elif event["eventType"] == "case_promoted":
+                promotion_id = str(payload.get("promotionId") or "")
+                promotion = promotions.get(promotion_id)
+                if promotion is None:
+                    raise IntakeError("promotion audit references unknown promotion")
+                if (
+                    event["entityType"] != "case"
+                    or event["entityId"] != promotion["caseId"]
+                    or event["actorPrincipal"] != promotion["actorPrincipal"]
+                    or event["occurredAt"] != promotion["promotedAt"]
+                    or payload.get("promotionEvidenceSha256")
+                    != promotion["evidenceSha256"]
+                    or payload.get("canonicalPath") != promotion["canonicalPath"]
+                    or payload.get("manifestSha256") != promotion["manifestSha256"]
+                    or payload.get("routingConfirmationId")
+                    != promotion["confirmationId"]
+                    or payload.get("routingEnvelopeSha256")
+                    != promotion["confirmationEnvelopeSha256"]
+                ):
+                    raise IntakeError("promotion audit evidence mismatch")
+                if promotion_id in promoted_seen:
+                    raise IntakeError("duplicate promotion audit evidence")
+                promoted_seen.add(promotion_id)
+        if assigned_seen != set(confirmations):
+            raise IntakeError("routing confirmation lacks immutable assignment audit")
+        if promoted_seen != set(promotions):
+            raise IntakeError("promotion lacks immutable audit evidence")
+        return events
 
     def _catalog_version(self) -> list[list[str]]:
         return [
@@ -3653,137 +9253,6 @@ class MailStore:
                 else None
             ),
         }
-
-    def routing_context(self, message_id: str) -> dict[str, object]:
-        with self._lock:
-            try:
-                self._db.execute("BEGIN IMMEDIATE")
-                self._validate_integrity_state()
-                context = self._routing_context_in_transaction(message_id)
-                self._db.commit()
-            except BaseException:
-                self._db.rollback()
-                raise
-        return context
-
-    def assign_case(
-        self,
-        message_id: str,
-        *,
-        client_id: object,
-        project_id: object,
-        expected_version: object,
-        route_hash: object,
-        candidate_snapshot_sha256: object,
-        actor: str,
-    ) -> dict[str, object]:
-        principal = _actor_principal(actor)
-        client = _catalog_id(client_id, "cli")
-        project = _catalog_id(project_id, "prj")
-        if not isinstance(expected_version, int) or expected_version < 1:
-            raise IntakeError("expectedVersion must be a positive integer")
-        supplied_hash = str(route_hash or "")
-        supplied_candidate_hash = str(candidate_snapshot_sha256 or "")
-        if not SHA256_RE.fullmatch(supplied_hash):
-            raise IntakeError("routeHash must be a SHA-256 digest")
-        if not SHA256_RE.fullmatch(supplied_candidate_hash):
-            raise IntakeError("candidateSnapshotSha256 must be a SHA-256 digest")
-        with self._lock:
-            try:
-                self._db.execute("BEGIN IMMEDIATE")
-                self._validate_integrity_state()
-                context = self._routing_context_in_transaction(message_id)
-                if not hmac.compare_digest(supplied_hash, str(context["routeHash"])):
-                    raise IntakeError("routing evidence changed; reload before assigning")
-                if not hmac.compare_digest(
-                    supplied_candidate_hash, str(context["candidateSnapshotSha256"])
-                ):
-                    raise IntakeError("routing candidates changed; reload before assigning")
-                case = self._db.execute(
-                    "SELECT * FROM intake_cases WHERE message_id = ?", (message_id,)
-                ).fetchone()
-                if case is None:
-                    raise KeyError(message_id)
-                if case["status"] == "promoted":
-                    if case["client_id"] == client and case["project_id"] == project:
-                        result = self._case_payload(case)
-                        self._db.commit()
-                        return result
-                    raise IntakeError("a promoted case cannot be reassigned")
-                owner = self._db.execute(
-                    "SELECT client_id FROM projects WHERE id = ?", (project,)
-                ).fetchone()
-                if owner is None:
-                    raise KeyError(project)
-                if owner["client_id"] != client:
-                    raise IntakeError("project does not belong to the selected client")
-                if case["version"] != expected_version:
-                    raise IntakeError("case changed; reload before assigning")
-                now = utc_now()
-                confirmation = self._insert_routing_confirmation(
-                    case_id=str(case["id"]),
-                    message_id=message_id,
-                    case_version_before=expected_version,
-                    case_created_at=str(case["created_at"]),
-                    case_updated_at_before=str(case["updated_at"]),
-                    route_hash=supplied_hash,
-                    candidate_snapshot_sha256=supplied_candidate_hash,
-                    routing_evidence=context["routingEvidence"],
-                    client_id=client,
-                    project_id=project,
-                    actor=principal,
-                    created_at=now,
-                )
-                cursor = self._db.execute(
-                    """
-                    UPDATE intake_cases
-                       SET status = 'assigned', client_id = ?, project_id = ?, route_hash = ?,
-                           routing_confirmation_id = ?, routing_snapshot_sha256 = ?,
-                           version = version + 1, assigned_by = ?, updated_at = ?
-                     WHERE id = ? AND version = ? AND status IN ('needs_routing_review', 'assigned')
-                    """,
-                    (
-                        client,
-                        project,
-                        supplied_hash,
-                        confirmation["id"],
-                        confirmation["envelopeSha256"],
-                        principal,
-                        now,
-                        case["id"],
-                        expected_version,
-                    ),
-                )
-                if cursor.rowcount != 1:
-                    raise IntakeError("case changed; reload before assigning")
-                self._audit(
-                    "case_assigned",
-                    "case",
-                    str(case["id"]),
-                    principal,
-                    {
-                        "caseVersionBefore": expected_version,
-                        "caseVersionAfter": expected_version + 1,
-                        "clientId": client,
-                        "projectId": project,
-                        "routeHash": supplied_hash,
-                        "candidateSnapshotSha256": supplied_candidate_hash,
-                        "routingConfirmationId": confirmation["id"],
-                        "routingEnvelopeSha256": confirmation["envelopeSha256"],
-                        "routingEnvelope": confirmation["envelope"],
-                    },
-                    created_at=now,
-                )
-                self._validate_integrity_state()
-                updated = self._db.execute(
-                    "SELECT * FROM intake_cases WHERE id = ?", (case["id"],)
-                ).fetchone()
-                self._db.commit()
-            except BaseException:
-                self._db.rollback()
-                raise
-        assert updated is not None
-        return self._case_payload(updated)
 
     def _build_promotion_plan(
         self,
@@ -4555,7 +10024,7 @@ class MailStore:
 
     def _relative_entry_kind(self, relative: object) -> str:
         try:
-            parent_fd, name = self._open_relative_parent(relative, create=False)
+            parent_fd, name = self._open_promotion_parent(relative, create=False)
         except FileNotFoundError:
             return "missing"
         try:
@@ -5216,7 +10685,7 @@ class MailStore:
             expected_size=int(item["size"]),
             expected_mode=int(item["mode"]),
         )
-        parent_fd, name = self._open_relative_parent(staging_path, create=False)
+        parent_fd, name = self._open_promotion_parent(staging_path, create=False)
         try:
             self._promotion_boundary("before_verified_stage_unlink", intent_id)
             os.unlink(name, dir_fd=parent_fd)
@@ -5241,7 +10710,7 @@ class MailStore:
                 expected_size=int(item["size"]),
                 expected_mode=int(item["mode"]),
             )
-            destination_fd, _destination_name = self._open_relative_parent(
+            destination_fd, _destination_name = self._open_promotion_parent(
                 final_path, create=False
             )
             try:
@@ -5260,10 +10729,10 @@ class MailStore:
             expected_size=int(item["size"]),
             expected_mode=int(item["mode"]),
         )
-        source_fd, source_name = self._open_relative_parent(
+        source_fd, source_name = self._open_promotion_parent(
             staging_path, create=False
         )
-        destination_fd, destination_name = self._open_relative_parent(
+        destination_fd, destination_name = self._open_promotion_parent(
             final_path, create=True, intent_id=intent_id
         )
         try:
@@ -5326,7 +10795,7 @@ class MailStore:
                 path = path.parent
         for directory in sorted(directories, key=lambda value: len(value.parts), reverse=True):
             try:
-                parent_fd, name = self._open_relative_parent(
+                parent_fd, name = self._open_promotion_parent(
                     str(directory), create=False
                 )
             except (FileNotFoundError, IntakeError):
@@ -5368,10 +10837,10 @@ class MailStore:
         elif final_kind == "missing":
             if self._relative_entry_kind(staging_mail) != "directory":
                 raise IntakeError("promotion staging mail directory is missing")
-            source_fd, source_name = self._open_relative_parent(
+            source_fd, source_name = self._open_promotion_parent(
                 staging_mail, create=False
             )
-            destination_fd, destination_name = self._open_relative_parent(
+            destination_fd, destination_name = self._open_promotion_parent(
                 final_mail, create=True, intent_id=intent_id
             )
             try:
@@ -5416,7 +10885,7 @@ class MailStore:
             )
         finally:
             os.close(final_directory_fd)
-        final_parent_fd, _final_name = self._open_relative_parent(
+        final_parent_fd, _final_name = self._open_promotion_parent(
             final_mail, create=False
         )
         try:
@@ -6074,10 +11543,10 @@ class MailStore:
                 )
         finally:
             os.close(original_fd)
-        source_fd, source_name = self._open_relative_parent(
+        source_fd, source_name = self._open_promotion_parent(
             original_path, create=False
         )
-        destination_fd, destination_name = self._open_relative_parent(
+        destination_fd, destination_name = self._open_promotion_parent(
             quarantine_path, create=True
         )
         try:
@@ -6885,25 +12354,6 @@ class MailStore:
 
         self._validated_audit_records()
 
-    def promote_case(
-        self,
-        message_id: str,
-        *,
-        expected_version: object,
-        routing_confirmation_id: object,
-        routing_snapshot_sha256: object,
-        actor: str,
-    ) -> dict[str, object]:
-        with self._publication_lease():
-            self._reconcile_promotion_recovery_records()
-            return self._promote_case_under_publication_lease(
-                message_id,
-                expected_version=expected_version,
-                routing_confirmation_id=routing_confirmation_id,
-                routing_snapshot_sha256=routing_snapshot_sha256,
-                actor=actor,
-            )
-
     def _promote_case_under_publication_lease(
         self,
         message_id: str,
@@ -7086,132 +12536,11 @@ class MailStore:
                 "routingConfirmation": confirmation,
             }
 
-    def mailbox_state(self, mailbox_id: str) -> dict[str, object] | None:
-        with self._lock:
-            row = self._db.execute(
-                "SELECT * FROM mailbox_state WHERE mailbox_id = ?", (mailbox_id,)
-            ).fetchone()
-        return dict(row) if row is not None else None
-
-    def provider_cursor(self, provider: str, account_id: str) -> str | None:
-        with self._lock:
-            row = self._db.execute(
-                "SELECT cursor FROM provider_cursors WHERE provider = ? AND account_id = ?",
-                (provider, account_id),
-            ).fetchone()
-        return str(row["cursor"]) if row is not None and row["cursor"] is not None else None
-
-    def set_provider_cursor(
-        self,
-        provider: str,
-        account_id: str,
-        *,
-        cursor: str | None,
-        error: str | None,
-    ) -> None:
-        with self._lock, self._db:
-            self._db.execute(
-                """
-                INSERT INTO provider_cursors (
-                    provider, account_id, cursor, last_sync_at, last_error
-                ) VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(provider, account_id) DO UPDATE SET
-                    cursor = excluded.cursor,
-                    last_sync_at = excluded.last_sync_at,
-                    last_error = excluded.last_error
-                """,
-                (provider, account_id, cursor, utc_now(), error),
-            )
-
-    def status(self) -> dict[str, object]:
-        with self._lock:
-            self._validate_integrity_state()
-            message_count = int(
-                self._db.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
-            )
-            new_count = int(
-                self._db.execute(
-                    "SELECT COUNT(*) FROM messages WHERE status = 'new'"
-                ).fetchone()[0]
-            )
-            rejected_count = int(
-                self._db.execute("SELECT COUNT(*) FROM rejections").fetchone()[0]
-            )
-            needs_routing_count = int(
-                self._db.execute(
-                    "SELECT COUNT(*) FROM intake_cases WHERE status = 'needs_routing_review'"
-                ).fetchone()[0]
-            )
-            queued_index_count = int(
-                self._db.execute(
-                    "SELECT COUNT(*) FROM committed_evidence_index_queue "
-                    "WHERE status = 'queued'"
-                ).fetchone()[0]
-            )
-            state_rows = self._db.execute(
-                "SELECT * FROM mailbox_state ORDER BY mailbox_id"
-            ).fetchall()
-            provider_rows = self._db.execute(
-                "SELECT * FROM provider_cursors ORDER BY provider, account_id"
-            ).fetchall()
-        return {
-            "messageCount": message_count,
-            "newCount": new_count,
-            "rejectedCount": rejected_count,
-            "needsRoutingCount": needs_routing_count,
-            "queuedIndexCount": queued_index_count,
-            "mailboxes": [dict(row) for row in state_rows],
-            "providerCursors": [dict(row) for row in provider_rows],
-        }
-
-    def record_rejection(
-        self,
-        mailbox_id: str,
-        *,
-        uid_validity: int,
-        uid: int,
-        reason: str,
-        size: int | None,
-    ) -> None:
-        with self._lock, self._db:
-            self._db.execute(
-                """
-                INSERT INTO rejections (
-                    mailbox_id, uid_validity, uid, reason, size, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(mailbox_id, uid_validity, uid) DO UPDATE SET
-                    reason = excluded.reason,
-                    size = excluded.size
-                """,
-                (mailbox_id, uid_validity, uid, reason[:300], size, utc_now()),
-            )
-
-    def set_mailbox_state(
-        self,
-        mailbox_id: str,
-        *,
-        uid_validity: int | None,
-        last_uid: int,
-        error: str | None,
-    ) -> None:
-        with self._lock, self._db:
-            self._db.execute(
-                """
-                INSERT INTO mailbox_state (
-                    mailbox_id, uid_validity, last_uid, last_sync_at, last_error
-                ) VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(mailbox_id) DO UPDATE SET
-                    uid_validity = excluded.uid_validity,
-                    last_uid = excluded.last_uid,
-                    last_sync_at = excluded.last_sync_at,
-                    last_error = excluded.last_error
-                """,
-                (mailbox_id, uid_validity, last_uid, utc_now(), error),
-            )
 
 
 def sync_provider_once(store: MailStore, provider: MailProvider) -> dict[str, object]:
     cursor = store.provider_cursor(provider.provider, provider.account_id)
+    persisted_error_frontier = False
     try:
         batch = provider.fetch(cursor)
         synced = 0
@@ -7228,6 +12557,15 @@ def sync_provider_once(store: MailStore, provider: MailProvider) -> dict[str, ob
                 duplicates += 1
             else:
                 synced += 1
+        if batch.error:
+            store.set_provider_cursor(
+                provider.provider,
+                provider.account_id,
+                cursor=batch.cursor,
+                error=batch.error,
+            )
+            persisted_error_frontier = True
+            raise ProviderError(batch.error)
         store.set_provider_cursor(
             provider.provider,
             provider.account_id,
@@ -7243,12 +12581,13 @@ def sync_provider_once(store: MailStore, provider: MailProvider) -> dict[str, ob
             "cursor": batch.cursor,
         }
     except Exception as error:
-        store.set_provider_cursor(
-            provider.provider,
-            provider.account_id,
-            cursor=cursor,
-            error=str(error)[:300],
-        )
+        if not persisted_error_frontier:
+            store.set_provider_cursor(
+                provider.provider,
+                provider.account_id,
+                cursor=cursor,
+                error=str(error)[:300],
+            )
         raise
 
 
@@ -7289,11 +12628,57 @@ def imap_config_from_env(env: dict[str, str] | None = None) -> ImapConfig | None
     return ImapConfig(host, port, username, password, mailbox, timeout)
 
 
+def _imap_uint(value: object, context: str) -> int:
+    if isinstance(value, bytes):
+        try:
+            text = value.decode("ascii")
+        except UnicodeDecodeError as error:
+            raise IntakeError(f"{context} is malformed") from error
+    elif isinstance(value, str):
+        text = value
+    else:
+        raise IntakeError(f"{context} is malformed")
+    if re.fullmatch(r"[0-9]{1,10}", text) is None:
+        raise IntakeError(f"{context} is malformed")
+    number = int(text)
+    if not 1 <= number <= IMAP_MAX_UID:
+        raise IntakeError(f"{context} is outside the RFC UID range")
+    return number
+
+
+def _parse_imap_search(
+    values: object,
+) -> tuple[list[int], list[str], int]:
+    valid: set[int] = set()
+    invalid_fingerprints: list[str] = []
+    invalid_count = 0
+    if not isinstance(values, (list, tuple)):
+        material = f"container:{type(values).__name__}".encode("utf-8")
+        return [], [hashlib.sha256(material).hexdigest()], 1
+    for value in values:
+        if not isinstance(value, bytes):
+            invalid_count += 1
+            material = f"item:{type(value).__name__}".encode("utf-8")
+            fingerprint = hashlib.sha256(material).hexdigest()
+            if fingerprint not in invalid_fingerprints and len(invalid_fingerprints) < 20:
+                invalid_fingerprints.append(fingerprint)
+            continue
+        for token in value.split():
+            try:
+                valid.add(_imap_uint(token, "IMAP SEARCH UID"))
+            except IntakeError:
+                invalid_count += 1
+                fingerprint = hashlib.sha256(token).hexdigest()
+                if fingerprint not in invalid_fingerprints and len(invalid_fingerprints) < 20:
+                    invalid_fingerprints.append(fingerprint)
+    return sorted(valid), invalid_fingerprints, invalid_count
+
+
 def _uid_validity(client: imaplib.IMAP4_SSL) -> int:
     status, values = client.response("UIDVALIDITY")
     if status != "UIDVALIDITY" or not values:
         raise IntakeError("IMAP server did not provide UIDVALIDITY")
-    return int(values[0])
+    return _imap_uint(values[0], "IMAP UIDVALIDITY")
 
 
 def _fetch_size(client: imaplib.IMAP4_SSL, uid: int) -> int:
@@ -7337,6 +12722,11 @@ def sync_imap_once(
     synced = 0
     skipped_large = 0
     skipped_invalid = 0
+    resolved_gaps = 0
+    vanished_gaps = 0
+    malformed_uid_tokens = 0
+    malformed_fingerprints: list[str] = []
+    integrity_barrier_uid: int | None = None
     mode = "bootstrap"
     try:
         client.login(config.username, config.password)
@@ -7345,58 +12735,213 @@ def sync_imap_once(
             raise IntakeError("could not open configured IMAP mailbox")
         validity = _uid_validity(client)
         prior_validity = state.get("uid_validity")
-        prior_uid = int(state.get("last_uid") or 0)
-        cursor_valid = prior_validity == validity and prior_uid > 0
-        mode = "delta" if cursor_valid else "bootstrap"
-        search_args = ("UID", f"{prior_uid + 1}:*") if cursor_valid else ("ALL",)
-        search_status, values = client.uid("SEARCH", None, *search_args)
-        if search_status != "OK":
-            raise IntakeError("IMAP UID search failed")
-        raw_uids = values[0].split() if values and isinstance(values[0], bytes) else []
-        uids = [int(value) for value in raw_uids]
-        if not cursor_valid:
-            uids = uids[-MAX_FETCH_PER_SYNC:]
+        stored_uid = int(state.get("last_uid") or 0)
+        prior_generation = int(state.get("cursor_generation") or 0)
+        prior_complete = bool(state.get("bootstrap_complete"))
+        prior_reconcile = bool(state.get("reconcile_required"))
+        cursor_valid = prior_generation >= IMAP_INITIAL_CURSOR_GENERATION and (
+            prior_validity == validity
+        )
+        if cursor_valid:
+            generation = prior_generation
+            prior_uid = stored_uid
         else:
-            uids = uids[:MAX_FETCH_PER_SYNC]
-        max_uid = prior_uid if cursor_valid else 0
-        for uid in uids:
-            size = _fetch_size(client, uid)
+            generation = max(IMAP_INITIAL_CURSOR_GENERATION, prior_generation + 1)
+            prior_uid = 0
+            prior_complete = False
+            prior_reconcile = True
+        if prior_validity is not None and prior_validity != validity:
+            store.retire_imap_uidvalidity(config.mailbox_id, validity)
+        mode = "delta" if cursor_valid and prior_complete else "bootstrap"
+
+        def remember_malformed(fingerprints: list[str], count: int) -> None:
+            nonlocal malformed_uid_tokens
+            malformed_uid_tokens += count
+            for fingerprint in fingerprints:
+                if (
+                    fingerprint not in malformed_fingerprints
+                    and len(malformed_fingerprints) < 20
+                ):
+                    malformed_fingerprints.append(fingerprint)
+
+        def queue_failure(
+            uid: int,
+            reason: str,
+            *,
+            size: int | None = None,
+            permanent: bool = False,
+        ) -> dict[str, object]:
+            return store.record_imap_failure(
+                config.mailbox_id,
+                uid_validity=validity,
+                uid=uid,
+                reason=reason,
+                size=size,
+                permanent=permanent,
+            )
+
+        def process_uid(uid: int, *, retry: bool) -> str:
+            nonlocal synced, skipped_large, skipped_invalid, resolved_gaps
+            try:
+                size = _fetch_size(client, uid)
+            except (IntakeError, OSError, imaplib.IMAP4.error) as error:
+                queue_failure(uid, f"size fetch failed: {error}")
+                return "failed"
             if size < 1 or size > MAX_RAW_BYTES:
+                reason = "message size is outside the intake limit"
                 skipped_large += 1
+                queue_failure(uid, reason, size=size, permanent=True)
                 store.record_rejection(
                     config.mailbox_id,
                     uid_validity=validity,
                     uid=uid,
-                    reason="message size is outside the intake limit",
+                    reason=reason,
                     size=size,
                 )
-                max_uid = max(max_uid, uid)
-                continue
-            raw = _fetch_raw(client, uid)
+                return "failed"
             try:
-                store.ingest(
+                raw = _fetch_raw(client, uid)
+            except (IntakeError, OSError, imaplib.IMAP4.error) as error:
+                queue_failure(uid, f"raw fetch failed: {error}", size=size)
+                return "failed"
+            try:
+                result = store.ingest(
                     raw,
                     source="imap",
                     mailbox_id=config.mailbox_id,
                     uid_validity=validity,
                     uid=uid,
                 )
-                synced += 1
+            except EvidenceReplayRequired as error:
+                queue_failure(uid, f"evidence replay required: {error}", size=size)
+                return "integrity_pending"
             except IntakeError as error:
+                reason = f"message rejected: {error}"
                 skipped_invalid += 1
+                queue_failure(uid, reason, size=size, permanent=True)
                 store.record_rejection(
                     config.mailbox_id,
                     uid_validity=validity,
                     uid=uid,
-                    reason=f"message rejected: {error}",
+                    reason=reason,
                     size=size,
                 )
+                return "failed"
+            if not result["duplicate"]:
+                synced += 1
+            if retry and store.mark_imap_uid_status(
+                config.mailbox_id,
+                uid_validity=validity,
+                uid=uid,
+                status="resolved",
+                reason="exact evidence replay completed",
+            ):
+                resolved_gaps += 1
+            return "complete"
+
+        pending_before_search = store.pending_imap_uids(
+            config.mailbox_id,
+            validity,
+            limit=IMAP_MAX_UNRESOLVED_PER_SYNC,
+        )
+        for gap in pending_before_search:
+            uid = int(gap["uid"])
+            try:
+                retry_status, retry_values = client.uid(
+                    "SEARCH", None, "UID", str(uid)
+                )
+                if retry_status != "OK":
+                    raise IntakeError(f"IMAP UID {uid} re-search failed")
+                retry_uids, retry_invalid, retry_invalid_count = _parse_imap_search(
+                    retry_values
+                )
+            except (IntakeError, OSError, imaplib.IMAP4.error) as error:
+                queue_failure(uid, f"UID re-search failed: {error}")
+                continue
+            remember_malformed(retry_invalid, retry_invalid_count)
+            if retry_invalid_count and uid not in retry_uids:
+                queue_failure(uid, "UID re-search returned malformed evidence")
+                continue
+            if uid not in retry_uids:
+                if store.mark_imap_uid_status(
+                    config.mailbox_id,
+                    uid_validity=validity,
+                    uid=uid,
+                    status="vanished",
+                    reason="UID no longer exists in the selected mailbox",
+                ):
+                    vanished_gaps += 1
+                continue
+            outcome = process_uid(uid, retry=True)
+            if outcome == "integrity_pending":
+                integrity_barrier_uid = (
+                    uid
+                    if integrity_barrier_uid is None
+                    else min(integrity_barrier_uid, uid)
+                )
+
+        all_mail_reconcile = not cursor_valid or prior_reconcile
+        search_args = (
+            ("ALL",)
+            if all_mail_reconcile
+            else ("UID", f"{prior_uid + 1}:*")
+        )
+        search_status, values = client.uid("SEARCH", None, *search_args)
+        if search_status != "OK":
+            raise IntakeError("IMAP UID search failed")
+        searched_uids, invalid_fingerprints, invalid_count = _parse_imap_search(values)
+        remember_malformed(invalid_fingerprints, invalid_count)
+        if not all_mail_reconcile:
+            searched_uids = [uid for uid in searched_uids if uid > prior_uid]
+        tracked_uids = store.imap_tracked_uids(config.mailbox_id, validity)
+        candidate_uids = [uid for uid in searched_uids if uid not in tracked_uids]
+        uids = candidate_uids[:MAX_FETCH_PER_SYNC]
+        max_uid = prior_uid if cursor_valid else 0
+        for uid in uids:
+            outcome = process_uid(uid, retry=False)
+            if outcome == "integrity_pending":
+                integrity_barrier_uid = (
+                    uid
+                    if integrity_barrier_uid is None
+                    else min(integrity_barrier_uid, uid)
+                )
             max_uid = max(max_uid, uid)
+        reconcile_required = (
+            malformed_uid_tokens > 0
+            or integrity_barrier_uid is not None
+            or (all_mail_reconcile and len(candidate_uids) > MAX_FETCH_PER_SYNC)
+        )
+        if not reconcile_required and len(candidate_uids) <= MAX_FETCH_PER_SYNC:
+            max_uid = max(max_uid, max(searched_uids, default=max_uid))
+        if integrity_barrier_uid is not None:
+            max_uid = min(max_uid, integrity_barrier_uid - 1)
+        bootstrap_complete = (
+            not reconcile_required
+            and (mode == "delta" or len(candidate_uids) <= MAX_FETCH_PER_SYNC)
+        )
+        if malformed_uid_tokens:
+            store.record_imap_search_anomaly(
+                config.mailbox_id, validity, malformed_fingerprints
+            )
+        gap_counts = store.imap_gap_counts(config.mailbox_id, validity)
+        pending_count = gap_counts.get("pending", 0)
+        quarantined_count = gap_counts.get("quarantined", 0)
+        health_errors: list[str] = []
+        if malformed_uid_tokens:
+            health_errors.append(f"{malformed_uid_tokens} malformed UID token(s)")
+        if pending_count:
+            health_errors.append(f"{pending_count} unresolved UID(s)")
+        if quarantined_count:
+            health_errors.append(f"{quarantined_count} quarantined UID(s)")
+        health_error = "; ".join(health_errors) or None
         store.set_mailbox_state(
             config.mailbox_id,
             uid_validity=validity,
             last_uid=max_uid,
-            error=None,
+            cursor_generation=generation,
+            bootstrap_complete=bootstrap_complete,
+            reconcile_required=reconcile_required,
+            error=health_error,
         )
         return {
             "mode": mode,
@@ -7405,12 +12950,21 @@ def sync_imap_once(
             "skippedInvalid": skipped_invalid,
             "lastUid": max_uid,
             "uidValidity": validity,
+            "healthy": health_error is None,
+            "unresolvedUids": pending_count,
+            "quarantinedUids": quarantined_count,
+            "resolvedUids": resolved_gaps,
+            "vanishedUids": vanished_gaps,
+            "malformedUidTokens": malformed_uid_tokens,
         }
     except Exception as error:
         store.set_mailbox_state(
             config.mailbox_id,
             uid_validity=int(state["uid_validity"]) if state.get("uid_validity") is not None else None,
             last_uid=int(state.get("last_uid") or 0),
+            cursor_generation=int(state.get("cursor_generation") or 0),
+            bootstrap_complete=bool(state.get("bootstrap_complete")),
+            reconcile_required=bool(state.get("reconcile_required")),
             error=str(error)[:300],
         )
         raise

@@ -1,8 +1,8 @@
 # Factory Intake Architecture
 
-**Status:** design of record; Slices A and B implemented and live at `e85da0fb`
+**Status:** design of record; integrated evidence/promotion candidate source-verified, not deployed
 
-**Date:** 2026-07-13
+**Date:** 2026-07-14
 
 **Scope:** mailbox event to reviewed engineering evidence; deterministic CAD begins only after approval
 
@@ -454,6 +454,28 @@ Quotation stays a planned downstream state until customer pricing rules, templat
 | GBrain | Japanese lexical+dense recall, metadata isolation, deletion proof |
 | CAD | dimensional and topology verification; no false manufacturing-ready |
 | Operations | restart, retry, backup, restore, and audit replay proof |
+
+### 11.1 Immutable evidence failure operations
+
+The initial receipt path publishes owner-only `0400`, single-link leaves through
+descriptor-relative no-replace rename. Canonical identity, ownership, mode, and
+link count are checked before and after every validation read and once more in
+the final pre-commit pass. A reachable replacement race rolls back the database
+transaction and cannot report ingest success. Exact retries adopt byte-identical
+hidden or canonical retained bytes without online unlink.
+
+Retained unreferenced bytes are bounded by count and bytes, surfaced in status,
+and make readiness fail at warning thresholds before the hard admission cap or
+free-space reserve is reached. Removal is an offline operation: stop the service,
+hold its exclusive maintenance lease, take the standard verified backup, and
+require the current database and byte-hashed inventory to match the report in
+that archive. Only then may the utility unlink unreferenced entries.
+
+This is not protection from arbitrary code running under the service UID.
+Same-UID arbitrary execution is full service compromise because it can alter
+process memory, open descriptors, SQLite, and the evidence volume. The race
+checks cover unprivileged path attacks and reachable validation windows; the
+container and host execution boundary must prevent service-UID compromise.
 
 ## 12. Research basis
 

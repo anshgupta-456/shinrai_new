@@ -27,11 +27,18 @@ release is an intake and filing foundation, not a production CAD system.
   metadata-fenced evidence records.
 - Promotion is crash-atomic: business state and queue publication cannot expose a
   partially promoted attachment.
+- The evidence frontier and crash-atomic promotion schema now converge at
+  integrated schema v4. Exact released-main, v0, v1, v2, and integrated stores
+  migrate fail-closed; only committed promotion evidence is visible to indexers.
+- Online evidence publication is append-only and capacity-bounded. Orphan
+  inspection and removal require a quiesced service and a matching verified
+  backup inventory.
 - English-only and Japanese-only product modes remain explicit.
 
 ## Verification Completed
 
-- Factory Python mail, routing, and promotion suite: 72 passed.
+- Factory Python mail, routing, migration, recovery, and promotion suite:
+  180 passed.
 - Factory deployment/helper Node suite: 13 passed.
 - Operator verifier: 6 passed.
 - Core auth boundary focused gate: passed.
@@ -47,7 +54,7 @@ browser acceptance pass.
 
 | Gate | Current state | Acceptance requirement |
 | --- | --- | --- |
-| Evidence frontier integration | The independently accepted evidence branch conflicts semantically with the accepted promotion schema and is not merged. | One combined schema and migration, committed-only queue semantics, provenance tests, and an independent rereview. |
+| Evidence frontier integration | Implemented in the integration candidate: combined v4 schema, exact released-main migration, committed-only queue semantics, append-only orphan policy, and adversarial recovery tests pass. It is not merged or deployed. | Independent rereview of this exact candidate and merge only after no P0/P1/P2 findings. |
 | Human approval signer | Rejected: a Basic Auth principal can be remapped through mutable ACL state, and export checks do not bind all routing/promotion actors. | Immutable human principal, isolated signer, complete source/evidence hash binding, revocation tests, and cross-actor export validation. |
 | Release hardening | Rejected: locale/string compatibility, global raw-path ordering, and BOM preservation defects remain. | Fix all three findings and rerun backup, rollback, migration, and strict-v3 compatibility tests. |
 | CI release gate | Focused corrections pass, but the full Core, Factory, hosted, and browser matrix was not completed or committed. | One reproducible required workflow on the exact release SHA, including failure-identity tests. |
@@ -59,10 +66,11 @@ browser acceptance pass.
 
 ## Delivery Sequence
 
-1. Combine evidence provenance and crash-atomic promotion into one reviewed schema.
+1. Independently review and merge the combined evidence/provenance and
+   crash-atomic promotion schema.
 2. Replace mutable operator identity with an isolated, immutable approval signer.
 3. Repair release hardening and make the exact-SHA CI matrix mandatory.
-4. Deploy that SHA to the canonical workstation; prove backup, restore, rollback,
+4. Deploy the accepted SHA to the canonical workstation; prove backup, restore, rollback,
    desktop/mobile, English/Japanese, and live mailbox behavior.
 5. Activate GBrain v2 indexing and page-ordered document review with labeled
    routing and extraction gates.

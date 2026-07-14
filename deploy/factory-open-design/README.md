@@ -102,9 +102,34 @@ state and generated projects remain in the isolated `/app/.od` volume.
 
 The deploy command applies the reviewed edition patches in order, runs the mail evidence contract tests, and takes verified snapshots before and after a redeploy. The
 daily campus backup runs the installed `factory-open-design-backup.sh` hook,
-which briefly pauses the design and mail services, archives both data volumes,
+which briefly pauses the design service, stops the mail service, archives both data volumes,
 validates both extracted SQLite databases, and stages the archive under
 `/home/dev/.shinrai/db-snapshots/` for both restic repositories.
+
+### Immutable evidence orphan operations
+
+Initial evidence publication is append-only while the service is online. A
+crash can retain a hidden prepublication leaf or an unreferenced canonical leaf.
+Exact retries adopt byte-identical retained bytes; the online path never removes
+unreferenced evidence.
+
+`GET /v1/status` exposes the bounded orphan inventory and configured limits.
+`GET /ready` returns `503 orphan_pressure` at warning thresholds or for an
+unsafe or incomplete inventory, before another write reaches the hard cap.
+`/health` remains a liveness probe.
+
+Run maintenance only through the workstation wrapper:
+
+```bash
+bash ops/ws-factory-mail-orphans.sh inspect
+bash ops/ws-factory-mail-orphans.sh reconcile
+```
+
+Both commands stop the mail container and require the service-lifetime offline
+lease. `reconcile` first creates the normal verified backup, then requires the
+live database fingerprint and every orphan path, size, and SHA-256 to match its
+archived inventory. It removes only unreferenced entries. Any mismatch fails
+closed and requires a new backup before retry.
 
 The public edge terminates at Caddy, which requires Basic Auth and injects the
 daemon token. It is the only supported ingress; the internal daemon has no
