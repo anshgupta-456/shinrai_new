@@ -1,3 +1,6 @@
+# DEPRECATED: superseded by SHINRAI Benchmark Suite v2
+# (projects/shinrai/factory/benchmark/ -- see docs/MIGRATION.md). v2's geometry_prf
+# metric imports this module's score_geometry; prefer `ops/ws-factory-bench-v2.sh`.
 """FACTORY official benchmark — the reproducible, production-oriented eval framework.
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社

@@ -52,6 +52,8 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--mode", choices=["offline_pred", "vision_eud", "full"], default=None,
                     help="override pipeline.mode")
     rp.add_argument("--pred-dir", default=None, help="predictions dir for mode=offline_pred")
+    rp.add_argument("--job-dir", default=None, help="captured-job dir for mode=full (offline replay)")
+    rp.add_argument("--capture-dir", default=None, help="save live Factory jobs here (mode=full) for later replay")
     rp.add_argument("--model", default=None, help="model registry key (override models.default)")
     rp.add_argument("--only", default="", help="comma list of dataset keys (override datasets.enabled)")
     rp.add_argument("--limit", type=int, default=None, help="cap samples per dataset")
@@ -128,7 +130,8 @@ def cmd_run(args: argparse.Namespace) -> int:
     cfg = load_config(args.config, *args.override)
     only = [k.strip() for k in args.only.split(",") if k.strip()] or None
     outcome = run_benchmark(
-        cfg, mode=args.mode, pred_dir=args.pred_dir, model=args.model,
+        cfg, mode=args.mode, pred_dir=args.pred_dir, job_dir=args.job_dir,
+        capture_dir=args.capture_dir, model=args.model,
         name=args.name, limit=args.limit, datasets=only,
         do_preflight=not args.no_preflight,
     )
@@ -154,9 +157,14 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
     from .reporting.report import report_from_experiment, write_reports
     cfg = load_config(args.config, *args.override)
     run_dir = args.experiment
+    if not (Path(run_dir) / "metrics.json").is_file():
+        print(f"not an experiment dir (no metrics.json): {run_dir}", file=sys.stderr)
+        return 2
     report = report_from_experiment(run_dir, cfg)
     rendered = {"md": report.to_markdown, "json":
                 lambda: json.dumps(report.to_json(), indent=2, ensure_ascii=False),

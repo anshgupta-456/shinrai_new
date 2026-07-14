@@ -1,0 +1,24 @@
+# =============================================================================
+# Factory RELEASE-GATE policy — layer on top of default.yaml (+ ws.yaml) for the
+# full customer-corpus gate run:
+#   python -m shinrai_bench run --mode full --only ai_test_pdf \
+#     --override config/ws.yaml --override config/factory-release.yaml
+#
+# This is the v2 equivalent of the v1 ws-factory-pixelrag-tier-eval.sh gate:
+# full corpus coverage + per-tier quote-ready floors + ZERO false-ready — but now
+# config-driven and enforced by the reporting gate's exit code (see docs/MIGRATION.md).
+# =============================================================================
+
+evaluation:
+  thresholds:
+    # the AIテストデータ tier bar (簡単/普通/複雑) carried from the v1 gate.
+    tier_ready_floors:
+      easy: 0.80
+      standard: 0.60
+      complex: 0.40
+  gate:
+    # promote the release-critical checks to hard blockers (non-zero exit for CI).
+    block_on: ["false_ready", "infra_error_rate", "tier_ready", "coverage"]
+    # the full customer corpus is 69 PDFs; a short/partial run must not pass.
+    # Override with FACTORY_EXPECTED_CORPUS_SIZE via the ops wrapper for other corpora.
+    require_total: 69

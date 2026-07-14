@@ -18,7 +18,6 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any
 
 from .config import Config
@@ -27,8 +26,8 @@ from .datasets.registry import load_enabled
 from .experiment import Experiment, create_experiment
 from .logging_setup import JsonlSink, setup_logging
 from .metrics.base import Metric, aggregate_metrics, build_metrics
-from .pipeline.base import SkipSample, Stage, StageContext, StageError
-from .pipeline.stages import STAGE_REGISTRY
+from .pipeline.base import Stage, StageContext, StageError
+from .pipeline.stages import MODE_STAGES, STAGE_REGISTRY
 from .records import SampleResult, StageResult
 from .status import SampleStatus
 from .summary import summarize
@@ -52,13 +51,18 @@ class RunOutcome:
 
 def _apply_cli_overrides(cfg: Config, *, mode: str | None, pred_dir: str | None,
                          model: str | None, limit: int | None,
-                         datasets: list[str] | None) -> None:
+                         datasets: list[str] | None, job_dir: str | None = None,
+                         capture_dir: str | None = None) -> None:
     """Fold CLI flags into the effective config so the snapshot reflects the real run."""
     raw = cfg.raw
     if mode:
         raw.setdefault("pipeline", {})["mode"] = mode
     if pred_dir:
         raw.setdefault("pipeline", {}).setdefault("offline", {})["pred_dir"] = str(pred_dir)
+    if job_dir:
+        raw.setdefault("pipeline", {}).setdefault("full", {})["job_dir"] = str(job_dir)
+    if capture_dir:
+        raw.setdefault("pipeline", {}).setdefault("full", {})["capture_dir"] = str(capture_dir)
     if model:
         raw.setdefault("models", {})["default"] = model
     if limit is not None:
@@ -68,9 +72,10 @@ def _apply_cli_overrides(cfg: Config, *, mode: str | None, pred_dir: str | None,
 
 
 def build_pipeline(cfg: Config) -> list[Stage]:
-    """Instantiate the stages named in ``pipeline.stages`` that are implemented
-    (unknown / not-yet-built stages are silently skipped — forward compatible)."""
-    order = cfg.get("pipeline.stages") or ["ocr", "vision_eud"]
+    """Instantiate the stages for the active mode (``MODE_STAGES``), skipping any
+    not-yet-built stage — forward compatible."""
+    mode = str(cfg.get("pipeline.mode") or "vision_eud")
+    order = MODE_STAGES.get(mode) or cfg.get("pipeline.stages") or ["ocr", "vision_eud"]
     return [STAGE_REGISTRY[name]() for name in order if name in STAGE_REGISTRY]
 
 
@@ -169,31 +174,44 @@ def run_sample(sample: Sample, dataset: Dataset, cfg: Config, exp: Experiment,
         pred_path = out_dir / "prediction.json"
         pred_path.write_text(json.dumps(pred, ensure_ascii=False, indent=2), encoding="utf-8")
         res.output_path = str(pred_path.relative_to(exp.run_dir))
-        if res.status == SampleStatus.PASS and metrics and sample.golden is not None:
-            # full-pipeline artifacts (job/verify_report) attach to context in Phase 7
-            context = {k: v for k, v in ctx.artifacts.items() if k in ("job", "verify_report")}
-            _score_metrics(res, sample, dataset, pred, metrics, context=context, logger=logger)
+    # Score a PASS sample when there is something to score: a prediction (offline/
+    # vision) OR a full-pipeline job. Do NOT require a labeled golden — the real
+    # customer manifest is unlabeled, yet geometry_honesty / pipeline_outcome read the
+    # JOB (missing-STEP, not-quote-ready, verify score, ready/clarify bucket) and MUST
+    # still run there, or the release gate goes vacuous on exactly the data it guards.
+    # Metrics that need a golden (eud_facets/geometry_prf) self-skip on an empty one
+    # and are only ever in a labeled dataset's applicable list anyway.
+    if res.status == SampleStatus.PASS and metrics:
+        job = ctx.artifacts.get("job")
+        if pred is not None or job is not None:
+            context = {"job": job} if job is not None else {}
+            _score_metrics(res, sample, dataset, pred or {}, metrics, context=context, logger=logger)
     res.stop_clock()
     return res
 
 
 def run_benchmark(cfg: Config, *, mode: str | None = None, pred_dir: str | None = None,
                   model: str | None = None, name: str = "run", limit: int | None = None,
-                  datasets: list[str] | None = None, do_preflight: bool = True) -> RunOutcome:
-    _apply_cli_overrides(cfg, mode=mode, pred_dir=pred_dir, model=model, limit=limit, datasets=datasets)
+                  datasets: list[str] | None = None, job_dir: str | None = None,
+                  capture_dir: str | None = None, do_preflight: bool = True) -> RunOutcome:
+    _apply_cli_overrides(cfg, mode=mode, pred_dir=pred_dir, model=model, limit=limit,
+                         datasets=datasets, job_dir=job_dir, capture_dir=capture_dir)
     mode = str(cfg.get("pipeline.mode"))
     model = str(cfg.get("models.default"))
-    logger = setup_logging("shinrai_bench.run", level=str(cfg.get("logging.level", "INFO")))
+    logger = setup_logging("shinrai_bench.run", level=str(cfg.get("logging.level", "INFO")),
+                           console=bool(cfg.get("logging.console", True)))
 
     # ── preflight (offline_pred needs no endpoints → local checks only) ──────
     if do_preflight and cfg.get("preflight.enabled", True):
         from .preflight import run_preflight
-        network = mode != "offline_pred"
-        report = run_preflight(cfg, model_key=model, network=network)
+        # offline lanes need no endpoints: offline_pred, and full-mode job replay
+        offline = mode == "offline_pred" or (
+            mode == "full" and bool(str(cfg.get("pipeline.full.job_dir") or "").strip()))
+        report = run_preflight(cfg, model_key=model, network=not offline)
         logger.info("preflight: %s", "PASS" if report.ok else "FAIL")
         if not report.ok and cfg.get("preflight.abort_on_fail", True):
             for c in report.blocking:
-                logger.error("  blocking: %s — %s", c.name, c.message)
+                logger.error("  blocking: %s -- %s", c.name, c.message)
             return RunOutcome("preflight_failed", preflight=report,
                               message="preflight failed; aborting before the run")
 
@@ -205,7 +223,7 @@ def run_benchmark(cfg: Config, *, mode: str | None = None, pred_dir: str | None 
 
     exp = create_experiment(cfg, name=name, model=model,
                             datasets=[d.name for d in enabled.available], pipeline_mode=mode)
-    logger.info("experiment %s → %s (mode=%s model=%s)", exp.run_id, exp.run_dir, mode, model)
+    logger.info("experiment %s -> %s (mode=%s model=%s)", exp.run_id, exp.run_dir, mode, model)
     # re-snapshot config now that CLI overrides are folded in
     exp.manifest["selection"]["pipeline_mode"] = mode
 

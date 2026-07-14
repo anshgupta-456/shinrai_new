@@ -14,7 +14,7 @@ The full design, the analysis of the v1 eval it replaces, the weaknesses it fixe
 the public-dataset integration plan, and the phased rollout are in
 **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)** — read that first.
 
-## Status — Phases 1–5 landed
+## Status — Phases 1–8 landed (offline-complete)
 
 **Phase 1 — foundation**
 
@@ -68,6 +68,36 @@ Reliability (status) and correctness (metrics) stay orthogonal: a run reports
 `model_success_rate` *and* `facet_accuracy`/`macro_f1` separately, so "the model
 produced usable output" is never confused with "the output was right".
 
+**Phase 6 — reporting + QA gate**
+
+| Module | What it is |
+|---|---|
+| `shinrai_bench/reporting/report.py` | One section model → **md · json · html** (self-contained, no external deps) |
+| — sections | Executive Summary · **Failure Breakdown (model/infra/inconclusive)** · Model Accuracy · Per-Tier · Per-Dataset · Pipeline Stages · Latency · Top Failures · Recommendations |
+| — the gate | flags against `evaluation.thresholds`; `evaluation.gate.block_on` picks which violations fail the run → **non-zero exit for CI** (`false_ready`/infra block; quality floors warn) |
+| `report` CLI | regenerates a report (and re-gates) from any stored run dir — a report is a pure function of the dir |
+
+**Phase 7 — full pipeline (Factory API client)**
+
+| Module | What it is |
+|---|---|
+| `shinrai_bench/pipeline/stages/factory.py` | `full` mode = a **pure client** of the Factory API (submit → poll → job dict); the job feeds `pipeline_outcome` + `geometry_honesty` |
+| `pipeline.full.job_dir` | replays captured `<id>.job.json` → full mode (incl. **false-ready detection + TRUST gate**) runs on a laptop; live API path is WS-gated |
+| mode-aware `build_pipeline` | `offline_pred`=[vision_eud] · `vision_eud`=[ocr,vision_eud] · `full`=[factory] |
+
+Reliability stays orthogonal to quality: **any terminal job = PASS** (the pipeline ran),
+and the metrics judge whether the CAD is actually good. A false-ready job → 100% model
+success **but the gate blocks the release** (exit 1).
+
+**Phase 8 — migration + release gate**
+
+| Piece | What it is |
+|---|---|
+| `ops/ws-factory-bench-v2.sh` | the single WS entry point (`preflight · vision · full · capture · gate · report`) that supersedes the v1 one-offs |
+| `config/factory-release.yaml` | the release policy = v1 tier gate as config: per-tier quote-ready floors + corpus coverage + zero false-ready |
+| `pipeline.full.capture_dir` | saves live WS jobs → replay/re-gate the exact run offline (WS→laptop bridge) |
+| `docs/MIGRATION.md` | maps every v1 script/ops call-site → its v2 replacement; v1 scripts carry deprecation banners (kept working) |
+
 ### Quickstart
 
 ```bash
@@ -76,14 +106,35 @@ python -m shinrai_bench preflight                       # validate this machine 
 python -m shinrai_bench preflight --no-network          # local checks only (exits 0)
 python -m shinrai_bench datasets                        # enumerate enabled datasets via one interface
 
-# an end-to-end run with no GPU (score pre-emitted predictions) → a reproducible experiment dir:
+# an end-to-end run with no GPU (score pre-emitted predictions) → a reproducible experiment dir
+# (writes report.md/json/html + metrics.json; exits non-zero if the QA gate blocks):
 python -m shinrai_bench run --mode offline_pred --pred-dir <dir-of-*.sketchir.json> --name demo
+python -m shinrai_bench report experiments/<run> --format md      # regenerate / re-gate a stored run
 
-for t in contracts preflight datasets runner metrics; do python tests/test_$t.py; done   # 33 offline tests
+# full mode by replaying captured Factory jobs (no GPU) — false-ready jobs block the gate:
+python -m shinrai_bench run --mode full --job-dir <dir-of-*.job.json> --only ai_test_pdf
+
+for t in contracts preflight datasets runner metrics reporting full_pipeline migration; do python tests/test_$t.py; done   # 46 offline tests
 ```
 
-Later phases (datasets → runner → metrics → reporting → public datasets) are
-specified in the architecture doc and tracked there.
+### Running live on the WS (WS-gated)
+
+The offline lanes above run anywhere. The **live** lanes need the WS GPU stack and are
+driven by one wrapper (`docs/MIGRATION.md` has the full runbook):
+
+```bash
+bash ops/ws-factory-bench-v2.sh preflight            # validate the stack; abort if down
+bash ops/ws-factory-bench-v2.sh vision               # Vision→EUD on the golden corpus
+bash ops/ws-factory-bench-v2.sh full --limit 3       # full pipeline, smoke
+bash ops/ws-factory-bench-v2.sh gate                 # RELEASE gate: coverage + tier floors + zero false-ready (exit 1 = blocked)
+bash ops/ws-factory-bench-v2.sh capture              # save jobs → replay/re-gate offline anywhere
+```
+Preflight aborts before burning GPU if the model/OCR/Factory endpoints are down.
+
+All eight build phases are landed and offline-verified (**46 offline tests**). The one
+remaining step is operational, not code: run `ops/ws-factory-bench-v2.sh gate` on the WS
+against the live stack to record the measured production baseline. See `docs/ARCHITECTURE.md`
+for the full design and `docs/MIGRATION.md` for the v1→v2 cutover.
 
 ## Design invariants (never violated)
 

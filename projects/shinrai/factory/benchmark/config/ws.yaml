@@ -24,3 +24,7 @@ datasets:
 # On the WS the full pipeline is exercisable end-to-end.
 pipeline:
   mode: "full"
+  full:
+    # save each live Factory job → replayable offline (run once on the WS, then
+    # re-score / re-gate the exact same jobs anywhere with --mode full --job-dir).
+    capture_dir: "captures"

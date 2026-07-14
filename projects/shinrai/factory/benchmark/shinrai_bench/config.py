@@ -120,3 +120,22 @@ def load_config(path: str | Path | None = None, *overrides: str | Path) -> Confi
         sources.append(str(ov_path))
 
     return Config(_interpolate_env(merged), sources=sources)
+
+
+def resolve_registry_url(cfg: Config, group: str, key: str | None) -> tuple[str | None, str | None]:
+    """Resolve a registry backend key → its service URL.
+
+    Looks up ``<group>.registry.<key>`` (``group`` = ``models`` | ``ocr_engines``);
+    the URL is the ``url_env`` environment override when set, else ``default_url``.
+    Returns ``(url, error)`` with exactly one non-None. Centralised so preflight and
+    every live stage resolve endpoints identically — no scattered 127.0.0.1 literals."""
+    if not key:
+        return None, f"no {group} selected"
+    reg = cfg.get(f"{group}.registry.{key}")
+    if not isinstance(reg, dict):
+        return None, f"{group} '{key}' not in registry"
+    env = reg.get("url_env")
+    url = (os.environ.get(env) if env else None) or reg.get("default_url")
+    if not url:
+        return None, f"{group} '{key}' has no url (set ${env} or a default_url)"
+    return url, None

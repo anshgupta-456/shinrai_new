@@ -89,6 +89,22 @@ def test_preflight_offline_passes_local_checks() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def test_preflight_probes_factory_only_in_full_mode() -> None:
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        ov = tmp / "ov.yaml"
+        ov.write_text(f'paths:\n  experiments_dir: "{tmp.as_posix()}/exp"\npipeline:\n  mode: full\n',
+                      encoding="utf-8")
+        cfg = load_config(str(CONFIG), str(ov))
+        names = {r.name for r in run_preflight(cfg, network=False).results}
+        assert "factory_reachable" in names            # full mode → the Factory API is probed
+        # vision_eud (default) must NOT probe the Factory API
+        cfg2 = _cfg_with_tmp_experiments(tmp)
+        assert "factory_reachable" not in {r.name for r in run_preflight(cfg2, network=False).results}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_preflight_unknown_model_blocks_run() -> None:
     tmp = Path(tempfile.mkdtemp())
     try:
@@ -121,6 +137,26 @@ def test_experiment_dir_is_reproducible_and_unique() -> None:
         import json
         reloaded = json.loads(a.manifest_path.read_text(encoding="utf-8"))
         assert reloaded["finished_at"] and reloaded["summary"]["total"] == 0
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_sample_output_dirs_never_collide() -> None:
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        cfg = _cfg_with_tmp_experiments(tmp)
+        exp = create_experiment(cfg, name="collide", model="m")
+        # distinct ids that slug identically (Japanese names → same/empty slug)
+        d1 = exp.sample_output_dir("図面A")
+        d2 = exp.sample_output_dir("部品A")
+        d3 = exp.sample_output_dir("複雑図面")   # all non-ASCII → fallback "sample"
+        d4 = exp.sample_output_dir("別の図面")   # also all non-ASCII
+        dirs = {d1, d2, d3, d4}
+        assert len(dirs) == 4                     # every sample got its OWN dir
+        # writing a prediction to each must not clobber a sibling
+        for i, d in enumerate((d1, d2, d3, d4)):
+            (d / "prediction.json").write_text(str(i), encoding="utf-8")
+        assert {int((d / "prediction.json").read_text()) for d in (d1, d2, d3, d4)} == {0, 1, 2, 3}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

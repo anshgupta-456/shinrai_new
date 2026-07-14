@@ -27,6 +27,8 @@ class GeometryPrfMetric(Metric):
 
     def score(self, golden: dict, prediction: dict,
               context: dict[str, Any] | None = None) -> MetricResult | None:
+        if not golden:                     # needs ground truth; unlabeled → not applicable
+            return None
         per = v1_score_geometry(golden, prediction, self.tol)   # {feature: Counts}
         f1s = [c.f1 for c in per.values()]
         macro = sum(f1s) / len(f1s) if f1s else 0.0

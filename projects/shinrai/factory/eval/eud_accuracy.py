@@ -1,3 +1,6 @@
+# DEPRECATED: superseded by SHINRAI Benchmark Suite v2
+# (projects/shinrai/factory/benchmark/ -- see docs/MIGRATION.md). v2's eud_facets
+# metric imports this module's score_one; prefer `ops/ws-factory-bench-v2.sh`.
 """EUD accuracy harness — score the EUD → SketchIR path against the golden corpus.
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社

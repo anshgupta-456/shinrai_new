@@ -35,6 +35,9 @@ CORPUS_IR = BENCH_ROOT.parent / "eval" / "corpus" / "handwritten-sketch" / "ir"
 def test_extract_json_handles_fences_and_prose() -> None:
     assert extract_json('```json\n{"entities": []}\n```') == {"entities": []}
     assert extract_json('Sure!\n{"entities": [{"kind": "rect"}]} done')["entities"][0]["kind"] == "rect"
+    # a "}" inside a string value + trailing prose (naive brace-counting would break)
+    assert extract_json('{"note": "has } brace", "entities": []} trailing') == \
+        {"note": "has } brace", "entities": []}
     for bad in ("", "no json here", "```json\n{oops```"):
         try:
             extract_json(bad)
@@ -141,10 +144,11 @@ def test_offline_pred_run_produces_experiment_dir() -> None:
     assert by_id[broken_id]["status"] == "JSON_ERROR" and by_id[broken_id]["attribution"] == "model"
     assert by_id[broken_id]["terminal_stage"] == "vision_eud"
     assert by_id[missing_id]["status"] == "SKIPPED" and by_id[missing_id]["attribution"] == "inconclusive"
-    # a PASS sample: OCR skipped (n/a offline), vision_eud PASS, prediction persisted
+    # a PASS sample: the offline_pred pipeline is vision_eud ONLY (mode-aware build),
+    # so there is no spurious ocr record; prediction persisted.
     ok_row = next(r for r in rows if r["status"] == "PASS")
     stages = {s["stage"]: s["status"] for s in ok_row["stages"]}
-    assert stages["ocr"] == "SKIPPED" and stages["vision_eud"] == "PASS"
+    assert stages == {"vision_eud": "PASS"}
     assert ok_row["output_path"] and (exp.run_dir / ok_row["output_path"]).is_file()
     # manifest captured provenance
     man = json.loads(exp.manifest_path.read_text(encoding="utf-8"))

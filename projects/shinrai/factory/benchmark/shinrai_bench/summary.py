@@ -41,6 +41,11 @@ def _status_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
     return {s.value: c.get(s.value, 0) for s in SampleStatus}
 
 
+#: the full-pipeline (mode=full) outcome vocabulary — distinguishes a full run from
+#: an offline geometry_ok/geometry_wrong outcome so quote-ready is only reported when meaningful.
+_FULL_OUTCOMES = {"ready", "needs_clarify", "verify_fail", "wrong_cad"}
+
+
 def _group_status(rows: list[dict[str, Any]], key: str) -> dict[str, dict[str, Any]]:
     buckets: dict[str, list[dict[str, Any]]] = {}
     for r in rows:
@@ -50,12 +55,18 @@ def _group_status(rows: list[dict[str, Any]], key: str) -> dict[str, dict[str, A
         counts = _status_counts(rs)
         n_pass = counts["PASS"]
         model_fail = counts["MODEL_ERROR"] + counts["JSON_ERROR"]
-        out[name] = {
+        row: dict[str, Any] = {
             "total": len(rs),
             "pass": n_pass,
             "model_success_rate": _pct(n_pass, n_pass + model_fail),
             "status": {k: v for k, v in counts.items() if v},
         }
+        # per-tier quote-ready rate (full mode) = ready / terminal-with-an-outcome.
+        outcomes = [((r.get("metrics") or {}).get("pipeline_outcome") or {}).get("outcome") for r in rs]
+        full = [o for o in outcomes if o in _FULL_OUTCOMES]
+        if full:
+            row["quote_ready_rate"] = round(sum(1 for o in full if o == "ready") / len(full), 4)
+        out[name] = row
     return out
 
 

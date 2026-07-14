@@ -26,7 +26,10 @@ paths:
 # ── run behaviour ────────────────────────────────────────────────────────────
 run:
   seed: 1234                          # captured into the run manifest for repro
-  concurrency: 2                      # parallel samples (gentle on one-VLM-at-a-time GPU)
+  # RESERVED: the runner is sequential today — correct for the live lanes (the WS
+  # serves one VLM at a time, so parallel samples would just contend on the GPU).
+  # Kept for a future offline_pred fan-out; not yet read by the runner.
+  concurrency: 1
   # Explicit per-stage time budgets. A stage that blows its budget terminates the
   # sample as TIMEOUT — never as a wrong answer (the v1 "timeout → 0%" bug).
   budgets_s:
@@ -115,6 +118,15 @@ pipeline:
     # One <sample_id>.sketchir.json (or .json) per drawing.
     pred_dir: "${SHINRAI_BENCH_PRED_DIR}"
     pred_suffixes: [".sketchir.json", ".json"]
+  full:
+    # mode: full runs the shipping Factory pipeline as a client.
+    #  * job_dir set → replay captured <sample_id>.job.json (scores a real WS run
+    #    offline; laptop + CI). Else → the live Factory API (WS-only, needs httpx).
+    job_dir: "${SHINRAI_BENCH_JOB_DIR}"
+    factory_url: "${FACTORY_URL}"       # live Factory API base (default 127.0.0.1:8420)
+    tenant_id: "benchmark"
+    poll_interval_s: 3
+    timeout_s: 1800
 
 # ── datasets: enabled corpora + the registry the adapters read ───────────────
 datasets:
@@ -165,11 +177,15 @@ evaluation:
     false_ready_max: 0                # any false-ready CAD fails the gate
     timeout_rate_ceiling: 0.15        # >15% timeouts = capacity problem, flagged
     infra_error_ceiling: 0.05         # >5% infra errors = the run is untrustworthy
+    # per-tier quote-ready floors for mode=full (the Factory release policy). Empty
+    # here; config/factory-release.yaml sets easy/standard/complex + makes them block.
+    tier_ready_floors: {}
   gate:
     # Which threshold violations FAIL the run (non-zero exit) vs warn only. Trust +
     # validity failures block by default; quality floors warn (operator decides).
-    # A stricter CI can add facet_accuracy / macro_f1 / timeout_rate here.
+    # A stricter CI / release gate adds facet_accuracy / macro_f1 / tier_ready / coverage.
     block_on: ["false_ready", "infra_error_rate"]
+    require_total: null               # if set, the run must process exactly N samples
 
 # ── experiment tracking / reproducibility ────────────────────────────────────
 experiment:
@@ -193,5 +209,6 @@ reporting:
 # ── logging ──────────────────────────────────────────────────────────────────
 logging:
   level: "INFO"                       # DEBUG | INFO | WARNING | ERROR
-  console: true
-  jsonl: true                         # one structured event per sample → run dir
+  console: true                       # console log handler on/off (honored by the runner)
+  jsonl: true                         # samples.jsonl is ALWAYS written (the report reads it);
+                                      # this flag is documentation, not a kill-switch.

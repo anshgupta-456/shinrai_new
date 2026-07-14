@@ -61,6 +61,7 @@ class Experiment:
     model: str
     run_dir: Path
     manifest: dict[str, Any] = field(default_factory=dict)
+    _used_output_dirs: set[str] = field(default_factory=set, repr=False)
 
     @property
     def outputs_dir(self) -> Path:
@@ -79,7 +80,15 @@ class Experiment:
         return self.run_dir / "config.snapshot.yaml"
 
     def sample_output_dir(self, sample_id: str) -> Path:
-        d = self.outputs_dir / _slug(sample_id, default="sample")
+        # Slug for readable dirs, but GUARANTEE uniqueness: two distinct sample ids
+        # that slug to the same value (all-Japanese names → "sample"; "図面A"/"部品A" →
+        # "A") must NOT share a dir and clobber each other's prediction.json.
+        base = _slug(sample_id, default="sample")
+        slug, n = base, 2
+        while slug in self._used_output_dirs:
+            slug, n = f"{base}-{n}", n + 1
+        self._used_output_dirs.add(slug)
+        d = self.outputs_dir / slug
         d.mkdir(parents=True, exist_ok=True)
         return d
 

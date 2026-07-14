@@ -28,6 +28,8 @@ class EudFacetsMetric(Metric):
 
     def score(self, golden: dict, prediction: dict,
               context: dict[str, Any] | None = None) -> MetricResult | None:
+        if not golden:                     # needs ground truth; unlabeled → not applicable
+            return None
         facets = v1_score_one(golden, prediction, self.tol)
         applicable = {f: facets.get(f) for f in FACET_ORDER if facets.get(f) is not None}
         passed = sum(1 for v in applicable.values() if v)

@@ -134,7 +134,8 @@ projects/shinrai/factory/benchmark/
 ├─ .gitignore                      ✅  experiments/ + caches + downloaded datasets
 ├─ config/
 │  ├─ default.yaml                 ✅  base config — single source of truth
-│  ├─ ws.yaml                      ✅  WS override (gpu check on + real dataset roots)
+│  ├─ ws.yaml                      ✅  WS override (gpu check + dataset roots + capture)
+│  ├─ factory-release.yaml         ✅  release-gate policy (tier floors · coverage · block_on)
 │  └─ datasets/                    (per-dataset fragments; Phase 3)
 ├─ shinrai_bench/
 │  ├─ __init__.py                  ✅  public surface
@@ -155,7 +156,7 @@ projects/shinrai/factory/benchmark/
 │  ├─ pipeline/
 │  │  ├─ base.py                   ✅  Stage · StageContext · typed StageError→status
 │  │  ├─ prediction.py             ✅  extract_json + validate → JSON_ERROR
-│  │  └─ stages/                   ✅  ocr · vision_eud  (sketchir/verify/cad: Phase 7)
+│  │  └─ stages/                   ✅  ocr · vision_eud · factory (full = Factory API client)
 │  ├─ summary.py                   ✅  aggregate: model / infra / inconclusive split
 │  ├─ metrics/
 │  │  ├─ base.py                   ✅  Metric ABC · registry · dispatch by golden_kind
@@ -391,8 +392,27 @@ and ships its own offline-safe unit tests.
   (default: `false_ready` + `infra_error_rate` block; quality floors warn) → non-zero exit for
   CI. New `report` CLI regenerates from a stored run dir (report = pure function of the dir).
   Verified + 6 offline tests (gate block/warn/configurable, all renderers, round-trip).
-- [ ] **Phase 7 — Full pipeline stages + WS validation.** `stages/{sketchir,verify,cad}`,
-  end-to-end `full` mode, live WS run, and migration of the v1 ops-gate call-sites onto v2.
+- [x] **Phase 7 — Full pipeline (client) + job replay.** `stages/factory.py` — in `full`
+  mode the suite is a **pure client of the Factory API** (submit → poll → the whole job dict
+  feeds `pipeline_outcome` + `geometry_honesty`), never a reimplementation. A
+  `pipeline.full.job_dir` replays captured `<id>.job.json`, so full mode — incl. false-ready
+  detection + the TRUST gate — is laptop/CI-verifiable; the live API path is WS-gated.
+  Mode-aware `build_pipeline` (offline_pred=`[vision_eud]` · vision_eud=`[ocr,vision_eud]` ·
+  full=`[factory]`); a job is scored even with no IR (failed/false-ready). Reliability vs
+  quality stays clean: any terminal job = PASS, the metrics judge the CAD. *Verified:* full run
+  over a 3-sample factory corpus with one false-ready job → all PASS (100% model success) yet
+  **GATE FAIL + exit 1** (release blocked). 3 offline tests + a CLI proof.
+  ▶ REMAINING (WS-gated): the first live `--mode full` run against the running Factory stack.
+- [x] **Phase 8 — Migration + release gate + docs.** `ops/ws-factory-bench-v2.sh` — the single
+  WS entry point (preflight · vision · full · capture · gate · report) that supersedes the v1
+  one-offs. The v2 **release gate** encodes the v1 tier gate as config
+  (`config/factory-release.yaml`): per-tier quote-ready floors + corpus coverage + zero
+  false-ready → non-zero exit. A `capture_dir` bridge saves live WS jobs for offline
+  replay/re-gate. The v1 eval scripts carry deprecation banners (kept working; v2 imports their
+  math); `docs/MIGRATION.md` maps every v1→v2 call-site. *Verified:* release-gate demo → 100%
+  reliability yet GATE FAIL + exit 1 on false-ready + coverage; 46 offline tests; ops + v1
+  scripts syntax-clean. ▶ REMAINING (WS-gated): run `ws-factory-bench-v2.sh gate` on the WS to
+  record the measured baseline.
 
 ---
 

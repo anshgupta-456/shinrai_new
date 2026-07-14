@@ -17,20 +17,15 @@ class OcrStage(Stage):
     name = "ocr"
 
     def applies(self, ctx: StageContext) -> bool:
-        if ctx.mode == "offline_pred":
-            return False
-        if "ocr" not in (ctx.cfg.get("pipeline.stages") or []):
-            return False
+        # build_pipeline (MODE_STAGES) already includes ocr only for the modes that use
+        # it; here we just skip when OCR is explicitly disabled (engine "none").
         return str(ctx.cfg.get("ocr_engines.default")) not in ("none", "None", "")
 
     def _ocr_url(self, ctx: StageContext) -> str:
-        import os
-        key = str(ctx.cfg.get("ocr_engines.default"))
-        reg = ctx.cfg.get(f"ocr_engines.registry.{key}") or {}
-        env = reg.get("url_env")
-        url = (os.environ.get(env) if env else None) or reg.get("default_url")
-        if not url:
-            raise OcrError(f"ocr engine '{key}' has no URL configured")
+        from ...config import resolve_registry_url
+        url, err = resolve_registry_url(ctx.cfg, "ocr_engines", str(ctx.cfg.get("ocr_engines.default")))
+        if err:
+            raise OcrError(err)
         return url
 
     def run(self, ctx: StageContext) -> StageResult:

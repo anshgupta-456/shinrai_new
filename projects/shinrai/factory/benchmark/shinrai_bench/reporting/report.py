@@ -1,10 +1,10 @@
-"""reporting/report.py — the human report + the QA gate (Phase 6, fixes W10).
+"""reporting/report.py -- the human report + the QA gate (Phase 6, fixes W10).
 
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
 Turns a run's ``metrics.json`` (the summary) + ``samples.jsonl`` (the rows) +
 ``manifest.json`` (provenance) into a report whose headline ALWAYS separates the
-three failure classes — MODEL vs INFRA vs INCONCLUSIVE — so no one mistakes a broken
+three failure classes -- MODEL vs INFRA vs INCONCLUSIVE -- so no one mistakes a broken
 stack for a weak model. Sections mirror docs/ARCHITECTURE.md §8.
 
 The Recommendations engine flags against ``evaluation.thresholds``; ``evaluation.gate.block_on``
@@ -12,7 +12,7 @@ decides which violations FAIL the run (non-zero exit for CI). ``false_ready > 0`
 always surfaced as a release blocker. A report is a pure function of the run dir, so it
 can be regenerated with no live services (``shinrai-bench report <dir>``).
 
-Renders md + json + a self-contained html (no external deps — on-prem safe). The
+Renders md + json + a self-contained html (no external deps -- on-prem safe). The
 section model is built once and rendered to every format, so they never drift.
 """
 from __future__ import annotations
@@ -20,7 +20,6 @@ from __future__ import annotations
 import html
 import json
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -52,27 +51,41 @@ def evaluate_gate(summary: dict[str, Any], cfg: Config) -> list[Recommendation]:
     false_ready = int((mx.get("geometry_honesty") or {}).get("false_ready", 0) or 0)
     fr_max = int(th.get("false_ready_max", 0) or 0)
     if false_ready > fr_max:
-        add("false_ready", f"{false_ready} false-ready / wrong-CAD job(s) > {fr_max} — release blocker")
+        add("false_ready", f"{false_ready} false-ready / wrong-CAD job(s) > {fr_max} -- release blocker")
 
     ie = float(h.get("infra_error_rate", 0) or 0)
     iec = float(th.get("infra_error_ceiling", 1) or 1)
     if ie > iec:
-        add("infra_error_rate", f"infra_error_rate {ie:.1%} > {iec:.0%} — results are untrustworthy")
+        add("infra_error_rate", f"infra_error_rate {ie:.1%} > {iec:.0%} -- results are untrustworthy")
 
     to = float(h.get("timeout_rate", 0) or 0)
     toc = float(th.get("timeout_rate_ceiling", 1) or 1)
     if to > toc:
-        add("timeout_rate", f"timeout_rate {to:.1%} > {toc:.0%} — capacity/latency problem")
+        add("timeout_rate", f"timeout_rate {to:.1%} > {toc:.0%} -- capacity/latency problem")
 
     fa = (mx.get("eud_facets") or {}).get("overall_facet_accuracy")
     faf = float(th.get("facet_accuracy_floor", 0) or 0)
     if isinstance(fa, (int, float)) and fa < faf:
-        add("facet_accuracy", f"facet_accuracy {fa:.1%} < {faf:.0%} — below quality floor")
+        add("facet_accuracy", f"facet_accuracy {fa:.1%} < {faf:.0%} -- below quality floor")
 
     mf = (mx.get("geometry_prf") or {}).get("macro_f1")
     mff = float(th.get("macro_f1_floor", 0) or 0)
     if isinstance(mf, (int, float)) and mf < mff:
-        add("macro_f1", f"macro_f1 {mf:.2f} < {mff:.2f} — below quality floor")
+        add("macro_f1", f"macro_f1 {mf:.2f} < {mff:.2f} -- below quality floor")
+
+    # per-tier quote-ready floors (Factory release policy; WS layer sets the floors).
+    per_tier = summary.get("per_tier", {}) or {}
+    for tier, floor in (th.get("tier_ready_floors") or {}).items():
+        rate = (per_tier.get(tier) or {}).get("quote_ready_rate")
+        if isinstance(rate, (int, float)) and rate < float(floor):
+            add("tier_ready", f"tier '{tier}' quote-ready {rate:.1%} < {float(floor):.0%} floor")
+
+    # corpus coverage — a partial / short run must not pass the gate silently.
+    require_total = cfg.get("evaluation.gate.require_total")
+    if require_total:
+        total = int(h.get("total", 0))
+        if total != int(require_total):
+            add("coverage", f"processed {total} samples != required {require_total}")
 
     if not recs:
         recs.append(Recommendation("ok", "all", "all configured thresholds met"))
@@ -123,11 +136,11 @@ class Report:
 
 
 def _pct(x: Any) -> str:
-    return f"{x:.1%}" if isinstance(x, (int, float)) else "—"
+    return f"{x:.1%}" if isinstance(x, (int, float)) else "-"
 
 
 def _num(x: Any, n: int = 3) -> str:
-    return f"{x:.{n}f}" if isinstance(x, (int, float)) else "—"
+    return f"{x:.{n}f}" if isinstance(x, (int, float)) else "-"
 
 
 def _per_stage(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -169,7 +182,7 @@ def build_sections(report: Report) -> list[Section]:
     )
     out.append(Section("Executive Summary", [exec_tbl], [
         f"Model success (over model-attributable samples): **{_pct(h.get('model_success_rate'))}**. "
-        f"Infrastructure failures: **{_pct(h.get('infra_error_rate'))}** — never counted as model errors."
+        f"Infrastructure failures: **{_pct(h.get('infra_error_rate'))}** -- never counted as model errors."
     ]))
 
     # 2. Failure Breakdown (the core separation)
@@ -202,20 +215,21 @@ def build_sections(report: Report) -> list[Section]:
                          f"({po.get('distribution')})")
     gh = mx.get("geometry_honesty")
     if gh:
-        blocker = " — **RELEASE BLOCKER**" if gh.get("false_ready") else ""
+        blocker = " -- **RELEASE BLOCKER**" if gh.get("false_ready") else ""
         acc.notes.append(f"geometry_honesty avg {_num(gh.get('avg_score'))}, "
                          f"false_ready **{gh.get('false_ready')}**{blocker}, pass_rate {_pct(gh.get('pass_rate'))}")
     if not acc.tables and not acc.notes:
         acc.notes.append("no labeled accuracy metrics for this run.")
     out.append(acc)
 
-    # 4. Per-Tier + 5. Per-Dataset
+    # 4. Per-Tier + 5. Per-Dataset (quote_ready shown when full-mode outcomes exist)
     for title, key in (("Per-Tier", "per_tier"), ("Per-Dataset", "per_dataset")):
         grp = s.get(key, {})
         if grp:
             out.append(Section(title, [Table(
-                ["name", "total", "PASS", "model_success"],
-                [[name, v["total"], v["pass"], _pct(v["model_success_rate"])] for name, v in grp.items()],
+                ["name", "total", "PASS", "model_success", "quote_ready"],
+                [[name, v["total"], v["pass"], _pct(v["model_success_rate"]),
+                  _pct(v.get("quote_ready_rate"))] for name, v in grp.items()],
             )]))
 
     # 6. Pipeline Stages
@@ -224,7 +238,7 @@ def build_sections(report: Report) -> list[Section]:
         out.append(Section("Pipeline Stages", [Table(
             ["stage", "PASS", "SKIPPED", "terminal_fail", "avg_latency_ms"],
             [[name, v["pass"], v["skipped"], v["fail"],
-              _num(sum(v["lat"]) / len(v["lat"]), 1) if v["lat"] else "—"] for name, v in ps.items()],
+              _num(sum(v["lat"]) / len(v["lat"]), 1) if v["lat"] else "-"] for name, v in ps.items()],
         )], ["'terminal_fail' = the stage where a non-PASS sample stopped."]))
 
     # 7. Latency
@@ -261,7 +275,7 @@ def _header_lines(report: Report) -> list[str]:
     gate = "PASS" if report.gate_ok else "FAIL"
     n_block = sum(1 for r in report.recommendations if r.level == "block")
     return [
-        f"# SHINRAI Benchmark Report — {m.get('run_id', '?')}",
+        f"# SHINRAI Benchmark Report -- {m.get('run_id', '?')}",
         "",
         "> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社",
         "",
@@ -311,7 +325,7 @@ def render_html(report: Report) -> str:
     sel = m.get("selection", {})
     gate_cls = "gate-pass" if report.gate_ok else "gate-fail"
     parts = ["<!doctype html><meta charset='utf-8'>",
-             f"<title>SHINRAI Benchmark — {html.escape(str(m.get('run_id')))}</title>",
+             f"<title>SHINRAI Benchmark -- {html.escape(str(m.get('run_id')))}</title>",
              f"<style>{_HTML_CSS}</style>",
              f"<h1>SHINRAI Benchmark Report</h1>",
              "<p>Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社</p>",

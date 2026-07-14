@@ -31,24 +31,14 @@ def extract_json(text: str) -> Any:
     start = s.find("{")
     if start < 0:
         raise ValueError("no JSON object found in model output")
-    # fast path
+    # raw_decode parses exactly one JSON value from `start`, correctly respecting
+    # string literals + escapes and IGNORING any trailing prose. This is robust where
+    # naive brace-counting breaks — e.g. a "}" inside a string value with trailing text.
     try:
-        return json.loads(s[start:])
-    except json.JSONDecodeError:
-        pass
-    # brace-balance to the matching close, tolerating trailing text
-    depth = 0
-    for i in range(start, len(s)):
-        if s[i] == "{":
-            depth += 1
-        elif s[i] == "}":
-            depth -= 1
-            if depth == 0:
-                try:
-                    return json.loads(s[start:i + 1])
-                except json.JSONDecodeError:
-                    break
-    raise ValueError("model output was not valid JSON")
+        obj, _end = json.JSONDecoder().raw_decode(s, start)
+        return obj
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"model output was not valid JSON: {exc}") from exc
 
 
 def validate_sketchir_envelope(obj: Any) -> None:

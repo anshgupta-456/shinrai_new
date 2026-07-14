@@ -13,12 +13,14 @@ run, and their thresholds, come entirely from ``preflight:`` in the config.
 """
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from typing import Any
 
 from . import health
-from .config import Config
+from .config import Config, resolve_registry_url
+
+#: back-compat alias — endpoint resolution now lives in config.resolve_registry_url.
+_resolve_service_url = resolve_registry_url
 
 
 @dataclass
@@ -75,21 +77,6 @@ class PreflightReport:
         lines.append("-" * len(head))
         lines.append(f"overall: {verdict}")
         return "\n".join(lines)
-
-
-def _resolve_service_url(cfg: Config, group: str, key: str | None) -> tuple[str | None, str | None]:
-    """Resolve a registry backend key → its URL (``url_env`` override, else
-    ``default_url``). Returns (url, error)."""
-    if not key:
-        return None, f"no {group} selected"
-    reg = cfg.get(f"{group}.registry.{key}")
-    if not isinstance(reg, dict):
-        return None, f"{group} '{key}' not in registry"
-    env = reg.get("url_env")
-    url = (os.environ.get(env) if env else None) or reg.get("default_url")
-    if not url:
-        return None, f"{group} '{key}' has no url (set ${env} or a default_url)"
-    return url, None
 
 
 def run_preflight(
@@ -169,6 +156,20 @@ def run_preflight(
                 out.append(CheckResult("ocr_reachable", pr["ok"], True, msg,
                                        detail={"ocr": ocr_key, **pr}))
 
+    # 5.5) full mode is a client of the Factory API (:8420), NOT the VLM directly —
+    #      probe that endpoint too, else a downed Factory service passes preflight and
+    #      the whole run dies per-sample as INFRA_ERROR (v1 curl'd :8420 explicitly).
+    if str(cfg.get("pipeline.mode")) == "full" and not str(cfg.get("pipeline.full.job_dir") or "").strip():
+        if not network:
+            out.append(CheckResult("factory_reachable", True, True,
+                                   "network checks skipped (--no-network)", skipped=True))
+        else:
+            furl = str(cfg.get("pipeline.full.factory_url") or "").strip() or "http://127.0.0.1:8420"
+            pr = health.http_reachable(furl, timeout=timeout)
+            msg = (f"reachable (HTTP {pr.get('status')}) {pr.get('url')}" if pr["ok"]
+                   else f"UNREACHABLE {furl} -- {pr.get('error')}")
+            out.append(CheckResult("factory_reachable", pr["ok"], True, msg, detail={"url": furl, **pr}))
+
     # 6) GPU available (WS only; off by default) ---------------------------------
     if checks.get("gpu_available", False):
         gi = health.gpu_info()
@@ -177,7 +178,7 @@ def run_preflight(
                                    "nvidia-smi unavailable / no NVIDIA GPU"))
         else:
             out.append(CheckResult("gpu_available", True, True,
-                                   f"{gi.get('name')} — {gi.get('mem_used_mb')}/{gi.get('mem_total_mb')}MB "
+                                   f"{gi.get('name')} {gi.get('mem_used_mb')}/{gi.get('mem_total_mb')}MB "
                                    f"({gi.get('util_pct')}% util)", detail=gi))
 
     return PreflightReport(out, model_key=model_key, ocr_key=ocr_key)

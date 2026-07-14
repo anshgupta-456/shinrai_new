@@ -15,8 +15,8 @@ Phase 7, so it self-omits). Adding a metric = a subclass + ``@register`` — no 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
-from typing import Any, Callable
+from dataclasses import dataclass
+from typing import Any
 
 
 @dataclass

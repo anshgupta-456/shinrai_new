@@ -66,13 +66,10 @@ class VisionEudStage(Stage):
 
     # ── live ─────────────────────────────────────────────────────────────────
     def _model_url(self, ctx: StageContext) -> str:
-        import os
-        key = str(ctx.cfg.get("models.default"))
-        reg = ctx.cfg.get(f"models.registry.{key}") or {}
-        env = reg.get("url_env")
-        url = (os.environ.get(env) if env else None) or reg.get("default_url")
-        if not url:
-            raise InfraError(f"model '{key}' has no URL configured")
+        from ...config import resolve_registry_url
+        url, err = resolve_registry_url(ctx.cfg, "models", str(ctx.cfg.get("models.default")))
+        if err:
+            raise InfraError(err)
         return url
 
     def _run_live(self, ctx: StageContext) -> StageResult:

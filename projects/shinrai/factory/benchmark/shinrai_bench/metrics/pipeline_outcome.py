@@ -37,8 +37,10 @@ class PipelineOutcomeMetric(Metric):
         if status == "needs_clarify" or job.get("clarify"):
             return "needs_clarify"
         if status == "ready" or job.get("quote_ready"):
-            # ready but geometry wrong (where golden geometry is known) = wrong_cad
-            if prediction and not v1_geometry_correct(golden, prediction, self.tol):
+            # ready but geometry wrong = wrong_cad — only when the golden is a SketchIR
+            # (has entities to compare); expected_geometry goldens leave this to
+            # geometry_honesty.
+            if prediction and golden.get("entities") and not v1_geometry_correct(golden, prediction, self.tol):
                 return "wrong_cad"
             return "ready"
         return "verify_fail"

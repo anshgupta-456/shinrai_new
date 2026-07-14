@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# DEPRECATED: superseded by SHINRAI Benchmark Suite v2
+# (projects/shinrai/factory/benchmark/ -- see docs/MIGRATION.md). This script still
+# works and v2 imports its scoring math; prefer `ops/ws-factory-bench-v2.sh` for new
+# runs. Kept for back-compat with existing ops call-sites.
 """FACTORY AIテストデータ eval — customer PDF tiers → SketchIR → verify → 3D CAD.
 
 Runs the engineer workflow on real manufacturing PDFs (簡単/普通/複雑):
