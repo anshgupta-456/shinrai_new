@@ -67,6 +67,8 @@ test("renders the trusted interactive template and escapes untrusted drawing tex
     assert.doesNotMatch(html, /confirmAll|operator-confirmation|concept_only/u);
     assert.match(html, /editable_review/u);
     assert.match(html, /non_manufacturing/u);
+    assert.match(html, /@media \(max-width: 520px\)[\s\S]*\.actions \{ align-items: stretch; flex-direction: column; \}/u);
+    assert.match(html, /\.action-group \.danger \{ grid-column: 1 \/ -1; \}/u);
     assert.match(html, /data:image\/png;base64,cG5n/u);
     assert.doesNotMatch(html, /\.factory\/pages\/drawing-001\/page-001\.png/u);
   });

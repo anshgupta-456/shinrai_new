@@ -141,6 +141,13 @@
       .source-pane { border-right: 0; border-bottom: 1px solid var(--line); }
       .issues { grid-template-columns: 1fr; }
     }
+
+    @media (max-width: 520px) {
+      .actions { align-items: stretch; flex-direction: column; }
+      .action-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .action-group button { width: 100%; }
+      .action-group .danger { grid-column: 1 / -1; }
+    }
   </style>
 </head>
 <body>
