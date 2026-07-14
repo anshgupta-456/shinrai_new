@@ -8,12 +8,15 @@ EXPECTED_SHA="4567a0d57557b29eb79ef1f7a40826f2b801d982"
 UPSTREAM_IMAGE="shinrai-factory-open-design-upstream:4567a0d"
 OPENCODE_VERSION="1.17.18"
 EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0001-shinrai-factory-edition.patch"
+MAIL_EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0002-factory-mail-intake.patch"
 DRAWING_REVIEW_TEMPLATE="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/template.html"
 DRAWING_REVIEW_RENDERER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/render-review.mjs"
 DRAWING_PDF_RASTERIZER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/rasterize-pdf.mjs"
 DRAWING_IMAGE_STAGER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/stage-source-image.mjs"
 SKILLS_DIR="$REPO/deploy/factory-open-design/skills"
 EXPECTED_SKILLS="shinrai-drawing-reconstruction,shinrai-engineering-review,shinrai-factory-orchestrator"
+MAIL_INTAKE_DIR="$REPO/deploy/factory-open-design/mail-intake"
+MAIL_INTAKE_TEST="$REPO/deploy/factory-open-design/tests/test_mail_intake.py"
 
 die() { printf '[factory-open-design] ERROR: %s\n' "$*" >&2; exit 1; }
 log() { printf '[factory-open-design] %s\n' "$*"; }
@@ -21,6 +24,7 @@ log() { printf '[factory-open-design] %s\n' "$*"; }
 git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "repository not found: $REPO"
 [[ -f "$ENV_FILE" ]] || die "private env missing: $ENV_FILE"
 [[ -f "$EDITION_PATCH" ]] || die "Factory edition patch missing: $EDITION_PATCH"
+[[ -f "$MAIL_EDITION_PATCH" ]] || die "Factory mail edition patch missing: $MAIL_EDITION_PATCH"
 [[ -f "$DRAWING_REVIEW_TEMPLATE" ]] || die "drawing review template missing: $DRAWING_REVIEW_TEMPLATE"
 [[ -f "$DRAWING_REVIEW_RENDERER" ]] || die "drawing review renderer missing: $DRAWING_REVIEW_RENDERER"
 [[ -f "$DRAWING_PDF_RASTERIZER" ]] || die "drawing PDF rasterizer missing: $DRAWING_PDF_RASTERIZER"
@@ -45,6 +49,8 @@ const skills = ids.map((id) => ({
 process.stdout.write(JSON.stringify(skills));
 NODE
 )"
+[[ -f "$MAIL_INTAKE_DIR/Dockerfile" ]] || die "Factory mail intake image is missing"
+[[ -f "$MAIL_INTAKE_TEST" ]] || die "Factory mail intake tests are missing"
 grep -q 'function applyAllState' "$DRAWING_REVIEW_TEMPLATE" || \
   die "drawing review template is missing deterministic state transitions"
 grep -q 'SHINRAI_REVIEW_DATA_START' "$DRAWING_REVIEW_TEMPLATE" || \
@@ -65,6 +71,10 @@ node --test "$REPO/deploy/factory-open-design/tests/stage-source-image.test.mjs"
   die "drawing source-image tests failed"
 node --test "$REPO/deploy/factory-open-design/tests/render-review.test.mjs" >/dev/null || \
   die "drawing review renderer tests failed"
+PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
+  -s "$REPO/deploy/factory-open-design/tests" \
+  -p 'test_mail_intake.py' >/dev/null || \
+  die "Factory mail intake tests failed"
 
 renderer_test_dir="$(mktemp -d /tmp/shinrai-review-renderer.XXXXXX)"
 mkdir -p "$renderer_test_dir/.factory/pages/sample"
@@ -107,9 +117,12 @@ actual_sha="$(git -C "$REPO/projects/Factory" rev-parse HEAD)"
 git -C "$REPO/projects/Factory" apply --check --unidiff-zero --recount "$EDITION_PATCH" || \
   die "Factory edition patch does not apply cleanly to $EXPECTED_SHA"
 
-for key in OD_API_TOKEN OPEN_DESIGN_BASIC_USER OPEN_DESIGN_BASIC_HASH OPEN_DESIGN_ALLOWED_ORIGINS; do
+for key in OD_API_TOKEN OPEN_DESIGN_BASIC_USER OPEN_DESIGN_BASIC_HASH OPEN_DESIGN_ALLOWED_ORIGINS FACTORY_MAIL_INTERNAL_TOKEN; do
   grep -qE "^${key}=.+" "$ENV_FILE" || die "$key is missing or empty in $ENV_FILE"
 done
+mail_env_count="$(grep -Ec '^FACTORY_MAIL_IMAP_(HOST|USERNAME|PASSWORD)=.+' "$ENV_FILE" || true)"
+[[ "$mail_env_count" -eq 0 || "$mail_env_count" -eq 3 ]] || \
+  die "FACTORY_MAIL_IMAP_HOST, USERNAME, and PASSWORD must be configured together"
 
 BACKUP_SCRIPT="$REPO/ops/ws-factory-open-design-backup.sh"
 if [[ -x "$BACKUP_SCRIPT" ]]; then
@@ -121,6 +134,8 @@ cleanup() { rm -rf "$build_context"; }
 trap cleanup EXIT
 git -C "$REPO/projects/Factory" archive "$EXPECTED_SHA" | tar -x -C "$build_context"
 git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$EDITION_PATCH"
+git -C "$build_context" apply --check --unidiff-zero --recount "$MAIL_EDITION_PATCH"
+git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$MAIL_EDITION_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 docker build \
@@ -157,6 +172,16 @@ factory_networks="$(docker inspect shinrai-factory-open-design --format '{{json 
 ')"
 [[ "$factory_networks" == *factory-open-design-net && "$factory_networks" != *,* ]] || \
   die "Factory app must be attached only to its internal network: $factory_networks"
+
+mail_networks="$(docker inspect shinrai-factory-mail-intake --format '{{json .NetworkSettings.Networks}}' | node -e '
+  let raw = "";
+  process.stdin.on("data", (chunk) => { raw += chunk; });
+  process.stdin.on("end", () => {
+    process.stdout.write(Object.keys(JSON.parse(raw)).sort().join(","));
+  });
+')"
+[[ "$mail_networks" == *factory-mail-egress* && "$mail_networks" == *factory-open-design-net* && "$mail_networks" != *shinrai-net* && "$mail_networks" != *llm-stack-net* ]] || \
+  die "Factory mail intake has an invalid network boundary: $mail_networks"
 
 if docker exec shinrai-factory-open-design node -e '
   const timeout = AbortSignal.timeout(3000);
@@ -278,6 +303,18 @@ main().catch((error) => {
 NODE
 )" || die "Factory skill source/content attestation failed"
 log "attested active Factory skills: $runtime_skill_attestation"
+
+mail_status="$(docker exec shinrai-factory-open-design node -e '
+  fetch("http://127.0.0.1:7456/api/factory/mail/status")
+    .then(async (response) => {
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const payload = await response.json();
+      process.stdout.write(`${typeof payload.messageCount}|${typeof payload.imapConfigured}`);
+    })
+    .catch((error) => { console.error(error.message); process.exit(1); });
+')"
+[[ "$mail_status" == "number|boolean" ]] || \
+  die "Factory mail route contract is invalid: $mail_status"
 
 factory_surface="$(docker exec shinrai-factory-open-design node -e '
   const headers = { Authorization: `Bearer ${process.env.OD_API_TOKEN}` };

@@ -2,9 +2,9 @@
 
 This adapter deploys the Open Design engine pinned at
 `4567a0d57557b29eb79ef1f7a40826f2b801d982`. The submodule remains clean and
-replaceable. During the image build, `patches/0001-shinrai-factory-edition.patch`
-is applied as a zero-context patch to an ephemeral archive of that exact
-commit. The deployment fails if the commit or any patched line drifts.
+replaceable. During the image build, the numbered zero-context patches under
+`patches/` are applied to an ephemeral archive of that exact commit. The
+deployment fails if the commit or any patched line drifts.
 
 Open Design remains a standalone product. Corporate and Education continue to
 run from `deploy/product`; no Factory route, data plane, or CAD service remains
@@ -15,9 +15,18 @@ manufacturing-design workspace while preserving the Open Design project,
 artifact, preview, file, and agent engines. It exposes only English and
 Japanese, removes community, marketplace, social, media, and unrelated design
 entry points, disables upstream analytics and cloud onboarding, and keeps three
-workflows: drawing review, design workspace, and engineering
-review. `/workflows` and `/connections` are Factory-native pages; unsupported
+workflows: drawing review, design workspace, and engineering review. `/mail`,
+`/workflows`, and `/connections` are Factory-native pages; unsupported
 upstream routes normalize to the Factory workspace.
+
+The `/mail` workspace is backed by a separate intake service. It preserves raw
+RFC822 messages byte-for-byte, stores attachments under content-addressed
+names, deduplicates IMAP delivery by mailbox + UIDVALIDITY + UID, records
+oversized rejects, and never renders source HTML. TLS-only IMAP is optional;
+without credentials the same evidence path can be tested through `.eml`
+import. Client/project assignment is deliberately not inferred in this slice.
+The design of record for that workflow is
+[`docs/FACTORY-INTAKE-ARCHITECTURE.md`](../../docs/FACTORY-INTAKE-ARCHITECTURE.md).
 
 Drawing review accepts PDF, PNG, JPEG, and WebP sources. Trusted helpers stage
 all source pages in deterministic numerical order; the local multimodal agent
@@ -44,10 +53,10 @@ state and generated projects remain in the isolated `/app/.od` volume.
 2. Create the private environment file from `.env.example`.
 3. Run `bash ops/ws-factory-open-design-deploy.sh`.
 
-The deploy command takes verified snapshots before and after a redeploy. The
+The deploy command runs the mail evidence contract tests and takes verified snapshots before and after a redeploy. The
 daily campus backup runs the installed `factory-open-design-backup.sh` hook,
-which briefly pauses the daemon, archives the complete data volume, validates
-the extracted SQLite database, and stages the archive under
+which briefly pauses the design and mail services, archives both data volumes,
+validates both extracted SQLite databases, and stages the archive under
 `/home/dev/.shinrai/db-snapshots/` for both restic repositories.
 
 The public edge terminates at Caddy, which requires Basic Auth and injects the
@@ -67,6 +76,12 @@ route forwards only to `llm-genius:8080`, publishes no host port, and cannot be
 used as a general forward proxy. The daemon SSRF allowlist contains only the
 bridge hostname.
 
+`factory-mail-intake` is the only service attached to the separate egress
+network because it must reach a configured mail server. It has no public port,
+no Open Design API token, no model access, and no access to `shinrai-net` or
+`llm-stack-net`. The design daemon reaches it only through the internal network
+using a dedicated token.
+
 ## Product boundary
 
 Phase 1 is an editable engineering review workspace. Its HTML artifacts are
@@ -74,9 +89,11 @@ source-page review aids, not deterministic CAD. The Factory skills explicitly
 block downstream concepts, meshes, STEP, DXF, final-CAD, manufacturing-ready,
 quote-ready, and authorization claims until issue #22 and later backend slices
 provide independently verifiable boundaries. Sequential local page review is
-implemented; human authorization is not. Email intake, deterministic
+implemented; human authorization is not. Deterministic
 client/project filing, GBrain indexing, deterministic CAD kernels, and
-quotation rules remain separate future milestones.
+quotation rules remain separate milestones. Immutable IMAP/EML receipt is now
+implemented; Gmail API, Microsoft Graph, the routing catalog, and automatic
+page processing follow the recorded intake architecture.
 
 ## Hosting boundary
 

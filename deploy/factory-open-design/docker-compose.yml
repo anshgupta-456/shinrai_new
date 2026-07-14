@@ -3,6 +3,7 @@ name: shinrai-factory-open-design
 networks:
   factory-open-design-net:
     internal: true
+  factory-mail-egress:
   shinrai-net:
     name: shinrai-net
     external: true
@@ -12,6 +13,7 @@ networks:
 
 volumes:
   factory-open-design-data:
+  factory-mail-data:
 
 services:
   factory-open-design:
@@ -21,7 +23,7 @@ services:
       args:
         OPEN_DESIGN_UPSTREAM_IMAGE: shinrai-factory-open-design-upstream:4567a0d
         OPENCODE_VERSION: 1.17.18
-    image: shinrai-factory-open-design:4567a0d-opencode1.17.18-shinrai21
+    image: shinrai-factory-open-design:4567a0d-opencode1.17.18-shinrai22
     container_name: shinrai-factory-open-design
     restart: unless-stopped
     networks: [factory-open-design-net]
@@ -39,6 +41,8 @@ services:
       OPENCODE_DISABLE_AUTOUPDATE: "true"
       OD_CODEX_DISABLE_PLUGINS: "1"
       SHINRAI_FACTORY_EDITION: "1"
+      FACTORY_MAIL_URL: http://factory-mail-intake:7460
+      FACTORY_MAIL_INTERNAL_TOKEN: ${FACTORY_MAIL_INTERNAL_TOKEN:?set FACTORY_MAIL_INTERNAL_TOKEN}
       OPENCODE_CONFIG_CONTENT: >-
         {"model":"shinrai/shinrai-genius","small_model":"shinrai/shinrai-genius","share":"disabled","autoupdate":false,"enabled_providers":["shinrai"],"provider":{"shinrai":{"npm":"@ai-sdk/openai-compatible","name":"SHINRAI Local","options":{"baseURL":"http://factory-llm-proxy:8080/v1","apiKey":"local-on-prem"},"models":{"shinrai-genius":{"name":"SHINRAI Genius","modalities":{"input":["text","image"],"output":["text"]},"options":{"cache_prompt":false},"limit":{"context":262144,"output":32768}}}}},"permission":{"webfetch":"deny","websearch":"deny"}}
     volumes:
@@ -53,12 +57,50 @@ services:
     depends_on:
       factory-llm-proxy:
         condition: service_healthy
+      factory-mail-intake:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7456/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 10
       start_period: 30s
+
+  factory-mail-intake:
+    build:
+      context: ./mail-intake
+      dockerfile: Dockerfile
+    image: shinrai-factory-mail-intake:1
+    container_name: shinrai-factory-mail-intake
+    restart: unless-stopped
+    networks: [factory-open-design-net, factory-mail-egress]
+    environment:
+      FACTORY_MAIL_DATA_DIR: /data
+      FACTORY_MAIL_PORT: 7460
+      FACTORY_MAIL_INTERNAL_TOKEN: ${FACTORY_MAIL_INTERNAL_TOKEN:?set FACTORY_MAIL_INTERNAL_TOKEN}
+      FACTORY_MAIL_SYNC_INTERVAL: ${FACTORY_MAIL_SYNC_INTERVAL:-300}
+      FACTORY_MAIL_IMAP_HOST: ${FACTORY_MAIL_IMAP_HOST:-}
+      FACTORY_MAIL_IMAP_PORT: ${FACTORY_MAIL_IMAP_PORT:-993}
+      FACTORY_MAIL_IMAP_USERNAME: ${FACTORY_MAIL_IMAP_USERNAME:-}
+      FACTORY_MAIL_IMAP_PASSWORD: ${FACTORY_MAIL_IMAP_PASSWORD:-}
+      FACTORY_MAIL_IMAP_MAILBOX: ${FACTORY_MAIL_IMAP_MAILBOX:-INBOX}
+      FACTORY_MAIL_IMAP_TIMEOUT: ${FACTORY_MAIL_IMAP_TIMEOUT:-30}
+    volumes:
+      - factory-mail-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    mem_limit: 256m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7460/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
 
   factory-llm-proxy:
     image: caddy:2-alpine

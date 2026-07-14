@@ -27,7 +27,8 @@ chk "llm-stack-net"           "docker network inspect llm-stack-net"
 chk "drives D/E/F"            "test -d /mnt/d/projects && test -d /mnt/e/ai && test -d /mnt/f"
 chk "Factory Open Design"      "docker inspect -f '{{.State.Health.Status}}' shinrai-factory-open-design 2>/dev/null | grep -qx healthy"
 chk "Factory auth proxy"       "docker inspect -f '{{.State.Running}}' shinrai-factory-open-design-proxy 2>/dev/null | grep -qx true"
-chk "Factory backup snapshot"  "test -s /home/dev/.shinrai/db-snapshots/factory-open-design/data.tar.gz && grep -qx 'sqlite_integrity=ok' /home/dev/.shinrai/db-snapshots/factory-open-design/manifest.txt"
+chk "Factory mail intake"      "docker inspect -f '{{.State.Health.Status}}' shinrai-factory-mail-intake 2>/dev/null | grep -qx healthy"
+chk "Factory backup snapshot"  "test -s /home/dev/.shinrai/db-snapshots/factory-open-design/data.tar.gz && grep -qx 'open_design_sqlite_integrity=ok' /home/dev/.shinrai/db-snapshots/factory-open-design/manifest.txt && grep -qx 'mail_sqlite_integrity=ok' /home/dev/.shinrai/db-snapshots/factory-open-design/manifest.txt"
 # MOAT_SECRET containment: a concrete secret value may live ONLY in .env files
 # (runtime homes / Core BE, mode 600) — never in tracked source under /mnt/d/projects.
 chk "moat secret containment" "! grep -rIE --exclude='.env' --exclude-dir=node_modules --exclude-dir=.git 'MOAT_SECRET=[A-Za-z0-9+/]{16,}' /mnt/d/projects 2>/dev/null | grep -q ."

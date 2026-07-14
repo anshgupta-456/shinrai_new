@@ -73,6 +73,11 @@ grep -Fq 'url = https://github.com/nexu-io/open-design' "$ROOT/.gitmodules" || f
 for path in \
   "$ROOT/deploy/factory-open-design/docker-compose.yml" \
   "$ROOT/deploy/factory-open-design/Caddyfile" \
+  "$ROOT/deploy/factory-open-design/patches/0002-factory-mail-intake.patch" \
+  "$ROOT/deploy/factory-open-design/mail-intake/Dockerfile" \
+  "$ROOT/deploy/factory-open-design/mail-intake/mail_intake.py" \
+  "$ROOT/deploy/factory-open-design/mail-intake/server.py" \
+  "$ROOT/deploy/factory-open-design/tests/test_mail_intake.py" \
   "$ROOT/ops/ws-factory-open-design-backup.sh" \
   "$ROOT/ops/ws-factory-open-design-deploy.sh" \
   "$ROOT/docs/FACTORY-PHASE-1-RESET.md"; do

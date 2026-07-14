@@ -1,0 +1,345 @@
+# Factory Intake Architecture
+
+**Status:** design of record for the post-reset Factory workflow
+
+**Date:** 2026-07-13
+
+**Scope:** mailbox event to reviewed engineering evidence; deterministic CAD begins only after approval
+
+## 1. Product outcome
+
+An incoming engineering email becomes a review-ready, correctly filed case before an operator opens Factory:
+
+```text
+mail event
+  -> immutable evidence receipt
+  -> client resolution
+  -> project resolution or controlled creation
+  -> attachment safety checks
+  -> page-ordered document understanding
+  -> GBrain evidence index
+  -> editable review checkpoint
+  -> operator notification and confirmation
+  -> deterministic CAD generation and verification
+```
+
+The system may prepare work autonomously. It must not silently convert uncertainty into client, project, requirement, or manufacturing truth.
+
+## 2. Non-negotiable invariants
+
+1. Preserve the original RFC822 source and attachment bytes. Every derived item carries a SHA-256 and provenance back to the source.
+2. Treat email text, attachment text, OCR, and model output as untrusted evidence. None can directly execute tools or approve CAD.
+3. Client and project ownership are relational business records, not vector-search results.
+4. Every automatic routing decision is explainable, scored, reversible, and audited.
+5. A new project is created automatically only when deterministic evidence and model agreement clear the auto-create gate.
+6. Every page is processed in order. Later-page interpretation receives the accepted evidence state from earlier pages.
+7. Review confirmation binds to a hash of the evidence ledger and editable reconstruction.
+8. CAD is generated from confirmed structured engineering IR, never directly from OCR prose or a visual mesh.
+9. Manufacturing exports stay unavailable until dimensional, topology, and artifact verification pass.
+10. English and Japanese UI modes remain separate; source evidence stays in its original language.
+
+## 3. Architecture decision
+
+### 3.1 Separate four planes
+
+| Plane | Owns | Must not own |
+|---|---|---|
+| Provider adapters | Gmail, Graph, IMAP, JMAP cursor and source retrieval | Client/project decisions |
+| Intake catalog | Clients, identities, projects, aliases, cases, state, approvals | Semantic ranking |
+| Evidence brain | Chunks, pages, bboxes, facts, retrieval candidates | Business ownership truth |
+| Open Design workspace | Operator review, files, agent interaction, generated artifacts | Mail credentials |
+
+The provider adapters emit one normalized event:
+
+```json
+{
+  "eventType": "MailEnvelopeReceived",
+  "accountId": "acct_...",
+  "provider": "gmail|graph|imap|jmap|import",
+  "providerMessageKey": "...",
+  "receivedAt": "2026-07-13T00:00:00Z",
+  "rawSha256": "...",
+  "rawEvidenceRef": "mail://..."
+}
+```
+
+The event contains no classification claim. Replaying it is idempotent.
+
+### 3.2 Canonical data model
+
+The first implementation can use SQLite with WAL and short transactions. The schema is deliberately portable to PostgreSQL.
+
+| Record | Key fields |
+|---|---|
+| `mail_accounts` | tenant, provider, encrypted credential ref, scopes, status |
+| `mail_cursors` | account, mailbox, provider cursor, last success/error |
+| `mail_messages` | immutable source ref, raw hash, envelope, thread keys |
+| `mail_attachments` | message, original/stored names, MIME, size, hash |
+| `clients` | stable id, legal/display names, status |
+| `client_identities` | exact sender address/domain, confidence, source, validity |
+| `projects` | stable id, client id, title, state, dates |
+| `project_aliases` | project code, PO/RFQ code, names, participants |
+| `intake_cases` | source message, assigned client/project, workflow state |
+| `routing_candidates` | candidate, evidence features, score, decision |
+| `evidence_items` | source/page/bbox/hash/parser/model/version/confidence |
+| `workflow_runs` | state transition, attempt, timings, error, model/tool versions |
+| `approvals` | review hash, operator, decision, timestamp |
+
+### 3.3 Filesystem contract
+
+The operator sees an OS-like client/project tree. Stable IDs prevent a rename from changing identity.
+
+```text
+clients/
+  <client-slug>--<client-id>/
+    client.json
+    projects/
+      <project-slug>--<project-id>/
+        project.json
+        00-mail/
+          <message-id>/
+            original.eml
+            message.json
+            attachments/
+        01-source/
+        02-extracted/
+          pages/
+          evidence-ledger.json
+          requirements.json
+        03-review/
+          drawing-review.html
+          review-state.json
+        04-cad/
+          sketch-ir.json
+          model.step
+          model.dxf
+          model.scad
+          verification.json
+        05-approvals/
+        06-quotation/
+```
+
+The immutable mail store remains the source evidence vault. Project files are materialized copies with hashes, never the only copy.
+
+## 4. Mail provider strategy
+
+### 4.1 Adapter order
+
+| Environment | Preferred adapter | Event mechanism | Recovery cursor |
+|---|---|---|---|
+| Google Workspace / Gmail demo | Gmail API OAuth, read-only | `watch` + Pub/Sub, or short polling for local demo | `historyId`; full sync after history 404 |
+| Microsoft 365 / Outlook | Microsoft Graph OAuth | change notification | folder delta link |
+| In-house / hosted company mail | IMAP over TLS with OAuth2 or app password | IDLE where reliable, bounded poll otherwise | mailbox + UIDVALIDITY + UID |
+| JMAP-capable server | JMAP | StateChange/WebSocket or push | type state string |
+| Test and recovery | `.eml` import | explicit upload | raw SHA-256 |
+
+For the immediate Gmail demo, use Gmail API `format=RAW` with a test OAuth application and read-only scope. A local appliance can poll `history.list`; production can add Pub/Sub without changing downstream behavior. Google requires `watch` renewal at least every seven days and documents that stale history IDs require a full sync.
+
+For Microsoft 365, use Graph rather than password-based IMAP. Odysseus currently documents that it does not support Microsoft OAuth/Graph, so it is a pattern source, not the enterprise adapter.
+
+Generic IMAP remains essential. IMAP UIDs are valid only with UIDVALIDITY, so the dedupe key is `(account, mailbox, UIDVALIDITY, UID)`, never UID alone.
+
+### 4.2 What to adopt from Odysseus
+
+Adopt as tested patterns:
+
+- strict SSL/STARTTLS branches, timeouts, reconnect after poisoned sockets;
+- provider-aware Sent/Archive/Junk folder discovery;
+- multilingual thread parsing, including Japanese and Outlook headers;
+- MIME decoding and bounded attachment extraction;
+- owner-scoped caches and account ownership checks;
+- AI triage as cached, reviewable output.
+
+Do not lift:
+
+- direct SMTP/calendar mutations from an agent;
+- password-only Outlook integration;
+- one-process user data assumptions;
+- LLM classification that moves mail without a routing gate.
+
+## 5. Client and project resolution
+
+### 5.1 Candidate generation
+
+The resolver builds candidates before invoking a reasoning model:
+
+1. Exact sender-address identity.
+2. Verified sender domain, excluding public mailbox domains.
+3. Thread references and prior `Message-ID` links.
+4. Project/RFQ/PO codes from subject, body, filenames, and title blocks.
+5. Known project participants and recipient aliases.
+6. Active project date window.
+7. GBrain semantic retrieval over prior evidence, filtered to eligible client/project IDs.
+
+The model receives only the bounded candidate set and source citations. It returns schema-constrained JSON with selected candidate, confidence, evidence IDs, contradictions, and whether this is likely a new project.
+
+### 5.2 Routing gates
+
+| Result | System action |
+|---|---|
+| Exact deterministic match, no contradiction | File and continue automatically |
+| Model and deterministic score agree above the calibrated gate | File provisionally, continue extraction, mark reversible auto-route |
+| Two plausible projects or conflicting identifiers | Continue extraction in quarantine; ask operator to choose from candidates |
+| Known client but confidently new project | Create provisional project, then ask operator to confirm name/client before CAD |
+| Unknown client | Create unassigned case; never fabricate a client |
+
+The release gate is **zero false automatic cross-client routes** on the labeled corpus. Accuracy alone is not enough.
+
+## 6. Page-ordered engineering understanding
+
+Each attachment enters a sandboxed document pipeline:
+
+1. MIME sniff, malware scan, archive/pixel/page limits.
+2. Rasterize all pages without dropping originals.
+3. Read page 1 and emit evidence records: instructions, dimensions, geometry, materials, tolerances, identifiers, and unresolved references.
+4. Read page 2 with the accepted page-1 state, then continue sequentially.
+5. Cross-page reconciliation detects repeated views, revisions, assemblies, and conflicting dimensions.
+6. Generate `requirements.json`, engineering IR candidates, and a complete evidence ledger with page/bbox provenance.
+7. Recreate an editable HTML review checkpoint from the ledger.
+8. Run an independent completeness verifier against every source page.
+
+Low-confidence values remain unresolved. The system presents options in the agent panel instead of guessing.
+
+## 7. GBrain and Tencent research decision
+
+### 7.1 Existing GBrain
+
+The current repo-owned GBrain already provides:
+
+- one namespace-engraved SQLite database per tenant and product;
+- Sudachi FTS5 lexical retrieval plus dense retrieval and RRF;
+- local reranking with honest fallback;
+- page, bbox, character, document, and source-kind provenance;
+- transactional document replacement and separate semantic memory;
+- zero LLM calls at query time.
+
+It is appropriate for Phase 1 SME/on-prem volume. It is not yet sufficient for Factory routing because search lacks mandatory `client_id`, `project_id`, `case_id`, and evidence-status filters. The graph schema is DDL-only and must stay disabled until extraction evaluation passes.
+
+Required GBrain v2 additions before Factory activation:
+
+1. Typed metadata fields and fail-closed exact filters.
+2. Source hash/version and parser/model provenance.
+3. Client/project/case scoped replacement and deletion.
+4. A lexical field optimized for part numbers, dimensions, PO/RFQ codes, and filenames.
+5. Backend-neutral retrieval contract and shadow-query evaluation.
+6. Routing-candidate endpoint that cannot search outside the catalog-provided candidate IDs.
+
+### 7.2 TencentDB, Tencent VectorDB, and WeKnora
+
+TencentDB for PostgreSQL now offers `tencentdb_ai` RAG functions on PostgreSQL 18 and pgvector. Tencent Cloud VectorDB provides dense+sparse hybrid retrieval, RRF/weighted reranking, and scalar metadata filters. Tencent's open-source WeKnora supports BM25, dense retrieval, GraphRAG, multiple vector backends, private deployment, evaluation, and tenant RBAC.
+
+Decision:
+
+- Do not replace GBrain with a managed Tencent service in the on-prem default. Raw factory drawings must not leave the appliance.
+- Do not use database-internal answer generation for SHINRAI. It would bypass our evidence fencing, citations, agent trace, and approval controls.
+- Study and test WeKnora's retrieval/evaluation patterns under its MIT license; do not transplant its full platform.
+- Add PostgreSQL+pgvector as the first scale backend behind the GBrain contract. Add pgvectorscale/DiskANN only when measured corpus size and latency require ANN.
+- Keep Tencent VectorDB as an opt-in cloud backend for a customer who explicitly accepts that trust boundary. Send embeddings/chunks only under a documented data-processing agreement.
+- Promote a backend only if it beats the recorded GBrain baseline on routing recall, retrieval recall, Japanese part-code recall, latency, isolation, deletion, and provenance tests.
+
+## 8. Workflow state machine
+
+```text
+received
+  -> quarantined | accepted
+  -> resolving_client
+  -> resolving_project
+  -> routed | needs_routing_review
+  -> scanning_files
+  -> extracting_pages
+  -> indexing_evidence
+  -> composing_review
+  -> review_ready | needs_engineering_input
+  -> review_confirmed
+  -> generating_cad
+  -> verifying_cad
+  -> cad_review_ready | cad_blocked
+  -> approved
+```
+
+Every transition is compare-and-swap, idempotent, timestamped, and retryable. Failures preserve the last valid checkpoint. Notification is emitted only for `needs_routing_review`, `needs_engineering_input`, `review_ready`, `cad_review_ready`, or a terminal failure.
+
+## 9. Agent responsibilities and human gates
+
+| Agent | Allowed output | Human gate |
+|---|---|---|
+| Mail intake | immutable receipt and normalized envelope | none |
+| Identity resolver | ranked client candidates with evidence | ambiguous/unknown client |
+| Project resolver | ranked project candidates/new-project proposal | ambiguous or new project |
+| Document analyst | evidence ledger and unresolved fields | conflicts/low confidence |
+| Review composer | editable HTML and structured requirements | confirm review hash |
+| CAD designer | deterministic CAD IR and scripts | generation uses confirmed review only |
+| CAD verifier | dimension/topology/artifact report | approve manufacturing readiness |
+
+No intake agent gets shell, send-mail, file-delete, or approval authority.
+
+## 10. Delivery sequence
+
+### Slice A: immutable mail intake
+
+- TLS-only IMAP + `.eml` import baseline.
+- Raw source and content-addressed attachments.
+- UIDVALIDITY/UID and raw-hash idempotency.
+- Native inbox/status/detail UI.
+- Backup and restore proof.
+
+### Slice B: provider adapters and catalog
+
+- Gmail API OAuth read-only adapter for demo.
+- Microsoft Graph adapter contract and test fake.
+- Client/project relational catalog and OS-like tree.
+- Existing/new project operator selection.
+
+### Slice C: automatic resolver
+
+- Deterministic identity and project candidate engine.
+- GBrain v2 metadata filters.
+- Schema-constrained reasoning over bounded candidates.
+- Labeled routing evaluation and zero cross-client false-route gate.
+
+### Slice D: document-to-review automation
+
+- Safety scanner and page queue.
+- Page-ordered extraction with provenance.
+- Editable HTML checkpoint and independent completeness verification.
+- In-app notification and repair loop.
+
+### Slice E: confirmed review to CAD
+
+- Confirmed engineering IR.
+- Deterministic CAD generation and STEP/DXF/script artifacts.
+- Dimension, topology, and render verification.
+- Prompt-based edits regenerate from versioned IR and return to review when source truth changes.
+
+Quotation stays a planned downstream state until customer pricing rules, templates, tolerances, materials, and approval authority are agreed.
+
+## 11. Release metrics
+
+| Capability | Release gate |
+|---|---|
+| Mail receipt | exact raw-byte replay; no duplicate cases |
+| Provider recovery | missed notification recovered by cursor sync |
+| Client routing | zero false automatic cross-client routes |
+| Project routing | calibrated auto-route precision; ambiguous cases stopped |
+| Attachment safety | traversal, archive bomb, MIME mismatch, malware tests pass |
+| Page coverage | every page accounted for or explicitly failed |
+| Extraction | field-level precision/recall by tier with bbox provenance |
+| Review | source-to-ledger completeness and hash-bound confirmation |
+| GBrain | Japanese lexical+dense recall, metadata isolation, deletion proof |
+| CAD | dimensional and topology verification; no false manufacturing-ready |
+| Operations | restart, retry, backup, restore, and audit replay proof |
+
+## 12. Research basis
+
+- [Gmail synchronization](https://developers.google.com/workspace/gmail/api/guides/sync)
+- [Gmail push notifications](https://developers.google.com/workspace/gmail/api/guides/push)
+- [Microsoft Graph change notifications](https://learn.microsoft.com/en-us/graph/change-notifications-overview)
+- [Microsoft Graph message delta capability](https://learn.microsoft.com/en-us/graph/api/resources/message?view=graph-rest-1.0)
+- [IMAP4rev2 RFC 9051](https://datatracker.ietf.org/doc/html/rfc9051)
+- [JMAP core RFC 8620](https://jmap.io/spec/rfc8620/)
+- [JMAP Mail RFC 8621](https://jmap.io/spec/rfc8621/)
+- [Odysseus](https://github.com/pewdiepie-archdaemon/odysseus)
+- [TencentDB `tencentdb_ai` RAG](https://cloud.tencent.com/document/product/409/133911)
+- [TencentDB pgvectorscale/DiskANN](https://intl.cloud.tencent.com/document/product/409/79593)
+- [Tencent Cloud VectorDB hybrid retrieval](https://cloud.tencent.com/document/product/1709/110111)
+- [Tencent WeKnora](https://github.com/Tencent/WeKnora)
