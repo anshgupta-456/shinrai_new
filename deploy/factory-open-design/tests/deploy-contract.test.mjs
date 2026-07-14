@@ -95,6 +95,17 @@ test("Factory public ingress is Core-session gated at the /factory base path", (
   assert.match(gateway, /FACTORY_AUTH_CORE_SESSION_URL/u);
 });
 
+test("Factory executor uses the tool-capable on-prem vision lane", () => {
+  const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
+  const llmProxy = readFileSync(join(repoRoot, "deploy", "factory-open-design", "LlmCaddyfile"), "utf8");
+
+  assert.match(llmProxy, /reverse_proxy llm-qwen9b:8080/u);
+  assert.doesNotMatch(llmProxy, /reverse_proxy llm-genius:8080/u);
+  assert.match(compose, /"model":"shinrai\/qwen35-9b-vision"/u);
+  assert.match(compose, /"modalities":\{"input":\["text","image"\],"output":\["text"\]\}/u);
+  assert.match(compose, /"limit":\{"context":32768,"output":8192\}/u);
+});
+
 test("Factory deploy initializes and verifies the exact pin before reconstruction tests", () => {
   const submoduleInit = deployScript.indexOf(
     'git -C "$REPO" submodule update --init --depth 1 projects/Factory',

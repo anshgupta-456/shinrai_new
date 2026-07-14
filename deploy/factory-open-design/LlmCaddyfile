@@ -4,5 +4,5 @@
 }
 
 :8080 {
-  reverse_proxy llm-genius:8080
+  reverse_proxy llm-qwen9b:8080
 }
