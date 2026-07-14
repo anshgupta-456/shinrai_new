@@ -4203,7 +4203,8 @@ def _bootstrap_mail_root(target: Path) -> None:
                     or not stat.S_ISDIR(linked.st_mode)
                     or (current.st_dev, current.st_ino)
                     != (linked.st_dev, linked.st_ino)
-                    or current.st_dev != leased_parent.st_dev
+                    # The configured storage root can be a Docker named-volume
+                    # mountpoint, so it need not share its parent's device.
                     or current.st_uid != os.geteuid()
                     or linked.st_uid != os.geteuid()
                     or stat.S_IMODE(current.st_mode) & 0o022
