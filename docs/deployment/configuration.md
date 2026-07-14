@@ -1,0 +1,120 @@
+---
+title: Configuration Reference
+tags:
+  - deployment
+  - configuration
+  - env
+---
+
+# Configuration Reference
+
+The consolidated environment-variable matrix, grouped by service. **Bold** = required /
+fail-closed when missing. Defaults are shown where the code defines one. Service pages
+carry the narrower per-service tables; this page is the cross-cutting index.
+
+## Ports (canonical)
+
+| Port | Service | | Port | Service |
+|---|---|---|---|---|
+| 3137 | core-fe | | 8420 | factory API |
+| 3001 (compose) / 3051 (dev) | core-be | | 8421 | factory-render (OpenSCAD) |
+| 8210 | gbrain | | 8422 | factory-compile (CadQuery) |
+| 8212 | gbrain-factory | | 8801–8805 | hermes runtimes (default 8642) |
+| 8209 | ingest | | 8003 / 8004 / 8005 | genius / fast / factory-vision |
+| 8829 | ocr-server (PaddleOCR) | | 8220 / 8221 | llm-embed / llm-rerank |
+| 9010 / host 9011 | unlimited-ocr | | 8090 | AI gateway |
+| 8211 | asr | | 8230 | searxng |
+
+## Core BE
+
+| Var | Default | Purpose |
+|---|---|---|
+| `PORT` | 3051 (compose sets 3001) | listen port |
+| **`SUPABASE_JWT_SECRET`** | — | HS256 JWT secret (≥32 chars); unset → all authed routes 401 |
+| **`SHINRAI_MOAT_SECRET`** | — | HMAC moat secret (≥32); also derives AES-256-GCM key for OAuth/IMAP vaults; unset → approve 403 |
+| **`SHINRAI_RUNTIME_SERVICE_KEY`** | — | `/internal/read` gate (≥32); unset → 503 |
+| `CORS_ORIGIN` | `http://localhost:3137` | the ONE allowed FE origin |
+| `SHINRAI_DB_PATH` / `SHINRAI_FACTORY_DB_PATH` | `./.dev-data/shinrai.db` / `<dir>/factory/shinrai.db` | the two SQLite planes |
+| `SHINRAI_BRAIN_URL` / `SHINRAI_FACTORY_BRAIN_URL` | — | GBrain per plane; unset → grounding OFF |
+| `SHINRAI_AGENT_RUNTIME_URL_<PRODUCT>` / `…_KEY_<PRODUCT>` | — | per-product hermes seam; unset → 503 (never a shared default) |
+| `SHINRAI_GENIUS_URL` / `SHINRAI_GENIUS_MODEL` | `http://127.0.0.1:8003/v1` / `shinrai-genius` | genius lane |
+| `SHINRAI_FASTLANE_URL` / `SHINRAI_FASTLANE_MODEL` | falls back to genius | fast lane |
+| `SHINRAI_INGEST_URL` / `SHINRAI_ASR_URL` / `SHINRAI_FACTORY_URL` | `:8209` / — / `http://factory:8420` | sidecars |
+| `SHINRAI_UNLIMITED_OCR_URL` | unset (fail-soft) | VLM doc lane |
+| `SHINRAI_DOC_LANE` | `pixelrag` | `pixelrag` \| `qwen9b` \| `unlimited-ocr` \| `hybrid` |
+| `SHINRAI_SYNC_ENABLED` / `SHINRAI_SYNC_INTERVAL_S` | `1` / `180` | Gmail/Calendar/IMAP poller |
+| `GOOGLE_OAUTH_CLIENT_ID/_SECRET/_REDIRECT_URI` | unset | Corporate-only Google integration |
+| `SHINRAI_ALLOW_DEV_LOGIN` / `SHINRAI_DISABLE_SIGNUP` / `SHINRAI_DEMO_ONLY_AUTH` | `0` | auth posture flags |
+| `SHINRAI_ALLOWED_PRODUCTS` | — | licensed SKUs; others → 403 |
+
+## Frontend
+
+| Var | Purpose |
+|---|---|
+| `NEXT_PUBLIC_SHINRAI_API_BASE` | API origin override |
+| `CORE_API_PROXY_TARGET` (default `http://127.0.0.1:3051`) | `/agent/*` rewrite target |
+| `NEXT_PUBLIC_SHINRAI_PRODUCT` | single-SKU pin (hides switcher) |
+| `NEXT_PUBLIC_SHINRAI_DEV_LOGIN` / `SHINRAI_ALLOW_DEV_LOGIN` | dev-login panel / route |
+| `NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP` / `NEXT_PUBLIC_SHINRAI_FACTORY_EVAL_PANEL` | UI gates |
+
+## GBrain
+
+| Var | Default | Purpose |
+|---|---|---|
+| **`SHINRAI_EMBED_URL`** / **`SHINRAI_RERANK_URL`** | — | llama.cpp peers (`:8220`/`:8221`) |
+| `SHINRAI_EMBED_MODEL` | `BAAI/bge-m3` | registry active model |
+| `SHINRAI_GBRAIN_DATA` | `/data/gbrain` (Docker) | ns store dir |
+| `SHINRAI_GBRAIN_GRAPH` | unset | `1` creates graph DDL (v1: OFF) |
+
+## Ingest + OCR
+
+| Var | Default | Purpose |
+|---|---|---|
+| `SHINRAI_OCR_URL` | unset | PaddleOCR seam; unset + scan → 503 |
+| `SHINRAI_LAYOUT_MODE` | `off` | `odl` enables tables lane |
+| `SHINRAI_INGEST_DPI` | 300 | render dpi (JA recall-critical) |
+| `SHINRAI_OCR_DET_LIMIT` / `SHINRAI_OCR_LANGS` | 2880 / `japan,en` | Paddle det limit / language allowlist |
+| `UOCR_MODEL_DIR` / `UOCR_PDF_DPI` / `UOCR_MAX_PAGES` | `/models/unlimited-ocr` / 200 / 60 | Unlimited-OCR |
+| `SHINRAI_TESSERACT_FALLBACK` | 0 | dev-only OCR fallback |
+
+## ASR
+
+| Var | Default | Purpose |
+|---|---|---|
+| `SHINRAI_ASR_MODELS` | `/models/asr` | model dir (mounted `:ro`) |
+| `SHINRAI_ASR_DEVICE` / `SHINRAI_ASR_COMPUTE` | `cpu` / `int8` | runtime profile |
+| `SHINRAI_DIAR_THRESHOLD` / `SHINRAI_DIAR_THREADS` | 0.5 / 2 | diarization |
+
+## Factory
+
+See the full table on [Services → Factory](../services/factory.md). Highlights:
+`FACTORY_RENDER_URL` (:8421), `FACTORY_COMPILE_URL` (:8422), `FACTORY_INGEST_URL`
+(:8209), `FACTORY_GENIUS_URL`/`FACTORY_VISION_MODEL` (`gemma-4-26b`),
+`FACTORY_PIPELINE_MODE` (`pipeline_a`), `FACTORY_PIPELINE_A_MIN_CONF` (0.72),
+`FACTORY_EUD` (0), `FACTORY_DATA_DIR`, `FACTORY_PIPELINE_TIMEOUT` (1800),
+`FACTORY_MESH_URL` (opt-in), `FACTORY_DOC_LANE` (`pixelrag`).
+
+## Agent runtime (per home `.env`, chmod 600)
+
+| Var | Purpose |
+|---|---|
+| **`API_SERVER_KEY`** | Bearer gate; server refuses to start without it |
+| `API_SERVER_PORT` | 8801–8805 per home (default 8642) |
+| **`SHINRAI_PRODUCT`** | binds the home's product |
+| **`MOAT_SECRET`** | must equal Core's `SHINRAI_MOAT_SECRET` |
+| `SHINRAI_CORE_INTERNAL_URL` | default `http://127.0.0.1:3001/internal/read` |
+| `SEARXNG_URL` | on-prem web search |
+| `HERMES_MAX_ITERATIONS` | 90 |
+
+## Storage layout (workstation doctrine)
+
+| Drive | Role |
+|---|---|
+| **D:** (NVMe) | hot: WSL vhdx, docker data, **active serving models**, checkouts, Forgejo |
+| **E:** (HDD) | bulk: datasets (`/mnt/e/ai/datasets/...`), model archive, restic repo #1, append-only archive |
+| **F:** | restic repo #2 + cache, snapshots, scratch |
+
+## Related
+
+- [Docker](docker.md) · [GPU](gpu.md) · [Production](production.md)
+- Per-service tables: [Backend](../services/backend.md) · [GBrain](../services/gbrain.md) · [Ingest](../services/ingest.md) · [Factory](../services/factory.md) · [ASR](../services/asr.md)

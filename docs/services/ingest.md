@@ -141,7 +141,7 @@ graph LR
 ## Failure modes
 
 See the full fail-closed / fail-soft matrix in
-[architecture/ingest → Failure modes](../architecture/ingest.md#failure-modes--debugging). In brief:
+[architecture/ingest → Failure modes](../architecture/ingest.md#failure-modes-debugging). In brief:
 guards and the density gate reject (`4xx`/`503`); the ODL tables lane and preview degrade to empty;
 all uncaught exceptions become a structured `500` with no HTML traceback leak.
 

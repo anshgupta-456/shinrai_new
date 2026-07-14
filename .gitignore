@@ -33,3 +33,6 @@ projects/shinrai/agents/hermes/uv.lock
 
 # agent hook machine-state (not source)
 .cursor/hooks/state/
+
+# mkdocs build output (regenerate with: mkdocs build)
+site/

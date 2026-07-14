@@ -12,6 +12,14 @@ docs_dir: docs
 site_dir: site
 use_directory_urls: true
 
+# Historical design/planning records live at docs/ root (ARCHITECTURE.md,
+# DESIGN-V2-SYNTHESIS.md, …). They are source material for this site, reachable
+# via links, and intentionally not part of the curated navigation.
+not_in_nav: |
+  /*.md
+  !/index.md
+  !/glossary.md
+
 # Repo links (Forgejo on-prem is the remote of record; GitHub mirror shown here).
 repo_name: jaishy0x/SHINRAI
 repo_url: https://github.com/jaishy0x/SHINRAI
