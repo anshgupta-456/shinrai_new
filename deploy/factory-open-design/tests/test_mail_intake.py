@@ -10360,27 +10360,31 @@ store.close()
 
     def test_unjournaled_staging_and_final_orphans_are_recorded_and_quarantined(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
+            def secure_directory(*parts: str) -> Path:
+                current = Path(temporary)
+                for part in parts:
+                    current /= part
+                    current.mkdir(mode=0o700, exist_ok=True)
+                    current.chmod(0o700)
+                return current
+
             store = MailStore(temporary)
             store.close()
-            staging = (
-                Path(temporary)
-                / ".promotion-staging"
-                / f"sha256-{'b' * 64}"
+            staging = secure_directory(
+                ".promotion-staging",
+                f"sha256-{'b' * 64}",
             )
-            staging.mkdir(parents=True, mode=0o700)
             staged_leaf = staging / "partial"
             staged_leaf.write_bytes(b"partial uncommitted bytes")
-            final = (
-                Path(temporary)
-                / "workspace"
-                / "clients"
-                / "orphan-client"
-                / "projects"
-                / "orphan-project"
-                / "00-mail"
-                / "orphan-message"
+            final = secure_directory(
+                "workspace",
+                "clients",
+                "orphan-client",
+                "projects",
+                "orphan-project",
+                "00-mail",
+                "orphan-message",
             )
-            final.mkdir(parents=True, mode=0o700)
             final_leaf = final / "message.json"
             final_leaf.write_bytes(b"uncommitted final bytes")
 
