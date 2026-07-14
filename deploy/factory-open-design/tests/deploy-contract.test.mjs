@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -7,6 +9,13 @@ import test from "node:test";
 const testDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(testDir, "../../..");
 const deployScript = readFileSync(join(repoRoot, "ops", "ws-factory-open-design-deploy.sh"), "utf8");
+const factoryPin = "4567a0d57557b29eb79ef1f7a40826f2b801d982";
+const editionPatches = [
+  "0001-shinrai-factory-edition.patch",
+  "0002-factory-mail-intake.patch",
+  "0003-factory-routing-catalog.patch",
+  "0004-factory-routing-refresh.patch",
+];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
   "shinrai-engineering-review",
@@ -45,4 +54,93 @@ test("Factory deploy requires the mail evidence service to report ready", () => 
   assert.match(deployScript, /http:\/\/127\.0\.0\.1:7460\/ready/u);
   assert.match(deployScript, /payload\.ready !== true/u);
   assert.match(deployScript, /mail intake readiness check timed out/u);
+});
+
+test("Factory deploy initializes and verifies the exact pin before reconstruction tests", () => {
+  const submoduleInit = deployScript.indexOf(
+    'git -C "$REPO" submodule update --init --depth 1 projects/Factory',
+  );
+  const pinVerification = deployScript.indexOf(
+    '[[ "$actual_sha" == "$EXPECTED_SHA" ]]',
+    submoduleInit,
+  );
+  const contractTest = deployScript.indexOf(
+    'node --test "$REPO/deploy/factory-open-design/tests/deploy-contract.test.mjs"',
+  );
+  assert.ok(submoduleInit >= 0, "Factory submodule initialization is missing");
+  assert.ok(pinVerification > submoduleInit, "Factory pin verification must follow initialization");
+  assert.ok(contractTest > pinVerification, "reconstruction tests must follow exact-pin verification");
+});
+
+test("Factory edition patches reconstruct a structurally valid mail route boundary", () => {
+  const temporary = mkdtempSync(join(tmpdir(), "shinrai-factory-reconstruction-"));
+  const reconstruction = join(temporary, "source");
+  try {
+    execFileSync(
+      "git",
+      [
+        "clone",
+        "--quiet",
+        "--shared",
+        "--no-checkout",
+        join(repoRoot, "projects", "Factory"),
+        reconstruction,
+      ],
+    );
+    execFileSync(
+      "git",
+      ["-C", reconstruction, "checkout", "--quiet", "--detach", factoryPin],
+    );
+    for (const patchName of editionPatches) {
+      const patchPath = join(
+        repoRoot,
+        "deploy",
+        "factory-open-design",
+        "patches",
+        patchName,
+      );
+      execFileSync(
+        "git",
+        [
+          "-C",
+          reconstruction,
+          "apply",
+          "--check",
+          "--unidiff-zero",
+          "--recount",
+          patchPath,
+        ],
+      );
+      execFileSync(
+        "git",
+        [
+          "-C",
+          reconstruction,
+          "apply",
+          "--unidiff-zero",
+          "--recount",
+          "--whitespace=error-all",
+          patchPath,
+        ],
+      );
+    }
+
+    const server = readFileSync(
+      join(reconstruction, "apps", "daemon", "src", "server.ts"),
+      "utf8",
+    );
+    const importRoutes = server.indexOf("  registerImportRoutes(app, {");
+    const mailRoutes = server.indexOf("  if (factoryEdition) {\n    registerFactoryMailRoutes(app, {");
+    const resourceCatalog = server.indexOf("  // Resource catalog", importRoutes);
+    assert.ok(importRoutes >= 0, "import route registration is missing");
+    assert.ok(mailRoutes > importRoutes, "mail routes must follow import routes");
+    assert.ok(resourceCatalog > mailRoutes, "mail routes must precede the resource catalog");
+    assert.match(
+      server.slice(importRoutes, mailRoutes),
+      /validation: validationDeps,\n  \}\);\n$/u,
+      "mail routes were inserted before the import route registration closed",
+    );
+  } finally {
+    rmSync(temporary, { recursive: true, force: true });
+  }
 });

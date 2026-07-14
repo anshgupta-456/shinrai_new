@@ -67,6 +67,13 @@ fi
 grep -q 'A handwritten lowercase `t` must not be read as `±`' \
   "$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/SKILL.md" || \
   die "drawing skill is missing the sheet-thickness notation guard"
+
+git -C "$REPO" submodule update --init --depth 1 projects/Factory
+actual_sha="$(git -C "$REPO/projects/Factory" rev-parse HEAD)"
+[[ "$actual_sha" == "$EXPECTED_SHA" ]] || die "Open Design SHA mismatch: $actual_sha"
+git -C "$REPO/projects/Factory" apply --check --unidiff-zero --recount "$EDITION_PATCH" || \
+  die "Factory edition patch does not apply cleanly to $EXPECTED_SHA"
+
 node --test "$REPO/deploy/factory-open-design/tests/deploy-contract.test.mjs" >/dev/null || \
   die "Factory deploy contract tests failed"
 node --test "$REPO/deploy/factory-open-design/tests/rasterize-pdf.test.mjs" >/dev/null || \
@@ -114,12 +121,6 @@ grep -q 'function applyAllState' "$renderer_test_dir/renderer-self-test-drawing-
 grep -q '\\u003c' "$renderer_test_dir/renderer-self-test-drawing-review.html" || \
   die "drawing review renderer did not escape inline source text"
 rm -rf "$renderer_test_dir"
-
-git -C "$REPO" submodule update --init --depth 1 projects/Factory
-actual_sha="$(git -C "$REPO/projects/Factory" rev-parse HEAD)"
-[[ "$actual_sha" == "$EXPECTED_SHA" ]] || die "Open Design SHA mismatch: $actual_sha"
-git -C "$REPO/projects/Factory" apply --check --unidiff-zero --recount "$EDITION_PATCH" || \
-  die "Factory edition patch does not apply cleanly to $EXPECTED_SHA"
 
 for key in OD_API_TOKEN OPEN_DESIGN_BASIC_USER OPEN_DESIGN_BASIC_HASH OPEN_DESIGN_ALLOWED_ORIGINS FACTORY_MAIL_INTERNAL_TOKEN; do
   grep -qE "^${key}=.+" "$ENV_FILE" || die "$key is missing or empty in $ENV_FILE"
