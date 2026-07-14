@@ -4,8 +4,9 @@
 		format console
 	}
 
-	@factory path /factory /factory/*
-	handle @factory {
+	# Open Design is built with /factory links but serves its static tree at
+	# /_next. Strip the public mount before proxying every authenticated request.
+	handle_path /factory/* {
 		forward_auth factory-auth-gateway:7461 {
 			uri /auth
 			copy_headers X-Shinrai-Operator
