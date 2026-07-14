@@ -5,6 +5,8 @@ import json
 import os
 import signal
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -22,6 +24,16 @@ from mail_intake import (
     sync_provider_once,
 )
 
+READINESS_DIAGNOSTICS = frozenset(
+    {
+        "evidence_not_ready",
+        "operation_in_progress",
+        "orphan_pressure",
+        "readiness_error",
+        "sync_in_progress",
+    }
+)
+
 
 def _required_env(name: str) -> str:
     value = os.environ.get(name, "")
@@ -37,7 +49,8 @@ class IntakeRuntime:
         self.imap = imap_config_from_env()
         gmail_config = gmail_config_from_env()
         self.gmail = GmailAdapter(gmail_config) if gmail_config is not None else None
-        self.sync_lock = threading.Lock()
+        self._operation_condition = threading.Condition()
+        self._operation_mode = "idle"
         self.stop_event = threading.Event()
         try:
             self.sync_interval = int(os.environ.get("FACTORY_MAIL_SYNC_INTERVAL", "300"))
@@ -50,20 +63,36 @@ class IntakeRuntime:
         self.stop_event.set()
         self.store.close()
 
+    @contextmanager
+    def _exclusive_operation(self, mode: str) -> Iterator[None]:
+        with self._operation_condition:
+            while self._operation_mode == "readiness":
+                self._operation_condition.wait()
+            if self._operation_mode != "idle":
+                raise IntakeError("mail synchronization is already running")
+            self._operation_mode = mode
+        try:
+            yield
+        finally:
+            with self._operation_condition:
+                self._operation_mode = "idle"
+                self._operation_condition.notify_all()
+
     def sync(self) -> dict[str, object]:
         if self.imap is None and self.gmail is None:
             raise IntakeError("No mailbox provider is configured; import an RFC822 .eml file instead")
-        if not self.sync_lock.acquire(blocking=False):
-            raise IntakeError("mail synchronization is already running")
-        try:
-            results: list[dict[str, object]] = []
-            if self.gmail is not None:
-                results.append(sync_provider_once(self.store, self.gmail))
-            if self.imap is not None:
-                results.append(sync_imap_once(self.store, self.imap))
-            return {"providers": results}
-        finally:
-            self.sync_lock.release()
+        with self._exclusive_operation("sync"):
+            with self.store.sync_gate.exclusive() as acquired:
+                if not acquired:
+                    raise IntakeError(
+                        "mail synchronization is already running in another process"
+                    )
+                results: list[dict[str, object]] = []
+                if self.gmail is not None:
+                    results.append(sync_provider_once(self.store, self.gmail))
+                if self.imap is not None:
+                    results.append(sync_imap_once(self.store, self.imap))
+                return {"providers": results}
 
     def background_loop(self) -> None:
         if self.imap is None and self.gmail is None:
@@ -88,8 +117,84 @@ class IntakeRuntime:
                 if self.gmail
                 else masked_mailbox(self.imap.username) if self.imap else None
             ),
-            "syncInProgress": self.sync_lock.locked(),
+            "syncInProgress": self.store.sync_gate.sync_in_progress(),
         }
+
+    def _evidence_ready(self) -> bool:
+        orphan_status = self.store.evidence_orphan_status()
+        return bool(orphan_status["ready"]) and self.store.configured_evidence_ready(
+            gmail_account_id=self.gmail.account_id if self.gmail is not None else None,
+            imap_mailbox_id=self.imap.mailbox_id if self.imap is not None else None,
+        )
+
+    def _evidence_diagnostic(self) -> str:
+        if not bool(self.store.evidence_orphan_status()["ready"]):
+            return "orphan_pressure"
+        return "evidence_not_ready"
+
+    @contextmanager
+    def readiness_snapshot(self) -> Iterator[tuple[bool, str | None]]:
+        with self._operation_condition:
+            while self._operation_mode == "readiness":
+                self._operation_condition.wait()
+            available = self._operation_mode == "idle"
+            if available:
+                self._operation_mode = "readiness"
+        if not available:
+            yield False, "operation_in_progress"
+            return
+        try:
+            with self.store.sync_gate.snapshot() as acquired:
+                if not acquired:
+                    yield False, "sync_in_progress"
+                else:
+                    ready = bool(self._evidence_ready())
+                    yield ready, None if ready else self._evidence_diagnostic()
+        finally:
+            with self._operation_condition:
+                self._operation_mode = "idle"
+                self._operation_condition.notify_all()
+
+    def ready(self) -> bool:
+        with self.readiness_snapshot() as (ready, _diagnostic):
+            return ready
+
+    def recover(self, payload: dict[str, object], *, actor: str) -> dict[str, object]:
+        with self._exclusive_operation("recovery"):
+            with self.store.sync_gate.exclusive() as acquired:
+                if not acquired:
+                    raise IntakeError(
+                        "mail synchronization is already running in another process"
+                    )
+                provider = payload.get("provider")
+                if provider == "gmail":
+                    if set(payload) != {"provider"}:
+                        raise IntakeError("Gmail recovery accepts only provider")
+                    if self.gmail is None:
+                        raise IntakeError("Gmail is not configured")
+                    self.store.reset_terminal_gmail_frontier(
+                        self.gmail.account_id, actor=actor
+                    )
+                    return {"provider": "gmail", "accepted": True}
+                if provider == "imap":
+                    if set(payload) != {"provider", "uidValidity", "uids"}:
+                        raise IntakeError(
+                            "IMAP recovery requires provider, uidValidity, and uids"
+                        )
+                    if self.imap is None:
+                        raise IntakeError("IMAP is not configured")
+                    requeued = self.store.requeue_quarantined_imap_uids(
+                        self.imap.mailbox_id,
+                        uid_validity=payload["uidValidity"],
+                        uids=payload["uids"],
+                        actor=actor,
+                    )
+                    return {
+                        "provider": "imap",
+                        "accepted": True,
+                        "requeued": requeued,
+                    }
+                raise IntakeError("recovery provider must be gmail or imap")
 
 
 RUNTIME: IntakeRuntime | None = None
@@ -126,6 +231,13 @@ class IntakeHandler(BaseHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self._headers(status, "application/json; charset=utf-8", len(body))
         self.wfile.write(body)
+
+    @staticmethod
+    def _ready_payload(ready: bool, diagnostic: str | None = None) -> dict[str, object]:
+        if ready:
+            return {"ready": True}
+        reason = diagnostic if diagnostic in READINESS_DIAGNOSTICS else "readiness_error"
+        return {"ready": False, "reason": reason}
 
     def _binary(self, content: bytes, content_type: str, filename: str) -> None:
         self.send_response(HTTPStatus.OK)
@@ -167,6 +279,20 @@ class IntakeHandler(BaseHTTPRequestHandler):
             parts = self._path_parts()
             if parts == ["health"]:
                 self._json(HTTPStatus.OK, {"ok": True})
+                return
+            if parts == ["ready"]:
+                try:
+                    with self.runtime.readiness_snapshot() as (ready, diagnostic):
+                        self._json(
+                            HTTPStatus.OK if ready else HTTPStatus.SERVICE_UNAVAILABLE,
+                            self._ready_payload(ready, diagnostic),
+                        )
+                except Exception as error:
+                    print(f"[factory-mail] readiness failure: {error}", flush=True)
+                    self._json(
+                        HTTPStatus.SERVICE_UNAVAILABLE,
+                        self._ready_payload(False),
+                    )
                 return
             if not self._authenticate():
                 return
@@ -274,6 +400,15 @@ class IntakeHandler(BaseHTTPRequestHandler):
             if parts == ["v1", "sync"]:
                 result = self.runtime.sync()
                 self._json(HTTPStatus.OK, {"result": result})
+                return
+            if parts == ["v1", "recovery"]:
+                if self.headers.get_content_type() != "application/json":
+                    raise IntakeError("recovery requires application/json content")
+                payload = json.loads(self._read_body(16_384))
+                if not isinstance(payload, dict):
+                    raise IntakeError("recovery payload must be an object")
+                result = self.runtime.recover(payload, actor=actor)
+                self._json(HTTPStatus.OK, {"recovery": result})
                 return
             if parts == ["v1", "catalog", "clients"]:
                 payload = json.loads(self._read_body(32_768))

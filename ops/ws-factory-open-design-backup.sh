@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+REPO="${SHINRAI_REPO:-/home/dev/projects/shinrai-ws}"
 CONTAINER="${FACTORY_OPEN_DESIGN_CONTAINER:-shinrai-factory-open-design}"
 VOLUME="${FACTORY_OPEN_DESIGN_VOLUME:-shinrai-factory-open-design_factory-open-design-data}"
 MAIL_CONTAINER="${FACTORY_MAIL_CONTAINER:-shinrai-factory-mail-intake}"
@@ -8,6 +9,7 @@ MAIL_VOLUME="${FACTORY_MAIL_VOLUME:-shinrai-factory-open-design_factory-mail-dat
 STAGE_DIR="${FACTORY_OPEN_DESIGN_BACKUP_DIR:-/home/dev/.shinrai/db-snapshots/factory-open-design}"
 ARCHIVE="$STAGE_DIR/data.tar.gz"
 MANIFEST="$STAGE_DIR/manifest.txt"
+ORPHAN_TOOL="$REPO/deploy/factory-open-design/mail-intake/orphan_maintenance.py"
 
 log() { printf '[factory-open-design-backup] %s\n' "$*"; }
 die() { log "ERROR: $*" >&2; exit 1; }
@@ -15,6 +17,7 @@ die() { log "ERROR: $*" >&2; exit 1; }
 for command_name in docker tar sqlite3 sha256sum; do
   command -v "$command_name" >/dev/null 2>&1 || die "missing command: $command_name"
 done
+[[ -f "$ORPHAN_TOOL" ]] || die "missing orphan maintenance utility: $ORPHAN_TOOL"
 
 if ! docker volume inspect "$VOLUME" >/dev/null 2>&1; then
   log "volume does not exist yet; nothing to back up"
@@ -62,6 +65,16 @@ pause_if_running() {
   fi
 }
 
+stop_if_running() {
+  local target="$1"
+  local running
+  running="$(docker inspect -f '{{.State.Running}}' "$target" 2>/dev/null || printf 'false')"
+  if [[ "$running" == "true" ]]; then
+    docker stop "$target" >/dev/null
+    stopped_containers+=("$target")
+  fi
+}
+
 wait_if_running() {
   local target="$1"
   local running health
@@ -77,7 +90,7 @@ wait_if_running() {
 
 pause_if_running "$CONTAINER"
 if [[ "$mail_exists" -eq 1 ]]; then
-  pause_if_running "$MAIL_CONTAINER"
+  stop_if_running "$MAIL_CONTAINER"
 fi
 
 copy_dir="$work_dir/source"
@@ -86,6 +99,16 @@ docker cp "$CONTAINER:/app/.od/." "$copy_dir/open-design"
 if [[ "$mail_exists" -eq 1 ]]; then
   mkdir -p "$copy_dir/mail-intake"
   docker cp "$MAIL_CONTAINER:/data/." "$copy_dir/mail-intake"
+  chmod 0700 "$copy_dir/mail-intake"
+fi
+
+mail_orphan_report_sha256="not_created"
+if [[ "$mail_exists" -eq 1 && -f "$copy_dir/mail-intake/mail.sqlite3" ]]; then
+  PYTHONDONTWRITEBYTECODE=1 python3 "$ORPHAN_TOOL" inspect \
+    --data-dir "$copy_dir/mail-intake" \
+    --snapshot-copy > "$copy_dir/mail-orphans.json"
+  chmod 0600 "$copy_dir/mail-orphans.json"
+  mail_orphan_report_sha256="$(sha256sum "$copy_dir/mail-orphans.json" | awk '{print $1}')"
 fi
 
 for paused in "${paused_containers[@]}"; do
@@ -132,6 +155,7 @@ mail_volume=$MAIL_VOLUME
 sha256=$digest
 open_design_sqlite_integrity=$open_design_integrity
 mail_sqlite_integrity=$mail_integrity
+mail_orphan_report_sha256=$mail_orphan_report_sha256
 EOF
 
 mv -f "$work_dir/data.tar.gz" "$ARCHIVE"
