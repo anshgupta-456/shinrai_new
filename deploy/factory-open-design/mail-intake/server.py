@@ -11,11 +11,14 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from mail_intake import (
     MAX_RAW_BYTES,
+    GmailAdapter,
     IntakeError,
     MailStore,
+    gmail_config_from_env,
     imap_config_from_env,
     masked_mailbox,
     sync_imap_once,
+    sync_provider_once,
 )
 
 
@@ -31,6 +34,8 @@ class IntakeRuntime:
         self.token = _required_env("FACTORY_MAIL_INTERNAL_TOKEN")
         self.store = MailStore(os.environ.get("FACTORY_MAIL_DATA_DIR", "/data"))
         self.imap = imap_config_from_env()
+        gmail_config = gmail_config_from_env()
+        self.gmail = GmailAdapter(gmail_config) if gmail_config is not None else None
         self.sync_lock = threading.Lock()
         self.stop_event = threading.Event()
         try:
@@ -45,17 +50,22 @@ class IntakeRuntime:
         self.store.close()
 
     def sync(self) -> dict[str, object]:
-        if self.imap is None:
-            raise IntakeError("IMAP is not configured; import an RFC822 .eml file instead")
+        if self.imap is None and self.gmail is None:
+            raise IntakeError("No mailbox provider is configured; import an RFC822 .eml file instead")
         if not self.sync_lock.acquire(blocking=False):
             raise IntakeError("mail synchronization is already running")
         try:
-            return sync_imap_once(self.store, self.imap)
+            results: list[dict[str, object]] = []
+            if self.gmail is not None:
+                results.append(sync_provider_once(self.store, self.gmail))
+            if self.imap is not None:
+                results.append(sync_imap_once(self.store, self.imap))
+            return {"providers": results}
         finally:
             self.sync_lock.release()
 
     def background_loop(self) -> None:
-        if self.imap is None:
+        if self.imap is None and self.gmail is None:
             return
         while not self.stop_event.is_set():
             try:
@@ -70,7 +80,13 @@ class IntakeRuntime:
         return {
             **status,
             "imapConfigured": self.imap is not None,
-            "mailbox": masked_mailbox(self.imap.username) if self.imap else None,
+            "gmailConfigured": self.gmail is not None,
+            "providerConfigured": self.imap is not None or self.gmail is not None,
+            "mailbox": (
+                masked_mailbox(self.gmail.mailbox_label)
+                if self.gmail
+                else masked_mailbox(self.imap.username) if self.imap else None
+            ),
             "syncInProgress": self.sync_lock.locked(),
         }
 
@@ -159,6 +175,19 @@ class IntakeHandler(BaseHTTPRequestHandler):
                     raise IntakeError("limit must be an integer") from error
                 self._json(HTTPStatus.OK, {"messages": self.runtime.store.list_messages(limit)})
                 return
+            if parts == ["v1", "catalog"]:
+                self._json(HTTPStatus.OK, {"clients": self.runtime.store.list_catalog()})
+                return
+            if (
+                len(parts) == 4
+                and parts[:2] == ["v1", "messages"]
+                and parts[3] == "routing"
+            ):
+                self._json(
+                    HTTPStatus.OK,
+                    self.runtime.store.routing_context(parts[2]),
+                )
+                return
             if len(parts) == 3 and parts[:2] == ["v1", "messages"]:
                 message = self.runtime.store.get_message(parts[2])
                 if message is None:
@@ -209,6 +238,63 @@ class IntakeHandler(BaseHTTPRequestHandler):
             if parts == ["v1", "sync"]:
                 result = self.runtime.sync()
                 self._json(HTTPStatus.OK, {"result": result})
+                return
+            if parts == ["v1", "catalog", "clients"]:
+                payload = json.loads(self._read_body(32_768))
+                if not isinstance(payload, dict):
+                    raise IntakeError("client payload must be an object")
+                client = self.runtime.store.create_client(
+                    payload.get("displayName"),
+                    legal_name=payload.get("legalName"),
+                    identities=payload.get("identities"),
+                )
+                self._json(HTTPStatus.CREATED, {"client": client})
+                return
+            if (
+                len(parts) == 5
+                and parts[:3] == ["v1", "catalog", "clients"]
+                and parts[4] == "projects"
+            ):
+                payload = json.loads(self._read_body(32_768))
+                if not isinstance(payload, dict):
+                    raise IntakeError("project payload must be an object")
+                project = self.runtime.store.create_project(
+                    parts[3],
+                    payload.get("name"),
+                    code=payload.get("code"),
+                    aliases=payload.get("aliases"),
+                )
+                self._json(HTTPStatus.CREATED, {"project": project})
+                return
+            if (
+                len(parts) == 4
+                and parts[:2] == ["v1", "messages"]
+                and parts[3] == "assignment"
+            ):
+                payload = json.loads(self._read_body(16_384))
+                if not isinstance(payload, dict):
+                    raise IntakeError("assignment payload must be an object")
+                case = self.runtime.store.assign_case(
+                    parts[2],
+                    client_id=payload.get("clientId"),
+                    project_id=payload.get("projectId"),
+                    expected_version=payload.get("expectedVersion"),
+                    route_hash=payload.get("routeHash"),
+                )
+                self._json(HTTPStatus.OK, {"case": case})
+                return
+            if (
+                len(parts) == 4
+                and parts[:2] == ["v1", "messages"]
+                and parts[3] == "promotion"
+            ):
+                payload = json.loads(self._read_body(8_192))
+                if not isinstance(payload, dict):
+                    raise IntakeError("promotion payload must be an object")
+                result = self.runtime.store.promote_case(
+                    parts[2], expected_version=payload.get("expectedVersion")
+                )
+                self._json(HTTPStatus.OK, result)
                 return
             if (
                 len(parts) == 4

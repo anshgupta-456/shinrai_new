@@ -23,7 +23,7 @@ services:
       args:
         OPEN_DESIGN_UPSTREAM_IMAGE: shinrai-factory-open-design-upstream:4567a0d
         OPENCODE_VERSION: 1.17.18
-    image: shinrai-factory-open-design:4567a0d-opencode1.17.18-shinrai22
+    image: shinrai-factory-open-design:4567a0d-opencode1.17.18-shinrai23
     container_name: shinrai-factory-open-design
     restart: unless-stopped
     networks: [factory-open-design-net]
@@ -70,7 +70,7 @@ services:
     build:
       context: ./mail-intake
       dockerfile: Dockerfile
-    image: shinrai-factory-mail-intake:1
+    image: shinrai-factory-mail-intake:2
     container_name: shinrai-factory-mail-intake
     restart: unless-stopped
     networks: [factory-open-design-net, factory-mail-egress]
@@ -85,6 +85,12 @@ services:
       FACTORY_MAIL_IMAP_PASSWORD: ${FACTORY_MAIL_IMAP_PASSWORD:-}
       FACTORY_MAIL_IMAP_MAILBOX: ${FACTORY_MAIL_IMAP_MAILBOX:-INBOX}
       FACTORY_MAIL_IMAP_TIMEOUT: ${FACTORY_MAIL_IMAP_TIMEOUT:-30}
+      FACTORY_MAIL_GMAIL_USER: ${FACTORY_MAIL_GMAIL_USER:-}
+      FACTORY_MAIL_GMAIL_ACCESS_TOKEN: ${FACTORY_MAIL_GMAIL_ACCESS_TOKEN:-}
+      FACTORY_MAIL_GMAIL_CLIENT_ID: ${FACTORY_MAIL_GMAIL_CLIENT_ID:-}
+      FACTORY_MAIL_GMAIL_CLIENT_SECRET: ${FACTORY_MAIL_GMAIL_CLIENT_SECRET:-}
+      FACTORY_MAIL_GMAIL_REFRESH_TOKEN: ${FACTORY_MAIL_GMAIL_REFRESH_TOKEN:-}
+      FACTORY_MAIL_GMAIL_MAX_RESULTS: ${FACTORY_MAIL_GMAIL_MAX_RESULTS:-40}
     volumes:
       - factory-mail-data:/data
     read_only: true

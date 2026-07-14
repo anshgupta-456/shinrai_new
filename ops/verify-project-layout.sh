@@ -74,6 +74,7 @@ for path in \
   "$ROOT/deploy/factory-open-design/docker-compose.yml" \
   "$ROOT/deploy/factory-open-design/Caddyfile" \
   "$ROOT/deploy/factory-open-design/patches/0002-factory-mail-intake.patch" \
+  "$ROOT/deploy/factory-open-design/patches/0003-factory-routing-catalog.patch" \
   "$ROOT/deploy/factory-open-design/mail-intake/Dockerfile" \
   "$ROOT/deploy/factory-open-design/mail-intake/mail_intake.py" \
   "$ROOT/deploy/factory-open-design/mail-intake/server.py" \

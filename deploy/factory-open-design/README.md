@@ -24,8 +24,8 @@ RFC822 messages byte-for-byte, stores attachments under content-addressed
 names, deduplicates IMAP delivery by mailbox + UIDVALIDITY + UID, records
 oversized rejects, and never renders source HTML. TLS-only IMAP is optional;
 without credentials the same evidence path can be tested through `.eml`
-import. Client/project assignment is deliberately not inferred in this slice.
-The design of record for that workflow is
+import. Deterministic evidence ranks catalog candidates, but every assignment and
+new-project decision is still confirmed by an operator. The design of record is
 [`docs/FACTORY-INTAKE-ARCHITECTURE.md`](../../docs/FACTORY-INTAKE-ARCHITECTURE.md).
 
 Drawing review accepts PDF, PNG, JPEG, and WebP sources. Trusted helpers stage
@@ -89,16 +89,19 @@ source-page review aids, not deterministic CAD. The Factory skills explicitly
 block downstream concepts, meshes, STEP, DXF, final-CAD, manufacturing-ready,
 quote-ready, and authorization claims until issue #22 and later backend slices
 provide independently verifiable boundaries. Sequential local page review is
-implemented; human authorization is not. Deterministic
-client/project filing, GBrain indexing, deterministic CAD kernels, and
-quotation rules remain separate milestones. Immutable IMAP/EML receipt is now
-implemented; Gmail API, Microsoft Graph, the routing catalog, and automatic
-page processing follow the recorded intake architecture.
+implemented; human authorization is not. Immutable EML/IMAP receipt, the
+read-only Gmail API history adapter, provider-neutral Graph test contract,
+relational client/project catalog, human-confirmed filing, canonical OS-like
+project tree, and metadata-fenced evidence-index queue are implemented. The
+reasoning resolver, GBrain v2 index worker, automatic page processing,
+deterministic CAD kernels, and quotation rules remain separate milestones.
 
 ## Hosting boundary
 
-Sites was checked on 2026-07-12 and had no existing Factory site. No duplicate
-cloud site was created. This application requires persistent daemon state,
-private source uploads, Basic Auth, the isolated local-model bridge, and
-workstation backups, so `factory.shristyverse.com` remains a secure edge into
-the authoritative on-prem deployment.
+The Factory application requires persistent daemon state, private source
+uploads, Basic Auth, the isolated local-model bridge, and workstation backups,
+so `factory.shristyverse.com` remains the authoritative on-prem deployment.
+Sites hosts only the owner-only
+[Slice B verification record](https://shinrai-factory-slice-b-20260713.leafy-olive-1627.chatgpt.site),
+not a duplicate product or customer-data plane. Its verified access policy has
+one allowed user and zero groups.

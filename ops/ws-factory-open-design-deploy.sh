@@ -9,6 +9,7 @@ UPSTREAM_IMAGE="shinrai-factory-open-design-upstream:4567a0d"
 OPENCODE_VERSION="1.17.18"
 EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0001-shinrai-factory-edition.patch"
 MAIL_EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0002-factory-mail-intake.patch"
+ROUTING_EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0003-factory-routing-catalog.patch"
 DRAWING_REVIEW_TEMPLATE="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/template.html"
 DRAWING_REVIEW_RENDERER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/render-review.mjs"
 DRAWING_PDF_RASTERIZER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/rasterize-pdf.mjs"
@@ -25,6 +26,7 @@ git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "repositor
 [[ -f "$ENV_FILE" ]] || die "private env missing: $ENV_FILE"
 [[ -f "$EDITION_PATCH" ]] || die "Factory edition patch missing: $EDITION_PATCH"
 [[ -f "$MAIL_EDITION_PATCH" ]] || die "Factory mail edition patch missing: $MAIL_EDITION_PATCH"
+[[ -f "$ROUTING_EDITION_PATCH" ]] || die "Factory routing edition patch missing: $ROUTING_EDITION_PATCH"
 [[ -f "$DRAWING_REVIEW_TEMPLATE" ]] || die "drawing review template missing: $DRAWING_REVIEW_TEMPLATE"
 [[ -f "$DRAWING_REVIEW_RENDERER" ]] || die "drawing review renderer missing: $DRAWING_REVIEW_RENDERER"
 [[ -f "$DRAWING_PDF_RASTERIZER" ]] || die "drawing PDF rasterizer missing: $DRAWING_PDF_RASTERIZER"
@@ -123,6 +125,17 @@ done
 mail_env_count="$(grep -Ec '^FACTORY_MAIL_IMAP_(HOST|USERNAME|PASSWORD)=.+' "$ENV_FILE" || true)"
 [[ "$mail_env_count" -eq 0 || "$mail_env_count" -eq 3 ]] || \
   die "FACTORY_MAIL_IMAP_HOST, USERNAME, and PASSWORD must be configured together"
+gmail_user_count="$(grep -Ec '^FACTORY_MAIL_GMAIL_USER=.+' "$ENV_FILE" || true)"
+gmail_access_count="$(grep -Ec '^FACTORY_MAIL_GMAIL_ACCESS_TOKEN=.+' "$ENV_FILE" || true)"
+gmail_refresh_count="$(grep -Ec '^FACTORY_MAIL_GMAIL_(CLIENT_ID|CLIENT_SECRET|REFRESH_TOKEN)=.+' "$ENV_FILE" || true)"
+[[ "$gmail_refresh_count" -eq 0 || "$gmail_refresh_count" -eq 3 ]] || \
+  die "Gmail refresh credentials must be configured together"
+if [[ "$gmail_user_count" -eq 0 && ( "$gmail_access_count" -ne 0 || "$gmail_refresh_count" -ne 0 ) ]]; then
+  die "FACTORY_MAIL_GMAIL_USER is required when Gmail credentials are configured"
+fi
+if [[ "$gmail_user_count" -eq 1 && "$gmail_access_count" -eq 0 && "$gmail_refresh_count" -ne 3 ]]; then
+  die "Gmail requires an access token or a complete refresh credential set"
+fi
 
 BACKUP_SCRIPT="$REPO/ops/ws-factory-open-design-backup.sh"
 if [[ -x "$BACKUP_SCRIPT" ]]; then
@@ -136,6 +149,8 @@ git -C "$REPO/projects/Factory" archive "$EXPECTED_SHA" | tar -x -C "$build_cont
 git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$EDITION_PATCH"
 git -C "$build_context" apply --check --unidiff-zero --recount "$MAIL_EDITION_PATCH"
 git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$MAIL_EDITION_PATCH"
+git -C "$build_context" apply --check --unidiff-zero --recount "$ROUTING_EDITION_PATCH"
+git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$ROUTING_EDITION_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 docker build \
@@ -315,6 +330,24 @@ mail_status="$(docker exec shinrai-factory-open-design node -e '
 ')"
 [[ "$mail_status" == "number|boolean" ]] || \
   die "Factory mail route contract is invalid: $mail_status"
+
+catalog_contract="$(docker exec shinrai-factory-open-design node -e '
+  Promise.all([
+    fetch("http://127.0.0.1:7456/api/factory/mail/catalog"),
+    fetch("http://127.0.0.1:7456/api/factory/mail/status"),
+  ])
+    .then(async ([catalogResponse, statusResponse]) => {
+      if (!catalogResponse.ok || !statusResponse.ok) {
+        throw new Error(`catalog=${catalogResponse.status} status=${statusResponse.status}`);
+      }
+      const catalog = await catalogResponse.json();
+      const status = await statusResponse.json();
+      process.stdout.write(`${Array.isArray(catalog.clients)}|${typeof status.needsRoutingCount}|${typeof status.queuedIndexCount}`);
+    })
+    .catch((error) => { console.error(error.message); process.exit(1); });
+')"
+[[ "$catalog_contract" == "true|number|number" ]] || \
+  die "Factory catalog route contract is invalid: $catalog_contract"
 
 factory_surface="$(docker exec shinrai-factory-open-design node -e '
   const headers = { Authorization: `Bearer ${process.env.OD_API_TOKEN}` };

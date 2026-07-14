@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import os
+import base64
+import json
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -17,11 +20,18 @@ sys.path.insert(0, str(MAIL_DIR))
 
 from mail_intake import (  # noqa: E402
     MAX_RAW_BYTES,
+    GmailAdapter,
+    GmailConfig,
     ImapConfig,
     IntakeError,
     MailStore,
+    ProviderBatch,
+    ProviderError,
+    ProviderMessage,
+    gmail_config_from_env,
     html_to_text,
     imap_config_from_env,
+    sync_provider_once,
     sync_imap_once,
 )
 import server as mail_server  # noqa: E402
@@ -111,6 +121,157 @@ class FakeImap:
         return "BYE", []
 
 
+class FakeProvider:
+    provider = "graph"
+    account_id = "graph-account"
+    mailbox_label = "factory@example.test"
+
+    def __init__(self, batches: list[ProviderBatch]) -> None:
+        self.batches = batches
+        self.cursors: list[str | None] = []
+
+    def fetch(self, cursor: str | None) -> ProviderBatch:
+        self.cursors.append(cursor)
+        return self.batches.pop(0)
+
+
+class GmailAdapterTests(unittest.TestCase):
+    def test_full_partial_and_stale_history_recovery(self) -> None:
+        raw_one = sample_mail(subject="Gmail one")
+        raw_two = sample_mail(subject="Gmail two")
+        calls: list[str] = []
+        stale = False
+
+        def transport(method: str, url: str, headers: dict[str, str], body: object):
+            del method, headers, body
+            calls.append(url)
+            if "/history?" in url:
+                if stale:
+                    raise ProviderError("stale", status=404)
+                return 200, {
+                    "historyId": "103",
+                    "history": [
+                        {
+                            "messagesAdded": [
+                                {"message": {"id": "m2", "labelIds": ["INBOX"]}}
+                            ]
+                        }
+                    ],
+                }
+            if url.endswith("/messages?maxResults=40&labelIds=INBOX"):
+                return 200, {"messages": [{"id": "m1"}]}
+            if "/messages/m1?format=raw" in url:
+                return 200, {
+                    "raw": base64.urlsafe_b64encode(raw_one).decode().rstrip("="),
+                    "historyId": "101",
+                    "internalDate": "1783818245000",
+                }
+            if "/messages/m2?format=raw" in url:
+                return 200, {
+                    "raw": base64.urlsafe_b64encode(raw_two).decode().rstrip("="),
+                    "historyId": "103",
+                    "internalDate": "1783818246000",
+                }
+            raise AssertionError(url)
+
+        adapter = GmailAdapter(
+            GmailConfig("factory@example.test", access_token="token"),
+            transport=transport,
+        )
+        full = adapter.fetch(None)
+        self.assertEqual(full.mode, "full")
+        self.assertEqual(full.cursor, "101")
+        self.assertEqual(full.messages[0].raw, raw_one)
+
+        partial = adapter.fetch("101")
+        self.assertEqual(partial.mode, "partial")
+        self.assertEqual(partial.cursor, "103")
+        self.assertEqual(partial.messages[0].key, "m2")
+
+        stale = True
+        recovered = adapter.fetch("9")
+        self.assertEqual(recovered.mode, "full")
+        self.assertEqual(recovered.cursor, "101")
+        self.assertTrue(any("startHistoryId=9" in url for url in calls))
+
+    def test_configuration_is_complete_and_read_only_runtime_safe(self) -> None:
+        self.assertIsNone(gmail_config_from_env({}))
+        with self.assertRaises(IntakeError):
+            gmail_config_from_env({"FACTORY_MAIL_GMAIL_USER": "factory@example.test"})
+        config = gmail_config_from_env(
+            {
+                "FACTORY_MAIL_GMAIL_USER": "factory@example.test",
+                "FACTORY_MAIL_GMAIL_ACCESS_TOKEN": "test-only",
+            }
+        )
+        assert config is not None
+        self.assertTrue(config.account_id.startswith("gmail-"))
+
+    def test_partial_sync_persists_a_bounded_pending_queue_without_loss(self) -> None:
+        raw = sample_mail(subject="Pending")
+
+        def transport(method: str, url: str, headers: dict[str, str], body: object):
+            del method, headers, body
+            if "/history?" in url:
+                return 200, {
+                    "historyId": "205",
+                    "history": [
+                        {
+                            "messagesAdded": [
+                                {"message": {"id": "m1", "labelIds": ["INBOX"]}},
+                                {"message": {"id": "m2", "labelIds": ["INBOX"]}},
+                            ]
+                        }
+                    ],
+                }
+            if "/messages/" in url:
+                return 200, {
+                    "raw": base64.urlsafe_b64encode(raw).decode().rstrip("="),
+                    "historyId": "205",
+                    "internalDate": "1783818245000",
+                }
+            raise AssertionError(url)
+
+        adapter = GmailAdapter(
+            GmailConfig("factory@example.test", access_token="token", max_results=1),
+            transport=transport,
+        )
+        first = adapter.fetch("200")
+        self.assertEqual(first.messages[0].key, "m1")
+        self.assertTrue(first.cursor.startswith("{"))
+        second = adapter.fetch(first.cursor)
+        self.assertEqual(second.mode, "pending")
+        self.assertEqual(second.messages[0].key, "m2")
+        self.assertEqual(second.cursor, "205")
+
+
+class ProviderContractTests(unittest.TestCase):
+    def test_provider_cursor_advances_only_after_immutable_ingest(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = MailStore(temporary)
+            provider = FakeProvider(
+                [
+                    ProviderBatch(
+                        "full",
+                        "delta-1",
+                        [ProviderMessage("graph-message-1", sample_mail(), "2026-07-13T00:00:00Z")],
+                    ),
+                    ProviderBatch(
+                        "delta",
+                        "delta-2",
+                        [ProviderMessage("graph-message-1", sample_mail(), "2026-07-13T00:00:00Z")],
+                    ),
+                ]
+            )
+            first = sync_provider_once(store, provider)
+            second = sync_provider_once(store, provider)
+            self.assertEqual(first["messagesSynced"], 1)
+            self.assertEqual(second["duplicates"], 1)
+            self.assertEqual(provider.cursors, [None, "delta-1"])
+            self.assertEqual(store.provider_cursor("graph", "graph-account"), "delta-2")
+            store.close()
+
+
 class MailStoreTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -146,6 +307,7 @@ class MailStoreTests(unittest.TestCase):
         self.assertEqual(first["id"], second["id"])
         self.assertTrue(second["duplicate"])
         self.assertEqual(self.store.status()["messageCount"], 1)
+        self.assertEqual(self.store.status()["needsRoutingCount"], 1)
 
     def test_html_body_suppresses_active_content(self) -> None:
         result = self.store.ingest(
@@ -198,6 +360,197 @@ class MailStoreTests(unittest.TestCase):
         raw_path.write_bytes(b"modified")
         with self.assertRaisesRegex(IntakeError, "integrity"):
             self.store.read_raw(message_id)
+
+
+class CatalogRoutingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.store = MailStore(self.temporary.name)
+        self.message = self.store.ingest(
+            sample_mail(subject="RFQ J-204 製作依頼"),
+            source="import",
+            mailbox_id="manual-import",
+        )
+
+    def tearDown(self) -> None:
+        self.store.close()
+        self.temporary.cleanup()
+
+    def create_catalog(self):
+        client = self.store.create_client(
+            "Example Manufacturing",
+            legal_name="Example Manufacturing K.K.",
+            identities=[{"kind": "email", "value": "designer@example.jp"}],
+        )
+        project = self.store.create_project(
+            client["id"],
+            "J-204 Plate",
+            code="J-204",
+            aliases=[{"kind": "rfq", "value": "RFQ J-204"}],
+        )
+        return client, project
+
+    def test_exact_evidence_assignment_and_immutable_promotion(self) -> None:
+        client, project = self.create_catalog()
+        context = self.store.routing_context(str(self.message["id"]))
+        self.assertTrue(context["requiresHumanReview"])
+        self.assertEqual(context["recommended"]["clientId"], client["id"])
+        self.assertEqual(context["recommended"]["projectId"], project["id"])
+        self.assertIn("verified_email:designer@example.jp", context["recommended"]["evidence"])
+
+        assigned = self.store.assign_case(
+            str(self.message["id"]),
+            client_id=client["id"],
+            project_id=project["id"],
+            expected_version=context["case"]["version"],
+            route_hash=context["routeHash"],
+        )
+        self.assertEqual(assigned["status"], "assigned")
+        promoted = self.store.promote_case(
+            str(self.message["id"]), expected_version=assigned["version"]
+        )
+        self.assertEqual(promoted["case"]["status"], "promoted")
+        self.assertEqual(promoted["indexJob"]["status"], "queued")
+        canonical = Path(self.temporary.name) / promoted["promotion"]["canonicalPath"]
+        manifest_path = canonical / "message.json"
+        manifest = json.loads(manifest_path.read_text())
+        self.assertEqual(manifest["clientId"], client["id"])
+        self.assertEqual(manifest["projectId"], project["id"])
+        self.assertEqual(manifest["rawSha256"], self.message["rawSha256"])
+        self.assertEqual(oct(manifest_path.stat().st_mode & 0o777), "0o400")
+        replay = self.store.promote_case(
+            str(self.message["id"]), expected_version=promoted["case"]["version"]
+        )
+        self.assertEqual(replay["promotion"]["manifestSha256"], promoted["promotion"]["manifestSha256"])
+
+    def test_multiple_messages_can_be_filed_into_one_project(self) -> None:
+        client, project = self.create_catalog()
+        second = self.store.ingest(
+            sample_mail(subject="RFQ J-204 追送"),
+            source="gmail",
+            mailbox_id="gmail-account",
+            provider_message_key="gmail-message-2",
+        )
+        canonical_paths: list[str] = []
+        for message in (self.message, second):
+            context = self.store.routing_context(str(message["id"]))
+            assigned = self.store.assign_case(
+                str(message["id"]),
+                client_id=client["id"],
+                project_id=project["id"],
+                expected_version=context["case"]["version"],
+                route_hash=context["routeHash"],
+            )
+            promoted = self.store.promote_case(
+                str(message["id"]), expected_version=assigned["version"]
+            )
+            canonical_paths.append(promoted["promotion"]["canonicalPath"])
+        self.assertEqual(len(set(canonical_paths)), 2)
+        self.assertTrue(all("/00-mail/" in path for path in canonical_paths))
+        self.assertEqual(self.store.status()["queuedIndexCount"], 2)
+
+    def test_stale_version_cross_client_and_identity_collision_fail_closed(self) -> None:
+        client, project = self.create_catalog()
+        other = self.store.create_client(
+            "Other Client",
+            identities=[{"kind": "email", "value": "other@example.net"}],
+        )
+        other_project = self.store.create_project(other["id"], "Other Project", code="O-1")
+        context = self.store.routing_context(str(self.message["id"]))
+        with self.assertRaisesRegex(IntakeError, "does not belong"):
+            self.store.assign_case(
+                str(self.message["id"]),
+                client_id=client["id"],
+                project_id=other_project["id"],
+                expected_version=context["case"]["version"],
+                route_hash=context["routeHash"],
+            )
+        assigned = self.store.assign_case(
+            str(self.message["id"]),
+            client_id=client["id"],
+            project_id=project["id"],
+            expected_version=context["case"]["version"],
+            route_hash=context["routeHash"],
+        )
+        with self.assertRaisesRegex(IntakeError, "changed"):
+            self.store.promote_case(
+                str(self.message["id"]), expected_version=context["case"]["version"]
+            )
+        self.assertEqual(assigned["version"], context["case"]["version"] + 1)
+        with self.assertRaisesRegex(IntakeError, "belongs to another client"):
+            self.store.create_client(
+                "Collision",
+                identities=[{"kind": "email", "value": "designer@example.jp"}],
+            )
+
+    def test_public_mail_domain_cannot_be_business_identity(self) -> None:
+        with self.assertRaisesRegex(IntakeError, "public mailbox"):
+            self.store.create_client(
+                "Unsafe",
+                identities=[{"kind": "domain", "value": "gmail.com"}],
+            )
+
+    def test_catalog_tree_has_stable_os_paths(self) -> None:
+        client, project = self.create_catalog()
+        tree = self.store.list_catalog()
+        self.assertEqual(tree[0]["id"], client["id"])
+        self.assertTrue(tree[0]["path"].startswith("clients/"))
+        self.assertEqual(tree[0]["projects"][0]["id"], project["id"])
+        self.assertTrue(tree[0]["projects"][0]["path"].startswith("projects/"))
+
+    def test_project_code_matching_uses_token_boundaries(self) -> None:
+        client = self.store.create_client(
+            "Example Manufacturing",
+            identities=[{"kind": "email", "value": "designer@example.jp"}],
+        )
+        wrong = self.store.create_project(client["id"], "Short code", code="J-20")
+        correct = self.store.create_project(client["id"], "Exact code", code="J-204")
+        context = self.store.routing_context(str(self.message["id"]))
+        project_ids = {candidate["projectId"] for candidate in context["candidates"]}
+        self.assertIn(correct["id"], project_ids)
+        self.assertNotIn(wrong["id"], project_ids)
+
+
+class MailStoreMigrationTests(unittest.TestCase):
+    def test_existing_slice_a_database_is_migrated_in_place(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            database = sqlite3.connect(Path(temporary) / "mail.sqlite3")
+            database.execute(
+                """
+                CREATE TABLE messages (
+                    id TEXT PRIMARY KEY,
+                    dedupe_key TEXT NOT NULL UNIQUE,
+                    source TEXT NOT NULL,
+                    mailbox_id TEXT NOT NULL,
+                    uid_validity INTEGER,
+                    uid INTEGER,
+                    message_id_header TEXT NOT NULL,
+                    raw_sha256 TEXT NOT NULL,
+                    raw_path TEXT NOT NULL,
+                    received_at TEXT NOT NULL,
+                    sent_at TEXT NOT NULL,
+                    from_json TEXT NOT NULL,
+                    to_json TEXT NOT NULL,
+                    cc_json TEXT NOT NULL,
+                    subject TEXT NOT NULL,
+                    body_text TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'new',
+                    project_id TEXT,
+                    created_at TEXT NOT NULL,
+                    promoted_at TEXT
+                )
+                """
+            )
+            database.commit()
+            database.close()
+            store = MailStore(temporary)
+            columns = {
+                row[1]
+                for row in store._db.execute("PRAGMA table_info(messages)").fetchall()
+            }
+            self.assertIn("provider_message_key", columns)
+            self.assertEqual(store.list_catalog(), [])
+            store.close()
 
 
 class ImapSyncTests(unittest.TestCase):
@@ -356,6 +709,61 @@ class MailHttpTests(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as caught:
             self.request("/v1/sync", method="POST", body=b"x")
         self.assertEqual(caught.exception.code, 400)
+
+    def test_catalog_assignment_and_promotion_contract(self) -> None:
+        with self.request(
+            "/v1/import",
+            method="POST",
+            body=sample_mail(subject="RFQ J-204"),
+            content_type="message/rfc822",
+        ) as response:
+            message_id = json.loads(response.read())["message"]["id"]
+        with self.request(
+            "/v1/catalog/clients",
+            method="POST",
+            body=json.dumps(
+                {
+                    "displayName": "Example Manufacturing",
+                    "identities": [{"kind": "email", "value": "designer@example.jp"}],
+                }
+            ).encode(),
+            content_type="application/json",
+        ) as response:
+            self.assertEqual(response.status, 201)
+            client = json.loads(response.read())["client"]
+        with self.request(
+            f"/v1/catalog/clients/{client['id']}/projects",
+            method="POST",
+            body=json.dumps({"name": "J-204", "code": "J-204"}).encode(),
+            content_type="application/json",
+        ) as response:
+            project = json.loads(response.read())["project"]
+        with self.request(f"/v1/messages/{message_id}/routing") as response:
+            route = json.loads(response.read())
+        with self.request(
+            f"/v1/messages/{message_id}/assignment",
+            method="POST",
+            body=json.dumps(
+                {
+                    "clientId": client["id"],
+                    "projectId": project["id"],
+                    "expectedVersion": route["case"]["version"],
+                    "routeHash": route["routeHash"],
+                }
+            ).encode(),
+            content_type="application/json",
+        ) as response:
+            assigned = json.loads(response.read())["case"]
+        with self.request(
+            f"/v1/messages/{message_id}/promotion",
+            method="POST",
+            body=json.dumps({"expectedVersion": assigned["version"]}).encode(),
+            content_type="application/json",
+        ) as response:
+            promoted = json.loads(response.read())
+        self.assertEqual(promoted["case"]["status"], "promoted")
+        with self.request("/v1/catalog") as response:
+            self.assertEqual(json.loads(response.read())["clients"][0]["projects"][0]["id"], project["id"])
 
 
 if __name__ == "__main__":

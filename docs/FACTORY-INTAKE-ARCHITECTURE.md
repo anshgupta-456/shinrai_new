@@ -1,6 +1,6 @@
 # Factory Intake Architecture
 
-**Status:** design of record for the post-reset Factory workflow
+**Status:** design of record; Slices A and B implemented and live at `e85da0fb`
 
 **Date:** 2026-07-13
 
@@ -277,6 +277,8 @@ No intake agent gets shell, send-mail, file-delete, or approval authority.
 
 ### Slice A: immutable mail intake
 
+**Implemented and live 2026-07-13.**
+
 - TLS-only IMAP + `.eml` import baseline.
 - Raw source and content-addressed attachments.
 - UIDVALIDITY/UID and raw-hash idempotency.
@@ -285,17 +287,26 @@ No intake agent gets shell, send-mail, file-delete, or approval authority.
 
 ### Slice B: provider adapters and catalog
 
-- Gmail API OAuth read-only adapter for demo.
-- Microsoft Graph adapter contract and test fake.
+**Implemented and live 2026-07-13, with provider qualification limits below.**
+
+- Gmail API read-only adapter with raw retrieval, full/history sync, stale-history recovery, and bounded pending replay.
+- Provider-neutral contract proven with a Microsoft Graph-compatible test fake.
 - Client/project relational catalog and OS-like tree.
-- Existing/new project operator selection.
+- Explainable deterministic candidates from verified identities and token-boundary project aliases.
+- Existing/new project operator selection with version/hash compare-and-swap assignment.
+- Immutable message-specific promotion and metadata-fenced GBrain queue handoff.
 
-### Slice C: automatic resolver
+Gmail OAuth is credential-ready but not yet proven against a live mailbox. Microsoft Graph is contract-tested but has
+not yet passed a live delta-token run. All routing remains operator-confirmed; the queue is durable handoff state, not
+an active GBrain index worker.
 
-- Deterministic identity and project candidate engine.
-- GBrain v2 metadata filters.
+### Slice C: qualified providers, evidence indexing, and automatic resolver
+
+- Live Gmail OAuth/history recovery and Microsoft Graph delta-token qualification.
+- Active GBrain v2 index worker with mandatory tenant/product/client/project/case metadata filters.
 - Schema-constrained reasoning over bounded candidates.
 - Labeled routing evaluation and zero cross-client false-route gate.
+- Automatic assignment remains disabled until the gate passes; unknown/new-project cases continue to require a human.
 
 ### Slice D: document-to-review automation
 
