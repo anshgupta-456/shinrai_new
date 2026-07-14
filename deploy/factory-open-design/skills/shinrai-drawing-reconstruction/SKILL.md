@@ -34,7 +34,7 @@ node /app/skills/shinrai-drawing-reconstruction/assets/stage-source-image.mjs \
   <source-image> \
   .factory/pages/<document-stem>
 ```
-5. Read the generated page images with vision in strict numerical order. Finish the evidence notes for page N before opening page N+1. Carry source-backed context forward; do not copy uncertain context forward as fact.
+5. Resolve the project root once with `pwd`. Read every generated page image with vision using the exact absolute path `<project-root>/.factory/pages/<document-stem>/page-NNN.<supported-image>`. Never pass `/.factory/...` or a relative path to the vision read tool. Read pages in strict numerical order, finish the evidence notes for page N before opening page N+1, and carry source-backed context forward without copying uncertain context forward as fact.
 6. Use `pdftotext -layout` only as a secondary PDF text lane. Empty text from a scanned page is expected and must never stop the visual pass.
 7. Write `.factory/evidence-ledger.md` before the HTML review. Every value in the review must point back to a document and page, with a visible region or label when available.
 
@@ -46,7 +46,7 @@ Read sheet-thickness notation in manufacturing context. Expressions such as `SUS
 
 ## Required artifact
 
-Read `assets/template.html` and `references/checklist.md` before creating the review. Write the source-backed data as JSON to `.factory/review-data.json`, including `locale: "en"` or `locale: "ja"` to match the active UI language, then render the semantic `-drawing-review.html` output with the immutable helper:
+Read `/app/skills/shinrai-drawing-reconstruction/references/checklist.md` before creating the review. Do not read or copy `template.html`; the immutable renderer owns that implementation and reading the full template wastes the document-analysis context. Write the source-backed data as JSON to `.factory/review-data.json`, including `locale: "en"` or `locale: "ja"` to match the active UI language, then render the semantic `-drawing-review.html` output with the immutable helper:
 
 ```bash
 node /app/skills/shinrai-drawing-reconstruction/assets/render-review.mjs \
@@ -55,6 +55,8 @@ node /app/skills/shinrai-drawing-reconstruction/assets/render-review.mjs \
 ```
 
 Never edit or copy files under `/app/skills`. Never create a custom replacement script. The renderer preserves the trusted rendering and edit-state code, validates pending review state, escapes untrusted source text, and writes the final artifact atomically.
+
+Use only the immutable helpers and references under `/app/skills/shinrai-drawing-reconstruction`. Never probe or read `.od-skills`, `/app/.od-skills`, workspace copies of `assets` or `references`, or any other discovered skill snapshot.
 
 Every `reviewData.pages[].src` must point to the real staged page using `.factory/pages/<document-stem>/page-NNN.<supported-image>`. Keep page names zero-padded and verify each file exists before rendering; the renderer rejects missing, duplicate, non-padded, remote, unsupported, or symbolic-link page sources.
 

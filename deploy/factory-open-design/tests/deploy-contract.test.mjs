@@ -122,6 +122,18 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.doesNotMatch(editionPatch, /'shinrai-genius'/u);
 });
 
+test("Drawing reconstruction keeps vision and skill reads inside trusted roots", () => {
+  const drawingSkill = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "skills", "shinrai-drawing-reconstruction", "SKILL.md"),
+    "utf8",
+  );
+
+  assert.match(drawingSkill, /exact absolute path `<project-root>\/\.factory\/pages/u);
+  assert.match(drawingSkill, /Never pass `\/\.factory\/\.\.\.` or a relative path/u);
+  assert.match(drawingSkill, /Do not read or copy `template\.html`/u);
+  assert.match(drawingSkill, /Never probe or read `\.od-skills`, `\/app\/\.od-skills`/u);
+});
+
 test("Factory deploy initializes and verifies the exact pin before reconstruction tests", () => {
   const submoduleInit = deployScript.indexOf(
     'git -C "$REPO" submodule update --init --depth 1 projects/Factory',

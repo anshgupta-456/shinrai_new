@@ -71,6 +71,7 @@ index 0000000000000000000000000000000000000000..aff4087fa18fa27e925f55134243539a
 +  'Internal SHINRAI Factory continuation:',
 +  'The preceding attempt stopped before the required editable review checkpoint existed.',
 +  'Continue the original operator request now. Do not repeat the plan or say what you will do.',
++  'Use pwd as the project root, use only immutable helpers under /app/skills, and pass absolute <project-root>/.factory page paths to vision. Never use /.factory or .od-skills paths.',
 +  'Inspection and a text summary are not the checkpoint. Before reporting completion, create and inspect all three required outputs: .factory/evidence-ledger.md, .factory/review-data.json, and the evidence-linked editable drawing-review HTML artifact.',
 +  'Keep every source-page finding editable and label the output non-manufacturing.',
 +].join(' ');
@@ -857,6 +858,8 @@ index 0000000000000000000000000000000000000000..313a3ed4df81a8af17cc1d38a086afc2
 +    expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('.factory/evidence-ledger.md');
 +    expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('.factory/review-data.json');
 +    expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('drawing-review HTML');
++    expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('<project-root>/.factory');
++    expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('Never use /.factory or .od-skills');
 +  });
 +
 +  it('exports no concept workflow, signing key loader, or decision-mint gate', () => {
