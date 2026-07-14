@@ -1347,6 +1347,8 @@ _MAIL_DATABASE_OPEN_BOUNDARIES = (
     "before-connect",
     "after-connect",
 )
+_LEGACY_SQLITE_READ_ONLY_MODES = frozenset({0o600, 0o640, 0o644})
+_LEGACY_EVIDENCE_DIRECTORY_MODES = frozenset({0o700, 0o750, 0o755})
 
 
 def _validate_owned_regular_descriptor(
@@ -1376,12 +1378,131 @@ def _validate_owned_regular_descriptor(
     return descriptor.st_dev, descriptor.st_ino
 
 
+def _normalize_legacy_sqlite_mode_at(
+    directory_fd: int,
+    name: str,
+    descriptor: int,
+    *,
+    label: str,
+    expected_device: int | None = None,
+) -> tuple[int, int]:
+    try:
+        opened = os.fstat(descriptor)
+        linked = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        inheritable = os.get_inheritable(descriptor)
+    except OSError as error:
+        raise IntakeError(f"{label} validation failed") from error
+    opened_mode = stat.S_IMODE(opened.st_mode)
+    linked_mode = stat.S_IMODE(linked.st_mode)
+    if (
+        not stat.S_ISREG(opened.st_mode)
+        or not stat.S_ISREG(linked.st_mode)
+        or (opened.st_dev, opened.st_ino) != (linked.st_dev, linked.st_ino)
+        or (expected_device is not None and opened.st_dev != expected_device)
+        or opened.st_uid != os.geteuid()
+        or linked.st_uid != os.geteuid()
+        or opened.st_nlink != 1
+        or linked.st_nlink != 1
+        or opened_mode != linked_mode
+        or opened_mode not in _LEGACY_SQLITE_READ_ONLY_MODES
+        or inheritable
+    ):
+        raise IntakeError(f"{label} is unsafe")
+    if opened_mode != 0o600:
+        try:
+            os.fchmod(descriptor, 0o600)
+            os.fsync(descriptor)
+        except OSError as error:
+            raise IntakeError(f"{label} permissions could not be normalized") from error
+    try:
+        current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+    except OSError as error:
+        raise IntakeError(f"{label} changed during permission normalization") from error
+    identity = _validate_owned_regular_descriptor(
+        descriptor,
+        current,
+        label=label,
+    )
+    if expected_device is not None and identity[0] != expected_device:
+        raise IntakeError(f"{label} is unsafe")
+    return identity
+
+
+def _normalize_legacy_evidence_directory_at(
+    directory_fd: int,
+    name: str,
+    *,
+    label: str,
+    expected_device: int,
+) -> bool:
+    try:
+        descriptor = os.open(name, _sync_gate_open_flags(), dir_fd=directory_fd)
+    except FileNotFoundError:
+        return False
+    except OSError as error:
+        raise IntakeError(f"{label} could not be opened safely") from error
+    try:
+        os.set_inheritable(descriptor, False)
+        opened = os.fstat(descriptor)
+        linked = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        opened_mode = stat.S_IMODE(opened.st_mode)
+        linked_mode = stat.S_IMODE(linked.st_mode)
+        if (
+            not stat.S_ISDIR(opened.st_mode)
+            or not stat.S_ISDIR(linked.st_mode)
+            or (opened.st_dev, opened.st_ino) != (linked.st_dev, linked.st_ino)
+            or opened.st_dev != expected_device
+            or linked.st_dev != expected_device
+            or opened.st_uid != os.geteuid()
+            or linked.st_uid != os.geteuid()
+            or opened_mode != linked_mode
+            or opened_mode not in _LEGACY_EVIDENCE_DIRECTORY_MODES
+            or os.get_inheritable(descriptor)
+        ):
+            raise IntakeError(f"{label} is unsafe")
+        changed = opened_mode != 0o700
+        if changed:
+            try:
+                os.fchmod(descriptor, 0o700)
+                os.fsync(descriptor)
+                os.fsync(directory_fd)
+            except OSError as error:
+                raise IntakeError(
+                    f"{label} permissions could not be normalized"
+                ) from error
+        current = os.fstat(descriptor)
+        linked_after = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+        if (
+            not stat.S_ISDIR(current.st_mode)
+            or not stat.S_ISDIR(linked_after.st_mode)
+            or (current.st_dev, current.st_ino)
+            != (opened.st_dev, opened.st_ino)
+            or (linked_after.st_dev, linked_after.st_ino)
+            != (opened.st_dev, opened.st_ino)
+            or current.st_dev != expected_device
+            or linked_after.st_dev != expected_device
+            or current.st_uid != os.geteuid()
+            or linked_after.st_uid != os.geteuid()
+            or stat.S_IMODE(current.st_mode) != 0o700
+            or stat.S_IMODE(linked_after.st_mode) != 0o700
+            or os.get_inheritable(descriptor)
+        ):
+            raise IntakeError(f"{label} changed during permission normalization")
+        return changed
+    except OSError as error:
+        raise IntakeError(f"{label} validation failed") from error
+    finally:
+        os.close(descriptor)
+
+
 def _open_owned_regular_at(
     directory_fd: int,
     name: str,
     *,
     label: str,
     create: bool,
+    normalize_legacy_sqlite_mode: bool = False,
+    expected_device: int | None = None,
 ) -> tuple[int, tuple[int, int], bool]:
     no_follow = getattr(os, "O_NOFOLLOW", None)
     close_on_exec = getattr(os, "O_CLOEXEC", None)
@@ -1416,8 +1537,19 @@ def _open_owned_regular_at(
         if created:
             os.fchmod(fd, 0o600)
             os.fsync(fd)
-        current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-        identity = _validate_owned_regular_descriptor(fd, current, label=label)
+        if normalize_legacy_sqlite_mode:
+            identity = _normalize_legacy_sqlite_mode_at(
+                directory_fd,
+                name,
+                fd,
+                label=label,
+                expected_device=expected_device,
+            )
+        else:
+            current = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            identity = _validate_owned_regular_descriptor(fd, current, label=label)
+            if expected_device is not None and identity[0] != expected_device:
+                raise IntakeError(f"{label} is unsafe")
         return fd, identity, created
     except Exception:
         try:
@@ -3564,6 +3696,15 @@ class OfflineEvidenceMaintenance:
         self._database_fd = -1
         self._db: sqlite3.Connection | None = None
         try:
+            data_device = int(os.fstat(self._data_fd).st_dev)
+            if snapshot_copy:
+                for evidence_root in ("raw", "attachments"):
+                    _normalize_legacy_evidence_directory_at(
+                        self._data_fd,
+                        evidence_root,
+                        label=f"legacy {evidence_root} evidence directory",
+                        expected_device=data_device,
+                    )
             if not snapshot_copy:
                 try:
                     (
@@ -3606,6 +3747,8 @@ class OfflineEvidenceMaintenance:
                 _MAIL_DATABASE_FILE,
                 label="offline mail database",
                 create=False,
+                normalize_legacy_sqlite_mode=snapshot_copy,
+                expected_device=data_device,
             )
             database_uri = (
                 "file:"
@@ -8088,6 +8231,13 @@ class MailStore:
         if self._publication_lease_created or lease_changed:
             os.fsync(self._publication_lease_fd)
             os.fsync(self._root_fd)
+        for evidence_root in ("raw", "attachments"):
+            _normalize_legacy_evidence_directory_at(
+                self._root_fd,
+                evidence_root,
+                label=f"legacy {evidence_root} evidence directory",
+                expected_device=self._root_device,
+            )
         self._publication_lease_created = False
         self._validate_mail_root_descriptor(require_normalized=True)
         self._validate_publication_lease_descriptor(self._publication_lease_fd)
@@ -8210,22 +8360,13 @@ class MailStore:
             raise IntakeError(f"{label} changed during secure open")
         try:
             os.set_inheritable(descriptor, False)
-            current = os.fstat(descriptor)
-            linked = os.stat(name, dir_fd=self._root_fd, follow_symlinks=False)
-            if (
-                not stat.S_ISREG(current.st_mode)
-                or not stat.S_ISREG(linked.st_mode)
-                or (current.st_dev, current.st_ino) != (linked.st_dev, linked.st_ino)
-                or current.st_dev != self._root_device
-                or current.st_uid != os.geteuid()
-                or linked.st_uid != os.geteuid()
-                or current.st_nlink != 1
-                or linked.st_nlink != 1
-                or stat.S_IMODE(current.st_mode) != 0o600
-                or stat.S_IMODE(linked.st_mode) != 0o600
-                or os.get_inheritable(descriptor)
-            ):
-                raise IntakeError(f"{label} is unsafe or on the wrong filesystem")
+            _normalize_legacy_sqlite_mode_at(
+                self._root_fd,
+                name,
+                descriptor,
+                label=label,
+                expected_device=self._root_device,
+            )
             if created:
                 os.fsync(descriptor)
                 os.fsync(self._root_fd)

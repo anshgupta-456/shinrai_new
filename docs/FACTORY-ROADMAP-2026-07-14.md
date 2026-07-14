@@ -33,13 +33,19 @@ release is an intake and filing foundation, not a production CAD system.
 - Online evidence publication is append-only and capacity-bounded. Orphan
   inspection and removal require a quiesced service and a matching verified
   backup inventory.
+- Legacy owner-owned SQLite files in read-only `0640`/`0644` modes are
+  descriptor-normalized to `0600` before backup inspection or migration;
+  writable, linked, replaced, foreign, and symbolic files remain rejected.
+- Legacy owner-owned `raw` and `attachments` roots in non-writable
+  `0750`/`0755` modes are descriptor-normalized to `0700`; deployment requires
+  the mail evidence sidecar to report ready, not merely healthy.
 - English-only and Japanese-only product modes remain explicit.
 
 ## Verification Completed
 
 - Factory Python mail, routing, migration, recovery, and promotion suite:
-  180 passed.
-- Factory deployment/helper Node suite: 13 passed.
+  188 passed.
+- Factory deployment/helper Node suite: 14 passed.
 - Operator verifier: 6 passed.
 - Core auth boundary focused gate: passed.
 - Project layout, Bash syntax, and `git diff --check`: passed.

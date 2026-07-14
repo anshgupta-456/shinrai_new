@@ -40,3 +40,9 @@ test("Factory deploy contract excludes retired 3D activation", () => {
   assert.doesNotMatch(deployScript, /shinrai-3d-concept-review/u);
   assert.doesNotMatch(deployScript, /the only Phase 1 geometry action you may offer is `3D concept review`/u);
 });
+
+test("Factory deploy requires the mail evidence service to report ready", () => {
+  assert.match(deployScript, /http:\/\/127\.0\.0\.1:7460\/ready/u);
+  assert.match(deployScript, /payload\.ready !== true/u);
+  assert.match(deployScript, /mail intake readiness check timed out/u);
+});

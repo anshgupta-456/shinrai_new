@@ -471,6 +471,20 @@ hold its exclusive maintenance lease, take the standard verified backup, and
 require the current database and byte-hashed inventory to match the report in
 that archive. Only then may the utility unlink unreferenced entries.
 
+Upgrade compatibility permits only owner-owned, single-link SQLite files in
+`0600`, `0640`, or `0644` mode. Backup copies and live migration open the file
+with `O_NOFOLLOW`, bind descriptor and directory-entry identity, tighten it to
+`0600`, fsync, and revalidate. Any writable, foreign, linked, symbolic, or
+replaced file fails closed.
+
+The fixed `raw` and `attachments` evidence roots receive the same bounded
+upgrade handling for owner-owned, non-writable `0700`, `0750`, and `0755`
+directories. They are opened with `O_DIRECTORY|O_NOFOLLOW`, bound to the mail
+volume device, tightened to `0700`, fsynced, and revalidated. Arbitrary nested
+directories are not normalized, and writable, foreign, symbolic, replaced, or
+cross-filesystem roots fail closed. Deployment additionally requires the mail
+sidecar to return `{"ready":true}`; process health alone is insufficient.
+
 This is not protection from arbitrary code running under the service UID.
 Same-UID arbitrary execution is full service compromise because it can alter
 process memory, open descriptors, SQLite, and the evidence volume. The race
