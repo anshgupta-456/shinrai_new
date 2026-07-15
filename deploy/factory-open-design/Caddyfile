@@ -10,7 +10,7 @@
 	# Open Design redirect back to /factory, where Core's launcher catches it.
 	@factory_entry_session {
 		path /factory /factory/
-		header_regexp Cookie "(^|;[[:space:]]*)__Secure-shinrai-factory-session="
+		header Cookie "*__Secure-shinrai-factory-session=*"
 	}
 	handle @factory_entry_session {
 		forward_auth factory-auth-gateway:7461 {
