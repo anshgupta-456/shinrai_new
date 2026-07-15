@@ -346,6 +346,9 @@ services:
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
+    # The root entrypoint only normalizes the owned named volume, then runuser
+    # permanently drops the server to UID 10001.
+    cap_add: [CHOWN]
     mem_limit: 1g
     pids_limit: 128
     depends_on:
