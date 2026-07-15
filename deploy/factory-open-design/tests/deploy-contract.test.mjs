@@ -24,6 +24,7 @@ const editionPatches = [
   "0011-factory-dependency-security.patch",
   "0012-factory-genius-cad.patch",
   "0013-factory-prepared-project-open.patch",
+  "0014-factory-corpus-import.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -139,6 +140,20 @@ test("Factory ingress and credentials are self-contained under the /factory moun
   assert.match(gateway, /__Secure-shinrai-factory-session/u);
   assert.match(gateway, /FACTORY_AUTH_SIGNING_KEY_FILE/u);
   assert.doesNotMatch(gateway, /CORE_SESSION|core_session/u);
+});
+
+test("Factory corpus is an authenticated read-only product-local mount", () => {
+  const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
+  const corpusPatch = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "patches", "0014-factory-corpus-import.patch"),
+    "utf8",
+  );
+  assert.match(compose, /FACTORY_CORPUS_ROOT: \/factory-corpus/u);
+  assert.match(compose, /FACTORY_CORPUS_HOST_ROOT[^\n]+:\/factory-corpus:ro/u);
+  assert.match(deployScript, /FACTORY_CORPUS_HOST_ROOT must be a readable non-symlink directory/u);
+  assert.match(corpusPatch, /authenticatedActorPrincipal\(req\)/u);
+  assert.match(corpusPatch, /O_NOFOLLOW/u);
+  assert.match(corpusPatch, /Factory corpus path escaped its configured root/u);
 });
 
 test("Factory executor uses the tool-capable on-prem vision lane", () => {
@@ -257,7 +272,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(

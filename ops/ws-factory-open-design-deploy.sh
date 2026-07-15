@@ -20,6 +20,7 @@ TERMINAL_STATUS_PATCH="$REPO/deploy/factory-open-design/patches/0010-factory-ter
 DEPENDENCY_SECURITY_PATCH="$REPO/deploy/factory-open-design/patches/0011-factory-dependency-security.patch"
 GENIUS_CAD_PATCH="$REPO/deploy/factory-open-design/patches/0012-factory-genius-cad.patch"
 PREPARED_PROJECT_OPEN_PATCH="$REPO/deploy/factory-open-design/patches/0013-factory-prepared-project-open.patch"
+CORPUS_IMPORT_PATCH="$REPO/deploy/factory-open-design/patches/0014-factory-corpus-import.patch"
 DRAWING_REVIEW_TEMPLATE="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/template.html"
 DRAWING_REVIEW_RENDERER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/render-review.mjs"
 DRAWING_PDF_RASTERIZER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/rasterize-pdf.mjs"
@@ -48,6 +49,7 @@ git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "repositor
 [[ -f "$DEPENDENCY_SECURITY_PATCH" ]] || die "Factory dependency security patch missing: $DEPENDENCY_SECURITY_PATCH"
 [[ -f "$GENIUS_CAD_PATCH" ]] || die "Factory genius CAD patch missing: $GENIUS_CAD_PATCH"
 [[ -f "$PREPARED_PROJECT_OPEN_PATCH" ]] || die "Factory prepared-project open patch missing: $PREPARED_PROJECT_OPEN_PATCH"
+[[ -f "$CORPUS_IMPORT_PATCH" ]] || die "Factory corpus import patch missing: $CORPUS_IMPORT_PATCH"
 [[ -f "$DRAWING_REVIEW_TEMPLATE" ]] || die "drawing review template missing: $DRAWING_REVIEW_TEMPLATE"
 [[ -f "$DRAWING_REVIEW_RENDERER" ]] || die "drawing review renderer missing: $DRAWING_REVIEW_RENDERER"
 [[ -f "$DRAWING_PDF_RASTERIZER" ]] || die "drawing PDF rasterizer missing: $DRAWING_PDF_RASTERIZER"
@@ -155,6 +157,15 @@ for key in \
   FACTORY_GBRAIN_TENANT_ID; do
   grep -qE "^${key}=.+" "$ENV_FILE" || die "$key is missing or empty in $ENV_FILE"
 done
+grep -qE '^FACTORY_CORPUS_HOST_ROOT=.+' "$ENV_FILE" || \
+  die "FACTORY_CORPUS_HOST_ROOT is missing or empty in $ENV_FILE"
+factory_corpus_host_root="$(sed -n 's/^FACTORY_CORPUS_HOST_ROOT=//p' "$ENV_FILE" | tail -n 1)"
+[[ "$factory_corpus_host_root" = /* && "$factory_corpus_host_root" != "/" ]] || \
+  die "FACTORY_CORPUS_HOST_ROOT must be a non-root absolute path"
+[[ -d "$factory_corpus_host_root" && ! -L "$factory_corpus_host_root" && -r "$factory_corpus_host_root" ]] || \
+  die "FACTORY_CORPUS_HOST_ROOT must be a readable non-symlink directory"
+factory_corpus_host_root="$(realpath "$factory_corpus_host_root")"
+export FACTORY_CORPUS_HOST_ROOT="$factory_corpus_host_root"
 factory_genius_reasoning_budget="$(sed -n 's/^FACTORY_GENIUS_REASONING_BUDGET=//p' "$ENV_FILE" | tail -n 1)"
 factory_genius_reasoning_budget="${factory_genius_reasoning_budget:-1024}"
 [[ "$factory_genius_reasoning_budget" =~ ^[0-9]+$ ]] || \
@@ -249,6 +260,8 @@ git -C "$build_context" apply --check "$GENIUS_CAD_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$GENIUS_CAD_PATCH"
 git -C "$build_context" apply --check "$PREPARED_PROJECT_OPEN_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$PREPARED_PROJECT_OPEN_PATCH"
+git -C "$build_context" apply --check "$CORPUS_IMPORT_PATCH"
+git -C "$build_context" apply --whitespace=error-all "$CORPUS_IMPORT_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 docker build \

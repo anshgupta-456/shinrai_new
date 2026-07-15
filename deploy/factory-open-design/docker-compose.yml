@@ -40,7 +40,7 @@ services:
         OPEN_DESIGN_UPSTREAM_IMAGE: shinrai-factory-open-design-upstream:4567a0d
         OPENCODE_VERSION: 1.17.18
         NPM_VERSION: 12.0.1
-    image: shinrai-factory-open-design:4567a0d-opencode1.17.18-shinrai29
+    image: shinrai-factory-open-design:4567a0d-opencode1.17.18-shinrai30
     container_name: shinrai-factory-open-design
     restart: unless-stopped
     networks: [factory-open-design-net]
@@ -60,6 +60,7 @@ services:
       SHINRAI_FACTORY_EDITION: "1"
       FACTORY_MAIL_URL: http://factory-mail-intake:7460
       FACTORY_MAIL_INTERNAL_TOKEN: ${FACTORY_MAIL_INTERNAL_TOKEN:?set FACTORY_MAIL_INTERNAL_TOKEN}
+      FACTORY_CORPUS_ROOT: /factory-corpus
       FACTORY_RAG_URL: http://factory-gbrain:8210
       FACTORY_CAD_URL: http://factory-cad-executor:7470
       FACTORY_CAD_EXECUTOR_TOKEN: ${FACTORY_CAD_EXECUTOR_TOKEN:?set FACTORY_CAD_EXECUTOR_TOKEN}
@@ -68,6 +69,7 @@ services:
         {"model":"shinrai/shinrai-genius","small_model":"shinrai/shinrai-genius","share":"disabled","autoupdate":false,"enabled_providers":["shinrai"],"provider":{"shinrai":{"npm":"@ai-sdk/openai-compatible","name":"SHINRAI Factory Local","options":{"baseURL":"http://factory-llm-proxy:8080/v1","apiKey":"factory-local-on-prem"},"models":{"shinrai-genius":{"name":"SHINRAI Factory Engineering","modalities":{"input":["text","image"],"output":["text"]},"options":{"cache_prompt":true},"limit":{"context":262144,"output":16384}}}}},"permission":{"task":"deny","webfetch":"deny","websearch":"deny"}}
     volumes:
       - factory-open-design-data:/app/.od
+      - ${FACTORY_CORPUS_HOST_ROOT:?set FACTORY_CORPUS_HOST_ROOT}:/factory-corpus:ro
     read_only: true
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]

@@ -1,4 +1,4 @@
-# Factory Phase 1 deployment
+# SHINRAI Factory deployment
 
 This adapter deploys the Open Design engine pinned at
 `4567a0d57557b29eb79ef1f7a40826f2b801d982`. The submodule remains clean and
@@ -6,16 +6,20 @@ replaceable. During the image build, the numbered zero-context patches under
 `patches/` are applied to an ephemeral archive of that exact commit. The
 deployment fails if the commit or any patched line drifts.
 
-Open Design remains a standalone product. Corporate and Education continue to
-run from `deploy/product`; no Factory route, data plane, or CAD service remains
+Open Design is not the product or public brand. It is an unmodified, pinned
+Apache-2.0 vendor engine used behind the SHINRAI edition adapter. The complete,
+independently deployable product is **SHINRAI Factory**. Corporate and Education
+continue to run from `deploy/product`; no Factory route, credential, database,
+RAG namespace, model process, corpus, mail plane, signer, or CAD service exists
 inside that shared stack.
 
 The edition layer provides the SHINRAI Factory identity and a focused
 manufacturing-design workspace while preserving the Open Design project,
 artifact, preview, file, and agent engines. It exposes only English and
 Japanese, removes community, marketplace, social, media, and unrelated design
-entry points, disables upstream analytics and cloud onboarding, and keeps three
-workflows: drawing review, design workspace, and engineering review. `/mail`,
+entry points, disables upstream analytics and cloud onboarding, and keeps four
+bounded workflows: drawing review, design workspace, parametric 3D CAD, and
+engineering review. `/mail`,
 `/workflows`, and `/connections` are Factory-native pages; unsupported
 upstream routes normalize to the Factory workspace.
 
@@ -83,6 +87,14 @@ English or Japanese UI language and provides browser-local revise, reject, and
 reset controls only. Those controls do not persist or imply human authorization.
 Every output remains editable and explicitly non-manufacturing.
 
+The Factory Home workspace can also prepare a drawing directly from the
+client's configured read-only corpus. `FACTORY_CORPUS_HOST_ROOT` is mounted only
+into the Factory application as `/factory-corpus:ro`. Discovery is
+operator-authenticated and bounded to 512 regular PDFs, four directory levels,
+and 20 MiB per file; symlinks, path escapes, non-PDF content, and files that
+change during import are rejected. Imported bytes and SHA-256 provenance enter
+the same prepared-project and genius review workflow as Gmail attachments.
+
 The isolated Factory credential authority now provides the Issue #22 approval
 boundary. Plain chat confirmation is insufficient: the operator must re-enter
 the Factory password, and the approval is bound to the project, CAD-request
@@ -103,7 +115,10 @@ state and generated projects remain in the isolated `/app/.od` volume.
 2. Initialize the submodule with `git submodule update --init --depth 1 projects/Factory`.
 3. Create the private environment file from `.env.example`. Set
    `FACTORY_PUBLIC_HOSTNAME`, `FACTORY_AUTH_ORIGIN`, and
-   `OPEN_DESIGN_ALLOWED_ORIGINS` to the same client HTTPS hostname.
+   `OPEN_DESIGN_ALLOWED_ORIGINS` to the same client HTTPS hostname. Set
+   `FACTORY_CORPUS_HOST_ROOT` to the client's readable, non-symlink drawing
+   corpus directory; it is mounted read-only and is never shared with the other
+   SHINRAI products.
 4. Create `FACTORY_AUTH_SECRETS_DIR` as UID 1001, mode 0700; create its
    `operator-password`, `session-signing-key`, and `cad-approval-signing-key`
    files as UID 1001, mode 0600.

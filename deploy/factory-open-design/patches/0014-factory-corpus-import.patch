@@ -1,0 +1,564 @@
+diff --git a/apps/daemon/src/factory-mail-routes.ts b/apps/daemon/src/factory-mail-routes.ts
+index c2733af0..fea79efa 100644
+--- a/apps/daemon/src/factory-mail-routes.ts
++++ b/apps/daemon/src/factory-mail-routes.ts
+@@ -1,3 +1,7 @@
++import { createHash } from 'node:crypto';
++import { constants } from 'node:fs';
++import { lstat, open, readdir, realpath } from 'node:fs/promises';
++import path from 'node:path';
+ import type { Express, Request, Response } from 'express';
+ import express from 'express';
+ import type {
+@@ -6,6 +10,8 @@ import type {
+ } from './factory-project-preparation.js';
+ 
+ const MAX_MAIL_BYTES = 20 * 1024 * 1024;
++const MAX_CORPUS_FILES = 512;
++const MAX_CORPUS_DEPTH = 4;
+ const MAIL_REQUEST_TIMEOUT_MS = 35_000;
+ const OPERATOR_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._@+\-]{0,127}$/;
+ 
+@@ -16,8 +22,59 @@ export type FactoryMailRouteOptions = {
+   internalToken: string;
+   fetchImpl?: FetchLike;
+   prepareProject?: (input: FactoryPromotedProjectInput) => Promise<FactoryPreparedProject>;
++  corpusRoot?: string;
+ };
+ 
++type CorpusEntry = {
++  id: string;
++  relativePath: string;
++  absolutePath: string;
++  name: string;
++  size: number;
++  modifiedAt: string;
++  device: number;
++  inode: number;
++};
++
++async function scanCorpus(configuredRoot: string): Promise<CorpusEntry[]> {
++  const rootStat = await lstat(configuredRoot);
++  if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error('Factory corpus root must be a regular directory');
++  const root = await realpath(configuredRoot);
++  const files: CorpusEntry[] = [];
++  const walk = async (directory: string, relativeDirectory: string, depth: number): Promise<void> => {
++    if (depth > MAX_CORPUS_DEPTH || files.length >= MAX_CORPUS_FILES) return;
++    const entries = await readdir(directory, { withFileTypes: true });
++    entries.sort((left, right) => left.name.localeCompare(right.name));
++    for (const entry of entries) {
++      if (files.length >= MAX_CORPUS_FILES) break;
++      if (entry.isSymbolicLink()) continue;
++      const relativePath = path.posix.join(relativeDirectory, entry.name);
++      const absolutePath = path.join(directory, entry.name);
++      if (entry.isDirectory()) {
++        await walk(absolutePath, relativePath, depth + 1);
++        continue;
++      }
++      if (!entry.isFile() || path.extname(entry.name).toLowerCase() !== '.pdf') continue;
++      const fileStat = await lstat(absolutePath);
++      if (!fileStat.isFile() || fileStat.isSymbolicLink() || fileStat.size < 5 || fileStat.size > MAX_MAIL_BYTES) continue;
++      const resolved = await realpath(absolutePath);
++      if (!resolved.startsWith(`${root}${path.sep}`)) throw new Error('Factory corpus path escaped its configured root');
++      files.push({
++        id: createHash('sha256').update(relativePath).digest('hex').slice(0, 24),
++        relativePath,
++        absolutePath: resolved,
++        name: entry.name,
++        size: fileStat.size,
++        modifiedAt: fileStat.mtime.toISOString(),
++        device: fileStat.dev,
++        inode: fileStat.ino,
++      });
++    }
++  };
++  await walk(root, '', 0);
++  return files;
++}
++
+ function safeInternalBaseUrl(value: string): string {
+   const url = new URL(value);
+   const allowedHosts = new Set(['factory-mail-intake', '127.0.0.1', 'localhost']);
+@@ -176,6 +233,82 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
+     });
+   };
+ 
++  if (options.corpusRoot) {
++    app.get('/api/factory/corpus/files', async (req, res) => {
++      try {
++        authenticatedActorPrincipal(req);
++        const files = await scanCorpus(options.corpusRoot!);
++        res.setHeader('Cache-Control', 'no-store');
++        res.json({ files: files.map(({
++          absolutePath: _absolutePath,
++          device: _device,
++          inode: _inode,
++          ...file
++        }) => file) });
++      } catch (caught) {
++        sendRouteError(res, caught);
++      }
++    });
++
++    app.post('/api/factory/corpus/files/:id/workspace-project', async (req, res) => {
++      try {
++        authenticatedActorPrincipal(req);
++        if (!options.prepareProject) return res.status(503).json({ error: 'Factory project preparation is unavailable' });
++        const files = await scanCorpus(options.corpusRoot!);
++        const selected = files.find((file) => file.id === String(req.params.id ?? ''));
++        if (!selected) return res.status(404).json({ error: 'Factory corpus file was not found' });
++        const handle = await open(selected.absolutePath, constants.O_RDONLY | constants.O_NOFOLLOW);
++        let bytes: Buffer;
++        try {
++          const current = await handle.stat();
++          if (
++            !current.isFile()
++            || current.size !== selected.size
++            || current.dev !== selected.device
++            || current.ino !== selected.inode
++          ) throw new Error('Factory corpus file changed during import');
++          bytes = await handle.readFile();
++        } finally {
++          await handle.close();
++        }
++        if (!bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))) return res.status(422).json({ error: 'Factory corpus file is not a PDF' });
++        const sha256 = createHash('sha256').update(bytes).digest('hex');
++        const prepared = await options.prepareProject({
++          messageId: `corpus-${selected.id}`,
++          subject: `Factory corpus drawing: ${selected.name}`,
++          bodyText: `This drawing was selected from the configured read-only SHINRAI Factory corpus in the operator browser. Reconstruct every page before authoring bounded CAD. Source: ${selected.relativePath}`,
++          from: [],
++          receivedAt: selected.modifiedAt,
++          rawSha256: sha256,
++          clientId: 'cli_shinrai_factory_corpus',
++          clientName: 'SHINRAI Factory corpus',
++          catalogProjectId: `corpus_${selected.id}`,
++          projectName: path.basename(selected.name, path.extname(selected.name)),
++          promotionId: `corpus-${sha256}`,
++          promotionEvidenceSha256: createHash('sha256').update(`${selected.relativePath}\0${sha256}`).digest('hex'),
++          canonicalPath: `corpus/${selected.relativePath}`,
++          attachments: [{
++            id: `corpus-${selected.id}`,
++            name: selected.name,
++            mimeType: 'application/pdf',
++            size: bytes.length,
++            sha256,
++            bytes,
++          }],
++        });
++        res.setHeader('Cache-Control', 'no-store');
++        res.json({ workspaceProject: {
++          id: prepared.projectId,
++          conversationId: prepared.conversationId,
++          name: prepared.name,
++          path: `/factory/projects/${encodeURIComponent(prepared.projectId)}`,
++        } });
++      } catch (caught) {
++        sendRouteError(res, caught);
++      }
++    });
++  }
++
+   app.get('/api/factory/mail/status', proxyJson(() => '/v1/status'));
+   app.get('/api/factory/mail/messages', proxyJson((req) => {
+     const limit = typeof req.query.limit === 'string' ? req.query.limit : '100';
+diff --git a/apps/daemon/src/server.ts b/apps/daemon/src/server.ts
+index 85f95329..68ebe3b4 100644
+--- a/apps/daemon/src/server.ts
++++ b/apps/daemon/src/server.ts
+@@ -2971,6 +2971,7 @@ export async function startServer({
+     registerFactoryMailRoutes(app, {
+       mailBaseUrl: process.env.FACTORY_MAIL_URL ?? 'http://factory-mail-intake:7460',
+       internalToken: process.env.FACTORY_MAIL_INTERNAL_TOKEN ?? '',
++      corpusRoot: process.env.FACTORY_CORPUS_ROOT ?? '',
+       prepareProject: async (input) => {
+         const prepared = buildFactoryPreparedProject(input);
+         const existingProject = getProject(db, prepared.projectId);
+diff --git a/apps/daemon/tests/factory-mail-routes.test.ts b/apps/daemon/tests/factory-mail-routes.test.ts
+index f1f5c12f..1b7139c1 100644
+--- a/apps/daemon/tests/factory-mail-routes.test.ts
++++ b/apps/daemon/tests/factory-mail-routes.test.ts
+@@ -1,4 +1,7 @@
+ import type { Server } from 'node:http';
++import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
++import os from 'node:os';
++import path from 'node:path';
+ import express from 'express';
+ import { afterEach, describe, expect, it, vi } from 'vitest';
+ import { registerFactoryMailRoutes } from '../src/factory-mail-routes.js';
+@@ -8,6 +11,7 @@ import type { FactoryPromotedProjectInput } from '../src/factory-project-prepara
+ const TOKEN = 'internal-test-token';
+ const OPERATOR_ID = 'test.operator@example.jp';
+ let server: Server | null = null;
++const temporaryRoots: string[] = [];
+ 
+ afterEach(async () => {
+   vi.restoreAllMocks();
+@@ -16,11 +20,12 @@ afterEach(async () => {
+     server = null;
+     await new Promise<void>((resolve) => active.close(() => resolve()));
+   }
++  await Promise.all(temporaryRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+ });
+ 
+ async function start(
+   fetchImpl: typeof fetch,
+-  options: Pick<FactoryMailRouteOptions, 'prepareProject'> = {},
++  options: Pick<FactoryMailRouteOptions, 'prepareProject' | 'corpusRoot'> = {},
+ ): Promise<string> {
+   const app = express();
+   registerFactoryMailRoutes(app, {
+@@ -59,6 +64,74 @@ const message = {
+ };
+ 
+ describe('Factory mail routes', () => {
++  it('lists and imports only bounded regular PDFs from the configured read-only corpus', async () => {
++    const corpusRoot = await mkdtemp(path.join(os.tmpdir(), 'factory-corpus-'));
++    const outsideRoot = await mkdtemp(path.join(os.tmpdir(), 'factory-corpus-outside-'));
++    temporaryRoots.push(corpusRoot, outsideRoot);
++    const drawing = Buffer.from('%PDF-1.7\nSHINRAI corpus drawing\n%%EOF\n');
++    await writeFile(path.join(corpusRoot, 'part-054.pdf'), drawing);
++    await writeFile(path.join(corpusRoot, 'notes.txt'), 'not a drawing');
++    const escaped = path.join(outsideRoot, 'escaped.pdf');
++    await writeFile(escaped, drawing);
++    await symlink(escaped, path.join(corpusRoot, '000-escaped.pdf'));
++
++    const prepareProject = vi.fn(async (_input: FactoryPromotedProjectInput) => ({
++      projectId: 'factory-corpus-project',
++      conversationId: 'factory-corpus-conversation',
++      name: 'part-054',
++      pendingPrompt: 'review',
++      metadata: {},
++      files: [],
++    }));
++    const fetchMock = vi.fn() as unknown as typeof fetch;
++    const base = await start(fetchMock, { corpusRoot, prepareProject });
++    const listResponse = await fetch(`${base}/api/factory/corpus/files`, {
++      headers: { 'x-shinrai-operator': OPERATOR_ID },
++    });
++    expect(listResponse.status).toBe(200);
++    expect(listResponse.headers.get('cache-control')).toBe('no-store');
++    const listed = await listResponse.json() as { files: Array<Record<string, unknown>> };
++    expect(listed.files).toHaveLength(1);
++    expect(listed.files[0]).toMatchObject({
++      name: 'part-054.pdf',
++      relativePath: 'part-054.pdf',
++      size: drawing.length,
++    });
++    expect(listed.files[0]).not.toHaveProperty('absolutePath');
++    expect(listed.files[0]).not.toHaveProperty('device');
++    expect(listed.files[0]).not.toHaveProperty('inode');
++
++    const importResponse = await fetch(
++      `${base}/api/factory/corpus/files/${String(listed.files[0]?.id)}/workspace-project`,
++      { method: 'POST', headers: { 'x-shinrai-operator': OPERATOR_ID } },
++    );
++    expect(importResponse.status).toBe(200);
++    expect(await importResponse.json()).toEqual({ workspaceProject: {
++      id: 'factory-corpus-project',
++      conversationId: 'factory-corpus-conversation',
++      name: 'part-054',
++      path: '/factory/projects/factory-corpus-project',
++    } });
++    expect(prepareProject).toHaveBeenCalledOnce();
++    expect(prepareProject.mock.calls[0]?.[0]).toMatchObject({
++      clientId: 'cli_shinrai_factory_corpus',
++      clientName: 'SHINRAI Factory corpus',
++      projectName: 'part-054',
++      canonicalPath: 'corpus/part-054.pdf',
++    });
++    expect(prepareProject.mock.calls[0]?.[0].attachments[0]?.bytes).toEqual(drawing);
++    expect(fetchMock).not.toHaveBeenCalled();
++  });
++
++  it('requires the edge-authenticated Factory operator for corpus discovery', async () => {
++    const corpusRoot = await mkdtemp(path.join(os.tmpdir(), 'factory-corpus-auth-'));
++    temporaryRoots.push(corpusRoot);
++    await writeFile(path.join(corpusRoot, 'drawing.pdf'), '%PDF-1.7\n%%EOF\n');
++    const base = await start(vi.fn() as unknown as typeof fetch, { corpusRoot });
++    const response = await fetch(`${base}/api/factory/corpus/files`);
++    expect(response.status).toBe(403);
++  });
++
+   it('preserves a failed promotion response without attempting project preparation', async () => {
+     const prepareProject = vi.fn();
+     const fetchMock = vi.fn(async () => Response.json(
+diff --git a/apps/web/src/components/FactoryHomeView.tsx b/apps/web/src/components/FactoryHomeView.tsx
+index 01fcb6ac..a2ea78c5 100644
+--- a/apps/web/src/components/FactoryHomeView.tsx
++++ b/apps/web/src/components/FactoryHomeView.tsx
+@@ -87,10 +87,19 @@ interface Props {
+   onDeleteProject?: (id: string) => Promise<boolean | void> | boolean | void;
+   onDuplicateProject?: (id: string) => Promise<void> | void;
+   onRenameProject?: (id: string, name: string) => void;
++  onOpenPreparedProject?: (path: string) => void;
+   executionSwitcher?: ReactNode;
+   initialWorkflowId?: FactoryWorkflowId;
+ }
+ 
++interface FactoryCorpusFile {
++  id: string;
++  relativePath: string;
++  name: string;
++  size: number;
++  modifiedAt: string;
++}
++
+ export function FactoryHomeView({
+   projects,
+   projectsLoading,
+@@ -101,6 +110,7 @@ export function FactoryHomeView({
+   onDeleteProject,
+   onDuplicateProject,
+   onRenameProject,
++  onOpenPreparedProject = (path) => window.location.assign(path),
+   executionSwitcher,
+   initialWorkflowId = 'drawing',
+ }: Props) {
+@@ -111,6 +121,9 @@ export function FactoryHomeView({
+   const [files, setFiles] = useState<File[]>([]);
+   const [submitting, setSubmitting] = useState(false);
+   const [error, setError] = useState<string | null>(null);
++  const [corpusFiles, setCorpusFiles] = useState<FactoryCorpusFile[]>([]);
++  const [selectedCorpusId, setSelectedCorpusId] = useState('');
++  const [importingCorpus, setImportingCorpus] = useState(false);
+   const inputRef = useRef<HTMLInputElement | null>(null);
+   const workflow = FACTORY_WORKFLOWS.find((item) => item.id === workflowId) ?? FACTORY_WORKFLOWS[0]!;
+ 
+@@ -118,6 +131,56 @@ export function FactoryHomeView({
+     setWorkflowId(initialWorkflowId);
+   }, [initialWorkflowId]);
+ 
++  useEffect(() => {
++    const controller = new AbortController();
++    void (async () => {
++      try {
++        const response = await fetch('/api/factory/corpus/files', {
++          cache: 'no-store',
++          signal: controller.signal,
++        });
++        if (!response.ok) return;
++        const payload = await response.json() as { files?: FactoryCorpusFile[] };
++        const available = Array.isArray(payload.files) ? payload.files : [];
++        setCorpusFiles(available);
++        setSelectedCorpusId((current) => current || available[0]?.id || '');
++      } catch (caught) {
++        if ((caught as Error)?.name !== 'AbortError') setCorpusFiles([]);
++      }
++    })();
++    return () => controller.abort();
++  }, []);
++
++  const importCorpusFile = async () => {
++    if (!selectedCorpusId || importingCorpus) return;
++    setImportingCorpus(true);
++    setError(null);
++    try {
++      const response = await fetch(
++        `/api/factory/corpus/files/${encodeURIComponent(selectedCorpusId)}/workspace-project`,
++        { method: 'POST', cache: 'no-store' },
++      );
++      const payload = await response.json().catch(() => null) as {
++        error?: string;
++        workspaceProject?: { id?: string; conversationId?: string };
++      } | null;
++      const projectId = payload?.workspaceProject?.id;
++      const conversationId = payload?.workspaceProject?.conversationId;
++      if (!response.ok || !projectId || !conversationId) {
++        throw new Error(payload?.error || 'Factory corpus import failed');
++      }
++      onOpenPreparedProject(
++        `/factory/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(conversationId)}`,
++      );
++    } catch (caught) {
++      setError(caught instanceof Error && caught.message
++        ? caught.message
++        : language === 'ja' ? 'コーパス資料を読み込めませんでした。' : 'Could not import the corpus drawing.');
++    } finally {
++      setImportingCorpus(false);
++    }
++  };
++
+   const submit = async () => {
+     const request = prompt.trim() || (
+       language === 'ja'
+@@ -229,6 +292,30 @@ export function FactoryHomeView({
+         ) : null}
+ 
+         <div className={styles.actions}>
++          {corpusFiles.length > 0 ? (
++            <div className={styles.corpusImport}>
++              <select
++                aria-label={language === 'ja' ? 'Factoryコーパス資料' : 'Factory corpus drawing'}
++                value={selectedCorpusId}
++                disabled={importingCorpus}
++                onChange={(event) => setSelectedCorpusId(event.target.value)}
++              >
++                {corpusFiles.map((file) => (
++                  <option key={file.id} value={file.id}>{file.relativePath}</option>
++                ))}
++              </select>
++              <Button
++                variant="ghost"
++                disabled={!selectedCorpusId || importingCorpus}
++                onClick={() => void importCorpusFile()}
++              >
++                <Icon name={importingCorpus ? 'spinner' : 'folder'} size={15} />
++                {importingCorpus
++                  ? language === 'ja' ? '読込中' : 'Importing'
++                  : language === 'ja' ? 'コーパス読込' : 'Import corpus'}
++              </Button>
++            </div>
++          ) : null}
+           <input
+             ref={inputRef}
+             type="file"
+diff --git a/apps/web/src/components/FactoryHomeView.module.css b/apps/web/src/components/FactoryHomeView.module.css
+index 004197b4..a5829e0a 100644
+--- a/apps/web/src/components/FactoryHomeView.module.css
++++ b/apps/web/src/components/FactoryHomeView.module.css
+@@ -213,6 +213,27 @@
+   gap: 7px;
+ }
+ 
++.corpusImport {
++  min-width: 0;
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  margin-right: auto;
++}
++
++.corpusImport select {
++  width: min(360px, 34vw);
++  height: 34px;
++  min-width: 0;
++  padding: 0 30px 0 10px;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  color: var(--text-strong);
++  background: var(--bg-panel);
++  font: inherit;
++  font-size: 12px;
++}
++
+ .error {
+   padding: 10px 16px;
+   border-top: 1px solid color-mix(in srgb, var(--red) 28%, var(--border));
+@@ -284,10 +305,21 @@
+   }
+ 
+   .actions {
++    align-items: stretch;
++    flex-direction: column;
+     justify-content: stretch;
+   }
+ 
+   .actions button {
+     flex: 1;
+   }
++
++  .corpusImport {
++    width: 100%;
++  }
++
++  .corpusImport select {
++    width: 100%;
++    flex: 1;
++  }
+ }
+diff --git a/apps/web/tests/components/FactoryHomeView.test.tsx b/apps/web/tests/components/FactoryHomeView.test.tsx
+index 8be13201..591ebeb2 100644
+--- a/apps/web/tests/components/FactoryHomeView.test.tsx
++++ b/apps/web/tests/components/FactoryHomeView.test.tsx
+@@ -5,9 +5,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
+ import { I18nProvider } from '../../src/i18n';
+ import { FactoryHomeView } from '../../src/components/FactoryHomeView';
+ 
+-afterEach(() => cleanup());
++afterEach(() => {
++  cleanup();
++  vi.restoreAllMocks();
++});
+ 
+-function renderHome(onSubmit = vi.fn().mockResolvedValue(true), locale: 'en' | 'ja' = 'en') {
++function renderHome(
++  onSubmit = vi.fn().mockResolvedValue(true),
++  locale: 'en' | 'ja' = 'en',
++  onOpenPreparedProject = vi.fn(),
++) {
+   const result = render(
+     <I18nProvider initial={locale}>
+       <FactoryHomeView
+@@ -15,25 +22,55 @@ function renderHome(onSubmit = vi.fn().mockResolvedValue(true), locale: 'en' | '
+         onSubmit={onSubmit}
+         onOpenProject={() => undefined}
+         onViewAllProjects={() => undefined}
++        onOpenPreparedProject={onOpenPreparedProject}
+       />
+     </I18nProvider>,
+   );
+-  return { ...result, onSubmit };
++  return { ...result, onSubmit, onOpenPreparedProject };
+ }
+ 
+ describe('FactoryHomeView', () => {
+-  it('exposes only the three review-safe Factory workflows', () => {
++  it('exposes the four bounded Factory workflows', () => {
+     renderHome();
+ 
+-    expect(screen.getAllByRole('tab')).toHaveLength(3);
++    expect(screen.getAllByRole('tab')).toHaveLength(4);
+     expect(screen.getByRole('tab', { name: 'Drawing review' })).toBeVisible();
+     expect(screen.getByRole('tab', { name: 'Design workspace' })).toBeVisible();
+     expect(screen.getByRole('tab', { name: 'Engineering review' })).toBeVisible();
++    expect(screen.getByRole('tab', { name: 'Parametric 3D CAD' })).toBeVisible();
+     expect(screen.queryByRole('tab', { name: /3D concept/i })).not.toBeInTheDocument();
+     expect(screen.queryByText('Community')).not.toBeInTheDocument();
+     expect(screen.queryByText('Slide deck')).not.toBeInTheDocument();
+   });
+ 
++  it('imports a configured corpus PDF into a prepared Factory project', async () => {
++    const fetchMock = vi.fn()
++      .mockResolvedValueOnce(Response.json({ files: [{
++        id: 'corpus-file-054',
++        relativePath: 'easy/054-part.pdf',
++        name: '054-part.pdf',
++        size: 10096,
++        modifiedAt: '2026-06-25T00:00:00.000Z',
++      }] }))
++      .mockResolvedValueOnce(Response.json({ workspaceProject: {
++        id: 'factory-corpus-project',
++        conversationId: 'factory-corpus-conversation',
++      } }));
++    vi.stubGlobal('fetch', fetchMock);
++    const { onOpenPreparedProject } = renderHome();
++
++    expect(await screen.findByRole('combobox', { name: 'Factory corpus drawing' })).toHaveValue('corpus-file-054');
++    fireEvent.click(screen.getByRole('button', { name: 'Import corpus' }));
++    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
++    expect(fetchMock).toHaveBeenLastCalledWith(
++      '/api/factory/corpus/files/corpus-file-054/workspace-project',
++      { method: 'POST', cache: 'no-store' },
++    );
++    expect(onOpenPreparedProject).toHaveBeenCalledWith(
++      '/factory/projects/factory-corpus-project/conversations/factory-corpus-conversation',
++    );
++  });
++
+   it('passes an attached PDF through the drawing workflow', async () => {
+     const { container, onSubmit } = renderHome();
+     const source = new File(['drawing'], 'part-a.pdf', { type: 'application/pdf' });
+diff --git a/deploy/Dockerfile b/deploy/Dockerfile
+index e3968bee..0ab6c454 100644
+--- a/deploy/Dockerfile
++++ b/deploy/Dockerfile
+@@ -42,6 +42,7 @@ RUN pnpm --filter @open-design/daemon exec vitest run -c vitest.config.ts \
+       tests/factory-review-materializer.test.ts && \
+     pnpm --filter @open-design/web exec vitest run -c vitest.config.ts \
+       --maxWorkers=2 tests/components/FactoryMailView.test.tsx \
++      tests/components/FactoryHomeView.test.tsx \
+       tests/components/FactoryProjectStages.test.tsx \
+       tests/components/FactoryUpstreamSurfaceIsolation.test.tsx \
+       tests/components/FactoryTerminalStatus.test.ts && \
+
