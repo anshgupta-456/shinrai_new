@@ -16,17 +16,7 @@ function sourceFiles(root: string): string[] {
     });
 }
 
-const FACTORY_SESSION_BRIDGE_FILES = new Set([
-    "src/app/api/factory/session/route.ts",
-    "src/app/factory/[[...path]]/page.tsx",
-    "src/app/factory/page.tsx",
-    "src/app/login/page.tsx",
-    "src/lib/i18n.ts",
-    "src/lib/login-flow.ts",
-    "../BE/src/routes/auth.ts",
-]);
-
-test("shared Core source permits only the Factory session bridge, never Factory product ownership", () => {
+test("shared Core source has no Factory product or session ownership", () => {
     const violations = sourceRoots.flatMap((root) =>
         sourceFiles(root).flatMap((file) => {
             const contents = readFileSync(file, "utf8");
@@ -35,19 +25,7 @@ test("shared Core source permits only the Factory session bridge, never Factory 
                 : [];
         }),
     );
-    assert.deepEqual([...new Set(violations)].sort(), [...FACTORY_SESSION_BRIDGE_FILES].sort());
-});
-
-test("Factory bridge keeps the validated session HttpOnly and secure for same-origin proxy routes", () => {
-    const route = readFileSync(
-        path.join(frontendRoot, "src/app/api/factory/session/route.ts"),
-        "utf8",
-    );
-    assert.match(route, /auth\/factory\/session/u);
-    assert.match(route, /httpOnly:\s*true/u);
-    assert.match(route, /secure:\s*process\.env\.NODE_ENV === "production"/u);
-    assert.match(route, /path:\s*"\/"/u);
-    assert.doesNotMatch(route, /NEXT_PUBLIC|localStorage|sessionStorage/u);
+    assert.deepEqual([...new Set(violations)].sort(), []);
 });
 
 test("retired Factory helper modules cannot return to shared Core", () => {
@@ -62,8 +40,9 @@ test("retired Factory helper modules cannot return to shared Core", () => {
     for (const file of retired) assert.equal(relativeFiles.includes(file), false, file);
 });
 
-test("Factory's Core launcher is not overridden by a legacy external redirect", () => {
+test("the umbrella route is an external redirect, not a Core Factory launcher", () => {
     const config = readFileSync(path.join(frontendRoot, "next.config.ts"), "utf8");
-    assert.doesNotMatch(config, /factory\.shristyverse\.com/u);
-    assert.doesNotMatch(config, /async redirects\(\)/u);
+    assert.match(config, /factory\.shristyverse\.com/u);
+    assert.match(config, /async redirects\(\)/u);
+    assert.doesNotMatch(config, /factory-open-design-proxy|__Secure-shinrai-factory-session/u);
 });

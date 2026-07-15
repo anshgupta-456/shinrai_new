@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const beTarget = process.env.CORE_API_PROXY_TARGET ?? "http://127.0.0.1:3051";
-const factoryProxyTarget = process.env.FACTORY_PROXY_TARGET ?? "http://factory-open-design-proxy:7457";
+const factoryPublicBase = process.env.NEXT_PUBLIC_FACTORY_BASE ?? "https://factory.shristyverse.com";
 const apiBase = process.env.NEXT_PUBLIC_SHINRAI_API_BASE ?? "";
 const isDev = process.env.NODE_ENV !== "production";
 function originOf(value: string): string {
@@ -61,64 +61,27 @@ const nextConfig: NextConfig = {
     output: "standalone",
     reactStrictMode: true,
     poweredByHeader: false,
-    // /factory is the Core cookie bridge, while /factory/ belongs to the
-    // standalone Factory workspace. Do not collapse those two paths before
-    // the private rewrite below can route the authenticated request.
-    skipTrailingSlashRedirect: true,
     async headers() {
         return [{ source: "/(.*)", headers: securityHeaders }];
     },
+    async redirects() {
+        return [
+            {
+                source: "/factory",
+                destination: `${factoryPublicBase}/factory/`,
+                permanent: true,
+            },
+            {
+                source: "/factory/:path*",
+                destination: `${factoryPublicBase}/factory/:path*`,
+                permanent: true,
+            },
+        ];
+    },
     async rewrites() {
         return {
-            // The exact /factory route is the Core launcher: it mints the
-            // HttpOnly Factory bridge cookie. Every trailing-slash route is
-            // then served by the isolated Factory proxy on shinrai-net. This
-            // keeps the workflow intact when the edge tunnel's root host rule
-            // would otherwise swallow the Factory path rule.
-            beforeFiles: [
-                {
-                    source: "/factory/:path*",
-                    has: [
-                        {
-                            type: "cookie",
-                            key: "__Secure-shinrai-factory-session",
-                        },
-                    ],
-                    destination: `${factoryProxyTarget}/factory/:path*`,
-                },
-            ],
             afterFiles: [
                 { source: "/favicon.ico", destination: "/icon" },
-                {
-                    source: "/api/:path*",
-                    has: [{ type: "cookie", key: "__Secure-shinrai-factory-session" }],
-                    destination: `${factoryProxyTarget}/factory/api/:path*`,
-                },
-                {
-                    source: "/artifacts/:path*",
-                    has: [{ type: "cookie", key: "__Secure-shinrai-factory-session" }],
-                    destination: `${factoryProxyTarget}/factory/artifacts/:path*`,
-                },
-                {
-                    source: "/frames/:path*",
-                    has: [{ type: "cookie", key: "__Secure-shinrai-factory-session" }],
-                    destination: `${factoryProxyTarget}/factory/frames/:path*`,
-                },
-                {
-                    source: "/app-icon.png",
-                    has: [{ type: "cookie", key: "__Secure-shinrai-factory-session" }],
-                    destination: `${factoryProxyTarget}/factory/app-icon.png`,
-                },
-                {
-                    source: "/agent-icons/:path*",
-                    has: [{ type: "cookie", key: "__Secure-shinrai-factory-session" }],
-                    destination: `${factoryProxyTarget}/factory/agent-icons/:path*`,
-                },
-                {
-                    source: "/remixicon.woff2",
-                    has: [{ type: "cookie", key: "__Secure-shinrai-factory-session" }],
-                    destination: `${factoryProxyTarget}/factory/remixicon.woff2`,
-                },
                 {
                     source: "/agent/:path*",
                     destination: `${beTarget}/agent/:path*`,

@@ -143,33 +143,6 @@ export function authRouter(): Router {
         },
     );
 
-    // GET /auth/factory/session — a narrow bridge for the standalone Factory
-    // gateway. Factory intentionally has no Core product namespace or data
-    // plane, so this validates the rich password session directly instead of
-    // accepting a caller-controlled product header. Only the active operator
-    // may cross this boundary; scoped ops tokens are rejected by the password
-    // session verifier.
-    router.get("/factory/session", (req, res) => {
-        res.setHeader("Cache-Control", "no-store");
-        const raw = req.headers.authorization;
-        const identity = raw?.startsWith("Bearer ") ? verifyPasswordSessionToken(raw.slice(7)) : null;
-        const activeOperator = getDb().getActiveOperator();
-        if (
-            !identity ||
-            !activeOperator ||
-            identity.sub !== activeOperator.user_id ||
-            identity.email !== activeOperator.email
-        ) {
-            res.status(401).json({ error: "factory_operator_session_required" });
-            return;
-        }
-        res.json({
-            ok: true,
-            principalId: identity.sub,
-            operatorEmail: identity.email,
-        });
-    });
-
     // POST /auth/login — the primary path for the new landing page.
     router.post("/login", (req, res) => {
         res.setHeader("Cache-Control", "no-store");
