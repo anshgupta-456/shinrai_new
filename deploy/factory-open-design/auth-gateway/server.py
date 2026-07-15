@@ -368,7 +368,7 @@ class FactoryAuthHandler(BaseHTTPRequestHandler):
         if path == "/login":
             body = b'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SHINRAI Factory login</title></head><body><main><h1>SHINRAI Factory</h1><form id="login"><label>Email <input name="email" type="email" autocomplete="username" required></label><label>Password <input name="password" type="password" autocomplete="current-password" required></label><button>Sign in</button><p id="error" role="alert"></p></form></main><script>document.getElementById("login").addEventListener("submit",async(e)=>{e.preventDefault();const f=new FormData(e.currentTarget),r=await fetch("/factory/session",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:f.get("email"),password:f.get("password")})});if(r.ok)location.assign("/factory/");else document.getElementById("error").textContent="Sign-in failed"})</script></body></html>'''
             self._headers(HTTPStatus.OK, len(body), "text/html; charset=utf-8")
-            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'sha256-RSv/XAvqvAJ3MCZsvFyekQB6zEACv9qiyQPBG6Nm1js='; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'sha256-RSv/XAvqvAJ3MCZsvFyekQB6zEACv9qiyQPBG6Nm1js='; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
             self.end_headers()
             self.wfile.write(body)
             return

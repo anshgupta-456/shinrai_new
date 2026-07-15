@@ -100,6 +100,9 @@ class FactoryAuthGatewayTests(unittest.TestCase):
             return error
 
     def test_factory_local_login_cookie_and_auth(self) -> None:
+        with self.request("/login") as response:
+            self.assertEqual(response.status, HTTPStatus.OK)
+            self.assertIn("connect-src 'self'", response.headers["Content-Security-Policy"])
         with self.request("/health") as response:
             self.assertEqual(response.status, HTTPStatus.OK)
         self.assertEqual(self.request("/auth").code, HTTPStatus.UNAUTHORIZED)
