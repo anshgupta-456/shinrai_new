@@ -148,7 +148,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..ca146d6ca87e32fe42e2794dc956f292431e8868
 --- /dev/null
 +++ b/apps/daemon/src/factory-project-preparation.ts
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,207 @@
 +import { createHash } from 'node:crypto';
 +
 +const SAFE_NAME_RE = /[^A-Za-z0-9._()\-\u3000-\u30ff\u3400-\u9fff]/gu;
@@ -338,7 +338,10 @@ index 0000000000000000000000000000000000000000..ca146d6ca87e32fe42e2794dc956f292
 +      factoryStage: 'intake',
 +      mailMessageId: input.messageId,
 +      clientId: input.clientId,
++      factoryClientName: input.clientName,
 +      catalogProjectId: input.catalogProjectId,
++      factoryProjectName: input.projectName,
++      factoryCanonicalPath: input.canonicalPath,
 +      promotionId: input.promotionId,
 +      promotionEvidenceSha256: input.promotionEvidenceSha256,
 +      skipDiscoveryBrief: true,
@@ -474,10 +477,18 @@ index 85d6f9bcd589cf19d0ae2e5822b9b11ecf983ea6..9524dfc11202920e3be6c481141cecfd
 @@ -2052,0 +2056,2 @@ export async function startServer({
 +  const detectEditionSkillPluginCandidateOnRunSuccess: typeof detectSkillPluginCandidateOnRunSuccess =
 +    factoryEdition ? () => undefined : detectSkillPluginCandidateOnRunSuccess;
-@@ -2960,0 +2966,38 @@ export async function startServer({
+@@ -2960,0 +2966,46 @@ export async function startServer({
 +      prepareProject: async (input) => {
 +        const prepared = buildFactoryPreparedProject(input);
-+        if (getProject(db, prepared.projectId)) return prepared;
++        const existingProject = getProject(db, prepared.projectId);
++        if (existingProject) {
++          updateProject(db, prepared.projectId, {
++            name: prepared.name,
++            skillId: FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++            metadata: { ...(existingProject.metadata ?? {}), ...prepared.metadata },
++          });
++          return prepared;
++        }
 +        for (const file of prepared.files) {
 +          await writeProjectFile(
 +            PROJECTS_DIR,
@@ -678,7 +689,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..ca9a0da6fc48e436b426281e03a735868d88864b
 --- /dev/null
 +++ b/apps/daemon/tests/factory-project-preparation.test.ts
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,66 @@
 +import { createHash } from 'node:crypto';
 +import { describe, expect, it } from 'vitest';
 +import { buildFactoryPreparedProject } from '../src/factory-project-preparation.js';
@@ -732,6 +743,11 @@ index 0000000000000000000000000000000000000000..ca9a0da6fc48e436b426281e03a73586
 +    expect(first.pendingPrompt).toContain('Copy client, project, part, and material names verbatim');
 +    expect(first.pendingPrompt).toContain('Do not generate or promise STEP');
 +    expect(first.pendingPrompt).toContain('Project understanding');
++    expect(first.metadata).toMatchObject({
++      factoryClientName: 'Example Client',
++      factoryProjectName: 'J-204',
++      factoryCanonicalPath: 'workspace/client/project/00-mail/message-1',
++    });
 +  });
 +
 +  it('rejects changed attachment bytes', () => {
@@ -1276,3 +1292,57 @@ index 3e120b0562982cf86d61fab79e09cb5a39c63a84..25f7dcce407e7c1e315ed6c6abaf31aa
 +      --maxWorkers=2 tests/components/FactoryMailView.test.tsx \
 +      tests/components/FactoryProjectStages.test.tsx \
 +      tests/components/FactoryUpstreamSurfaceIsolation.test.tsx && \
+diff --git a/apps/web/src/components/DesignsTab.tsx b/apps/web/src/components/DesignsTab.tsx
+index 651c467..06c4bbc 100644
+--- a/apps/web/src/components/DesignsTab.tsx
++++ b/apps/web/src/components/DesignsTab.tsx
+@@ -967,0 +968,3 @@ export function DesignsTab({
++									{p.metadata?.factoryClientName ? (
++										<div className="design-card-meta">{p.metadata.factoryClientName}</div>
++									) : null}
+@@ -1336 +1339 @@ function ProjectBrandCover({
+-type ProjectCategory = "prototype" | "live-artifact" | "slide" | "media" | "brand";
++type ProjectCategory = "prototype" | "factory" | "live-artifact" | "slide" | "media" | "brand";
+@@ -1339,0 +1343 @@ function projectCategory(project: Project): ProjectCategory {
++	if (meta?.factoryWorkflow === "intake-review-cad") return "factory";
+@@ -1354 +1358,3 @@ function ProjectTag({ category }: { category: ProjectCategory }) {
+-		category === "live-artifact"
++		category === "factory"
++			? "Factory project"
++			: category === "live-artifact"
+diff --git a/apps/web/src/components/RecentProjectsStrip.tsx b/apps/web/src/components/RecentProjectsStrip.tsx
+index 2396b7e..865641b 100644
+--- a/apps/web/src/components/RecentProjectsStrip.tsx
++++ b/apps/web/src/components/RecentProjectsStrip.tsx
+@@ -308,0 +309,5 @@ export function RecentProjectsStrip({
++                  {project.metadata?.factoryClientName ? (
++                    <div className="recent-projects__card-time">
++                      {project.metadata.factoryClientName}
++                    </div>
++                  ) : null}
+@@ -497 +502 @@ function projectCover(
+-type ProjectCategory = 'prototype' | 'live-artifact' | 'slide' | 'media' | 'brand';
++type ProjectCategory = 'prototype' | 'factory' | 'live-artifact' | 'slide' | 'media' | 'brand';
+@@ -500,0 +506 @@ function projectCategory(project: Project): ProjectCategory {
++  if (meta?.factoryWorkflow === 'intake-review-cad') return 'factory';
+@@ -515 +521,3 @@ function ProjectTag({ category }: { category: ProjectCategory }) {
+-    category === 'live-artifact'
++    category === 'factory'
++      ? 'Factory project'
++      : category === 'live-artifact'
+diff --git a/packages/contracts/src/api/projects.ts b/packages/contracts/src/api/projects.ts
+index 66ef94f..ee79e7f 100644
+--- a/packages/contracts/src/api/projects.ts
++++ b/packages/contracts/src/api/projects.ts
+@@ -207,0 +208,11 @@ export interface ProjectMetadata {
++  /** Factory mail-catalog identity. Present only on deterministic promoted projects. */
++  factoryWorkflow?: 'intake-review-cad';
++  factoryStage?: 'intake' | 'review' | 'cad';
++  mailMessageId?: string;
++  clientId?: string;
++  factoryClientName?: string;
++  catalogProjectId?: string;
++  factoryProjectName?: string;
++  factoryCanonicalPath?: string;
++  promotionId?: string;
++  promotionEvidenceSha256?: string;
