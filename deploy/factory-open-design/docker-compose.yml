@@ -108,6 +108,9 @@ services:
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
+    # The root entrypoint uses only CHOWN to initialize a new named volume,
+    # then su-exec permanently drops the server to UID/GID 1001.
+    cap_add: [CHOWN]
     mem_limit: 96m
     pids_limit: 64
     healthcheck:
