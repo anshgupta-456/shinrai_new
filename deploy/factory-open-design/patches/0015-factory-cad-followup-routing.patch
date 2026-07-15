@@ -1,0 +1,216 @@
+diff --git a/apps/daemon/src/factory-execution.ts b/apps/daemon/src/factory-execution.ts
+index 54b9ea0b..4bbfd195 100644
+--- a/apps/daemon/src/factory-execution.ts
++++ b/apps/daemon/src/factory-execution.ts
+@@ -24,6 +24,14 @@ export const FACTORY_AUTO_CONTINUATION_INSTRUCTION = [
+   'Keep every source-page finding editable and label the output non-manufacturing.',
+ ].join(' ');
+ 
++export const FACTORY_CAD_AUTO_CONTINUATION_INSTRUCTION = [
++  'Internal SHINRAI Factory CAD continuation:',
++  'The preceding attempt stopped before .factory/cad-request.json existed and passed readback validation.',
++  'Continue the original operator request now using the active shinrai-parametric-cad skill. Do not search the workspace for a schema and do not narrate a plan.',
++  'Write only .factory/cad-request.json with exactly the seven top-level keys required by the skill, then parse and validate it after writing.',
++  'Never write executable geometry code or create STEP/STL directly. Keep unsupported features in assumptions and manufacturing export blocked.',
++].join(' ');
++
+ export const FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID = 'shinrai-drawing-reconstruction';
+ export const FACTORY_PARAMETRIC_CAD_SKILL_ID = 'shinrai-parametric-cad';
+ 
+@@ -55,13 +63,18 @@ export function shouldAutoContinueFactoryRun(input: FactoryAutoContinuationInput
+   const drawingCheckpointMissing =
+     input.skillId === FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID &&
+     !input.requiredArtifactSeen;
++  const cadCheckpointMissing =
++    input.skillId === FACTORY_PARAMETRIC_CAD_SKILL_ID &&
++    !input.requiredArtifactSeen;
++  const sourceContextAvailable =
++    input.attachmentCount > 0 || input.skillId === FACTORY_PARAMETRIC_CAD_SKILL_ID;
+   return (
+     input.factoryEdition &&
+     input.agentId === 'opencode' &&
+     input.status === 'succeeded' &&
+-    input.attachmentCount > 0 &&
++    sourceContextAvailable &&
+     !input.alreadyAttempted &&
+-    (stoppedWithoutExecution || drawingCheckpointMissing)
++    (stoppedWithoutExecution || drawingCheckpointMissing || cadCheckpointMissing)
+   );
+ }
+ 
+@@ -70,13 +83,16 @@ export function shouldFailIncompleteFactoryRun(input: FactoryAutoContinuationInp
+     !input.factoryEdition ||
+     input.agentId !== 'opencode' ||
+     input.status !== 'succeeded' ||
+-    input.attachmentCount < 1 ||
++    (input.attachmentCount < 1 && input.skillId !== FACTORY_PARAMETRIC_CAD_SKILL_ID) ||
+     !input.alreadyAttempted
+   ) {
+     return false;
+   }
+ 
+-  if (input.skillId === FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID) {
++  if (
++    input.skillId === FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID
++    || input.skillId === FACTORY_PARAMETRIC_CAD_SKILL_ID
++  ) {
+     return !input.requiredArtifactSeen;
+   }
+ 
+@@ -111,7 +127,13 @@ export function effectiveFactoryExecutionSkillId(
+   factoryEdition: boolean,
+   skillId: string | null | undefined,
+   attachments: readonly string[],
++  prompt = '',
+ ): string | null | undefined {
++  const requestsParametricCad =
++    /\.factory\/cad-request\.json|\bparametric\s+(?:3d\s+)?cad\b|\b(?:create|write|author)\b.{0,48}\bcad[- ]request\b/iu.test(prompt);
++  if (factoryEdition && requestsParametricCad) {
++    return FACTORY_PARAMETRIC_CAD_SKILL_ID;
++  }
+   if (
+     factoryEdition &&
+     requiredFactoryArtifactNames(FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID, attachments).length > 0
+diff --git a/apps/daemon/src/factory-mail-routes.ts b/apps/daemon/src/factory-mail-routes.ts
+index fea79efa..222a087b 100644
+--- a/apps/daemon/src/factory-mail-routes.ts
++++ b/apps/daemon/src/factory-mail-routes.ts
+@@ -47,6 +47,7 @@ async function scanCorpus(configuredRoot: string): Promise<CorpusEntry[]> {
+     entries.sort((left, right) => left.name.localeCompare(right.name));
+     for (const entry of entries) {
+       if (files.length >= MAX_CORPUS_FILES) break;
++      if (entry.name.startsWith('._') || entry.name === '.DS_Store') continue;
+       if (entry.isSymbolicLink()) continue;
+       const relativePath = path.posix.join(relativeDirectory, entry.name);
+       const absolutePath = path.join(directory, entry.name);
+diff --git a/apps/daemon/src/server.ts b/apps/daemon/src/server.ts
+index 68ebe3b4..3294fdab 100644
+--- a/apps/daemon/src/server.ts
++++ b/apps/daemon/src/server.ts
+@@ -29,7 +29,9 @@ import {
+ } from './prompts/system.js';
+ import {
+   FACTORY_AUTO_CONTINUATION_INSTRUCTION,
++  FACTORY_CAD_AUTO_CONTINUATION_INSTRUCTION,
+   FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++  FACTORY_PARAMETRIC_CAD_SKILL_ID,
+   FACTORY_EXECUTION_CONTRACT,
+   effectiveFactoryExecutionSkillId,
+   requiredFactoryArtifactNames,
+@@ -4441,6 +4443,15 @@ export async function startServer({
+         }`
+       : '';
+     const attachmentHint = formatProjectAttachmentHint(safeAttachments);
++    const factoryTurnSkillId = effectiveFactoryExecutionSkillId(
++      factoryEdition,
++      typeof skillId === 'string' && skillId ? skillId : projectRecord?.skillId,
++      safeAttachments,
++      currentTurnPrompt ?? '',
++    );
++    if (typeof factoryTurnSkillId === 'string' && factoryTurnSkillId) {
++      run.skillId = factoryTurnSkillId;
++    }
+     // Plan §3.A3 / spec §9: thread plugin context onto every tool token
+     // so the connector execute route can re-validate the §5.3
+     // capability gate without re-reading the SQLite snapshot row.
+@@ -4576,7 +4587,7 @@ export async function startServer({
+       await composeDaemonSystemPrompt({
+         agentId,
+         projectId,
+-        skillId,
++        skillId: factoryTurnSkillId,
+         skillIds,
+         designSystemId,
+         streamFormat: def?.streamFormat ?? 'plain',
+@@ -7639,9 +7650,13 @@ export async function startServer({
+       };
+       if (shouldAutoContinueFactoryRun(factoryCompletionInput)) {
+         factoryAutoContinuationRuns.add(run.id);
++        const factoryContinuationInstruction =
++          factoryExecutionSkillId === FACTORY_PARAMETRIC_CAD_SKILL_ID
++            ? FACTORY_CAD_AUTO_CONTINUATION_INSTRUCTION
++            : FACTORY_AUTO_CONTINUATION_INSTRUCTION;
+         const appendContinuation = (value: unknown) => {
+           const text = typeof value === 'string' ? value.trim() : '';
+-          return [text, FACTORY_AUTO_CONTINUATION_INSTRUCTION].filter(Boolean).join('\n\n');
++          return [text, factoryContinuationInstruction].filter(Boolean).join('\n\n');
+         };
+         chatBody = {
+           ...chatBody,
+diff --git a/apps/daemon/tests/factory-execution.test.ts b/apps/daemon/tests/factory-execution.test.ts
+index 4366da8d..2510b147 100644
+--- a/apps/daemon/tests/factory-execution.test.ts
++++ b/apps/daemon/tests/factory-execution.test.ts
+@@ -9,6 +9,7 @@ import {
+ 
+ const {
+   FACTORY_AUTO_CONTINUATION_INSTRUCTION,
++  FACTORY_CAD_AUTO_CONTINUATION_INSTRUCTION,
+   FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
+   FACTORY_PARAMETRIC_CAD_SKILL_ID,
+   effectiveFactoryExecutionSkillId,
+@@ -40,6 +41,7 @@ describe('Factory execution boundary', () => {
+     expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('Never use /.factory or .od-skills');
+     expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('"metadata":[]');
+     expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('render-review.mjs --data .factory/review-data.json');
++    expect(FACTORY_CAD_AUTO_CONTINUATION_INSTRUCTION).toContain('exactly the seven top-level keys');
+   });
+ 
+   it('retains the drawing checkpoint gate when a Factory follow-up drops the skill id', () => {
+@@ -52,6 +54,21 @@ describe('Factory execution boundary', () => {
+     );
+   });
+ 
++  it('routes an explicit CAD follow-up to the parametric skill before prompt composition', () => {
++    expect(effectiveFactoryExecutionSkillId(
++      true,
++      FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++      [],
++      'Create .factory/cad-request.json from the confirmed review.',
++    )).toBe(FACTORY_PARAMETRIC_CAD_SKILL_ID);
++    expect(effectiveFactoryExecutionSkillId(
++      true,
++      FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++      ['/project/drawing.pdf'],
++      'Do not generate CAD yet; complete the drawing review.',
++    )).toBe(FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID);
++  });
++
+   it('exports no retired concept workflow or in-agent decision-mint gate', () => {
+     expect(factoryExecution).not.toHaveProperty('FACTORY_3D_CONCEPT_REVIEW_SKILL_ID');
+     expect(factoryExecution).not.toHaveProperty('loadFactoryReviewConfirmationKey');
+@@ -78,6 +95,21 @@ describe('Factory execution boundary', () => {
+     })).toBe(true);
+   });
+ 
++  it('auto-continues and then fails closed when a CAD run omits its validated request', () => {
++    const base = {
++      factoryEdition: true,
++      agentId: 'opencode',
++      skillId: FACTORY_PARAMETRIC_CAD_SKILL_ID,
++      status: 'succeeded',
++      attachmentCount: 0,
++      alreadyAttempted: false,
++      requiredArtifactSeen: false,
++      sideEffects: { ...noEffects, toolCallSeen: true },
++    };
++    expect(shouldAutoContinueFactoryRun(base)).toBe(true);
++    expect(shouldFailIncompleteFactoryRun({ ...base, alreadyAttempted: true })).toBe(true);
++  });
++
+   it('does not auto-continue outside the Factory OpenCode attachment lane', () => {
+     const base = {
+       factoryEdition: true,
+diff --git a/apps/daemon/tests/factory-mail-routes.test.ts b/apps/daemon/tests/factory-mail-routes.test.ts
+index 1b7139c1..39562e4e 100644
+--- a/apps/daemon/tests/factory-mail-routes.test.ts
++++ b/apps/daemon/tests/factory-mail-routes.test.ts
+@@ -71,6 +71,7 @@ describe('Factory mail routes', () => {
+     const drawing = Buffer.from('%PDF-1.7\nSHINRAI corpus drawing\n%%EOF\n');
+     await writeFile(path.join(corpusRoot, 'part-054.pdf'), drawing);
+     await writeFile(path.join(corpusRoot, 'notes.txt'), 'not a drawing');
++    await writeFile(path.join(corpusRoot, '._appledouble.pdf'), drawing);
+     const escaped = path.join(outsideRoot, 'escaped.pdf');
+     await writeFile(escaped, drawing);
+     await symlink(escaped, path.join(corpusRoot, '000-escaped.pdf'));
+

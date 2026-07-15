@@ -94,6 +94,11 @@ operator-authenticated and bounded to 512 regular PDFs, four directory levels,
 and 20 MiB per file; symlinks, path escapes, non-PDF content, and files that
 change during import are rejected. Imported bytes and SHA-256 provenance enter
 the same prepared-project and genius review workflow as Gmail attachments.
+An explicit CAD follow-up in that project is routed to the
+`shinrai-parametric-cad` skill before prompt composition, even when the project
+started as a drawing review. The daemon requires a newly validated
+`.factory/cad-request.json`, auto-continues one incomplete CAD turn, and then
+fails closed rather than unlocking approval without the request.
 
 The isolated Factory credential authority now provides the Issue #22 approval
 boundary. Plain chat confirmation is insufficient: the operator must re-enter

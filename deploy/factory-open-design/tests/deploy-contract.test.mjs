@@ -25,6 +25,7 @@ const editionPatches = [
   "0012-factory-genius-cad.patch",
   "0013-factory-prepared-project-open.patch",
   "0014-factory-corpus-import.patch",
+  "0015-factory-cad-followup-routing.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -156,6 +157,18 @@ test("Factory corpus is an authenticated read-only product-local mount", () => {
   assert.match(corpusPatch, /Factory corpus path escaped its configured root/u);
 });
 
+test("Factory CAD follow-ups switch skill before prompt composition and fail closed", () => {
+  const routingPatch = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "patches", "0015-factory-cad-followup-routing.patch"),
+    "utf8",
+  );
+  assert.match(routingPatch, /FACTORY_CAD_AUTO_CONTINUATION_INSTRUCTION/u);
+  assert.match(routingPatch, /skillId: factoryTurnSkillId/u);
+  assert.match(routingPatch, /FACTORY_PARAMETRIC_CAD_SKILL_ID/u);
+  assert.match(routingPatch, /exactly the seven top-level keys/u);
+  assert.match(routingPatch, /entry\.name\.startsWith\('\._'\)/u);
+});
+
 test("Factory executor uses the tool-capable on-prem vision lane", () => {
   const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
   const llmProxy = readFileSync(join(repoRoot, "deploy", "factory-open-design", "LlmCaddyfile"), "utf8");
@@ -272,7 +285,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(

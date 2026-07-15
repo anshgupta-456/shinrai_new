@@ -40,7 +40,7 @@ services:
         OPEN_DESIGN_UPSTREAM_IMAGE: shinrai-factory-open-design-upstream:4567a0d
         OPENCODE_VERSION: 1.17.18
         NPM_VERSION: 12.0.1
-    image: shinrai-factory-open-design:4567a0d-opencode1.17.18-shinrai30
+    image: shinrai-factory-open-design:4567a0d-opencode1.17.18-shinrai31
     container_name: shinrai-factory-open-design
     restart: unless-stopped
     networks: [factory-open-design-net]
