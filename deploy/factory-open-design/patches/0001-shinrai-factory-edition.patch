@@ -54,7 +54,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..aff4087fa18fa27e925f55134243539aba2e504d
 --- /dev/null
 +++ b/apps/daemon/src/factory-execution.ts
-@@ -0,0 +1,100 @@
+@@ -0,0 +1,102 @@
 +export const FACTORY_EXECUTION_CONTRACT = [
 +  '## SHINRAI Factory execution contract',
 +  '',
@@ -74,6 +74,8 @@ index 0000000000000000000000000000000000000000..aff4087fa18fa27e925f55134243539a
 +  'Continue the original operator request now. Do not repeat the plan or say what you will do.',
 +  'Use pwd as the project root, use only immutable helpers under /app/skills, and pass absolute <project-root>/.factory page paths to vision. Never use /.factory or .od-skills paths.',
 +  'Inspection and a text summary are not the checkpoint. Before reporting completion, create and inspect all three required outputs: .factory/evidence-ledger.md, .factory/review-data.json, and the evidence-linked editable drawing-review HTML artifact.',
++  'Write .factory/review-data.json with exactly these top-level fields and types: {"documentId":"source-stem","title":"source title","locale":"en or ja","metadata":[],"pages":[{"label":"Page 1","src":".factory/pages/source-stem/page-001.png"}],"requirements":[{"id":"requirement-1","label":"name","verbatim":"source value","normalized":"normalized value","confidence":"medium","provenance":"Page 1, visible region","state":"pending"}],"conflicts":[],"decisions":[]}. metadata, conflicts, and decisions are string arrays; pages and requirements are object arrays; every requirement state is pending.',
++  'The terminal tool call must be: node /app/skills/shinrai-drawing-reconstruction/assets/render-review.mjs --data .factory/review-data.json --output <source-stem>-drawing-review.html. If it fails, correct only the JSON and rerun it; never invent a renderer or claim completion without exit status 0.',
 +  'Keep every source-page finding editable and label the output non-manufacturing.',
 +].join(' ');
 +
@@ -829,7 +831,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..313a3ed4df81a8af17cc1d38a086afc23aba7311
 --- /dev/null
 +++ b/apps/daemon/tests/factory-execution.test.ts
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,107 @@
 +import { readFileSync } from 'node:fs';
 +import { describe, expect, it } from 'vitest';
 +
@@ -862,6 +864,8 @@ index 0000000000000000000000000000000000000000..313a3ed4df81a8af17cc1d38a086afc2
 +    expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('drawing-review HTML');
 +    expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('<project-root>/.factory');
 +    expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('Never use /.factory or .od-skills');
++    expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('"metadata":[]');
++    expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('render-review.mjs --data .factory/review-data.json');
 +  });
 +
 +  it('exports no concept workflow, signing key loader, or decision-mint gate', () => {

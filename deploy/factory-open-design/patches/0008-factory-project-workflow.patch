@@ -1,0 +1,1278 @@
+diff --git a/apps/daemon/src/factory-execution.ts b/apps/daemon/src/factory-execution.ts
+index 24864e541b686bb08fae4924226397a321790169..8c7e2fd9bb4eeb3d316e4b0bc3c5328d2c34ad3b 100644
+--- a/apps/daemon/src/factory-execution.ts
++++ b/apps/daemon/src/factory-execution.ts
+@@ -10,0 +11,3 @@ export const FACTORY_EXECUTION_CONTRACT = [
++  '- Treat project-intake.json gates as authoritative. While humanConfirmation is required, parametricCad is blocked, or manufacturingExport is blocked, never say that CAD, STEP, DXF, manufacturing output, or readiness is ready, approved, confirmed, or available to generate.',
++  '- Plain chat assent such as "yes", "do it", "proceed", or similar text is not a signed engineering confirmation and cannot change any project gate.',
++  '- Specifications and BOM notes created before isolated human approval are draft review aids only. Label them pending review and never present them as CAD-ready inputs.',
+@@ -104,0 +108,14 @@ export function requiredFactoryArtifactNames(
++
++export function effectiveFactoryExecutionSkillId(
++  factoryEdition: boolean,
++  skillId: string | null | undefined,
++  attachments: readonly string[],
++): string | null | undefined {
++  if (
++    factoryEdition &&
++    requiredFactoryArtifactNames(FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID, attachments).length > 0
++  ) {
++    return FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID;
++  }
++  return skillId;
++}
+diff --git a/apps/daemon/src/factory-mail-routes.ts b/apps/daemon/src/factory-mail-routes.ts
+index eec2f2420195ed247554a09127beda638ea4386b..c2733af091d136db484d08e0c524683d5120e2f8 100644
+--- a/apps/daemon/src/factory-mail-routes.ts
++++ b/apps/daemon/src/factory-mail-routes.ts
+@@ -2,0 +3,4 @@ import express from 'express';
++import type {
++  FactoryPreparedProject,
++  FactoryPromotedProjectInput,
++} from './factory-project-preparation.js';
+@@ -13,0 +18 @@ export type FactoryMailRouteOptions = {
++  prepareProject?: (input: FactoryPromotedProjectInput) => Promise<FactoryPreparedProject>;
+@@ -120,0 +126,53 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
++  const prepareWorkspaceProject = async (messageId: string) => {
++    if (!options.prepareProject) return null;
++    const [routing, detail] = await Promise.all([
++      readJson(await mailFetch(`/v1/messages/${encodeURIComponent(messageId)}/routing`)),
++      readJson(await mailFetch(`/v1/messages/${encodeURIComponent(messageId)}`)),
++    ]);
++    const promotion = routing?.promotion;
++    const selected = Array.isArray(routing?.candidates)
++      ? routing.candidates.find((candidate: any) =>
++          candidate?.clientId === routing?.case?.clientId
++          && candidate?.projectId === routing?.case?.projectId)
++      : null;
++    if (
++      routing?.case?.status !== 'promoted'
++      || !promotion
++      || promotion.messageId !== messageId
++      || !selected
++      || !Array.isArray(promotion.attachments)
++    ) {
++      throw Object.assign(new Error('committed promotion context is incomplete'), { status: 409 });
++    }
++    const attachments = await Promise.all(promotion.attachments.map(async (attachment: any) => {
++      const response = await mailFetch(
++        `/v1/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(String(attachment.id ?? ''))}`,
++      );
++      if (!response.ok) await readJson(response);
++      return {
++        id: String(attachment.id ?? ''),
++        name: String(attachment.name ?? ''),
++        mimeType: String(attachment.mimeType ?? 'application/octet-stream'),
++        size: Number(attachment.size),
++        sha256: String(attachment.sha256 ?? ''),
++        bytes: Buffer.from(await response.arrayBuffer()),
++      };
++    }));
++    return options.prepareProject({
++      messageId,
++      subject: String(detail?.message?.subject ?? promotion?.manifest?.subject ?? ''),
++      bodyText: String(detail?.message?.bodyText ?? promotion?.manifest?.bodyText ?? ''),
++      from: Array.isArray(detail?.message?.from) ? detail.message.from.map(String) : [],
++      receivedAt: String(detail?.message?.receivedAt ?? promotion?.manifest?.receivedAt ?? ''),
++      rawSha256: String(promotion.rawSha256 ?? ''),
++      clientId: String(routing.case.clientId ?? ''),
++      clientName: String(selected.clientName ?? ''),
++      catalogProjectId: String(routing.case.projectId ?? ''),
++      projectName: String(selected.projectName ?? ''),
++      promotionId: String(promotion.id ?? ''),
++      promotionEvidenceSha256: String(promotion.evidenceSha256 ?? ''),
++      canonicalPath: String(promotion.canonicalPath ?? ''),
++      attachments,
++    });
++  };
++
+@@ -135,0 +194,16 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
++  app.post('/api/factory/mail/messages/:id/workspace-project', async (req, res) => {
++    try {
++      authenticatedActorPrincipal(req);
++      const prepared = await prepareWorkspaceProject(String(req.params.id ?? ''));
++      if (!prepared) return res.status(503).json({ error: 'Factory project preparation is unavailable' });
++      res.setHeader('Cache-Control', 'no-store');
++      res.json({ workspaceProject: {
++        id: prepared.projectId,
++        conversationId: prepared.conversationId,
++        name: prepared.name,
++        path: `/factory/projects/${encodeURIComponent(prepared.projectId)}`,
++      } });
++    } catch (caught) {
++      sendRouteError(res, caught);
++    }
++  });
+@@ -220,3 +294,36 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
+-    proxyJsonWrite((req) =>
+-      `/v1/messages/${encodeURIComponent(String(req.params.id ?? ''))}/promotion`,
+-    ),
++    async (req, res) => {
++      try {
++        const actor = authenticatedActorPrincipal(req);
++        if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
++          return res.status(400).json({ error: 'A JSON object is required' });
++        }
++        const messageId = String(req.params.id ?? '');
++        const upstream = await mailFetch(`/v1/messages/${encodeURIComponent(messageId)}/promotion`, {
++          method: 'POST',
++          headers: {
++            'content-type': 'application/json',
++            'x-shinrai-actor-principal': actor,
++          },
++          body: JSON.stringify(withoutClientActorFields(req.body as Record<string, unknown>)),
++        });
++        const payload = await readJson(upstream);
++        if (!upstream.ok) {
++          res.setHeader('Cache-Control', 'no-store');
++          return res.status(upstream.status).json(payload);
++        }
++        if (!options.prepareProject) {
++          return res.status(upstream.status).json(payload);
++        }
++        const prepared = await prepareWorkspaceProject(messageId);
++        if (!prepared) return res.status(upstream.status).json(payload);
++        res.setHeader('Cache-Control', 'no-store');
++        res.status(upstream.status).json({ ...payload, workspaceProject: {
++          id: prepared.projectId,
++          conversationId: prepared.conversationId,
++          name: prepared.name,
++          path: `/factory/projects/${encodeURIComponent(prepared.projectId)}`,
++        } });
++      } catch (caught) {
++        sendRouteError(res, caught);
++      }
++    },
+diff --git a/apps/daemon/src/factory-project-preparation.ts b/apps/daemon/src/factory-project-preparation.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca146d6ca87e32fe42e2794dc956f292431e8868
+--- /dev/null
++++ b/apps/daemon/src/factory-project-preparation.ts
+@@ -0,0 +1,204 @@
++import { createHash } from 'node:crypto';
++
++const SAFE_NAME_RE = /[^A-Za-z0-9._()\-\u3000-\u30ff\u3400-\u9fff]/gu;
++const SUPPORTED_SOURCE_EXTENSIONS = new Set([
++  '.pdf', '.png', '.jpg', '.jpeg', '.webp', '.dxf', '.dwg', '.step', '.stp',
++  '.doc', '.docx', '.xls', '.xlsx', '.csv', '.txt',
++]);
++
++export type FactoryPromotedAttachment = {
++  id: string;
++  name: string;
++  mimeType: string;
++  size: number;
++  sha256: string;
++  bytes: Buffer;
++};
++
++export type FactoryPromotedProjectInput = {
++  messageId: string;
++  subject: string;
++  bodyText: string;
++  from: string[];
++  receivedAt: string;
++  rawSha256: string;
++  clientId: string;
++  clientName: string;
++  catalogProjectId: string;
++  projectName: string;
++  promotionId: string;
++  promotionEvidenceSha256: string;
++  canonicalPath: string;
++  attachments: FactoryPromotedAttachment[];
++};
++
++export type FactoryPreparedProject = {
++  projectId: string;
++  conversationId: string;
++  name: string;
++  pendingPrompt: string;
++  metadata: Record<string, unknown>;
++  files: Array<{ path: string; bytes: Buffer }>;
++};
++
++function digest(value: string): string {
++  return createHash('sha256').update(value, 'utf8').digest('hex');
++}
++
++function extension(name: string): string {
++  const match = /(?:\.[^.]+)$/u.exec(name.trim());
++  return match?.[0]?.toLowerCase() ?? '';
++}
++
++function safeName(name: string, fallback: string): string {
++  const cleaned = name.normalize('NFC').replace(/[\\/\0]/gu, '-').replace(SAFE_NAME_RE, '_');
++  return cleaned.replace(/^\.+/u, '').slice(0, 180) || fallback;
++}
++
++function sourceFolder(name: string): string {
++  const ext = extension(name);
++  if (['.pdf', '.png', '.jpg', '.jpeg', '.webp'].includes(ext)) return '01-source/drawings';
++  if (['.dxf', '.dwg', '.step', '.stp'].includes(ext)) return '01-source/cad-reference';
++  if (['.doc', '.docx', '.xls', '.xlsx', '.csv', '.txt'].includes(ext)) return '01-source/requirements';
++  return '01-source/reference';
++}
++
++function assertInput(input: FactoryPromotedProjectInput): void {
++  for (const [label, value] of Object.entries({
++    messageId: input.messageId,
++    subject: input.subject,
++    rawSha256: input.rawSha256,
++    clientId: input.clientId,
++    catalogProjectId: input.catalogProjectId,
++    promotionId: input.promotionId,
++    promotionEvidenceSha256: input.promotionEvidenceSha256,
++  })) {
++    if (typeof value !== 'string' || !value.trim()) throw new Error(`${label} is required`);
++  }
++  if (!/^[a-f0-9]{64}$/u.test(input.rawSha256)) throw new Error('invalid raw message SHA-256');
++  if (!/^[a-f0-9]{64}$/u.test(input.promotionEvidenceSha256)) {
++    throw new Error('invalid promotion evidence SHA-256');
++  }
++  if (input.attachments.length === 0 || input.attachments.length > 32) {
++    throw new Error('a promoted project requires 1-32 attachments');
++  }
++  let total = 0;
++  for (const attachment of input.attachments) {
++    if (!SUPPORTED_SOURCE_EXTENSIONS.has(extension(attachment.name))) {
++      throw new Error(`unsupported Factory source: ${attachment.name}`);
++    }
++    if (!Buffer.isBuffer(attachment.bytes) || attachment.bytes.length !== attachment.size) {
++      throw new Error(`attachment size mismatch: ${attachment.name}`);
++    }
++    const actual = createHash('sha256').update(attachment.bytes).digest('hex');
++    if (actual !== attachment.sha256) throw new Error(`attachment hash mismatch: ${attachment.name}`);
++    total += attachment.size;
++  }
++  if (total > 100 * 1024 * 1024) throw new Error('promoted project sources exceed 100 MiB');
++}
++
++export function buildFactoryPreparedProject(
++  input: FactoryPromotedProjectInput,
++): FactoryPreparedProject {
++  assertInput(input);
++  const identity = digest(`${input.promotionId}\0${input.promotionEvidenceSha256}`);
++  const projectId = `factory-${identity.slice(0, 32)}`;
++  const conversationId = `factory-conv-${identity.slice(32)}`;
++  const name = input.projectName.trim() || input.subject.trim();
++  const manifestAttachments = input.attachments.map((attachment, index) => {
++    const fileName = safeName(attachment.name, `attachment-${index + 1}`);
++    return {
++      id: attachment.id,
++      originalName: attachment.name,
++      projectPath: `${sourceFolder(fileName)}/${String(index + 1).padStart(2, '0')}-${attachment.sha256.slice(0, 12)}-${fileName}`,
++      mimeType: attachment.mimeType,
++      size: attachment.size,
++      sha256: attachment.sha256,
++    };
++  });
++  const intakeManifest = {
++    schemaVersion: 1,
++    status: 'prepared_for_review',
++    source: {
++      messageId: input.messageId,
++      subject: input.subject,
++      from: input.from,
++      receivedAt: input.receivedAt,
++      rawSha256: input.rawSha256,
++      canonicalPath: input.canonicalPath,
++    },
++    catalog: {
++      clientId: input.clientId,
++      clientName: input.clientName,
++      projectId: input.catalogProjectId,
++      projectName: input.projectName,
++    },
++    promotion: {
++      id: input.promotionId,
++      evidenceSha256: input.promotionEvidenceSha256,
++    },
++    attachments: manifestAttachments,
++    gates: {
++      extraction: 'pending',
++      humanConfirmation: 'required',
++      parametricCad: 'blocked',
++      manufacturingExport: 'blocked',
++    },
++  };
++  const summary = [
++    '# Project intake',
++    '',
++    `**Client:** ${input.clientName}`,
++    `**Project:** ${name}`,
++    `**Email:** ${input.subject}`,
++    `**Received:** ${input.receivedAt}`,
++    '',
++    '## Source request',
++    '',
++    input.bodyText.trim() || '(No plain-text body)',
++    '',
++    '## Files',
++    '',
++    ...manifestAttachments.map((item) => `- ${item.originalName} (${item.size} bytes, SHA-256 ${item.sha256})`),
++    '',
++    '## Workflow state',
++    '',
++    '- Sources are filed and hash-verified.',
++    '- Page-ordered extraction and editable confirmation are required next.',
++    '- 3D CAD and manufacturing exports remain blocked until confirmed structured geometry passes verification.',
++    '',
++  ].join('\n');
++  const pendingPrompt = [
++    'Prepare this promoted engineering intake for operator review.',
++    'Read intake-summary.md and project-intake.json, then inspect every source attachment in numerical page order.',
++    'Copy client, project, part, and material names verbatim from the evidence; never silently correct, translate, or expand them.',
++    'Treat each page as potentially containing multiple parts or title blocks. Extract the email task, complete part list, dimensions, tolerances, hole patterns, bends, material, finish, quantities, conflicts, and missing decisions with page provenance.',
++    'In the project chat, return a concise review brief headed Project understanding with the request, source inventory, parts, confirmed requirements, conflicts, missing decisions, and the exact next operator action.',
++    'Create the editable non-manufacturing drawing-review checkpoint. Do not generate or promise STEP, DXF, STL, GLB, manufacturing CAD, or manufacturing readiness; the isolated human-approval signer and deterministic CAD executor are not installed.',
++  ].join(' ');
++  return {
++    projectId,
++    conversationId,
++    name,
++    pendingPrompt,
++    metadata: {
++      kind: 'factory-engineering',
++      factoryWorkflow: 'intake-review-cad',
++      factoryStage: 'intake',
++      mailMessageId: input.messageId,
++      clientId: input.clientId,
++      catalogProjectId: input.catalogProjectId,
++      promotionId: input.promotionId,
++      promotionEvidenceSha256: input.promotionEvidenceSha256,
++      skipDiscoveryBrief: true,
++    },
++    files: [
++      { path: 'project-intake.json', bytes: Buffer.from(`${JSON.stringify(intakeManifest, null, 2)}\n`) },
++      { path: 'intake-summary.md', bytes: Buffer.from(summary) },
++      ...manifestAttachments.map((item, index) => ({
++        path: item.projectPath,
++        bytes: input.attachments[index]!.bytes,
++      })),
++    ],
++  };
++}
+diff --git a/apps/daemon/src/factory-review-materializer.ts b/apps/daemon/src/factory-review-materializer.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5620ac2bc2c7a124597ba109ed397dee9b9fe66b
+--- /dev/null
++++ b/apps/daemon/src/factory-review-materializer.ts
+@@ -0,0 +1,103 @@
++import { execFile } from 'node:child_process';
++import fs from 'node:fs';
++import path from 'node:path';
++import { promisify } from 'node:util';
++import {
++  FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++  requiredFactoryArtifactNames,
++} from './factory-execution.js';
++
++const execFileAsync = promisify(execFile);
++const REVIEW_DATA_PATH = '.factory/review-data.json';
++const EVIDENCE_LEDGER_PATH = '.factory/evidence-ledger.md';
++
++type Runner = (
++  file: string,
++  args: string[],
++  options: { cwd: string; timeout: number; maxBuffer: number },
++) => Promise<unknown>;
++
++export type FactoryReviewMaterializationResult =
++  | { status: 'not_applicable' }
++  | { status: 'missing_inputs'; missing: string[] }
++  | { status: 'materialized'; output: string }
++  | { status: 'failed'; error: string };
++
++async function isFreshRegularFile(filePath: string, runStartTimeMs: number): Promise<boolean> {
++  try {
++    const stat = await fs.promises.lstat(filePath);
++    return stat.isFile() && !stat.isSymbolicLink() && stat.mtimeMs >= runStartTimeMs - 1_000;
++  } catch {
++    return false;
++  }
++}
++
++export async function materializeFactoryReviewArtifact(input: {
++  projectRoot: string;
++  skillsRoot: string;
++  factoryEdition: boolean;
++  skillId: string | null | undefined;
++  attachments: readonly string[];
++  runStartTimeMs: number;
++  nodeBinary?: string;
++  runner?: Runner;
++}): Promise<FactoryReviewMaterializationResult> {
++  if (!input.factoryEdition && input.skillId !== FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID) {
++    return { status: 'not_applicable' };
++  }
++
++  const expected = requiredFactoryArtifactNames(
++    FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++    input.attachments,
++  );
++  const htmlOutputs = expected.filter((name) => name.endsWith('-drawing-review.html'));
++  if (htmlOutputs.length !== 1) {
++    return { status: 'failed', error: 'drawing review requires exactly one source document' };
++  }
++
++  const requiredInputs = [EVIDENCE_LEDGER_PATH, REVIEW_DATA_PATH];
++  const missing: string[] = [];
++  for (const relativePath of requiredInputs) {
++    if (!await isFreshRegularFile(path.join(input.projectRoot, relativePath), input.runStartTimeMs)) {
++      missing.push(relativePath);
++    }
++  }
++  if (missing.length > 0) return { status: 'missing_inputs', missing };
++
++  const renderer = path.join(
++    input.skillsRoot,
++    FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++    'assets',
++    'render-review.mjs',
++  );
++  try {
++    const rendererStat = await fs.promises.lstat(renderer);
++    if (!rendererStat.isFile() || rendererStat.isSymbolicLink()) {
++      return { status: 'failed', error: 'trusted drawing-review renderer is not a regular file' };
++    }
++
++    const output = htmlOutputs[0]!;
++    const run = input.runner ?? execFileAsync;
++    await run(input.nodeBinary ?? process.execPath, [
++      renderer,
++      '--data',
++      REVIEW_DATA_PATH,
++      '--output',
++      output,
++    ], {
++      cwd: input.projectRoot,
++      timeout: 30_000,
++      maxBuffer: 1024 * 1024,
++    });
++
++    if (!await isFreshRegularFile(path.join(input.projectRoot, output), input.runStartTimeMs)) {
++      return { status: 'failed', error: 'renderer did not create the expected fresh review artifact' };
++    }
++    return { status: 'materialized', output };
++  } catch (error) {
++    return {
++      status: 'failed',
++      error: error instanceof Error ? error.message : String(error),
++    };
++  }
++}
+diff --git a/apps/daemon/src/server.ts b/apps/daemon/src/server.ts
+index 85d6f9bcd589cf19d0ae2e5822b9b11ecf983ea6..9524dfc11202920e3be6c481141cecfdeca2401d 100644
+--- a/apps/daemon/src/server.ts
++++ b/apps/daemon/src/server.ts
+@@ -12,0 +13,2 @@ import { registerFactoryMailRoutes } from './factory-mail-routes.js';
++import { buildFactoryPreparedProject } from './factory-project-preparation.js';
++import { materializeFactoryReviewArtifact } from './factory-review-materializer.js';
+@@ -30,0 +33 @@ import {
++  effectiveFactoryExecutionSkillId,
+@@ -2052,0 +2056,2 @@ export async function startServer({
++  const detectEditionSkillPluginCandidateOnRunSuccess: typeof detectSkillPluginCandidateOnRunSuccess =
++    factoryEdition ? () => undefined : detectSkillPluginCandidateOnRunSuccess;
+@@ -2960,0 +2966,38 @@ export async function startServer({
++      prepareProject: async (input) => {
++        const prepared = buildFactoryPreparedProject(input);
++        if (getProject(db, prepared.projectId)) return prepared;
++        for (const file of prepared.files) {
++          await writeProjectFile(
++            PROJECTS_DIR,
++            prepared.projectId,
++            file.path,
++            file.bytes,
++            { overwrite: true },
++            prepared.metadata,
++          );
++        }
++        const now = Date.now();
++        db.transaction(() => {
++          if (getProject(db, prepared.projectId)) return;
++          insertProject(db, {
++            id: prepared.projectId,
++            name: prepared.name,
++            skillId: FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++            designSystemId: null,
++            pendingPrompt: prepared.pendingPrompt,
++            metadata: prepared.metadata,
++            customInstructions: null,
++            createdAt: now,
++            updatedAt: now,
++          });
++          insertConversation(db, {
++            id: prepared.conversationId,
++            projectId: prepared.projectId,
++            title: prepared.name,
++            sessionMode: 'design',
++            createdAt: now,
++            updatedAt: now,
++          });
++        })();
++        return prepared;
++      },
+@@ -7523 +7566,31 @@ export async function startServer({
+-      const factoryRequiredArtifactNames = requiredFactoryArtifactNames(run.skillId, safeAttachments);
++      const factoryExecutionSkillId = effectiveFactoryExecutionSkillId(
++        factoryEdition,
++        run.skillId,
++        safeAttachments,
++      );
++      const factoryRequiredArtifactNames = requiredFactoryArtifactNames(
++        factoryExecutionSkillId,
++        safeAttachments,
++      );
++      if (status === 'succeeded' && cwd !== null) {
++        const materialization = await materializeFactoryReviewArtifact({
++          projectRoot: cwd,
++          skillsRoot: SKILLS_DIR,
++          factoryEdition,
++          skillId: factoryExecutionSkillId,
++          attachments: safeAttachments,
++          runStartTimeMs,
++          nodeBinary: OD_NODE_BIN,
++        });
++        if (materialization.status === 'materialized') {
++          design.runs.emit(run, 'diagnostic', {
++            type: 'factory_review_materialized',
++            output: materialization.output,
++          });
++        } else if (materialization.status === 'failed') {
++          design.runs.emit(run, 'diagnostic', {
++            type: 'factory_review_materialization_failed',
++            error: materialization.error,
++          });
++        }
++      }
+@@ -7543 +7616 @@ export async function startServer({
+-        skillId: run.skillId,
++        skillId: factoryExecutionSkillId,
+@@ -7564 +7637 @@ export async function startServer({
+-            run.skillId === FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID
++            factoryExecutionSkillId === FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID
+@@ -7573 +7646 @@ export async function startServer({
+-          run.skillId === FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID
++          factoryExecutionSkillId === FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID
+@@ -8057 +8130 @@ export async function startServer({
+-      detectSkillPluginCandidateOnRunSuccess,
++      detectSkillPluginCandidateOnRunSuccess: detectEditionSkillPluginCandidateOnRunSuccess,
+@@ -8453 +8526 @@ export async function startServer({
+-      detectSkillPluginCandidateOnRunSuccess,
++      detectSkillPluginCandidateOnRunSuccess: detectEditionSkillPluginCandidateOnRunSuccess,
+diff --git a/apps/daemon/tests/factory-execution.test.ts b/apps/daemon/tests/factory-execution.test.ts
+index 3a04eb87d47f5ac4875c3c3d6524555407d1d76d..4447fea8acd7f26d90368aa88a88e0a58589ef44 100644
+--- a/apps/daemon/tests/factory-execution.test.ts
++++ b/apps/daemon/tests/factory-execution.test.ts
+@@ -8,0 +9 @@ const {
++  effectiveFactoryExecutionSkillId,
+@@ -26,0 +28,3 @@ describe('Factory execution boundary', () => {
++    expect(FACTORY_EXECUTION_CONTRACT).toContain('project-intake.json gates as authoritative');
++    expect(FACTORY_EXECUTION_CONTRACT).toContain('Plain chat assent');
++    expect(FACTORY_EXECUTION_CONTRACT).toContain('draft review aids only');
+@@ -36,0 +41,10 @@ describe('Factory execution boundary', () => {
++  it('retains the drawing checkpoint gate when a Factory follow-up drops the skill id', () => {
++    expect(effectiveFactoryExecutionSkillId(true, null, ['/project/drawing.pdf'])).toBe(
++      FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++    );
++    expect(effectiveFactoryExecutionSkillId(false, null, ['/project/drawing.pdf'])).toBeNull();
++    expect(effectiveFactoryExecutionSkillId(true, 'shinrai-engineering-review', [])).toBe(
++      'shinrai-engineering-review',
++    );
++  });
++
+diff --git a/apps/daemon/tests/factory-mail-routes.test.ts b/apps/daemon/tests/factory-mail-routes.test.ts
+index 9ab06a5c69681e7d7ebea4cda4892001f604e74a..f1f5c12f4003fe2494a4134360377553ea30c38d 100644
+--- a/apps/daemon/tests/factory-mail-routes.test.ts
++++ b/apps/daemon/tests/factory-mail-routes.test.ts
+@@ -4,0 +5,2 @@ import { registerFactoryMailRoutes } from '../src/factory-mail-routes.js';
++import type { FactoryMailRouteOptions } from '../src/factory-mail-routes.js';
++import type { FactoryPromotedProjectInput } from '../src/factory-project-preparation.js';
+@@ -19 +21,4 @@ afterEach(async () => {
+-async function start(fetchImpl: typeof fetch): Promise<string> {
++async function start(
++  fetchImpl: typeof fetch,
++  options: Pick<FactoryMailRouteOptions, 'prepareProject'> = {},
++): Promise<string> {
+@@ -24,0 +30 @@ async function start(fetchImpl: typeof fetch): Promise<string> {
++    ...options,
+@@ -55,0 +62,21 @@ describe('Factory mail routes', () => {
++  it('preserves a failed promotion response without attempting project preparation', async () => {
++    const prepareProject = vi.fn();
++    const fetchMock = vi.fn(async () => Response.json(
++      { error: 'routing evidence changed' },
++      { status: 409 },
++    )) as unknown as typeof fetch;
++    const base = await start(fetchMock, { prepareProject });
++    const response = await fetch(`${base}/api/factory/mail/messages/message-1/promotion`, {
++      method: 'POST',
++      headers: {
++        'content-type': 'application/json',
++        'x-shinrai-operator': OPERATOR_ID,
++      },
++      body: JSON.stringify({ expectedVersion: 2 }),
++    });
++    expect(response.status).toBe(409);
++    expect(await response.json()).toEqual({ error: 'routing evidence changed' });
++    expect(prepareProject).not.toHaveBeenCalled();
++    expect(fetchMock).toHaveBeenCalledTimes(1);
++  });
++
+@@ -186,0 +214,53 @@ describe('Factory mail routes', () => {
++  it('prepares an idempotent workspace only from committed promotion evidence', async () => {
++    const bytes = Buffer.from('drawing-bytes');
++    const attachmentSha256 = '7c78b6635df766e1ffc0f14add71596e89af784802007537a9aa58c63a3356a8';
++    const prepareProject = vi.fn(async (_input: FactoryPromotedProjectInput) => ({
++      projectId: 'factory-project-1',
++      conversationId: 'factory-conversation-1',
++      name: 'J-204',
++      pendingPrompt: 'review',
++      metadata: {},
++      files: [],
++    }));
++    const fetchMock = vi.fn(async (input: string | URL | Request) => {
++      const url = String(input);
++      if (url.endsWith('/routing')) {
++        return Response.json({
++          case: { status: 'promoted', clientId: 'cli_1', projectId: 'prj_1' },
++          candidates: [{ clientId: 'cli_1', clientName: 'Client', projectId: 'prj_1', projectName: 'J-204' }],
++          promotion: {
++            id: 'promotion_1',
++            messageId: message.id,
++            rawSha256: 'a'.repeat(64),
++            evidenceSha256: 'c'.repeat(64),
++            canonicalPath: 'workspace/client/project/mail',
++            attachments: [{ ...message.attachments[0], sha256: attachmentSha256, size: bytes.length }],
++          },
++        });
++      }
++      if (url.endsWith(`/messages/${message.id}`)) return Response.json({ message });
++      if (url.includes('/attachments/')) return new Response(bytes);
++      throw new Error(`unexpected ${url}`);
++    }) as unknown as typeof fetch;
++    const base = await start(fetchMock, { prepareProject });
++    const response = await fetch(`${base}/api/factory/mail/messages/${message.id}/workspace-project`, {
++      method: 'POST',
++      headers: { 'x-shinrai-operator': OPERATOR_ID },
++    });
++    expect(response.status).toBe(200);
++    expect(await response.json()).toEqual({ workspaceProject: {
++      id: 'factory-project-1',
++      conversationId: 'factory-conversation-1',
++      name: 'J-204',
++      path: '/factory/projects/factory-project-1',
++    } });
++    expect(prepareProject).toHaveBeenCalledOnce();
++    expect(prepareProject.mock.calls[0]?.[0]).toMatchObject({
++      messageId: message.id,
++      clientId: 'cli_1',
++      catalogProjectId: 'prj_1',
++      promotionEvidenceSha256: 'c'.repeat(64),
++    });
++    expect(prepareProject.mock.calls[0]?.[0].attachments[0]!.bytes).toEqual(bytes);
++  });
++
+diff --git a/apps/daemon/tests/factory-project-preparation.test.ts b/apps/daemon/tests/factory-project-preparation.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca9a0da6fc48e436b426281e03a735868d88864b
+--- /dev/null
++++ b/apps/daemon/tests/factory-project-preparation.test.ts
+@@ -0,0 +1,61 @@
++import { createHash } from 'node:crypto';
++import { describe, expect, it } from 'vitest';
++import { buildFactoryPreparedProject } from '../src/factory-project-preparation.js';
++
++function fixture() {
++  const bytes = Buffer.from('factory-drawing');
++  return {
++    messageId: 'message-1',
++    subject: 'Drawing request J-204',
++    bodyText: 'Please create STEP and DXF after confirming dimensions.',
++    from: ['client@example.jp'],
++    receivedAt: '2026-07-15T00:00:00Z',
++    rawSha256: 'a'.repeat(64),
++    clientId: 'cli_1',
++    clientName: 'Example Client',
++    catalogProjectId: 'prj_1',
++    projectName: 'J-204',
++    promotionId: 'promotion_1',
++    promotionEvidenceSha256: 'b'.repeat(64),
++    canonicalPath: 'workspace/client/project/00-mail/message-1',
++    attachments: [{
++      id: 'attachment-1',
++      name: 'drawing.pdf',
++      mimeType: 'application/pdf',
++      size: bytes.length,
++      sha256: createHash('sha256').update(bytes).digest('hex'),
++      bytes,
++    }],
++  };
++}
++
++describe('Factory project preparation', () => {
++  it('builds a stable categorized review project with CAD blocked', () => {
++    const first = buildFactoryPreparedProject(fixture());
++    const second = buildFactoryPreparedProject(fixture());
++    expect(second.projectId).toBe(first.projectId);
++    expect(second.conversationId).toBe(first.conversationId);
++    expect(first.files.map((file) => file.path)).toEqual([
++      'project-intake.json',
++      'intake-summary.md',
++      expect.stringMatching(/^01-source\/drawings\/01-/u),
++    ]);
++    const manifest = JSON.parse(first.files[0]!.bytes.toString('utf8'));
++    expect(manifest.gates).toEqual({
++      extraction: 'pending',
++      humanConfirmation: 'required',
++      parametricCad: 'blocked',
++      manufacturingExport: 'blocked',
++    });
++    expect(first.pendingPrompt).toContain('multiple parts or title blocks');
++    expect(first.pendingPrompt).toContain('Copy client, project, part, and material names verbatim');
++    expect(first.pendingPrompt).toContain('Do not generate or promise STEP');
++    expect(first.pendingPrompt).toContain('Project understanding');
++  });
++
++  it('rejects changed attachment bytes', () => {
++    const input = fixture();
++    input.attachments[0]!.bytes = Buffer.from('tampered');
++    expect(() => buildFactoryPreparedProject(input)).toThrow('attachment size mismatch');
++  });
++});
+diff --git a/apps/daemon/tests/factory-review-materializer.test.ts b/apps/daemon/tests/factory-review-materializer.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5c5c4694eb382bd0e885bd803c28914d813750e6
+--- /dev/null
++++ b/apps/daemon/tests/factory-review-materializer.test.ts
+@@ -0,0 +1,96 @@
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import { afterEach, describe, expect, it } from 'vitest';
++import { materializeFactoryReviewArtifact } from '../src/factory-review-materializer.js';
++
++const roots: string[] = [];
++
++async function fixture() {
++  const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'factory-review-'));
++  roots.push(root);
++  const projectRoot = path.join(root, 'project');
++  const skillsRoot = path.join(root, 'skills');
++  await fs.promises.mkdir(path.join(projectRoot, '.factory'), { recursive: true });
++  await fs.promises.mkdir(
++    path.join(skillsRoot, 'shinrai-drawing-reconstruction', 'assets'),
++    { recursive: true },
++  );
++  await fs.promises.writeFile(path.join(projectRoot, '.factory/evidence-ledger.md'), 'evidence');
++  await fs.promises.writeFile(path.join(projectRoot, '.factory/review-data.json'), '{}');
++  await fs.promises.writeFile(
++    path.join(skillsRoot, 'shinrai-drawing-reconstruction/assets/render-review.mjs'),
++    'renderer',
++  );
++  return { projectRoot, skillsRoot };
++}
++
++afterEach(async () => {
++  await Promise.all(roots.splice(0).map((root) => fs.promises.rm(root, { recursive: true, force: true })));
++});
++
++describe('Factory review materializer', () => {
++  it('runs only the trusted renderer and validates the exact output', async () => {
++    const test = await fixture();
++    const started = Date.now();
++    const result = await materializeFactoryReviewArtifact({
++      ...test,
++      factoryEdition: true,
++      skillId: 'shinrai-drawing-reconstruction',
++      attachments: ['01-source/drawings/01-drawing.pdf'],
++      runStartTimeMs: started,
++      nodeBinary: '/trusted/node',
++      runner: async (file, args, options) => {
++        expect(file).toBe('/trusted/node');
++        expect(args).toEqual([
++          path.join(test.skillsRoot, 'shinrai-drawing-reconstruction/assets/render-review.mjs'),
++          '--data',
++          '.factory/review-data.json',
++          '--output',
++          '01-drawing-drawing-review.html',
++        ]);
++        expect(options.cwd).toBe(test.projectRoot);
++        await fs.promises.writeFile(
++          path.join(test.projectRoot, '01-drawing-drawing-review.html'),
++          '<!doctype html>',
++        );
++      },
++    });
++    expect(result).toEqual({ status: 'materialized', output: '01-drawing-drawing-review.html' });
++  });
++
++  it('fails closed for symlinked review data', async () => {
++    const test = await fixture();
++    const dataPath = path.join(test.projectRoot, '.factory/review-data.json');
++    const targetPath = path.join(test.projectRoot, 'outside.json');
++    await fs.promises.writeFile(targetPath, '{}');
++    await fs.promises.rm(dataPath);
++    await fs.promises.symlink(targetPath, dataPath);
++    let called = false;
++    const result = await materializeFactoryReviewArtifact({
++      ...test,
++      factoryEdition: true,
++      skillId: 'shinrai-drawing-reconstruction',
++      attachments: ['drawing.pdf'],
++      runStartTimeMs: Date.now(),
++      runner: async () => { called = true; },
++    });
++    expect(result).toEqual({ status: 'missing_inputs', missing: ['.factory/review-data.json'] });
++    expect(called).toBe(false);
++  });
++
++  it('materializes a Factory follow-up even when the UI drops the skill id', async () => {
++    const test = await fixture();
++    const result = await materializeFactoryReviewArtifact({
++      ...test,
++      factoryEdition: true,
++      skillId: null,
++      attachments: ['drawing.pdf'],
++      runStartTimeMs: Date.now(),
++      runner: async (_file, args) => {
++        await fs.promises.writeFile(path.join(test.projectRoot, args.at(-1)!), '<!doctype html>');
++      },
++    });
++    expect(result).toEqual({ status: 'materialized', output: 'drawing-drawing-review.html' });
++  });
++});
+diff --git a/apps/web/src/api-attachment-context.ts b/apps/web/src/api-attachment-context.ts
+index d7e82a8d9a743bf53a0f2d50c505d6d242630653..05bd3959be903e7ef24259a90b0c763e15fe7e08 100644
+--- a/apps/web/src/api-attachment-context.ts
++++ b/apps/web/src/api-attachment-context.ts
+@@ -95 +95 @@ async function buildApiAttachmentContext(
+-        '[Open Design omitted remaining attached files because the attachment context budget was exhausted.]',
++        '[SHINRAI Factory omitted remaining attached files because the attachment context budget was exhausted.]',
+@@ -211 +211 @@ function clipAttachmentText(text: string, maxChars: number): string {
+-  return `${text.slice(0, maxChars)}\n\n[Open Design truncated ${omitted} chars from this attachment before sending it to the API provider.]`;
++  return `${text.slice(0, maxChars)}\n\n[SHINRAI Factory truncated ${omitted} chars from this attachment before sending it to the configured model.]`;
+diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/components/AssistantMessage.tsx
+index d694b72f0abf34b1ea3b14263aecf86779a12541..192f93b828976485420303dd6adaea656da30c4e 100644
+--- a/apps/web/src/components/AssistantMessage.tsx
++++ b/apps/web/src/components/AssistantMessage.tsx
+@@ -77,0 +78 @@ import type {
++import { SHINRAI_FACTORY_EDITION } from "../factory-edition";
+@@ -595 +596 @@ function AssistantMessageImpl({
+-      !streaming && isLast && projectId
++      !SHINRAI_FACTORY_EDITION && !streaming && isLast && projectId
+@@ -722 +723,2 @@ function AssistantMessageImpl({
+-  const canShowOpenDesignSubmission = !!onShareToOpenDesign && showFeedback && runSucceeded;
++  const canShowOpenDesignSubmission =
++    !SHINRAI_FACTORY_EDITION && !!onShareToOpenDesign && showFeedback && runSucceeded;
+@@ -755,0 +758 @@ function AssistantMessageImpl({
++    !SHINRAI_FACTORY_EDITION &&
+@@ -834,0 +838 @@ function AssistantMessageImpl({
++            if (SHINRAI_FACTORY_EDITION) return null;
+@@ -1924 +1928 @@ function AssistantFeedback({
+-          {reasonRating === "positive" ? (
++          {SHINRAI_FACTORY_EDITION ? null : reasonRating === "positive" ? (
+diff --git a/apps/web/src/components/DesignFilesPanel.tsx b/apps/web/src/components/DesignFilesPanel.tsx
+index be51e77832e456850d1bb65368b62e55578f80f2..07d6c2df12abd83a6bd13009183b57a0849b0dfa 100644
+--- a/apps/web/src/components/DesignFilesPanel.tsx
++++ b/apps/web/src/components/DesignFilesPanel.tsx
+@@ -6,0 +7 @@ import type { Dict } from '../i18n/types';
++import { SHINRAI_FACTORY_EDITION } from '../factory-edition';
+@@ -1284 +1285 @@ export function DesignFilesPanel({
+-            {running ? (
++            {running && !SHINRAI_FACTORY_EDITION ? (
+diff --git a/apps/web/src/components/FactoryMailView.tsx b/apps/web/src/components/FactoryMailView.tsx
+index 51f0bf486756551f584ae5a786a882a1d189ad05..b58c79a57a637e10a33042bfe52623b3a9cb1341 100644
+--- a/apps/web/src/components/FactoryMailView.tsx
++++ b/apps/web/src/components/FactoryMailView.tsx
+@@ -2,0 +3 @@ import { useI18n } from '../i18n';
++import { navigate } from '../router';
+@@ -36,0 +38,7 @@ type MailDetail = MailSummary & { attachments: MailAttachment[] };
++type WorkspaceProject = {
++  id: string;
++  conversationId: string;
++  name: string;
++  path: string;
++};
++
+@@ -377,0 +386,18 @@ export function FactoryMailView({ active }: Props) {
++  const openPreparedProject = async (messageId: string) => {
++    const payload = await jsonResponse<{ workspaceProject: WorkspaceProject }>(await fetch(
++      `/api/factory/mail/messages/${encodeURIComponent(messageId)}/workspace-project`,
++      { method: 'POST' },
++    ));
++    try {
++      window.sessionStorage.setItem(`od:auto-send-first:${payload.workspaceProject.id}`, '1');
++    } catch {
++      // The prepared project and prompt remain available when storage is disabled.
++    }
++    navigate({
++      kind: 'project',
++      projectId: payload.workspaceProject.id,
++      conversationId: payload.workspaceProject.conversationId,
++      fileName: null,
++    });
++  };
++
+@@ -443 +469 @@ export function FactoryMailView({ active }: Props) {
+-        await jsonResponse(await fetch(`/api/factory/mail/messages/${encodeURIComponent(detail.id)}/promotion`, {
++        const promoted = await jsonResponse<{ workspaceProject?: WorkspaceProject }>(await fetch(`/api/factory/mail/messages/${encodeURIComponent(detail.id)}/promotion`, {
+@@ -451,0 +478,14 @@ export function FactoryMailView({ active }: Props) {
++        if (promoted.workspaceProject) {
++          try {
++            window.sessionStorage.setItem(`od:auto-send-first:${promoted.workspaceProject.id}`, '1');
++          } catch {
++            // The project is still durable and can be opened from the filed message.
++          }
++          navigate({
++            kind: 'project',
++            projectId: promoted.workspaceProject.id,
++            conversationId: promoted.workspaceProject.conversationId,
++            fileName: null,
++          });
++          return;
++        }
+@@ -646,0 +687,15 @@ export function FactoryMailView({ active }: Props) {
++                  <button
++                    type="button"
++                    className={styles.fileButton}
++                    disabled={working !== null}
++                    onClick={() => {
++                      setWorking('route');
++                      setError(null);
++                      void openPreparedProject(detail.id)
++                        .catch((caught) => setError(caught instanceof Error ? caught.message : 'Project preparation failed'))
++                        .finally(() => setWorking(null));
++                    }}
++                  >
++                    <Icon name={working === 'route' ? 'spinner' : 'chevron-right'} size={17} />
++                    {ja ? '準備済み案件を開く' : 'Open prepared project'}
++                  </button>
+diff --git a/apps/web/src/components/FactoryProjectStages.module.css b/apps/web/src/components/FactoryProjectStages.module.css
+new file mode 100644
+index 0000000000000000000000000000000000000000..ee78a977caf49e88b5ef436688f8b439e80330d3
+--- /dev/null
++++ b/apps/web/src/components/FactoryProjectStages.module.css
+@@ -0,0 +1,72 @@
++.root {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  gap: 2px;
++  width: min(100%, 430px);
++  margin-top: 7px;
++  padding: 2px;
++  border: 1px solid var(--border);
++  border-radius: 6px;
++  background: var(--bg-panel);
++}
++
++.stage {
++  display: grid;
++  grid-template-columns: auto minmax(0, 1fr);
++  align-items: center;
++  gap: 6px;
++  min-width: 0;
++  min-height: 34px;
++  padding: 5px 8px;
++  border: 0;
++  border-radius: 4px;
++  background: transparent;
++  color: var(--text-muted);
++  font: inherit;
++  text-align: left;
++  cursor: pointer;
++}
++
++.stage:hover:not(:disabled),
++.stage[data-active='true'] {
++  background: var(--bg);
++  color: var(--text-strong);
++}
++
++.stage:disabled {
++  cursor: not-allowed;
++  opacity: .48;
++}
++
++.stage:focus-visible {
++  outline: 2px solid var(--accent);
++  outline-offset: -2px;
++}
++
++.label {
++  min-width: 0;
++  overflow: hidden;
++  font-size: 11px;
++  font-weight: 650;
++  line-height: 1.15;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
++@media (max-width: 720px) {
++  .root {
++    grid-template-columns: repeat(3, 34px);
++    width: auto;
++    margin-top: 0;
++    flex: 0 0 auto;
++  }
++
++  .stage {
++    display: inline-flex;
++    justify-content: center;
++    width: 34px;
++    padding: 5px;
++  }
++
++  .label { display: none; }
++}
+diff --git a/apps/web/src/components/FactoryProjectStages.tsx b/apps/web/src/components/FactoryProjectStages.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..8e958943fdbc2f1589b66435ee6d661093c73ed3
+--- /dev/null
++++ b/apps/web/src/components/FactoryProjectStages.tsx
+@@ -0,0 +1,54 @@
++import type { ProjectFile } from '../types';
++import { Icon } from './Icon';
++import styles from './FactoryProjectStages.module.css';
++
++type Props = {
++  files: ProjectFile[];
++  activeFileName: string | null;
++  locale: string;
++  onOpenFile: (name: string) => void;
++};
++
++function filePath(file: ProjectFile): string {
++  return file.path || file.name;
++}
++
++export function FactoryProjectStages({ files, activeFileName, locale, onOpenFile }: Props) {
++  const ja = locale === 'ja';
++  const paths = files.map(filePath);
++  const source = paths.find((path) => path === 'intake-summary.md')
++    ?? paths.find((path) => path.startsWith('01-source/'))
++    ?? null;
++  const extraction = paths.find((path) => path.endsWith('-drawing-review.html'))
++    ?? paths.find((path) => path === '.factory/review-data.json')
++    ?? null;
++  const cadVerification = paths.find((path) => path === '04-cad/verification.json') ?? null;
++  const cad = paths.find((path) => path.startsWith('04-cad/') && /\.(?:step|stp|glb|html)$/iu.test(path))
++    ?? cadVerification;
++  const stages = [
++    { key: 'source', label: ja ? '資料' : 'Sources', icon: 'file-text' as const, target: source },
++    { key: 'extract', label: ja ? '抽出・確認' : 'Extract & confirm', icon: 'check' as const, target: extraction },
++    { key: 'cad', label: '3D CAD', icon: 'blocks' as const, target: cadVerification ? cad : null },
++  ];
++  return (
++    <div className={styles.root} role="tablist" aria-label={ja ? '案件ワークフロー' : 'Project workflow'}>
++      {stages.map((stage) => (
++        <button
++          key={stage.key}
++          type="button"
++          role="tab"
++          className={styles.stage}
++          disabled={!stage.target}
++          aria-selected={Boolean(stage.target && activeFileName === stage.target)}
++          aria-label={stage.target ? stage.label : `${stage.label} - ${ja ? '確認待ち' : 'locked pending confirmation'}`}
++          title={stage.target ? stage.label : `${stage.label} - ${ja ? '確認待ち' : 'locked pending confirmation'}`}
++          data-active={stage.target && activeFileName === stage.target ? 'true' : undefined}
++          onClick={() => stage.target && onOpenFile(stage.target)}
++        >
++          <Icon name={stage.target ? stage.icon : 'lock'} size={14} />
++          <span className={styles.label}>{stage.label}</span>
++        </button>
++      ))}
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/ProjectView.tsx b/apps/web/src/components/ProjectView.tsx
+index 7230e90d5e01d8dfb410034fe3e736befa200a4e..3f624dcffbd117d9ebeb890f7525be31ddc6fc83 100644
+--- a/apps/web/src/components/ProjectView.tsx
++++ b/apps/web/src/components/ProjectView.tsx
+@@ -246,0 +247 @@ import { FirstArtifactHint } from './FirstArtifactHint';
++import { FactoryProjectStages } from './FactoryProjectStages';
+@@ -8631 +8632,2 @@ export function ProjectView({
+-                <span className="chat-project-title-line">
++                <div className="chat-project-title-line">
++                  <span>
+@@ -8653 +8655,10 @@ export function ProjectView({
+-                </span>
++                  </span>
++                  {SHINRAI_FACTORY_EDITION ? (
++                    <FactoryProjectStages
++                      files={projectFiles}
++                      activeFileName={activeProjectFileName}
++                      locale={locale}
++                      onOpenFile={requestOpenFile}
++                    />
++                  ) : null}
++                </div>
+diff --git a/apps/web/src/design-system-auto-prompt.ts b/apps/web/src/design-system-auto-prompt.ts
+index 25aa3ec2d846ae7655880c31ae47d6897c32d95f..933eecd92fad72c869508e92d9d06f2da4090430 100644
+--- a/apps/web/src/design-system-auto-prompt.ts
++++ b/apps/web/src/design-system-auto-prompt.ts
+@@ -2 +2 @@ export const DESIGN_SYSTEM_WORKSPACE_PROMPT_PREFIX =
+-  'Create this project as a complete Open Design design system workspace.';
++  'Create this project as a complete SHINRAI Factory design system workspace.';
+@@ -8 +8 @@ export const DESIGN_SYSTEM_WORKSPACE_DISPLAY_DESCRIPTION =
+-  'Open Design is using the setup sources to generate this project.';
++  'SHINRAI Factory is using the setup sources to generate this project.';
+diff --git a/apps/web/src/providers/daemon.ts b/apps/web/src/providers/daemon.ts
+index f7713821c0cb3a67f7d127c4d98c66aed54d49ae..d61bbf6c91df101b3d7994d32e62deb686833adc 100644
+--- a/apps/web/src/providers/daemon.ts
++++ b/apps/web/src/providers/daemon.ts
+@@ -84 +84 @@ function truncateForTranscript(content: string): string {
+-  return `${content.slice(0, MAX_TRANSCRIPT_MESSAGE_CHARS)}\n\n[Open Design truncated ${omitted} chars from this prior message before sending it to the agent. Full content remains in persisted history.]`;
++  return `${content.slice(0, MAX_TRANSCRIPT_MESSAGE_CHARS)}\n\n[SHINRAI Factory truncated ${omitted} chars from this prior message before sending it to the agent. Full content remains in persisted history.]`;
+@@ -143 +143 @@ function buildPriorRunContextWarning(history: ChatMessage[]): string | null {
+-    `Open Design detected ${notes.join(', ')}.`,
++    `SHINRAI Factory detected ${notes.join(', ')}.`,
+@@ -397 +397 @@ const AMR_OPENCODE_INCOMPLETE_MESSAGE =
+-  'Open Design started, but the run did not complete. Please retry or check the run details for the session stream error.';
++  'SHINRAI Factory started, but the run did not complete. Please retry or check the run details for the session stream error.';
+@@ -481 +481 @@ function formatOpenCodeSessionError(value: unknown): string | null {
+-    return 'The model service returned 404 Not Found for the configured runtime endpoint. Check the Open Design link URL or model route.';
++    return 'The model service returned 404 Not Found for the configured runtime endpoint. Check the SHINRAI Factory model URL or route.';
+@@ -484 +484 @@ function formatOpenCodeSessionError(value: unknown): string | null {
+-    return 'Open Design authentication failed. Please sign in again or refresh the runtime key.';
++    return 'SHINRAI Factory authentication failed. Please sign in again or refresh the runtime key.';
+diff --git a/apps/web/src/providers/registry.ts b/apps/web/src/providers/registry.ts
+index 6424305ff9b318046cfd08de76db5f1bf68ba1ca..9e8fe5f3c95c7ed79f9e81a1ebc943cadcaf168c 100644
+--- a/apps/web/src/providers/registry.ts
++++ b/apps/web/src/providers/registry.ts
+@@ -912 +912 @@ function popupBlockedMessage(): string {
+-  return 'Popup blocked. Allow popups for Open Design and try again.';
++  return 'Popup blocked. Allow popups for SHINRAI Factory and try again.';
+diff --git a/apps/web/tests/components/FactoryProjectStages.test.tsx b/apps/web/tests/components/FactoryProjectStages.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..6afd4f5aabbb5c2dc9fbdce52d15495021456ef2
+--- /dev/null
++++ b/apps/web/tests/components/FactoryProjectStages.test.tsx
+@@ -0,0 +1,42 @@
++// @vitest-environment jsdom
++
++import { cleanup, fireEvent, render, screen } from '@testing-library/react';
++import { afterEach, describe, expect, it, vi } from 'vitest';
++import { FactoryProjectStages } from '../../src/components/FactoryProjectStages';
++
++afterEach(() => cleanup());
++
++describe('FactoryProjectStages', () => {
++  it('keeps one staged workflow and blocks CAD until verification exists', () => {
++    const onOpenFile = vi.fn();
++    render(<FactoryProjectStages
++      locale="en"
++      activeFileName="intake-summary.md"
++      onOpenFile={onOpenFile}
++      files={[
++        { name: 'intake-summary.md', path: 'intake-summary.md', size: 10, mtime: 1, kind: 'text', mime: 'text/markdown' },
++        { name: 'part-drawing-review.html', path: 'part-drawing-review.html', size: 10, mtime: 1, kind: 'html', mime: 'text/html' },
++      ]}
++    />);
++
++    expect(screen.getByRole('tab', { name: 'Sources' })).toHaveAttribute('aria-selected', 'true');
++    expect(screen.getByRole('tab', { name: '3D CAD - locked pending confirmation' }))
++      .toHaveAttribute('title', '3D CAD - locked pending confirmation');
++    expect(screen.getByRole('tab', { name: '3D CAD - locked pending confirmation' })).toBeDisabled();
++    fireEvent.click(screen.getByRole('tab', { name: 'Extract & confirm' }));
++    expect(onOpenFile).toHaveBeenCalledWith('part-drawing-review.html');
++  });
++
++  it('unlocks CAD only with a verification record', () => {
++    render(<FactoryProjectStages
++      locale="ja"
++      activeFileName={null}
++      onOpenFile={() => undefined}
++      files={[
++        { name: 'model.step', path: '04-cad/model.step', size: 10, mtime: 1, kind: 'binary', mime: 'application/step' },
++        { name: 'verification.json', path: '04-cad/verification.json', size: 10, mtime: 1, kind: 'text', mime: 'application/json' },
++      ]}
++    />);
++    expect(screen.getByRole('tab', { name: '3D CAD' })).toBeEnabled();
++  });
++});
+diff --git a/apps/web/tests/components/FactoryUpstreamSurfaceIsolation.test.tsx b/apps/web/tests/components/FactoryUpstreamSurfaceIsolation.test.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..6125a8aaf9e864baeaab2406ba65a47f6e2b45f0
+--- /dev/null
++++ b/apps/web/tests/components/FactoryUpstreamSurfaceIsolation.test.tsx
+@@ -0,0 +1,63 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen } from '@testing-library/react';
++import { afterEach, describe, expect, it, vi } from 'vitest';
++
++vi.mock('../../src/factory-edition', () => ({
++  SHINRAI_FACTORY_EDITION: true,
++  factoryApiPath: (path: string) => `/factory${path}`,
++}));
++
++import { AssistantMessage } from '../../src/components/AssistantMessage';
++import type { ChatMessage, ProjectFile } from '../../src/types';
++
++afterEach(cleanup);
++
++describe('Factory upstream surface isolation', () => {
++  it('hides plugin contribution cards and the generic design toolbox', () => {
++    const artifact = {
++      name: 'drawing-review.html',
++      path: 'drawing-review.html',
++      kind: 'html',
++      mime: 'text/html',
++      size: 100,
++      mtime: Date.now(),
++    } as ProjectFile;
++    const message = {
++      id: 'assistant-1',
++      role: 'assistant',
++      content: 'Project understanding',
++      runStatus: 'succeeded',
++      startedAt: Date.now() - 100,
++      endedAt: Date.now(),
++      producedFiles: [artifact],
++      events: [
++        { kind: 'text', text: 'Project understanding' },
++        {
++          kind: 'plugin_candidate',
++          candidateId: 'candidate-1',
++          title: 'Project intake',
++          description: 'Reusable skill material detected.',
++        },
++      ],
++    } as ChatMessage;
++
++    render(
++      <AssistantMessage
++        message={message}
++        streaming={false}
++        projectId="factory-project"
++        isLast
++        onToolboxAction={vi.fn()}
++        onNextStepPromptAction={vi.fn()}
++        onNextStepCreateDesignSystem={vi.fn()}
++        onShareToOpenDesign={vi.fn()}
++      />,
++    );
++
++    expect(screen.getByText('Project understanding')).toBeTruthy();
++    expect(screen.queryByTestId('skill-plugin-candidate-candidate-1')).toBeNull();
++    expect(screen.queryByTestId('next-step-actions')).toBeNull();
++    expect(screen.queryByText(/Open Design|open-design|Design toolbox/iu)).toBeNull();
++  });
++});
+diff --git a/deploy/Dockerfile b/deploy/Dockerfile
+index 3e120b0562982cf86d61fab79e09cb5a39c63a84..25f7dcce407e7c1e315ed6c6abaf31aa4fb738e5 100644
+--- a/deploy/Dockerfile
++++ b/deploy/Dockerfile
+@@ -39,2 +39,8 @@ COPY apps ./apps
+-RUN pnpm --filter @open-design/web exec vitest run -c vitest.config.ts \
+-      --maxWorkers=2 tests/components/FactoryMailView.test.tsx && \
++RUN pnpm --filter @open-design/daemon exec vitest run -c vitest.config.ts \
++      tests/factory-execution.test.ts tests/factory-mail-routes.test.ts \
++      tests/factory-project-preparation.test.ts \
++      tests/factory-review-materializer.test.ts && \
++    pnpm --filter @open-design/web exec vitest run -c vitest.config.ts \
++      --maxWorkers=2 tests/components/FactoryMailView.test.tsx \
++      tests/components/FactoryProjectStages.test.tsx \
++      tests/components/FactoryUpstreamSurfaceIsolation.test.tsx && \

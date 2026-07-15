@@ -95,10 +95,12 @@ fi
 
 copy_dir="$work_dir/source"
 mkdir -p "$copy_dir/open-design"
-docker cp "$CONTAINER:/app/.od/." "$copy_dir/open-design"
+docker cp "$CONTAINER:/app/.od/." - | tar --no-same-owner -x -C "$copy_dir/open-design"
+chmod -R u+rwX "$copy_dir/open-design"
 if [[ "$mail_exists" -eq 1 ]]; then
   mkdir -p "$copy_dir/mail-intake"
-  docker cp "$MAIL_CONTAINER:/data/." "$copy_dir/mail-intake"
+  docker cp "$MAIL_CONTAINER:/data/." - | tar --no-same-owner -x -C "$copy_dir/mail-intake"
+  chmod -R u+rwX "$copy_dir/mail-intake"
   chmod 0700 "$copy_dir/mail-intake"
 fi
 

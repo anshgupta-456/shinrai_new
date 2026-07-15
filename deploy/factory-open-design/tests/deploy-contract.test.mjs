@@ -18,6 +18,7 @@ const editionPatches = [
   "0005-factory-path-auth.patch",
   "0006-factory-mobile-settings.patch",
   "0007-factory-api-base-path.patch",
+  "0008-factory-project-workflow.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
