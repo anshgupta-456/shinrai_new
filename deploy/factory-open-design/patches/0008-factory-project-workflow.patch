@@ -1108,9 +1108,19 @@ index 7230e90d5e01d8dfb410034fe3e736befa200a4e..3f624dcffbd117d9ebeb890f7525be31
 +++ b/apps/web/src/components/ProjectView.tsx
 @@ -246,0 +247 @@ import { FirstArtifactHint } from './FirstArtifactHint';
 +import { FactoryProjectStages } from './FactoryProjectStages';
-@@ -8631 +8632,2 @@ export function ProjectView({
+@@ -7271 +7272,2 @@ export function ProjectView({
+-  const projectTypeLabel = useMemo<string | null>(() => {
++  const projectTypeLabel = useMemo<string | null>(() => {
++    if (project.metadata?.factoryWorkflow === 'intake-review-cad') return 'Factory project';
+@@ -7294 +7295 @@ export function ProjectView({
+-  }, [projectIsDesignSystemProject, skills, designTemplates, project.skillId, t]);
++  }, [projectIsDesignSystemProject, skills, designTemplates, project.skillId, project.metadata?.factoryWorkflow, t]);
+@@ -8631 +8632,5 @@ export function ProjectView({
 -                <span className="chat-project-title-line">
 +                <div className="chat-project-title-line">
++                  {project.metadata?.factoryClientName ? (
++                    <span className="meta">{project.metadata.factoryClientName}</span>
++                  ) : null}
 +                  <span>
 @@ -8653 +8655,10 @@ export function ProjectView({
 -                </span>
