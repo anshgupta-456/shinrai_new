@@ -13,11 +13,34 @@
 	# the protected cookie matcher as this internal query parameter. Translate it
 	# back to a cookie for the isolated gateway, then remove it before the Factory
 	# daemon sees the request.
-	@factory_entry_core_rewrite {
-		path /factory /factory/
+	@factory_internal_core_rewrite {
+		path /factory/_next/* /factory/api/* /factory/artifacts/* /factory/frames/* /factory/app-icon.png /factory/agent-icons/* /factory/remixicon.woff2
 		query Secureshinraifactorysession=*
 	}
-	handle @factory_entry_core_rewrite {
+	handle @factory_internal_core_rewrite {
+		route {
+			vars factory_session_token {query.Secureshinraifactorysession}
+			uri strip_prefix /factory
+			uri query -Secureshinraifactorysession
+
+			forward_auth factory-auth-gateway:7461 {
+				uri /auth
+				header_up Cookie "__Secure-shinrai-factory-session={http.vars.factory_session_token}"
+				copy_headers X-Shinrai-Operator
+			}
+
+			reverse_proxy factory-open-design:7456 {
+				header_up Authorization "Bearer {$OD_API_TOKEN}"
+				flush_interval -1
+			}
+		}
+	}
+
+	@factory_workspace_core_rewrite {
+		path /factory /factory/*
+		query Secureshinraifactorysession=*
+	}
+	handle @factory_workspace_core_rewrite {
 		route {
 			vars factory_session_token {query.Secureshinraifactorysession}
 			uri query -Secureshinraifactorysession
