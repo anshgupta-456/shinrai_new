@@ -87,9 +87,10 @@ test("Factory public ingress is Core-session gated at the /factory base path", (
   assert.doesNotMatch(caddy, /\blog\s*\{/u, "Factory proxy must not persist the Core rewrite token in access logs");
   assert.match(caddy, /@factory_entry_session \{[\s\S]*path \/factory \/factory\/[\s\S]*header Cookie "\*__Secure-shinrai-factory-session=\*"/u);
   assert.match(caddy, /handle @factory_entry_session/u);
-  assert.match(caddy, /@factory_entry path \/factory \/factory\//u);
-  assert.match(caddy, /reverse_proxy core-fe:3137/u);
-  assert.match(caddy, /@factory_internal path \/factory\/_next\/\* \/factory\/api\/\* \/factory\/artifacts\/\* \/factory\/frames\/\* \/factory\/app-icon\.png \/factory\/agent-icons\/\* \/factory\/remixicon\.woff2/u);
+	assert.match(caddy, /@factory_entry path \/factory \/factory\//u);
+	assert.match(caddy, /reverse_proxy core-fe:3137/u);
+	assert.match(caddy, /@factory_workspace_unauthenticated \{[\s\S]*path \/factory\/\*[\s\S]*not path \/factory\/_next\/\*[\s\S]*not header Cookie "\*__Secure-shinrai-factory-session=\*"[\s\S]*redir \/login\?next=\/factory 302/u);
+	assert.match(caddy, /@factory_internal path \/factory\/_next\/\* \/factory\/api\/\* \/factory\/artifacts\/\* \/factory\/frames\/\* \/factory\/app-icon\.png \/factory\/agent-icons\/\* \/factory\/remixicon\.woff2/u);
   assert.match(caddy, /handle @factory_internal/u);
   assert.match(caddy, /uri strip_prefix \/factory/u);
   assert.match(caddy, /@factory_workspace path \/factory\/\*/u);

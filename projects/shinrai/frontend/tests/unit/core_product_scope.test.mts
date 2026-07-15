@@ -18,6 +18,7 @@ function sourceFiles(root: string): string[] {
 
 const FACTORY_SESSION_BRIDGE_FILES = new Set([
     "src/app/api/factory/session/route.ts",
+    "src/app/factory/[[...path]]/page.tsx",
     "src/app/factory/page.tsx",
     "src/app/login/page.tsx",
     "src/lib/i18n.ts",

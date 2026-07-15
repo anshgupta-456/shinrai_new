@@ -48,3 +48,6 @@ verification, and live health proof before removal.
 - Live resync exposed stale `socat` listeners on the two fast runtime ports.
   Production runtimes bind `0.0.0.0`, so deploy now creates gateway bridges only
   for explicit loopback-only development.
+- Public verification exposed a raw 404/401 for an unauthenticated bookmarked
+  Factory document route. Core now redirects that route to the protected Factory
+  launcher; API and asset requests remain fail-closed.
