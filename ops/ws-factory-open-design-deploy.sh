@@ -151,6 +151,13 @@ for key in \
   FACTORY_GBRAIN_TENANT_ID; do
   grep -qE "^${key}=.+" "$ENV_FILE" || die "$key is missing or empty in $ENV_FILE"
 done
+factory_genius_reasoning_budget="$(sed -n 's/^FACTORY_GENIUS_REASONING_BUDGET=//p' "$ENV_FILE" | tail -n 1)"
+factory_genius_reasoning_budget="${factory_genius_reasoning_budget:-1024}"
+[[ "$factory_genius_reasoning_budget" =~ ^[0-9]+$ ]] || \
+  die "FACTORY_GENIUS_REASONING_BUDGET must be an integer from 128 through 4096"
+(( factory_genius_reasoning_budget >= 128 && factory_genius_reasoning_budget <= 4096 )) || \
+  die "FACTORY_GENIUS_REASONING_BUDGET must be an integer from 128 through 4096"
+export FACTORY_GENIUS_REASONING_BUDGET="$factory_genius_reasoning_budget"
 factory_auth_secrets_dir="$(sed -n 's/^FACTORY_AUTH_SECRETS_DIR=//p' "$ENV_FILE" | tail -n 1)"
 [[ -n "$factory_auth_secrets_dir" && -d "$factory_auth_secrets_dir" && ! -L "$factory_auth_secrets_dir" ]] || \
   die "FACTORY_AUTH_SECRETS_DIR must be a private non-symlink directory"

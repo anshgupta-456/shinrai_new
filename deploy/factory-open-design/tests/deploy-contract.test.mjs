@@ -172,6 +172,16 @@ test("Factory reuses the stable multimodal prefix across agent tool steps", () =
   assert.match(deployScript, /stable multimodal tool-loop prefix/u);
 });
 
+test("Factory bounds hidden reasoning for predictable single-slot latency", () => {
+  const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
+  const envExample = readFileSync(join(repoRoot, "deploy", "factory-open-design", ".env.example"), "utf8");
+  assert.match(compose, /--reasoning-budget \$\{FACTORY_GENIUS_REASONING_BUDGET:-1024\}/u);
+  assert.doesNotMatch(compose, /--reasoning-budget -1/u);
+  assert.match(envExample, /^FACTORY_GENIUS_REASONING_BUDGET=1024$/mu);
+  assert.match(deployScript, /factory_genius_reasoning_budget >= 128/u);
+  assert.match(deployScript, /factory_genius_reasoning_budget <= 4096/u);
+});
+
 test("Drawing reconstruction keeps vision and skill reads inside trusted roots", () => {
   const drawingSkill = readFileSync(
     join(repoRoot, "deploy", "factory-open-design", "skills", "shinrai-drawing-reconstruction", "SKILL.md"),

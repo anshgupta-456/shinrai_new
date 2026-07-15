@@ -249,7 +249,7 @@ services:
       -m ${FACTORY_GENIUS_MODEL_PATH:?set FACTORY_GENIUS_MODEL_PATH} --mmproj ${FACTORY_GENIUS_MMPROJ_PATH:?set FACTORY_GENIUS_MMPROJ_PATH}
       --alias shinrai-genius -ngl 999 -fa on -c ${FACTORY_GENIUS_CONTEXT:-262144} -np ${FACTORY_GENIUS_PARALLEL:-1} --kv-unified
       -ctk ${FACTORY_GENIUS_CACHE_TYPE_K:-q8_0} -ctv ${FACTORY_GENIUS_CACHE_TYPE_V:-q4_0} -b 2048 -ub 512 --cache-reuse 256
-      --reasoning-budget -1 --jinja --metrics --slots -t 6 -tb 6 --host 0.0.0.0 --port 8080
+      --reasoning-budget ${FACTORY_GENIUS_REASONING_BUDGET:-1024} --jinja --metrics --slots -t 6 -tb 6 --host 0.0.0.0 --port 8080
     read_only: true
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
