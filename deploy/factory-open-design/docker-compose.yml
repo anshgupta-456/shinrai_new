@@ -40,7 +40,7 @@ services:
         OPEN_DESIGN_UPSTREAM_IMAGE: shinrai-factory-open-design-upstream:4567a0d
         OPENCODE_VERSION: 1.17.18
         NPM_VERSION: 12.0.1
-    image: shinrai-factory-open-design:4567a0d-opencode1.17.18-shinrai28
+    image: shinrai-factory-open-design:4567a0d-opencode1.17.18-shinrai29
     container_name: shinrai-factory-open-design
     restart: unless-stopped
     networks: [factory-open-design-net]
@@ -64,7 +64,7 @@ services:
       FACTORY_CAD_URL: http://factory-cad-executor:7470
       FACTORY_CAD_EXECUTOR_TOKEN: ${FACTORY_CAD_EXECUTOR_TOKEN:?set FACTORY_CAD_EXECUTOR_TOKEN}
       OPENCODE_CONFIG_CONTENT: >-
-        {"model":"shinrai/shinrai-genius","small_model":"shinrai/shinrai-genius","share":"disabled","autoupdate":false,"enabled_providers":["shinrai"],"provider":{"shinrai":{"npm":"@ai-sdk/openai-compatible","name":"SHINRAI Factory Local","options":{"baseURL":"http://factory-llm-proxy:8080/v1","apiKey":"factory-local-on-prem"},"models":{"shinrai-genius":{"name":"SHINRAI Factory Engineering","modalities":{"input":["text","image"],"output":["text"]},"options":{"cache_prompt":false},"limit":{"context":262144,"output":16384}}}}},"permission":{"task":"deny","webfetch":"deny","websearch":"deny"}}
+        {"model":"shinrai/shinrai-genius","small_model":"shinrai/shinrai-genius","share":"disabled","autoupdate":false,"enabled_providers":["shinrai"],"provider":{"shinrai":{"npm":"@ai-sdk/openai-compatible","name":"SHINRAI Factory Local","options":{"baseURL":"http://factory-llm-proxy:8080/v1","apiKey":"factory-local-on-prem"},"models":{"shinrai-genius":{"name":"SHINRAI Factory Engineering","modalities":{"input":["text","image"],"output":["text"]},"options":{"cache_prompt":true},"limit":{"context":262144,"output":16384}}}}},"permission":{"task":"deny","webfetch":"deny","websearch":"deny"}}
     volumes:
       - factory-open-design-data:/app/.od
     read_only: true

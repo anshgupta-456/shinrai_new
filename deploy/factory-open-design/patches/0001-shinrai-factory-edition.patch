@@ -715,7 +715,7 @@ index 454f97ee1e2096557b16333aaba12da1bfd979f0..c349cee25e79d3f0e2149ff2b506f741
 +          models: {
 +            'shinrai-genius': {
 +              modalities: { input: ['text', 'image'], output: ['text'] },
-+              options: { cache_prompt: false },
++              options: { cache_prompt: true },
 +            },
 +          },
 +        },
@@ -797,7 +797,7 @@ index 454f97ee1e2096557b16333aaba12da1bfd979f0..c349cee25e79d3f0e2149ff2b506f741
 +            models: {
 +              'shinrai-genius': {
 +                modalities: { input: ['text', 'image'], output: ['text'] },
-+                options: { cache_prompt: false },
++                options: { cache_prompt: true },
 +              },
 +            },
 +          });
@@ -1126,7 +1126,7 @@ index 2d49e60d9d60fd74a373ed4e3459de2d3f0f1986..ea9042a5866dec18b02e0c8671f8defe
 +              models: {
 +                'shinrai-genius': {
 +                  modalities: { input: ['text', 'image'], output: ['text'] },
-+                  options: { cache_prompt: false },
++                  options: { cache_prompt: true },
 +                },
 +              },
 +            },
@@ -1151,7 +1151,7 @@ index 2d49e60d9d60fd74a373ed4e3459de2d3f0f1986..ea9042a5866dec18b02e0c8671f8defe
 +      models: {
 +        'shinrai-genius': {
 +          modalities: { input: ['text', 'image'], output: ['text'] },
-+          options: { cache_prompt: false },
++          options: { cache_prompt: true },
 +        },
 +      },
 +    });

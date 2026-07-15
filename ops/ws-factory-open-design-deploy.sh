@@ -261,8 +261,8 @@ factory_model_contract="$(docker exec shinrai-factory-open-design node -e '
     (model.modalities?.output || []).join(","),
   ].join("|"));
 ')"
-[[ "$factory_model_contract" == "false|text,image|text" ]] || \
-  die "Factory model must use uncached multimodal requests: $factory_model_contract"
+[[ "$factory_model_contract" == "true|text,image|text" ]] || \
+  die "Factory model must reuse the stable multimodal tool-loop prefix: $factory_model_contract"
 
 factory_model_selection="$(docker exec shinrai-factory-open-design node -e '
   const headers = {

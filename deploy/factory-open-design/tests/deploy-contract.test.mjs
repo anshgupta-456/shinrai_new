@@ -165,6 +165,13 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.doesNotMatch(editionPatch, /qwen35-9b-vision/u);
 });
 
+test("Factory reuses the stable multimodal prefix across agent tool steps", () => {
+  const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
+  assert.match(compose, /"cache_prompt":true/u);
+  assert.doesNotMatch(compose, /"cache_prompt":false/u);
+  assert.match(deployScript, /stable multimodal tool-loop prefix/u);
+});
+
 test("Drawing reconstruction keeps vision and skill reads inside trusted roots", () => {
   const drawingSkill = readFileSync(
     join(repoRoot, "deploy", "factory-open-design", "skills", "shinrai-drawing-reconstruction", "SKILL.md"),
