@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildArtifacts, parseAnalysisJson } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
+import { buildArtifacts, pageOutputPath, parseAnalysisJson } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
+
+test("passes the rasterizer its project-relative output contract", () => {
+  assert.equal(pageOutputPath("drawing-001"), ".factory/pages/drawing-001");
+});
 
 test("parses genius JSON and builds ordered evidence artifacts", () => {
   const analysis = parseAnalysisJson(`result {"title":"ベース板","metadata":["SUS 2B"],"pages":[{"page":1,"summary":"主図","requirements":[{"label":"板厚","verbatim":"t3","normalized":"3 mm","confidence":"high","region":"材料注記"}],"conflicts":[],"decisions":[]},{"page":2,"summary":"詳細図","requirements":[{"label":"数量","verbatim":"× 1枚","normalized":"1 piece","confidence":"medium","region":"右下"}],"conflicts":["穴数が不鮮明"],"decisions":["穴数を確認"]}],"globalConflicts":[],"unresolvedDecisions":[]} done`);

@@ -50,14 +50,18 @@ function documentStem(sourcePath) {
   return basename(sourcePath, extname(sourcePath)).replace(/[^A-Za-z0-9._-]+/gu, "-").replace(/^-+|-+$/gu, "").slice(0, 180) || "drawing";
 }
 
+export function pageOutputPath(stem) {
+  return `.factory/pages/${stem}`;
+}
+
 async function stagePages(sourcePath, stem) {
-  const pagesRelative = `.factory/pages/${stem}`;
+  const pagesRelative = pageOutputPath(stem);
   const pagesAbsolute = resolve(PROJECT_ROOT, pagesRelative);
   await mkdir(dirname(pagesAbsolute), { recursive: true });
   const extension = extname(sourcePath).toLowerCase();
   const helper = extension === ".pdf" ? "rasterize-pdf.mjs" : "stage-source-image.mjs";
   if (extension !== ".pdf" && !IMAGE_MIME.has(extension)) fail("source must be PDF, PNG, JPEG, or WebP");
-  execFileSync(process.execPath, [resolve(HERE, helper), sourcePath, pagesAbsolute], { cwd: PROJECT_ROOT, stdio: "inherit" });
+  execFileSync(process.execPath, [resolve(HERE, helper), sourcePath, pagesRelative], { cwd: PROJECT_ROOT, stdio: "inherit" });
   const names = (await readdir(pagesAbsolute)).filter((name) => /^page-\d{3}\.(?:png|jpe?g|webp)$/iu.test(name)).sort();
   if (names.length === 0 || names.length > MAX_PAGES) fail(`staged page count must be between 1 and ${MAX_PAGES}`);
   return { pagesRelative, pagesAbsolute, names };
