@@ -3,7 +3,7 @@ new file mode 100644
 index 0000000..082edc2
 --- /dev/null
 +++ b/apps/daemon/src/factory-cad-routes.ts
-@@ -0,0 +1,119 @@
+@@ -0,0 +1,192 @@
 +import { createHash } from 'node:crypto';
 +import type { Express } from 'express';
 +
@@ -36,6 +36,79 @@ index 0000000..082edc2
 +  return createHash('sha256').update(bytes).digest('hex');
 +}
 +
++function record(value: unknown): value is Record<string, unknown> {
++  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
++}
++
++function exactKeys(value: Record<string, unknown>, expected: readonly string[], name: string): void {
++  const actual = Object.keys(value).sort();
++  const wanted = [...expected].sort();
++  if (actual.length !== wanted.length || actual.some((key, index) => key !== wanted[index])) {
++    throw new Error(`${name} has unsupported fields`);
++  }
++}
++
++function finite(value: unknown, name: string, minimum = -10_000, maximum = 10_000): number {
++  if (typeof value !== 'number' || !Number.isFinite(value) || value < minimum || value > maximum) {
++    throw new Error(`${name} must be a finite supported number`);
++  }
++  return value;
++}
++
++function inside(point: readonly [number, number], polygon: readonly [number, number][]): boolean {
++  const [x, y] = point;
++  let result = false;
++  let previous = polygon[polygon.length - 1]!;
++  for (const current of polygon) {
++    if (((previous[1] > y) !== (current[1] > y))
++      && x < (current[0] - previous[0]) * (y - previous[1]) / (current[1] - previous[1]) + previous[0]) result = !result;
++    previous = current;
++  }
++  return result;
++}
++
++export function validateFactoryCadRequest(value: unknown): Record<string, unknown> {
++  if (!record(value)) throw new Error('CAD request must be an object');
++  exactKeys(value, ['schemaVersion', 'units', 'partName', 'geometry', 'evidence', 'assumptions', 'unresolvedDecisions'], 'CAD request');
++  if (value.schemaVersion !== 1 || value.units !== 'mm') throw new Error('CAD request must use schemaVersion 1 and millimetres');
++  if (typeof value.partName !== 'string' || !value.partName.trim() || value.partName.length > 120) throw new Error('CAD request partName is invalid');
++  if (!Array.isArray(value.evidence) || !value.evidence.length || value.evidence.some((item) => !record(item) || typeof item.source !== 'string' || !item.source || typeof item.claim !== 'string' || !item.claim)) throw new Error('CAD request evidence is invalid');
++  if (!Array.isArray(value.assumptions) || value.assumptions.some((item) => typeof item !== 'string' || !item)) throw new Error('CAD request assumptions are invalid');
++  if (!Array.isArray(value.unresolvedDecisions) || value.unresolvedDecisions.length) throw new Error('CAD request unresolvedDecisions must be empty');
++  if (!record(value.geometry)) throw new Error('CAD request geometry is invalid');
++  exactKeys(value.geometry, ['kind', 'depth', 'outer', 'holes'], 'CAD request geometry');
++  if (value.geometry.kind !== 'sketch_extrude_v1') throw new Error('CAD request geometry kind is unsupported');
++  finite(value.geometry.depth, 'geometry.depth', 0.01, 1000);
++  if (!record(value.geometry.outer)) throw new Error('CAD request outer profile is invalid');
++  const outer = value.geometry.outer;
++  let polygon: [number, number][];
++  if (outer.kind === 'rectangle') {
++    exactKeys(outer, ['kind', 'width', 'height'], 'CAD request rectangle');
++    const width = finite(outer.width, 'outer.width', 0.01);
++    const height = finite(outer.height, 'outer.height', 0.01);
++    polygon = [[-width / 2, -height / 2], [width / 2, -height / 2], [width / 2, height / 2], [-width / 2, height / 2]];
++  } else if (outer.kind === 'polygon') {
++    exactKeys(outer, ['kind', 'points'], 'CAD request polygon');
++    if (!Array.isArray(outer.points) || outer.points.length < 3 || outer.points.length > 128 || outer.points.some((point) => !Array.isArray(point) || point.length !== 2)) throw new Error('CAD request polygon is invalid');
++    polygon = outer.points.map((point, index) => [finite(point[0], `outer.points[${index}].x`), finite(point[1], `outer.points[${index}].y`)]);
++    const area = Math.abs(polygon.reduce((sum, point, index) => {
++      const next = polygon[(index + 1) % polygon.length]!;
++      return sum + point[0] * next[1] - next[0] * point[1];
++    }, 0)) / 2;
++    if (area < 0.0001) throw new Error('CAD request polygon area is zero');
++  } else {
++    throw new Error('CAD request outer profile kind is unsupported');
++  }
++  if (!Array.isArray(value.geometry.holes) || value.geometry.holes.length > 128) throw new Error('CAD request holes are invalid');
++  for (const hole of value.geometry.holes) {
++    if (!record(hole)) throw new Error('CAD request hole is invalid');
++    exactKeys(hole, ['x', 'y', 'diameter'], 'CAD request hole');
++    const x = finite(hole.x, 'hole.x'); const y = finite(hole.y, 'hole.y'); finite(hole.diameter, 'hole.diameter', 0.01, 1000);
++    if (!inside([x, y], polygon)) throw new Error('CAD request hole centre is outside the outer profile');
++  }
++  return value;
++}
++
 +function decodeArtifact(value: unknown, name: string): Buffer {
 +  if (typeof value !== 'string' || !value || value.length > Math.ceil(MAX_CAD_BYTES * 4 / 3) + 4 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(value)) {
 +    throw new Error(`${name} payload is invalid`);
@@ -52,7 +125,7 @@ index 0000000..082edc2
 +  if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
 +  try {
 +    const requestFile = await options.readFile(projectId, CAD_REQUEST_PATH, project.metadata);
-+    const request = JSON.parse(requestFile.buffer.toString('utf8')) as unknown;
++    const request = validateFactoryCadRequest(JSON.parse(requestFile.buffer.toString('utf8')));
 +    const requestSha256 = hash(canonical(request));
 +    const evidence = [];
 +    for (const path of EVIDENCE_PATHS) {
@@ -209,14 +282,18 @@ new file mode 100644
 index 0000000..e6948d6
 --- /dev/null
 +++ b/apps/daemon/tests/factory-cad-routes.test.ts
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,54 @@
 +import { describe, expect, it } from 'vitest';
 +import { buildFactoryCadChallenge } from '../src/factory-cad-routes.js';
 +
 +describe('Factory CAD challenge', () => {
 +  it('binds the genius request and every required evidence artifact', async () => {
 +    const files = new Map([
-+      ['.factory/cad-request.json', Buffer.from('{"units":"mm","schemaVersion":1}')],
++      ['.factory/cad-request.json', Buffer.from(JSON.stringify({
++        schemaVersion: 1, units: 'mm', partName: 'plate',
++        geometry: { kind: 'sketch_extrude_v1', depth: 2.3, outer: { kind: 'rectangle', width: 590, height: 257 }, holes: [] },
++        evidence: [{ source: 'Page 1', claim: '590 x 257 x 2.3 mm' }], assumptions: [], unresolvedDecisions: [],
++      }))],
 +      ['project-intake.json', Buffer.from('intake')],
 +      ['.factory/review-data.json', Buffer.from('review')],
 +      ['.factory/evidence-ledger.md', Buffer.from('evidence')],
@@ -243,6 +320,20 @@ index 0000000..e6948d6
 +    await expect(buildFactoryCadChallenge('project-1', {
 +      cadBaseUrl: 'http://cad', executorToken: 'token', getProject: () => ({}),
 +      readFile: async () => { throw new Error('missing'); }, writeFile: async () => undefined,
++    })).rejects.toMatchObject({ status: 409 });
++  });
++
++  it('fails closed before approval when the genius writes review-shaped JSON', async () => {
++    const files = new Map([
++      ['.factory/cad-request.json', Buffer.from('{"documentId":"drawing","model_scope":{}}')],
++      ['project-intake.json', Buffer.from('intake')],
++      ['.factory/review-data.json', Buffer.from('review')],
++      ['.factory/evidence-ledger.md', Buffer.from('evidence')],
++    ]);
++    await expect(buildFactoryCadChallenge('project-1', {
++      cadBaseUrl: 'http://cad', executorToken: 'token', getProject: () => ({}),
++      readFile: async (_projectId: string, path: string) => ({ buffer: files.get(path)! }),
++      writeFile: async () => undefined,
 +    })).rejects.toMatchObject({ status: 409 });
 +  });
 +});
