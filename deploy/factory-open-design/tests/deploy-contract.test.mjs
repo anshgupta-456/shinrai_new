@@ -169,6 +169,7 @@ test("Factory reuses the stable multimodal prefix across agent tool steps", () =
   const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
   assert.match(compose, /"cache_prompt":true/u);
   assert.doesNotMatch(compose, /"cache_prompt":false/u);
+  assert.match(compose, /--kv-unified --swa-full/u);
   assert.match(deployScript, /stable multimodal tool-loop prefix/u);
 });
 
