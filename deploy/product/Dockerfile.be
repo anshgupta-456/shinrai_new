@@ -7,6 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 make g+
 WORKDIR /app/projects/shinrai
 
 COPY projects/shinrai/package.json projects/shinrai/package-lock.json ./
+COPY projects/shinrai/tsconfig.base.json ./
 COPY projects/shinrai/BE/package.json ./BE/
 COPY projects/shinrai/moat ./moat
 COPY projects/shinrai/events ./events
