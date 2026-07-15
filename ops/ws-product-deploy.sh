@@ -275,16 +275,16 @@ else
 fi
 
 # ── container→runtime bridges ───────────────────────────────────────────────
-# Runtimes bind 127.0.0.1 only (never the LAN/tailnet). core-be (container) reaches
-# them via host.docker.internal → the docker-bridge gateway, so we bridge gateway:PORT
-# → loopback with socat (runtimes stay key-gated; the bridge is docker-internal, not
-# LAN-exposed). ROOT-CAUSED 2026-06-15: these were UN-SCRIPTED manual procs (genius
-# ports only) — the Option B fast lane had no bridge → core-be got "fetch failed" on
-# web turns, and a reboot would have silently broken even the genius runtimes. Now
-# scripted + idempotent for every runtime port.
+# The production default binds key-gated runtimes to 0.0.0.0, which already
+# includes the Docker host gateway. A socat bridge would collide with that bind.
+# Loopback-only development may opt into 127.0.0.1 and receives an explicit
+# Docker-gateway bridge.
 HOST_GW="${SHINRAI_DOCKER_HOST_GATEWAY:-172.17.0.1}"
 ensure_bridge() {
   local port="$1"
+  if [[ "${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" != "127.0.0.1" ]]; then
+    return
+  fi
   if ss -tlnp 2>/dev/null | grep -q "${HOST_GW}:${port} "; then return; fi
   if ! command -v socat >/dev/null; then log "WARN: socat missing — cannot bridge :$port to the container (install socat)"; return; fi
   setsid nohup socat "TCP-LISTEN:${port},bind=${HOST_GW},fork,reuseaddr" "TCP:127.0.0.1:${port}" >/dev/null 2>&1 < /dev/null &

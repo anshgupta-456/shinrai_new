@@ -45,3 +45,6 @@ verification, and live health proof before removal.
 - Bash syntax, ShellCheck, Factory Compose rendering, and diff hygiene: pass.
 - Graphify local AST audit: 786 SHINRAI-owned code files, 19,673 nodes, 47,878
   edges. No hook or production dependency installed.
+- Live resync exposed stale `socat` listeners on the two fast runtime ports.
+  Production runtimes bind `0.0.0.0`, so deploy now creates gateway bridges only
+  for explicit loopback-only development.
