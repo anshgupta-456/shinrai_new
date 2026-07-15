@@ -17,6 +17,7 @@ const editionPatches = [
   "0004-factory-routing-refresh.patch",
   "0005-factory-path-auth.patch",
   "0006-factory-mobile-settings.patch",
+  "0007-factory-api-base-path.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -242,6 +243,21 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
       workspaceCss,
       /\.factory-settings-edition \.settings-sidebar \{[\s\S]*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/u,
       "Factory settings sections must fit the mobile dialog",
+    );
+    const factoryEdition = readFileSync(
+      join(reconstruction, "apps", "web", "src", "factory-edition.ts"),
+      "utf8",
+    );
+    assert.match(
+      factoryEdition,
+      /path === '\/api' \|\| path\.startsWith\('\/api\/'\) \|\| path\.startsWith\('\/api\?'\)/u,
+      "Factory must recognize root-relative Open Design API paths",
+    );
+    assert.match(factoryEdition, /`\/factory\$\{path\}`/u, "Factory API calls must stay under /factory");
+    assert.match(
+      factoryEdition,
+      /typeof input === 'string' \? factoryApiPath\(input\) : input/u,
+      "Factory fetch adapter must leave non-string requests untouched",
     );
   } finally {
     rmSync(temporary, { recursive: true, force: true });

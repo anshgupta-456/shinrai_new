@@ -1,0 +1,29 @@
+diff --git a/apps/web/src/factory-edition.ts b/apps/web/src/factory-edition.ts
+--- a/apps/web/src/factory-edition.ts
++++ b/apps/web/src/factory-edition.ts
+@@ -1,2 +1,25 @@
+ export const SHINRAI_FACTORY_EDITION =
+   process.env.NEXT_PUBLIC_SHINRAI_FACTORY_EDITION === '1';
++
++type FactoryWindow = Window & {
++  __shinraiFactoryFetchInstalled?: boolean;
++};
++
++export function factoryApiPath(path: string): string {
++  if (!SHINRAI_FACTORY_EDITION) return path;
++  return path === '/api' || path.startsWith('/api/') || path.startsWith('/api?')
++    ? `/factory${path}`
++    : path;
++}
++
++if (SHINRAI_FACTORY_EDITION && typeof window !== 'undefined') {
++  const factoryWindow = window as FactoryWindow;
++  if (!factoryWindow.__shinraiFactoryFetchInstalled) {
++    const nativeFetch = window.fetch.bind(window);
++    window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
++      const routedInput = typeof input === 'string' ? factoryApiPath(input) : input;
++      return nativeFetch(routedInput, init);
++    };
++    factoryWindow.__shinraiFactoryFetchInstalled = true;
++  }
++}
