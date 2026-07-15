@@ -80,6 +80,10 @@ for path in \
   "$ROOT/deploy/factory-open-design/mail-intake/mail_intake.py" \
   "$ROOT/deploy/factory-open-design/mail-intake/server.py" \
   "$ROOT/deploy/factory-open-design/tests/test_mail_intake.py" \
+  "$ROOT/deploy/factory-open-design/knowledge-vault/context.jsonld" \
+  "$ROOT/deploy/factory-open-design/knowledge-vault/README.md" \
+  "$ROOT/deploy/factory-open-design/knowledge-vault/shinrai_knowledge_vault.py" \
+  "$ROOT/deploy/factory-open-design/tests/test_knowledge_vault.py" \
   "$ROOT/ops/ws-factory-open-design-backup.sh" \
   "$ROOT/ops/ws-factory-open-design-deploy.sh" \
   "$ROOT/docs/FACTORY-PHASE-1-RESET.md"; do

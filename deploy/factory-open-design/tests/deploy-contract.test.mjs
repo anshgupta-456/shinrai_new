@@ -54,6 +54,19 @@ test("Factory deploy contract excludes retired 3D activation", () => {
   assert.doesNotMatch(deployScript, /the only Phase 1 geometry action you may offer is `3D concept review`/u);
 });
 
+test("Factory Knowledge Vault projection is present and approval-gated", () => {
+  const vaultDir = join(repoRoot, "deploy", "factory-open-design", "knowledge-vault");
+  const context = readFileSync(join(vaultDir, "context.jsonld"), "utf8");
+  const adapter = readFileSync(join(vaultDir, "shinrai_knowledge_vault.py"), "utf8");
+  const readme = readFileSync(join(vaultDir, "README.md"), "utf8");
+  assert.match(context, /The-Knowledge-Graph-Guys\/vault-ld#path/u);
+  assert.match(adapter, /cad_eligible.*approval == "approved"/u);
+  assert.match(adapter, /symlinked note is not allowed/u);
+  assert.match(adapter, /destination parent is a symlink/u);
+  assert.match(readme, /approved notes are eligible for CAD consideration/u);
+  assert.match(readme, /no automatic CAD authorization/u);
+});
+
 test("Factory deploy requires the mail evidence service to report ready", () => {
   assert.match(deployScript, /http:\/\/127\.0\.0\.1:7460\/ready/u);
   assert.match(deployScript, /payload\.ready !== true/u);
