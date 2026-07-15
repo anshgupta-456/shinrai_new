@@ -1,9 +1,4 @@
 :7457 {
-	log {
-		output stdout
-		format console
-	}
-
 	# Open Design expects its document route at /factory/, but serves client
 	# bundles and API routes below the public mount from root-relative paths.
 	# Only strip those non-document requests: stripping the entry document makes

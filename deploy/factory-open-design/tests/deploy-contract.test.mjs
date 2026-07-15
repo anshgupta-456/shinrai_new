@@ -84,6 +84,7 @@ test("Factory public ingress is Core-session gated at the /factory base path", (
   assert.match(caddy, /vars factory_session_token \{query\.Secureshinraifactorysession\}/u);
   assert.match(caddy, /uri query -Secureshinraifactorysession/u);
   assert.match(caddy, /header_up Cookie "__Secure-shinrai-factory-session=\{http\.vars\.factory_session_token\}"/u);
+  assert.doesNotMatch(caddy, /\blog\s*\{/u, "Factory proxy must not persist the Core rewrite token in access logs");
   assert.match(caddy, /@factory_entry_session \{[\s\S]*path \/factory \/factory\/[\s\S]*header Cookie "\*__Secure-shinrai-factory-session=\*"/u);
   assert.match(caddy, /handle @factory_entry_session/u);
   assert.match(caddy, /@factory_entry path \/factory \/factory\//u);
