@@ -47,8 +47,8 @@ SHINRAI now runs as two planes, matching the client-site future:
 - **AI appliance / VRAM plane:** one OpenAI-compatible gateway on `:8090/v1`
   owns model routing, inference backends, MCP-facing tools, and capacity policy.
   The live WS gateway exposes aliases such as `shinrai-genius`,
-  `sarkaar-genius`, and `sarkaar-basic`; raw serving ports such as `:8003` and
-  `:8004` are implementation details behind the gateway.
+  `shinrai-genius`; raw serving port `:8003` is an implementation detail behind
+  the gateway. Fast policy runtimes share this model endpoint.
 - **Model utility services:** embedding and rerank remain on `llm-stack-net`
   (`llm-embed`, `llm-rerank`) until the gateway exposes stable
   `/v1/embeddings` and `/v1/rerank` routes for all appliance profiles.

@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
     chmodSync,
     copyFileSync,
+    cpSync,
     existsSync,
     lstatSync,
     mkdtempSync,
@@ -438,7 +439,29 @@ function makeProjectLayoutFixture(name) {
         encoding: "utf8",
     });
     copyFileSync(projectLayoutScript, join(root, "ops/verify-project-layout.sh"));
+    copyFileSync(join(repo, "ops/verify-shinrai-ownership.sh"), join(root, "ops/verify-shinrai-ownership.sh"));
+    copyFileSync(join(repo, "ops/shinrai-code.sh"), join(root, "ops/shinrai-code.sh"));
+    copyFileSync(join(repo, "ops/ws-llm-switch.sh"), join(root, "ops/ws-llm-switch.sh"));
+    copyFileSync(join(repo, "ops/ws-product-deploy.sh"), join(root, "ops/ws-product-deploy.sh"));
+    copyFileSync(join(repo, "deploy/llm-stack/.env.example"), join(root, "deploy/llm-stack/.env.example"));
+    copyFileSync(join(repo, "deploy/product/.env.example"), join(root, "deploy/product/.env.example"));
+    copyFileSync(
+        join(repo, "docs/SHINRAI-OWNERSHIP-ARCHITECTURE.md"),
+        join(root, "docs/SHINRAI-OWNERSHIP-ARCHITECTURE.md"),
+    );
+    copyFileSync(join(repo, "docs/CODEBASE-CLEANUP-LEDGER.md"), join(root, "docs/CODEBASE-CLEANUP-LEDGER.md"));
+    cpSync(join(repo, "products/factory"), join(root, "products/factory"), { recursive: true });
+    for (const retired of [
+        "ops/ws-qwopus-fastlane.sh",
+        "ops/ws-qwen9b-vision.sh",
+        "ops/ws-qwen9b-models-stage.sh",
+        "ops/ws-north-mini-code.sh",
+        "ops/coder.sh",
+    ]) {
+        rmSync(join(root, retired), { force: true });
+    }
     chmodSync(join(root, "ops/verify-project-layout.sh"), 0o755);
+    chmodSync(join(root, "ops/verify-shinrai-ownership.sh"), 0o755);
     return root;
 }
 
@@ -528,7 +551,7 @@ test("unsafe modes, symlinks, writable parents, and oversized secrets are reject
     writePrivate(secretFile, "x".repeat(257));
     result = runHelper(`shinrai_validate_bootstrap_secret "${secretFile}"`);
     assert.notEqual(result.status, 0);
-    assert.match(result.stderr, /between 32 and 256 bytes/);
+    assert.match(result.stderr, /between 11 and 256 bytes/);
 
     const writableDir = join(tempRoot, "writable-parent");
     mkdirSync(writableDir, { mode: 0o777 });

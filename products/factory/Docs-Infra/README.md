@@ -1,0 +1,13 @@
+# Factory Infra And Docs
+
+Owned surface: deployment, ingress, durable volumes, backup, restore, release
+contracts, and architecture.
+
+- Runtime: `deploy/factory-open-design/`
+- Operations: `ops/ws-factory-open-design-*.sh`
+- Architecture: `docs/FACTORY-INTAKE-ARCHITECTURE.md`
+- Roadmap: `docs/FACTORY-ROADMAP-2026-07-14.md`
+
+Runtime resource names are migration-sensitive. Renaming an existing volume or
+Compose project requires a verified backup, restore rehearsal, and explicit
+data migration; branding alone never justifies losing state.

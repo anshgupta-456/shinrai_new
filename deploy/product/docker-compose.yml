@@ -89,8 +89,8 @@ services:
       SHINRAI_AGENT_RUNTIME_KEY_CORPORATE: ${RUNTIME_KEY_CORPORATE:?set RUNTIME_KEY_CORPORATE}
       SHINRAI_AGENT_RUNTIME_URL_EDUCATION: http://host.docker.internal:${RUNTIME_PORT_EDUCATION:?set RUNTIME_PORT_EDUCATION}
       SHINRAI_AGENT_RUNTIME_KEY_EDUCATION: ${RUNTIME_KEY_EDUCATION:?set RUNTIME_KEY_EDUCATION}
-      # Option B fast lane (qwopus-orchestrated web-research turns). OPTIONAL — if the
-      # key is unset the BE's runtimeFor() falls back to the genius runtime (graceful).
+      # Fast policy/session runtimes share the Shinrai Models endpoint. If a key
+      # is unset runtimeFor() falls back to the primary runtime.
       SHINRAI_AGENT_RUNTIME_URL_CORPORATE_FAST: http://host.docker.internal:${RUNTIME_PORT_CORPORATE_FAST:?set RUNTIME_PORT_CORPORATE_FAST}
       SHINRAI_AGENT_RUNTIME_KEY_CORPORATE_FAST: ${RUNTIME_KEY_CORPORATE_FAST:-}
       SHINRAI_AGENT_RUNTIME_URL_EDUCATION_FAST: http://host.docker.internal:${RUNTIME_PORT_EDUCATION_FAST:?set RUNTIME_PORT_EDUCATION_FAST}

@@ -15,6 +15,17 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-07-15 SHINRAI OWNERSHIP/CLEANUP CANDIDATE — SOURCE-VERIFIED, DEPLOY PENDING.**
+> Corporate, Education, and Factory now expose the same canonical ownership facets under `products/`: FE, BE, AI,
+> and Docs-Infra. Factory remains an unmodified pinned vendor submodule behind the SHINRAI edition adapter. Public
+> contracts are named ShinraiDB, Shinrai Models, and ShinraiCode; vendor names remain only where provenance, package
+> identity, build reproducibility, or licenses require them. Retired Qwopus/Qwen/North/coder launchers and alternate
+> model-switch modes are removed; fast policy runtimes share `shinrai-genius`. Graphify completed a local AST-only
+> audit of 786 SHINRAI-owned code files (19,673 nodes / 47,878 edges) and is not a product dependency. Gates: ownership
+> and layout, auth boundary 28/28, operator auth 6/6, Factory Node 22/22, Bash/ShellCheck/Compose/diff pass. Factory
+> Python broad run was 190/192 because one concurrent SQLite first-constructor test failed twice; the exact test passed
+> in isolation, so database-bootstrap determinism remains open. No main merge. See `docs/CODEBASE-CLEANUP-LEDGER.md`.
+
 > 🟢 **2026-07-14 FACTORY ACCEPTED MAINLINE ASSEMBLED; SOURCE-VERIFIED, DEPLOY GATE OPEN.**
 > The clean Factory baseline and independently accepted mail-intake, relational catalog, immutable routing-evidence,
 > and crash-atomic promotion slices are reconstructed in one linear candidate. Open Design remains an unmodified

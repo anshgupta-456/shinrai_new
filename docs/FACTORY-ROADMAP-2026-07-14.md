@@ -1,5 +1,40 @@
 # Factory Release Roadmap - 2026-07-14
 
+## 2026-07-15 Candidate Update
+
+The active candidate is `codex/factory-project-workflow-hardening` at
+`d8e888bf8de353c257864b3427e54621cc2f345f` before this cleanup commit. It is
+deployed and synchronized across Mac, workstation, GitHub, and Forgejo, but is
+not merged to `main`.
+
+Completed on the candidate:
+
+- Factory remains mounted and authenticated under `/factory`; the Core rewrite
+  handoff no longer leaks its short-lived token into upstream access logs.
+- OvisOCR2 `0.9B` is the local structured document parser on `:9011`; a real
+  seven-page Japanese Factory PDF parsed successfully.
+- Qwopus `:8004` and Qwen vision `:8009` are stopped. Their launchers and model
+  switch modes are now retired; fast policy runtimes share `shinrai-genius`.
+- The canonical product ownership map now gives Corporate, Education, and
+  Factory the same four facets: FE, BE, AI, and Infra/Docs.
+- ShinraiDB, Shinrai Models, and ShinraiCode are defined as SHINRAI-owned
+  contracts with explicit vendor provenance at the adapter/license boundary.
+
+Still open:
+
+- Automatic Ovis extraction of a newly received Factory attachment and
+  metadata-fenced publication into GBrain.
+- GBrain v2 exact client/project/case filters and an idempotent index worker.
+- Editable page-ordered evidence review feeding confirmed engineering IR.
+- Deterministic 2D/3D CAD generation, validation, and download.
+- The full Factory Python suite has a concurrent SQLite bootstrap test that
+  passed in isolation after two failures in the broad run; this flake must be
+  eliminated before treating the database bootstrap gate as deterministic.
+
+Graphify produced a local AST audit of the SHINRAI-owned code subset: 786 code
+files, 19,673 nodes, and 47,878 edges. It remains an engineering analysis
+artifact, not a production Factory dependency.
+
 ## Release Position
 
 Factory is a standalone, pinned Open Design edition with a secure mail-to-project

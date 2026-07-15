@@ -1,8 +1,8 @@
 # SHINRAI Core Compatibility Roots
 
-This directory is the compatibility view for the two products that still share
-SHINRAI Core: Corporate and Education. Factory is a standalone application at
-`projects/Factory` and is intentionally absent from this tree.
+This directory is the ownership view for all three products. Corporate and
+Education share SHINRAI Core. Factory is standalone at `projects/Factory`, with
+SHINRAI-owned facets mapped under `products/factory`.
 
 ## Legacy Contract
 
@@ -15,7 +15,7 @@ Older product entrypoints expose four compatibility surfaces:
 | `AI` | Agents, GBrain, ingest, model policy, and product-specific intelligence |
 | `Docs-Infra` | Product documentation, deployment, operations, and runbooks |
 
-The five-surface contract is declared by each product manifest and enforced by
+The four-surface contract is declared by each product manifest and enforced by
 `ops/verify-project-layout.sh`.
 
 ## Products
@@ -24,6 +24,7 @@ The five-surface contract is declared by each product manifest and enforced by
 | --- | --- | --- |
 | `corporate` | `corporate` | Email, calendar, meetings, files, approvals, and knowledge |
 | `education` | `education` | Grading, exams, files, approvals, and education knowledge |
+| `factory` | `factory` | Mail intake, engineering evidence, review, and deterministic CAD workflow |
 
 ## Source ownership
 
@@ -32,9 +33,9 @@ under `projects/shinrai/`, `deploy/`, `ops/`, and `docs/`. Corporate and
 Education intentionally share FE, BE, agent, GBrain, and ingest code while
 remaining isolated by product and tenant at runtime.
 
-Factory uses the pinned Open Design submodule and only SHINRAI-owned deployment
-files under `deploy/factory-open-design/`. It does not import Core source or
-retain the retired RFQ/CAD implementation.
+Factory uses a pinned vendor engine and SHINRAI-owned deployment files under
+`deploy/factory-open-design/`. Vendor provenance remains in build and license
+records; Factory edition user surfaces use SHINRAI product names.
 
 Do not copy shared source into a product root. A copy would create independent
 implementations and weaken product separation fixes, security patches, and

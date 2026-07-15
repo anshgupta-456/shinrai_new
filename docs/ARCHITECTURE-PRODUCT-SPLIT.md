@@ -7,19 +7,17 @@
 The canonical product ownership entrypoints are:
 
 ```text
-projects/
-├── Corporate/{FE,BE,AI,Infra,Docs}
-├── Education/{FE,BE,AI,Infra,Docs}
-└── Factory/                         # pinned Open Design engine submodule
+products/
+├── corporate/{FE,BE,AI,Docs-Infra}
+├── education/{FE,BE,AI,Docs-Infra}
+└── factory/{FE,BE,AI,Docs-Infra}
 ```
 
-Corporate and Education surfaces contain a README and a `source` entrypoint. The entrypoints are
-symlinks to the canonical implementation under `projects/shinrai/`, `deploy/`,
-`ops/`, and `docs/`; they are intentionally not copies. The lowercase
-`products/corporate` and `products/education` roots are compatibility views for
-existing scripts. Factory has no Core compatibility tree, namespace, or shared
-runtime. Its SHINRAI edition is applied outside the clean submodule and its
-integration boundary is documented in `FACTORY-PHASE-1-RESET.md`.
+Corporate and Education entrypoints point to the shared implementation under
+`projects/shinrai/`, `deploy/`, `ops/`, and `docs/`; they are intentionally not
+copies. Factory has no Core namespace or shared runtime. Its ownership view
+points to the SHINRAI adapter around the clean `projects/Factory` submodule.
+The integration boundary is documented in `FACTORY-PHASE-1-RESET.md`.
 Validate the contract with
 `bash ops/verify-project-layout.sh`.
 

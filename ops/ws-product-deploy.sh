@@ -42,7 +42,7 @@ fi
 AI_GATEWAY_URL="${SHINRAI_AI_BASE_URL:-}"
 GENIUS_URL="${SHINRAI_GENIUS_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8003/v1}}"
 GENIUS_MODEL="${SHINRAI_GENIUS_MODEL:-shinrai-genius}"
-FASTLANE_MODEL="${SHINRAI_FASTLANE_MODEL:-shinrai-fast}"
+FASTLANE_MODEL="${SHINRAI_FASTLANE_MODEL:-shinrai-genius}"
 LOG_DIR="$RUNTIME_ROOT/logs"
 
 log() { printf '[ws-product-deploy] %s\n' "$*"; }
@@ -169,20 +169,11 @@ fi
 
 # research toolset backend (loopback searxng; deploy/searxng compose)
 export SEARXNG_URL="${SHINRAI_SEARXNG_URL:-http://127.0.0.1:8230}"
-# fast-lane synthesis endpoint (the Gemma E4B doc/vision llama-server on :8004;
-# web_research synthesizes cited answers here). Unset → web_research falls back
-# to returning sources for the agent to synthesize itself.
-export SHINRAI_FASTLANE_URL="${SHINRAI_FASTLANE_URL:-${AI_GATEWAY_URL:-http://127.0.0.1:8004/v1}}"
+# Fast runtime homes share the same Shinrai Models endpoint. They remain
+# separate policy/session processes; they no longer imply a second GPU model.
+export SHINRAI_FASTLANE_URL="${SHINRAI_FASTLANE_URL:-$GENIUS_URL}"
 export SHINRAI_GENIUS_MODEL="$GENIUS_MODEL"
 export SHINRAI_FASTLANE_MODEL="$FASTLANE_MODEL"
-
-# Legacy direct-Qwopus launcher remains opt-in for older WS images. The current
-# topology routes fast/basic calls through the shared :8090 AI gateway.
-if [[ "${SHINRAI_SKIP_QWOPUS:-}" != "1" ]]; then
-  if [[ "${SHINRAI_START_LEGACY_QWOPUS:-0}" == "1" ]]; then
-    bash "$REPO/ops/ws-qwopus-fastlane.sh" || log "WARN: legacy qwopus fast-lane not up — surfaces fall back to genius"
-  fi
-fi
 
 # ── hermes runtime homes + api_server processes ─────────────────────────────
 MK_HOME="$REPO/projects/shinrai/agents/runtime/mk-home.sh"
@@ -303,7 +294,7 @@ ensure_bridge "$RUNTIME_PORT_CORPORATE"
 ensure_bridge "$RUNTIME_PORT_EDUCATION"
 ensure_bridge "$RUNTIME_PORT_CORPORATE_FAST"
 ensure_bridge "$RUNTIME_PORT_EDUCATION_FAST"
-ensure_bridge "${SHINRAI_FASTLANE_PORT:-8004}"
+ensure_bridge "${SHINRAI_FASTLANE_PORT:-8003}"
 
 # ── docker product stack ────────────────────────────────────────────────────
 log "building + starting product compose (gbrain, core-be, core-fe)…"

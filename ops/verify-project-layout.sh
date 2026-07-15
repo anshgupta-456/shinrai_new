@@ -88,11 +88,19 @@ done
 
 for retired in \
   "$ROOT/projects/shinrai/factory" \
-  "$ROOT/products/factory" \
   "$ROOT/ops/ws-factory-mfg-smoke.sh" \
   "$ROOT/ops/ws-qwen9b-live-test.sh"; do
   [[ ! -e "$retired" && ! -L "$retired" ]] || \
     fail "retired Factory path still exists: ${retired#"$ROOT"/}"
+done
+
+for path in \
+  "$ROOT/products/factory/product.json" \
+  "$ROOT/products/factory/FE/README.md" \
+  "$ROOT/products/factory/BE/README.md" \
+  "$ROOT/products/factory/AI/README.md" \
+  "$ROOT/products/factory/Docs-Infra/README.md"; do
+  check_path "$path"
 done
 
 legacy_factory_ref_patterns=(
@@ -116,4 +124,5 @@ $matches"
   fi
 done
 
-printf '[project-layout] PASS: Corporate/Education Core surfaces + standalone Open Design Factory\n'
+bash "$ROOT/ops/verify-shinrai-ownership.sh"
+printf '[project-layout] PASS: Corporate/Education Core + standalone SHINRAI Factory ownership surfaces\n'
