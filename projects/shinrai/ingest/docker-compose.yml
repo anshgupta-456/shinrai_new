@@ -14,10 +14,6 @@ services:
     environment:
       SHINRAI_OCR_URL: http://ocr-server:8829/ocr
       SHINRAI_LAYOUT_MODE: odl
-      # Hybrid Unlimited-OCR lane (baidu/Unlimited-OCR via the on-prem
-      # doc-processing MCP on the host). Opt-in: unset → deterministic-only.
-      # Set via the deploy env to http://host.docker.internal:9010 to enable.
-      SHINRAI_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     ports:

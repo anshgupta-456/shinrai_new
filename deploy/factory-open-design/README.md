@@ -140,7 +140,7 @@ no separately configured password, and no published daemon host port. Persistent
 `projects/Factory/AGENTS.md` daemon data directory contract.
 
 The runtime enforces one OpenAI-compatible provider and one model:
-`shinrai/qwen35-9b-vision`. Operators do not need to configure a provider or API
+`shinrai/shinrai-genius`. Operators do not need to configure a provider or API
 key. Inline OpenCode configuration disables sharing and update checks, rejects
 web tools, and allowlists only the local SHINRAI provider.
 

@@ -2,12 +2,12 @@
 # ws-llm-switch.sh — the ONE place to switch which GPU chat model serves :8003 (the 48GB card).
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 #
-# WS LAW: the live product co-resides genius (:8003) + qwopus (:8004) + qwen9b vision (:8009).
+# WS LAW: the live product runs only the Gemma genius on :8003.
 # Eval modes stop ALL chat models (mutual exclusion). embed (:8220) + rerank (:8221) ALWAYS stay up.
 # Every `switch` STOPS ALL chat models first (true mutual exclusion), then starts the chosen one.
 #
 # MODEL REGISTRY (add a model = add one case below + one line in `list`):
-#   product   Gemma-4 26B-A4B QAT genius (:8003) + Qwopus 4B (:8004) + Qwen3.5-9B vision (:8009).
+#   product   Gemma-4 26B-A4B QAT genius only (:8003).
 #   genius    Gemma-4 26B-A4B QAT genius only (:8003). The correctness brain (text+vision+voice, JA-深).
 #   qwopus    Qwopus 4B fast-lane only (:8004). Low-stakes synthesis / web-research / triage.
 #   north     Cohere North-Mini-Code (:8003). Eval alternate (coding).
@@ -21,7 +21,7 @@
 #             Mac. The one mode where two GPU chat models co-reside by design; `product` restores the 26B.
 #
 # Usage (on WS as dev):
-#   bash ops/ws-llm-switch.sh product     # restore the live product (genius + qwopus)
+#   bash ops/ws-llm-switch.sh product     # restore the live product (genius only)
 #   bash ops/ws-llm-switch.sh coder       # eval the 12B coder (STOPS the product — genius+qwopus down)
 #   bash ops/ws-llm-switch.sh status | list
 #   ⚠ Switching to an eval model takes the PRODUCT DOWN. Switch back with `product` when done.
@@ -51,9 +51,6 @@ NORTH_CONTAINER=llm-north-code
 CODER_CONTAINER=llm-coder
 QWEN9B_CONTAINER=llm-qwen9b
 CODER_DEV_PORT="${CODER_DEV_PORT:-8005}"     # `dev` mode runs the coder here (co-resident; product owns :8003/:8004)
-# every GPU chat container the switcher owns (mutual exclusion stops them all):
-CHAT_CONTAINERS=("$GENIUS_CONTAINER" "$QWOPUS_CONTAINER" "$QWOPUS_GENIUS_CONTAINER" "$NORTH_CONTAINER" "$CODER_CONTAINER" "$QWEN9B_CONTAINER")
-
 # north (eval alternate) specifics
 NORTH_ARCHIVE="${NORTH_ARCHIVE_DIR:-/mnt/e/ai/models/north-mini-code-gguf}"
 NORTH_GGUF="${NORTH_GGUF_FILE:-north-mini-code-Q4_K_M.gguf}"
@@ -187,7 +184,7 @@ show_status() {
 list_models() {
   cat <<'L'
 registered models (ws-llm-switch.sh <name>):
-  product   genius (:8003) + qwopus (:8004) + qwen9b (:8009)   THE LIVE PRODUCT (default)
+  product   Gemma-4 genius (:8003) only                    THE LIVE PRODUCT (default)
   genius    Gemma-4 26B-A4B QAT genius (:8003)         correctness brain, JA-深, vision
   qwopus    Qwopus 4B fast-lane (:8004)                low-stakes synthesis / web-research
   qwen9b    Qwen3.5-9B vision (:8009)                  doc OCR + Factory SketchIR Worker (TurboQuant KV)
@@ -199,7 +196,7 @@ L
 }
 
 case "${1:-status}" in
-  product)            stop_all_chat; start_genius; start_qwopus; start_qwen9b; record product;  show_status ;;
+  product)            stop_all_chat; start_genius; record product; show_status ;;
   genius|gemma|shinrai-genius) stop_all_chat; start_genius; record genius;        show_status ;;
   qwopus|fastlane|fast)        stop_all_chat; start_qwopus; record qwopus;        show_status ;;
   qwen9b|qwen35|qwen-9b)       stop_all_chat; start_qwen9b; record qwen9b;        show_status ;;

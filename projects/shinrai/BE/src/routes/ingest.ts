@@ -17,8 +17,6 @@ import { extOf, putBlob } from "../lib/blobStore.ts";
 import { MEETING_AUDIO_EXT_SET } from "../lib/audioFormats.ts";
 import { warmPlaybackCache } from "../lib/audioPlayback.ts";
 import { brainBaseUrl, index } from "../lib/gbrainClient.ts";
-import { qwen9bDocChunks } from "../lib/qwen9bDoc.ts";
-import { pixelragDocChunks } from "../lib/pixelragDoc.ts";
 import type { Product } from "../lib/product.ts";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -70,7 +68,7 @@ type QueuedDocumentJob = {
 
 const documentQueue: QueuedDocumentJob[] = [];
 let documentJobsRunning = 0;
-let unlimitedOcrChain: Promise<void> = Promise.resolve();
+let ocrChain: Promise<void> = Promise.resolve();
 
 function enqueueDocumentIngestJob(job: QueuedDocumentJob): void {
     documentQueue.push(job);
@@ -89,12 +87,12 @@ function drainDocumentIngestQueue(): void {
     }
 }
 
-function enqueueUnlimitedOcrEnrichment(job: QueuedDocumentJob): void {
-    unlimitedOcrChain = unlimitedOcrChain
+function enqueueOcrEnrichment(job: QueuedDocumentJob): void {
+    ocrChain = ocrChain
         .catch(() => {
             /* keep the enrichment queue alive */
         })
-        .then(() => enrichDocumentWithUnlimitedOcr(job));
+        .then(() => enrichDocumentWithOcr(job));
 }
 
 function asrUrl(): string {
@@ -105,41 +103,23 @@ function sidecarUrl(): string {
     return (process.env.SHINRAI_INGEST_URL || "http://127.0.0.1:8209").replace(/\/+$/, "");
 }
 
-/** On-prem Unlimited-OCR MCP (baidu/Unlimited-OCR) — structured markdown lane.
+/** On-prem OvisOCR2 — structured Markdown lane.
  *  Opt-in: unset → deterministic-only. The BE owns this HTTP call (the ingest
  *  sidecar is no-egress by doctrine D1). */
-function unlimitedOcrUrl(): string | null {
-    const u = (process.env.SHINRAI_UNLIMITED_OCR_URL || "").trim();
+function ocrUrl(): string | null {
+    const u = (process.env.SHINRAI_OCR_URL || "").trim();
     return u || null;
 }
 
-/** When the Unlimited-OCR lane is configured, fetch structured markdown and
+/** When the OCR lane is configured, fetch structured Markdown and
  *  re-chunk it via the sidecar's pure /chunk-markdown endpoint. Returns
  *  replacement chunks (page-spanned) or null to keep the deterministic chunks.
  *  Fail-soft: any error → null (deterministic chunks stand). */
-async function hybridDocChunks(
+async function ocrDocChunks(
     bytes: Buffer,
     filename: string,
 ): Promise<unknown[] | null> {
-    const side = sidecarUrl();
-    const lane = (process.env.SHINRAI_DOC_LANE || "pixelrag").trim().toLowerCase();
-    if (lane === "pixelrag") {
-        const px = await pixelragDocChunks(bytes, filename, side);
-        if (px?.length) return px;
-    }
-    if (lane === "unlimited-ocr") {
-        return unlimitedOcrChunks(bytes, filename);
-    }
-    const qwen = await qwen9bDocChunks(bytes, filename, side);
-    if (qwen?.length) return qwen;
-    return unlimitedOcrChunks(bytes, filename);
-}
-
-async function unlimitedOcrChunks(
-    bytes: Buffer,
-    filename: string,
-): Promise<unknown[] | null> {
-    const base = unlimitedOcrUrl();
+    const base = ocrUrl();
     if (!base) return null;
     try {
         const form = new FormData();
@@ -151,7 +131,7 @@ async function unlimitedOcrChunks(
         });
         if (!pr.ok) {
             // eslint-disable-next-line no-console
-            console.warn(`[ingest] unlimited-ocr /v1/parse non-200 ${pr.status} (deterministic fallback)`);
+            console.warn(`[ingest] OvisOCR2 /v1/parse non-200 ${pr.status} (deterministic fallback)`);
             return null;
         }
         const pbody = (await pr.json()) as { markdown?: string };
@@ -167,11 +147,11 @@ async function unlimitedOcrChunks(
         const cbody = (await cr.json()) as { chunks?: unknown[] };
         const chunks = Array.isArray(cbody?.chunks) ? cbody.chunks : [];
         // eslint-disable-next-line no-console
-        console.log(`[ingest] unlimited-ocr lane: ${chunks.length} chunks from ${md.length} chars`);
+        console.log(`[ingest] OvisOCR2 lane: ${chunks.length} chunks from ${md.length} chars`);
         return chunks.length ? chunks : null;
     } catch (err) {
         // eslint-disable-next-line no-console
-        console.warn("[ingest] unlimited-ocr lane failed (deterministic fallback):", err);
+        console.warn("[ingest] OvisOCR2 lane failed (deterministic fallback):", err);
         return null;
     }
 }
@@ -400,7 +380,7 @@ async function documentIngestJob(opts: {
             ...(typeof parsed.ocr_used === "boolean" ? { ocr_used: parsed.ocr_used } : {}),
             ...(typeof parsed.source_kind === "string" ? { source_kind: parsed.source_kind } : {}),
         });
-        enqueueUnlimitedOcrEnrichment(opts);
+        enqueueOcrEnrichment(opts);
     } catch (err) {
         // eslint-disable-next-line no-console
         console.error("[ingest-proxy] async document job failed:", err);
@@ -412,10 +392,10 @@ async function documentIngestJob(opts: {
     }
 }
 
-async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<void> {
+async function enrichDocumentWithOcr(opts: QueuedDocumentJob): Promise<void> {
     const { tenant, product, fileId, filename, bytes } = opts;
     if (brainBaseUrl(product) === null) return;
-    const chunks = await hybridDocChunks(bytes, filename);
+    const chunks = await ocrDocChunks(bytes, filename);
     if (!chunks?.length) return;
     const idxChunks = chunks
         .slice(0, MAX_INDEX_CHUNKS)
@@ -440,7 +420,7 @@ async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<
         tenant,
         product,
         { document_id: fileId, title: filename, chunks: idxChunks },
-        { warnTag: "ingest-unlimited-ocr", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
+        { warnTag: "ingest-ovis-ocr", warnOnNon200: true, timeoutMs: BRAIN_TIMEOUT_MS },
     );
     if (!indexed) return;
     const h = openNs(tenant, product);
@@ -458,7 +438,7 @@ async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<
         meta: JSON.stringify({
             ...meta,
             chunks_indexed: indexed.chunks_indexed,
-            unlimited_ocr_enriched: true,
+            ovis_ocr_enriched: true,
         }),
     });
 }
@@ -591,12 +571,12 @@ export function ingestRouter(): Router {
                 res.status(502).json({ error: "ingest_failed" });
                 return;
             }
-            // Hybrid Unlimited-OCR lane: when configured, swap the deterministic
+            // OvisOCR2 lane: when configured, swap the deterministic
             // chunks for the VLM's structured-markdown chunks (clean headings,
             // bullets, tables, reading order). The deterministic regions/tables
             // are kept — the BE anchors citations to those bboxes by page
             // (page-level fallback when the VLM wording doesn't text-match).
-            const docChunks = await hybridDocChunks(bytes, filename);
+            const docChunks = await ocrDocChunks(bytes, filename);
             if (docChunks) parsed = { ...parsed, chunks: docChunks };
             const chunks = Array.isArray(parsed.chunks) ? parsed.chunks : [];
 

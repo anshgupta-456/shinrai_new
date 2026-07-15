@@ -59,22 +59,14 @@ services:
       SHINRAI_DB_PATH: /data/shinrai.db
       SHINRAI_BRAIN_URL: http://gbrain:8210
       SHINRAI_INGEST_URL: http://ingest:8209
-      # Unlimited-OCR doc-processing MCP (baidu/Unlimited-OCR, GPU, on-prem) — the
-      # doc lane for both Core products via SHINRAI's OWN `unlimited-ocr` service
+      # OvisOCR2 0.9B structured-Markdown enrichment (GPU, on-prem) — the
+      # doc lane for both Core products via SHINRAI's own `ovis-ocr` service
       # (below), reached by name. core-be owns /agent/ingest for every product,
       # so this upgrades Corporate and Education at once.
       # FAIL-SOFT: unset OR unreachable → the BE silently falls back to the
       # deterministic LiteParse/ODL/PaddleOCR chunks (routes/ingest.ts
-      # unlimitedOcrChunks), so a down MCP never breaks ingest. Set to
-      # http://shinrai-unlimited-ocr:9010 in ~/.shinrai/product.env.
-      SHINRAI_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-}
-      # Qwen3.5-9B vision fast tier (:8009, TurboQuant KV) — Core document lane.
-      # FAIL-SOFT -> Unlimited-OCR -> deterministic chunks.
-      SHINRAI_QWEN9B_DOC_URL: ${SHINRAI_QWEN9B_DOC_URL:-http://llm-qwen9b:8080/v1}
-      SHINRAI_QWEN9B_DOC_MODEL: ${SHINRAI_QWEN9B_DOC_MODEL:-qwen35-9b-vision}
-      # Doc lane: pixelrag (UOCR+per-page Qwen fusion) | qwen9b | unlimited-ocr | hybrid
-      SHINRAI_DOC_LANE: ${SHINRAI_DOC_LANE:-pixelrag}
-      SHINRAI_PIXELRAG_MAX_PAGES: ${SHINRAI_PIXELRAG_MAX_PAGES:-20}
+      # ocrDocChunks), so a down parser never breaks ingest.
+      SHINRAI_OCR_URL: ${SHINRAI_OCR_URL:-http://shinrai-ovis-ocr:9010}
       # On-prem inference: BE reaches the llama-server genius directly via the
       # host gateway (the sarkaar :8090 AI gateway hangs on OpenAI tool_calls,
       # verified 2026-07-01 — unsuitable for the agentic runtime). Model-name
@@ -83,9 +75,7 @@ services:
       # product's).
       SHINRAI_GENIUS_URL: ${SHINRAI_BE_GENIUS_URL:-http://host.docker.internal:8003/v1}
       SHINRAI_GENIUS_MODEL: ${SHINRAI_GENIUS_MODEL:-shinrai-genius}
-      # Fast/basic lane for BE utility calls (triage · summaries · suggestions).
-      SHINRAI_FASTLANE_URL: ${SHINRAI_BE_FASTLANE_URL:-http://host.docker.internal:8004/v1}
-      SHINRAI_FASTLANE_MODEL: ${SHINRAI_FASTLANE_MODEL:-shinrai-fast}
+      # No separate fast lane: utility calls fall back to the same Gemma genius.
       SHINRAI_ASR_URL: http://asr:8211
       CORS_ORIGIN: https://shinrai.shristyverse.com
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET in deploy/product/.env}
@@ -124,23 +114,21 @@ services:
       gbrain:
         condition: service_healthy
 
-  # Unlimited-OCR doc-processing MCP — SHINRAI-OWNED (baidu/Unlimited-OCR, GPU).
-  # SHINRAI runs its OWN container (not the shared :9010 that Hamro Sarkaar also
-  # uses) so the product owns its doc lane end-to-end. core-be reaches it by
-  # service name (SHINRAI_UNLIMITED_OCR_URL=http://shinrai-unlimited-ocr:9010).
-  # Weights are mounted read-only from the D: drive (no 6GB image layer, zero
-  # runtime egress). Published on host :9011 to avoid the shared :9010.
-  unlimited-ocr:
+  # OvisOCR2 0.9B parser. The 12% vLLM cap prevents it from reserving the GPU
+  # memory needed by the Gemma genius. Runtime is offline with read-only weights.
+  ovis-ocr:
     build:
-      context: ../../projects/shinrai/ingest/unlimited-ocr
-    image: shinrai-unlimited-ocr:latest
-    container_name: shinrai-unlimited-ocr
+      context: ../../projects/shinrai/ingest/ovis-ocr
+    image: shinrai-ovis-ocr:latest
+    container_name: shinrai-ovis-ocr
     restart: unless-stopped
     networks: [shinrai-net, llm-stack-net]
     gpus: all
     ports: ["127.0.0.1:9011:9010"]
     volumes:
-      - ${SHINRAI_UOCR_MODEL_DIR:-/mnt/d/models/unlimited-ocr}:/models/unlimited-ocr:ro
+      - ${SHINRAI_OVIS_OCR_MODEL_DIR:-/mnt/d/models/ovis-ocr2}:/models/ovis-ocr2:ro
+    environment:
+      OVIS_OCR_GPU_MEMORY_UTILIZATION: ${OVIS_OCR_GPU_MEMORY_UTILIZATION:-0.12}
 
   core-fe:
     build:

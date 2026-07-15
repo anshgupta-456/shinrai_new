@@ -106,24 +106,23 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
     "utf8",
   );
 
-  assert.match(llmProxy, /reverse_proxy llm-qwen9b:8080/u);
-  assert.doesNotMatch(llmProxy, /reverse_proxy llm-genius:8080/u);
-  assert.match(compose, /"model":"shinrai\/qwen35-9b-vision"/u);
+  assert.match(llmProxy, /reverse_proxy llm-genius:8080/u);
+  assert.doesNotMatch(llmProxy, /reverse_proxy llm-qwen9b:8080/u);
+  assert.match(compose, /"model":"shinrai\/shinrai-genius"/u);
   assert.match(compose, /"modalities":\{"input":\["text","image"\],"output":\["text"\]\}/u);
-  assert.match(compose, /"limit":\{"context":32768,"output":8192\}/u);
+  assert.match(compose, /"limit":\{"context":262144,"output":16384\}/u);
   assert.match(compose, /"permission":\{"task":"deny","webfetch":"deny","websearch":"deny"\}/u);
   assert.match(deployScript, /up -d --force-recreate --no-deps factory-llm-proxy/u);
-  assert.match(deployScript, /models\?\.\["qwen35-9b-vision"\]/u);
-  assert.match(deployScript, /shinrai\/qwen35-9b-vision/u);
+  assert.match(deployScript, /models\?\.\["shinrai-genius"\]/u);
+  assert.match(deployScript, /shinrai\/shinrai-genius/u);
   assert.match(deployScript, /GET app-config HTTP/u);
   assert.match(deployScript, /PUT app-config HTTP/u);
   assert.match(deployScript, /Factory model selection migration failed/u);
-  assert.doesNotMatch(deployScript, /models\?\.\["shinrai-genius"\]/u);
-  assert.match(editionPatch, /model\.id === 'shinrai\/qwen35-9b-vision'/u);
-  assert.match(editionPatch, /model: 'shinrai\/qwen35-9b-vision'/u);
+  assert.doesNotMatch(deployScript, /qwen35-9b-vision/u);
+  assert.match(editionPatch, /model\.id === 'shinrai\/shinrai-genius'/u);
+  assert.match(editionPatch, /model: 'shinrai\/shinrai-genius'/u);
   assert.match(editionPatch, /SHINRAI Engineering/u);
-  assert.doesNotMatch(editionPatch, /shinrai\/shinrai-genius/u);
-  assert.doesNotMatch(editionPatch, /'shinrai-genius'/u);
+  assert.doesNotMatch(editionPatch, /qwen35-9b-vision/u);
 });
 
 test("Drawing reconstruction keeps vision and skill reads inside trusted roots", () => {

@@ -194,7 +194,7 @@ installed_opencode="$(docker exec shinrai-factory-open-design opencode --version
 
 factory_model_contract="$(docker exec shinrai-factory-open-design node -e '
   const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
-  const model = config.provider?.shinrai?.models?.["qwen35-9b-vision"] || {};
+  const model = config.provider?.shinrai?.models?.["shinrai-genius"] || {};
   process.stdout.write([
     String(model.options?.cache_prompt),
     (model.modalities?.input || []).join(","),
@@ -220,7 +220,7 @@ factory_model_selection="$(docker exec shinrai-factory-open-design node -e '
         ...(current.agentModels || {}),
         opencode: {
           ...(current.agentModels?.opencode || {}),
-          model: "shinrai/qwen35-9b-vision",
+          model: "shinrai/shinrai-genius",
         },
       },
     };
@@ -237,7 +237,7 @@ factory_model_selection="$(docker exec shinrai-factory-open-design node -e '
     process.exit(1);
   });
 ')"
-[[ "$factory_model_selection" == "shinrai/qwen35-9b-vision" ]] || \
+[[ "$factory_model_selection" == "shinrai/shinrai-genius" ]] || \
   die "Factory model selection migration failed: $factory_model_selection"
 
 factory_networks="$(docker inspect shinrai-factory-open-design --format '{{json .NetworkSettings.Networks}}' | node -e '
@@ -285,11 +285,11 @@ model_ids="$(docker exec shinrai-factory-open-design node -e '
       process.exit(1);
     });
 ')"
-[[ ",$model_ids," == *,qwen35-9b-vision,* ]] || \
+[[ ",$model_ids," == *,shinrai-genius,* ]] || \
   die "SHINRAI local model is unavailable through the isolated bridge: $model_ids"
 
 configured_models="$(docker exec shinrai-factory-open-design opencode models 2>/dev/null | sed '/^[[:space:]]*$/d')"
-[[ "$configured_models" == "shinrai/qwen35-9b-vision" ]] || \
+[[ "$configured_models" == "shinrai/shinrai-genius" ]] || \
   die "unexpected OpenCode model catalogue: $configured_models"
 
 for removed_catalogue in \
@@ -456,7 +456,7 @@ factory_surface="$(docker exec shinrai-factory-open-design node -e '
       process.exit(1);
     });
 ')"
-[[ "$factory_surface" == "opencode|shinrai/qwen35-9b-vision|0" ]] || \
+[[ "$factory_surface" == "opencode|shinrai/shinrai-genius|0" ]] || \
   die "unexpected Factory agent/plugin surface: $factory_surface"
 
 if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
