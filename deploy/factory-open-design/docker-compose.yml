@@ -63,6 +63,7 @@ services:
       FACTORY_RAG_URL: http://factory-gbrain:8210
       FACTORY_CAD_URL: http://factory-cad-executor:7470
       FACTORY_CAD_EXECUTOR_TOKEN: ${FACTORY_CAD_EXECUTOR_TOKEN:?set FACTORY_CAD_EXECUTOR_TOKEN}
+      FACTORY_GENIUS_URL: http://factory-llm-proxy:8080/v1
       OPENCODE_CONFIG_CONTENT: >-
         {"model":"shinrai/shinrai-genius","small_model":"shinrai/shinrai-genius","share":"disabled","autoupdate":false,"enabled_providers":["shinrai"],"provider":{"shinrai":{"npm":"@ai-sdk/openai-compatible","name":"SHINRAI Factory Local","options":{"baseURL":"http://factory-llm-proxy:8080/v1","apiKey":"factory-local-on-prem"},"models":{"shinrai-genius":{"name":"SHINRAI Factory Engineering","modalities":{"input":["text","image"],"output":["text"]},"options":{"cache_prompt":true},"limit":{"context":262144,"output":16384}}}}},"permission":{"task":"deny","webfetch":"deny","websearch":"deny"}}
     volumes:
@@ -247,7 +248,7 @@ services:
     volumes: ["${FACTORY_MODEL_ROOT:?set FACTORY_MODEL_ROOT}:/models:ro"]
     command: >-
       -m ${FACTORY_GENIUS_MODEL_PATH:?set FACTORY_GENIUS_MODEL_PATH} --mmproj ${FACTORY_GENIUS_MMPROJ_PATH:?set FACTORY_GENIUS_MMPROJ_PATH}
-      --alias shinrai-genius -ngl 999 -fa on -c ${FACTORY_GENIUS_CONTEXT:-262144} -np ${FACTORY_GENIUS_PARALLEL:-1} --kv-unified --swa-full --no-cache-idle-slots
+      --alias shinrai-genius -ngl 999 -fa on -c ${FACTORY_GENIUS_CONTEXT:-262144} -np ${FACTORY_GENIUS_PARALLEL:-1} --kv-unified --swa-full
       -ctk ${FACTORY_GENIUS_CACHE_TYPE_K:-q8_0} -ctv ${FACTORY_GENIUS_CACHE_TYPE_V:-q4_0} -b 2048 -ub 512 --cache-reuse 256
       --reasoning-budget ${FACTORY_GENIUS_REASONING_BUDGET:-1024} --jinja --metrics --slots -t 6 -tb 6 --host 0.0.0.0 --port 8080
     read_only: true

@@ -24,6 +24,7 @@ DRAWING_REVIEW_TEMPLATE="$REPO/deploy/factory-open-design/skills/shinrai-drawing
 DRAWING_REVIEW_RENDERER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/render-review.mjs"
 DRAWING_PDF_RASTERIZER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/rasterize-pdf.mjs"
 DRAWING_IMAGE_STAGER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/stage-source-image.mjs"
+DRAWING_RECONSTRUCTOR="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs"
 SKILLS_DIR="$REPO/deploy/factory-open-design/skills"
 EXPECTED_SKILLS="shinrai-drawing-reconstruction,shinrai-engineering-review,shinrai-factory-orchestrator,shinrai-parametric-cad"
 MAIL_INTAKE_DIR="$REPO/deploy/factory-open-design/mail-intake"
@@ -51,6 +52,7 @@ git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "repositor
 [[ -f "$DRAWING_REVIEW_RENDERER" ]] || die "drawing review renderer missing: $DRAWING_REVIEW_RENDERER"
 [[ -f "$DRAWING_PDF_RASTERIZER" ]] || die "drawing PDF rasterizer missing: $DRAWING_PDF_RASTERIZER"
 [[ -f "$DRAWING_IMAGE_STAGER" ]] || die "drawing image stager missing: $DRAWING_IMAGE_STAGER"
+[[ -f "$DRAWING_RECONSTRUCTOR" ]] || die "drawing reconstruction runner missing: $DRAWING_RECONSTRUCTOR"
 [[ -d "$SKILLS_DIR" ]] || die "Factory skill directory missing: $SKILLS_DIR"
 source_skills="$(find "$SKILLS_DIR" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | LC_ALL=C sort | paste -sd, -)"
 [[ "$source_skills" == "$EXPECTED_SKILLS" ]] || \
@@ -102,6 +104,8 @@ node --test "$REPO/deploy/factory-open-design/tests/stage-source-image.test.mjs"
   die "drawing source-image tests failed"
 node --test "$REPO/deploy/factory-open-design/tests/render-review.test.mjs" >/dev/null || \
   die "drawing review renderer tests failed"
+node --test "$REPO/deploy/factory-open-design/tests/reconstruct-review.test.mjs" >/dev/null || \
+  die "drawing reconstruction runner tests failed"
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
   -s "$REPO/deploy/factory-open-design/tests" \
   -p 'test_*.py' >/dev/null || \

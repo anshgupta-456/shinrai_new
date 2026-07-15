@@ -176,11 +176,13 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.doesNotMatch(editionPatch, /qwen35-9b-vision/u);
 });
 
-test("Factory reuses the stable multimodal prefix across agent tool steps", () => {
+test("Factory keeps full SWA and exposes the private genius to the bounded runner", () => {
   const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
   assert.match(compose, /"cache_prompt":true/u);
   assert.doesNotMatch(compose, /"cache_prompt":false/u);
-  assert.match(compose, /--kv-unified --swa-full --no-cache-idle-slots/u);
+  assert.match(compose, /--kv-unified --swa-full/u);
+  assert.doesNotMatch(compose, /--no-cache-idle-slots/u);
+  assert.match(compose, /FACTORY_GENIUS_URL: http:\/\/factory-llm-proxy:8080\/v1/u);
   assert.match(deployScript, /stable multimodal tool-loop prefix/u);
 });
 
@@ -200,11 +202,11 @@ test("Drawing reconstruction keeps vision and skill reads inside trusted roots",
     "utf8",
   );
 
-  assert.match(drawingSkill, /exact absolute path `<project-root>\/\.factory\/pages/u);
-  assert.match(drawingSkill, /Never pass `\/\.factory\/\.\.\.` or a relative path/u);
+  assert.match(drawingSkill, /reconstruct-review\.mjs/u);
+  assert.match(drawingSkill, /complete ordered page set to the private SHINRAI Factory genius/u);
   assert.match(drawingSkill, /Do not read `template\.html`, `render-review\.mjs`, or `references\/checklist\.md`/u);
-  assert.match(drawingSkill, /next tool call must write `\.factory\/evidence-ledger\.md`/u);
-  assert.match(drawingSkill, /A successful renderer invocation is the terminal tool call/u);
+  assert.match(drawingSkill, /successful runner invocation as the terminal tool call/u);
+  assert.match(drawingSkill, /legacy multi-turn actions defeat the Factory genius latency boundary/u);
   assert.match(drawingSkill, /Do not read, inspect, list, grep, chmod, rerasterize, rewrite/u);
   assert.match(drawingSkill, /`metadata` must be an array of strings, never an object/u);
   assert.match(drawingSkill, /Never probe or read `\.od-skills`, `\/app\/\.od-skills`/u);
