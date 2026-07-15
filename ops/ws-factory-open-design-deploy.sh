@@ -254,6 +254,13 @@ docker build \
   "$build_context"
 
 docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --build --remove-orphans
+# Caddy can retain stale Docker upstream state when Compose replaces the app or
+# auth gateway without changing the proxy definitions. Recreate both edge hops
+# after their dependencies so a completed deploy is immediately usable.
+docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --force-recreate --no-deps \
+  factory-open-design-proxy
+docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --force-recreate --no-deps \
+  factory-public-edge
 
 installed_opencode="$(docker exec shinrai-factory-open-design opencode --version)"
 [[ "$installed_opencode" == "$OPENCODE_VERSION" ]] || \

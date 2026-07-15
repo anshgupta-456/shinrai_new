@@ -84,6 +84,17 @@ test("Factory deploy requires the mail evidence service to report ready", () => 
   assert.match(deployScript, /mail intake readiness check timed out/u);
 });
 
+test("Factory deploy refreshes both edge hops after dependency replacement", () => {
+  assert.match(
+    deployScript,
+    /up -d --force-recreate --no-deps \\\n+  factory-open-design-proxy/u,
+  );
+  assert.match(
+    deployScript,
+    /up -d --force-recreate --no-deps \\\n+  factory-public-edge/u,
+  );
+});
+
 test("Factory mail storage uses a stable non-root service identity", () => {
   const mailDockerfile = readFileSync(
     join(repoRoot, "deploy", "factory-open-design", "mail-intake", "Dockerfile"),
