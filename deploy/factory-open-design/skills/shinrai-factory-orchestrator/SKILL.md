@@ -32,7 +32,7 @@ Use this as the default coordination skill for Factory work.
 - Never treat a repeated scan, title-block value, envelope dimension, or note as a feature dimension without evidence.
 - Treat `SUS 2B t 3mm`, `t3`, and `板厚3` as nominal sheet-thickness notation. Do not reinterpret handwritten lowercase `t` as `±` without a visible plus/minus glyph and tolerance value.
 - Create only editable review artifacts in Phase 1. Do not create geometry, meshes, STEP, DXF, manufacturing CAD, or quotation output.
-- Issue #22 blocks downstream concept activation until an isolated human-approval signer exists. No chat phrase, local file, or model output is an authorization boundary.
+- No chat phrase, local file, or model output is an authorization boundary. Only direct password re-confirmation through the isolated Factory signer can authorize the deterministic executor, and every generated STEP/STL remains a non-manufacturing draft.
 
 ## Output language
 

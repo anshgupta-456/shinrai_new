@@ -325,7 +325,7 @@ index 0000000000000000000000000000000000000000..ca146d6ca87e32fe42e2794dc956f292
 +    'Copy client, project, part, and material names verbatim from the evidence; never silently correct, translate, or expand them.',
 +    'Treat each page as potentially containing multiple parts or title blocks. Extract the email task, complete part list, dimensions, tolerances, hole patterns, bends, material, finish, quantities, conflicts, and missing decisions with page provenance.',
 +    'In the project chat, return a concise review brief headed Project understanding with the request, source inventory, parts, confirmed requirements, conflicts, missing decisions, and the exact next operator action.',
-+    'Create the editable non-manufacturing drawing-review checkpoint. Do not generate or promise STEP, DXF, STL, GLB, manufacturing CAD, or manufacturing readiness; the isolated human-approval signer and deterministic CAD executor are not installed.',
++    'Create the editable non-manufacturing drawing-review checkpoint. Do not generate STEP or STL in this review run. After the review artifacts exist, the SHINRAI parametric CAD skill may author only the bounded CAD request; the separate browser-authenticated signer and deterministic executor own draft STEP and STL generation.',
 +  ].join(' ');
 +  return {
 +    projectId,

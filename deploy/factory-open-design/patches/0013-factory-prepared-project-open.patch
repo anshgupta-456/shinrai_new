@@ -1,0 +1,83 @@
+diff --git a/apps/web/src/components/FactoryMailView.tsx b/apps/web/src/components/FactoryMailView.tsx
+--- a/apps/web/src/components/FactoryMailView.tsx
++++ b/apps/web/src/components/FactoryMailView.tsx
+@@ -1,6 +1,5 @@
+ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+ import { useI18n } from '../i18n';
+-import { navigate } from '../router';
+ import { Icon } from './Icon';
+ import styles from './FactoryMailView.module.css';
+ 
+@@ -42,6 +41,18 @@
+   path: string;
+ };
+ 
++export function factoryWorkspaceProjectPath(project: Pick<WorkspaceProject, 'id' | 'conversationId'>): string {
++  return `/factory/projects/${encodeURIComponent(project.id)}/conversations/${encodeURIComponent(project.conversationId)}`;
++}
++
++function openWorkspaceProject(project: WorkspaceProject): void {
++  // The mail endpoint creates or updates the project outside App's local
++  // project cache. A full mounted-route load reconciles the durable project
++  // before ProjectView mounts; an in-app navigation can race the stale cache
++  // and leave a dead "Untitled" workspace tab.
++  window.location.assign(factoryWorkspaceProjectPath(project));
++}
++
+ type MailStatus = {
+   messageCount: number;
+   newCount: number;
+@@ -393,12 +404,7 @@
+     } catch {
+       // The prepared project and prompt remain available when storage is disabled.
+     }
+-    navigate({
+-      kind: 'project',
+-      projectId: payload.workspaceProject.id,
+-      conversationId: payload.workspaceProject.conversationId,
+-      fileName: null,
+-    });
++    openWorkspaceProject(payload.workspaceProject);
+   };
+ 
+   const fileToProject = async () => {
+@@ -481,12 +487,7 @@
+           } catch {
+             // The project is still durable and can be opened from the filed message.
+           }
+-          navigate({
+-            kind: 'project',
+-            projectId: promoted.workspaceProject.id,
+-            conversationId: promoted.workspaceProject.conversationId,
+-            fileName: null,
+-          });
++          openWorkspaceProject(promoted.workspaceProject);
+           return;
+         }
+       }
+diff --git a/apps/web/tests/components/FactoryMailView.test.tsx b/apps/web/tests/components/FactoryMailView.test.tsx
+--- a/apps/web/tests/components/FactoryMailView.test.tsx
++++ b/apps/web/tests/components/FactoryMailView.test.tsx
+@@ -2,7 +2,7 @@
+ 
+ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+ import { afterEach, describe, expect, it, vi } from 'vitest';
+-import { FactoryMailView } from '../../src/components/FactoryMailView';
++import { FactoryMailView, factoryWorkspaceProjectPath } from '../../src/components/FactoryMailView';
+ import { I18nProvider } from '../../src/i18n';
+ 
+ const summary = {
+@@ -267,6 +267,13 @@
+ });
+ 
+ describe('FactoryMailView', () => {
++  it('builds an encoded mounted route for a prepared Factory project', () => {
++    expect(factoryWorkspaceProjectPath({
++      id: 'factory/project 1',
++      conversationId: 'factory conversation/1',
++    })).toBe('/factory/projects/factory%2Fproject%201/conversations/factory%20conversation%2F1');
++  });
++
+   it('renders a compact evidence inbox and exact attachment links', async () => {
+     installFetch();
+     render(

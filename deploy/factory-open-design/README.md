@@ -83,13 +83,14 @@ English or Japanese UI language and provides browser-local revise, reject, and
 reset controls only. Those controls do not persist or imply human authorization.
 Every output remains editable and explicitly non-manufacturing.
 
-Downstream concept activation and human-decision persistence are disabled.
-Issue #22 must provide an isolated human-approval signer before either can be
-reintroduced; the agent process, project filesystem, chat text, and UI contain
-no authorization path in this baseline.
+The isolated Factory credential authority now provides the Issue #22 approval
+boundary. Plain chat confirmation is insufficient: the operator must re-enter
+the Factory password, and the approval is bound to the project, CAD-request
+hash, and review-evidence hash before the deterministic executor can create
+draft STEP/STL artifacts. Manufacturing export remains disabled.
 
 The runtime image then adds OpenCode `1.17.18` for local design-agent runs and
-replaces the upstream skill catalogue with the three reviewed skills under
+replaces the upstream skill catalogue with the four reviewed skills under
 `skills/`. The runtime also removes bundled marketplace plugins, generic design
 systems, media prompt templates, craft packs, and community pets. OpenCode
 state and generated projects remain in the isolated `/app/.od` volume.

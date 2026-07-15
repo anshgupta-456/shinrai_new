@@ -23,6 +23,7 @@ const editionPatches = [
   "0010-factory-terminal-status.patch",
   "0011-factory-dependency-security.patch",
   "0012-factory-genius-cad.patch",
+  "0013-factory-prepared-project-open.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -57,6 +58,11 @@ test("Factory deploy attests active bundled skill source and exact content", () 
 test("Factory deploy contract excludes retired forgeable 3D concept activation", () => {
   assert.doesNotMatch(deployScript, /shinrai-3d-concept-review/u);
   assert.doesNotMatch(deployScript, /the only Phase 1 geometry action you may offer is `3D concept review`/u);
+  for (const skill of ["shinrai-drawing-reconstruction", "shinrai-factory-orchestrator"]) {
+    const body = readFileSync(join(repoRoot, "deploy", "factory-open-design", "skills", skill, "SKILL.md"), "utf8");
+    assert.doesNotMatch(body, /signer exists|no authorization path in this baseline/u);
+    assert.match(body, /isolated Factory signer|isolated browser signer/u);
+  }
 });
 
 test("Factory Knowledge Vault projection is present and approval-gated", () => {
