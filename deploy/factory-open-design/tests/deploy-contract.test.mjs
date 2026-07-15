@@ -99,8 +99,8 @@ test("Factory ingress and credentials are self-contained under the /factory moun
   assert.match(caddy, /@factory_entry_session \{[\s\S]*path \/factory \/factory\/[\s\S]*header Cookie "\*__Secure-shinrai-factory-session=\*"/u);
 
 	assert.match(caddy, /@factory_auth_routes path \/factory\/login \/factory\/session \/factory\/logout \/factory\/cad-approval/u);
-	assert.match(caddy, /@factory_entry path \/factory \/factory\/[\s\S]*redir \/factory\/login 302/u);
-	assert.match(caddy, /@factory_workspace path \/factory\/\*[\s\S]*redir \/factory\/login 302/u);
+	assert.match(caddy, /@factory_entry path \/factory \/factory\/[\s\S]*redir \* \/factory\/login 302/u);
+	assert.match(caddy, /@factory_workspace path \/factory\/\*[\s\S]*redir \* \/factory\/login 302/u);
 	assert.match(caddy, /@factory_internal path \/factory\/_next\/\* \/factory\/api\/\* \/factory\/artifacts\/\* \/factory\/frames\/\* \/factory\/app-icon\.png \/factory\/agent-icons\/\* \/factory\/remixicon\.woff2/u);
   assert.match(caddy, /handle @factory_internal/u);
   assert.match(caddy, /uri strip_prefix \/factory/u);

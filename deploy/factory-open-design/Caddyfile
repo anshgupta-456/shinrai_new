@@ -8,7 +8,9 @@
 
 	@factory_host_root path /
 	handle @factory_host_root {
-		redir /factory/ 302
+		# Explicit wildcard avoids Caddy interpreting a leading slash as the
+		# directive's optional inline matcher and emitting Location: 302.
+		redir * /factory/ 302
 	}
 
 	# Login and session validation are Factory-local.  No Core query-token bridge
@@ -41,7 +43,7 @@
 
 	@factory_entry path /factory /factory/
 	handle @factory_entry {
-		redir /factory/login 302
+		redir * /factory/login 302
 	}
 
 	# Assets and APIs are always auth-gated and fail closed as 401; redirects for
@@ -81,7 +83,7 @@
 
 	@factory_workspace path /factory/*
 	handle @factory_workspace {
-		redir /factory/login 302
+		redir * /factory/login 302
 	}
 
 	respond "not found" 404
