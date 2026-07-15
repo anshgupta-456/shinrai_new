@@ -101,7 +101,9 @@ services:
       FACTORY_CAD_APPROVAL_SIGNING_KEY_FILE: /run/secrets/factory/cad-approval-signing-key
       FACTORY_CAD_VERIFY_TOKEN: ${FACTORY_CAD_VERIFY_TOKEN:?set FACTORY_CAD_VERIFY_TOKEN}
       FACTORY_AUTH_ORIGIN: ${FACTORY_AUTH_ORIGIN:?set FACTORY_AUTH_ORIGIN}
-      FACTORY_AUTH_SESSION_SECONDS: ${FACTORY_AUTH_SESSION_SECONDS:-900}
+      # Engineering review and on-prem genius turns can exceed 15 minutes.
+      # CAD still requires a separate password re-confirmation at generation.
+      FACTORY_AUTH_SESSION_SECONDS: ${FACTORY_AUTH_SESSION_SECONDS:-14400}
     volumes:
       - factory-auth-data:/data
       - ${FACTORY_AUTH_SECRETS_DIR:?set FACTORY_AUTH_SECRETS_DIR}:/run/secrets/factory:ro

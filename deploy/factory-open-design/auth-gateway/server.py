@@ -99,7 +99,7 @@ class FactoryAuth:
         self.cad_verify_token = required_env("FACTORY_CAD_VERIFY_TOKEN")
         bootstrap_password = _secret_file("FACTORY_AUTH_OPERATOR_PASSWORD_FILE")
         self.operator_email = _normalize_email(required_env("FACTORY_AUTH_OPERATOR_EMAIL"))
-        raw_seconds = int(os.environ.get("FACTORY_AUTH_SESSION_SECONDS", "900"))
+        raw_seconds = int(os.environ.get("FACTORY_AUTH_SESSION_SECONDS", "14400"))
         if not SESSION_SECONDS_MIN <= raw_seconds <= SESSION_SECONDS_MAX:
             raise RuntimeError("FACTORY_AUTH_SESSION_SECONDS must be 300..43200")
         self.session_seconds = raw_seconds
