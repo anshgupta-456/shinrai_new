@@ -8,6 +8,33 @@
 	# bundles and API routes below the public mount from root-relative paths.
 	# Only strip those non-document requests: stripping the entry document makes
 	# Open Design redirect back to /factory, where Core's launcher catches it.
+	# Cloudflare's remotely managed catch-all currently reaches Core before its
+	# path-specific Factory route. Next's authenticated external rewrite consumes
+	# the protected cookie matcher as this internal query parameter. Translate it
+	# back to a cookie for the isolated gateway, then remove it before the Factory
+	# daemon sees the request.
+	@factory_entry_core_rewrite {
+		path /factory /factory/
+		query Secureshinraifactorysession=*
+	}
+	handle @factory_entry_core_rewrite {
+		route {
+			vars factory_session_token {query.Secureshinraifactorysession}
+			uri query -Secureshinraifactorysession
+
+			forward_auth factory-auth-gateway:7461 {
+				uri /auth
+				header_up Cookie "__Secure-shinrai-factory-session={http.vars.factory_session_token}"
+				copy_headers X-Shinrai-Operator
+			}
+
+			reverse_proxy factory-open-design:7456 {
+				header_up Authorization "Bearer {$OD_API_TOKEN}"
+				flush_interval -1
+			}
+		}
+	}
+
 	@factory_entry_session {
 		path /factory /factory/
 		header Cookie "*__Secure-shinrai-factory-session=*"
