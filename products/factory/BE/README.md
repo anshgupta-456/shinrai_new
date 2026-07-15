@@ -1,6 +1,6 @@
 # Factory BE
 
-Owned surface: Factory authentication, mailbox intake, relational project
+Owned surface: Factory-local authentication, mailbox intake, relational project
 catalog, immutable evidence, promotion journal, and audit APIs.
 
 - Auth gateway: `deploy/factory-open-design/auth-gateway/`

@@ -1,0 +1,589 @@
+diff --git a/apps/daemon/src/factory-cad-routes.ts b/apps/daemon/src/factory-cad-routes.ts
+new file mode 100644
+index 0000000..082edc2
+--- /dev/null
++++ b/apps/daemon/src/factory-cad-routes.ts
+@@ -0,0 +1,119 @@
++import { createHash } from 'node:crypto';
++import type { Express } from 'express';
++
++const CAD_REQUEST_PATH = '.factory/cad-request.json';
++const EVIDENCE_PATHS = ['project-intake.json', '.factory/review-data.json', '.factory/evidence-ledger.md'] as const;
++const MAX_CAD_BYTES = 64 * 1024 * 1024;
++
++type ProjectRecord = { metadata?: Record<string, unknown> | null };
++type ProjectFile = { buffer: Buffer };
++
++export type FactoryCadRouteOptions = {
++  cadBaseUrl: string;
++  executorToken: string;
++  getProject: (id: string) => ProjectRecord | undefined;
++  readFile: (projectId: string, path: string, metadata?: Record<string, unknown> | null) => Promise<ProjectFile>;
++  writeFile: (projectId: string, path: string, body: Buffer, metadata?: Record<string, unknown> | null) => Promise<unknown>;
++};
++
++function canonical(value: unknown): string {
++  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
++  if (value && typeof value === 'object') {
++    return `{${Object.entries(value as Record<string, unknown>)
++      .sort(([left], [right]) => left.localeCompare(right))
++      .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(',')}}`;
++  }
++  return JSON.stringify(value);
++}
++
++function hash(bytes: Buffer | string): string {
++  return createHash('sha256').update(bytes).digest('hex');
++}
++
++function decodeArtifact(value: unknown, name: string): Buffer {
++  if (typeof value !== 'string' || !value || value.length > Math.ceil(MAX_CAD_BYTES * 4 / 3) + 4 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(value)) {
++    throw new Error(`${name} payload is invalid`);
++  }
++  const result = Buffer.from(value, 'base64');
++  if (!result.length || result.length > MAX_CAD_BYTES || result.toString('base64') !== value) {
++    throw new Error(`${name} payload is invalid`);
++  }
++  return result;
++}
++
++export async function buildFactoryCadChallenge(projectId: string, options: FactoryCadRouteOptions) {
++  const project = options.getProject(projectId);
++  if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
++  try {
++    const requestFile = await options.readFile(projectId, CAD_REQUEST_PATH, project.metadata);
++    const request = JSON.parse(requestFile.buffer.toString('utf8')) as unknown;
++    const requestSha256 = hash(canonical(request));
++    const evidence = [];
++    for (const path of EVIDENCE_PATHS) {
++      const file = await options.readFile(projectId, path, project.metadata);
++      evidence.push({ path, sha256: hash(file.buffer) });
++    }
++    return {
++      projectId,
++      request,
++      requestSha256,
++      evidenceSha256: hash(canonical(evidence)),
++      evidence,
++    };
++  } catch (error) {
++    if ((error as { status?: number }).status === 404) throw error;
++    throw Object.assign(new Error('CAD request requires the request, intake, review data, and evidence ledger'), { status: 409 });
++  }
++}
++
++export function registerFactoryCadRoutes(app: Express, options: FactoryCadRouteOptions): void {
++  app.get('/api/factory/cad/projects/:id/challenge', async (req, res) => {
++    try {
++      res.json(await buildFactoryCadChallenge(req.params.id, options));
++    } catch (error) {
++      res.status((error as { status?: number }).status ?? 500).json({ error: (error as Error).message });
++    }
++  });
++
++  app.post('/api/factory/cad/projects/:id/generate', async (req, res) => {
++    try {
++      if (!options.executorToken) throw Object.assign(new Error('CAD executor is not configured'), { status: 503 });
++      const approvalToken = req.body?.approvalToken;
++      if (typeof approvalToken !== 'string' || !approvalToken || approvalToken.length > 4096) {
++        throw Object.assign(new Error('approval token is required'), { status: 422 });
++      }
++      const challenge = await buildFactoryCadChallenge(req.params.id, options);
++      const response = await fetch(`${options.cadBaseUrl.replace(/\/$/u, '')}/v1/generate`, {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json', 'X-Shinrai-CAD-Executor': options.executorToken },
++        body: JSON.stringify({ ...challenge, approvalToken }),
++        signal: AbortSignal.timeout(120_000),
++      });
++      const payload = await response.json().catch(() => null) as Record<string, unknown> | null;
++      if (!response.ok || !payload) {
++        throw Object.assign(new Error(typeof payload?.error === 'string' ? payload.error : 'CAD executor rejected the request'), { status: response.status || 502 });
++      }
++      const step = decodeArtifact(payload.stepBase64, 'STEP');
++      const stl = decodeArtifact(payload.stlBase64, 'STL');
++      if (!step.subarray(0, 12).equals(Buffer.from('ISO-10303-21'))) throw new Error('STEP payload is invalid');
++      const project = options.getProject(req.params.id);
++      if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
++      const generatedAt = new Date().toISOString();
++      const verification = {
++        schemaVersion: 1,
++        status: 'draft_non_manufacturing',
++        manufacturingExport: 'blocked',
++        generatedAt,
++        requestSha256: challenge.requestSha256,
++        evidenceSha256: challenge.evidenceSha256,
++        ...(typeof payload.verification === 'object' && payload.verification ? payload.verification : {}),
++      };
++      await options.writeFile(req.params.id, '04-cad/model.step', step, project.metadata);
++      await options.writeFile(req.params.id, '04-cad/model.stl', stl, project.metadata);
++      await options.writeFile(req.params.id, '04-cad/verification.json', Buffer.from(`${JSON.stringify(verification, null, 2)}\n`), project.metadata);
++      res.status(201).json({ ok: true, files: ['04-cad/model.step', '04-cad/model.stl', '04-cad/verification.json'], verification });
++    } catch (error) {
++      res.status((error as { status?: number }).status ?? 500).json({ error: (error as Error).message });
++    }
++  });
++}
+diff --git a/apps/daemon/src/factory-execution.ts b/apps/daemon/src/factory-execution.ts
+index 8c7e2fd..54b9ea0 100644
+--- a/apps/daemon/src/factory-execution.ts
++++ b/apps/daemon/src/factory-execution.ts
+@@ -7,10 +7,9 @@ export const FACTORY_EXECUTION_CONTRACT = [
+   '- For attached source documents, read every page in order before presenting findings.',
+   '- In drawing reconstruction, the next actions after the final vision read are ledger write, review-data JSON write, and renderer execution. Do not summarize before all three outputs exist.',
+   '- Ask the operator only when a genuine engineering decision remains after the available source and tools have been exhausted.',
+-  '- Phase 1 is non-manufacturing and has no human-authorization signer. Do not create downstream geometry or persist a human decision.',
+-  '- Treat project-intake.json gates as authoritative. While humanConfirmation is required, parametricCad is blocked, or manufacturingExport is blocked, never say that CAD, STEP, DXF, manufacturing output, or readiness is ready, approved, confirmed, or available to generate.',
+-  '- Plain chat assent such as "yes", "do it", "proceed", or similar text is not a signed engineering confirmation and cannot change any project gate.',
+-  '- Specifications and BOM notes created before isolated human approval are draft review aids only. Label them pending review and never present them as CAD-ready inputs.',
++  '- Parametric CAD is a bounded non-manufacturing draft. The agent may write only .factory/cad-request.json; it must never write executable CAD code or directly create STEP/STL.',
++  '- Only the isolated browser-authenticated signer and deterministic CAD executor may authorize and create STEP/STL. Plain chat assent can never substitute for that approval.',
++  '- Manufacturing export remains blocked after CAD generation. Never call the draft manufacturing-ready, final, released, or quote-ready.',
+   '- Do not claim success, source coverage, or persistence that did not occur.',
+ ].join('\n');
+
+@@ -26,6 +25,7 @@ export const FACTORY_AUTO_CONTINUATION_INSTRUCTION = [
+ ].join(' ');
+
+ export const FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID = 'shinrai-drawing-reconstruction';
++export const FACTORY_PARAMETRIC_CAD_SKILL_ID = 'shinrai-parametric-cad';
+
+ const FACTORY_REVIEW_DATA_PATH = '.factory/review-data.json';
+ const FACTORY_EVIDENCE_LEDGER_PATH = '.factory/evidence-ledger.md';
+@@ -91,6 +91,7 @@ export function requiredFactoryArtifactNames(
+   skillId: string | null | undefined,
+   attachments: readonly string[],
+ ): string[] {
++  if (skillId === FACTORY_PARAMETRIC_CAD_SKILL_ID) return ['.factory/cad-request.json'];
+   if (skillId !== FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID) return [];
+
+   const names = new Set<string>();
+diff --git a/apps/daemon/src/factory-skills.ts b/apps/daemon/src/factory-skills.ts
+index f3c87cd..05dac6b 100644
+--- a/apps/daemon/src/factory-skills.ts
++++ b/apps/daemon/src/factory-skills.ts
+@@ -4,6 +4,7 @@ export const FACTORY_RESERVED_SKILL_IDS = Object.freeze([
+   'shinrai-drawing-reconstruction',
+   'shinrai-engineering-review',
+   'shinrai-factory-orchestrator',
++  'shinrai-parametric-cad',
+ ] as const);
+
+ export type FactoryReservedSkill = SkillInfo & {
+@@ -12,7 +13,7 @@ export type FactoryReservedSkill = SkillInfo & {
+ };
+
+ /**
+- * Factory has exactly three SHINRAI-owned skills. Deliberately read only the
++ * Factory has exactly four SHINRAI-owned skills. Deliberately read only the
+  * immutable image layer: a writable /app/.od/skills entry must never shadow,
+  * replace, or augment this catalogue.
+  */
+diff --git a/apps/daemon/src/server.ts b/apps/daemon/src/server.ts
+index 4688d18..85f9532 100644
+--- a/apps/daemon/src/server.ts
++++ b/apps/daemon/src/server.ts
+@@ -10,6 +10,7 @@ import type {
+ import express from 'express';
+ import multer from 'multer';
+ import { registerFactoryMailRoutes } from './factory-mail-routes.js';
++import { registerFactoryCadRoutes } from './factory-cad-routes.js';
+ import { buildFactoryPreparedProject } from './factory-project-preparation.js';
+ import { materializeFactoryReviewArtifact } from './factory-review-materializer.js';
+ import JSZip from 'jszip';
+@@ -2960,6 +2961,13 @@ export async function startServer({
+     validation: validationDeps,
+   });
+   if (factoryEdition) {
++    registerFactoryCadRoutes(app, {
++      cadBaseUrl: process.env.FACTORY_CAD_URL ?? 'http://factory-cad-executor:7470',
++      executorToken: process.env.FACTORY_CAD_EXECUTOR_TOKEN ?? '',
++      getProject: (projectId) => getProject(db, projectId),
++      readFile: (projectId, filePath, metadata) => readProjectFile(PROJECTS_DIR, projectId, filePath, metadata),
++      writeFile: (projectId, filePath, body, metadata) => writeProjectFile(PROJECTS_DIR, projectId, filePath, body, { overwrite: true }, metadata),
++    });
+     registerFactoryMailRoutes(app, {
+       mailBaseUrl: process.env.FACTORY_MAIL_URL ?? 'http://factory-mail-intake:7460',
+       internalToken: process.env.FACTORY_MAIL_INTERNAL_TOKEN ?? '',
+diff --git a/apps/daemon/tests/factory-cad-routes.test.ts b/apps/daemon/tests/factory-cad-routes.test.ts
+new file mode 100644
+index 0000000..e6948d6
+--- /dev/null
++++ b/apps/daemon/tests/factory-cad-routes.test.ts
+@@ -0,0 +1,36 @@
++import { describe, expect, it } from 'vitest';
++import { buildFactoryCadChallenge } from '../src/factory-cad-routes.js';
++
++describe('Factory CAD challenge', () => {
++  it('binds the genius request and every required evidence artifact', async () => {
++    const files = new Map([
++      ['.factory/cad-request.json', Buffer.from('{"units":"mm","schemaVersion":1}')],
++      ['project-intake.json', Buffer.from('intake')],
++      ['.factory/review-data.json', Buffer.from('review')],
++      ['.factory/evidence-ledger.md', Buffer.from('evidence')],
++    ]);
++    const options = {
++      cadBaseUrl: 'http://cad', executorToken: 'token',
++      getProject: () => ({ metadata: { factory: true } }),
++      readFile: async (_projectId: string, path: string) => {
++        const buffer = files.get(path);
++        if (!buffer) throw new Error('missing');
++        return { buffer };
++      },
++      writeFile: async () => undefined,
++    };
++    const first = await buildFactoryCadChallenge('project-1', options);
++    files.set('.factory/evidence-ledger.md', Buffer.from('changed'));
++    const second = await buildFactoryCadChallenge('project-1', options);
++    expect(first.requestSha256).toBe(second.requestSha256);
++    expect(first.evidenceSha256).not.toBe(second.evidenceSha256);
++    expect(first.evidence).toHaveLength(3);
++  });
++
++  it('fails closed when a required artifact is missing', async () => {
++    await expect(buildFactoryCadChallenge('project-1', {
++      cadBaseUrl: 'http://cad', executorToken: 'token', getProject: () => ({}),
++      readFile: async () => { throw new Error('missing'); }, writeFile: async () => undefined,
++    })).rejects.toMatchObject({ status: 409 });
++  });
++});
+diff --git a/apps/daemon/tests/factory-execution.test.ts b/apps/daemon/tests/factory-execution.test.ts
+index cdce1ff..4366da8 100644
+--- a/apps/daemon/tests/factory-execution.test.ts
++++ b/apps/daemon/tests/factory-execution.test.ts
+@@ -10,6 +10,7 @@ import {
+ const {
+   FACTORY_AUTO_CONTINUATION_INSTRUCTION,
+   FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++  FACTORY_PARAMETRIC_CAD_SKILL_ID,
+   effectiveFactoryExecutionSkillId,
+   FACTORY_EXECUTION_CONTRACT,
+   requiredFactoryArtifactNames,
+@@ -28,10 +29,9 @@ describe('Factory execution boundary', () => {
+     expect(FACTORY_EXECUTION_CONTRACT).toContain('read every page in order');
+     expect(FACTORY_EXECUTION_CONTRACT).toContain('editable review artifact');
+     expect(FACTORY_EXECUTION_CONTRACT).toContain('non-manufacturing');
+-    expect(FACTORY_EXECUTION_CONTRACT).toContain('has no human-authorization signer');
+-    expect(FACTORY_EXECUTION_CONTRACT).toContain('project-intake.json gates as authoritative');
++    expect(FACTORY_EXECUTION_CONTRACT).toContain('isolated browser-authenticated signer');
+     expect(FACTORY_EXECUTION_CONTRACT).toContain('Plain chat assent');
+-    expect(FACTORY_EXECUTION_CONTRACT).toContain('draft review aids only');
++    expect(FACTORY_EXECUTION_CONTRACT).toContain('Manufacturing export remains blocked');
+     expect(FACTORY_EXECUTION_CONTRACT).toContain('ledger write, review-data JSON write, and renderer execution');
+     expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('.factory/evidence-ledger.md');
+     expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('.factory/review-data.json');
+@@ -52,7 +52,7 @@ describe('Factory execution boundary', () => {
+     );
+   });
+
+-  it('exports no concept workflow, signing key loader, or decision-mint gate', () => {
++  it('exports no retired concept workflow or in-agent decision-mint gate', () => {
+     expect(factoryExecution).not.toHaveProperty('FACTORY_3D_CONCEPT_REVIEW_SKILL_ID');
+     expect(factoryExecution).not.toHaveProperty('loadFactoryReviewConfirmationKey');
+     expect(factoryExecution).not.toHaveProperty('isExplicitFactoryReviewConfirmation');
+@@ -124,6 +124,7 @@ describe('Factory execution boundary', () => {
+       'b-drawing-review.html',
+     ]);
+     expect(requiredFactoryArtifactNames('shinrai-engineering-review', ['/project/a.pdf'])).toEqual([]);
++    expect(requiredFactoryArtifactNames(FACTORY_PARAMETRIC_CAD_SKILL_ID, [])).toEqual(['.factory/cad-request.json']);
+   });
+ });
+
+diff --git a/apps/daemon/tests/factory-skills-immutability.test.ts b/apps/daemon/tests/factory-skills-immutability.test.ts
+index 9e38a0f..cf599f9 100644
+--- a/apps/daemon/tests/factory-skills-immutability.test.ts
++++ b/apps/daemon/tests/factory-skills-immutability.test.ts
+@@ -49,7 +49,7 @@ describe('Factory reserved skills', () => {
+
+     const resolved = await listFactoryReservedSkills(bundledSkillsDir);
+     expect(resolved.map((skill) => skill.id)).toEqual([...FACTORY_RESERVED_SKILL_IDS]);
+-    expect(resolved).toHaveLength(3);
++    expect(resolved).toHaveLength(4);
+     for (const skill of resolved) {
+       const raw = fs.readFileSync(path.join(bundledSkillsDir, skill.id, 'SKILL.md'));
+       expect(skill.source).toBe('built-in');
+diff --git a/apps/web/src/components/FactoryHomeView.tsx b/apps/web/src/components/FactoryHomeView.tsx
+index 0049d46..01fcb6a 100644
+--- a/apps/web/src/components/FactoryHomeView.tsx
++++ b/apps/web/src/components/FactoryHomeView.tsx
+@@ -8,7 +8,7 @@ import type { PluginLoopSubmit } from './PluginLoopHome';
+ import { RecentProjectsStrip } from './RecentProjectsStrip';
+ import styles from './FactoryHomeView.module.css';
+
+-export type FactoryWorkflowId = 'drawing' | 'workspace' | 'review';
++export type FactoryWorkflowId = 'drawing' | 'workspace' | 'review' | 'cad';
+
+ export interface FactoryWorkflow {
+   id: FactoryWorkflowId;
+@@ -47,6 +47,19 @@ export const FACTORY_WORKFLOWS: readonly FactoryWorkflow[] = [
+     },
+     promptPrefix: 'Create a traceable, non-manufacturing SHINRAI Factory review job. Separate evidence, requirements, assumptions, unresolved decisions, and editable artifacts.',
+   },
++  {
++    id: 'cad',
++    icon: 'blocks',
++    projectKind: 'prototype',
++    skillId: 'shinrai-parametric-cad',
++    label: { en: 'Parametric 3D CAD', ja: 'パラメトリック3D CAD' },
++    placeholder: {
++      en: 'Create a bounded parametric CAD request from confirmed drawing evidence…',
++      ja: '確認済みの図面根拠から制約付きCADリクエストを作成…',
++    },
++    promptPrefix: 'Use the complete drawing review and evidence ledger to create a constrained .factory/cad-request.json. Never write executable geometry code. Leave unresolved engineering decisions explicit; only the separate operator signer may authorize deterministic STEP/STL generation.',
++    metadataIntent: 'document',
++  },
+   {
+     id: 'review',
+     icon: 'check',
+diff --git a/apps/web/src/components/FactoryProjectStages.module.css b/apps/web/src/components/FactoryProjectStages.module.css
+index ee78a97..04f0bf9 100644
+--- a/apps/web/src/components/FactoryProjectStages.module.css
++++ b/apps/web/src/components/FactoryProjectStages.module.css
+@@ -53,6 +53,14 @@
+   white-space: nowrap;
+ }
+
++.approval { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 11px; }
++.approveButton { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-panel); color: var(--text-strong); font: inherit; font-weight: 650; cursor: pointer; }
++.approveButton:disabled { cursor: wait; opacity: .55; }
++.passwordLabel { display: flex; align-items: center; gap: 6px; color: var(--text-muted); }
++.passwordLabel input { width: 150px; min-height: 30px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--text-strong); padding: 4px 7px; }
++.boundary { color: var(--text-muted); }
++.error { color: var(--danger, #b42318); }
++
+ @media (max-width: 720px) {
+   .root {
+     grid-template-columns: repeat(3, 34px);
+@@ -70,3 +78,4 @@
+
+   .label { display: none; }
+ }
++.wrapper { display: flex; flex-direction: column; gap: 5px; }
+diff --git a/apps/web/src/components/FactoryProjectStages.tsx b/apps/web/src/components/FactoryProjectStages.tsx
+index 8e95894..48ad8b2 100644
+--- a/apps/web/src/components/FactoryProjectStages.tsx
++++ b/apps/web/src/components/FactoryProjectStages.tsx
+@@ -1,3 +1,4 @@
++import { useEffect, useState } from 'react';
+ import type { ProjectFile } from '../types';
+ import { Icon } from './Icon';
+ import styles from './FactoryProjectStages.module.css';
+@@ -6,15 +7,22 @@ type Props = {
+   files: ProjectFile[];
+   activeFileName: string | null;
+   locale: string;
++  projectId: string;
+   onOpenFile: (name: string) => void;
++  onGenerated: () => Promise<unknown>;
+ };
+
+ function filePath(file: ProjectFile): string {
+   return file.path || file.name;
+ }
+
+-export function FactoryProjectStages({ files, activeFileName, locale, onOpenFile }: Props) {
++export function FactoryProjectStages({ files, activeFileName, locale, projectId, onOpenFile, onGenerated }: Props) {
+   const ja = locale === 'ja';
++  const [password, setPassword] = useState('');
++  const [approving, setApproving] = useState(false);
++  const [approvalOpen, setApprovalOpen] = useState(false);
++  const [error, setError] = useState<string | null>(null);
++  const [cadRequestReady, setCadRequestReady] = useState(false);
+   const paths = files.map(filePath);
+   const source = paths.find((path) => path === 'intake-summary.md')
+     ?? paths.find((path) => path.startsWith('01-source/'))
+@@ -30,7 +38,64 @@ export function FactoryProjectStages({ files, activeFileName, locale, onOpenFile
+     { key: 'extract', label: ja ? '抽出・確認' : 'Extract & confirm', icon: 'check' as const, target: extraction },
+     { key: 'cad', label: '3D CAD', icon: 'blocks' as const, target: cadVerification ? cad : null },
+   ];
++  useEffect(() => {
++    if (cadVerification) {
++      setCadRequestReady(false);
++      return undefined;
++    }
++    const controller = new AbortController();
++    const check = () => fetch(`/api/factory/cad/projects/${encodeURIComponent(projectId)}/challenge`, {
++      cache: 'no-store',
++      signal: controller.signal,
++    }).then((response) => {
++      if (!controller.signal.aborted) setCadRequestReady(response.ok);
++    }).catch(() => {
++      if (!controller.signal.aborted) setCadRequestReady(false);
++    });
++    void check();
++    const interval = window.setInterval(() => void check(), 3_000);
++    return () => {
++      controller.abort();
++      window.clearInterval(interval);
++    };
++  }, [cadVerification, projectId]);
++  const generateCad = async () => {
++    if (!password || approving) return;
++    setApproving(true);
++    setError(null);
++    try {
++      const challengeResponse = await fetch(`/api/factory/cad/projects/${encodeURIComponent(projectId)}/challenge`, { cache: 'no-store' });
++      const challenge = await challengeResponse.json() as { projectId?: string; requestSha256?: string; evidenceSha256?: string; error?: string };
++      if (!challengeResponse.ok) throw new Error(challenge.error || 'CAD challenge failed');
++      const approvalResponse = await fetch('/factory/cad-approval', {
++        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
++        body: JSON.stringify({
++          projectId: challenge.projectId,
++          requestSha256: challenge.requestSha256,
++          evidenceSha256: challenge.evidenceSha256,
++          password,
++        }),
++      });
++      const approval = await approvalResponse.json() as { approvalToken?: string; error?: string };
++      if (!approvalResponse.ok || !approval.approvalToken) throw new Error(approval.error || 'Approval failed');
++      const generationResponse = await fetch(`/api/factory/cad/projects/${encodeURIComponent(projectId)}/generate`, {
++        method: 'POST', headers: { 'Content-Type': 'application/json' },
++        body: JSON.stringify({ approvalToken: approval.approvalToken }),
++      });
++      const generation = await generationResponse.json() as { error?: string };
++      if (!generationResponse.ok) throw new Error(generation.error || 'CAD generation failed');
++      setPassword('');
++      setApprovalOpen(false);
++      await onGenerated();
++      onOpenFile('04-cad/verification.json');
++    } catch (reason) {
++      setError(reason instanceof Error ? reason.message : 'CAD generation failed');
++    } finally {
++      setApproving(false);
++    }
++  };
+   return (
++    <div className={styles.wrapper}>
+     <div className={styles.root} role="tablist" aria-label={ja ? '案件ワークフロー' : 'Project workflow'}>
+       {stages.map((stage) => (
+         <button
+@@ -50,5 +115,27 @@ export function FactoryProjectStages({ files, activeFileName, locale, onOpenFile
+         </button>
+       ))}
+     </div>
++    {cadRequestReady && !cadVerification ? (
++      <div className={styles.approval}>
++        {!approvalOpen ? (
++          <button type="button" className={styles.approveButton} onClick={() => setApprovalOpen(true)}>
++            <Icon name="blocks" size={14} /> {ja ? '3D CADを承認・生成' : 'Approve & generate 3D CAD'}
++          </button>
++        ) : (
++          <>
++            <label className={styles.passwordLabel}>
++              <span>{ja ? 'パスワード再入力' : 'Re-enter operator password'}</span>
++              <input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={approving} />
++            </label>
++            <button type="button" className={styles.approveButton} onClick={() => void generateCad()} disabled={!password || approving}>
++              {approving ? (ja ? '生成中…' : 'Generating…') : (ja ? '承認して生成' : 'Approve and generate')}
++            </button>
++          </>
++        )}
++        {error ? <span role="alert" className={styles.error}>{error}</span> : null}
++        <span className={styles.boundary}>{ja ? 'ドラフトのみ・製造出力は無効' : 'Draft only · manufacturing export disabled'}</span>
++      </div>
++    ) : null}
++    </div>
+   );
+ }
+diff --git a/apps/web/src/components/FactoryWorkspaceViews.tsx b/apps/web/src/components/FactoryWorkspaceViews.tsx
+index b21dac4..efb10e2 100644
+--- a/apps/web/src/components/FactoryWorkspaceViews.tsx
++++ b/apps/web/src/components/FactoryWorkspaceViews.tsx
+@@ -11,6 +11,7 @@ import styles from './FactoryWorkspaceViews.module.css';
+ const OUTPUTS: Record<FactoryWorkflowId, { en: string; ja: string }> = {
+   drawing: { en: 'Evidence ledger', ja: '根拠台帳' },
+   workspace: { en: 'Design job', ja: '設計ジョブ' },
++  cad: { en: 'STEP + STL draft', ja: 'STEP + STLドラフト' },
+   review: { en: 'Review findings', ja: 'レビュー所見' },
+ };
+
+diff --git a/apps/web/src/components/ProjectView.tsx b/apps/web/src/components/ProjectView.tsx
+index dc66afc..efb4722 100644
+--- a/apps/web/src/components/ProjectView.tsx
++++ b/apps/web/src/components/ProjectView.tsx
+@@ -8662,7 +8662,9 @@ export function ProjectView({
+                       files={projectFiles}
+                       activeFileName={activeProjectFileName}
+                       locale={locale}
++                      projectId={project.id}
+                       onOpenFile={requestOpenFile}
++                      onGenerated={refreshProjectFiles}
+                     />
+                   ) : null}
+                 </div>
+diff --git a/apps/web/tests/components/FactoryProjectStages.test.tsx b/apps/web/tests/components/FactoryProjectStages.test.tsx
+index 6afd4f5..dfa8ceb 100644
+--- a/apps/web/tests/components/FactoryProjectStages.test.tsx
++++ b/apps/web/tests/components/FactoryProjectStages.test.tsx
+@@ -1,18 +1,23 @@
+ // @vitest-environment jsdom
+
+-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
++import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+ import { afterEach, describe, expect, it, vi } from 'vitest';
+ import { FactoryProjectStages } from '../../src/components/FactoryProjectStages';
+
+-afterEach(() => cleanup());
++afterEach(() => {
++  cleanup();
++  vi.unstubAllGlobals();
++});
+
+ describe('FactoryProjectStages', () => {
+   it('keeps one staged workflow and blocks CAD until verification exists', () => {
+     const onOpenFile = vi.fn();
+     render(<FactoryProjectStages
+       locale="en"
++      projectId="project-1"
+       activeFileName="intake-summary.md"
+       onOpenFile={onOpenFile}
++      onGenerated={async () => undefined}
+       files={[
+         { name: 'intake-summary.md', path: 'intake-summary.md', size: 10, mtime: 1, kind: 'text', mime: 'text/markdown' },
+         { name: 'part-drawing-review.html', path: 'part-drawing-review.html', size: 10, mtime: 1, kind: 'html', mime: 'text/html' },
+@@ -30,8 +35,10 @@ describe('FactoryProjectStages', () => {
+   it('unlocks CAD only with a verification record', () => {
+     render(<FactoryProjectStages
+       locale="ja"
++      projectId="project-1"
+       activeFileName={null}
+       onOpenFile={() => undefined}
++      onGenerated={async () => undefined}
+       files={[
+         { name: 'model.step', path: '04-cad/model.step', size: 10, mtime: 1, kind: 'binary', mime: 'application/step' },
+         { name: 'verification.json', path: '04-cad/verification.json', size: 10, mtime: 1, kind: 'text', mime: 'application/json' },
+@@ -39,4 +46,22 @@ describe('FactoryProjectStages', () => {
+     />);
+     expect(screen.getByRole('tab', { name: '3D CAD' })).toBeEnabled();
+   });
++
++  it('offers approval when the protected challenge confirms a hidden CAD request', async () => {
++    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
++    vi.stubGlobal('fetch', fetchMock);
++    render(<FactoryProjectStages
++      locale="en"
++      projectId="project-hidden-request"
++      activeFileName={null}
++      onOpenFile={() => undefined}
++      onGenerated={async () => undefined}
++      files={[]}
++    />);
++    await waitFor(() => expect(screen.getByRole('button', { name: 'Approve & generate 3D CAD' })).toBeEnabled());
++    expect(fetchMock).toHaveBeenCalledWith(
++      '/api/factory/cad/projects/project-hidden-request/challenge',
++      expect.objectContaining({ cache: 'no-store' }),
++    );
++  });
+ });
+diff --git a/deploy/Dockerfile b/deploy/Dockerfile
+index 65ba64d..e3968be 100644
+--- a/deploy/Dockerfile
++++ b/deploy/Dockerfile
+@@ -38,7 +38,7 @@ RUN corepack enable && \
+ COPY apps ./apps
+ RUN pnpm --filter @open-design/daemon exec vitest run -c vitest.config.ts \
+       tests/factory-execution.test.ts tests/factory-mail-routes.test.ts \
+-      tests/factory-project-preparation.test.ts \
++      tests/factory-project-preparation.test.ts tests/factory-cad-routes.test.ts \
+       tests/factory-review-materializer.test.ts && \
+     pnpm --filter @open-design/web exec vitest run -c vitest.config.ts \
+       --maxWorkers=2 tests/components/FactoryMailView.test.tsx \

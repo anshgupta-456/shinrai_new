@@ -1,5 +1,31 @@
 # Factory Release Roadmap - 2026-07-14
 
+> **2026-07-16 bounded genius-CAD candidate — source-verified, deployment
+> pending.** Factory now includes a fourth `Parametric 3D CAD` genius skill.
+> The agent may author only an evidence-linked `.factory/cad-request.json` for
+> the bounded `sketch_extrude_v1` schema; it cannot execute geometry code or
+> write CAD files. A Factory-local password re-confirmation signer binds the
+> operator, project, exact request hash, and complete evidence-bundle hash in
+> an immutable audit record. A separate non-root CadQuery 2.8.0 executor then
+> emits STEP and STL on Factory's internal network. Outputs remain
+> `draft_non_manufacturing` and manufacturing export remains blocked. Local
+> proof covers the signer boundary, exact vendor-patch reconstruction, browser
+> approval flow, and native B-rep export. The dedicated client-host deployment
+> with Factory's own genius model is still the release gate; no shared
+> Corporate/Education database, RAG, model, auth, network, or secret is used.
+
+> **2026-07-15 package-independence correction — source-verified, not yet
+> deployed.** Factory now owns its login authority, session database and
+> signing key, LLM/embed/rerank/GBrain services, model mounts, GBrain volume,
+> and evidence-index worker. The old Core session bridge and shared model
+> network are retired from `deploy/factory-open-design`. Promoted email bodies
+> are indexed with immutable client/project/case metadata and retrieval requires
+> all requested metadata fences. The new stack is deliberately blocked from
+> being co-started on the current single-GPU host while the other product model
+> stack runs; it must be installed as the complete Factory package on its own
+> client host or scheduled cutover. All older Core-auth/shared-model claims
+> below are historical.
+
 ## 2026-07-15 Candidate Update
 
 The active candidate is `codex/factory-project-workflow-hardening` at

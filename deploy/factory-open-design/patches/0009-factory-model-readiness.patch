@@ -1,0 +1,106 @@
+diff --git a/apps/daemon/src/factory-readiness.ts b/apps/daemon/src/factory-readiness.ts
+new file mode 100644
+index 0000000..b2d9979
+--- /dev/null
++++ b/apps/daemon/src/factory-readiness.ts
+@@ -0,0 +1,27 @@
++const FACTORY_MODEL_HEALTH_URL = 'http://factory-llm-proxy:8080/v1/models';
++const FACTORY_MODEL_ID = 'shinrai-genius';
++const FACTORY_MODEL_HEALTH_TIMEOUT_MS = 2_500;
++
++type FetchLike = typeof fetch;
++
++export function factoryModelCatalogReady(payload: unknown): boolean {
++  if (!payload || typeof payload !== 'object') return false;
++  const data = (payload as { data?: unknown }).data;
++  return Array.isArray(data) && data.some((entry) => {
++    if (!entry || typeof entry !== 'object') return false;
++    return (entry as { id?: unknown }).id === FACTORY_MODEL_ID;
++  });
++}
++
++export async function factoryModelRouteReady(fetchImpl: FetchLike = fetch): Promise<boolean> {
++  try {
++    const response = await fetchImpl(FACTORY_MODEL_HEALTH_URL, {
++      headers: { Accept: 'application/json' },
++      signal: AbortSignal.timeout(FACTORY_MODEL_HEALTH_TIMEOUT_MS),
++    });
++    if (!response.ok) return false;
++    return factoryModelCatalogReady(await response.json());
++  } catch {
++    return false;
++  }
++}
+diff --git a/apps/daemon/src/runtimes/detection.ts b/apps/daemon/src/runtimes/detection.ts
+index bff7db4..647b88a 100644
+--- a/apps/daemon/src/runtimes/detection.ts
++++ b/apps/daemon/src/runtimes/detection.ts
+@@ -17,6 +17,7 @@ import {
+   buildNotInvocableDiagnostic,
+   type NotInvocableCause,
+ } from './diagnostics.js';
++import { factoryModelRouteReady } from '../factory-readiness.js';
+ import type {
+   AgentDiagnostic,
+   DetectedAgent,
+@@ -333,13 +334,15 @@ function activeAgentDefs(): RuntimeAgentDef[] {
+   return AGENT_DEFS.filter((def) => def.id === 'opencode');
+ }
+
+-function agentForEdition(agent: DetectedAgent): DetectedAgent {
++async function agentForEdition(agent: DetectedAgent): Promise<DetectedAgent> {
+   if (process.env.SHINRAI_FACTORY_EDITION !== '1' || agent.id !== 'opencode') {
+     return agent;
+   }
++  const modelReady = agent.available && await factoryModelRouteReady();
+   const configured = agent.models.find((model) => model.id === 'shinrai/shinrai-genius');
+   return {
+     ...agent,
++    available: modelReady,
+     models: [{
+       ...(configured ?? { id: 'shinrai/shinrai-genius' }),
+       label: 'SHINRAI Engineering',
+diff --git a/apps/daemon/tests/factory-execution.test.ts b/apps/daemon/tests/factory-execution.test.ts
+index 4447fea..cdce1ff 100644
+--- a/apps/daemon/tests/factory-execution.test.ts
++++ b/apps/daemon/tests/factory-execution.test.ts
+@@ -2,6 +2,10 @@ import { readFileSync } from 'node:fs';
+ import { describe, expect, it } from 'vitest';
+
+ import * as factoryExecution from '../src/factory-execution.js';
++import {
++  factoryModelCatalogReady,
++  factoryModelRouteReady,
++} from '../src/factory-readiness.js';
+
+ const {
+   FACTORY_AUTO_CONTINUATION_INSTRUCTION,
+@@ -122,3 +126,28 @@ describe('Factory execution boundary', () => {
+     expect(requiredFactoryArtifactNames('shinrai-engineering-review', ['/project/a.pdf'])).toEqual([]);
+   });
+ });
++
++describe('Factory model readiness', () => {
++  it('accepts only the exact independent Factory model catalog entry', () => {
++    expect(factoryModelCatalogReady({ data: [{ id: 'shinrai-genius' }] })).toBe(true);
++    expect(factoryModelCatalogReady({ data: [{ id: 'shared-genius' }] })).toBe(false);
++    expect(factoryModelCatalogReady({ data: [] })).toBe(false);
++    expect(factoryModelCatalogReady(null)).toBe(false);
++  });
++
++  it('fails closed when the Factory model route is down or malformed', async () => {
++    const unavailable = async () => new Response('', { status: 503 });
++    const malformed = async () => new Response(JSON.stringify({ data: [{ id: 'other' }] }), {
++      status: 200,
++      headers: { 'Content-Type': 'application/json' },
++    });
++    const ready = async () => new Response(JSON.stringify({ data: [{ id: 'shinrai-genius' }] }), {
++      status: 200,
++      headers: { 'Content-Type': 'application/json' },
++    });
++
++    expect(await factoryModelRouteReady(unavailable)).toBe(false);
++    expect(await factoryModelRouteReady(malformed)).toBe(false);
++    expect(await factoryModelRouteReady(ready)).toBe(true);
++  });
++});

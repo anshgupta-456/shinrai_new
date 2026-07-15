@@ -108,6 +108,13 @@ CREATE TABLE IF NOT EXISTS documents (
     chunk_count INTEGER NOT NULL DEFAULT 0,
     indexed_at  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS document_metadata (
+    document_id TEXT NOT NULL REFERENCES documents(document_id) ON DELETE CASCADE,
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    PRIMARY KEY(document_id, key)
+);
+CREATE INDEX IF NOT EXISTS document_metadata_lookup ON document_metadata(key, value, document_id);
 CREATE TABLE IF NOT EXISTS chunks (
     id            INTEGER PRIMARY KEY,
     chunk_id      TEXT NOT NULL UNIQUE,
@@ -292,6 +299,7 @@ class NsStore:
         rows: list[ChunkRow],
         embeddings: np.ndarray | None,
         wakati_texts: list[str],
+        metadata: dict[str, str] | None = None,
     ) -> int:
         """Transactional idempotent re-index: the old document's rows (and
         their FTS entries) vanish and the new set lands, or nothing changes.
@@ -311,6 +319,11 @@ class NsStore:
                 " VALUES (?, ?, ?, ?, ?)",
                 (document_id, title, source_kind, len(rows), _now()),
             )
+            if metadata:
+                self._conn.executemany(
+                    "INSERT INTO document_metadata (document_id, key, value) VALUES (?, ?, ?)",
+                    [(document_id, key, value) for key, value in sorted(metadata.items())],
+                )
             for i, r in enumerate(rows):
                 emb_blob = np.ascontiguousarray(embeddings[i], dtype=np.float32).tobytes()
                 cur = self._conn.execute(
@@ -358,40 +371,72 @@ class NsStore:
             return self._delete_doc_rows(document_id)
 
     # ── retrieval primitives ─────────────────────────────────────────────────
+    def document_ids_for_metadata(self, metadata: dict[str, str]) -> list[str]:
+        if not metadata:
+            return []
+        terms = list(sorted(metadata.items()))
+        predicates = " OR ".join("(key = ? AND value = ?)" for _ in terms)
+        parameters: list[object] = [item for pair in terms for item in pair]
+        parameters.append(len(terms))
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT document_id FROM document_metadata WHERE {predicates} GROUP BY document_id HAVING COUNT(DISTINCT key) = ?",
+                parameters,
+            ).fetchall()
+        return [str(row[0]) for row in rows]
+
     def bm25_top(
-        self, match_expr: str, limit: int, document_id: str | None = None
+        self, match_expr: str, limit: int, document_id: str | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[tuple[int, float]]:
         """(rowid, bm25_rank) best-first. bm25() is lower-is-better; we return
         it as-is — RRF consumes RANKS, never raw scores."""
         if not match_expr:
             return []
-        if document_id is None:
+        if document_ids is not None and not document_ids:
+            return []
+        if document_id is None and document_ids is None:
             sql = (
                 "SELECT f.rowid, bm25(chunks_fts) AS r FROM chunks_fts f"
                 " WHERE chunks_fts MATCH ? ORDER BY r LIMIT ?"
             )
             params: tuple = (match_expr, limit)
-        else:
+        elif document_id is not None:
             sql = (
                 "SELECT f.rowid, bm25(chunks_fts) AS r FROM chunks_fts f"
                 " JOIN chunks c ON c.id = f.rowid"
                 " WHERE chunks_fts MATCH ? AND c.document_id = ? ORDER BY r LIMIT ?"
             )
             params = (match_expr, document_id, limit)
+        else:
+            qmarks = ",".join("?" for _ in document_ids or [])
+            sql = (
+                "SELECT f.rowid, bm25(chunks_fts) AS r FROM chunks_fts f"
+                " JOIN chunks c ON c.id = f.rowid"
+                f" WHERE chunks_fts MATCH ? AND c.document_id IN ({qmarks}) ORDER BY r LIMIT ?"
+            )
+            params = (match_expr, *(document_ids or []), limit)
         with self._lock:
             return [(int(a), float(b)) for a, b in self._conn.execute(sql, params).fetchall()]
 
     def dense_top(
-        self, query_vec: np.ndarray, limit: int, document_id: str | None = None
+        self, query_vec: np.ndarray, limit: int, document_id: str | None = None,
+        document_ids: list[str] | None = None,
     ) -> list[tuple[int, float]]:
         """(rowid, cosine) best-first via brute-force dot (vectors stored
         L2-normalized; the query vec is normalized by the caller)."""
-        if document_id is None:
+        if document_ids is not None and not document_ids:
+            return []
+        if document_id is None and document_ids is None:
             sql = "SELECT id, emb FROM chunks WHERE emb IS NOT NULL"
             params: tuple = ()
-        else:
+        elif document_id is not None:
             sql = "SELECT id, emb FROM chunks WHERE emb IS NOT NULL AND document_id = ?"
             params = (document_id,)
+        else:
+            qmarks = ",".join("?" for _ in document_ids or [])
+            sql = f"SELECT id, emb FROM chunks WHERE emb IS NOT NULL AND document_id IN ({qmarks})"
+            params = tuple(document_ids or [])
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
         if not rows:

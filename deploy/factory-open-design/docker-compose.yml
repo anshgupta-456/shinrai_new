@@ -1,19 +1,35 @@
 name: shinrai-factory-open-design
 
+# This file is a complete Factory package with no external product network.
 networks:
   factory-open-design-net:
     internal: true
+  factory-ai-net:
+    internal: true
+  # The mail daemon is the sole Factory process with outbound connectivity.
+  # Host and provider validation in mail-intake restrict this lane to the
+  # configured client mailbox provider; nothing on this network is reachable
+  # from the Factory application or RAG networks.
   factory-mail-egress:
-  shinrai-net:
-    name: shinrai-net
-    external: true
-  llm-stack-net:
-    name: llm-stack-net
-    external: true
+  factory-edge-egress:
+    name: shinrai-factory-edge
 
 volumes:
   factory-open-design-data:
   factory-mail-data:
+  factory-auth-data:
+  factory-gbrain-data:
+  factory-edge-data:
+  factory-edge-config:
+
+x-gpu: &gpu
+  deploy:
+    resources:
+      reservations:
+        devices:
+          - driver: nvidia
+            count: all
+            capabilities: [gpu]
 
 services:
   factory-open-design:
@@ -23,7 +39,8 @@ services:
       args:
         OPEN_DESIGN_UPSTREAM_IMAGE: shinrai-factory-open-design-upstream:4567a0d
         OPENCODE_VERSION: 1.17.18
-    image: shinrai-factory-open-design:4567a0d-opencode1.17.18-shinrai23
+        NPM_VERSION: 12.0.1
+    image: shinrai-factory-open-design:4567a0d-opencode1.17.18-shinrai27
     container_name: shinrai-factory-open-design
     restart: unless-stopped
     networks: [factory-open-design-net]
@@ -43,22 +60,24 @@ services:
       SHINRAI_FACTORY_EDITION: "1"
       FACTORY_MAIL_URL: http://factory-mail-intake:7460
       FACTORY_MAIL_INTERNAL_TOKEN: ${FACTORY_MAIL_INTERNAL_TOKEN:?set FACTORY_MAIL_INTERNAL_TOKEN}
+      FACTORY_RAG_URL: http://factory-gbrain:8210
+      FACTORY_CAD_URL: http://factory-cad-executor:7470
+      FACTORY_CAD_EXECUTOR_TOKEN: ${FACTORY_CAD_EXECUTOR_TOKEN:?set FACTORY_CAD_EXECUTOR_TOKEN}
       OPENCODE_CONFIG_CONTENT: >-
-        {"model":"shinrai/shinrai-genius","small_model":"shinrai/shinrai-genius","share":"disabled","autoupdate":false,"enabled_providers":["shinrai"],"provider":{"shinrai":{"npm":"@ai-sdk/openai-compatible","name":"SHINRAI Local","options":{"baseURL":"http://factory-llm-proxy:8080/v1","apiKey":"local-on-prem"},"models":{"shinrai-genius":{"name":"SHINRAI Engineering","modalities":{"input":["text","image"],"output":["text"]},"options":{"cache_prompt":false},"limit":{"context":262144,"output":16384}}}}},"permission":{"task":"deny","webfetch":"deny","websearch":"deny"}}
+        {"model":"shinrai/shinrai-genius","small_model":"shinrai/shinrai-genius","share":"disabled","autoupdate":false,"enabled_providers":["shinrai"],"provider":{"shinrai":{"npm":"@ai-sdk/openai-compatible","name":"SHINRAI Factory Local","options":{"baseURL":"http://factory-llm-proxy:8080/v1","apiKey":"factory-local-on-prem"},"models":{"shinrai-genius":{"name":"SHINRAI Factory Engineering","modalities":{"input":["text","image"],"output":["text"]},"options":{"cache_prompt":false},"limit":{"context":262144,"output":16384}}}}},"permission":{"task":"deny","webfetch":"deny","websearch":"deny"}}
     volumes:
       - factory-open-design-data:/app/.od
     read_only: true
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
     mem_limit: ${OPEN_DESIGN_MEM_LIMIT:-2g}
     pids_limit: 512
     depends_on:
-      factory-llm-proxy:
-        condition: service_healthy
-      factory-mail-intake:
-        condition: service_healthy
+      factory-llm-proxy: {condition: service_healthy}
+      factory-mail-intake: {condition: service_healthy}
+      factory-gbrain: {condition: service_healthy}
+      factory-cad-executor: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7456/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
@@ -66,11 +85,114 @@ services:
       retries: 10
       start_period: 30s
 
-  factory-mail-intake:
+  factory-auth-gateway:
+    build: {context: ./auth-gateway, dockerfile: Dockerfile}
+    image: shinrai-factory-auth-gateway:2
+    container_name: shinrai-factory-auth-gateway
+    restart: unless-stopped
+    networks: [factory-open-design-net]
+    environment:
+      FACTORY_AUTH_PORT: "7461"
+      FACTORY_AUTH_DATA_DIR: /data
+      FACTORY_AUTH_OPERATOR_EMAIL: ${FACTORY_AUTH_OPERATOR_EMAIL:?set FACTORY_AUTH_OPERATOR_EMAIL}
+      FACTORY_AUTH_OPERATOR_PASSWORD_FILE: /run/secrets/factory/operator-password
+      FACTORY_AUTH_SIGNING_KEY_FILE: /run/secrets/factory/session-signing-key
+      FACTORY_CAD_APPROVAL_SIGNING_KEY_FILE: /run/secrets/factory/cad-approval-signing-key
+      FACTORY_CAD_VERIFY_TOKEN: ${FACTORY_CAD_VERIFY_TOKEN:?set FACTORY_CAD_VERIFY_TOKEN}
+      FACTORY_AUTH_ORIGIN: ${FACTORY_AUTH_ORIGIN:?set FACTORY_AUTH_ORIGIN}
+      FACTORY_AUTH_SESSION_SECONDS: ${FACTORY_AUTH_SESSION_SECONDS:-900}
+    volumes:
+      - factory-auth-data:/data
+      - ${FACTORY_AUTH_SECRETS_DIR:?set FACTORY_AUTH_SECRETS_DIR}:/run/secrets/factory:ro
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 96m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7461/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  factory-cad-executor:
+    platform: linux/amd64
     build:
-      context: ./mail-intake
+      context: ./cad-executor
       dockerfile: Dockerfile
-    image: shinrai-factory-mail-intake:2
+      args: {CADQUERY_VERSION: 2.8.0}
+    image: shinrai-factory-cad-executor:cadquery2.8.0
+    container_name: shinrai-factory-cad-executor
+    restart: unless-stopped
+    networks: [factory-open-design-net]
+    environment:
+      FACTORY_CAD_PORT: "7470"
+      FACTORY_CAD_EXECUTOR_TOKEN: ${FACTORY_CAD_EXECUTOR_TOKEN:?set FACTORY_CAD_EXECUTOR_TOKEN}
+      FACTORY_CAD_VERIFY_TOKEN: ${FACTORY_CAD_VERIFY_TOKEN:?set FACTORY_CAD_VERIFY_TOKEN}
+      FACTORY_CAD_AUTH_VERIFY_URL: http://factory-auth-gateway:7461/cad-approval/verify
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: ${FACTORY_CAD_MEM_LIMIT:-2g}
+    pids_limit: 128
+    depends_on:
+      factory-auth-gateway: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7470/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  factory-open-design-proxy:
+    image: caddy:2-alpine
+    container_name: shinrai-factory-open-design-proxy
+    restart: unless-stopped
+    # Only this reverse proxy meets the umbrella edge. The Factory application,
+    # auth, data, RAG, model, and CAD services remain on internal networks.
+    networks: [factory-open-design-net, factory-edge-egress]
+    ports: ["127.0.0.1:${OPEN_DESIGN_PROXY_PORT:-7457}:7457"]
+    environment:
+      OD_API_TOKEN: "${OD_API_TOKEN:?set OD_API_TOKEN}"
+    volumes: [./Caddyfile:/etc/caddy/Caddyfile:ro]
+    read_only: true
+    tmpfs: [/config, /data]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    mem_limit: 64m
+    pids_limit: 64
+    depends_on:
+      factory-open-design: {condition: service_healthy}
+      factory-auth-gateway: {condition: service_healthy}
+
+  factory-public-edge:
+    image: caddy:2-alpine
+    container_name: shinrai-factory-public-edge
+    restart: unless-stopped
+    networks: [factory-open-design-net, factory-edge-egress]
+    ports: ["80:80", "443:443"]
+    environment:
+      FACTORY_PUBLIC_HOSTNAME: ${FACTORY_PUBLIC_HOSTNAME:?set FACTORY_PUBLIC_HOSTNAME}
+    volumes:
+      - ./ClientCaddyfile:/etc/caddy/Caddyfile:ro
+      - factory-edge-data:/data
+      - factory-edge-config:/config
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    mem_limit: 128m
+    pids_limit: 128
+    depends_on:
+      factory-open-design-proxy: {condition: service_started}
+
+  factory-mail-intake:
+    build: {context: ./mail-intake, dockerfile: Dockerfile}
+    image: shinrai-factory-mail-intake:3
     container_name: shinrai-factory-mail-intake
     restart: unless-stopped
     networks: [factory-open-design-net, factory-mail-egress]
@@ -78,7 +200,9 @@ services:
       FACTORY_MAIL_DATA_DIR: /data
       FACTORY_MAIL_PORT: 7460
       FACTORY_MAIL_INTERNAL_TOKEN: ${FACTORY_MAIL_INTERNAL_TOKEN:?set FACTORY_MAIL_INTERNAL_TOKEN}
+      FACTORY_INDEXER_TOKEN: ${FACTORY_INDEXER_TOKEN:?set FACTORY_INDEXER_TOKEN}
       FACTORY_MAIL_SYNC_INTERVAL: ${FACTORY_MAIL_SYNC_INTERVAL:-300}
+      FACTORY_MAIL_ALLOWED_IMAP_HOSTS: ${FACTORY_MAIL_ALLOWED_IMAP_HOSTS:-imap.gmail.com}
       FACTORY_MAIL_ORPHAN_MAX_COUNT: ${FACTORY_MAIL_ORPHAN_MAX_COUNT:-1024}
       FACTORY_MAIL_ORPHAN_MAX_BYTES: ${FACTORY_MAIL_ORPHAN_MAX_BYTES:-1073741824}
       FACTORY_MAIL_ORPHAN_WARNING_COUNT: ${FACTORY_MAIL_ORPHAN_WARNING_COUNT:-768}
@@ -97,13 +221,10 @@ services:
       FACTORY_MAIL_GMAIL_CLIENT_SECRET: ${FACTORY_MAIL_GMAIL_CLIENT_SECRET:-}
       FACTORY_MAIL_GMAIL_REFRESH_TOKEN: ${FACTORY_MAIL_GMAIL_REFRESH_TOKEN:-}
       FACTORY_MAIL_GMAIL_MAX_RESULTS: ${FACTORY_MAIL_GMAIL_MAX_RESULTS:-40}
-    volumes:
-      - factory-mail-data:/data
+    volumes: [factory-mail-data:/data]
     read_only: true
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     mem_limit: 256m
     pids_limit: 64
@@ -114,23 +235,92 @@ services:
       retries: 10
       start_period: 5s
 
+  factory-llm:
+    <<: *gpu
+    image: ${FACTORY_LLAMACPP_IMAGE:?set FACTORY_LLAMACPP_IMAGE}
+    container_name: shinrai-factory-llm
+    restart: unless-stopped
+    networks: [factory-ai-net]
+    volumes: ["${FACTORY_MODEL_ROOT:?set FACTORY_MODEL_ROOT}:/models:ro"]
+    command: >-
+      -m ${FACTORY_GENIUS_MODEL_PATH:?set FACTORY_GENIUS_MODEL_PATH} --mmproj ${FACTORY_GENIUS_MMPROJ_PATH:?set FACTORY_GENIUS_MMPROJ_PATH}
+      --alias shinrai-genius -ngl 999 -fa on -c ${FACTORY_GENIUS_CONTEXT:-262144} -np ${FACTORY_GENIUS_PARALLEL:-1} --kv-unified
+      -ctk ${FACTORY_GENIUS_CACHE_TYPE_K:-q8_0} -ctv ${FACTORY_GENIUS_CACHE_TYPE_V:-q4_0} -b 2048 -ub 512 --cache-reuse 256
+      --reasoning-budget -1 --jinja --metrics --slots -t 6 -tb 6 --host 0.0.0.0 --port 8080
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: ${FACTORY_LLM_MEM_LIMIT:-46g}
+    pids_limit: 512
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 180s
+      retries: 6
+
+  factory-embed:
+    <<: *gpu
+    image: ${FACTORY_LLAMACPP_IMAGE:?set FACTORY_LLAMACPP_IMAGE}
+    container_name: shinrai-factory-embed
+    restart: unless-stopped
+    networks: [factory-ai-net]
+    volumes: ["${FACTORY_MODEL_ROOT:?set FACTORY_MODEL_ROOT}:/models:ro"]
+    command: >-
+      -m ${FACTORY_EMBED_MODEL_PATH:?set FACTORY_EMBED_MODEL_PATH} --alias bge-m3 --embedding --pooling cls
+      -c 8192 -ub 8192 -ngl 999 -np 2 -t 4 --host 0.0.0.0 --port 8080
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: ${FACTORY_EMBED_MEM_LIMIT:-4g}
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
+  factory-rerank:
+    <<: *gpu
+    image: ${FACTORY_LLAMACPP_IMAGE:?set FACTORY_LLAMACPP_IMAGE}
+    container_name: shinrai-factory-rerank
+    restart: unless-stopped
+    networks: [factory-ai-net]
+    volumes: ["${FACTORY_MODEL_ROOT:?set FACTORY_MODEL_ROOT}:/models:ro"]
+    command: >-
+      -m ${FACTORY_RERANK_MODEL_PATH:?set FACTORY_RERANK_MODEL_PATH} --alias bge-reranker-v2-m3 --rerank
+      -c 8192 -ub 8192 -ngl 999 -t 4 --host 0.0.0.0 --port 8080
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: ${FACTORY_RERANK_MEM_LIMIT:-4g}
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 5
+
   factory-llm-proxy:
     image: caddy:2-alpine
     container_name: shinrai-factory-llm-proxy
     restart: unless-stopped
-    networks: [factory-open-design-net, llm-stack-net]
-    volumes:
-      - ./LlmCaddyfile:/etc/caddy/Caddyfile:ro
+    networks: [factory-open-design-net, factory-ai-net]
+    volumes: [./LlmCaddyfile:/etc/caddy/Caddyfile:ro]
     read_only: true
-    tmpfs:
-      - /config
-      - /data
-    security_opt:
-      - no-new-privileges:true
+    tmpfs: [/config, /data]
+    security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     cap_add: [NET_BIND_SERVICE]
     mem_limit: 64m
     pids_limit: 64
+    depends_on:
+      factory-llm: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/v1/models"]
       interval: 10s
@@ -138,50 +328,51 @@ services:
       retries: 10
       start_period: 10s
 
-  factory-open-design-proxy:
-    image: caddy:2-alpine
-    container_name: shinrai-factory-open-design-proxy
+  factory-gbrain:
+    build: {context: ../../projects/shinrai/brain, dockerfile: Dockerfile}
+    image: shinrai-factory-gbrain:1
+    container_name: shinrai-factory-gbrain
     restart: unless-stopped
-    networks: [factory-open-design-net, shinrai-net]
-    ports: ["127.0.0.1:${OPEN_DESIGN_PROXY_PORT:-7457}:7457"]
+    networks: [factory-open-design-net, factory-ai-net]
     environment:
-      OD_API_TOKEN: ${OD_API_TOKEN:?set OD_API_TOKEN}
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      SHINRAI_GBRAIN_DATA: /data/gbrain
+      SHINRAI_EMBED_URL: http://factory-embed:8080
+      SHINRAI_RERANK_URL: http://factory-rerank:8080
+    volumes: [factory-gbrain-data:/data/gbrain]
     read_only: true
-    tmpfs:
-      - /config
-      - /data
-    security_opt:
-      - no-new-privileges:true
-    depends_on:
-      factory-open-design:
-        condition: service_healthy
-      factory-auth-gateway:
-        condition: service_healthy
-
-  factory-auth-gateway:
-    build:
-      context: ./auth-gateway
-      dockerfile: Dockerfile
-    image: shinrai-factory-auth-gateway:1
-    container_name: shinrai-factory-auth-gateway
-    restart: unless-stopped
-    networks: [factory-open-design-net, shinrai-net]
-    environment:
-      FACTORY_AUTH_CORE_SESSION_URL: http://core-be:3001/auth/factory/session
-      FACTORY_AUTH_PORT: "7461"
-    read_only: true
-    tmpfs:
-      - /tmp
-    security_opt:
-      - no-new-privileges:true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
-    mem_limit: 64m
-    pids_limit: 32
+    mem_limit: 1g
+    pids_limit: 128
+    depends_on:
+      factory-embed: {condition: service_healthy}
+      factory-rerank: {condition: service_healthy}
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7461/health', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8210/health', timeout=3)"]
       interval: 10s
       timeout: 5s
       retries: 10
-      start_period: 5s
+      start_period: 15s
+
+  factory-evidence-indexer:
+    build: {context: ./evidence-indexer, dockerfile: Dockerfile}
+    image: shinrai-factory-evidence-indexer:1
+    container_name: shinrai-factory-evidence-indexer
+    restart: unless-stopped
+    networks: [factory-open-design-net]
+    environment:
+      FACTORY_MAIL_URL: http://factory-mail-intake:7460
+      FACTORY_GBRAIN_URL: http://factory-gbrain:8210
+      FACTORY_INDEXER_TOKEN: ${FACTORY_INDEXER_TOKEN:?set FACTORY_INDEXER_TOKEN}
+      FACTORY_GBRAIN_TENANT_ID: ${FACTORY_GBRAIN_TENANT_ID:?set FACTORY_GBRAIN_TENANT_ID}
+      FACTORY_INDEX_POLL_SECONDS: ${FACTORY_INDEX_POLL_SECONDS:-5}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 128m
+    pids_limit: 64
+    depends_on:
+      factory-mail-intake: {condition: service_healthy}
+      factory-gbrain: {condition: service_healthy}

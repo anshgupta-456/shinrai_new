@@ -31,6 +31,7 @@ from shinrai_gbrain.guards import (
     clamp_top_k,
     require_doc_id,
     require_facts,
+    require_metadata,
     require_ns,
     require_query,
 )
@@ -191,6 +192,7 @@ def build_app(
         title = clamp_title(body.get("title"))
         source_kind = body.get("source_kind")
         source_kind = source_kind if isinstance(source_kind, str) and len(source_kind) <= 64 else "text"
+        metadata = require_metadata(body.get("metadata"))
         rows = _chunk_rows_from_payload(document_id, body.get("chunks"), body.get("tables"))
 
         def work() -> dict:
@@ -208,7 +210,7 @@ def build_app(
             wakatis = [wakati_text(r.content) for r in rows]
             store = NsStore(tenant_id, product, base_dir=data_dir)
             try:
-                n = store.replace_document(document_id, title, source_kind, rows, embs, wakatis)
+                n = store.replace_document(document_id, title, source_kind, rows, embs, wakatis, metadata)
             finally:
                 store.close()
             return {"ok": True, "document_id": document_id, "chunks_indexed": n}
@@ -261,21 +263,33 @@ def build_app(
         top_k = clamp_top_k(body.get("top_k"))
         doc_filter = body.get("document_id")
         doc_filter = require_doc_id(doc_filter) if doc_filter is not None else None
+        metadata = require_metadata(body.get("metadata"))
+        if product == "factory":
+            required_factory_fences = {"client_id", "project_id", "case_id"}
+            if not required_factory_fences.issubset(metadata):
+                raise GuardRejection(
+                    422,
+                    "Factory search requires client_id, project_id, and case_id metadata fences",
+                    "Factory 検索には client_id、project_id、case_id のメタデータ境界が必要です",
+                )
 
         def work() -> dict:
             store = NsStore(tenant_id, product, base_dir=data_dir)
             try:
+                metadata_documents = store.document_ids_for_metadata(metadata) if metadata else None
+                if doc_filter is not None and metadata_documents is not None:
+                    metadata_documents = [doc_filter] if doc_filter in metadata_documents else []
                 dense_used = True
                 dense_ids: list[int] = []
                 try:
                     qmat = embed.embed([query])
                     qvec = qmat[0]
-                    dense_ids = [rid for rid, _ in store.dense_top(qvec, CANDIDATE_POOL, doc_filter)]
+                    dense_ids = [rid for rid, _ in store.dense_top(qvec, CANDIDATE_POOL, doc_filter, metadata_documents)]
                 except EmbedUnavailable as exc:
                     dense_used = False
                     logger.warning("search degrade: dense lane skipped (embed down): %s", exc)
                 bm25_ids = [
-                    rid for rid, _ in store.bm25_top(fts_match_query(query), CANDIDATE_POOL, doc_filter)
+                    rid for rid, _ in store.bm25_top(fts_match_query(query), CANDIDATE_POOL, doc_filter, metadata_documents)
                 ]
                 fused = rrf_fuse(dense_ids, bm25_ids, RERANK_POOL)
                 rowids = [rid for rid, _ in fused]

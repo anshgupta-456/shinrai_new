@@ -19,14 +19,19 @@ const editionPatches = [
   "0006-factory-mobile-settings.patch",
   "0007-factory-api-base-path.patch",
   "0008-factory-project-workflow.patch",
+  "0009-factory-model-readiness.patch",
+  "0010-factory-terminal-status.patch",
+  "0011-factory-dependency-security.patch",
+  "0012-factory-genius-cad.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
   "shinrai-engineering-review",
   "shinrai-factory-orchestrator",
+  "shinrai-parametric-cad",
 ];
 
-test("Factory deploy preflight accepts only the three Issue #22-supported skills", () => {
+test("Factory deploy preflight accepts only the four isolated Factory skills", () => {
   const expectedSkills = supportedSkills.join(",");
   const sourceSkills = readdirSync(join(repoRoot, "deploy", "factory-open-design", "skills"), {
     withFileTypes: true,
@@ -49,7 +54,7 @@ test("Factory deploy attests active bundled skill source and exact content", () 
   assert.match(deployScript, /This intentionally omits Authorization/u);
 });
 
-test("Factory deploy contract excludes retired 3D activation", () => {
+test("Factory deploy contract excludes retired forgeable 3D concept activation", () => {
   assert.doesNotMatch(deployScript, /shinrai-3d-concept-review/u);
   assert.doesNotMatch(deployScript, /the only Phase 1 geometry action you may offer is `3D concept review`/u);
 });
@@ -83,40 +88,40 @@ test("Factory mail storage uses a stable non-root service identity", () => {
   assert.match(mailDockerfile, /USER shinrai/u);
 });
 
-test("Factory public ingress is Core-session gated at the /factory base path", () => {
+test("Factory ingress and credentials are self-contained under the /factory mount", () => {
   const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
   const caddy = readFileSync(join(repoRoot, "deploy", "factory-open-design", "Caddyfile"), "utf8");
-  const tunnel = readFileSync(join(repoRoot, "deploy", "product", "cloudflared-config.yml"), "utf8");
+  const publicCaddy = readFileSync(join(repoRoot, "deploy", "factory-open-design", "ClientCaddyfile"), "utf8");
   const gateway = readFileSync(join(repoRoot, "deploy", "factory-open-design", "auth-gateway", "server.py"), "utf8");
 
   assert.match(caddy, /forward_auth factory-auth-gateway:7461/u);
   assert.match(caddy, /copy_headers X-Shinrai-Operator/u);
-  assert.match(caddy, /@factory_internal_core_rewrite \{[\s\S]*path \/factory\/_next\/\*[\s\S]*query Secureshinraifactorysession=\*/u);
-  assert.match(caddy, /handle @factory_internal_core_rewrite \{[\s\S]*uri strip_prefix \/factory/u);
-  assert.match(caddy, /@factory_workspace_core_rewrite \{[\s\S]*path \/factory \/factory\/\*[\s\S]*query Secureshinraifactorysession=\*/u);
-  assert.match(caddy, /vars factory_session_token \{query\.Secureshinraifactorysession\}/u);
-  assert.match(caddy, /uri query -Secureshinraifactorysession/u);
-  assert.match(caddy, /header_up Cookie "__Secure-shinrai-factory-session=\{http\.vars\.factory_session_token\}"/u);
-  assert.doesNotMatch(caddy, /\blog\s*\{/u, "Factory proxy must not persist the Core rewrite token in access logs");
   assert.match(caddy, /@factory_entry_session \{[\s\S]*path \/factory \/factory\/[\s\S]*header Cookie "\*__Secure-shinrai-factory-session=\*"/u);
-  assert.match(caddy, /handle @factory_entry_session/u);
-	assert.match(caddy, /@factory_entry path \/factory \/factory\//u);
-	assert.match(caddy, /reverse_proxy core-fe:3137/u);
-	assert.match(caddy, /@factory_workspace_unauthenticated \{[\s\S]*path \/factory\/\*[\s\S]*not path \/factory\/_next\/\*[\s\S]*not header Cookie "\*__Secure-shinrai-factory-session=\*"[\s\S]*redir \/login\?next=\/factory 302/u);
+
+	assert.match(caddy, /@factory_auth_routes path \/factory\/login \/factory\/session \/factory\/logout \/factory\/cad-approval/u);
+	assert.match(caddy, /@factory_entry path \/factory \/factory\/[\s\S]*redir \/factory\/login 302/u);
+	assert.match(caddy, /@factory_workspace path \/factory\/\*[\s\S]*redir \/factory\/login 302/u);
 	assert.match(caddy, /@factory_internal path \/factory\/_next\/\* \/factory\/api\/\* \/factory\/artifacts\/\* \/factory\/frames\/\* \/factory\/app-icon\.png \/factory\/agent-icons\/\* \/factory\/remixicon\.woff2/u);
   assert.match(caddy, /handle @factory_internal/u);
   assert.match(caddy, /uri strip_prefix \/factory/u);
-  assert.match(caddy, /@factory_workspace path \/factory\/\*/u);
-  assert.match(caddy, /handle @factory_workspace \{[\s\S]*forward_auth factory-auth-gateway:7461[\s\S]*reverse_proxy factory-open-design:7456/u);
+  assert.match(caddy, /@factory_workspace_session \{[\s\S]*path \/factory\/\*[\s\S]*header Cookie "\*__Secure-shinrai-factory-session=\*"/u);
   assert.doesNotMatch(caddy, /handle_path \/factory\/\*/u);
   assert.doesNotMatch(caddy, /basic_auth/u);
   assert.match(compose, /factory-auth-gateway:/u);
-  assert.match(compose, /FACTORY_AUTH_CORE_SESSION_URL: http:\/\/core-be:3001\/auth\/factory\/session/u);
-  assert.match(tunnel, /path: \^\/factory\$/u);
-  assert.match(tunnel, /path: \^\/factory\/\.\*\$/u);
-  assert.doesNotMatch(tunnel, /hostname: factory\.shristyverse\.com/u);
+  assert.match(compose, /factory-public-edge:/u);
+  assert.match(compose, /ports: \["80:80", "443:443"\]/u);
+  assert.match(publicCaddy, /\{\$FACTORY_PUBLIC_HOSTNAME\}/u);
+  assert.match(publicCaddy, /reverse_proxy factory-open-design-proxy:7457/u);
+  assert.match(compose, /FACTORY_AUTH_OPERATOR_PASSWORD_FILE: \/run\/secrets\/factory\/operator-password/u);
+  assert.match(compose, /FACTORY_AUTH_SIGNING_KEY_FILE: \/run\/secrets\/factory\/session-signing-key/u);
+  assert.match(compose, /FACTORY_CAD_APPROVAL_SIGNING_KEY_FILE: \/run\/secrets\/factory\/cad-approval-signing-key/u);
+  assert.match(compose, /factory-cad-executor:/u);
+  assert.match(compose, /cadquery2\.8\.0/u);
+  assert.match(caddy, /header_up -Cookie/u);
+  assert.doesNotMatch(compose, /core-be|shinrai-net|llm-stack-net/u);
   assert.match(gateway, /__Secure-shinrai-factory-session/u);
-  assert.match(gateway, /FACTORY_AUTH_CORE_SESSION_URL/u);
+  assert.match(gateway, /FACTORY_AUTH_SIGNING_KEY_FILE/u);
+  assert.doesNotMatch(gateway, /CORE_SESSION|core_session/u);
 });
 
 test("Factory executor uses the tool-capable on-prem vision lane", () => {
@@ -127,18 +132,26 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
     "utf8",
   );
 
-  assert.match(llmProxy, /reverse_proxy llm-genius:8080/u);
-  assert.doesNotMatch(llmProxy, /reverse_proxy llm-qwen9b:8080/u);
+  assert.match(llmProxy, /reverse_proxy factory-llm:8080/u);
+  assert.doesNotMatch(llmProxy, /llm-genius|llm-qwen9b/u);
   assert.match(compose, /"model":"shinrai\/shinrai-genius"/u);
   assert.match(compose, /"modalities":\{"input":\["text","image"\],"output":\["text"\]\}/u);
   assert.match(compose, /"limit":\{"context":262144,"output":16384\}/u);
   assert.match(compose, /"permission":\{"task":"deny","webfetch":"deny","websearch":"deny"\}/u);
-  assert.match(deployScript, /up -d --force-recreate --no-deps factory-llm-proxy/u);
+  assert.match(compose, /factory-llm:/u);
+  assert.match(compose, /factory-embed:/u);
+  assert.match(compose, /factory-rerank:/u);
+  assert.match(compose, /factory-gbrain:/u);
+  assert.match(compose, /factory-evidence-indexer:/u);
   assert.match(deployScript, /models\?\.\["shinrai-genius"\]/u);
   assert.match(deployScript, /shinrai\/shinrai-genius/u);
   assert.match(deployScript, /GET app-config HTTP/u);
   assert.match(deployScript, /PUT app-config HTTP/u);
   assert.match(deployScript, /Factory model selection migration failed/u);
+  assert.match(deployScript, /0009-factory-model-readiness\.patch/u);
+  assert.match(deployScript, /0010-factory-terminal-status\.patch/u);
+  assert.match(deployScript, /0011-factory-dependency-security\.patch/u);
+  assert.match(deployScript, /0012-factory-genius-cad\.patch/u);
   assert.doesNotMatch(deployScript, /qwen35-9b-vision/u);
   assert.match(editionPatch, /model\.id === 'shinrai\/shinrai-genius'/u);
   assert.match(editionPatch, /model: 'shinrai\/shinrai-genius'/u);
@@ -205,6 +218,9 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch"].includes(patchName)
+        ? []
+        : ["--unidiff-zero", "--recount"];
       execFileSync(
         "git",
         [
@@ -212,8 +228,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
           reconstruction,
           "apply",
           "--check",
-          "--unidiff-zero",
-          "--recount",
+          ...compatibilityArgs,
           patchPath,
         ],
       );
@@ -223,8 +238,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
           "-C",
           reconstruction,
           "apply",
-          "--unidiff-zero",
-          "--recount",
+          ...compatibilityArgs,
           "--whitespace=error-all",
           patchPath,
         ],
@@ -236,13 +250,15 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
       "utf8",
     );
     const importRoutes = server.indexOf("  registerImportRoutes(app, {");
-    const mailRoutes = server.indexOf("  if (factoryEdition) {\n    registerFactoryMailRoutes(app, {");
+    const cadRoutes = server.indexOf("  if (factoryEdition) {\n    registerFactoryCadRoutes(app, {");
+    const mailRoutes = server.indexOf("    registerFactoryMailRoutes(app, {", cadRoutes);
     const resourceCatalog = server.indexOf("  // Resource catalog", importRoutes);
     assert.ok(importRoutes >= 0, "import route registration is missing");
-    assert.ok(mailRoutes > importRoutes, "mail routes must follow import routes");
+    assert.ok(cadRoutes > importRoutes, "CAD routes must follow import routes");
+    assert.ok(mailRoutes > cadRoutes, "mail routes must follow CAD routes");
     assert.ok(resourceCatalog > mailRoutes, "mail routes must precede the resource catalog");
     assert.match(
-      server.slice(importRoutes, mailRoutes),
+      server.slice(importRoutes, cadRoutes),
       /validation: validationDeps,\n  \}\);\n$/u,
       "mail routes were inserted before the import route registration closed",
     );

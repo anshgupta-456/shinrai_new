@@ -24,7 +24,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email import policy
 from email.message import Message
 from email.parser import BytesParser
@@ -12717,6 +12717,108 @@ class MailStore:
                 "routingConfirmation": confirmation,
             }
 
+    # ── Factory-local evidence indexing lease ───────────────────────────────
+    # The queue's immutable evidence fields are created by crash-atomic
+    # promotion.  The worker may change only operational state, and every
+    # transition is independently audited.  Keeping this API inside MailStore
+    # preserves its SQLite/promotion locking and prevents a second process from
+    # opening the evidence database directly.
+    def claim_evidence_index_job(self, *, lease_seconds: int = 900) -> dict[str, object] | None:
+        if not 60 <= lease_seconds <= 3600:
+            raise IntakeError("index lease is outside the permitted range")
+        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=lease_seconds)).isoformat().replace("+00:00", "Z")
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                self._validate_integrity_state()
+                row = self._db.execute(
+                    """SELECT queue.*, message.id AS message_id, message.subject,
+                              message.body_text, message.from_json, message.to_json,
+                              message.cc_json
+                         FROM evidence_index_queue AS queue
+                         JOIN intake_cases AS intake_case ON intake_case.id = queue.case_id
+                         JOIN messages AS message ON message.id = intake_case.message_id
+                        WHERE queue.status = 'queued'
+                           OR (queue.status = 'processing' AND queue.updated_at < ?)
+                     ORDER BY queue.created_at, queue.id LIMIT 1""",
+                    (cutoff,),
+                ).fetchone()
+                if row is None:
+                    self._db.commit()
+                    return None
+                updated_at = utc_now()
+                self._db.execute(
+                    "UPDATE evidence_index_queue SET status = 'processing', attempts = attempts + 1, updated_at = ?, last_error = NULL WHERE id = ?",
+                    (updated_at, row["id"]),
+                )
+                self._audit(
+                    "factory_evidence_index_claimed", "evidence_index", str(row["id"]),
+                    "basic:factory-evidence-indexer", {"attempt": int(row["attempts"]) + 1, "sourceSha256": row["source_sha256"]},
+                )
+                self._db.commit()
+            except BaseException:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
+        try:
+            metadata = json.loads(str(row["metadata_json"]))
+            addresses = {
+                "from": json.loads(str(row["from_json"])), "to": json.loads(str(row["to_json"])),
+                "cc": json.loads(str(row["cc_json"])),
+            }
+        except (TypeError, json.JSONDecodeError) as error:
+            raise IntakeError("index job evidence is unreadable") from error
+        if not isinstance(metadata, dict) or not all(isinstance(value, str) for value in metadata.values()):
+            raise IntakeError("index job metadata is invalid")
+        return {
+            "id": row["id"], "sourceSha256": row["source_sha256"], "metadata": metadata,
+            "message": {"id": row["message_id"], "subject": row["subject"], "bodyText": row["body_text"], "addresses": addresses},
+        }
+
+    def complete_evidence_index_job(self, job_id: object, source_sha256: object) -> None:
+        if not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{32}", job_id):
+            raise IntakeError("index job id is invalid")
+        if not isinstance(source_sha256, str) or not SHA256_RE.fullmatch(source_sha256):
+            raise IntakeError("index job source hash is invalid")
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute("SELECT * FROM evidence_index_queue WHERE id = ?", (job_id,)).fetchone()
+                if row is None:
+                    raise KeyError(job_id)
+                if row["status"] != "processing" or not hmac.compare_digest(row["source_sha256"], source_sha256):
+                    raise IntakeError("index completion does not match its active evidence")
+                self._db.execute("UPDATE evidence_index_queue SET status = 'indexed', updated_at = ?, last_error = NULL WHERE id = ?", (utc_now(), job_id))
+                self._audit("factory_evidence_indexed", "evidence_index", job_id, "basic:factory-evidence-indexer", {"sourceSha256": source_sha256})
+                self._db.commit()
+            except BaseException:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
+
+    def fail_evidence_index_job(self, job_id: object, source_sha256: object, reason: object) -> None:
+        if not isinstance(job_id, str) or not re.fullmatch(r"[0-9a-f]{32}", job_id):
+            raise IntakeError("index job id is invalid")
+        if not isinstance(source_sha256, str) or not SHA256_RE.fullmatch(source_sha256):
+            raise IntakeError("index job source hash is invalid")
+        error = _bounded_text(reason, "index error", maximum=300)
+        with self._lock:
+            self._db.execute("BEGIN IMMEDIATE")
+            try:
+                row = self._db.execute("SELECT * FROM evidence_index_queue WHERE id = ?", (job_id,)).fetchone()
+                if row is None:
+                    raise KeyError(job_id)
+                if row["status"] != "processing" or not hmac.compare_digest(row["source_sha256"], source_sha256):
+                    raise IntakeError("index failure does not match its active evidence")
+                status = "failed" if int(row["attempts"]) >= 5 else "queued"
+                self._db.execute("UPDATE evidence_index_queue SET status = ?, updated_at = ?, last_error = ? WHERE id = ?", (status, utc_now(), error, job_id))
+                self._audit("factory_evidence_index_failed", "evidence_index", job_id, "basic:factory-evidence-indexer", {"sourceSha256": source_sha256, "retryState": status})
+                self._db.commit()
+            except BaseException:
+                if self._db.in_transaction:
+                    self._db.rollback()
+                raise
+
 
 
 def sync_provider_once(store: MailStore, provider: MailProvider) -> dict[str, object]:
@@ -12796,6 +12898,22 @@ def imap_config_from_env(env: dict[str, str] | None = None) -> ImapConfig | None
         return None
     if not host or not username or not password:
         raise IntakeError("IMAP host, username, and password must be configured together")
+    # Mail credentials must never turn the one intentional egress lane into an
+    # SSRF primitive.  The package administrator explicitly allowlists FQDNs;
+    # IP literals, localhost, ports hidden in host strings, and wildcard forms
+    # are rejected before any socket connection is attempted.
+    allowed_hosts = {
+        value.strip().lower()
+        for value in source.get("FACTORY_MAIL_ALLOWED_IMAP_HOSTS", "imap.gmail.com").split(",")
+        if value.strip()
+    }
+    normalized_host = host.rstrip(".").lower()
+    if (
+        not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+", normalized_host)
+        or not any("a" <= character <= "z" for character in normalized_host)
+        or normalized_host not in allowed_hosts
+    ):
+        raise IntakeError("IMAP host is not in FACTORY_MAIL_ALLOWED_IMAP_HOSTS")
     try:
         port = int(source.get("FACTORY_MAIL_IMAP_PORT", "993"))
         timeout = int(source.get("FACTORY_MAIL_IMAP_TIMEOUT", "30"))
@@ -12806,7 +12924,7 @@ def imap_config_from_env(env: dict[str, str] | None = None) -> ImapConfig | None
     mailbox = source.get("FACTORY_MAIL_IMAP_MAILBOX", "INBOX").strip() or "INBOX"
     if any(ord(ch) < 32 for ch in mailbox) or len(mailbox) > 255:
         raise IntakeError("invalid IMAP mailbox name")
-    return ImapConfig(host, port, username, password, mailbox, timeout)
+    return ImapConfig(normalized_host, port, username, password, mailbox, timeout)
 
 
 def _imap_uint(value: object, context: str) -> int:

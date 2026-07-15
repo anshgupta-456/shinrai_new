@@ -57,6 +57,52 @@ def test_doc_scoped_search(client):
     assert all(c["document_id"] == "d2" for c in body["results"])
 
 
+def test_metadata_scope_requires_every_factory_fence(client):
+    assert client.post(
+        "/index",
+        json={
+            "tenant_id": "factory-client", "product": "factory", "document_id": "case-a",
+            "title": "A", "metadata": {"client_id": "client-a", "project_id": "project-a", "case_id": "case-a"},
+            "chunks": [{"index": 0, "content": "共通語: client A only evidence"}],
+        },
+    ).status_code == 200
+    assert client.post(
+        "/index",
+        json={
+            "tenant_id": "factory-client", "product": "factory", "document_id": "case-b",
+            "title": "B", "metadata": {"client_id": "client-b", "project_id": "project-b", "case_id": "case-b"},
+            "chunks": [{"index": 0, "content": "共通語: client B only evidence"}],
+        },
+    ).status_code == 200
+    scoped = client.post(
+        "/search",
+        json={"tenant_id": "factory-client", "product": "factory", "query": "共通語", "metadata": {"client_id": "client-a", "project_id": "project-a", "case_id": "case-a"}},
+    )
+    assert scoped.status_code == 200
+    assert scoped.json()["results"] and all("client A" in item["content"] for item in scoped.json()["results"])
+    denied = client.post(
+        "/search",
+        json={"tenant_id": "factory-client", "product": "factory", "query": "共通語", "metadata": {"client_id": "client-a", "project_id": "project-b", "case_id": "case-a"}},
+    )
+    assert denied.status_code == 200 and denied.json()["results"] == []
+
+    for incomplete in (
+        {},
+        {"client_id": "client-a"},
+        {"client_id": "client-a", "project_id": "project-a"},
+    ):
+        rejected = client.post(
+            "/search",
+            json={
+                "tenant_id": "factory-client",
+                "product": "factory",
+                "query": "共通語",
+                "metadata": incomplete,
+            },
+        )
+        assert rejected.status_code == 422
+
+
 def test_tables_index_as_table_evidence(client):
     index_doc(
         client,

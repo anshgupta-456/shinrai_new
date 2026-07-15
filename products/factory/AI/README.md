@@ -4,9 +4,10 @@ Owned surface: local inference policy, document understanding, engineering
 skills, evidence retrieval, and future deterministic CAD generation.
 
 - Product model alias: `shinrai-genius`
-- OCR service: `shinrai-ovis-ocr`
+- OCR: attachment extraction is intentionally not active in this intake slice
 - Skills: `deploy/factory-open-design/skills/`
-- Retrieval engine: GBrain through a Factory-specific, metadata-fenced adapter
+- Retrieval engine: a Factory-owned GBrain service and evidence-index worker;
+  client, project, and case are exact-match retrieval fences
 
 `Shinrai Models` is the product gateway and policy layer. Third-party model
 families retain required attribution in the model registry and license record.

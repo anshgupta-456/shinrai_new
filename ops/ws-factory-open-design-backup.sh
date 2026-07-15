@@ -6,6 +6,10 @@ CONTAINER="${FACTORY_OPEN_DESIGN_CONTAINER:-shinrai-factory-open-design}"
 VOLUME="${FACTORY_OPEN_DESIGN_VOLUME:-shinrai-factory-open-design_factory-open-design-data}"
 MAIL_CONTAINER="${FACTORY_MAIL_CONTAINER:-shinrai-factory-mail-intake}"
 MAIL_VOLUME="${FACTORY_MAIL_VOLUME:-shinrai-factory-open-design_factory-mail-data}"
+AUTH_CONTAINER="${FACTORY_AUTH_CONTAINER:-shinrai-factory-auth-gateway}"
+AUTH_VOLUME="${FACTORY_AUTH_VOLUME:-shinrai-factory-open-design_factory-auth-data}"
+GBRAIN_CONTAINER="${FACTORY_GBRAIN_CONTAINER:-shinrai-factory-gbrain}"
+GBRAIN_VOLUME="${FACTORY_GBRAIN_VOLUME:-shinrai-factory-open-design_factory-gbrain-data}"
 STAGE_DIR="${FACTORY_OPEN_DESIGN_BACKUP_DIR:-/home/dev/.shinrai/db-snapshots/factory-open-design}"
 ARCHIVE="$STAGE_DIR/data.tar.gz"
 MANIFEST="$STAGE_DIR/manifest.txt"
@@ -30,6 +34,18 @@ if docker volume inspect "$MAIL_VOLUME" >/dev/null 2>&1; then
   docker inspect "$MAIL_CONTAINER" >/dev/null 2>&1 || \
     die "mail volume exists but container is missing: $MAIL_CONTAINER"
   mail_exists=1
+fi
+auth_exists=0
+if docker volume inspect "$AUTH_VOLUME" >/dev/null 2>&1; then
+  docker inspect "$AUTH_CONTAINER" >/dev/null 2>&1 || \
+    die "auth volume exists but container is missing: $AUTH_CONTAINER"
+  auth_exists=1
+fi
+gbrain_exists=0
+if docker volume inspect "$GBRAIN_VOLUME" >/dev/null 2>&1; then
+  docker inspect "$GBRAIN_CONTAINER" >/dev/null 2>&1 || \
+    die "GBrain volume exists but container is missing: $GBRAIN_CONTAINER"
+  gbrain_exists=1
 fi
 
 install -d -m 0700 "$STAGE_DIR"
@@ -92,6 +108,12 @@ pause_if_running "$CONTAINER"
 if [[ "$mail_exists" -eq 1 ]]; then
   stop_if_running "$MAIL_CONTAINER"
 fi
+if [[ "$auth_exists" -eq 1 ]]; then
+  pause_if_running "$AUTH_CONTAINER"
+fi
+if [[ "$gbrain_exists" -eq 1 ]]; then
+  pause_if_running "$GBRAIN_CONTAINER"
+fi
 
 copy_dir="$work_dir/source"
 mkdir -p "$copy_dir/open-design"
@@ -102,6 +124,18 @@ if [[ "$mail_exists" -eq 1 ]]; then
   docker cp "$MAIL_CONTAINER:/data/." - | tar --no-same-owner -x -C "$copy_dir/mail-intake"
   chmod -R u+rwX "$copy_dir/mail-intake"
   chmod 0700 "$copy_dir/mail-intake"
+fi
+if [[ "$auth_exists" -eq 1 ]]; then
+  mkdir -p "$copy_dir/auth"
+  docker cp "$AUTH_CONTAINER:/data/." - | tar --no-same-owner -x -C "$copy_dir/auth"
+  chmod -R u+rwX "$copy_dir/auth"
+  chmod 0700 "$copy_dir/auth"
+fi
+if [[ "$gbrain_exists" -eq 1 ]]; then
+  mkdir -p "$copy_dir/gbrain"
+  docker cp "$GBRAIN_CONTAINER:/data/gbrain/." - | tar --no-same-owner -x -C "$copy_dir/gbrain"
+  chmod -R u+rwX "$copy_dir/gbrain"
+  chmod 0700 "$copy_dir/gbrain"
 fi
 
 mail_orphan_report_sha256="not_created"
@@ -125,6 +159,12 @@ wait_if_running "$CONTAINER"
 if [[ "$mail_exists" -eq 1 ]]; then
   wait_if_running "$MAIL_CONTAINER"
 fi
+if [[ "$auth_exists" -eq 1 ]]; then
+  wait_if_running "$AUTH_CONTAINER"
+fi
+if [[ "$gbrain_exists" -eq 1 ]]; then
+  wait_if_running "$GBRAIN_CONTAINER"
+fi
 
 verify_dir="$work_dir/verify"
 mkdir -p "$verify_dir"
@@ -141,6 +181,22 @@ if [[ "$mail_exists" -eq 1 ]]; then
     [[ "$mail_integrity" == "ok" ]] || die "mail SQLite integrity check failed: $mail_integrity"
   fi
 fi
+auth_integrity="not_created"
+if [[ "$auth_exists" -eq 1 && -f "$verify_dir/auth/factory-auth.sqlite3" ]]; then
+  auth_integrity="$(sqlite3 "$verify_dir/auth/factory-auth.sqlite3" 'PRAGMA integrity_check;')"
+  [[ "$auth_integrity" == "ok" ]] || die "Factory auth SQLite integrity check failed: $auth_integrity"
+fi
+gbrain_integrity="not_created"
+if [[ "$gbrain_exists" -eq 1 ]]; then
+  gbrain_databases="$(find "$verify_dir/gbrain" -type f -name 'ns-*.db' -print)"
+  if [[ -n "$gbrain_databases" ]]; then
+    while IFS= read -r gbrain_database; do
+      [[ "$(sqlite3 "$gbrain_database" 'PRAGMA integrity_check;')" == "ok" ]] || \
+        die "Factory GBrain SQLite integrity check failed: $gbrain_database"
+    done <<<"$gbrain_databases"
+    gbrain_integrity="ok"
+  fi
+fi
 
 digest="$(sha256sum "$work_dir/data.tar.gz" | awk '{print $1}')"
 image="$(docker inspect -f '{{.Config.Image}}' "$CONTAINER" 2>/dev/null || printf 'container-not-created')"
@@ -154,9 +210,15 @@ volume=$VOLUME
 mail_container=$MAIL_CONTAINER
 mail_image=$mail_image
 mail_volume=$MAIL_VOLUME
+auth_container=$AUTH_CONTAINER
+auth_volume=$AUTH_VOLUME
+gbrain_container=$GBRAIN_CONTAINER
+gbrain_volume=$GBRAIN_VOLUME
 sha256=$digest
 open_design_sqlite_integrity=$open_design_integrity
 mail_sqlite_integrity=$mail_integrity
+auth_sqlite_integrity=$auth_integrity
+gbrain_sqlite_integrity=$gbrain_integrity
 mail_orphan_report_sha256=$mail_orphan_report_sha256
 EOF
 

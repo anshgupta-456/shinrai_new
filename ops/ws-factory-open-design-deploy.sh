@@ -15,12 +15,16 @@ PATH_AUTH_PATCH="$REPO/deploy/factory-open-design/patches/0005-factory-path-auth
 MOBILE_SETTINGS_PATCH="$REPO/deploy/factory-open-design/patches/0006-factory-mobile-settings.patch"
 API_BASE_PATH_PATCH="$REPO/deploy/factory-open-design/patches/0007-factory-api-base-path.patch"
 PROJECT_WORKFLOW_PATCH="$REPO/deploy/factory-open-design/patches/0008-factory-project-workflow.patch"
+MODEL_READINESS_PATCH="$REPO/deploy/factory-open-design/patches/0009-factory-model-readiness.patch"
+TERMINAL_STATUS_PATCH="$REPO/deploy/factory-open-design/patches/0010-factory-terminal-status.patch"
+DEPENDENCY_SECURITY_PATCH="$REPO/deploy/factory-open-design/patches/0011-factory-dependency-security.patch"
+GENIUS_CAD_PATCH="$REPO/deploy/factory-open-design/patches/0012-factory-genius-cad.patch"
 DRAWING_REVIEW_TEMPLATE="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/template.html"
 DRAWING_REVIEW_RENDERER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/render-review.mjs"
 DRAWING_PDF_RASTERIZER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/rasterize-pdf.mjs"
 DRAWING_IMAGE_STAGER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/stage-source-image.mjs"
 SKILLS_DIR="$REPO/deploy/factory-open-design/skills"
-EXPECTED_SKILLS="shinrai-drawing-reconstruction,shinrai-engineering-review,shinrai-factory-orchestrator"
+EXPECTED_SKILLS="shinrai-drawing-reconstruction,shinrai-engineering-review,shinrai-factory-orchestrator,shinrai-parametric-cad"
 MAIL_INTAKE_DIR="$REPO/deploy/factory-open-design/mail-intake"
 MAIL_INTAKE_TEST="$REPO/deploy/factory-open-design/tests/test_mail_intake.py"
 
@@ -37,6 +41,10 @@ git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "repositor
 [[ -f "$MOBILE_SETTINGS_PATCH" ]] || die "Factory mobile settings patch missing: $MOBILE_SETTINGS_PATCH"
 [[ -f "$API_BASE_PATH_PATCH" ]] || die "Factory API base-path patch missing: $API_BASE_PATH_PATCH"
 [[ -f "$PROJECT_WORKFLOW_PATCH" ]] || die "Factory project workflow patch missing: $PROJECT_WORKFLOW_PATCH"
+[[ -f "$MODEL_READINESS_PATCH" ]] || die "Factory model readiness patch missing: $MODEL_READINESS_PATCH"
+[[ -f "$TERMINAL_STATUS_PATCH" ]] || die "Factory terminal status patch missing: $TERMINAL_STATUS_PATCH"
+[[ -f "$DEPENDENCY_SECURITY_PATCH" ]] || die "Factory dependency security patch missing: $DEPENDENCY_SECURITY_PATCH"
+[[ -f "$GENIUS_CAD_PATCH" ]] || die "Factory genius CAD patch missing: $GENIUS_CAD_PATCH"
 [[ -f "$DRAWING_REVIEW_TEMPLATE" ]] || die "drawing review template missing: $DRAWING_REVIEW_TEMPLATE"
 [[ -f "$DRAWING_REVIEW_RENDERER" ]] || die "drawing review renderer missing: $DRAWING_REVIEW_RENDERER"
 [[ -f "$DRAWING_PDF_RASTERIZER" ]] || die "drawing PDF rasterizer missing: $DRAWING_PDF_RASTERIZER"
@@ -132,9 +140,38 @@ grep -q '\\u003c' "$renderer_test_dir/renderer-self-test-drawing-review.html" ||
   die "drawing review renderer did not escape inline source text"
 rm -rf "$renderer_test_dir"
 
-for key in OD_API_TOKEN OPEN_DESIGN_ALLOWED_ORIGINS FACTORY_MAIL_INTERNAL_TOKEN; do
+for key in \
+  OD_API_TOKEN OPEN_DESIGN_ALLOWED_ORIGINS FACTORY_PUBLIC_HOSTNAME FACTORY_MAIL_INTERNAL_TOKEN FACTORY_INDEXER_TOKEN \
+  FACTORY_AUTH_SECRETS_DIR FACTORY_AUTH_OPERATOR_EMAIL FACTORY_AUTH_ORIGIN \
+  FACTORY_CAD_EXECUTOR_TOKEN FACTORY_CAD_VERIFY_TOKEN \
+  FACTORY_LLAMACPP_IMAGE FACTORY_MODEL_ROOT FACTORY_GENIUS_MODEL_PATH \
+  FACTORY_GENIUS_MMPROJ_PATH FACTORY_EMBED_MODEL_PATH FACTORY_RERANK_MODEL_PATH \
+  FACTORY_GBRAIN_TENANT_ID; do
   grep -qE "^${key}=.+" "$ENV_FILE" || die "$key is missing or empty in $ENV_FILE"
 done
+factory_auth_secrets_dir="$(sed -n 's/^FACTORY_AUTH_SECRETS_DIR=//p' "$ENV_FILE" | tail -n 1)"
+[[ -n "$factory_auth_secrets_dir" && -d "$factory_auth_secrets_dir" && ! -L "$factory_auth_secrets_dir" ]] || \
+  die "FACTORY_AUTH_SECRETS_DIR must be a private non-symlink directory"
+[[ "$(stat -c '%a' "$factory_auth_secrets_dir")" == "700" && "$(stat -c '%u' "$factory_auth_secrets_dir")" == "1001" ]] || \
+  die "FACTORY_AUTH_SECRETS_DIR must be mode 0700 and owned by uid 1001"
+for factory_secret in operator-password session-signing-key cad-approval-signing-key; do
+  factory_secret_path="$factory_auth_secrets_dir/$factory_secret"
+  [[ -f "$factory_secret_path" && ! -L "$factory_secret_path" ]] || \
+    die "Factory auth secret is missing or unsafe: $factory_secret"
+  [[ "$(stat -c '%a' "$factory_secret_path")" == "600" ]] || \
+    die "Factory auth secret must be mode 0600: $factory_secret"
+  [[ "$(stat -c '%u' "$factory_secret_path")" == "1001" ]] || \
+    die "Factory auth secret must be owned by uid 1001: $factory_secret"
+done
+factory_public_hostname="$(sed -n 's/^FACTORY_PUBLIC_HOSTNAME=//p' "$ENV_FILE" | tail -n 1)"
+factory_auth_origin="$(sed -n 's/^FACTORY_AUTH_ORIGIN=//p' "$ENV_FILE" | tail -n 1)"
+factory_allowed_origins="$(sed -n 's/^OPEN_DESIGN_ALLOWED_ORIGINS=//p' "$ENV_FILE" | tail -n 1)"
+[[ "$factory_public_hostname" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || \
+  die "FACTORY_PUBLIC_HOSTNAME must be one DNS hostname"
+[[ "$factory_auth_origin" == "https://$factory_public_hostname" ]] || \
+  die "FACTORY_AUTH_ORIGIN must equal https://FACTORY_PUBLIC_HOSTNAME"
+[[ "$factory_allowed_origins" == "https://$factory_public_hostname" ]] || \
+  die "OPEN_DESIGN_ALLOWED_ORIGINS must equal https://FACTORY_PUBLIC_HOSTNAME"
 mail_env_count="$(grep -Ec '^FACTORY_MAIL_IMAP_(HOST|USERNAME|PASSWORD)=.+' "$ENV_FILE" || true)"
 [[ "$mail_env_count" -eq 0 || "$mail_env_count" -eq 3 ]] || \
   die "FACTORY_MAIL_IMAP_HOST, USERNAME, and PASSWORD must be configured together"
@@ -148,6 +185,20 @@ if [[ "$gmail_user_count" -eq 0 && ( "$gmail_access_count" -ne 0 || "$gmail_refr
 fi
 if [[ "$gmail_user_count" -eq 1 && "$gmail_access_count" -eq 0 && "$gmail_refresh_count" -ne 3 ]]; then
   die "Gmail requires an access token or a complete refresh credential set"
+fi
+if grep -qE '^FACTORY_MAIL_IMAP_HOST=.+' "$ENV_FILE" && ! grep -qE '^FACTORY_MAIL_ALLOWED_IMAP_HOSTS=.+' "$ENV_FILE"; then
+  die "FACTORY_MAIL_ALLOWED_IMAP_HOSTS is required when IMAP is configured"
+fi
+
+# This package has its own GPU model processes.  Never attempt a silent
+# co-residency cutover with a running Corporate/Education model stack: the
+# current host has one GPU and this must be a planned client-package deploy.
+factory_allow_shared_gpu="$(sed -n 's/^FACTORY_ALLOW_SHARED_GPU_CORESIDENCY=//p' "$ENV_FILE" | tail -n 1)"
+if docker inspect -f '{{.State.Running}}' llm-genius 2>/dev/null | grep -qx true; then
+  if [[ "${FACTORY_ALLOW_SHARED_GPU_CORESIDENCY:-${factory_allow_shared_gpu:-0}}" != "1" ]]; then
+    die "shared llm-genius is running; set FACTORY_ALLOW_SHARED_GPU_CORESIDENCY=1 only for an explicit GPU coexistence deployment"
+  fi
+  log "explicit GPU coexistence enabled; Factory still uses separate model processes, mounts, networks, and credentials"
 fi
 
 BACKUP_SCRIPT="$REPO/ops/ws-factory-open-design-backup.sh"
@@ -174,6 +225,14 @@ git -C "$build_context" apply --check --unidiff-zero --recount "$API_BASE_PATH_P
 git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$API_BASE_PATH_PATCH"
 git -C "$build_context" apply --check --unidiff-zero --recount "$PROJECT_WORKFLOW_PATCH"
 git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$PROJECT_WORKFLOW_PATCH"
+git -C "$build_context" apply --check --unidiff-zero --recount "$MODEL_READINESS_PATCH"
+git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$MODEL_READINESS_PATCH"
+git -C "$build_context" apply --check --unidiff-zero --recount "$TERMINAL_STATUS_PATCH"
+git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$TERMINAL_STATUS_PATCH"
+git -C "$build_context" apply --check "$DEPENDENCY_SECURITY_PATCH"
+git -C "$build_context" apply --whitespace=error-all "$DEPENDENCY_SECURITY_PATCH"
+git -C "$build_context" apply --check "$GENIUS_CAD_PATCH"
+git -C "$build_context" apply --whitespace=error-all "$GENIUS_CAD_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 docker build \
@@ -182,10 +241,6 @@ docker build \
   --tag "$UPSTREAM_IMAGE" \
   "$build_context"
 
-# Caddy loads this mounted configuration only at process start. Recreate the
-# isolated model bridge even when its Compose service definition is unchanged.
-docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" \
-  up -d --force-recreate --no-deps factory-llm-proxy
 docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --build --remove-orphans
 
 installed_opencode="$(docker exec shinrai-factory-open-design opencode --version)"
@@ -260,6 +315,30 @@ mail_networks="$(docker inspect shinrai-factory-mail-intake --format '{{json .Ne
 ')"
 [[ "$mail_networks" == *factory-mail-egress* && "$mail_networks" == *factory-open-design-net* && "$mail_networks" != *shinrai-net* && "$mail_networks" != *llm-stack-net* ]] || \
   die "Factory mail intake has an invalid network boundary: $mail_networks"
+
+factory_llm_networks="$(docker inspect shinrai-factory-llm --format '{{json .NetworkSettings.Networks}}' | node -e '
+  let raw = "";
+  process.stdin.on("data", (chunk) => { raw += chunk; });
+  process.stdin.on("end", () => process.stdout.write(Object.keys(JSON.parse(raw)).sort().join(",")));
+')"
+[[ "$factory_llm_networks" == *factory-ai-net* && "$factory_llm_networks" != *shinrai-net* && "$factory_llm_networks" != *llm-stack-net* ]] || \
+  die "Factory LLM has an invalid independent network boundary: $factory_llm_networks"
+factory_gbrain_networks="$(docker inspect shinrai-factory-gbrain --format '{{json .NetworkSettings.Networks}}' | node -e '
+  let raw = "";
+  process.stdin.on("data", (chunk) => { raw += chunk; });
+  process.stdin.on("end", () => process.stdout.write(Object.keys(JSON.parse(raw)).sort().join(",")));
+')"
+[[ "$factory_gbrain_networks" == *factory-ai-net* && "$factory_gbrain_networks" == *factory-open-design-net* && "$factory_gbrain_networks" != *shinrai-net* && "$factory_gbrain_networks" != *llm-stack-net* ]] || \
+  die "Factory GBrain has an invalid independent network boundary: $factory_gbrain_networks"
+factory_cad_networks="$(docker inspect shinrai-factory-cad-executor --format '{{json .NetworkSettings.Networks}}' | node -e '
+  let raw = "";
+  process.stdin.on("data", (chunk) => { raw += chunk; });
+  process.stdin.on("end", () => process.stdout.write(Object.keys(JSON.parse(raw)).sort().join(",")));
+')"
+[[ "$factory_cad_networks" == *factory-open-design-net* && "$factory_cad_networks" != *,* ]] || \
+  die "Factory CAD executor must be attached only to its internal network: $factory_cad_networks"
+cadquery_version="$(docker exec shinrai-factory-cad-executor python3 -c 'import cadquery; print(cadquery.__version__)')"
+[[ "$cadquery_version" == "2.8.0" ]] || die "unexpected CadQuery version: $cadquery_version"
 
 if docker exec shinrai-factory-open-design node -e '
   const timeout = AbortSignal.timeout(3000);

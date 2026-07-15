@@ -1,0 +1,232 @@
+"""Deterministic Factory CAD executor.
+
+The Factory genius may author only the constrained JSON feature request accepted
+here.  It cannot supply Python, shell, file paths, or exporter options.  Every
+execution additionally requires a hash-bound approval from the isolated Factory
+credential authority.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import json
+import math
+import os
+import tempfile
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+
+MAX_BODY_BYTES = 262_144
+MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+
+
+def required_env(name: str) -> str:
+    value = os.environ.get(name, "").strip()
+    if not value:
+        raise RuntimeError(f"{name} is required")
+    return value
+
+
+def canonical_bytes(value: object) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def sha256(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def _number(value: object, name: str, *, minimum: float = -10_000, maximum: float = 10_000) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number")
+    result = float(value)
+    if result < minimum or result > maximum:
+        raise ValueError(f"{name} is outside the supported range")
+    return result
+
+
+def _point(value: object, name: str) -> tuple[float, float]:
+    if not isinstance(value, list) or len(value) != 2:
+        raise ValueError(f"{name} must be [x,y]")
+    return _number(value[0], f"{name}.x"), _number(value[1], f"{name}.y")
+
+
+def _inside_polygon(point: tuple[float, float], polygon: list[tuple[float, float]]) -> bool:
+    x, y = point
+    inside = False
+    previous = polygon[-1]
+    for current in polygon:
+        x1, y1 = previous
+        x2, y2 = current
+        if ((y1 > y) != (y2 > y)) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            inside = not inside
+        previous = current
+    return inside
+
+
+def validate_request(value: object) -> dict[str, object]:
+    if not isinstance(value, dict) or value.get("schemaVersion") != 1 or value.get("units") != "mm":
+        raise ValueError("request must use schemaVersion 1 and millimetres")
+    part_name = value.get("partName")
+    if not isinstance(part_name, str) or not part_name.strip() or len(part_name) > 120:
+        raise ValueError("partName is required")
+    unresolved = value.get("unresolvedDecisions")
+    if not isinstance(unresolved, list) or unresolved:
+        raise ValueError("unresolvedDecisions must be an empty array")
+    for field in ("assumptions", "evidence"):
+        if not isinstance(value.get(field), list):
+            raise ValueError(f"{field} must be an array")
+    if not value["evidence"]:
+        raise ValueError("at least one evidence reference is required")
+    geometry = value.get("geometry")
+    if not isinstance(geometry, dict) or geometry.get("kind") != "sketch_extrude_v1":
+        raise ValueError("only sketch_extrude_v1 geometry is supported")
+    depth = _number(geometry.get("depth"), "geometry.depth", minimum=0.01, maximum=1000)
+    outer = geometry.get("outer")
+    if not isinstance(outer, dict):
+        raise ValueError("geometry.outer is required")
+    if outer.get("kind") == "rectangle":
+        width = _number(outer.get("width"), "outer.width", minimum=0.01)
+        height = _number(outer.get("height"), "outer.height", minimum=0.01)
+        polygon = [(-width / 2, -height / 2), (width / 2, -height / 2),
+                   (width / 2, height / 2), (-width / 2, height / 2)]
+    elif outer.get("kind") == "polygon":
+        raw_points = outer.get("points")
+        if not isinstance(raw_points, list) or not 3 <= len(raw_points) <= 128:
+            raise ValueError("polygon requires 3..128 points")
+        polygon = [_point(item, f"outer.points[{index}]") for index, item in enumerate(raw_points)]
+        area = abs(sum(
+            polygon[index][0] * polygon[(index + 1) % len(polygon)][1]
+            - polygon[(index + 1) % len(polygon)][0] * polygon[index][1]
+            for index in range(len(polygon))
+        )) / 2
+        if area < 0.0001:
+            raise ValueError("polygon area is zero")
+    else:
+        raise ValueError("outer.kind must be rectangle or polygon")
+    raw_holes = geometry.get("holes", [])
+    if not isinstance(raw_holes, list) or len(raw_holes) > 128:
+        raise ValueError("geometry.holes must contain at most 128 holes")
+    holes: list[tuple[float, float, float]] = []
+    for index, raw in enumerate(raw_holes):
+        if not isinstance(raw, dict):
+            raise ValueError(f"holes[{index}] must be an object")
+        x = _number(raw.get("x"), f"holes[{index}].x")
+        y = _number(raw.get("y"), f"holes[{index}].y")
+        diameter = _number(raw.get("diameter"), f"holes[{index}].diameter", minimum=0.01, maximum=1000)
+        if not _inside_polygon((x, y), polygon):
+            raise ValueError(f"holes[{index}] centre lies outside the outer profile")
+        holes.append((x, y, diameter))
+    return {"partName": part_name.strip(), "depth": depth, "polygon": polygon, "holes": holes}
+
+
+def verify_approval(payload: dict[str, object]) -> dict[str, object]:
+    request = Request(
+        required_env("FACTORY_CAD_AUTH_VERIFY_URL"), method="POST",
+        headers={"Content-Type": "application/json", "X-Shinrai-CAD-Verify": required_env("FACTORY_CAD_VERIFY_TOKEN")},
+        data=canonical_bytes(payload),
+    )
+    try:
+        with urlopen(request, timeout=10) as response:
+            result = json.load(response)
+    except (HTTPError, URLError, TimeoutError, json.JSONDecodeError) as error:
+        raise PermissionError("CAD approval verification failed") from error
+    if not isinstance(result, dict) or result.get("valid") is not True:
+        raise PermissionError("CAD approval was not valid")
+    return result
+
+
+def build_cad(normalized: dict[str, object]) -> tuple[bytes, bytes, dict[str, object]]:
+    import cadquery as cq
+    polygon = normalized["polygon"]
+    solid = cq.Workplane("XY").polyline(polygon).close().extrude(normalized["depth"])
+    holes = normalized["holes"]
+    if holes:
+        for x, y, diameter in holes:
+            solid = solid.faces(">Z").workplane().center(x, y).hole(diameter)
+    shape = solid.val()
+    bounds = shape.BoundingBox()
+    verification = {
+        "cadqueryVersion": getattr(cq, "__version__", "unknown"),
+        "volumeMm3": round(float(shape.Volume()), 6),
+        "boundingBoxMm": {"x": round(bounds.xlen, 6), "y": round(bounds.ylen, 6), "z": round(bounds.zlen, 6)},
+    }
+    with tempfile.TemporaryDirectory() as directory:
+        step_path = Path(directory) / "model.step"
+        stl_path = Path(directory) / "model.stl"
+        shape.exportStep(str(step_path), unit="MM", outputUnit="MM")
+        if not shape.exportStl(str(stl_path), tolerance=0.02, angularTolerance=0.1, parallel=False):
+            raise RuntimeError("STL exporter failed")
+        step = step_path.read_bytes()
+        stl = stl_path.read_bytes()
+    if not step.startswith(b"ISO-10303-21") or not step or not stl or len(step) > MAX_OUTPUT_BYTES or len(stl) > MAX_OUTPUT_BYTES:
+        raise RuntimeError("CAD exporter produced an invalid or oversized result")
+    return step, stl, verification
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "SHINRAIFactoryCAD/1"
+
+    def log_message(self, message: str, *args: object) -> None:
+        print(f"[factory-cad] {self.address_string()} {message % args}", flush=True)
+
+    def _json(self, status: HTTPStatus, payload: dict[str, object]) -> None:
+        body = canonical_bytes(payload)
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        self._json(HTTPStatus.OK, {"ok": True}) if self.path == "/health" else self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+    def do_POST(self) -> None:
+        if self.path != "/v1/generate":
+            self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            return
+        if not hmac.compare_digest(self.headers.get("X-Shinrai-CAD-Executor", ""), required_env("FACTORY_CAD_EXECUTOR_TOKEN")):
+            self._json(HTTPStatus.UNAUTHORIZED, {"error": "invalid executor credential"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "-1"))
+            if length < 2 or length > MAX_BODY_BYTES:
+                raise ValueError("invalid request size")
+            body = json.loads(self.rfile.read(length))
+            request_value = body.get("request") if isinstance(body, dict) else None
+            request_hash = sha256(canonical_bytes(request_value))
+            evidence_hash = body.get("evidenceSha256") if isinstance(body, dict) else None
+            project_id = body.get("projectId") if isinstance(body, dict) else None
+            if body.get("requestSha256") != request_hash:
+                raise ValueError("request hash mismatch")
+            normalized = validate_request(request_value)
+            approval = verify_approval({
+                "approvalToken": body.get("approvalToken"), "projectId": project_id,
+                "requestSha256": request_hash, "evidenceSha256": evidence_hash,
+            })
+            step, stl, verification = build_cad(normalized)
+            self._json(HTTPStatus.OK, {
+                "stepBase64": base64.b64encode(step).decode("ascii"),
+                "stlBase64": base64.b64encode(stl).decode("ascii"),
+                "verification": {**verification, "approvalId": approval.get("approvalId"),
+                                 "operator": approval.get("operator")},
+            })
+        except PermissionError as error:
+            self._json(HTTPStatus.UNAUTHORIZED, {"error": str(error)})
+        except (ValueError, TypeError, json.JSONDecodeError) as error:
+            self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": str(error)})
+        except Exception:
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "CAD generation failed"})
+
+
+def main() -> None:
+    ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("FACTORY_CAD_PORT", "7470"))), Handler).serve_forever(poll_interval=0.5)
+
+
+if __name__ == "__main__":
+    main()

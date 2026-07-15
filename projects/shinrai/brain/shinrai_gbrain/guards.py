@@ -20,6 +20,9 @@ DEFAULT_TOP_K = 8
 # Memory v2 (M-A): facts are short, durable statements — not documents.
 MAX_FACT_CHARS = 2000
 MAX_FACTS_PER_CALL = 64
+MAX_METADATA_FIELDS = 16
+MAX_METADATA_KEY_LEN = 64
+MAX_METADATA_VALUE_LEN = 256
 
 
 class GuardRejection(Exception):
@@ -89,6 +92,29 @@ def clamp_top_k(top_k: object) -> int:
             422, f"top_k must be 1..{MAX_TOP_K}", f"top_k は 1〜{MAX_TOP_K} の範囲です"
         )
     return top_k
+
+
+def require_metadata(value: object) -> dict[str, str]:
+    """Exact-match document labels for a further retrieval fence.
+
+    The namespace remains the primary separation boundary.  Metadata is an
+    additive all-keys-match scope, used by Factory to require the client,
+    project, and intake case selected by its own immutable routing evidence.
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or len(value) > MAX_METADATA_FIELDS:
+        raise GuardRejection(422, "metadata must be a bounded object", "metadata が不正です")
+    result: dict[str, str] = {}
+    for key, item in value.items():
+        if (
+            not isinstance(key, str) or not isinstance(item, str) or not key
+            or len(key) > MAX_METADATA_KEY_LEN or len(item) > MAX_METADATA_VALUE_LEN
+            or _has_control_chars(key) or _has_control_chars(item)
+        ):
+            raise GuardRejection(422, "metadata contains an invalid key or value", "metadata の値が不正です")
+        result[key] = item
+    return result
 
 
 def require_facts(facts: object) -> list[dict]:

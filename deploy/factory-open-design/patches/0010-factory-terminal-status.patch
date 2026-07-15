@@ -1,0 +1,97 @@
+diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/components/AssistantMessage.tsx
+index 192f93b..b1b0ca3 100644
+--- a/apps/web/src/components/AssistantMessage.tsx
++++ b/apps/web/src/components/AssistantMessage.tsx
+@@ -947,6 +947,7 @@ function AssistantMessageImpl({
+                   startedAt: message.startedAt,
+                   endedAt: message.endedAt,
+                   usage,
++                  runStatus: message.runStatus,
+                   hasUnfinishedTodos: unfinishedTodos.length > 0,
+                   hasEmptyResponse,
+                   preparing,
+@@ -964,6 +965,7 @@ function AssistantMessageImpl({
+                 startedAt={message.startedAt}
+                 endedAt={message.endedAt}
+                 usage={usage}
++                runStatus={message.runStatus}
+                 hasUnfinishedTodos={unfinishedTodos.length > 0}
+                 hasEmptyResponse={hasEmptyResponse}
+                 preparing={preparing}
+@@ -1396,6 +1398,7 @@ interface AssistantFooterProps {
+   startedAt: number | undefined;
+   endedAt: number | undefined;
+   usage: Extract<AgentEvent, { kind: "usage" }> | undefined;
++  runStatus?: ChatMessage["runStatus"];
+   hasUnfinishedTodos: boolean;
+   hasEmptyResponse: boolean;
+   // Pre-output phase: streaming but nothing rendered yet. The label shimmers
+@@ -1417,6 +1420,7 @@ function AssistantFooter({
+   startedAt,
+   endedAt,
+   usage,
++  runStatus,
+   hasUnfinishedTodos,
+   hasEmptyResponse,
+   preparing = false,
+@@ -1467,7 +1471,7 @@ function AssistantFooter({
+           ? t("assistant.emptyResponseLabel")
+           : hasUnfinishedTodos
+           ? t("assistant.unfinishedLabel")
+-          : t("assistant.doneLabel")}
++          : assistantTerminalLabel(runStatus, t)}
+       </span>
+       <span className="assistant-stats">
+         {elapsed}
+@@ -1492,6 +1496,15 @@ function AssistantFooter({
+   );
+ }
+
++export function assistantTerminalLabel(
++  runStatus: ChatMessage["runStatus"],
++  t: TranslateFn,
++): string {
++  if (runStatus === "canceled") return t("designs.status.canceled");
++  if (runStatus === "failed") return t("designs.status.failed");
++  return t("assistant.doneLabel");
++}
++
+ function AssistantForkButton({
+   disabled,
+   onFork,
+diff --git a/apps/web/tests/components/FactoryTerminalStatus.test.ts b/apps/web/tests/components/FactoryTerminalStatus.test.ts
+new file mode 100644
+index 0000000..287d5e0
+--- /dev/null
++++ b/apps/web/tests/components/FactoryTerminalStatus.test.ts
+@@ -0,0 +1,17 @@
++import { describe, expect, it } from 'vitest';
++import { assistantTerminalLabel } from '../../src/components/AssistantMessage';
++
++describe('Factory assistant terminal status', () => {
++  const translate = (key: string) => ({
++    'assistant.doneLabel': 'Done',
++    'designs.status.canceled': 'Canceled',
++    'designs.status.failed': 'Failed',
++  })[key] ?? key;
++
++  it('never describes a canceled or failed run as done', () => {
++    expect(assistantTerminalLabel('canceled', translate)).toBe('Canceled');
++    expect(assistantTerminalLabel('failed', translate)).toBe('Failed');
++    expect(assistantTerminalLabel('succeeded', translate)).toBe('Done');
++  });
++});
+diff --git a/deploy/Dockerfile b/deploy/Dockerfile
+index 23de795..d29cc3a 100644
+--- a/deploy/Dockerfile
++++ b/deploy/Dockerfile
+@@ -39,7 +39,8 @@ RUN pnpm --filter @open-design/daemon exec vitest run -c vitest.config.ts \
+     pnpm --filter @open-design/web exec vitest run -c vitest.config.ts \
+       --maxWorkers=2 tests/components/FactoryMailView.test.tsx \
+       tests/components/FactoryProjectStages.test.tsx \
+-      tests/components/FactoryUpstreamSurfaceIsolation.test.tsx && \
++      tests/components/FactoryUpstreamSurfaceIsolation.test.tsx \
++      tests/components/FactoryTerminalStatus.test.ts && \
+     pnpm --filter @open-design/daemon build && \
+     pnpm --filter @open-design/web build && \
+     pnpm --filter @open-design/daemon deploy --legacy --prod /app/deploy/daemon && \

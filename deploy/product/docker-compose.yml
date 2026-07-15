@@ -17,6 +17,9 @@ networks:
   llm-stack-net:
     name: llm-stack-net
     external: true
+  factory-edge-net:
+    name: shinrai-factory-edge
+    external: true
 
 volumes:
   gbrain-data:
@@ -149,7 +152,9 @@ services:
     image: cloudflare/cloudflared:latest
     container_name: shinrai-cloudflared
     restart: unless-stopped
-    networks: [shinrai-net]
+    # Umbrella ingress shares only Factory's edge network. It has no route to
+    # Factory data, auth, RAG, model, or CAD execution networks.
+    networks: [shinrai-net, factory-edge-net]
     volumes:
       - ./cloudflared-config.yml:/etc/cloudflared/config.yml:ro
       - ${CLOUDFLARED_CREDENTIALS_FILE:?set CLOUDFLARED_CREDENTIALS_FILE in ~/.shinrai/product.env}:/etc/cloudflared/credentials.json:ro

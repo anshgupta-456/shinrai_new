@@ -96,14 +96,26 @@ state and generated projects remain in the isolated `/app/.od` volume.
 
 ## Deploy
 
-1. Initialize the submodule with `git submodule update --init --depth 1 projects/Factory`.
-2. Create the private environment file from `.env.example`.
-3. Run `bash ops/ws-factory-open-design-deploy.sh`.
+1. Use a dedicated client host with ports 80/443 available, DNS for
+   `FACTORY_PUBLIC_HOSTNAME` pointing at it, Docker with GPU support, and the
+   Factory model files staged under `FACTORY_MODEL_ROOT`.
+2. Initialize the submodule with `git submodule update --init --depth 1 projects/Factory`.
+3. Create the private environment file from `.env.example`. Set
+   `FACTORY_PUBLIC_HOSTNAME`, `FACTORY_AUTH_ORIGIN`, and
+   `OPEN_DESIGN_ALLOWED_ORIGINS` to the same client HTTPS hostname.
+4. Create `FACTORY_AUTH_SECRETS_DIR` as UID 1001, mode 0700; create its
+   `operator-password`, `session-signing-key`, and `cad-approval-signing-key`
+   files as UID 1001, mode 0600.
+   Generate `OD_API_TOKEN`, `FACTORY_MAIL_INTERNAL_TOKEN`, and
+   `FACTORY_INDEXER_TOKEN`, `FACTORY_CAD_VERIFY_TOKEN`, and
+   `FACTORY_CAD_EXECUTOR_TOKEN` independently.
+5. Run `bash ops/ws-factory-open-design-deploy.sh`.
 
 The deploy command applies the reviewed edition patches in order, runs the mail evidence contract tests, and takes verified snapshots before and after a redeploy. The
 daily campus backup runs the installed `factory-open-design-backup.sh` hook,
 which briefly pauses the design service, stops the mail service, archives both data volumes,
-validates both extracted SQLite databases, and stages the archive under
+plus the Factory auth and GBrain volumes, validates every extracted SQLite
+database, and stages the archive under
 `/home/dev/.shinrai/db-snapshots/` for both restic repositories.
 
 ### Immutable evidence orphan operations
@@ -131,13 +143,17 @@ live database fingerprint and every orphan path, size, and SHA-256 to match its
 archived inventory. It removes only unreferenced entries. Any mismatch fails
 closed and requires a new backup before retry.
 
-The public edge terminates at Caddy under
-`https://shinrai.shristyverse.com/factory`. The Core frontend uses the current
-password-auth operator session to issue an HttpOnly Factory-path cookie, and
-the Caddy forward-auth gateway validates that session against Core on every
-request before it injects the daemon token. Factory has no public Basic Auth,
-no separately configured password, and no published daemon host port. Persistent state follows the upstream
-`projects/Factory/AGENTS.md` daemon data directory contract.
+The package includes its own TLS Caddy edge, listening on 80/443 under the
+client's `FACTORY_PUBLIC_HOSTNAME`. Behind it, the private `/factory/login`
+route talks only to the Factory-local auth gateway. The package
+has one Factory operator credential, a Factory signing key, an auth SQLite
+volume, and an `HttpOnly; Secure; SameSite=Strict; Path=/factory` session
+cookie. Neither a Corporate/Education password session nor a Core token can
+authenticate Factory. The two credential files are mounted read-only from a
+private UID-1001, mode-0600 host directory and are not placed in the repository
+or package backup. Factory has no public Basic Auth and no published daemon
+host port. Persistent state follows the upstream `projects/Factory/AGENTS.md`
+daemon data directory contract.
 
 The runtime enforces one OpenAI-compatible provider and one model:
 `shinrai/shinrai-genius`. Operators do not need to configure a provider or API
@@ -145,38 +161,48 @@ key. Inline OpenCode configuration disables sharing and update checks, rejects
 web tools, and allowlists only the local SHINRAI provider.
 
 The application container is attached only to the internal
-`factory-open-design-net`, so it has no direct internet or model-network
-access. `factory-llm-proxy` is the sole bridge to `llm-stack-net`; its fixed
-route forwards only to `llm-genius:8080`, publishes no host port, and cannot be
-used as a general forward proxy. The daemon SSRF allowlist contains only the
-bridge hostname.
+`factory-open-design-net`, so it has no direct internet access. The complete
+package includes `factory-llm`, `factory-embed`, `factory-rerank`, and
+`factory-gbrain` on a second private `factory-ai-net`; `factory-llm-proxy` is
+the sole fixed route to the Factory model. Factory volumes, model paths,
+embeddings, reranker, GBrain namespace, and model processes are all distinct
+from the other products. The daemon SSRF allowlist contains only the bridge
+hostname.
 
 `factory-mail-intake` is the only service attached to the separate egress
 network because it must reach a configured mail server. It has no public port,
-no Open Design API token, no model access, and no access to `shinrai-net` or
-`llm-stack-net`. The design daemon reaches it only through the internal network
-using a dedicated token.
+no Open Design API token, and no model access. IMAP targets must be explicit
+allowlisted FQDNs; localhost, IP literals, wildcard hostnames, and arbitrary
+mail-host injection fail before a socket opens. The design daemon reaches it
+only through the internal network using a dedicated token.
+
+After a human-confirmed promotion, the Factory-only evidence indexer claims
+the immutable queue record, indexes the email body into Factory GBrain, and
+marks the same record complete or retryable. Its retrieval metadata requires
+exact `client_id`, `project_id`, and `case_id` matches; no client/project/case
+scope can retrieve a differently fenced record. Attachment page extraction is
+still a separate, explicitly labeled future slice and is never fabricated.
 
 ## Product boundary
 
-Phase 1 is an editable engineering review workspace. Its HTML artifacts are
-source-page review aids, not deterministic CAD. The Factory skills explicitly
-block downstream concepts, meshes, STEP, DXF, final-CAD, manufacturing-ready,
-quote-ready, and authorization claims until issue #22 and later backend slices
-provide independently verifiable boundaries. Sequential local page review is
-implemented; human authorization is not. Immutable EML/IMAP receipt, the
+Factory provides editable engineering review plus a bounded parametric CAD
+draft lane. The Factory genius may create only an evidence-linked
+`.factory/cad-request.json`; a separate browser-authenticated signer binds the
+exact request and evidence hashes, and an isolated CadQuery executor emits STEP
+and STL. The result is always labeled `draft_non_manufacturing`; final-CAD,
+manufacturing-ready, quote-ready, and release claims remain blocked. Immutable EML/IMAP receipt, the
 read-only Gmail API history adapter, provider-neutral Graph test contract,
 relational client/project catalog, human-confirmed filing, canonical OS-like
 project tree, and metadata-fenced evidence-index queue are implemented. The
-reasoning resolver, GBrain v2 index worker, automatic page processing,
-deterministic CAD kernels, and quotation rules remain separate milestones.
+reasoning resolver, automatic attachment page processing, expanded feature
+kernels, engineering release verification, and quotation rules remain separate milestones.
 
 ## Hosting boundary
 
 The Factory application requires persistent daemon state, private source
-uploads, Basic Auth, the isolated local-model bridge, and workstation backups,
-so `factory.shristyverse.com` remains the authoritative on-prem deployment.
-Sites hosts only the owner-only
-[Slice B verification record](https://shinrai-factory-slice-b-20260713.leafy-olive-1627.chatgpt.site),
-not a duplicate product or customer-data plane. Its verified access policy has
-one allowed user and zero groups.
+uploads, Factory-local login, the isolated local-model bridge, and workstation
+backups. Each client deployment is authoritative for that client: set
+`FACTORY_AUTH_ORIGIN` and `OPEN_DESIGN_ALLOWED_ORIGINS` to that client's HTTPS
+Factory origin and provision the package's own model and secret directories.
+Hosted verification records are not product instances and must never become a
+duplicate customer-data plane.

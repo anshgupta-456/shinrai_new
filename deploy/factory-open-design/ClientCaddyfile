@@ -1,0 +1,6 @@
+{$FACTORY_PUBLIC_HOSTNAME} {
+	# The only public Factory process.  Caddy obtains and renews the client
+	# certificate itself; the application, auth gateway, mail intake, model, and
+	# GBrain services remain on private Docker networks.
+	reverse_proxy factory-open-design-proxy:7457
+}

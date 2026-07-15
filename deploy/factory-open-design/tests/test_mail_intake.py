@@ -664,6 +664,7 @@ def _configure_child_runtime(data_dir: str) -> None:
     for key in provider_keys:
         os.environ.pop(key, None)
     os.environ["FACTORY_MAIL_INTERNAL_TOKEN"] = "test-token"
+    os.environ["FACTORY_INDEXER_TOKEN"] = "test-indexer-token"
     os.environ["FACTORY_MAIL_DATA_DIR"] = data_dir
     os.environ["FACTORY_MAIL_SYNC_INTERVAL"] = "300"
 
@@ -7183,9 +7184,19 @@ class ImapSyncTests(unittest.TestCase):
         self.assertIsNone(imap_config_from_env({}))
         with self.assertRaises(IntakeError):
             imap_config_from_env({"FACTORY_MAIL_IMAP_HOST": "imap.example.test"})
+        with self.assertRaisesRegex(IntakeError, "ALLOWED_IMAP_HOSTS"):
+            imap_config_from_env(
+                {
+                    "FACTORY_MAIL_IMAP_HOST": "127.0.0.1",
+                    "FACTORY_MAIL_ALLOWED_IMAP_HOSTS": "127.0.0.1",
+                    "FACTORY_MAIL_IMAP_USERNAME": "factory@example.test",
+                    "FACTORY_MAIL_IMAP_PASSWORD": "secret",
+                }
+            )
         config = imap_config_from_env(
             {
                 "FACTORY_MAIL_IMAP_HOST": "imap.example.test",
+                "FACTORY_MAIL_ALLOWED_IMAP_HOSTS": "imap.example.test",
                 "FACTORY_MAIL_IMAP_USERNAME": "factory@example.test",
                 "FACTORY_MAIL_IMAP_PASSWORD": "secret",
             }
@@ -7201,6 +7212,7 @@ class MailHttpTests(unittest.TestCase):
             os.environ,
             {
                 "FACTORY_MAIL_INTERNAL_TOKEN": "test-token",
+                "FACTORY_INDEXER_TOKEN": "test-indexer-token",
                 "FACTORY_MAIL_DATA_DIR": self.temporary.name,
                 "FACTORY_MAIL_SYNC_INTERVAL": "300",
             },
@@ -7232,12 +7244,13 @@ class MailHttpTests(unittest.TestCase):
         method: str = "GET",
         body: bytes | None = None,
         authenticated: bool = True,
+        indexer: bool = False,
         content_type: str | None = None,
         actor_principal: str | None = ACTOR,
     ):
         headers = {}
         if authenticated:
-            headers["Authorization"] = "Bearer test-token"
+            headers["Authorization"] = "Bearer test-indexer-token" if indexer else "Bearer test-token"
         if actor_principal is not None:
             headers["X-Shinrai-Actor-Principal"] = actor_principal
         if content_type:
@@ -8145,6 +8158,33 @@ class MailHttpTests(unittest.TestCase):
         self.assertEqual(promoted["case"]["status"], "promoted")
         with self.request("/v1/catalog") as response:
             self.assertEqual(json.loads(response.read())["clients"][0]["projects"][0]["id"], project["id"])
+
+    def test_indexer_token_claims_and_completes_only_committed_evidence(self) -> None:
+        self.test_catalog_assignment_and_promotion_contract()
+        with self.assertRaises(urllib.error.HTTPError) as denied:
+            self.request("/v1/index/claim", method="POST")
+        self.assertEqual(denied.exception.code, 401)
+        denied.exception.close()
+
+        with self.request("/v1/index/claim", method="POST", indexer=True) as response:
+            job = json.loads(response.read())["job"]
+        assert isinstance(job, dict)
+        self.assertEqual(job["metadata"]["source_sha256"], job["sourceSha256"])
+        self.assertIn("client_id", job["metadata"])
+        self.assertIn("project_id", job["metadata"])
+        self.assertIn("case_id", job["metadata"])
+
+        with self.request(
+            f"/v1/index/{job['id']}/complete", method="POST", indexer=True,
+            body=json.dumps({"sourceSha256": job["sourceSha256"]}).encode(),
+            content_type="application/json",
+        ) as response:
+            self.assertEqual(json.loads(response.read()), {"ok": True})
+        row = self.runtime.store._db.execute(
+            "SELECT status FROM evidence_index_queue WHERE id = ?", (job["id"],)
+        ).fetchone()
+        assert row is not None
+        self.assertEqual(row["status"], "indexed")
 
     def test_mutating_routes_require_an_authenticated_actor_principal(self) -> None:
         for principal in (None, "operator literal", "system"):

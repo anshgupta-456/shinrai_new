@@ -45,6 +45,7 @@ def _required_env(name: str) -> str:
 class IntakeRuntime:
     def __init__(self) -> None:
         self.token = _required_env("FACTORY_MAIL_INTERNAL_TOKEN")
+        self.indexer_token = _required_env("FACTORY_INDEXER_TOKEN")
         self.store = MailStore(os.environ.get("FACTORY_MAIL_DATA_DIR", "/data"))
         self.imap = imap_config_from_env()
         gmail_config = gmail_config_from_env()
@@ -219,6 +220,14 @@ class IntakeHandler(BaseHTTPRequestHandler):
             return False
         return True
 
+    def _authenticate_indexer(self) -> bool:
+        supplied = self.headers.get("Authorization", "")
+        expected = f"Bearer {self.runtime.indexer_token}"
+        if not hmac.compare_digest(supplied.encode(), expected.encode()):
+            self._json(HTTPStatus.UNAUTHORIZED, {"error": "unauthorized"})
+            return False
+        return True
+
     def _headers(self, status: int, content_type: str, length: int) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
@@ -363,9 +372,36 @@ class IntakeHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         try:
-            if not self._authenticate():
-                return
             parts = self._path_parts()
+            # The evidence worker is a separate Factory service, not a human
+            # operator.  It uses the same private daemon credential but cannot
+            # invoke any operator mutation route and cannot alter queue evidence.
+            if parts[:2] == ["v1", "index"]:
+                if not self._authenticate_indexer():
+                    return
+            elif not self._authenticate():
+                return
+            if parts == ["v1", "index", "claim"]:
+                job = self.runtime.store.claim_evidence_index_job()
+                self._json(HTTPStatus.OK, {"job": job})
+                return
+            if len(parts) == 4 and parts[:2] == ["v1", "index"] and parts[3] in {"complete", "failed"}:
+                if self.headers.get_content_type() != "application/json":
+                    raise IntakeError("index result requires application/json content")
+                payload = json.loads(self._read_body(4_096))
+                if not isinstance(payload, dict):
+                    raise IntakeError("index result must be an object")
+                if parts[3] == "complete":
+                    if set(payload) != {"sourceSha256"}:
+                        raise IntakeError("index completion accepts only sourceSha256")
+                    self.runtime.store.complete_evidence_index_job(parts[2], payload["sourceSha256"])
+                    self._json(HTTPStatus.OK, {"ok": True})
+                else:
+                    if set(payload) != {"sourceSha256", "reason"}:
+                        raise IntakeError("index failure accepts only sourceSha256 and reason")
+                    self.runtime.store.fail_evidence_index_job(parts[2], payload["sourceSha256"], payload["reason"])
+                    self._json(HTTPStatus.OK, {"ok": True})
+                return
             if (
                 len(parts) == 4
                 and parts[:2] == ["v1", "messages"]

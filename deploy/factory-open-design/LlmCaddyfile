@@ -1,8 +1,10 @@
 {
-  admin off
-  auto_https off
+	admin off
+	auto_https off
 }
 
 :8080 {
-  reverse_proxy llm-genius:8080
+	# Factory's package-local model endpoint.  It intentionally has no route to
+	# the Corporate/Education model network.
+	reverse_proxy factory-llm:8080
 }
