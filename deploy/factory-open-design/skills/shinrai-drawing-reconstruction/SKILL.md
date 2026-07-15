@@ -21,12 +21,14 @@ Before writing any review artifact:
 1. List every attachment in the order supplied.
 2. Invoke the immutable reconstruction runner once for each attachment, in the order supplied. It validates the source, rasters every PDF page through `pdftoppm -png -r 220` (or stages a supported source image), sends the complete ordered page set to the private SHINRAI Factory genius in one bounded multimodal analysis, validates exact page coverage, writes the evidence ledger and review JSON atomically, and invokes the trusted renderer.
 
+   The multimodal pass can exceed the shell tool's 120-second default. When invoking this command with the `bash` tool, always set the tool input `timeout` to `900000` milliseconds. Do not run the command with the default timeout and do not wrap it in a shell `timeout` process.
+
 ```bash
 node /app/skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs \
   --source <source.pdf-or-image> \
   --locale <en-or-ja>
 ```
-3. Treat a successful runner invocation as the terminal tool call for that attachment. Do not separately raster pages, open page images with the conversational vision tool, synthesize custom review JSON, or rerun the renderer. Those legacy multi-turn actions defeat the Factory genius latency boundary and can split evidence across changing context.
+3. Treat a successful runner invocation as the terminal tool call for that attachment. Do not separately raster pages, open page images with the conversational vision tool, synthesize custom review JSON, or rerun the renderer. Those legacy multi-turn actions defeat the Factory genius latency boundary and can split evidence across changing context. If the tool reports a timeout, do not improvise around it; retry the same runner once with the required `timeout: 900000` tool input.
 4. Confirm from the runner's final JSON line that every source page was inspected, the result is `editable_review`, and `manufacturing` is `false`. Every value in the review points back to a document page and visible region or label.
 
 Do not skip a blank-looking, repeated, or cover page. Record what it contains and whether it changes the interpretation.

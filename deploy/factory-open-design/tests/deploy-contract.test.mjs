@@ -206,6 +206,8 @@ test("Drawing reconstruction keeps vision and skill reads inside trusted roots",
   assert.match(drawingSkill, /complete ordered page set to the private SHINRAI Factory genius/u);
   assert.match(drawingSkill, /Do not read `template\.html`, `render-review\.mjs`, or `references\/checklist\.md`/u);
   assert.match(drawingSkill, /successful runner invocation as the terminal tool call/u);
+  assert.match(drawingSkill, /timeout` to `900000` milliseconds/u);
+  assert.match(drawingSkill, /retry the same runner once with the required `timeout: 900000` tool input/u);
   assert.match(drawingSkill, /legacy multi-turn actions defeat the Factory genius latency boundary/u);
   assert.match(drawingSkill, /Do not read, inspect, list, grep, chmod, rerasterize, rewrite/u);
   assert.match(drawingSkill, /`metadata` must be an array of strings, never an object/u);
