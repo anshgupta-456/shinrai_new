@@ -741,7 +741,8 @@ index 0000000000000000000000000000000000000000..ca9a0da6fc48e436b426281e03a73586
 +    });
 +    expect(first.pendingPrompt).toContain('multiple parts or title blocks');
 +    expect(first.pendingPrompt).toContain('Copy client, project, part, and material names verbatim');
-+    expect(first.pendingPrompt).toContain('Do not generate or promise STEP');
++    expect(first.pendingPrompt).toContain('Do not generate STEP or STL in this review run');
++    expect(first.pendingPrompt).toContain('separate browser-authenticated signer');
 +    expect(first.pendingPrompt).toContain('Project understanding');
 +    expect(first.metadata).toMatchObject({
 +      factoryClientName: 'Example Client',
