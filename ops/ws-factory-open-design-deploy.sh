@@ -156,8 +156,9 @@ factory_auth_secrets_dir="$(sed -n 's/^FACTORY_AUTH_SECRETS_DIR=//p' "$ENV_FILE"
   die "FACTORY_AUTH_SECRETS_DIR must be mode 0700 and owned by uid 1001"
 for factory_secret in operator-password session-signing-key cad-approval-signing-key; do
   factory_secret_path="$factory_auth_secrets_dir/$factory_secret"
-  sudo -n test -f "$factory_secret_path" && sudo -n test ! -L "$factory_secret_path" || \
+  if ! sudo -n test -f "$factory_secret_path" || sudo -n test -L "$factory_secret_path"; then
     die "Factory auth secret is missing or unsafe: $factory_secret"
+  fi
   [[ "$(sudo -n stat -c '%a' "$factory_secret_path")" == "600" ]] || \
     die "Factory auth secret must be mode 0600: $factory_secret"
   [[ "$(sudo -n stat -c '%u' "$factory_secret_path")" == "1001" ]] || \
