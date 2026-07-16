@@ -470,7 +470,7 @@ while IFS='|' read -r relative_path lock_selector required_file; do
     die "Corporate vendor build input is missing: $relative_path/$required_file"
 done <<'CORPORATE_VENDOR_MATRIX'
 services/mail-calendar|.corporate_vendors.mail_calendar.commit|Dockerfile
-vendors/meetily|.corporate_vendors.meeting_companion.commit|LICENSE
+vendors/meetily|.corporate_vendors.meeting_companion.commit|LICENSE.md
 CORPORATE_VENDOR_MATRIX
 node "$REPO/ops/agentic-chat-profiles.mjs" validate --root "$REPO" >/dev/null
 for edition in Shinrai-Corporate Shinrai-Education Shinrai-Factory-Edition; do
