@@ -1,0 +1,191 @@
+diff --git a/apps/daemon/src/runtimes/defs/grok-build.ts b/apps/daemon/src/runtimes/defs/grok-build.ts
+--- a/apps/daemon/src/runtimes/defs/grok-build.ts
++++ b/apps/daemon/src/runtimes/defs/grok-build.ts
+@@ -18,6 +18,6 @@
+ export const grokBuildAgentDef = {
+   id: 'grok-build',
+-  name: 'Grok Build',
++  name: 'Shinrai Agent',
+   bin: 'grok',
+   versionArgs: ['--version'],
+   helpArgs: ['agent', '--help'],
+diff --git a/apps/daemon/src/runtimes/registry.ts b/apps/daemon/src/runtimes/registry.ts
+--- a/apps/daemon/src/runtimes/registry.ts
++++ b/apps/daemon/src/runtimes/registry.ts
+@@ -74,5 +74,8 @@
+ }
+ 
+ export function getAgentDef(id: string): RuntimeAgentDef | null {
++  if (process.env.SHINRAI_FACTORY_EDITION === '1' && id !== 'grok-build') {
++    return null;
++  }
+   return AGENT_DEFS.find((a) => a.id === id) || null;
+ }
+diff --git a/apps/daemon/src/runtimes/detection.ts b/apps/daemon/src/runtimes/detection.ts
+--- a/apps/daemon/src/runtimes/detection.ts
++++ b/apps/daemon/src/runtimes/detection.ts
+@@ -330,18 +330,15 @@
+ }
+ 
+ const FACTORY_PRIMARY_AGENT_ID = 'grok-build';
+-const FACTORY_FALLBACK_AGENT_ID = 'opencode';
+-const FACTORY_AGENT_IDS = [FACTORY_PRIMARY_AGENT_ID, FACTORY_FALLBACK_AGENT_ID] as const;
+ 
+ function factoryModelId(agentId: string): string | null {
+   if (agentId === FACTORY_PRIMARY_AGENT_ID) return 'shinrai-genius';
+-  if (agentId === FACTORY_FALLBACK_AGENT_ID) return 'shinrai/shinrai-genius';
+   return null;
+ }
+ 
+ function activeAgentDefs(): RuntimeAgentDef[] {
+   if (process.env.SHINRAI_FACTORY_EDITION !== '1') return AGENT_DEFS;
+-  return FACTORY_AGENT_IDS.flatMap((id) => AGENT_DEFS.filter((def) => def.id === id));
++  return AGENT_DEFS.filter((def) => def.id === FACTORY_PRIMARY_AGENT_ID);
+ }
+ 
+ async function agentForEdition(agent: DetectedAgent): Promise<DetectedAgent> {
+diff --git a/apps/daemon/src/factory-execution.ts b/apps/daemon/src/factory-execution.ts
+--- a/apps/daemon/src/factory-execution.ts
++++ b/apps/daemon/src/factory-execution.ts
+@@ -55,10 +55,8 @@
+   sideEffects: FactoryExecutionSideEffects;
+ }
+ 
+-const FACTORY_ENGINEERING_AGENT_IDS = new Set(['grok-build', 'opencode']);
+-
+ function isFactoryEngineeringAgent(agentId: string | null | undefined): boolean {
+-  return typeof agentId === 'string' && FACTORY_ENGINEERING_AGENT_IDS.has(agentId);
++  return agentId === 'grok-build';
+ }
+ 
+ export function shouldAutoContinueFactoryRun(input: FactoryAutoContinuationInput): boolean {
+diff --git a/apps/web/src/App.tsx b/apps/web/src/App.tsx
+--- a/apps/web/src/App.tsx
++++ b/apps/web/src/App.tsx
+@@ -329,11 +329,9 @@
+ );
+ 
+ const FACTORY_PRIMARY_AGENT_ID = 'grok-build';
+-const FACTORY_FALLBACK_AGENT_ID = 'opencode';
+-const FACTORY_AGENT_IDS = [FACTORY_PRIMARY_AGENT_ID, FACTORY_FALLBACK_AGENT_ID] as const;
+ 
+ function isFactoryAgentId(agentId: string): boolean {
+-  return (FACTORY_AGENT_IDS as readonly string[]).includes(agentId);
++  return agentId === FACTORY_PRIMARY_AGENT_ID;
+ }
+ 
+ function orderAgentsByRegistry(agents: AgentInfo[]): AgentInfo[] {
+@@ -355,7 +353,7 @@
+ function agentsForEdition(agents: AgentInfo[]): AgentInfo[] {
+   const ordered = orderAgentsByRegistry(agents);
+   if (!SHINRAI_FACTORY_EDITION) return ordered;
+-  return FACTORY_AGENT_IDS.flatMap((id) => ordered.filter((agent) => agent.id === id));
++  return ordered.filter((agent) => agent.id === FACTORY_PRIMARY_AGENT_ID);
+ }
+ 
+ function configForEdition(config: AppConfig): AppConfig {
+@@ -365,15 +363,10 @@
+     mode: 'daemon',
+     agentId: FACTORY_PRIMARY_AGENT_ID,
+     agentModels: {
+-      ...(config.agentModels ?? {}),
+       [FACTORY_PRIMARY_AGENT_ID]: {
+         ...(config.agentModels?.[FACTORY_PRIMARY_AGENT_ID] ?? {}),
+         model: 'shinrai-genius',
+       },
+-      opencode: {
+-        ...(config.agentModels?.opencode ?? {}),
+-        model: 'shinrai/shinrai-genius',
+-      },
+     },
+     onboardingCompleted: true,
+     privacyDecisionAt: config.privacyDecisionAt ?? Date.now(),
+diff --git a/apps/daemon/tests/runtimes/detection-resilience.test.ts b/apps/daemon/tests/runtimes/detection-resilience.test.ts
+--- a/apps/daemon/tests/runtimes/detection-resilience.test.ts
++++ b/apps/daemon/tests/runtimes/detection-resilience.test.ts
+@@ -20,7 +20,7 @@
+ 
+ import * as launchModule from '../../src/runtimes/launch.js';
+ import { detectAgents } from '../../src/runtimes/detection.js';
+-import { AGENT_DEFS } from '../../src/runtimes/registry.js';
++import { AGENT_DEFS, getAgentDef } from '../../src/runtimes/registry.js';
+ 
+ const mockedResolveAgentLaunch = vi.mocked(launchModule.resolveAgentLaunch);
+ const mockedApplyAgentLaunchEnv = vi.mocked(launchModule.applyAgentLaunchEnv);
+@@ -31,18 +31,18 @@
+   mockedApplyAgentLaunchEnv.mockImplementation(originalApplyImpl);
+ });
+ 
+-test('Factory edition makes SHINRAI Grok Build primary and retains an explicit OpenCode fallback', async () => {
++test('Factory edition exposes only SHINRAI Grok Build', async () => {
+   vi.stubEnv('SHINRAI_FACTORY_EDITION', '1');
+ 
+   const agents = await detectAgents();
+ 
+-  expect(agents.map((agent) => agent.id)).toEqual(['grok-build', 'opencode']);
++  expect(agents.map((agent) => agent.id)).toEqual(['grok-build']);
+   expect(agents[0]?.models).toEqual([
+     { id: 'shinrai-genius', label: 'SHINRAI Engineering' },
+   ]);
+-  expect(agents[1]?.models).toEqual([
+-    { id: 'shinrai/shinrai-genius', label: 'SHINRAI Engineering' },
+-  ]);
++  expect(getAgentDef('grok-build')?.id).toBe('grok-build');
++  expect(getAgentDef('opencode')).toBeNull();
++  expect(getAgentDef('claude')).toBeNull();
+ });
+ 
+ test('detectAgents isolates a single agent probe throw so the picker still lists every adapter', async () => {
+diff --git a/apps/daemon/tests/factory-execution.test.ts b/apps/daemon/tests/factory-execution.test.ts
+--- a/apps/daemon/tests/factory-execution.test.ts
++++ b/apps/daemon/tests/factory-execution.test.ts
+@@ -98,7 +98,7 @@
+   it('auto-continues and then fails closed when a CAD run omits its validated request', () => {
+     const base = {
+       factoryEdition: true,
+-      agentId: 'opencode',
++      agentId: 'grok-build',
+       skillId: FACTORY_PARAMETRIC_CAD_SKILL_ID,
+       status: 'succeeded',
+       attachmentCount: 0,
+@@ -113,7 +113,7 @@
+   it('does not auto-continue outside the Factory engineering-agent attachment lane', () => {
+     const base = {
+       factoryEdition: true,
+-      agentId: 'opencode',
++      agentId: 'grok-build',
+       skillId: FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
+       status: 'succeeded',
+       attachmentCount: 1,
+@@ -122,6 +122,7 @@
+       sideEffects: noEffects,
+     };
+     expect(shouldAutoContinueFactoryRun({ ...base, factoryEdition: false })).toBe(false);
++    expect(shouldAutoContinueFactoryRun({ ...base, agentId: 'opencode' })).toBe(false);
+     expect(shouldAutoContinueFactoryRun({ ...base, agentId: 'claude-code' })).toBe(false);
+     expect(shouldAutoContinueFactoryRun({ ...base, status: 'failed' })).toBe(false);
+     expect(shouldAutoContinueFactoryRun({ ...base, attachmentCount: 0 })).toBe(false);
+@@ -131,7 +132,7 @@
+   it('fails a second incomplete drawing attempt but accepts a completed review checkpoint', () => {
+     const base = {
+       factoryEdition: true,
+-      agentId: 'opencode',
++      agentId: 'grok-build',
+       skillId: FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
+       status: 'succeeded',
+       attachmentCount: 1,
+diff --git a/apps/daemon/tests/run-tool-bundle.test.ts b/apps/daemon/tests/run-tool-bundle.test.ts
+--- a/apps/daemon/tests/run-tool-bundle.test.ts
++++ b/apps/daemon/tests/run-tool-bundle.test.ts
+@@ -237,9 +237,8 @@
+         mcpServers: [{ id: 'external', transport: 'http', url: 'https://example.test/mcp' }],
+       });
+       expect(validateRunToolBundleForAgent(bundle, {
+-        id: 'opencode',
+-        name: 'OpenCode',
+-        externalMcpInjection: 'opencode-env-content',
++        id: 'grok-build',
++        name: 'Shinrai Agent',
+       })).toEqual({
+         ok: false,
+         message: 'Factory does not support external MCP tool bundles',

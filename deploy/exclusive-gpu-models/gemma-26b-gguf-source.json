@@ -1,0 +1,19 @@
+{
+  "model_id": "google/gemma-4-26B-A4B-it-qat-q4_0-gguf",
+  "revision": "fa30f0239e55349c33a96f1951c3b8654b0464b4",
+  "path": "gemma-4/2026-07-16/26b-a4b",
+  "weights_filename": "gemma-4-26B_q4_0-it.gguf",
+  "projector_filename": "gemma-4-26B-it-mmproj.gguf",
+  "weights_size": 14439363168,
+  "projector_size": 1194827744,
+  "weights_sha256": "17e6bd3ade3c6bfc57165bf6790a5d27166961d5d663fdb20decd0bd357883c8",
+  "projector_sha256": "d8e2de16e17515d9061b23c9a002715f996f9e0c87b93a9354264611bfab9239",
+  "llama_runtime": {
+    "image": "ghcr.io/ggml-org/llama.cpp@sha256:1c4ff61ab157cdaee20dcae39860394384e5e9703c8848a33d2e40d68b6df0fa",
+    "context_size": 262144,
+    "parallel": 1,
+    "cache_type_k": "q8_0",
+    "cache_type_v": "q4_0",
+    "image_max_tokens": 1120
+  }
+}

@@ -46,6 +46,8 @@ import type {
     GoogleAccountUpsert,
     ImapAccountRow,
     ImapAccountUpsert,
+    MemoryObservationInsert,
+    MemoryObservationRow,
     InboxMessageRow,
     InboxMessageUpsert,
     InboxThreadRow,
@@ -239,6 +241,24 @@ function ensureSchema(db: Database.Database): void {
             updated_at          TEXT NOT NULL,
             PRIMARY KEY (tenant_id, product, chat_id)
         );
+        -- Memory Fabric source-of-record. Every Handle query binds the ns first;
+        -- the retrieval service only mirrors these source-linked candidates.
+        CREATE TABLE IF NOT EXISTS memory_observations (
+            tenant_id       TEXT NOT NULL,
+            product         TEXT NOT NULL,
+            observation_id  TEXT NOT NULL,
+            content         TEXT NOT NULL,
+            source_ref      TEXT NOT NULL DEFAULT '',
+            state           TEXT NOT NULL DEFAULT 'pending'
+                                CHECK (state IN ('pending','consolidated','forgotten')),
+            created_at      TEXT NOT NULL,
+            updated_at      TEXT NOT NULL,
+            consolidated_at TEXT,
+            forgotten_at    TEXT,
+            PRIMARY KEY (tenant_id, product, observation_id)
+        );
+        CREATE INDEX IF NOT EXISTS memory_observations_ns_state
+            ON memory_observations (tenant_id, product, state, updated_at ASC);
     `);
     // additive migration: chat_turns.thinking — the model's reasoning is KEPT
     // (labelled, referable later in the conversation) but never shown raw in
@@ -666,6 +686,83 @@ class Handle implements ShinraiHandle {
         const row = this.getChatSummary(chatId);
         if (row === null) throw new Error("upsertChatSummary: row vanished after write");
         return row;
+    }
+
+    // ── memory_observations (Memory Fabric canonical candidate ledger) ───────
+    upsertMemoryObservation(input: MemoryObservationInsert): MemoryObservationRow {
+        const now = new Date().toISOString();
+        this.db
+            .prepare(
+                `INSERT INTO memory_observations
+                     (tenant_id, product, observation_id, content, source_ref, state, created_at, updated_at)
+                 VALUES (@tenant_id, @product, @observation_id, @content, @source_ref, 'pending', @created_at, @updated_at)
+                 ON CONFLICT (tenant_id, product, observation_id) DO UPDATE SET
+                     content = excluded.content,
+                     source_ref = excluded.source_ref,
+                     state = CASE WHEN memory_observations.state = 'forgotten' THEN 'forgotten' ELSE 'pending' END,
+                     updated_at = excluded.updated_at,
+                     consolidated_at = CASE WHEN memory_observations.state = 'forgotten' THEN memory_observations.consolidated_at ELSE NULL END`,
+            )
+            .run({
+                tenant_id: this.tenantId,
+                product: this.product,
+                observation_id: input.observation_id,
+                content: input.content.slice(0, 600),
+                source_ref: (input.source_ref ?? "").slice(0, 512),
+                created_at: now,
+                updated_at: now,
+            });
+        const row = this.db
+            .prepare(
+                `SELECT tenant_id, product, observation_id, content, source_ref, state,
+                        created_at, updated_at, consolidated_at, forgotten_at
+                 FROM memory_observations
+                 WHERE tenant_id = ? AND product = ? AND observation_id = ?`,
+            )
+            .get(...this.ns, input.observation_id) as MemoryObservationRow | undefined;
+        if (!row) throw new Error("upsertMemoryObservation: row vanished after write");
+        return row;
+    }
+
+    listMemoryObservations(state?: MemoryObservationRow["state"], limit = 100): MemoryObservationRow[] {
+        const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(Math.floor(limit), 200)) : 100;
+        const base = `SELECT tenant_id, product, observation_id, content, source_ref, state,
+                             created_at, updated_at, consolidated_at, forgotten_at
+                      FROM memory_observations WHERE tenant_id = ? AND product = ?`;
+        if (state !== undefined) {
+            return this.db
+                .prepare(`${base} AND state = ? ORDER BY updated_at ASC LIMIT ?`)
+                .all(...this.ns, state, safeLimit) as MemoryObservationRow[];
+        }
+        return this.db
+            .prepare(`${base} ORDER BY updated_at DESC LIMIT ?`)
+            .all(...this.ns, safeLimit) as MemoryObservationRow[];
+    }
+
+    markMemoryObservationsConsolidated(observationIds: string[]): number {
+        const ids = [...new Set(observationIds)].filter(Boolean).slice(0, 64);
+        if (!ids.length) return 0;
+        const marks = ids.map(() => "?").join(",");
+        const now = new Date().toISOString();
+        return this.db
+            .prepare(
+                `UPDATE memory_observations
+                 SET state = 'consolidated', consolidated_at = ?, updated_at = ?
+                 WHERE tenant_id = ? AND product = ? AND state = 'pending'
+                   AND observation_id IN (${marks})`,
+            )
+            .run(now, now, ...this.ns, ...ids).changes;
+    }
+
+    markMemoryObservationForgotten(observationId: string): number {
+        const now = new Date().toISOString();
+        return this.db
+            .prepare(
+                `UPDATE memory_observations
+                 SET state = 'forgotten', forgotten_at = ?, updated_at = ?
+                 WHERE tenant_id = ? AND product = ? AND observation_id = ?`,
+            )
+            .run(now, now, ...this.ns, observationId).changes;
     }
 
     listTurns(chatId: string): TurnRow[] {
@@ -1551,6 +1648,15 @@ class ShinraiDatabase implements ShinraiDB {
         // poller opens a proper ns handle per pair for everything else.
         return this.coreProductRows(this.db
             .prepare(`SELECT tenant_id, product FROM imap_accounts ORDER BY tenant_id, product`)
+            .all() as Array<{ tenant_id: string; product: unknown }>);
+    }
+
+    listMemoryObservationNamespaces(): { tenant_id: string; product: Product }[] {
+        return this.coreProductRows(this.db
+            .prepare(
+                `SELECT DISTINCT tenant_id, product FROM memory_observations
+                 WHERE state = 'pending' ORDER BY tenant_id, product`,
+            )
             .all() as Array<{ tenant_id: string; product: unknown }>);
     }
 

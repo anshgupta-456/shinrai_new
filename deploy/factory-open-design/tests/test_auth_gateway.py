@@ -6,7 +6,9 @@ import os
 import stat
 import tempfile
 import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -49,16 +51,20 @@ class FactoryAuthGatewayTests(unittest.TestCase):
         password = secrets_dir / "operator-password"
         signing = secrets_dir / "session-signing-key"
         cad_signing = secrets_dir / "cad-approval-signing-key"
+        platform_bridge = secrets_dir / "platform-cad-bridge-token"
         password.write_text("correct horse battery staple\n", encoding="utf-8")
         signing.write_text("test-only-signing-key\n", encoding="utf-8")
         cad_signing.write_text("test-only-cad-approval-key\n", encoding="utf-8")
+        platform_bridge.write_text("test-only-platform-cad-bridge-token-123456\n", encoding="utf-8")
         password.chmod(0o600)
         signing.chmod(0o600)
         cad_signing.chmod(0o600)
+        platform_bridge.chmod(0o600)
         self.old_env = {key: os.environ.get(key) for key in (
             "FACTORY_AUTH_DATA_DIR", "FACTORY_AUTH_OPERATOR_EMAIL", "FACTORY_AUTH_OPERATOR_PASSWORD_FILE",
             "FACTORY_AUTH_SIGNING_KEY_FILE", "FACTORY_AUTH_ORIGIN", "FACTORY_AUTH_SESSION_SECONDS",
             "FACTORY_CAD_APPROVAL_SIGNING_KEY_FILE", "FACTORY_CAD_VERIFY_TOKEN",
+            "FACTORY_PLATFORM_CAD_BRIDGE_TOKEN_FILE",
         )}
         os.environ.update({
             "FACTORY_AUTH_DATA_DIR": str(root / "data"),
@@ -67,6 +73,7 @@ class FactoryAuthGatewayTests(unittest.TestCase):
             "FACTORY_AUTH_SIGNING_KEY_FILE": str(signing),
             "FACTORY_CAD_APPROVAL_SIGNING_KEY_FILE": str(cad_signing),
             "FACTORY_CAD_VERIFY_TOKEN": "test-cad-verifier",
+            "FACTORY_PLATFORM_CAD_BRIDGE_TOKEN_FILE": str(platform_bridge),
             "FACTORY_AUTH_ORIGIN": "https://factory.example.test",
             "FACTORY_AUTH_SESSION_SECONDS": "900",
         })
@@ -172,6 +179,13 @@ class FactoryAuthGatewayTests(unittest.TestCase):
         )
         self.assertEqual(verified.status, HTTPStatus.OK)
         self.assertTrue(json.load(verified)["valid"])
+        replayed = self.request(
+            "/cad-approval/verify", method="POST",
+            headers={"X-Shinrai-CAD-Verify": "test-cad-verifier"},
+            body={"projectId": "project-1", "requestSha256": request_hash,
+                  "evidenceSha256": evidence_hash, "approvalToken": approval_token},
+        )
+        self.assertEqual(replayed.code, HTTPStatus.UNAUTHORIZED)
         tampered = self.request(
             "/cad-approval/verify", method="POST",
             headers={"X-Shinrai-CAD-Verify": "test-cad-verifier"},
@@ -182,3 +196,102 @@ class FactoryAuthGatewayTests(unittest.TestCase):
         with self.assertRaisesRegex(Exception, "immutable"):
             with gateway.AUTH.db:
                 gateway.AUTH.db.execute("DELETE FROM cad_approvals")
+
+    def test_platform_sso_cad_bridge_is_identity_bound_single_use_and_read_only(self) -> None:
+        now = int(time.time())
+        request_hash = "c" * 64
+        evidence_hash = "d" * 64
+        approval = {
+            "sub": "platform-operator-1", "tenant": "factory-tenant-1",
+            "jti": "platform-cad-assertion-1", "iat": now, "exp": now + 120,
+        }
+        headers = {"X-Shinrai-Platform-CAD-Bridge": "test-only-platform-cad-bridge-token-123456"}
+        minted = self.request(
+            "/cad-approval/platform", method="POST", headers=headers,
+            body={"projectId": "project-platform", "requestSha256": request_hash,
+                  "evidenceSha256": evidence_hash, "platformApproval": approval},
+        )
+        self.assertEqual(minted.status, HTTPStatus.OK)
+        token = json.load(minted)["approvalToken"]
+        duplicate = self.request(
+            "/cad-approval/platform", method="POST", headers=headers,
+            body={"projectId": "project-platform", "requestSha256": request_hash,
+                  "evidenceSha256": evidence_hash, "platformApproval": approval},
+        )
+        self.assertEqual(duplicate.code, HTTPStatus.UNAUTHORIZED)
+
+        listed = self.request(
+            "/approvals/platform/list", method="POST", headers=headers,
+            body={"sub": "platform-operator-1", "tenant": "factory-tenant-1"},
+        )
+        self.assertEqual(listed.status, HTTPStatus.OK)
+        before = json.load(listed)["approvals"]
+        self.assertEqual(len(before), 1)
+        self.assertEqual(before[0]["product"], "factory")
+        self.assertEqual(before[0]["status"], "confirmed")
+        self.assertEqual(before[0]["payload_hash"], f"sha256:{request_hash}")
+
+        verified = self.request(
+            "/cad-approval/verify", method="POST",
+            headers={"X-Shinrai-CAD-Verify": "test-cad-verifier"},
+            body={"projectId": "project-platform", "requestSha256": request_hash,
+                  "evidenceSha256": evidence_hash, "approvalToken": token},
+        )
+        self.assertEqual(verified.status, HTTPStatus.OK)
+        payload = json.load(verified)
+        self.assertEqual(payload["operator"], "platform-operator-1")
+        replayed = self.request(
+            "/cad-approval/verify", method="POST",
+            headers={"X-Shinrai-CAD-Verify": "test-cad-verifier"},
+            body={"projectId": "project-platform", "requestSha256": request_hash,
+                  "evidenceSha256": evidence_hash, "approvalToken": token},
+        )
+        self.assertEqual(replayed.code, HTTPStatus.UNAUTHORIZED)
+
+        after = self.request(
+            "/approvals/platform/list", method="POST", headers=headers,
+            body={"sub": "platform-operator-1", "tenant": "factory-tenant-1"},
+        )
+        self.assertEqual(json.load(after)["approvals"][0]["status"], "outcome_unknown")
+        self.assertEqual(
+            self.request(
+                "/approvals/platform/list", method="POST",
+                headers={"X-Shinrai-Platform-CAD-Bridge": "wrong"},
+                body={"sub": "platform-operator-1", "tenant": "factory-tenant-1"},
+            ).code,
+            HTTPStatus.UNAUTHORIZED,
+        )
+
+    def test_cad_approval_consumption_is_atomic_under_concurrent_verifiers(self) -> None:
+        login = self.request(
+            "/session", method="POST", origin="https://factory.example.test",
+            body={"email": "operator@example.test", "password": "correct horse battery staple"},
+        )
+        cookie = login.headers["Set-Cookie"].split(";", 1)[0]
+        login.close()
+        request_hash = "e" * 64
+        evidence_hash = "f" * 64
+        approved = self.request(
+            "/cad-approval", method="POST", cookie=cookie,
+            origin="https://factory.example.test",
+            body={"projectId": "project-race", "requestSha256": request_hash,
+                  "evidenceSha256": evidence_hash, "password": "correct horse battery staple"},
+        )
+        token = json.load(approved)["approvalToken"]
+        approved.close()
+
+        def consume() -> int:
+            response = self.request(
+                "/cad-approval/verify", method="POST",
+                headers={"X-Shinrai-CAD-Verify": "test-cad-verifier"},
+                body={"projectId": "project-race", "requestSha256": request_hash,
+                      "evidenceSha256": evidence_hash, "approvalToken": token},
+            )
+            try:
+                return response.status
+            finally:
+                response.close()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = sorted(executor.map(lambda _item: consume(), range(2)))
+        self.assertEqual(results, [HTTPStatus.OK, HTTPStatus.UNAUTHORIZED])

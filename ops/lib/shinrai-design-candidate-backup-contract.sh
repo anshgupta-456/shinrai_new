@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+
+# The Shinrai Design candidate backup boundary is intentionally literal. A
+# partially populated boundary is a failed deployment, not a smaller backup.
+# shellcheck disable=SC2034  # These constants are consumed by sourcing scripts.
+SHINRAI_DESIGN_BACKUP_SCHEMA_VERSION=2
+SHINRAI_DESIGN_BACKUP_ARCHIVE_NAME=data.tar.gz
+
+SHINRAI_DESIGN_BACKUP_VOLUMES=(
+  "identity|shinrai-design-candidate_shinrai-identity-candidate|shinrai-design-candidate|sqlite"
+  "corporate-data|shinrai-corporate_corporate-data|shinrai-corporate|sqlite"
+  "corporate-blobs|shinrai-corporate_corporate-blobs|shinrai-corporate|files"
+  "corporate-sessions|shinrai-corporate_corporate-sessions|shinrai-corporate|files"
+  "corporate-grok-home|shinrai-corporate_corporate-grok-home|shinrai-corporate|files"
+  "corporate-communications|shinrai-corporate_corporate-communications|shinrai-corporate|sqlite"
+  "corporate-approvals|shinrai-corporate_corporate-approvals|shinrai-corporate|sqlite"
+  "corporate-meeting|shinrai-corporate_corporate-meeting|shinrai-corporate|sqlite"
+  "corporate-gbrain|shinrai-corporate_corporate-gbrain|shinrai-corporate|files"
+  "education-data|shinrai-education_education-data|shinrai-education|sqlite"
+  "education-blobs|shinrai-education_education-blobs|shinrai-education|files"
+  "education-sessions|shinrai-education_education-sessions|shinrai-education|files"
+  "education-grok-home|shinrai-education_education-grok-home|shinrai-education|files"
+  "education-assessment|shinrai-education_education-assessment|shinrai-education|sqlite"
+  "education-approvals|shinrai-education_education-approvals|shinrai-education|sqlite"
+  "education-gbrain|shinrai-education_education-gbrain|shinrai-education|files"
+)
+
+# Every credential or recovery-critical configuration path accepted from the
+# candidate environment is archived with the same generation as the quiesced
+# volumes. Rows are: stable role | candidate-env key | required file mode.
+# `candidate-env` is the environment file itself; its path is supplied by the
+# backup process rather than recursively read from its own contents.
+SHINRAI_DESIGN_BACKUP_PROTECTED_FILES=(
+  "candidate-env|__candidate_env__|600"
+  "operator-password|SHINRAI_OPERATOR_PASSWORD_FILE|600"
+  "identity-signing-private|SHINRAI_IDENTITY_SIGNING_PRIVATE_KEY_FILE|600"
+  "identity-assertion-public|SHINRAI_GATEWAY_ASSERTION_PUBLIC_KEY_FILE|644"
+  "factory-cad-bridge-token|SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE|600"
+  "corporate-model-proxy-token|SHINRAI_CORPORATE_MODEL_PROXY_TOKEN_FILE|600"
+  "education-model-proxy-token|SHINRAI_EDUCATION_MODEL_PROXY_TOKEN_FILE|600"
+  "corporate-genius-upstream-token|SHINRAI_CORPORATE_GENIUS_UPSTREAM_TOKEN_FILE|600"
+  "education-genius-upstream-token|SHINRAI_EDUCATION_GENIUS_UPSTREAM_TOKEN_FILE|600"
+  "connector-credential-key|SHINRAI_CONNECTOR_CREDENTIAL_KEY_FILE|600"
+  "corporate-approval-key|SHINRAI_CORPORATE_APPROVAL_KEY_FILE|600"
+  "meeting-draft-signing-private|SHINRAI_MEETING_DRAFT_SIGNING_PRIVATE_KEY_FILE|600"
+  "meeting-draft-signing-public|SHINRAI_MEETING_DRAFT_SIGNING_PUBLIC_KEY_FILE|644"
+  "approval-execution-private|SHINRAI_APPROVAL_EXECUTION_PRIVATE_KEY_FILE|600"
+  "approval-execution-public|SHINRAI_APPROVAL_EXECUTION_PUBLIC_KEY_FILE|644"
+  "education-approval-key|SHINRAI_EDUCATION_APPROVAL_KEY_FILE|600"
+  "education-approval-execution-token|SHINRAI_EDUCATION_APPROVAL_EXECUTION_TOKEN_FILE|600"
+  "factory-environment|FACTORY_OPEN_DESIGN_ENV|600"
+)
+
+# Production credential files may be customized, but only within these two
+# recovery-owned trees. Test mode may add one /tmp root without changing the
+# production contract.
+SHINRAI_DESIGN_BACKUP_APPROVED_PROTECTED_ROOTS=(
+  "/home/dev/.shinrai"
+  "/mnt/d/secrets"
+)
+
+shinrai_design_backup_print_contract() {
+  printf '%s\n' "${SHINRAI_DESIGN_BACKUP_VOLUMES[@]}"
+}
+
+shinrai_design_backup_print_protected_contract() {
+  printf '%s\n' "${SHINRAI_DESIGN_BACKUP_PROTECTED_FILES[@]}"
+}

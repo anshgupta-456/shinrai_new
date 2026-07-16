@@ -92,7 +92,11 @@ for path in \
   "$ROOT/deploy/factory-open-design/knowledge-vault/shinrai_knowledge_vault.py" \
   "$ROOT/deploy/factory-open-design/tests/test_knowledge_vault.py" \
   "$ROOT/ops/ws-factory-open-design-backup.sh" \
+  "$ROOT/ops/lib/shinrai-design-candidate-backup-contract.sh" \
+  "$ROOT/ops/ws-shinrai-design-candidate-backup.sh" \
+  "$ROOT/ops/ws-shinrai-design-candidate-restore-drill.sh" \
   "$ROOT/ops/ws-factory-open-design-deploy.sh" \
+  "$ROOT/docs/SHINRAI-DESIGN-BACKUP-RESTORE.md" \
   "$ROOT/docs/FACTORY-PHASE-1-RESET.md"; do
   check_path "$path"
 done

@@ -9,6 +9,10 @@ import test from "node:test";
 const testDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(testDir, "../../..");
 const deployScript = readFileSync(join(repoRoot, "ops", "ws-factory-open-design-deploy.sh"), "utf8");
+const runtimeDockerfile = readFileSync(join(repoRoot, "deploy", "factory-open-design", "Dockerfile.runtime"), "utf8");
+const runtimeAttestationTool = readFileSync(join(repoRoot, "deploy", "factory-open-design", "runtime-attestation.mjs"), "utf8");
+const factoryCompose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
+const umbrellaCompose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.umbrella.yml"), "utf8");
 const agenticProfileTool = join(repoRoot, "ops", "agentic-chat-profiles.mjs");
 const factoryPin = "4567a0d57557b29eb79ef1f7a40826f2b801d982";
 const editionPatches = [
@@ -30,6 +34,8 @@ const editionPatches = [
   "0016-factory-ui-cad-rendering.patch",
   "0017-factory-direct-artifact-url-routing.patch",
   "0018-factory-grok-build-primary.patch",
+  "0019-factory-shinrai-provenance.patch",
+  "0020-factory-grok-build-only.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -37,6 +43,36 @@ const supportedSkills = [
   "shinrai-factory-orchestrator",
   "shinrai-parametric-cad",
 ];
+
+test("Factory image carries immutable root, patch-stack, Grok, and model attestation", () => {
+  assert.match(runtimeAttestationTool, /FACTORY_PATCH_FILES = Object\.freeze/u);
+  assert.match(runtimeAttestationTool, /canonicalPatchStackSha256/u);
+  assert.match(runtimeAttestationTool, /name NUL content-sha256 LF/u);
+  assert.match(runtimeAttestationTool, /c68e39f60462f28d9be5e683d9cbe2c57b1a5027/u);
+  assert.match(runtimeAttestationTool, /sha256:3b81974d0f4d3c77e9b788b07c0078a911f43cf34748b3192d22878d1f26d982/u);
+  for (const argument of [
+    "SHINRAI_FACTORY_ROOT_SHA",
+    "SHINRAI_FACTORY_PATCH_STACK_SHA256",
+    "SHINRAI_FACTORY_PATCH_STACK_ORDER",
+    "SHINRAI_FACTORY_GROK_BUILD_SOURCE_REVISION",
+    "SHINRAI_FACTORY_MODEL_ALIAS",
+    "SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST",
+  ]) {
+    assert.match(factoryCompose, new RegExp(`${argument}: \\$\\{${argument}:\\?`, "u"));
+    assert.match(runtimeDockerfile, new RegExp(`ARG ${argument}`, "u"));
+    assert.match(deployScript, new RegExp(`${argument}=`, "u"));
+    assert.match(deployScript, new RegExp(`export [^\\n]*${argument}`, "u"));
+  }
+  assert.match(runtimeDockerfile, /org\.opencontainers\.image\.revision/u);
+  assert.match(runtimeDockerfile, /com\.shristyverse\.shinrai\.factory\.patch-stack-sha256/u);
+  assert.match(runtimeDockerfile, /com\.shristyverse\.shinrai\.factory\.grok-build-source-revision/u);
+  assert.match(runtimeDockerfile, /com\.shristyverse\.shinrai\.factory\.model-artifact-digest/u);
+  assert.match(runtimeDockerfile, /\/usr\/share\/shinrai-factory\/runtime-attestation\.json/u);
+  assert.match(deployScript, /workspace must be clean before minting an exact root-bound Factory runtime/u);
+  assert.match(deployScript, /docker inspect "\$container" --format '\{\{\.Image\}\}'/u);
+  assert.match(deployScript, /docker image inspect "\$image_id"/u);
+  assert.match(deployScript, /live Factory runtime attestation differs from the release source/u);
+});
 
 test("Factory deploy preflight accepts only the four isolated Factory skills", () => {
   const expectedSkills = supportedSkills.join(",");
@@ -68,6 +104,40 @@ test("Factory deploy attests active bundled skill source and exact content", () 
   assert.match(deployScript, /skill\.source !== expectedSkill\.source/u);
   assert.match(deployScript, /skill\.contentHash !== expectedSkill\.contentHash/u);
   assert.match(deployScript, /This intentionally omits Authorization/u);
+});
+
+test("Factory Shinrai provenance stays in presentation chrome and out of payload contracts", () => {
+  const patch = readFileSync(
+    join(
+      repoRoot,
+      "deploy",
+      "factory-open-design",
+      "patches",
+      "0019-factory-shinrai-provenance.patch",
+    ),
+    "utf8",
+  );
+  const touched = [...patch.matchAll(/^diff --git a\/(\S+) b\/(\S+)$/gmu)]
+    .map((match) => match[1]);
+  assert.deepEqual(touched, [
+    "apps/web/src/components/AssistantMessage.tsx",
+    "apps/web/src/components/FileWorkspace.tsx",
+    "apps/web/src/components/ShinraiProvenance.tsx",
+    "apps/web/src/runtime/shinrai-provenance.ts",
+    "apps/web/src/styles/viewer/routines.css",
+    "apps/web/tests/runtime/shinrai-provenance.test.ts",
+  ]);
+  assert.match(patch, /data-shinrai-provenance=/u);
+  assert.match(patch, /Built by Shinrai/u);
+  assert.match(patch, /fetchProjectFileVersions\(projectId, fileName\)/u);
+  assert.match(patch, /version\.source === 'ai'/u);
+  assert.match(patch, /Boolean\(file\?\.traceObjectReason\)/u);
+  assert.doesNotMatch(patch, /shinraiAgentProducedFileKeys|producedFileKeys/u);
+  assert.doesNotMatch(patch, /^diff --git a\/apps\/daemon\//mu);
+  assert.doesNotMatch(patch, /^diff --git a\/packages\/contracts\//mu);
+  assert.doesNotMatch(patch, /^diff --git a\/apps\/web\/src\/artifacts\//mu);
+  assert.doesNotMatch(patch, /message\.content\s*[+]?=/u);
+  assert.doesNotMatch(patch, /copyMarkdown\s*=.*Built by Shinrai/u);
 });
 
 test("Factory deploy contract excludes retired forgeable 3D concept activation", () => {
@@ -128,15 +198,16 @@ test("Factory ingress and credentials are self-contained under the /factory moun
 
   assert.match(caddy, /forward_auth factory-auth-gateway:7461/u);
   assert.match(caddy, /copy_headers X-Shinrai-Operator/u);
-  assert.match(caddy, /@factory_entry_session \{[\s\S]*path \/factory \/factory\/[\s\S]*header Cookie "\*__Secure-shinrai-factory-session=\*"/u);
+  assert.match(caddy, /@factory_entry_local \{[\s\S]*path \/factory \/factory\/[\s\S]*header Cookie "\*__Secure-shinrai-factory-session=\*"/u);
+  assert.match(caddy, /@factory_entry_platform \{[\s\S]*path \/factory \/factory\/[\s\S]*header Cookie "\*__Host-shinrai_factory=\*"/u);
 
-	assert.match(caddy, /@factory_auth_routes path \/factory\/login \/factory\/session \/factory\/logout \/factory\/cad-approval/u);
+	assert.match(caddy, /@factory_local_auth_routes path \/factory\/login \/factory\/session \/factory\/logout \/factory\/cad-approval/u);
 	assert.match(caddy, /@factory_entry path \/factory \/factory\/[\s\S]*redir \* \/factory\/login 302/u);
 	assert.match(caddy, /@factory_workspace path \/factory\/\*[\s\S]*redir \* \/factory\/login 302/u);
-	assert.match(caddy, /@factory_internal path \/factory\/_next\/\* \/factory\/api\/\* \/factory\/artifacts\/\* \/factory\/frames\/\* \/factory\/app-icon\.png \/factory\/agent-icons\/\* \/factory\/remixicon\.woff2/u);
-  assert.match(caddy, /handle @factory_internal/u);
+	assert.match(caddy, /@factory_internal_local path \/factory\/_next\/\* \/factory\/api\/\* \/factory\/artifacts\/\* \/factory\/frames\/\* \/factory\/app-icon\.png \/factory\/agent-icons\/\* \/factory\/remixicon\.woff2/u);
+  assert.match(caddy, /handle @factory_internal_local/u);
   assert.match(caddy, /uri strip_prefix \/factory/u);
-  assert.match(caddy, /@factory_workspace_session \{[\s\S]*path \/factory\/\*[\s\S]*header Cookie "\*__Secure-shinrai-factory-session=\*"/u);
+  assert.match(caddy, /@factory_workspace_local \{[\s\S]*path \/factory\/\*[\s\S]*header Cookie "\*__Secure-shinrai-factory-session=\*"/u);
   assert.doesNotMatch(caddy, /handle_path \/factory\/\*/u);
   assert.doesNotMatch(caddy, /basic_auth/u);
   assert.match(compose, /factory-auth-gateway:/u);
@@ -185,6 +256,7 @@ test("Factory CAD follow-ups switch skill before prompt composition and fail clo
 test("Factory executor uses the tool-capable on-prem vision lane", () => {
   const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
   const llmProxy = readFileSync(join(repoRoot, "deploy", "factory-open-design", "LlmCaddyfile"), "utf8");
+  const grokConfig = readFileSync(join(repoRoot, "deploy", "factory-open-design", "grok", "config.toml"), "utf8");
   const editionPatch = readFileSync(
     join(repoRoot, "deploy", "factory-open-design", "patches", "0001-shinrai-factory-edition.patch"),
     "utf8",
@@ -192,18 +264,17 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
 
   assert.match(llmProxy, /reverse_proxy factory-llm:8080/u);
   assert.doesNotMatch(llmProxy, /llm-genius|llm-qwen9b/u);
-  assert.match(compose, /"model":"shinrai\/shinrai-genius"/u);
-  assert.match(compose, /"modalities":\{"input":\["text","image"\],"output":\["text"\]\}/u);
-  assert.match(compose, /"limit":\{"context":131072,"output":16384\}/u);
-  assert.match(compose, /"permission":\{"task":"deny","webfetch":"deny","websearch":"deny"\}/u);
-  assert.match(compose, /OPENCODE_DISABLE_MODELS_FETCH: "true"/u);
+  assert.match(grokConfig, /model = "shinrai-genius"/u);
+  assert.match(grokConfig, /context_window = 262144/u);
+  assert.match(grokConfig, /max_completion_tokens = 16384/u);
+  assert.match(grokConfig, /web_fetch = false/u);
+  assert.doesNotMatch(compose, /OPENCODE_/u);
   assert.match(compose, /factory-llm:/u);
   assert.match(compose, /factory-embed:/u);
   assert.match(compose, /factory-rerank:/u);
   assert.match(compose, /factory-gbrain:/u);
   assert.match(compose, /factory-evidence-indexer:/u);
-  assert.match(deployScript, /models\?\.\["shinrai-genius"\]/u);
-  assert.match(deployScript, /shinrai\/shinrai-genius/u);
+  assert.match(deployScript, /agentModels\?\.\["grok-build"\]/u);
   assert.match(deployScript, /GET app-config HTTP/u);
   assert.match(deployScript, /PUT app-config HTTP/u);
   assert.match(deployScript, /Factory model selection migration failed/u);
@@ -213,6 +284,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0012-factory-genius-cad\.patch/u);
   assert.match(deployScript, /0016-factory-ui-cad-rendering\.patch/u);
   assert.match(deployScript, /0017-factory-direct-artifact-url-routing\.patch/u);
+  assert.match(deployScript, /0020-factory-grok-build-only\.patch/u);
   assert.doesNotMatch(deployScript, /qwen35-9b-vision/u);
   assert.match(editionPatch, /model\.id === 'shinrai\/shinrai-genius'/u);
   assert.match(editionPatch, /model: 'shinrai\/shinrai-genius'/u);
@@ -229,14 +301,36 @@ test("Factory direct artifact URLs retain the Factory mount outside fetch", () =
   assert.match(routingPatch, /return factoryApiPath\(`\/api\/projects\/\$\{encodeURIComponent\(projectId\)\}\/raw\/\$\{safePath\}`\);/u);
 });
 
-test("Factory keeps full SWA and exposes the private genius to the bounded runner", () => {
+test("Factory keeps the attested iSWA runtime and exposes the private genius to the bounded runner", () => {
   const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
-  assert.match(compose, /"cache_prompt":true/u);
-  assert.doesNotMatch(compose, /"cache_prompt":false/u);
-  assert.match(compose, /--kv-unified --swa-full/u);
+  const grokConfig = readFileSync(join(repoRoot, "deploy", "factory-open-design", "grok", "config.toml"), "utf8");
+  assert.match(compose, /-c 262144 -np 1 --kv-unified/u);
+  assert.doesNotMatch(compose, /--swa-full/u);
+  assert.match(compose, /-ctk turbo4 -ctv turbo4/u);
+  assert.match(compose, /--chat-template-file \$\{FACTORY_GENIUS_CHAT_TEMPLATE_PATH/u);
+  assert.match(compose, /--cache-reuse 256/u);
+  assert.match(compose, /--temp 1\.0 --top-p 0\.95 --top-k 64/u);
+  assert.match(compose, /--image-max-tokens 1120/u);
+  assert.match(compose, /--offline --no-ui/u);
   assert.doesNotMatch(compose, /--no-cache-idle-slots/u);
   assert.match(compose, /FACTORY_GENIUS_URL: http:\/\/factory-llm-proxy:8080\/v1/u);
-  assert.match(deployScript, /stable multimodal tool-loop prefix/u);
+  assert.match(grokConfig, /stream_tool_calls = true/u);
+  assert.match(deployScript, /Grok Build managed configuration differs/u);
+});
+
+test("Factory has mutually exclusive standalone and umbrella model topologies", () => {
+  const envExample = readFileSync(join(repoRoot, "deploy", "factory-open-design", ".env.example"), "utf8");
+  assert.match(envExample, /^FACTORY_MODEL_TOPOLOGY=standalone$/mu);
+  assert.doesNotMatch(envExample, /FACTORY_ALLOW_SHARED_GPU_CORESIDENCY/u);
+  assert.match(deployScript, /FACTORY_MODEL_TOPOLOGY must be standalone or umbrella/u);
+  assert.match(deployScript, /shared model service \$shared is running/u);
+  assert.match(deployScript, /umbrella model service is not healthy/u);
+  assert.match(umbrellaCompose, /name: llm-stack-net/u);
+  assert.match(umbrellaCompose, /http:\/\/llm-genius:8080/u);
+  assert.match(umbrellaCompose, /http:\/\/llm-embed:8080/u);
+  assert.match(umbrellaCompose, /http:\/\/llm-rerank:8080/u);
+  assert.match(umbrellaCompose, /deploy: !reset \{\}/u);
+  assert.match(umbrellaCompose, /volumes: !reset \[\]/u);
 });
 
 test("Factory agent starts without runtime internet fetches", () => {
@@ -250,16 +344,19 @@ test("Factory agent starts without runtime internet fetches", () => {
   assert.match(dockerfile, /FROM \$\{GROK_BUILD_RUST_IMAGE\} AS grok-build/u);
   assert.match(dockerfile, /GROK_BUILD_RUST_IMAGE=docker\.io\/library\/rust:1\.92-alpine3\.21/u);
   assert.match(compose, /GROK_BUILD_RUST_IMAGE: docker\.io\/library\/rust:1\.92-alpine3\.21/u);
+  assert.match(dockerfile, /GROK_BUILD_REF=c68e39f60462f28d9be5e683d9cbe2c57b1a5027/u);
+  assert.match(compose, /GROK_BUILD_REF: c68e39f60462f28d9be5e683d9cbe2c57b1a5027/u);
   assert.match(dockerfile, /git -C \/src fetch --depth 1 origin "\$GROK_BUILD_REF"/u);
   assert.match(dockerfile, /git -C \/src checkout --detach FETCH_HEAD/u);
   assert.match(dockerfile, /apk add --no-cache build-base cmake git/u);
   assert.match(dockerfile, /CFLAGS=-D__EMSCRIPTEN__ cargo build --locked --release -p xai-grok-pager-bin/u);
   assert.match(dockerfile, /COPY --from=grok-build .*xai-grok-pager \/usr\/local\/bin\/grok/u);
   assert.match(dockerfile, /shinrai-factory-grok-entrypoint/u);
-  assert.match(compose, /OPENCODE_DISABLE_MODELS_FETCH: "true"/u);
+  assert.doesNotMatch(dockerfile, /opencode-ai|OPENCODE_VERSION/u);
+  assert.doesNotMatch(compose, /OPENCODE_/u);
   assert.match(compose, /GROK_TELEMETRY_ENABLED: "false"/u);
   assert.match(compose, /GROK_FEEDBACK_ENABLED: "false"/u);
-  assert.equal(sourceRevision, "b189869b7755d2b482969acf6c92da3ecfeffd36");
+  assert.equal(sourceRevision, "c68e39f60462f28d9be5e683d9cbe2c57b1a5027");
   assert.match(config, /default = "shinrai-genius"/u);
   assert.match(config, /allowed_models = \["shinrai-genius"\]/u);
   assert.match(config, /session_summary = "shinrai-genius"/u);
@@ -275,19 +372,28 @@ test("Factory agent starts without runtime internet fetches", () => {
   assert.match(config, /geometry-skeptic/u);
   assert.match(entrypoint, /cp \/usr\/share\/shinrai-factory-grok\/config\.toml "\$GROK_HOME\/config\.toml"/u);
   assert.match(entrypoint, /cp \/usr\/share\/shinrai-factory-grok\/requirements\.toml "\$GROK_HOME\/requirements\.toml"/u);
-  assert.match(deployScript, /GROK_BUILD_REF="b189869b7755d2b482969acf6c92da3ecfeffd36"/u);
+  assert.match(deployScript, /GROK_BUILD_REF="c68e39f60462f28d9be5e683d9cbe2c57b1a5027"/u);
   assert.match(deployScript, /grok agent --help/u);
   assert.match(deployScript, /grok-build\|shinrai-genius/u);
+  assert.match(deployScript, /retired OpenCode executable remains/u);
+  assert.match(deployScript, /retired OpenCode configuration remains/u);
+  assert.doesNotMatch(deployScript, /OPENCODE_VERSION|installed_opencode|opencode models/u);
 });
 
-test("Factory bounds hidden reasoning for predictable single-slot latency", () => {
+test("Factory runtime distributes audited design-engine and Grok Build notices", () => {
+  assert.match(runtimeDockerfile, /grok-build-LICENSE/u);
+  assert.match(runtimeDockerfile, /grok-build-THIRD-PARTY-NOTICES/u);
+  assert.match(runtimeDockerfile, /grok-build-third-party-NOTICE/u);
+  assert.match(runtimeDockerfile, /shinrai-factory-design\/design-engine-LICENSE/u);
+});
+
+test("Factory uses the same unlimited-reasoning artifact contract as every edition", () => {
   const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
   const envExample = readFileSync(join(repoRoot, "deploy", "factory-open-design", ".env.example"), "utf8");
-  assert.match(compose, /--reasoning-budget \$\{FACTORY_GENIUS_REASONING_BUDGET:-1024\}/u);
-  assert.doesNotMatch(compose, /--reasoning-budget -1/u);
-  assert.match(envExample, /^FACTORY_GENIUS_REASONING_BUDGET=1024$/mu);
-  assert.match(deployScript, /factory_genius_reasoning_budget >= 128/u);
-  assert.match(deployScript, /factory_genius_reasoning_budget <= 4096/u);
+  assert.match(compose, /--reasoning-budget -1/u);
+  assert.doesNotMatch(envExample, /^FACTORY_GENIUS_REASONING_BUDGET=/mu);
+  assert.doesNotMatch(deployScript, /factory_genius_reasoning_budget/u);
+  assert.match(envExample, /^FACTORY_GENIUS_ARTIFACT_DIGEST=3b81974d0f4d3c77e9b788b07c0078a911f43cf34748b3192d22878d1f26d982$/mu);
 });
 
 test("Drawing reconstruction keeps vision and skill reads inside trusted roots", () => {
@@ -351,7 +457,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(
@@ -441,18 +547,58 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
       join(reconstruction, "apps", "daemon", "src", "runtimes", "detection.ts"),
       "utf8",
     );
+    const registry = readFileSync(
+      join(reconstruction, "apps", "daemon", "src", "runtimes", "registry.ts"),
+      "utf8",
+    );
     const app = readFileSync(join(reconstruction, "apps", "web", "src", "App.tsx"), "utf8");
+    const assistantMessage = readFileSync(
+      join(reconstruction, "apps", "web", "src", "components", "AssistantMessage.tsx"),
+      "utf8",
+    );
+    const fileWorkspace = readFileSync(
+      join(reconstruction, "apps", "web", "src", "components", "FileWorkspace.tsx"),
+      "utf8",
+    );
+    const provenance = readFileSync(
+      join(reconstruction, "apps", "web", "src", "components", "ShinraiProvenance.tsx"),
+      "utf8",
+    );
+    const provenanceDecision = readFileSync(
+      join(reconstruction, "apps", "web", "src", "runtime", "shinrai-provenance.ts"),
+      "utf8",
+    );
+    const provenanceTest = readFileSync(
+      join(reconstruction, "apps", "web", "tests", "runtime", "shinrai-provenance.test.ts"),
+      "utf8",
+    );
     assert.match(grokRuntime, /\['agent', '--model', model, 'stdio'\]/u);
     assert.match(grokRuntime, /streamFormat: 'acp-json-rpc'/u);
     assert.doesNotMatch(grokRuntime, /externalMcpInjection/u);
     assert.match(server, /const externalMcpInjection = process\.env\.SHINRAI_FACTORY_EDITION === '1'/u);
-    assert.match(server, /externalMcpInjection === 'opencode-env-content'/u);
     assert.match(runToolBundle, /Factory does not support external MCP tool bundles/u);
     assert.match(runToolBundle, /const scopedForRun = factoryEdition \? \[\] : runScopedServers/u);
     assert.match(detection, /FACTORY_PRIMARY_AGENT_ID = 'grok-build'/u);
-    assert.match(detection, /FACTORY_FALLBACK_AGENT_ID = 'opencode'/u);
+    assert.doesNotMatch(detection, /FACTORY_FALLBACK_AGENT_ID/u);
+    assert.match(registry, /SHINRAI_FACTORY_EDITION === '1' && id !== 'grok-build'/u);
     assert.match(app, /agentId: FACTORY_PRIMARY_AGENT_ID/u);
     assert.match(app, /model: 'shinrai-genius'/u);
+    assert.doesNotMatch(app, /FACTORY_FALLBACK_AGENT_ID|agentModels\?\.opencode/u);
+    assert.match(assistantMessage, /<ShinraiBuiltBy surface="assistant-response" \/>/u);
+    assert.match(fileWorkspace, /fetchProjectFileVersions\(projectId, fileName\)/u);
+    assert.match(fileWorkspace, /result\?\.versions \?\? null/u);
+    assert.match(fileWorkspace, /lookupKey === activeFileProvenanceKey/u);
+    assert.match(fileWorkspace, /activeFile\.mtime, filesRefreshKey \?\? null/u);
+    assert.doesNotMatch(fileWorkspace, /shinraiAgentProducedFileKeys|producedFileKeys/u);
+    assert.match(fileWorkspace, /<ShinraiArtifactProvenance>\s*<LiveArtifactViewer/u);
+    assert.match(fileWorkspace, /<ShinraiArtifactProvenance enabled=\{activeFileHasShinraiProvenance\}>/u);
+    assert.match(provenance, /SHINRAI_ATTRIBUTION = 'Built by Shinrai'/u);
+    assert.match(provenance, /if \(!SHINRAI_FACTORY_EDITION\) return null/u);
+    assert.match(provenance, /!SHINRAI_FACTORY_EDITION \|\| !enabled/u);
+    assert.match(provenanceDecision, /version\.source === 'ai'/u);
+    assert.match(provenanceDecision, /Boolean\(file\?\.traceObjectReason\)/u);
+    assert.match(provenanceTest, /fails closed when history is unavailable/u);
+    assert.match(provenanceTest, /keeps attribution during current transient agent work/u);
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }

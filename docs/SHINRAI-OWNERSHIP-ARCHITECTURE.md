@@ -25,8 +25,8 @@ prompts, skills, data schemas, tests, and user experience:
 - **Shinrai Models** is the local model gateway, aliases, capacity policy, and
   evaluation contract. It does not claim ownership of third-party weights.
 - **ShinraiCode** is the Factory engineering-agent facade, tool policy, skills,
-  and audit boundary. The pinned OpenCode executable remains an MIT-licensed
-  implementation dependency behind the facade.
+  and audit boundary. Its sole coding/agent runtime is the source-pinned Grok
+  Build ACP server; every other agent identifier fails closed in Factory.
 - **GBrain** is SHINRAI's evidence retrieval engine. Its graph schema remains
   disabled until extraction and isolation evals pass.
 

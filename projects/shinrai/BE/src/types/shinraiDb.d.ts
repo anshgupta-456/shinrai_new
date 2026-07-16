@@ -76,6 +76,27 @@ export interface ChatSummaryUpsert {
     last_summarized_seq: number;
 }
 
+/** An auditable candidate for durable semantic memory. GBrain is the retrieval
+ * mirror; this lifecycle row remains the source/provenance record. */
+export interface MemoryObservationRow {
+    tenant_id: string;
+    product: Product;
+    observation_id: string;
+    content: string;
+    source_ref: string;
+    state: "pending" | "consolidated" | "forgotten";
+    created_at: string;
+    updated_at: string;
+    consolidated_at: string | null;
+    forgotten_at: string | null;
+}
+
+export interface MemoryObservationInsert {
+    observation_id: string;
+    content: string;
+    source_ref?: string;
+}
+
 /** Global user identity (above ns). Password auth principal for GA login. */
 export interface UserRow {
     user_id: string;
@@ -370,6 +391,10 @@ export interface ShinraiHandle {
     listTurns(chatId: string): TurnRow[];
     getChatSummary(chatId: string): ChatSummaryRow | null;
     upsertChatSummary(chatId: string, input: ChatSummaryUpsert): ChatSummaryRow;
+    upsertMemoryObservation(input: MemoryObservationInsert): MemoryObservationRow;
+    listMemoryObservations(state?: MemoryObservationRow["state"], limit?: number): MemoryObservationRow[];
+    markMemoryObservationsConsolidated(observationIds: string[]): number;
+    markMemoryObservationForgotten(observationId: string): number;
     /** The chat by id IN THIS NS, or null (a foreign id is indistinguishable
      *  from a missing id). */
     getChat(chatId: string): ChatRow | null;
@@ -514,6 +539,8 @@ export interface ShinraiDB {
     listGoogleAccountNamespaces(): { tenant_id: string; product: Product }[];
     /** ns KEYS of every connected IMAP account (BE-internal sync poller). */
     listImapAccountNamespaces(): { tenant_id: string; product: Product }[];
+    /** Internal scheduler input: namespaces with retryable candidates only. */
+    listMemoryObservationNamespaces(): { tenant_id: string; product: Product }[];
     /** Close the underlying database (tests/shutdown). */
     close(): void;
 

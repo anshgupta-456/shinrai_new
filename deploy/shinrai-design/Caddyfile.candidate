@@ -1,0 +1,93 @@
+{
+	admin off
+	auto_https off
+}
+
+:8080 {
+	encode zstd gzip
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+
+	route {
+		handle /__candidate/health {
+			header Content-Type application/json
+			respond `{"status":"ready","platform":"shinrai-design","mode":"blue-green-candidate"}` 200
+		}
+
+		# Authentication and the launcher are always owned by the platform portal,
+		# even when an active-product routing cookie is present.
+		handle / {
+			reverse_proxy shinrai-portal:8080
+		}
+		@login path /login /login/*
+		handle @login {
+			reverse_proxy shinrai-portal:8080
+		}
+		@launcher path /launcher /launcher/*
+		handle @launcher {
+			reverse_proxy shinrai-portal:8080
+		}
+		@auth path /auth /auth/*
+		handle @auth {
+			reverse_proxy shinrai-portal:8080
+		}
+
+		# Canonical product and product-qualified API routes never depend on a
+		# client-supplied product header. Each upstream independently verifies the
+		# signed product assertion before serving data.
+		@corporate path /corporate /corporate/*
+		handle @corporate {
+			reverse_proxy shinrai-corporate-edition:8080
+		}
+		@corporate_api path /api/corporate /api/corporate/*
+		handle @corporate_api {
+			reverse_proxy shinrai-corporate-edition:8080
+		}
+		@education path /education /education/*
+		handle @education {
+			reverse_proxy shinrai-education-edition:8080
+		}
+		@education_api path /api/education /api/education/*
+		handle @education_api {
+			reverse_proxy shinrai-education-edition:8080
+		}
+		@factory path /factory /factory/*
+		handle @factory {
+			reverse_proxy shinrai-factory-edition:7457
+		}
+		@factory_api_root path /api/factory
+		handle @factory_api_root {
+			rewrite * /factory/api/
+			reverse_proxy shinrai-factory-edition:7457
+		}
+		@factory_api path /api/factory/*
+		handle @factory_api {
+			uri replace /api/factory /factory/api
+			reverse_proxy shinrai-factory-edition:7457
+		}
+
+		# The pinned native design engine still uses a small set of root-relative
+		# asset and project APIs. The HttpOnly routing hint selects an upstream;
+		# it grants no authority, and a tampered value only reaches an edition that
+		# will reject the mismatched signed product assertion.
+		@corporate_active header_regexp Cookie `(?i)(?:^|;\s*)__Host-shinrai_active_product=corporate(?:;|$)`
+		handle @corporate_active {
+			reverse_proxy shinrai-corporate-edition:8080
+		}
+		@education_active header_regexp Cookie `(?i)(?:^|;\s*)__Host-shinrai_active_product=education(?:;|$)`
+		handle @education_active {
+			reverse_proxy shinrai-education-edition:8080
+		}
+		@factory_active header_regexp Cookie `(?i)(?:^|;\s*)__Host-shinrai_active_product=factory(?:;|$)`
+		handle @factory_active {
+			reverse_proxy shinrai-factory-edition:7457
+		}
+
+		handle {
+			reverse_proxy shinrai-portal:8080
+		}
+	}
+}

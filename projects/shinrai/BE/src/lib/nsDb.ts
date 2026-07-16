@@ -20,3 +20,9 @@ export function listAllImapAccountNamespaces(): { tenant_id: string; product: Pr
     rows.sort((a, b) => a.tenant_id.localeCompare(b.tenant_id) || a.product.localeCompare(b.product));
     return rows;
 }
+
+export function listAllMemoryObservationNamespaces(): { tenant_id: string; product: Product }[] {
+    const rows = getDb().listMemoryObservationNamespaces();
+    rows.sort((a, b) => a.tenant_id.localeCompare(b.tenant_id) || a.product.localeCompare(b.product));
+    return rows;
+}

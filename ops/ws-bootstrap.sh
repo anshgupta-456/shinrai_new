@@ -81,7 +81,7 @@ if ! command -v gh &>/dev/null; then
 fi
 
 # ── 5. drive skeleton ────────────────────────────────────────────────────────
-mkdir -p /mnt/d/{projects,models/gemma4-qat,models/retrieval,builds,cache,secrets,docs,git-mirrors}
+mkdir -p /mnt/d/{projects,models/gemma-4,models/retrieval,builds,cache,secrets,docs,git-mirrors}
 mkdir -p /mnt/e/ai/{datasets,corpora,models-archive,eval,scratch} /mnt/e/archive
 mkdir -p /mnt/f/{restic-cache,logs}
 log "drive skeleton ensured"
@@ -158,8 +158,13 @@ cat > /usr/local/bin/campus-backup.sh <<'BK'
 # Run before ANY destructive op, plus the daily timer.
 set -euo pipefail
 PASS=/home/dev/.config/restic/password
-# P10·F1: db-snapshots holds CRASH-CONSISTENT copies of the live product+forgejo SQLite DBs.
+# P10·F1: db-snapshots holds the legacy crash-consistent snapshots. Candidate
+# generations use a root-owned tree so the deployment operator cannot rewrite
+# a completed generation before either encrypted restic repository sees it.
 PATHS=(/mnt/d/projects /mnt/d/secrets /mnt/d/docs /var/lib/forgejo /etc/forgejo /home/dev/.config /home/dev/.shinrai/db-snapshots)
+for PROTECTED in /home/dev/.shinrai/model-attestation; do
+  [ ! -e "$PROTECTED" ] || PATHS+=("$PROTECTED")
+done
 # -wal/-shm are useless without a quiesced .db and only add inconsistent bytes — the staged copies are authoritative.
 EXCL=(--exclude node_modules --exclude .venv --exclude __pycache__ --exclude .next --exclude '*.gguf' --exclude '*.safetensors' --exclude '*.db-wal' --exclude '*.db-shm')
 # P10·F1 (CRITICAL survivability): stage crash-consistent SQLite snapshots (online .backup API) of
@@ -171,6 +176,33 @@ if [ -x "$SNAP" ]; then
 else
   echo "[campus-backup] WARN: $SNAP absent — SQLite DBs may be backed up non-crash-consistently"
 fi
+# The new platform state spans 16 exact named volumes. This mandatory snapshot
+# no-ops only when all 16 are absent and fails closed on a partial boundary.
+DESIGN_SNAP=/home/dev/projects/shinrai-ws/ops/ws-shinrai-design-candidate-backup.sh
+[ -x "$DESIGN_SNAP" ] || { echo "[campus-backup] ERROR: candidate snapshot tool is missing" >&2; exit 1; }
+( [ "$(id -u)" = 0 ] && "$DESIGN_SNAP" || sudo -n "$DESIGN_SNAP" )
+if [ -e /var/lib/shinrai-backups ] || [ -L /var/lib/shinrai-backups ]; then
+  [ -d /var/lib/shinrai-backups ] && [ ! -L /var/lib/shinrai-backups ] && [ "$(stat -c %u /var/lib/shinrai-backups)" = 0 ] || {
+    echo "[campus-backup] ERROR: candidate generation root is unsafe" >&2
+    exit 1
+  }
+  PATHS+=(/var/lib/shinrai-backups)
+fi
+PROTECTED_LIST="$(mktemp)"
+chmod 0600 "$PROTECTED_LIST"
+cleanup_protected_list() { rm -f "$PROTECTED_LIST"; }
+trap cleanup_protected_list EXIT INT TERM
+( [ "$(id -u)" = 0 ] && "$DESIGN_SNAP" --print-protected-paths || sudo -n "$DESIGN_SNAP" --print-protected-paths ) >"$PROTECTED_LIST"
+while IFS= read -r PROTECTED; do
+  [ -n "$PROTECTED" ] || continue
+  [ -f "$PROTECTED" ] && [ ! -L "$PROTECTED" ] || { echo "[campus-backup] ERROR: protected candidate path disappeared or became unsafe" >&2; exit 1; }
+  case "$PROTECTED" in
+    /mnt/d/secrets/*|/home/dev/.config/*|/home/dev/.shinrai/db-snapshots/*) ;;
+    *) PATHS+=("$PROTECTED") ;;
+  esac
+done <"$PROTECTED_LIST"
+rm -f "$PROTECTED_LIST"
+trap - EXIT INT TERM
 for REPO in /mnt/e/shristyverse/backup-repo /mnt/f/restic-snapshots-v2; do
   restic -r "$REPO" --password-file "$PASS" snapshots >/dev/null 2>&1 || restic -r "$REPO" --password-file "$PASS" init
   restic -r "$REPO" --password-file "$PASS" backup "${PATHS[@]}" "${EXCL[@]}" --tag campus
@@ -226,6 +258,16 @@ chk "Factory Open Design"      "docker inspect -f '{{.State.Health.Status}}' shi
 chk "Factory auth proxy"       "docker inspect -f '{{.State.Running}}' shinrai-factory-open-design-proxy 2>/dev/null | grep -qx true"
 chk "Factory mail intake"      "docker inspect -f '{{.State.Health.Status}}' shinrai-factory-mail-intake 2>/dev/null | grep -qx healthy"
 chk "Factory backup snapshot"  "test -s /home/dev/.shinrai/db-snapshots/factory-open-design/data.tar.gz && grep -qx 'open_design_sqlite_integrity=ok' /home/dev/.shinrai/db-snapshots/factory-open-design/manifest.txt && grep -qx 'mail_sqlite_integrity=ok' /home/dev/.shinrai/db-snapshots/factory-open-design/manifest.txt"
+candidate_restore_gate() {
+  local state
+  state="$(/home/dev/projects/shinrai-ws/ops/ws-shinrai-design-candidate-backup.sh --check-boundary)" || return 1
+  case "$state" in
+    absent) return 0 ;;
+    complete) /home/dev/projects/shinrai-ws/ops/ws-shinrai-design-candidate-restore-drill.sh ;;
+    *) return 1 ;;
+  esac
+}
+chk "Shinrai Design exact boundary and restore drill" "candidate_restore_gate"
 # MOAT_SECRET containment: a concrete secret value may live ONLY in .env files
 # (runtime homes / Core BE, mode 600) — never in tracked source under /mnt/d/projects.
 chk "moat secret containment" "! grep -rIE --exclude='.env' --exclude-dir=node_modules --exclude-dir=.git 'MOAT_SECRET=[A-Za-z0-9+/]{16,}' /mnt/d/projects 2>/dev/null | grep -q ."

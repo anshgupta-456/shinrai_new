@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "runtime": {
+    "engine": "vllm",
+    "version": "0.25.1",
+    "image": "vllm/vllm-openai@sha256:f0b9a0dc75a9fca3b6811e3279367b2d6a448055a000bfd13859587d74cef268",
+    "kv_cache_dtype": "turboquant_k8v4",
+    "container_port": 8080
+  },
+  "profiles": {
+    "e2b": {
+      "alias": "shinrai-gemma-4-e2b",
+      "model_id": "google/gemma-4-E2B-it-qat-w4a16-ct",
+      "revision": "93c069399e6574553f7b59cec1d1ddf1c332a916",
+      "path": "gemma-4-vllm/2026-07-16/e2b",
+      "enabled": false,
+      "disabled_reason": "vLLM 0.25.1 routes Gemma 4 to TRITON_ATTN; TurboQuant KV is rejected by that backend on this RTX 6000 Ada host.",
+      "max_model_len": 131072,
+      "gpu_memory_utilization": 0.96
+    },
+    "e4b": {
+      "alias": "shinrai-gemma-4-e4b",
+      "model_id": "google/gemma-4-E4B-it-qat-w4a16-ct",
+      "revision": "29eacc1fb21041c5168e898028cf1653d5c10dfe",
+      "path": "gemma-4-vllm/2026-07-16/e4b",
+      "enabled": false,
+      "disabled_reason": "vLLM 0.25.1 routes Gemma 4 to TRITON_ATTN; TurboQuant KV is rejected by that backend on this RTX 6000 Ada host.",
+      "max_model_len": 131072,
+      "gpu_memory_utilization": 0.96
+    },
+    "12b": {
+      "alias": "shinrai-gemma-4-12b",
+      "model_id": "google/gemma-4-12B-it-qat-w4a16-ct",
+      "revision": "5d8bb23cdbff01e89d2a1a47f3b3d29b877bca76",
+      "path": "gemma-4-vllm/2026-07-16/12b",
+      "enabled": false,
+      "disabled_reason": "vLLM 0.25.1 routes Gemma 4 to TRITON_ATTN; TurboQuant KV is rejected by that backend on this RTX 6000 Ada host.",
+      "max_model_len": 131072,
+      "gpu_memory_utilization": 0.96
+    }
+  },
+  "unsupported_profiles": {
+    "26b-a4b": "Google does not publish a native vLLM compressed-tensors QAT checkpoint for 26B-A4B; its 51.6 GB native checkpoint exceeds this 49 GB GPU."
+  }
+}

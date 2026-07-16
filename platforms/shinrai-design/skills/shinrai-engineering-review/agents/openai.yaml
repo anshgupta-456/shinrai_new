@@ -1,0 +1,4 @@
+interface:
+  display_name: "Shinrai Engineering Review"
+  short_description: "Audit Factory reviews against source evidence"
+  default_prompt: "Use $shinrai-engineering-review to audit this Factory review against its source evidence."

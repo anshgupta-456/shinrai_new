@@ -5,9 +5,9 @@
   "display_name": "SHINRAI Factory",
   "route_base": "/factory",
   "agentic_chat_profile": "AI/agentic-chat.json",
-  "approval_authority": "factory_signer",
+  "approval_authority": "factory-approval-signer",
   "data_namespace": "factory",
-  "capabilities": ["assistant", "drawing-review", "engineering-review", "evidence", "cad"],
+  "capabilities": ["projects", "artifacts", "assistant", "drawing-review", "engineering-review", "evidence", "cad"],
   "activation": "active",
-  "compatibility_runtime": "opencode"
+  "compatibility_runtime": "none"
 }

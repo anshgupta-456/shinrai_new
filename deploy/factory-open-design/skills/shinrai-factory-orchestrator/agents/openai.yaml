@@ -1,0 +1,4 @@
+interface:
+  display_name: "Shinrai Factory Orchestrator"
+  short_description: "Coordinate Factory stages with bounded authority"
+  default_prompt: "Use $shinrai-factory-orchestrator to select the next evidence-grounded Factory task."

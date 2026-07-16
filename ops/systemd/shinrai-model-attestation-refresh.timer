@@ -1,0 +1,12 @@
+[Unit]
+Description=Keep the signed Shinrai model runtime lease fresh
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+RandomizedDelaySec=15s
+Persistent=true
+Unit=shinrai-model-attestation-refresh.service
+
+[Install]
+WantedBy=timers.target

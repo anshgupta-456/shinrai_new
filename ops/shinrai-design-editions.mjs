@@ -65,8 +65,8 @@ export function validateEdition(edition, manifest, profile) {
     }
   }
   if (!["candidate", "active"].includes(edition.activation)) errors.push("activation must be candidate or active");
-  if (!["hermes", "opencode", "none"].includes(edition.compatibility_runtime)) {
-    errors.push("compatibility_runtime must be hermes, opencode, or none");
+  if (edition.compatibility_runtime !== "none") {
+    errors.push("compatibility_runtime must be none; Grok Build over ACP is the sole edition engine");
   }
   if (profile.runtime.adapter !== "grok-build" || profile.runtime.transport !== "acp") {
     errors.push("every Shinrai Design edition must use Grok Build over ACP");

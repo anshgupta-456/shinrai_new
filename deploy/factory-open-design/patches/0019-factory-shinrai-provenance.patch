@@ -1,0 +1,333 @@
+diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/components/AssistantMessage.tsx
+index b1b0ca3012b2b017ff5bfe360edef9bd760c4b0f..966a6b0fd977944fc596bc6dadf582d74f7fb59e 100644
+--- a/apps/web/src/components/AssistantMessage.tsx
++++ b/apps/web/src/components/AssistantMessage.tsx
+@@ -64,6 +64,7 @@ import {
+ import type { Dict } from "../i18n/types";
+ import { agentDisplayName, agentIconId, exactAgentDisplayName } from "../utils/agentLabels";
+ import { AgentIcon } from "./AgentIcon";
++import { ShinraiBuiltBy } from "./ShinraiProvenance";
+ import { filterImplicitProducedFiles } from "../produced-files";
+ import type {
+   AgentEvent,
+@@ -1005,6 +1006,7 @@ function AssistantMessageImpl({
+             variant={effectiveNextStepVariant}
+           />
+         ) : null}
++        <ShinraiBuiltBy surface="assistant-response" />
+       </div>
+     </div>
+   );
+diff --git a/apps/web/src/components/FileWorkspace.tsx b/apps/web/src/components/FileWorkspace.tsx
+index 55eb9f9d7b6635955ce0f7584481073404583508..b8f0a08c2e41aba878c180c6f6cf9c79b6fed3ef 100644
+--- a/apps/web/src/components/FileWorkspace.tsx
++++ b/apps/web/src/components/FileWorkspace.tsx
+@@ -29,6 +29,7 @@ import { useDeckPreviewScale } from '../lib/use-deck-preview-scale';
+ import { isMacPlatform } from '../utils/platform';
+ import {
+   deleteProjectFile,
++  fetchProjectFileVersions,
+   fetchProjectFileText,
+   fetchProjectFolders,
+   fetchPluginExampleHtml,
+@@ -65,6 +66,10 @@ import { latestTodosFromEvents, type TodoItem } from '../runtime/todos';
+ import { deliverableSlideNavForActiveFile, isSlideNavDeliverableNow } from '../runtime/slide-nav';
+ import { buildSrcdoc } from '../runtime/srcdoc';
+ import { removeSpeakerNotesFromHtml } from '../runtime/speaker-notes';
++import {
++  shouldShowShinraiArtifactProvenance,
++  type ShinraiVersionProvenance,
++} from '../runtime/shinrai-provenance';
+ import { useDesignKit, hostnameOf, type KitColor } from '../runtime/design-kit';
+ import { useKitModuleUpload } from '../runtime/kit-upload';
+ import {
+@@ -119,6 +124,7 @@ import type { PluginFolderAgentAction } from './design-files/pluginFolderActions
+ import { designSystemGithubEvidenceState, repoConnectCopy } from './design-system-github-evidence';
+ import { APP_CHROME_FILE_ACTIONS_ID } from './AppChromeHeader';
+ import { FileViewer, LiveArtifactViewer } from './FileViewer';
++import { ShinraiArtifactProvenance } from './ShinraiProvenance';
+ import { Icon, type IconName } from './Icon';
+ import { Toast } from './Toast';
+ import { TabLauncherMenu } from './workspace/TabLauncherMenu';
+@@ -392,6 +398,12 @@ const SKETCH_AUTOSAVE_DELAY_MS = 800;
+ // Stable empty folder list so the render-phase project-switch reset is
+ // idempotent (passing a fresh `[]` each render would re-trigger the reset).
+ const EMPTY_PROJECT_FOLDERS: ProjectFolder[] = [];
++
++interface ShinraiFileProvenanceLookup {
++  lookupKey: string | null;
++  versions: readonly ShinraiVersionProvenance[] | null;
++}
++
+ type ProjectPageKind =
+   | 'slides'
+   | 'prototype'
+@@ -2929,3 +2941,44 @@ export function FileWorkspace({
++  const activeFileProvenanceKey = useMemo(
++    () => activeFile
++      ? JSON.stringify([projectId, activeFile.name, activeFile.mtime, filesRefreshKey ?? null])
++      : null,
++    [activeFile?.name, activeFile?.mtime, filesRefreshKey, projectId],
++  );
++  const [shinraiFileProvenance, setShinraiFileProvenance] = useState<ShinraiFileProvenanceLookup>({
++    lookupKey: null,
++    versions: null,
++  });
++
++  useEffect(() => {
++    if (!activeFile || !activeFileProvenanceKey) {
++      setShinraiFileProvenance((current) => (
++        current.lookupKey === null && current.versions === null
++          ? current
++          : { lookupKey: null, versions: null }
++      ));
++      return undefined;
++    }
++
++    let cancelled = false;
++    const lookupKey = activeFileProvenanceKey;
++    const fileName = activeFile.name;
++    setShinraiFileProvenance({ lookupKey, versions: null });
++    void fetchProjectFileVersions(projectId, fileName).then((result) => {
++      if (cancelled) return;
++      setShinraiFileProvenance({ lookupKey, versions: result?.versions ?? null });
++    });
++    return () => {
++      cancelled = true;
++    };
++  }, [activeFile?.name, activeFileProvenanceKey, projectId]);
++
++  const activeFileHasShinraiProvenance = shouldShowShinraiArtifactProvenance(
++    activeFile,
++    shinraiFileProvenance.lookupKey === activeFileProvenanceKey
++      ? shinraiFileProvenance.versions
++      : null,
++  );
++
+   // Identity-stable props for the memoized FileViewer. Without these, every
+   // FileWorkspace state change (closing an adjacent tab, drag hover, launcher
+   // toggles) would hand FileViewer fresh object/function identities and drag
+@@ -3950,37 +4003,41 @@ export function FileWorkspace({
+             onSessionIdChange={handleTerminalSessionChange}
+           />
+         ) : activeLiveArtifact ? (
+-          <LiveArtifactViewer
+-            projectId={projectId}
+-            liveArtifact={activeLiveArtifact}
+-            liveArtifactEvents={liveArtifactEvents}
+-            onRefreshArtifacts={onRefreshFiles}
+-          />
++          <ShinraiArtifactProvenance>
++            <LiveArtifactViewer
++              projectId={projectId}
++              liveArtifact={activeLiveArtifact}
++              liveArtifactEvents={liveArtifactEvents}
++              onRefreshArtifacts={onRefreshFiles}
++            />
++          </ShinraiArtifactProvenance>
+         ) : activeFile ? (
+-          <FileViewer
+-            projectId={projectId}
+-            projectKind={projectKind}
+-            file={activeFile}
+-            filesRefreshKey={filesRefreshKey}
+-            isDeck={isDeck}
+-            streaming={streaming}
+-            commentQueueOnSend={commentQueueOnSend}
+-            commentSendDisabled={commentSendDisabled}
+-            previewComments={activeFilePreviewComments}
+-            onSavePreviewComment={onSavePreviewComment}
+-            onRemovePreviewComment={onRemovePreviewComment}
+-            onSendBoardCommentAttachments={onSendBoardCommentAttachments}
+-            onBrandExtractionStopRequest={
+-              activeFile.name === 'brand.html' ? onBrandExtractionStopRequest : undefined
+-            }
+-            onFileSaved={onRefreshFiles}
+-            onOpenFileReplacing={stableOpenFileReplacing}
+-            commentPortalId={commentPortalId}
+-            onCommentModeChange={onCommentModeChange}
+-            shareRequest={activeFileShareRequest}
+-            downloadRequest={activeFileDownloadRequest}
+-            slideNavRequest={activeFileSlideNavRequest}
+-          />
++          <ShinraiArtifactProvenance enabled={activeFileHasShinraiProvenance}>
++            <FileViewer
++              projectId={projectId}
++              projectKind={projectKind}
++              file={activeFile}
++              filesRefreshKey={filesRefreshKey}
++              isDeck={isDeck}
++              streaming={streaming}
++              commentQueueOnSend={commentQueueOnSend}
++              commentSendDisabled={commentSendDisabled}
++              previewComments={activeFilePreviewComments}
++              onSavePreviewComment={onSavePreviewComment}
++              onRemovePreviewComment={onRemovePreviewComment}
++              onSendBoardCommentAttachments={onSendBoardCommentAttachments}
++              onBrandExtractionStopRequest={
++                activeFile.name === 'brand.html' ? onBrandExtractionStopRequest : undefined
++              }
++              onFileSaved={onRefreshFiles}
++              onOpenFileReplacing={stableOpenFileReplacing}
++              commentPortalId={commentPortalId}
++              onCommentModeChange={onCommentModeChange}
++              shareRequest={activeFileShareRequest}
++              downloadRequest={activeFileDownloadRequest}
++              slideNavRequest={activeFileSlideNavRequest}
++            />
++          </ShinraiArtifactProvenance>
+         ) : (
+           <div className="viewer-empty">
+             {t('workspace.openFromDesignFiles')}{' '}
+diff --git a/apps/web/src/components/ShinraiProvenance.tsx b/apps/web/src/components/ShinraiProvenance.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..33039400d25e6a886c04c5716bcb430c6c9d390a
+--- /dev/null
++++ b/apps/web/src/components/ShinraiProvenance.tsx
+@@ -0,0 +1,38 @@
++import type { ReactNode } from 'react';
++import { SHINRAI_FACTORY_EDITION } from '../factory-edition';
++
++const SHINRAI_ATTRIBUTION = 'Built by Shinrai';
++
++export function ShinraiBuiltBy({
++  surface,
++  overlay = false,
++}: {
++  surface: 'assistant-response' | 'agent-artifact';
++  overlay?: boolean;
++}) {
++  if (!SHINRAI_FACTORY_EDITION) return null;
++  return (
++    <span
++      className={`shinrai-built-by${overlay ? ' shinrai-built-by--overlay' : ''}`}
++      data-shinrai-provenance={surface}
++    >
++      {SHINRAI_ATTRIBUTION}
++    </span>
++  );
++}
++
++export function ShinraiArtifactProvenance({
++  children,
++  enabled = true,
++}: {
++  children: ReactNode;
++  enabled?: boolean;
++}) {
++  if (!SHINRAI_FACTORY_EDITION || !enabled) return <>{children}</>;
++  return (
++    <div className="shinrai-artifact-provenance" data-shinrai-provenance-surface="agent-artifact">
++      {children}
++      <ShinraiBuiltBy surface="agent-artifact" overlay />
++    </div>
++  );
++}
+diff --git a/apps/web/src/runtime/shinrai-provenance.ts b/apps/web/src/runtime/shinrai-provenance.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..66ef4eba55a1a5be2d5653849995501dc34a14bb
+--- /dev/null
++++ b/apps/web/src/runtime/shinrai-provenance.ts
+@@ -0,0 +1,20 @@
++export interface ShinraiVersionProvenance {
++  source: 'ai' | 'manual' | 'restore';
++}
++
++export interface ShinraiTransientFileProvenance {
++  traceObjectReason?: 'new' | 'modified' | 'recovered';
++}
++
++export function hasDurableShinraiAiVersion(
++  versions: readonly ShinraiVersionProvenance[] | null | undefined,
++): boolean {
++  return versions?.some((version) => version.source === 'ai') ?? false;
++}
++
++export function shouldShowShinraiArtifactProvenance(
++  file: ShinraiTransientFileProvenance | null | undefined,
++  versions: readonly ShinraiVersionProvenance[] | null | undefined,
++): boolean {
++  return Boolean(file?.traceObjectReason) || hasDurableShinraiAiVersion(versions);
++}
+diff --git a/apps/web/src/styles/viewer/routines.css b/apps/web/src/styles/viewer/routines.css
+index 384b575cb12e9a6877ae9b467807f01fc18d5bbe..46ed9ad166605b4a695e5efe933b211c17555392 100644
+--- a/apps/web/src/styles/viewer/routines.css
++++ b/apps/web/src/styles/viewer/routines.css
+@@ -1194,6 +1194,41 @@
+ .app .msg.assistant .assistant-flow {
+   gap: 14px;
+ }
++.app .shinrai-built-by {
++  display: inline-flex;
++  align-items: center;
++  width: fit-content;
++  color: var(--text-soft);
++  font-size: 11px;
++  font-weight: 600;
++  letter-spacing: 0.02em;
++}
++.app .shinrai-artifact-provenance {
++  position: relative;
++  display: flex;
++  width: 100%;
++  height: 100%;
++  min-width: 0;
++  min-height: 0;
++}
++.app .shinrai-artifact-provenance > :first-child {
++  flex: 1 1 auto;
++  min-width: 0;
++  min-height: 0;
++}
++.app .shinrai-built-by--overlay {
++  position: absolute;
++  right: 12px;
++  bottom: 12px;
++  z-index: 12;
++  padding: 5px 9px;
++  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
++  border-radius: 999px;
++  background: color-mix(in srgb, var(--bg) 88%, transparent);
++  box-shadow: var(--shadow-xs);
++  pointer-events: none;
++  backdrop-filter: blur(8px);
++}
+ .app .msg.assistant .prose-block {
+   max-width: 68ch;
+   color: var(--text);
+diff --git a/apps/web/tests/runtime/shinrai-provenance.test.ts b/apps/web/tests/runtime/shinrai-provenance.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..92b70e7445e34a3cdee423fdac15589b3a60ee9e
+--- /dev/null
++++ b/apps/web/tests/runtime/shinrai-provenance.test.ts
+@@ -0,0 +1,30 @@
++import { describe, expect, it } from 'vitest';
++import {
++  hasDurableShinraiAiVersion,
++  shouldShowShinraiArtifactProvenance,
++} from '../../src/runtime/shinrai-provenance';
++
++describe('Shinrai artifact provenance', () => {
++  it('persists attribution when any durable version was written by AI', () => {
++    expect(hasDurableShinraiAiVersion([
++      { source: 'manual' },
++      { source: 'ai' },
++      { source: 'restore' },
++    ])).toBe(true);
++  });
++
++  it('fails closed when history is unavailable or contains no AI version', () => {
++    expect(hasDurableShinraiAiVersion(null)).toBe(false);
++    expect(hasDurableShinraiAiVersion([
++      { source: 'manual' },
++      { source: 'restore' },
++    ])).toBe(false);
++    expect(shouldShowShinraiArtifactProvenance({}, null)).toBe(false);
++  });
++
++  it('keeps attribution during current transient agent work without history', () => {
++    expect(shouldShowShinraiArtifactProvenance({ traceObjectReason: 'new' }, null)).toBe(true);
++    expect(shouldShowShinraiArtifactProvenance({ traceObjectReason: 'modified' }, null)).toBe(true);
++    expect(shouldShowShinraiArtifactProvenance({ traceObjectReason: 'recovered' }, null)).toBe(true);
++  });
++});

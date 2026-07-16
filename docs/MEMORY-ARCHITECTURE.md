@@ -17,7 +17,7 @@ Verified against worktree `/Users/shivashish/Desktop/SHINRAI-WS/.claude/worktree
 |---|---|---|
 | **Working** | hermes live transcript + `agent/conversation_compression.py` (`compacted` event) + curated `MEMORY.md`/`USER.md` (`tools/memory_tool.py`, 2,200/1,375-char hard budgets, frozen-snapshot injection) | **Exists. Touch nothing.** |
 | **Episodic** | NEW `chat_summaries` table in `BE/src/db/shinraiDb.ts` — one rolling summary row per chat, ns-gated via the existing `Handle` PK pattern `(tenant_id, product, chat_id)` | New |
-| **Semantic** | GBrain (`brain/shinrai_gbrain`) as retrieval mirror of a NEW canonical `memory_facts` table in `shinraiDb.ts` | New promotion path |
+| **Semantic** | GBrain (`brain/shinrai_gbrain`) as retrieval mirror of the canonical `memory_observations` lifecycle ledger in `shinraiDb.ts` | Memory Fabric active |
 
 **Why BE-side, not hermes-side:** BE already owns the pre-stream grounding hook (`groundInBrain`, `BE/src/routes/chats.ts:158`), the post-turn hook (`onAssistantFinal`, `chats.ts:170-205`), structural ns binding, and the SSE frame mapper (`BE/src/lib/agentRuntime.ts`) — so BE can finally **emit the spec'd-but-never-produced `memories_used` event** (`events/protocol.ts:295-305` → `frontend/src/lib/turnReducer.ts:114` already render it). Hermes's `MemoryProvider` interface stays the v2 path; no plugin ships in-repo today anyway.
 
@@ -63,4 +63,3 @@ Verified against worktree `/Users/shivashish/Desktop/SHINRAI-WS/.claude/worktree
 - **Safety:** chips render as plain text only; clicking sends the text as a normal user message — suggestions can never trigger a write action directly, so the moat is untouched.
 
 ---
-

@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "product": "education",
   "runtime": {
     "adapter": "grok-build",
@@ -10,21 +10,41 @@
   },
   "skills": {
     "selection": "deterministic_explicit",
-    "default_task": "ground-knowledge",
+    "default_task": "compose-workspace",
     "task_routes": [
+      {
+        "task": "compose-workspace",
+        "skill": "platforms/shinrai-design/skills/shinrai-compose-education-workspace/SKILL.md",
+        "skill_sha256": "sha256:7ebf54c46aeeef0629b80a8a32d1c2bab1779b4a3f9413131b52570682c608b1",
+        "edition_tasks": ["workspace_artifact"],
+        "capabilities": ["courses", "artifacts"]
+      },
       {
         "task": "ground-knowledge",
         "skill": "platforms/shinrai-design/skills/shinrai-ground-education-knowledge/SKILL.md",
+        "skill_sha256": "sha256:7143d4a88d960d3a01cc71214ee0b4eef7a2da708ee77ddaa1a4bb04ad9eff9a",
+        "edition_tasks": ["knowledge_query"],
         "capabilities": ["assistant", "files", "knowledge"]
+      },
+      {
+        "task": "memory-consolidate",
+        "skill": "platforms/shinrai-design/skills/shinrai-consolidate-education-memory/SKILL.md",
+        "skill_sha256": "sha256:ad93d9f6d322f9050661322ccbe23ddde321c6be1b7b76b1fbfffade5097664d",
+        "edition_tasks": ["memory_consolidate"],
+        "capabilities": ["assistant", "knowledge"]
       },
       {
         "task": "review-grading",
         "skill": "platforms/shinrai-design/skills/shinrai-review-education-grading/SKILL.md",
+        "skill_sha256": "sha256:5afee4554a9dba6c11f0b1a58d7ba0268a3b8e5ca3891ed7bb631554d9b87859",
+        "edition_tasks": ["rubric_author", "submission_grade"],
         "capabilities": ["grading", "approvals"]
       },
       {
         "task": "author-exams",
         "skill": "platforms/shinrai-design/skills/shinrai-author-education-exams/SKILL.md",
+        "skill_sha256": "sha256:554540eceaaf87ffdb366c1ee13a3580dce85a9d9545ec48613df6373e13c9ea",
+        "edition_tasks": ["exam_author", "exam_publish_draft"],
         "capabilities": ["exams", "approvals"]
       }
     ]
@@ -53,6 +73,6 @@
     "external_mcp": false,
     "remote_fetch": false,
     "web_research": false,
-    "approval_authority": "core_moat"
+    "approval_authority": "education-approval-executor"
   }
 }

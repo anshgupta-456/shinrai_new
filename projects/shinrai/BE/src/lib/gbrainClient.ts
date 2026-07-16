@@ -319,18 +319,17 @@ export function deleteDocument(tenant: string, product: Product, documentId: str
 
 /**
  * remember — persist durable semantic facts into the GBrain memory lane
- * (memory v2 / M-A). FAIL-SOFT void: no-op when grounding is off; a non-200
- * warns `[memory] /memory/remember HTTP …`, the catch warns
- * `[memory] semantic remember unreachable …`. The caller pre-cleans/clamps the
- * facts; the client forwards them verbatim under the ns.
+ * (memory v2 / M-A). FAIL-SOFT: false when grounding is off, unreachable, or
+ * non-200; true only after GBrain acknowledges the write. The caller
+ * pre-cleans/clamps facts; the client forwards them verbatim under the ns.
  */
 export async function remember(
     tenant: string,
     product: Product,
     facts: Array<{ content: string; source_ref?: string; fact_id?: string }>,
-): Promise<void> {
+): Promise<boolean> {
     const base = brainBaseUrl(product);
-    if (base === null) return;
+    if (base === null) return false;
     try {
         const res = await fetch(`${base}/memory/remember`, {
             method: "POST",
@@ -341,12 +340,47 @@ export async function remember(
         if (!res.ok) {
             // eslint-disable-next-line no-console
             console.warn(`[memory] /memory/remember HTTP ${res.status} — facts not stored (isolated)`);
+            return false;
         }
+        return true;
     } catch (err) {
         // eslint-disable-next-line no-console
         console.warn(
             `[memory] semantic remember unreachable (honest-skip): ${err instanceof Error ? err.message : String(err)}`,
         );
+        return false;
+    }
+}
+
+/** Explicit user-forget for one ns-bound fact. `false` means a reachable store
+ * did not have an active fact; `null` means grounding was unavailable. */
+export async function forgetMemoryFact(
+    tenant: string,
+    product: Product,
+    factId: string,
+): Promise<boolean | null> {
+    const base = brainBaseUrl(product);
+    if (base === null) return null;
+    try {
+        const res = await fetch(`${base}/memory/forget`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(MEMORY_TIMEOUT_MS),
+            body: JSON.stringify({ tenant_id: tenant, product, fact_id: factId }),
+        });
+        if (!res.ok) {
+            // eslint-disable-next-line no-console
+            console.warn(`[memory] /memory/forget HTTP ${res.status} — fact retained`);
+            return null;
+        }
+        const body = (await res.json()) as { forgotten?: unknown };
+        return body.forgotten === true;
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(
+            `[memory] semantic forget unreachable (honest-skip): ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return null;
     }
 }
 

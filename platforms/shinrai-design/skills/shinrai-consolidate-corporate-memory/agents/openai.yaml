@@ -1,0 +1,4 @@
+interface:
+  display_name: "Consolidate Corporate Memory"
+  short_description: "Select source-linked Corporate memory facts"
+  default_prompt: "Use $shinrai-consolidate-corporate-memory to propose durable, source-linked Corporate memory facts."

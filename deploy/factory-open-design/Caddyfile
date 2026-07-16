@@ -1,35 +1,61 @@
 :7457 {
-	# The umbrella-domain compatibility route is redirect-only. Factory's
-	# authenticated product surface and cookies live on its dedicated hostname.
-	@legacy_factory_host host shinrai.shristyverse.com
-	handle @legacy_factory_host {
-		redir https://factory.shristyverse.com{uri} 308
-	}
-
 	@factory_host_root path /
 	handle @factory_host_root {
-		# Explicit wildcard avoids Caddy interpreting a leading slash as the
-		# directive's optional inline matcher and emitting Location: 302.
 		redir * /factory/ 302
 	}
 
-	# Login and session validation are Factory-local.  No Core query-token bridge
-	# exists: cookies never leave the /factory mount and a Core session is useless
-	# here.
-	@factory_auth_routes path /factory/login /factory/session /factory/logout /factory/cad-approval
-	handle @factory_auth_routes {
+	# The canonical umbrella route accepts only the HttpOnly product assertion
+	# minted by the Shinrai launcher. The verifier derives product, tenant, and
+	# membership from the Ed25519-signed claims; browser authority headers are
+	# rejected. The standalone local-operator route remains separate below.
+	@factory_platform_cad {
+		path /factory/cad-approval
+		header Cookie "*__Host-shinrai_factory=*"
+	}
+	handle @factory_platform_cad {
+		uri strip_prefix /factory
+		reverse_proxy factory-platform-edge:7462
+	}
+
+	# Factory Approvals is an authenticated read-only signer projection. It is
+	# deliberately served by the platform edge before the native vendor route;
+	# all confirm/execute paths remain blocked and point back to fresh CAD reauth.
+	@factory_platform_approvals {
+		path /factory/approvals /factory/api/approvals /factory/api/approvals/*
+		header Cookie "*__Host-shinrai_factory=*"
+	}
+	handle @factory_platform_approvals {
+		uri strip_prefix /factory
+		reverse_proxy factory-platform-edge:7462
+	}
+
+	@factory_local_auth_routes path /factory/login /factory/session /factory/logout /factory/cad-approval
+	handle @factory_local_auth_routes {
 		uri strip_prefix /factory
 		reverse_proxy factory-auth-gateway:7461
 	}
 
-	# Root page: only a valid Factory cookie reaches the vendor daemon.  A
-	# positive cookie matcher is intentionally used here; this avoids Caddy's
-	# ambiguous negative-header matcher that previously produced 404 deep links.
-	@factory_entry_session {
+	@factory_entry_platform {
+		path /factory /factory/
+		header Cookie "*__Host-shinrai_factory=*"
+	}
+	handle @factory_entry_platform {
+		forward_auth factory-platform-edge:7462 {
+			uri /auth
+			copy_headers X-Shinrai-Operator X-Shinrai-Tenant X-Shinrai-Identity-Adapter X-Shinrai-Provenance
+		}
+		reverse_proxy factory-open-design:7456 {
+			header_up Authorization "Bearer {$OD_API_TOKEN}"
+			header_up -Cookie
+			flush_interval -1
+		}
+	}
+
+	@factory_entry_local {
 		path /factory /factory/
 		header Cookie "*__Secure-shinrai-factory-session=*"
 	}
-	handle @factory_entry_session {
+	handle @factory_entry_local {
 		forward_auth factory-auth-gateway:7461 {
 			uri /auth
 			copy_headers X-Shinrai-Operator
@@ -46,10 +72,27 @@
 		redir * /factory/login 302
 	}
 
-	# Assets and APIs are always auth-gated and fail closed as 401; redirects for
-	# these machine requests would turn an auth failure into an HTML response.
-	@factory_internal path /factory/_next/* /factory/api/* /factory/artifacts/* /factory/frames/* /factory/app-icon.png /factory/agent-icons/* /factory/remixicon.woff2
-	handle @factory_internal {
+	# Assets and APIs fail closed as 401 rather than receiving an HTML login
+	# redirect. Platform and local sessions are verified by disjoint authorities.
+	@factory_internal_platform {
+		path /factory/_next/* /factory/api/* /factory/artifacts/* /factory/frames/* /factory/app-icon.png /factory/agent-icons/* /factory/remixicon.woff2
+		header Cookie "*__Host-shinrai_factory=*"
+	}
+	handle @factory_internal_platform {
+		uri strip_prefix /factory
+		forward_auth factory-platform-edge:7462 {
+			uri /auth
+			copy_headers X-Shinrai-Operator X-Shinrai-Tenant X-Shinrai-Identity-Adapter X-Shinrai-Provenance
+		}
+		reverse_proxy factory-open-design:7456 {
+			header_up Authorization "Bearer {$OD_API_TOKEN}"
+			header_up -Cookie
+			flush_interval -1
+		}
+	}
+
+	@factory_internal_local path /factory/_next/* /factory/api/* /factory/artifacts/* /factory/frames/* /factory/app-icon.png /factory/agent-icons/* /factory/remixicon.woff2
+	handle @factory_internal_local {
 		uri strip_prefix /factory
 		forward_auth factory-auth-gateway:7461 {
 			uri /auth
@@ -62,14 +105,27 @@
 		}
 	}
 
-	# Bookmarked documents with a cookie keep the mount prefix for the vendor
-	# router.  Without one, they deterministically enter Factory login instead of
-	# returning the old direct-edge 404.
-	@factory_workspace_session {
+	@factory_workspace_platform {
+		path /factory/*
+		header Cookie "*__Host-shinrai_factory=*"
+	}
+	handle @factory_workspace_platform {
+		forward_auth factory-platform-edge:7462 {
+			uri /auth
+			copy_headers X-Shinrai-Operator X-Shinrai-Tenant X-Shinrai-Identity-Adapter X-Shinrai-Provenance
+		}
+		reverse_proxy factory-open-design:7456 {
+			header_up Authorization "Bearer {$OD_API_TOKEN}"
+			header_up -Cookie
+			flush_interval -1
+		}
+	}
+
+	@factory_workspace_local {
 		path /factory/*
 		header Cookie "*__Secure-shinrai-factory-session=*"
 	}
-	handle @factory_workspace_session {
+	handle @factory_workspace_local {
 		forward_auth factory-auth-gateway:7461 {
 			uri /auth
 			copy_headers X-Shinrai-Operator

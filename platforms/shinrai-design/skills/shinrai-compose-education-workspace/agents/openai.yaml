@@ -1,0 +1,4 @@
+interface:
+  display_name: "Compose Education Workspace"
+  short_description: "Draft grounded course workspace artifacts."
+  default_prompt: "Use $shinrai-compose-education-workspace to create an editable, source-grounded Education artifact without committing grades or publishing exams."

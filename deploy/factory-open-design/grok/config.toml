@@ -32,7 +32,7 @@ base_url = "http://factory-llm-proxy:8080/v1"
 name = "SHINRAI Factory Engineering"
 api_key = "factory-local-on-prem"
 api_backend = "chat_completions"
-context_window = 131072
+context_window = 262144
 max_completion_tokens = 16384
 stream_tool_calls = true
 

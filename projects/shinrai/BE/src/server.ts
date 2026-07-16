@@ -12,6 +12,7 @@ import { moatBootSelfTest } from "./lib/moat.ts";
 import { wireGoogleExecutors } from "./lib/wireGoogleExecutors.ts";
 import { wireRecordExecutors } from "./lib/wireRecordExecutors.ts";
 import { startSyncLoop } from "./lib/google/sync.ts";
+import { startMemoryFabricMaintenance } from "./lib/memoryFabric.ts";
 
 const PORT = Number(process.env.PORT) || 3051;
 
@@ -27,6 +28,7 @@ if (!moatBootSelfTest()) {
 wireGoogleExecutors();
 wireRecordExecutors();
 startSyncLoop();
+startMemoryFabricMaintenance();
 
 const app = buildApp();
 app.listen(PORT, () => {

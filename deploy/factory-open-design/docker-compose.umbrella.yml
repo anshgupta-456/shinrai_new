@@ -1,0 +1,53 @@
+# Umbrella WS override: preserve Factory-local proxies, sessions, GBrain, data,
+# credentials, and approvals while sharing only the stateless attested model
+# processes. The base compose remains the independently deployable package.
+services:
+  factory-llm:
+    image: caddy:2-alpine
+    networks: [factory-ai-net, shinrai-model-plane]
+    volumes: !reset []
+    deploy: !reset {}
+    command: ["reverse-proxy", "--from", ":8080", "--to", "http://llm-genius:8080"]
+    mem_limit: 64m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 10
+
+  factory-embed:
+    image: caddy:2-alpine
+    networks: [factory-ai-net, shinrai-model-plane]
+    volumes: !reset []
+    deploy: !reset {}
+    command: ["reverse-proxy", "--from", ":8080", "--to", "http://llm-embed:8080"]
+    mem_limit: 64m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 10
+
+  factory-rerank:
+    image: caddy:2-alpine
+    networks: [factory-ai-net, shinrai-model-plane]
+    volumes: !reset []
+    deploy: !reset {}
+    command: ["reverse-proxy", "--from", ":8080", "--to", "http://llm-rerank:8080"]
+    mem_limit: 64m
+    pids_limit: 64
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 10
+
+networks:
+  shinrai-model-plane:
+    external: true
+    name: llm-stack-net

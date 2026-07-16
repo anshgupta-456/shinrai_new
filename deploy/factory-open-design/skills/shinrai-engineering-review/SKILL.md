@@ -1,15 +1,6 @@
 ---
 name: shinrai-engineering-review
-description: Audit an editable Factory review artifact against source evidence, constraints, and scope claims.
-triggers:
-  - "engineering review"
-  - "verify this design"
-  - "review boundary"
-  - "技術レビュー"
-  - "設計を検証"
-od:
-  mode: prototype
-  category: factory-engineering
+description: Audit an editable Factory review artifact against source evidence, constraints, and scope claims. Use for engineering review, verify this design, review boundary, 技術レビュー, and 設計を検証 requests after drawing reconstruction or before CAD authoring.
 ---
 
 # SHINRAI Engineering Review

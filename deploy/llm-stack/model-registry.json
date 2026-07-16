@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "release": "2026-07-17-qualified",
+  "serving_runtime": {
+    "engine": "llama.cpp-turboquant",
+    "image": "llama-cpp-turboquant:cuda",
+    "image_id": "sha256:a7bf8f64e397e20f89e50db17577601b1d80417cedf254905390d4d010920688",
+    "cuda_architecture": "sm_89"
+  },
+  "production": {
+    "alias": "shinrai-genius",
+    "artifact_digest": "sha256:3b81974d0f4d3c77e9b788b07c0078a911f43cf34748b3192d22878d1f26d982",
+    "role": "primary-and-read-only-reviewers",
+    "modalities": ["text", "image"],
+    "weights": {
+      "path": "gemma-4/qualified/26b-a4b-compatible-2026-07-14/gemma-4-26B_q4_0-it.gguf",
+      "size": 14439361440,
+      "sha256": "4c856523d61d77922dbc0b26753a6bf6208e5d69d80db0c04dcd776832d054c5"
+    },
+    "projector": {
+      "path": "gemma-4/qualified/26b-a4b-compatible-2026-07-14/gemma-4-26B-it-mmproj.gguf",
+      "size": 1194827744,
+      "sha256": "d8e2de16e17515d9061b23c9a002715f996f9e0c87b93a9354264611bfab9239"
+    },
+    "source": {
+      "repository": "google/gemma-4-26B-A4B-it-qat-q4_0-gguf",
+      "revision": "21bfe2a8c89118c9a1a2aa242934fc4d1c0fff15"
+    },
+    "chat_template": {
+      "path": "gemma-4/qualified/26b-a4b-compatible-2026-07-14/chat_template.jinja",
+      "size": 18683,
+      "sha256": "ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4",
+      "source": {
+        "repository": "google/gemma-4-26B-A4B-it",
+        "revision": "01e5b3ee840d3a9e0b0b493c593e85398a30ef75"
+      }
+    },
+    "runtime": {
+      "context_size": 262144,
+      "parallel": 1,
+      "kv_unified": true,
+      "cache_type_k": "turbo4",
+      "cache_type_v": "turbo4",
+      "gpu_layers": 999,
+      "flash_attention": true,
+      "swa_full": false,
+      "batch": 2048,
+      "ubatch": 512,
+      "cache_reuse": 256,
+      "image_default_tokens": 280,
+      "image_max_tokens": 1120,
+      "temperature": 1.0,
+      "top_p": 0.95,
+      "top_k": 64,
+      "reasoning_budget": -1,
+      "jinja": true,
+      "chat_template_source": "pinned_file",
+      "offline": true,
+      "web_ui": false,
+      "threads": 6,
+      "batch_threads": 6
+    }
+  },
+  "evaluation_only": {
+    "12b": {
+      "modalities": ["text", "image", "audio"],
+      "weights": {"path": "gemma-4/2026-07-15/12b/gemma-4-12b-it-qat-q4_0.gguf", "size": 6975878912, "sha256": "1e76e46623deaa4db97d4ef272ceab0dfb767c0f34c2c76524837edf2b57a510"},
+      "projector": {"path": "gemma-4/2026-07-15/12b/mmproj-gemma-4-12b-it-qat-q4_0.gguf", "size": 175115264, "sha256": "e70b0e5cd80323d5d588b4ed06780356b7b1ba03995a4b8164c6ae9db0ff5989"}
+    },
+    "e4b": {
+      "modalities": ["text", "image", "audio"],
+      "weights": {"path": "gemma-4/2026-07-15/e4b/gemma-4-E4B_q4_0-it.gguf", "size": 5154940864, "sha256": "09f6f2a1d9ff4a1b7db9cc1aad9c55a9df2f5ec133327a92eab593fcf4360ed0"},
+      "projector": {"path": "gemma-4/2026-07-15/e4b/gemma-4-E4B-it-mmproj.gguf", "size": 991551904, "sha256": "c6398448d84a4836fdedf58f9775979e69ae0cc4dfdf4d697b5597693a555b12"}
+    },
+    "e2b": {
+      "modalities": ["text", "image", "audio"],
+      "weights": {"path": "gemma-4/2026-07-15/e2b/gemma-4-E2B_q4_0-it.gguf", "size": 3349515840, "sha256": "25194efbf8a53268241e5ffa6d5490edc08b3faaa6ead24478c8b025a986d556"},
+      "projector": {"path": "gemma-4/2026-07-15/e2b/gemma-4-E2B-it-mmproj.gguf", "size": 986833312, "sha256": "58c187648007cab392bd5678b87e862c3e8794017deb945feea2cf256195e96a"}
+    }
+  },
+  "retrieval": {
+    "embedding": {
+      "alias": "bge-m3",
+      "dimensions": 1024,
+      "source": {
+        "repository": "gpustack/bge-m3-GGUF",
+        "revision": "5acb8bca3a08db0f893e9c9f9a99861a095f2597"
+      },
+      "path": "retrieval/2026-07-16/bge-m3-FP16.gguf",
+      "size": 1157671200,
+      "sha256": "daec91ffb5dd0c27411bd71f29932917c49cf529a641d0168496c3a501e3062c"
+    },
+    "reranker": {
+      "alias": "bge-reranker-v2-m3",
+      "source": {
+        "repository": "gpustack/bge-reranker-v2-m3-GGUF",
+        "revision": "2e8b42c69b69b77059d34b72b0d0a835af7e5328"
+      },
+      "path": "retrieval/2026-07-16/bge-reranker-v2-m3-FP16.gguf",
+      "size": 1159776896,
+      "sha256": "5df93be121c09c43432102ad2b9569d369ccb85c209ca7583e8ccd28f0e41b88"
+    }
+  }
+}

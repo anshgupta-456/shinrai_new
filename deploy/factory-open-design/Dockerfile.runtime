@@ -2,8 +2,14 @@
 # Unix. Its own alternative-C-environment guard avoids only that bad block;
 # using it preserves the pinned source and produces Factory's native musl CLI.
 ARG GROK_BUILD_RUST_IMAGE=docker.io/library/rust:1.92-alpine3.21
-ARG GROK_BUILD_REF=b189869b7755d2b482969acf6c92da3ecfeffd36
+ARG GROK_BUILD_REF=c68e39f60462f28d9be5e683d9cbe2c57b1a5027
 ARG OPEN_DESIGN_UPSTREAM_IMAGE=shinrai-factory-open-design-upstream:4567a0d
+ARG SHINRAI_FACTORY_ROOT_SHA
+ARG SHINRAI_FACTORY_PATCH_STACK_SHA256
+ARG SHINRAI_FACTORY_PATCH_STACK_ORDER
+ARG SHINRAI_FACTORY_GROK_BUILD_SOURCE_REVISION
+ARG SHINRAI_FACTORY_MODEL_ALIAS
+ARG SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST
 
 # Build xAI's Apache-2.0 Grok Build from an auditable source revision.  The
 # runtime image receives only the statically linked CLI, never a curl-based
@@ -22,25 +28,56 @@ RUN CFLAGS=-D__EMSCRIPTEN__ cargo build --locked --release -p xai-grok-pager-bin
 
 FROM ${OPEN_DESIGN_UPSTREAM_IMAGE}
 
+ARG SHINRAI_FACTORY_ROOT_SHA
+ARG SHINRAI_FACTORY_PATCH_STACK_SHA256
+ARG SHINRAI_FACTORY_PATCH_STACK_ORDER
+ARG SHINRAI_FACTORY_GROK_BUILD_SOURCE_REVISION
+ARG SHINRAI_FACTORY_MODEL_ALIAS
+ARG SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST
+
+LABEL org.opencontainers.image.revision="${SHINRAI_FACTORY_ROOT_SHA}" \
+      com.shristyverse.shinrai.factory.attestation-schema="1" \
+      com.shristyverse.shinrai.factory.patch-stack-sha256="${SHINRAI_FACTORY_PATCH_STACK_SHA256}" \
+      com.shristyverse.shinrai.factory.patch-stack-order="${SHINRAI_FACTORY_PATCH_STACK_ORDER}" \
+      com.shristyverse.shinrai.factory.grok-build-source-revision="${SHINRAI_FACTORY_GROK_BUILD_SOURCE_REVISION}" \
+      com.shristyverse.shinrai.factory.model-alias="${SHINRAI_FACTORY_MODEL_ALIAS}" \
+      com.shristyverse.shinrai.factory.model-artifact-digest="${SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST}"
+
 USER root
 
-ARG OPENCODE_VERSION=1.17.18
-ARG NPM_VERSION=12.0.1
-RUN apk add --no-cache ripgrep && \
-    npm install --global --no-audit --no-fund "npm@${NPM_VERSION}" && \
-    npm install --global --no-audit --no-fund --allow-scripts=opencode-ai \
-      "opencode-ai@${OPENCODE_VERSION}" && \
-    npm cache clean --force && \
-    test "$(opencode --version)" = "${OPENCODE_VERSION}"
+RUN set -eu; \
+    printf '%s' "$SHINRAI_FACTORY_ROOT_SHA" | grep -Eq '^[a-f0-9]{40}$'; \
+    printf '%s' "$SHINRAI_FACTORY_PATCH_STACK_SHA256" | grep -Eq '^sha256:[a-f0-9]{64}$'; \
+    test -n "$SHINRAI_FACTORY_PATCH_STACK_ORDER"; \
+    printf '%s' "$SHINRAI_FACTORY_GROK_BUILD_SOURCE_REVISION" | grep -Eq '^[a-f0-9]{40}$'; \
+    test "$SHINRAI_FACTORY_MODEL_ALIAS" = 'shinrai-genius'; \
+    printf '%s' "$SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST" | grep -Eq '^sha256:[a-f0-9]{64}$'; \
+    mkdir -p /usr/share/shinrai-factory; \
+    printf '{"schema_version":1,"root_sha":"%s","patch_stack_sha256":"%s","patch_stack_order":"%s","grok_build_source_revision":"%s","model_alias":"%s","model_artifact_digest":"%s"}\n' \
+      "$SHINRAI_FACTORY_ROOT_SHA" \
+      "$SHINRAI_FACTORY_PATCH_STACK_SHA256" \
+      "$SHINRAI_FACTORY_PATCH_STACK_ORDER" \
+      "$SHINRAI_FACTORY_GROK_BUILD_SOURCE_REVISION" \
+      "$SHINRAI_FACTORY_MODEL_ALIAS" \
+      "$SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST" \
+      > /usr/share/shinrai-factory/runtime-attestation.json; \
+    chmod 0444 /usr/share/shinrai-factory/runtime-attestation.json; \
+    chmod 0555 /usr/share/shinrai-factory; \
+    apk add --no-cache ripgrep
 
-# Grok Build is Factory's primary ACP runtime.  OpenCode stays installed as a
-# deliberately non-default, local-only recovery path while Factory validates
-# the new upstream's early release cadence.
+# Grok Build over ACP is Factory's sole coding/agent runtime. The binary is
+# source-pinned, locally built, and cannot auto-update inside the image.
 COPY --from=grok-build /src/target/release/xai-grok-pager /usr/local/bin/grok
+COPY --from=grok-build /src/LICENSE /usr/share/licenses/shinrai-factory-agent/grok-build-LICENSE
+COPY --from=grok-build /src/THIRD-PARTY-NOTICES /usr/share/licenses/shinrai-factory-agent/grok-build-THIRD-PARTY-NOTICES
+COPY --from=grok-build /src/third_party/NOTICE /usr/share/licenses/shinrai-factory-agent/grok-build-third-party-NOTICE
 COPY grok/config.toml grok/requirements.toml grok/SOURCE_REVISION grok/factory-orchestrator.md /usr/share/shinrai-factory-grok/
 COPY grok/prompts/ /usr/share/shinrai-factory-grok/prompts/
 COPY grok/entrypoint.sh /usr/local/bin/shinrai-factory-grok-entrypoint
 RUN chmod 0555 /usr/local/bin/grok /usr/local/bin/shinrai-factory-grok-entrypoint && \
+    test -f /app/LICENSE && \
+    install -D -m 0444 /app/LICENSE /usr/share/licenses/shinrai-factory-design/design-engine-LICENSE && \
+    chmod -R a-w /usr/share/licenses/shinrai-factory-agent /usr/share/licenses/shinrai-factory-design && \
     chmod 0444 /usr/share/shinrai-factory-grok/config.toml \
       /usr/share/shinrai-factory-grok/requirements.toml \
       /usr/share/shinrai-factory-grok/SOURCE_REVISION \
@@ -62,8 +99,8 @@ RUN rm -rf \
     mkdir -p /app/skills
 COPY --chown=open-design:open-design skills/ /app/skills/
 
-# OpenCode needs a durable home for its session/config state. The directory is
-# created lazily inside the existing Open Design data volume by uid 1001.
+# Grok Build's product-local session/config home is created lazily inside the
+# existing Shinrai Factory data volume by uid 1001.
 ENV HOME=/app/.od/agent-home
 ENV XDG_CONFIG_HOME=/app/.od/agent-home/.config
 ENV XDG_DATA_HOME=/app/.od/agent-home/.local/share

@@ -5,7 +5,7 @@
   "display_name": "SHINRAI Replace Me",
   "route_base": "/replace-with-product-id",
   "agentic_chat_profile": "AI/agentic-chat.json",
-  "approval_authority": "core_moat",
+  "approval_authority": "replace-with-product-id-approval-executor",
   "data_namespace": "replace-with-product-id",
   "capabilities": ["assistant", "files", "knowledge"],
   "activation": "candidate",

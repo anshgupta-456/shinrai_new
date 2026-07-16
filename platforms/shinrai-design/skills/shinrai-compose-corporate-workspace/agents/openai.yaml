@@ -1,0 +1,4 @@
+interface:
+  display_name: "Compose Corporate Workspace"
+  short_description: "Draft grounded Corporate project artifacts."
+  default_prompt: "Use $shinrai-compose-corporate-workspace to create an editable, source-grounded Corporate workspace artifact without performing external actions."

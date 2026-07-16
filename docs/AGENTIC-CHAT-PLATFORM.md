@@ -14,8 +14,9 @@ Each profile declares:
 - a maximum of two parallel reviewers, each read-only;
 - whether only the primary may reconcile/write the resulting review artifact;
 - explicit web, remote-fetch, external-MCP, and approval-authority policy.
-- deterministic task routes, each bound to one validated skill package and its
-  covered edition capabilities.
+- deterministic schema-v2 task routes, each bound to one validated skill
+  package, the expected SHA-256 of its exact `SKILL.md` bytes, the covered
+  edition capabilities, and an explicit projection to edition-manifest tasks.
 
 The contract is deliberately conservative. More parallel agents are not an
 automatic improvement: reviewer work is admitted only for multi-page evidence,
@@ -29,20 +30,25 @@ adapter selects the declared `task_id`, rejects unknown tasks, and injects the
 same skill contract into the read-only reviewers and primary reconciliation.
 Reviewer permissions remain read-only even when the selected skill can prepare
 a draft through the primary. The shared executor validates and loads the skill,
-then attaches its SHA-256 digest so traces can attest the exact instructions
-used for the turn.
+recomputes its exact digest before starting any agent, and fails closed on
+drift. Every reviewer and primary invocation records that value as
+`skill_sha256`. The registry also verifies that every pinned edition task maps
+exactly once to the same skill ID and digest; edition package integrity remains
+a distinct `skill_package_sha256` assertion.
 
 ## Current products
 
 | Product | Task skills | Review topology | Boundary |
 | --- | ---: | --- | --- |
-| Corporate | 3 | bounded knowledge + action-risk review | Core moat; local-only |
-| Education | 3 | bounded rubric + learner-data review | Core moat; local-only |
-| Factory | 4 | bounded parallel evidence + geometry review | isolated Factory signer; local-only |
+| Corporate | 4 | bounded knowledge + action-risk review | Corporate approval executor; local-only |
+| Education | 4 | bounded rubric + learner-data review | Education approval executor; local-only |
+| Factory | 5 | bounded parallel evidence + geometry review | isolated Factory signer; local-only |
 
-Factory is active. Corporate and Education are source-ready candidate editions;
-their existing workflow runtime remains a compatibility lane until live shell,
-history, retrieval, and approval migration proof is complete.
+Factory is active. Corporate and Education are replacement candidates built on
+the same Shinrai Design contract; their retired workflow runtime remains a
+temporary rollback lane until live shell, history, retrieval, connector, and
+approval acceptance is complete. The rollback lane is stopped during the soak
+and is never mixed into the candidate editions.
 
 Factory's profile is checked against the Grok Build runtime configuration and
 the Factory deploy preflight. Its two reviewers are `evidence-auditor` and
@@ -60,9 +66,10 @@ role.
    `platforms/shinrai-design/skills/` with `skill-creator`, author its
    `SKILL.md`, keep `agents/openai.yaml`, and validate it with
    `quick_validate.py`.
-4. Add the task route and every covered edition capability to the agent profile.
-   Validation must show that the union of skill capabilities exactly matches
-   the edition manifest.
+4. Add the task route, its exact `skill_sha256`, explicit `edition_tasks`, and
+   every covered edition capability to the agent profile. Validation must show
+   that the union of skill capabilities exactly matches the edition manifest
+   and that every edition task has one root projection.
 5. Create the referenced primary and reviewer definitions under
    `platforms/shinrai-design/agents/`.
 6. Retain Grok Build + ACP and the local `shinrai-genius` alias.

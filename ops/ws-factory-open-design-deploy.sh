@@ -4,10 +4,10 @@ set -euo pipefail
 REPO="${SHINRAI_REPO:-/home/dev/projects/shinrai-ws}"
 ENV_FILE="${FACTORY_OPEN_DESIGN_ENV:-/home/dev/.shinrai/factory-open-design.env}"
 COMPOSE_FILE="$REPO/deploy/factory-open-design/docker-compose.yml"
+UMBRELLA_COMPOSE_FILE="$REPO/deploy/factory-open-design/docker-compose.umbrella.yml"
 EXPECTED_SHA="4567a0d57557b29eb79ef1f7a40826f2b801d982"
 UPSTREAM_IMAGE="shinrai-factory-open-design-upstream:4567a0d"
-OPENCODE_VERSION="1.17.18"
-GROK_BUILD_REF="b189869b7755d2b482969acf6c92da3ecfeffd36"
+GROK_BUILD_REF="c68e39f60462f28d9be5e683d9cbe2c57b1a5027"
 EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0001-shinrai-factory-edition.patch"
 MAIL_EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0002-factory-mail-intake.patch"
 ROUTING_EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0003-factory-routing-catalog.patch"
@@ -26,8 +26,11 @@ CAD_FOLLOWUP_ROUTING_PATCH="$REPO/deploy/factory-open-design/patches/0015-factor
 UI_CAD_RENDERING_PATCH="$REPO/deploy/factory-open-design/patches/0016-factory-ui-cad-rendering.patch"
 DIRECT_ARTIFACT_URL_ROUTING_PATCH="$REPO/deploy/factory-open-design/patches/0017-factory-direct-artifact-url-routing.patch"
 GROK_BUILD_PRIMARY_PATCH="$REPO/deploy/factory-open-design/patches/0018-factory-grok-build-primary.patch"
+SHINRAI_PROVENANCE_PATCH="$REPO/deploy/factory-open-design/patches/0019-factory-shinrai-provenance.patch"
+GROK_BUILD_ONLY_PATCH="$REPO/deploy/factory-open-design/patches/0020-factory-grok-build-only.patch"
 GROK_BUILD_SOURCE_REVISION="$REPO/deploy/factory-open-design/grok/SOURCE_REVISION"
 GROK_BUILD_CONFIG="$REPO/deploy/factory-open-design/grok/config.toml"
+FACTORY_RUNTIME_ATTESTATION_TOOL="$REPO/deploy/factory-open-design/runtime-attestation.mjs"
 AGENTIC_CHAT_PROFILE_TOOL="$REPO/ops/agentic-chat-profiles.mjs"
 DRAWING_REVIEW_TEMPLATE="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/template.html"
 DRAWING_REVIEW_RENDERER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/render-review.mjs"
@@ -42,8 +45,60 @@ MAIL_INTAKE_TEST="$REPO/deploy/factory-open-design/tests/test_mail_intake.py"
 die() { printf '[factory-open-design] ERROR: %s\n' "$*" >&2; exit 1; }
 log() { printf '[factory-open-design] %s\n' "$*"; }
 
+factory_attestation_field() {
+  local key="$1"
+  FACTORY_RUNTIME_ATTESTATION="$factory_runtime_attestation" node -e '
+    const attestation = JSON.parse(process.env.FACTORY_RUNTIME_ATTESTATION || "{}");
+    const key = process.argv[1];
+    if (!Object.hasOwn(attestation, key)) process.exit(2);
+    process.stdout.write(String(attestation[key]));
+  ' "$key" || die "Factory runtime attestation field is unavailable: $key"
+}
+
+verify_factory_runtime_attestation() {
+  local container="shinrai-factory-open-design"
+  local image_id actual_attestation label key expected container_value image_value
+  image_id="$(docker inspect "$container" --format '{{.Image}}' 2>/dev/null || true)"
+  [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]] || \
+    die "Factory container does not reference an immutable image ID: $image_id"
+  actual_attestation="$(
+    docker exec "$container" cat /usr/share/shinrai-factory/runtime-attestation.json 2>/dev/null || true
+  )"
+  [[ "$actual_attestation" == "$factory_runtime_attestation" ]] || \
+    die "live Factory runtime attestation differs from the release source"
+
+  while IFS='|' read -r label key; do
+    expected="$(factory_attestation_field "$key")"
+    container_value="$(docker inspect "$container" --format "{{ index .Config.Labels \"$label\" }}" 2>/dev/null || true)"
+    image_value="$(docker image inspect "$image_id" --format "{{ index .Config.Labels \"$label\" }}" 2>/dev/null || true)"
+    [[ "$container_value" == "$expected" ]] || \
+      die "Factory container attestation label mismatch: $label"
+    [[ "$image_value" == "$expected" ]] || \
+      die "Factory immutable image attestation label mismatch: $label"
+  done <<'ATTESTATION_LABELS'
+com.shristyverse.shinrai.factory.attestation-schema|schema_version
+org.opencontainers.image.revision|root_sha
+com.shristyverse.shinrai.factory.patch-stack-sha256|patch_stack_sha256
+com.shristyverse.shinrai.factory.patch-stack-order|patch_stack_order
+com.shristyverse.shinrai.factory.grok-build-source-revision|grok_build_source_revision
+com.shristyverse.shinrai.factory.model-alias|model_alias
+com.shristyverse.shinrai.factory.model-artifact-digest|model_artifact_digest
+ATTESTATION_LABELS
+}
+
 git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "repository not found: $REPO"
+[[ -z "$(git -C "$REPO" status --porcelain --untracked-files=all)" ]] || \
+  die "workspace must be clean before minting an exact root-bound Factory runtime"
 [[ -f "$ENV_FILE" ]] || die "private env missing: $ENV_FILE"
+factory_model_topology="$(sed -n 's/^FACTORY_MODEL_TOPOLOGY=//p' "$ENV_FILE" | tail -n 1)"
+factory_model_topology="${factory_model_topology:-standalone}"
+[[ "$factory_model_topology" == "standalone" || "$factory_model_topology" == "umbrella" ]] || \
+  die "FACTORY_MODEL_TOPOLOGY must be standalone or umbrella"
+compose=(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
+if [[ "$factory_model_topology" == "umbrella" ]]; then
+  [[ -f "$UMBRELLA_COMPOSE_FILE" ]] || die "Factory umbrella model override is missing"
+  compose+=(-f "$UMBRELLA_COMPOSE_FILE")
+fi
 [[ -f "$EDITION_PATCH" ]] || die "Factory edition patch missing: $EDITION_PATCH"
 [[ -f "$MAIL_EDITION_PATCH" ]] || die "Factory mail edition patch missing: $MAIL_EDITION_PATCH"
 [[ -f "$ROUTING_EDITION_PATCH" ]] || die "Factory routing edition patch missing: $ROUTING_EDITION_PATCH"
@@ -62,13 +117,26 @@ git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "repositor
 [[ -f "$UI_CAD_RENDERING_PATCH" ]] || die "Factory UI CAD rendering patch missing: $UI_CAD_RENDERING_PATCH"
 [[ -f "$DIRECT_ARTIFACT_URL_ROUTING_PATCH" ]] || die "Factory direct artifact URL routing patch missing: $DIRECT_ARTIFACT_URL_ROUTING_PATCH"
 [[ -f "$GROK_BUILD_PRIMARY_PATCH" ]] || die "Factory Grok Build primary patch missing: $GROK_BUILD_PRIMARY_PATCH"
+[[ -f "$SHINRAI_PROVENANCE_PATCH" ]] || die "Factory Shinrai provenance patch missing: $SHINRAI_PROVENANCE_PATCH"
+[[ -f "$GROK_BUILD_ONLY_PATCH" ]] || die "Factory Grok Build-only patch missing: $GROK_BUILD_ONLY_PATCH"
 [[ -f "$GROK_BUILD_SOURCE_REVISION" ]] || die "Factory Grok Build source revision missing: $GROK_BUILD_SOURCE_REVISION"
 [[ -f "$GROK_BUILD_CONFIG" ]] || die "Factory Grok Build config missing: $GROK_BUILD_CONFIG"
+[[ -f "$FACTORY_RUNTIME_ATTESTATION_TOOL" ]] || die "Factory runtime attestation tool missing: $FACTORY_RUNTIME_ATTESTATION_TOOL"
 [[ -f "$AGENTIC_CHAT_PROFILE_TOOL" ]] || die "agentic chat profile tool missing: $AGENTIC_CHAT_PROFILE_TOOL"
 [[ "$(tr -d '[:space:]' < "$GROK_BUILD_SOURCE_REVISION")" == "$GROK_BUILD_REF" ]] || \
   die "Factory Grok Build source revision does not match pinned deploy revision"
 node "$AGENTIC_CHAT_PROFILE_TOOL" validate --root "$REPO" --product factory >/dev/null || \
   die "Factory agentic chat profile contract failed"
+factory_runtime_attestation="$(node "$FACTORY_RUNTIME_ATTESTATION_TOOL" expected --repo "$REPO")" || \
+  die "Factory release attestation could not be derived"
+SHINRAI_FACTORY_ROOT_SHA="$(factory_attestation_field root_sha)"
+SHINRAI_FACTORY_PATCH_STACK_SHA256="$(factory_attestation_field patch_stack_sha256)"
+SHINRAI_FACTORY_PATCH_STACK_ORDER="$(factory_attestation_field patch_stack_order)"
+SHINRAI_FACTORY_GROK_BUILD_SOURCE_REVISION="$(factory_attestation_field grok_build_source_revision)"
+SHINRAI_FACTORY_MODEL_ALIAS="$(factory_attestation_field model_alias)"
+SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST="$(factory_attestation_field model_artifact_digest)"
+export SHINRAI_FACTORY_ROOT_SHA SHINRAI_FACTORY_PATCH_STACK_SHA256 SHINRAI_FACTORY_PATCH_STACK_ORDER
+export SHINRAI_FACTORY_GROK_BUILD_SOURCE_REVISION SHINRAI_FACTORY_MODEL_ALIAS SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST
 [[ -f "$DRAWING_REVIEW_TEMPLATE" ]] || die "drawing review template missing: $DRAWING_REVIEW_TEMPLATE"
 [[ -f "$DRAWING_REVIEW_RENDERER" ]] || die "drawing review renderer missing: $DRAWING_REVIEW_RENDERER"
 [[ -f "$DRAWING_PDF_RASTERIZER" ]] || die "drawing PDF rasterizer missing: $DRAWING_PDF_RASTERIZER"
@@ -121,6 +189,8 @@ git -C "$REPO/projects/Factory" apply --check --unidiff-zero --recount "$GROK_BU
 
 node --test "$REPO/deploy/factory-open-design/tests/deploy-contract.test.mjs" >/dev/null || \
   die "Factory deploy contract tests failed"
+node --test "$REPO/deploy/factory-open-design/tests/runtime-attestation.test.mjs" >/dev/null || \
+  die "Factory runtime attestation tests failed"
 node --test "$REPO/deploy/factory-open-design/tests/rasterize-pdf.test.mjs" >/dev/null || \
   die "drawing PDF rasterizer tests failed"
 node --test "$REPO/deploy/factory-open-design/tests/stage-source-image.test.mjs" >/dev/null || \
@@ -173,11 +243,37 @@ for key in \
   OD_API_TOKEN OPEN_DESIGN_ALLOWED_ORIGINS FACTORY_PUBLIC_HOSTNAME FACTORY_MAIL_INTERNAL_TOKEN FACTORY_INDEXER_TOKEN \
   FACTORY_AUTH_SECRETS_DIR FACTORY_AUTH_OPERATOR_EMAIL FACTORY_AUTH_ORIGIN \
   FACTORY_CAD_EXECUTOR_TOKEN FACTORY_CAD_VERIFY_TOKEN \
-  FACTORY_LLAMACPP_IMAGE FACTORY_MODEL_ROOT FACTORY_GENIUS_MODEL_PATH \
-  FACTORY_GENIUS_MMPROJ_PATH FACTORY_EMBED_MODEL_PATH FACTORY_RERANK_MODEL_PATH \
+  FACTORY_LLAMACPP_IMAGE FACTORY_LLAMACPP_IMAGE_ID FACTORY_MODEL_ROOT FACTORY_GENIUS_MODEL_PATH \
+  FACTORY_GENIUS_MMPROJ_PATH FACTORY_GENIUS_CHAT_TEMPLATE_PATH FACTORY_GENIUS_WEIGHTS_SHA256 FACTORY_GENIUS_MMPROJ_SHA256 \
+  FACTORY_GENIUS_ARTIFACT_DIGEST FACTORY_EMBED_MODEL_PATH FACTORY_RERANK_MODEL_PATH \
   FACTORY_GBRAIN_TENANT_ID; do
   grep -qE "^${key}=.+" "$ENV_FILE" || die "$key is missing or empty in $ENV_FILE"
 done
+factory_model_root="$(sed -n 's/^FACTORY_MODEL_ROOT=//p' "$ENV_FILE" | tail -n 1)"
+factory_llamacpp_image="$(sed -n 's/^FACTORY_LLAMACPP_IMAGE=//p' "$ENV_FILE" | tail -n 1)"
+factory_llamacpp_image_id="$(sed -n 's/^FACTORY_LLAMACPP_IMAGE_ID=//p' "$ENV_FILE" | tail -n 1)"
+[[ "$factory_llamacpp_image" == "llama-cpp-turboquant:cuda" ]] || \
+  die "FACTORY_LLAMACPP_IMAGE differs from the attested Shinrai runtime"
+[[ "$factory_llamacpp_image_id" == "sha256:a7bf8f64e397e20f89e50db17577601b1d80417cedf254905390d4d010920688" ]] || \
+  die "FACTORY_LLAMACPP_IMAGE_ID differs from the attested Shinrai runtime"
+[[ "$(docker image inspect --format '{{.Id}}' "$factory_llamacpp_image" 2>/dev/null || true)" == "$factory_llamacpp_image_id" ]] || \
+  die "Factory TurboQuant image ID is unavailable or mismatched"
+[[ "$factory_model_root" = /* && -d "$factory_model_root" && ! -L "$factory_model_root" ]] || \
+  die "FACTORY_MODEL_ROOT must be an existing non-symlink absolute directory"
+factory_model_root="$(realpath "$factory_model_root")"
+factory_weights_sha="$(sed -n 's/^FACTORY_GENIUS_WEIGHTS_SHA256=//p' "$ENV_FILE" | tail -n 1)"
+factory_mmproj_sha="$(sed -n 's/^FACTORY_GENIUS_MMPROJ_SHA256=//p' "$ENV_FILE" | tail -n 1)"
+factory_artifact_digest="$(sed -n 's/^FACTORY_GENIUS_ARTIFACT_DIGEST=//p' "$ENV_FILE" | tail -n 1)"
+factory_chat_template_path="$(sed -n 's/^FACTORY_GENIUS_CHAT_TEMPLATE_PATH=//p' "$ENV_FILE" | tail -n 1)"
+[[ "$factory_chat_template_path" == "/models/gemma-4/qualified/26b-a4b-compatible-2026-07-14/chat_template.jinja" ]] || \
+  die "Factory chat template path differs from Shinrai Design"
+[[ "$factory_weights_sha" == "4c856523d61d77922dbc0b26753a6bf6208e5d69d80db0c04dcd776832d054c5" ]] || \
+  die "Factory genius weights contract differs from Shinrai Design"
+[[ "$factory_mmproj_sha" == "d8e2de16e17515d9061b23c9a002715f996f9e0c87b93a9354264611bfab9239" ]] || \
+  die "Factory genius projector contract differs from Shinrai Design"
+[[ "$factory_artifact_digest" == "3b81974d0f4d3c77e9b788b07c0078a911f43cf34748b3192d22878d1f26d982" ]] || \
+  die "Factory genius artifact digest differs from Shinrai Design"
+SHINRAI_MODEL_ROOT="$factory_model_root" "$REPO/ops/ws-model-registry-verify.sh" all
 grep -qE '^FACTORY_CORPUS_HOST_ROOT=.+' "$ENV_FILE" || \
   die "FACTORY_CORPUS_HOST_ROOT is missing or empty in $ENV_FILE"
 factory_corpus_host_root="$(sed -n 's/^FACTORY_CORPUS_HOST_ROOT=//p' "$ENV_FILE" | tail -n 1)"
@@ -187,13 +283,6 @@ factory_corpus_host_root="$(sed -n 's/^FACTORY_CORPUS_HOST_ROOT=//p' "$ENV_FILE"
   die "FACTORY_CORPUS_HOST_ROOT must be a readable non-symlink directory"
 factory_corpus_host_root="$(realpath "$factory_corpus_host_root")"
 export FACTORY_CORPUS_HOST_ROOT="$factory_corpus_host_root"
-factory_genius_reasoning_budget="$(sed -n 's/^FACTORY_GENIUS_REASONING_BUDGET=//p' "$ENV_FILE" | tail -n 1)"
-factory_genius_reasoning_budget="${factory_genius_reasoning_budget:-1024}"
-[[ "$factory_genius_reasoning_budget" =~ ^[0-9]+$ ]] || \
-  die "FACTORY_GENIUS_REASONING_BUDGET must be an integer from 128 through 4096"
-(( factory_genius_reasoning_budget >= 128 && factory_genius_reasoning_budget <= 4096 )) || \
-  die "FACTORY_GENIUS_REASONING_BUDGET must be an integer from 128 through 4096"
-export FACTORY_GENIUS_REASONING_BUDGET="$factory_genius_reasoning_budget"
 factory_auth_secrets_dir="$(sed -n 's/^FACTORY_AUTH_SECRETS_DIR=//p' "$ENV_FILE" | tail -n 1)"
 [[ -n "$factory_auth_secrets_dir" && -d "$factory_auth_secrets_dir" && ! -L "$factory_auth_secrets_dir" ]] || \
   die "FACTORY_AUTH_SECRETS_DIR must be a private non-symlink directory"
@@ -236,15 +325,23 @@ if grep -qE '^FACTORY_MAIL_IMAP_HOST=.+' "$ENV_FILE" && ! grep -qE '^FACTORY_MAI
   die "FACTORY_MAIL_ALLOWED_IMAP_HOSTS is required when IMAP is configured"
 fi
 
-# This package has its own GPU model processes.  Never attempt a silent
-# co-residency cutover with a running Corporate/Education model stack: the
-# current host has one GPU and this must be a planned client-package deploy.
-factory_allow_shared_gpu="$(sed -n 's/^FACTORY_ALLOW_SHARED_GPU_CORESIDENCY=//p' "$ENV_FILE" | tail -n 1)"
-if docker inspect -f '{{.State.Running}}' llm-genius 2>/dev/null | grep -qx true; then
-  if [[ "${FACTORY_ALLOW_SHARED_GPU_CORESIDENCY:-${factory_allow_shared_gpu:-0}}" != "1" ]]; then
-    die "shared llm-genius is running; set FACTORY_ALLOW_SHARED_GPU_CORESIDENCY=1 only for an explicit GPU coexistence deployment"
-  fi
-  log "explicit GPU coexistence enabled; Factory still uses separate model processes, mounts, networks, and credentials"
+# The WS has one 48 GB GPU. Standalone Factory owns private model processes;
+# umbrella Factory owns only product-local bridges to the shared stateless
+# model plane. Duplicate GPU model copies are never admitted.
+if [[ "$factory_model_topology" == "umbrella" ]]; then
+  "$REPO/ops/ws-llm-switch.sh" product >/dev/null
+  for shared in llm-genius llm-embed llm-rerank; do
+    [[ "$(docker inspect "$shared" --format '{{.State.Health.Status}}' 2>/dev/null || true)" == "healthy" ]] || \
+      die "umbrella model service is not healthy: $shared"
+  done
+  log "Factory umbrella topology selected: product-local bridges use the attested shared model plane"
+else
+  for shared in llm-genius llm-embed llm-rerank; do
+    if [[ "$(docker inspect "$shared" --format '{{.State.Running}}' 2>/dev/null || true)" == "true" ]]; then
+      die "shared model service $shared is running; stop the umbrella model plane before standalone Factory deploy"
+    fi
+  done
+  log "Factory standalone topology selected: package-local model processes"
 fi
 
 BACKUP_SCRIPT="$REPO/ops/ws-factory-open-design-backup.sh"
@@ -291,6 +388,10 @@ git -C "$build_context" apply --check --unidiff-zero --recount "$DIRECT_ARTIFACT
 git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$DIRECT_ARTIFACT_URL_ROUTING_PATCH"
 git -C "$build_context" apply --check --unidiff-zero --recount "$GROK_BUILD_PRIMARY_PATCH"
 git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$GROK_BUILD_PRIMARY_PATCH"
+git -C "$build_context" apply --check "$SHINRAI_PROVENANCE_PATCH"
+git -C "$build_context" apply --whitespace=error-all "$SHINRAI_PROVENANCE_PATCH"
+git -C "$build_context" apply --check "$GROK_BUILD_ONLY_PATCH"
+git -C "$build_context" apply --whitespace=error-all "$GROK_BUILD_ONLY_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 docker build \
@@ -299,18 +400,22 @@ docker build \
   --tag "$UPSTREAM_IMAGE" \
   "$build_context"
 
-docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --build --remove-orphans
+"${compose[@]}" config -q
+"${compose[@]}" up -d --build --remove-orphans
 # Caddy can retain stale Docker upstream state when Compose replaces the app or
 # auth gateway without changing the proxy definitions. Recreate both edge hops
 # after their dependencies so a completed deploy is immediately usable.
-docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --force-recreate --no-deps \
+"${compose[@]}" up -d --force-recreate --no-deps \
   factory-open-design-proxy
-docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --force-recreate --no-deps \
+"${compose[@]}" up -d --force-recreate --no-deps \
   factory-public-edge
 
-installed_opencode="$(docker exec shinrai-factory-open-design opencode --version)"
-[[ "$installed_opencode" == "$OPENCODE_VERSION" ]] || \
-  die "OpenCode version mismatch: $installed_opencode"
+current_factory_runtime_attestation="$(node "$FACTORY_RUNTIME_ATTESTATION_TOOL" expected --repo "$REPO")" || \
+  die "Factory release attestation could not be re-derived after build"
+[[ "$current_factory_runtime_attestation" == "$factory_runtime_attestation" ]] || \
+  die "Factory release source changed while the runtime was being built"
+verify_factory_runtime_attestation
+log "attested immutable Factory runtime: $factory_runtime_attestation"
 
 installed_grok="$(docker exec shinrai-factory-open-design grok --version)"
 [[ -n "$installed_grok" ]] || die "Grok Build binary is not invocable"
@@ -319,18 +424,17 @@ installed_grok_revision="$(docker exec shinrai-factory-open-design cat /usr/shar
   die "Grok Build source revision mismatch: $installed_grok_revision"
 docker exec shinrai-factory-open-design grok agent --help >/dev/null || \
   die "Grok Build ACP agent command is unavailable"
-
-factory_model_contract="$(docker exec shinrai-factory-open-design node -e '
-  const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
-  const model = config.provider?.shinrai?.models?.["shinrai-genius"] || {};
-  process.stdout.write([
-    String(model.options?.cache_prompt),
-    (model.modalities?.input || []).join(","),
-    (model.modalities?.output || []).join(","),
-  ].join("|"));
-')"
-[[ "$factory_model_contract" == "true|text,image|text" ]] || \
-  die "Factory model must reuse the stable multimodal tool-loop prefix: $factory_model_contract"
+expected_grok_config_sha="$(sha256sum "$GROK_BUILD_CONFIG" | awk '{print $1}')"
+installed_grok_config_sha="$(docker exec shinrai-factory-open-design sha256sum /usr/share/shinrai-factory-grok/config.toml | awk '{print $1}')"
+[[ "$installed_grok_config_sha" == "$expected_grok_config_sha" ]] || \
+  die "Grok Build managed configuration differs from the reviewed source"
+if docker exec shinrai-factory-open-design sh -c \
+  'command -v opencode >/dev/null 2>&1 || command -v opencode-cli >/dev/null 2>&1'; then
+  die "retired OpenCode executable remains in the Factory runtime"
+fi
+if docker exec shinrai-factory-open-design env | grep -q '^OPENCODE_'; then
+  die "retired OpenCode configuration remains in the Factory runtime"
+fi
 
 factory_model_selection="$(docker exec shinrai-factory-open-design node -e '
   const headers = {
@@ -345,14 +449,9 @@ factory_model_selection="$(docker exec shinrai-factory-open-design node -e '
       ...current,
       agentId: "grok-build",
       agentModels: {
-        ...(current.agentModels || {}),
         "grok-build": {
           ...(current.agentModels?.["grok-build"] || {}),
           model: "shinrai-genius",
-        },
-        opencode: {
-          ...(current.agentModels?.opencode || {}),
-          model: "shinrai/shinrai-genius",
         },
       },
     };
@@ -401,8 +500,15 @@ factory_llm_networks="$(docker inspect shinrai-factory-llm --format '{{json .Net
   process.stdin.on("data", (chunk) => { raw += chunk; });
   process.stdin.on("end", () => process.stdout.write(Object.keys(JSON.parse(raw)).sort().join(",")));
 ')"
-[[ "$factory_llm_networks" == *factory-ai-net* && "$factory_llm_networks" != *shinrai-net* && "$factory_llm_networks" != *llm-stack-net* ]] || \
-  die "Factory LLM has an invalid independent network boundary: $factory_llm_networks"
+if [[ "$factory_model_topology" == "umbrella" ]]; then
+  [[ "$factory_llm_networks" == *factory-ai-net* && "$factory_llm_networks" == *llm-stack-net* && "$factory_llm_networks" != *shinrai-net* ]] || \
+    die "Factory model bridge has an invalid umbrella network boundary: $factory_llm_networks"
+  [[ "$(docker inspect shinrai-factory-llm --format '{{.Config.Image}}')" == "caddy:2-alpine" ]] || \
+    die "Factory umbrella model bridge unexpectedly runs a model image"
+else
+  [[ "$factory_llm_networks" == *factory-ai-net* && "$factory_llm_networks" != *shinrai-net* && "$factory_llm_networks" != *llm-stack-net* ]] || \
+    die "Factory LLM has an invalid independent network boundary: $factory_llm_networks"
+fi
 factory_gbrain_networks="$(docker inspect shinrai-factory-gbrain --format '{{json .NetworkSettings.Networks}}' | node -e '
   let raw = "";
   process.stdin.on("data", (chunk) => { raw += chunk; });
@@ -447,10 +553,6 @@ model_ids="$(docker exec shinrai-factory-open-design node -e '
 [[ ",$model_ids," == *,shinrai-genius,* ]] || \
   die "SHINRAI local model is unavailable through the isolated bridge: $model_ids"
 
-configured_models="$(docker exec shinrai-factory-open-design opencode models 2>/dev/null | sed '/^[[:space:]]*$/d')"
-[[ "$configured_models" == "shinrai/shinrai-genius" ]] || \
-  die "unexpected OpenCode model catalogue: $configured_models"
-
 for removed_catalogue in \
   /app/assets/community-pets \
   /app/craft \
@@ -476,7 +578,7 @@ for _ in $(seq 1 60); do
 done
 
 if [[ "$healthy" -ne 1 ]]; then
-  docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" ps
+  "${compose[@]}" ps
   die "health check timed out"
 fi
 
@@ -615,7 +717,7 @@ factory_surface="$(docker exec shinrai-factory-open-design node -e '
       process.exit(1);
     });
 ')"
-[[ "$factory_surface" == "grok-build,opencode|shinrai-genius,shinrai/shinrai-genius|0" ]] || \
+[[ "$factory_surface" == "grok-build|shinrai-genius|0" ]] || \
   die "unexpected Factory agent/plugin surface: $factory_surface"
 
 if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
@@ -631,4 +733,4 @@ else
 fi
 
 "$BACKUP_SCRIPT"
-log "healthy at upstream commit $EXPECTED_SHA with Grok Build $installed_grok (source $GROK_BUILD_REF); OpenCode $OPENCODE_VERSION remains an explicit fallback"
+log "healthy at upstream commit $EXPECTED_SHA with Grok Build $installed_grok (source $GROK_BUILD_REF) as the sole Factory coding/agent runtime"

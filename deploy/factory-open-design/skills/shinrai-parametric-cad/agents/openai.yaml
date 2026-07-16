@@ -1,0 +1,4 @@
+interface:
+  display_name: "Shinrai Parametric CAD"
+  short_description: "Author evidence-linked Factory CAD requests"
+  default_prompt: "Use $shinrai-parametric-cad to author a bounded CAD request from the approved review evidence."

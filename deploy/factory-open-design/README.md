@@ -101,16 +101,30 @@ started as a drawing review. The daemon requires a newly validated
 fails closed rather than unlocking approval without the request.
 
 The isolated Factory credential authority now provides the Issue #22 approval
-boundary. Plain chat confirmation is insufficient: the operator must re-enter
-the Factory password, and the approval is bound to the project, CAD-request
-hash, and review-evidence hash before the deterministic executor can create
-draft STEP/STL artifacts. Manufacturing export remains disabled.
+boundary. Plain chat confirmation is insufficient. In standalone mode the
+operator re-enters the Factory-local password. Under the explicit
+`platform-sso` Compose profile, a stateless public-key-only edge verifies the
+launcher assertion and forwards the two HttpOnly platform/product cookies plus
+the password-only request to the same-origin platform identity endpoint for
+fresh re-authentication; it never receives the identity signing key. Both
+paths mint a Factory-local approval bound to the project, CAD-request hash, and
+review-evidence hash. The verifier atomically consumes that approval once
+before the deterministic executor can create draft STEP/STL artifacts.
+Manufacturing export remains disabled.
 
-The runtime image then adds OpenCode `1.17.18` for local design-agent runs and
-replaces the upstream skill catalogue with the four reviewed skills under
-`skills/`. The runtime also removes bundled marketplace plugins, generic design
-systems, media prompt templates, craft packs, and community pets. OpenCode
-state and generated projects remain in the isolated `/app/.od` volume.
+On the canonical umbrella route, `/factory/approvals` is intercepted before
+the vendor workspace and served by the authenticated platform edge. The page
+contains only a schema-validated, redacted signer audit plus the dedicated
+fresh-reauth instruction. It has no action forms or scripts; API confirmation
+and execution attempts fail with `fresh_reauthentication_required`.
+
+The runtime image builds the pinned Grok Build source and exposes its ACP
+server as the sole coding/agent runtime. Direct requests for any other agent
+identifier fail closed. The image replaces the upstream skill catalogue with
+the four reviewed skills under `skills/` and removes bundled marketplace
+plugins, generic design systems, media prompt templates, craft packs, and
+community pets. Grok sessions and generated projects remain in the isolated
+`/app/.od` volume.
 
 ## Deploy
 
@@ -125,12 +139,19 @@ state and generated projects remain in the isolated `/app/.od` volume.
    corpus directory; it is mounted read-only and is never shared with the other
    SHINRAI products.
 4. Create `FACTORY_AUTH_SECRETS_DIR` as UID 1001, mode 0700; create its
-   `operator-password`, `session-signing-key`, and `cad-approval-signing-key`
-   files as UID 1001, mode 0600.
+   `operator-password`, `session-signing-key`, `cad-approval-signing-key`, and
+   `platform-cad-bridge-token` files as UID 1001, mode 0600. The bridge token
+   is used only by the optional platform edge and signer; it is not an identity
+   or CAD signing key.
    Generate `OD_API_TOKEN`, `FACTORY_MAIL_INTERNAL_TOKEN`, and
    `FACTORY_INDEXER_TOKEN`, `FACTORY_CAD_VERIFY_TOKEN`, and
    `FACTORY_CAD_EXECUTOR_TOKEN` independently.
-5. Run `bash ops/ws-factory-open-design-deploy.sh`.
+5. Run `bash ops/ws-factory-open-design-deploy.sh`. Standalone deployments use
+   the default local-operator services. The umbrella deployment additionally
+   enables the `platform-sso` profile, supplies the platform Ed25519 public key,
+   sets `FACTORY_PLATFORM_ORIGIN` to the canonical umbrella HTTPS origin, and
+   joins only `factory-platform-edge` to the identity network. This origin is
+   deliberately independent from the standalone `FACTORY_AUTH_ORIGIN`.
 
 The deploy command applies the reviewed edition patches in order, runs the mail evidence contract tests, and takes verified snapshots before and after a redeploy. The
 daily campus backup runs the installed `factory-open-design-backup.sh` hook,
@@ -166,20 +187,37 @@ closed and requires a new backup before retry.
 
 The package includes its own TLS Caddy edge, listening on 80/443 under the
 client's `FACTORY_PUBLIC_HOSTNAME`. Behind it, the private `/factory/login`
-route talks only to the Factory-local auth gateway. The package
-has one Factory operator credential, a Factory signing key, an auth SQLite
-volume, and an `HttpOnly; Secure; SameSite=Strict; Path=/factory` session
-cookie. Neither a Corporate/Education password session nor a Core token can
-authenticate Factory. The two credential files are mounted read-only from a
-private UID-1001, mode-0600 host directory and are not placed in the repository
-or package backup. Factory has no public Basic Auth and no published daemon
-host port. Persistent state follows the upstream `projects/Factory/AGENTS.md`
-daemon data directory contract.
+route talks only to the Factory-local auth gateway. The package has one Factory
+operator credential, a Factory signing key, an auth SQLite volume, and an
+`HttpOnly; Secure; SameSite=Strict; Path=/factory` local session cookie. The
+canonical umbrella route instead accepts only the launcher's
+`__Host-shinrai_factory` cookie and verifies its exact short-lived Factory
+claims. Neither a Corporate/Education assertion, a client product header, nor
+an unsigned token can authenticate Factory. Private files are mounted read-only
+from a UID-1001, mode-0600 host directory and are not placed in the repository.
+Factory has no public Basic Auth and no published daemon host port. Persistent
+state follows the upstream `projects/Factory/AGENTS.md` daemon data contract.
 
-The runtime enforces one OpenAI-compatible provider and one model:
-`shinrai/shinrai-genius`. Operators do not need to configure a provider or API
-key. Inline OpenCode configuration disables sharing and update checks, rejects
-web tools, and allowlists only the local SHINRAI provider.
+The runtime enforces one OpenAI-compatible product-local bridge and one model
+alias: `shinrai-genius`. Operators do not configure a provider or API key. The
+read-only managed Grok Build configuration disables telemetry, feedback,
+automatic updates, public web tools, remote MCP injection, and public model
+catalogues; startup replaces any mutable copy before the agent can run. Its
+262,144-token context contract matches each of the two slots carved from the
+524,288-token local Gemma 4 server context. Standalone serving pins the
+official normal sampling defaults (`temperature=1.0`, `top_p=0.95`,
+`top_k=64`); the signed model-runtime contract binds those settings into
+artifact digest `sha256:3b81974d0f4d3c77e9b788b07c0078a911f43cf34748b3192d22878d1f26d982`.
+
+Every Factory release is minted only from a clean workspace. The deploy derives
+one canonical, immutable runtime attestation from the exact root commit, the
+ordered `0001`-`0020` patch names and content digests, the pinned Grok Build
+source revision, and the exact `shinrai-genius` artifact digest. The document is
+stored read-only at `/usr/share/shinrai-factory/runtime-attestation.json` and
+duplicated as OCI image labels. The unified candidate resolves the running
+Factory container to its immutable image ID and requires the container document,
+container labels, and image labels to equal the current root before it creates a
+Factory bridge. Candidate deployment never rebuilds or recreates Factory.
 
 The application container is attached only to the internal
 `factory-open-design-net`, so it has no direct internet access. The complete

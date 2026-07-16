@@ -1,8 +1,9 @@
-# SHRISTYVERSE campus LLM stack — SINGLE-GENIUS doctrine (founder 2026-06-10).
+# Shinrai Models — single-Genius production stack.
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
-# ONE model does it all: Gemma 4 26B-A4B QAT (MoE, ~4B active) + its mmproj = text +
-# tools + vision/doc-understanding + voice-understanding, squeezed to MAX (256K ctx,
-# unlimited thinking). The separate 12B tier is DROPPED; its vRAM went to the genius.
+# ONE production model does it all: Gemma 4 26B-A4B QAT (MoE, ~4B active) + its
+# projector = text + tools + vision/doc-understanding, squeezed to MAX (256K per
+# slot, unlimited thinking). Audio remains CPU ASR -> transcript -> genius; the
+# 12B/E4B/E2B artifacts are cold evaluation candidates, never product aliases.
 # + bge-m3 (embed) + bge-reranker-v2-m3 (rerank) on GPU; faster-whisper ASR on CPU.
 # vRAM measured 2026-06-10: genius 256K×2 = 41.8GB; full stack fits 48GB (see README).
 #
@@ -17,6 +18,9 @@
 # Bring-up:  docker compose --env-file .env up -d
 # Verify:    see README.md (the §2.4 checklist: digest, KV ledger from boot log, JA quality, soak)
 
+# Preserve the historical internal Compose project identity so a model refresh
+# can adopt the existing stopped containers without a destructive migration.
+# User-facing product and runtime names remain Shinrai Models.
 name: shristyverse-llm
 
 networks:
@@ -37,32 +41,34 @@ services:
   # ── genius — Gemma 4 26B-A4B QAT + mmproj — THE single multimodal brain ── ~42 GB
   llm-genius:
     <<: *gpu
-    image: ${GENIUS_LLAMACPP_IMAGE:-${LLAMACPP_IMAGE:?pin the server-cuda digest in .env}}
+    image: ${LLAMACPP_IMAGE:?pin the attested server-cuda digest in .env}
     container_name: llm-genius
     restart: unless-stopped
     networks: [llm-stack-net]
     ports: ["127.0.0.1:8003:8080"]
     volumes: [ "/mnt/d/models:/models:ro" ]
     # SINGLE-GENIUS DOCTRINE (founder 2026-06-10): ONE model does it all — text +
-    # tools + vision/doc-understanding + voice-understanding — squeezed to MAX.
+    # tools + vision/doc-understanding — squeezed to MAX.
     # The 26B-A4B QAT is a MoE (≈4B active → fast) with an mmproj (multimodal,
     # VERIFIED loads on this build) and a 262144 (256K) trained context. We dropped
     # the separate 12B tier and gave its vRAM to the genius:
-    #   -c 524288 -np 2  → each conversation gets the FULL 256K model-max context,
-    #                      2 truly-concurrent heavy sessions (measured ~41.8 GB).
+    #   -c 262144 -np 1  → one full model-max context in the exclusive GPU slot.
     #   --reasoning-budget -1  → UNLIMITED thinking (founder: "max thinking").
-    #   --mmproj  → vision + chart/figure reading + voice-understanding in ONE model.
+    #   --mmproj  → vision + chart/figure reading. 26B-A4B does not support audio.
     # TRUST LAW (G0-proven, non-negotiable): the VLM does NOT draw bounding boxes
     # (zero-shot VLM bbox ≈1.5% acc) — deterministic extractors own bbox coordinates;
     # the genius READS/VERIFIES/SELECTS regions. NEVER add --swa-full (kills iSWA KV).
     command: >
-      -m /models/gemma4-qat/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
-      --mmproj /models/gemma4-qat/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B-it-mmproj.gguf
+      -m /models/gemma-4/qualified/26b-a4b-compatible-2026-07-14/gemma-4-26B_q4_0-it.gguf
+      --mmproj /models/gemma-4/qualified/26b-a4b-compatible-2026-07-14/gemma-4-26B-it-mmproj.gguf
       --alias shinrai-genius
-      -ngl 999 -fa on -c 524288 -np 2 --kv-unified
-      -ctk ${GENIUS_CACHE_TYPE_K:-q8_0} -ctv ${GENIUS_CACHE_TYPE_V:-q4_0}
+      -ngl 999 -fa on -c 262144 -np 1 --kv-unified
+      -ctk turbo4 -ctv turbo4
       -b 2048 -ub 512 --cache-reuse 256 --reasoning-budget -1
-      --jinja --metrics --slots -t 6 -tb 6
+      --temp 1.0 --top-p 0.95 --top-k 64
+      --jinja --chat-template-file /models/gemma-4/qualified/26b-a4b-compatible-2026-07-14/chat_template.jinja
+      --image-max-tokens 1120 --offline --no-ui
+      --metrics --slots -t 6 -tb 6
       --host 0.0.0.0 --port 8080
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
@@ -81,9 +87,9 @@ services:
     ports: ["127.0.0.1:8220:8080"]
     volumes: [ "/mnt/d/models:/models:ro" ]
     command: >
-      -m /models/retrieval/bge-m3-FP16.gguf
+      -m /models/retrieval/2026-07-16/bge-m3-FP16.gguf
       --alias bge-m3 --embedding --pooling cls
-      -c 8192 -ub 8192 -ngl 999 -np 4 -t 4
+      -c 8192 -ub 8192 -ngl 999 -np 4 -t 4 --offline --no-ui
       --host 0.0.0.0 --port 8080
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
@@ -102,9 +108,9 @@ services:
     ports: ["127.0.0.1:8221:8080"]
     volumes: [ "/mnt/d/models:/models:ro" ]
     command: >
-      -m /models/retrieval/bge-reranker-v2-m3-FP16.gguf
+      -m /models/retrieval/2026-07-16/bge-reranker-v2-m3-FP16.gguf
       --alias bge-reranker-v2-m3 --rerank
-      -c 8192 -ub 8192 -ngl 999 -t 4
+      -c 8192 -ub 8192 -ngl 999 -t 4 --offline --no-ui
       --host 0.0.0.0 --port 8080
     healthcheck:
       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]

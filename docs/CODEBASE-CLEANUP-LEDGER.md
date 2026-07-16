@@ -34,13 +34,19 @@ verification, and live health proof before removal.
 
 ## Verification record
 
+- The post-release source candidate removes the OpenCode executable,
+  configuration, model catalogue, and fallback surface. Factory now admits
+  only source-pinned Grok Build over ACP and rejects direct requests for other
+  agent identifiers. This Grok-only delta is source-verified and is not yet
+  deployed; the deployment evidence below describes the preceding candidate.
 - 2026-07-16 release candidate `93e0fdd1` is deployed on the WS and synchronized
   to GitHub and Forgejo on `codex/factory-project-workflow-hardening`; it is not
   merged to `main`.
 - Factory deployment/helper Node contracts: 32/32 pass.
 - The full Factory Python deployment gate passed before the WS image replacement.
-- The deployed Factory container has `OPENCODE_DISABLE_MODELS_FETCH=true` and
-  `/usr/bin/rg`; this removes runtime models.dev and ripgrep-download attempts.
+- The preceding deployed Factory container used a disabled remote-catalogue
+  fallback and bundled `/usr/bin/rg`; the current source removes that fallback
+  entirely while retaining bundled ripgrep.
 - In-app-browser proof covers Factory corpus → genius → evidence-bound CAD and
   a persisted Gmail-document CAD record. Both outputs are explicitly
   non-manufacturing and export remains blocked.

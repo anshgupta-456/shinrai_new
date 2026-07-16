@@ -1,0 +1,4 @@
+interface:
+  display_name: "Consolidate Education Memory"
+  short_description: "Select source-linked Education memory facts"
+  default_prompt: "Use $shinrai-consolidate-education-memory to propose durable, source-linked Education memory facts."

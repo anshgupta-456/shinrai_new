@@ -1,0 +1,4 @@
+interface:
+  display_name: "Consolidate Factory Memory"
+  short_description: "Select source-linked Factory memory facts"
+  default_prompt: "Use $shinrai-consolidate-factory-memory to propose durable, source-linked Factory memory facts."

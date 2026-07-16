@@ -1,0 +1,4 @@
+interface:
+  display_name: "Compose Factory Workspace"
+  short_description: "Draft bounded Factory workspace artifacts."
+  default_prompt: "Use $shinrai-compose-factory-workspace to create an editable evidence-grounded Factory artifact without reconstructing drawings or generating CAD."

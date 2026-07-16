@@ -20,6 +20,8 @@ test("Corporate, Education, and Factory are Shinrai Design editions", () => {
     assert.equal(entry.profile.runtime.adapter, "grok-build");
     assert.equal(entry.profile.runtime.transport, "acp");
     assert.equal(entry.profile.runtime.model, "shinrai-genius");
+    assert.equal(entry.edition.compatibility_runtime, "none");
+    assert.equal(entry.edition.approval_authority, entry.profile.boundaries.approval_authority);
     assert.equal(validateEdition(entry.edition, {
       product: entry.product,
       display_name: entry.edition.display_name,

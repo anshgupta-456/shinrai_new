@@ -18,6 +18,7 @@ import sqlite3
 import stat
 import threading
 import time
+import uuid
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,6 +35,7 @@ SESSION_SECONDS_MAX = 43_200
 CAD_APPROVAL_SECONDS = 300
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+IDENTITY_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$")
 
 
 def required_env(name: str) -> str:
@@ -62,6 +64,10 @@ def _secret_file(name: str) -> bytes:
     if not value:
         raise RuntimeError(f"{name} file is empty")
     return value
+
+
+def _optional_secret_file(name: str) -> bytes:
+    return _secret_file(name) if os.environ.get(name, "").strip() else b""
 
 
 def _b64(value: bytes) -> str:
@@ -97,6 +103,7 @@ class FactoryAuth:
         self.signing_key = _secret_file("FACTORY_AUTH_SIGNING_KEY_FILE")
         self.cad_signing_key = _secret_file("FACTORY_CAD_APPROVAL_SIGNING_KEY_FILE")
         self.cad_verify_token = required_env("FACTORY_CAD_VERIFY_TOKEN")
+        self.platform_bridge_token = _optional_secret_file("FACTORY_PLATFORM_CAD_BRIDGE_TOKEN_FILE")
         bootstrap_password = _secret_file("FACTORY_AUTH_OPERATOR_PASSWORD_FILE")
         self.operator_email = _normalize_email(required_env("FACTORY_AUTH_OPERATOR_EMAIL"))
         raw_seconds = int(os.environ.get("FACTORY_AUTH_SESSION_SECONDS", "14400"))
@@ -132,6 +139,21 @@ class FactoryAuth:
                    )"""
             )
             self.db.execute(
+                """CREATE TABLE IF NOT EXISTS platform_cad_approvals (
+                     id TEXT PRIMARY KEY, platform_jti TEXT NOT NULL UNIQUE,
+                     subject TEXT NOT NULL, tenant TEXT NOT NULL,
+                     project_id TEXT NOT NULL, request_sha256 TEXT NOT NULL,
+                     evidence_sha256 TEXT NOT NULL, issued_at INTEGER NOT NULL,
+                     expires_at INTEGER NOT NULL, token_sha256 TEXT NOT NULL UNIQUE
+                   )"""
+            )
+            self.db.execute(
+                """CREATE TABLE IF NOT EXISTS cad_approval_consumptions (
+                     approval_id TEXT PRIMARY KEY, adapter TEXT NOT NULL,
+                     consumed_at INTEGER NOT NULL
+                   )"""
+            )
+            self.db.execute(
                 """CREATE TRIGGER IF NOT EXISTS cad_approvals_no_update
                    BEFORE UPDATE ON cad_approvals BEGIN
                      SELECT RAISE(ABORT, 'CAD approvals are immutable');
@@ -143,6 +165,19 @@ class FactoryAuth:
                      SELECT RAISE(ABORT, 'CAD approvals are immutable');
                    END"""
             )
+            for table in ("platform_cad_approvals", "cad_approval_consumptions"):
+                self.db.execute(
+                    f"""CREATE TRIGGER IF NOT EXISTS {table}_no_update
+                        BEFORE UPDATE ON {table} BEGIN
+                          SELECT RAISE(ABORT, '{table} records are immutable');
+                        END"""
+                )
+                self.db.execute(
+                    f"""CREATE TRIGGER IF NOT EXISTS {table}_no_delete
+                        BEFORE DELETE ON {table} BEGIN
+                          SELECT RAISE(ABORT, '{table} records are immutable');
+                        END"""
+                )
             existing = self.db.execute("SELECT id FROM principals WHERE enabled = 1").fetchall()
             if not existing:
                 salt = secrets.token_bytes(32)
@@ -240,6 +275,7 @@ class FactoryAuth:
         project, request_hash, evidence_hash = fields
         payload = {
             "aud": "shinrai-factory-cad-approval", "jti": approval_id,
+            "adapter": "local-operator",
             "sub": principal["id"], "email": principal["email"],
             "ver": int(principal["auth_version"]), "project": project,
             "request": request_hash, "evidence": evidence_hash,
@@ -256,6 +292,78 @@ class FactoryAuth:
             )
         return token
 
+    @staticmethod
+    def _platform_identity(value: object) -> tuple[str, str, str, int, int] | None:
+        if not isinstance(value, dict) or set(value) != {"sub", "tenant", "jti", "iat", "exp"}:
+            return None
+        subject, tenant, assertion_jti = value.get("sub"), value.get("tenant"), value.get("jti")
+        issued_at, expires_at = value.get("iat"), value.get("exp")
+        if not all(isinstance(item, str) and IDENTITY_ID_RE.fullmatch(item) for item in (subject, tenant, assertion_jti)):
+            return None
+        now = int(time.time())
+        if not isinstance(issued_at, int) or not isinstance(expires_at, int):
+            return None
+        if issued_at > now + 30 or expires_at <= now or expires_at <= issued_at or expires_at - issued_at > 120:
+            return None
+        return subject, tenant, assertion_jti, issued_at, expires_at
+
+    def approve_platform_cad(self, platform_approval: object, project_id: object, request_sha256: object, evidence_sha256: object) -> tuple[str, int] | None:
+        fields = self._cad_fields(project_id, request_sha256, evidence_sha256)
+        identity = self._platform_identity(platform_approval)
+        if fields is None or identity is None:
+            return None
+        subject, tenant, assertion_jti, _assertion_issued, assertion_expires = identity
+        now = int(time.time())
+        expires = min(assertion_expires, now + CAD_APPROVAL_SECONDS)
+        approval_id = str(uuid.uuid4())
+        project, request_hash, evidence_hash = fields
+        payload = {
+            "aud": "shinrai-factory-cad-approval", "jti": approval_id,
+            "adapter": "platform-sso", "platform_jti": assertion_jti,
+            "sub": subject, "tenant": tenant, "project": project,
+            "request": request_hash, "evidence": evidence_hash,
+            "iat": now, "exp": expires,
+        }
+        encoded = _b64(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8"))
+        signature = _b64(hmac.new(self.cad_signing_key, encoded.encode("ascii"), hashlib.sha256).digest())
+        token = f"{encoded}.{signature}"
+        try:
+            with self._lock, self.db:
+                self.db.execute(
+                    "INSERT INTO platform_cad_approvals VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (approval_id, assertion_jti, subject, tenant, project, request_hash,
+                     evidence_hash, now, expires, hashlib.sha256(token.encode("ascii")).hexdigest()),
+                )
+        except sqlite3.IntegrityError:
+            return None
+        return token, max(0, expires - now)
+
+    def list_platform_approvals(self, subject: object, tenant: object) -> list[dict[str, object]] | None:
+        if not all(isinstance(item, str) and IDENTITY_ID_RE.fullmatch(item) for item in (subject, tenant)):
+            return None
+        with self._lock:
+            self.db.row_factory = sqlite3.Row
+            rows = self.db.execute(
+                """SELECT a.*, c.consumed_at FROM platform_cad_approvals a
+                   LEFT JOIN cad_approval_consumptions c ON c.approval_id = a.id
+                   WHERE a.subject = ? AND a.tenant = ?
+                   ORDER BY a.issued_at DESC, a.id DESC LIMIT 200""",
+                (subject, tenant),
+            ).fetchall()
+        return [
+            {
+                "id": row["id"], "product": "factory", "tenant": row["tenant"],
+                "action": "cad_draft_generate", "payload_hash": f"sha256:{row['request_sha256']}",
+                "consequence": "Generate one evidence-bound non-manufacturing CAD draft",
+                "expires_at": row["expires_at"],
+                "status": "outcome_unknown" if row["consumed_at"] is not None else "confirmed",
+                "confirmed_by": row["subject"], "confirmed_at": row["issued_at"],
+                **({"execution_started_at": row["consumed_at"]} if row["consumed_at"] is not None else {}),
+                "receipt": row["token_sha256"],
+            }
+            for row in rows
+        ]
+
     def verify_cad_approval(self, token: object, project_id: object, request_sha256: object, evidence_sha256: object) -> dict[str, object] | None:
         fields = self._cad_fields(project_id, request_sha256, evidence_sha256)
         if fields is None or not isinstance(token, str) or len(token) > MAX_TOKEN_LENGTH:
@@ -271,25 +379,61 @@ class FactoryAuth:
                 return None
             if payload.get("project") != project or payload.get("request") != request_hash or payload.get("evidence") != evidence_hash:
                 return None
-            if not isinstance(payload.get("exp"), int) or payload["exp"] < int(time.time()):
+            if not isinstance(payload.get("exp"), int) or payload["exp"] <= int(time.time()):
                 return None
-            approval_id, principal_id, version = payload.get("jti"), payload.get("sub"), payload.get("ver")
-            if not isinstance(approval_id, str) or not isinstance(principal_id, str) or not isinstance(version, int):
+            approval_id, principal_id = payload.get("jti"), payload.get("sub")
+            if not isinstance(approval_id, str) or not isinstance(principal_id, str):
                 return None
         except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError):
             return None
+        adapter = payload.get("adapter", "local-operator")
+        now = int(time.time())
+        token_hash = hashlib.sha256(token.encode("ascii")).hexdigest()
         with self._lock:
             self.db.row_factory = sqlite3.Row
-            row = self.db.execute(
-                """SELECT a.id, p.email FROM cad_approvals a JOIN principals p ON p.id = a.principal_id
-                   WHERE a.id = ? AND a.principal_id = ? AND a.project_id = ?
-                     AND a.request_sha256 = ? AND a.evidence_sha256 = ?
-                     AND a.token_sha256 = ? AND a.expires_at >= ?
-                     AND p.auth_version = ? AND p.enabled = 1""",
-                (approval_id, principal_id, project, request_hash, evidence_hash,
-                 hashlib.sha256(token.encode("ascii")).hexdigest(), int(time.time()), version),
-            ).fetchone()
-        return {"approvalId": row["id"], "operator": row["email"]} if row is not None else None
+            try:
+                self.db.execute("BEGIN IMMEDIATE")
+                if adapter == "platform-sso":
+                    row = self.db.execute(
+                        """SELECT id, subject AS operator FROM platform_cad_approvals
+                           WHERE id = ? AND subject = ? AND tenant = ? AND platform_jti = ?
+                             AND project_id = ? AND request_sha256 = ? AND evidence_sha256 = ?
+                             AND token_sha256 = ? AND expires_at > ?""",
+                        (approval_id, principal_id, payload.get("tenant"), payload.get("platform_jti"),
+                         project, request_hash, evidence_hash, token_hash, now),
+                    ).fetchone()
+                elif adapter == "local-operator":
+                    version = payload.get("ver")
+                    if not isinstance(version, int):
+                        self.db.execute("ROLLBACK")
+                        return None
+                    row = self.db.execute(
+                        """SELECT a.id, p.email AS operator FROM cad_approvals a JOIN principals p ON p.id = a.principal_id
+                           WHERE a.id = ? AND a.principal_id = ? AND a.project_id = ?
+                             AND a.request_sha256 = ? AND a.evidence_sha256 = ?
+                             AND a.token_sha256 = ? AND a.expires_at > ?
+                             AND p.auth_version = ? AND p.enabled = 1""",
+                        (approval_id, principal_id, project, request_hash, evidence_hash,
+                         token_hash, now, version),
+                    ).fetchone()
+                else:
+                    self.db.execute("ROLLBACK")
+                    return None
+                if row is None:
+                    self.db.execute("ROLLBACK")
+                    return None
+                self.db.execute(
+                    "INSERT INTO cad_approval_consumptions VALUES (?, ?, ?)",
+                    (approval_id, adapter, now),
+                )
+                self.db.execute("COMMIT")
+            except sqlite3.IntegrityError:
+                self.db.execute("ROLLBACK")
+                return None
+            except Exception:
+                self.db.execute("ROLLBACK")
+                raise
+        return {"approvalId": row["id"], "operator": row["operator"]}
 
 
 AUTH: FactoryAuth | None = None
@@ -360,6 +504,16 @@ class FactoryAuthHandler(BaseHTTPRequestHandler):
     def _origin_allowed(self) -> bool:
         return hmac.compare_digest(self.headers.get("Origin", "").rstrip("/"), self.auth.allowed_origin)
 
+    def _platform_bridge_allowed(self) -> bool:
+        supplied = self.headers.get("X-Shinrai-Platform-CAD-Bridge", "")
+        if not supplied or len(supplied) > 1024 or not self.auth.platform_bridge_token:
+            return False
+        try:
+            encoded = supplied.encode("utf-8")
+        except UnicodeEncodeError:
+            return False
+        return hmac.compare_digest(encoded, self.auth.platform_bridge_token)
+
     def do_GET(self) -> None:
         path = urlparse(self.path).path
         if path == "/health":
@@ -380,6 +534,37 @@ class FactoryAuthHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
+        if path == "/cad-approval/platform":
+            if not self._platform_bridge_allowed():
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "invalid platform bridge"})
+                return
+            body = self._read_json()
+            approved = self.auth.approve_platform_cad(
+                body.get("platformApproval") if body else None,
+                body.get("projectId") if body else None,
+                body.get("requestSha256") if body else None,
+                body.get("evidenceSha256") if body else None,
+            )
+            if approved is None:
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "platform approval rejected"})
+                return
+            token, expires_in = approved
+            self._json(HTTPStatus.OK, {"approvalToken": token, "expiresIn": expires_in})
+            return
+        if path == "/approvals/platform/list":
+            if not self._platform_bridge_allowed():
+                self._json(HTTPStatus.UNAUTHORIZED, {"error": "invalid platform bridge"})
+                return
+            body = self._read_json()
+            approvals = self.auth.list_platform_approvals(
+                body.get("sub") if body else None,
+                body.get("tenant") if body else None,
+            )
+            if approvals is None:
+                self._json(HTTPStatus.BAD_REQUEST, {"error": "invalid platform identity"})
+                return
+            self._json(HTTPStatus.OK, {"approvals": approvals})
+            return
         if path == "/session":
             if not self._origin_allowed():
                 self._json(HTTPStatus.FORBIDDEN, {"error": "origin rejected"})

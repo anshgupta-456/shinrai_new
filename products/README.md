@@ -22,8 +22,9 @@ The four-surface contract is declared by each product manifest and enforced by
 Each product owns `design-edition.json` plus an AI `agentic-chat.json` profile.
 The shared registries validate Shinrai Design branding, local-only Grok Build
 ACP selection, product isolation, safe multi-agent topology, discoverable skill
-packages, deterministic task routing, and complete skill coverage for every
-edition capability.
+packages, exact `SKILL.md` byte attestation, deterministic task routing, pinned
+edition-task projection, and complete skill coverage for every edition
+capability.
 
 ## Products
 

@@ -19,30 +19,21 @@
  * hermes memory provider — because the hermes home is shared across tenants;
  * binding the namespace in Core keeps it tenant-correct.
  */
-import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
 import type { Product } from "./product.ts";
 import { llmComplete } from "./llm.ts";
 import { listMemoryFacts, recall, remember } from "./gbrainClient.ts";
-import { MEMORY_SUMMARY_SIG, buildMessages } from "./prompts.ts";
+import { captureMemoryObservations, consolidateMemoryFabric } from "./memoryFabric.ts";
+import { enqueueMemoryWork } from "./memoryQueue.ts";
 
 const SUMMARIZE_EVERY_TURNS = 6;
 const MAX_TURN_CHARS = 700;
 const GENIUS_TIMEOUT_MS = 60_000;
 const SEMANTIC_RECALL_K = 5;
 
-/** Single-flight low-priority queue. */
-let chain: Promise<void> = Promise.resolve();
-function enqueue(job: () => Promise<void>): void {
-    chain = chain.then(job).catch((err) => {
-        // eslint-disable-next-line no-console
-        console.warn("[memory] job failed (isolated):", err instanceof Error ? err.message : err);
-    });
-}
-
 /** Post-turn hook: schedule a summary refresh when enough new turns landed. */
 export function maybeSummarize(tenant: string, product: Product, chatId: string): void {
-    enqueue(async () => {
+    enqueueMemoryWork(async () => {
         const h = openNs(tenant, product);
         const turns = h.listTurns(chatId);
         if (turns.length === 0) return;
@@ -91,39 +82,37 @@ export function maybeSummarize(tenant: string, product: Product, chatId: string)
         });
         // eslint-disable-next-line no-console
         console.log(`[memory] episodic summary updated (${tenant}/${product}/${chatId} @seq ${lastSeq})`);
-        // Promote the episodic key facts to durable per-(tenant×product) semantic
-        // memory (memory v2 / M-A). The genius already filtered to "facts worth
-        // remembering"; GBrain dedups by content so re-summaries collapse. Tagged
-        // with the source chat so the FE panel can show provenance. Best-effort:
-        // any GBrain failure is isolated and never blocks the episodic write.
-        await rememberFacts(
+        // Persist source-linked candidates before mirroring them. A GBrain outage
+        // leaves them pending for the retry sweep; it never rolls back episodic memory.
+        captureMemoryObservations(
             tenant,
             product,
             keyFacts.map((content) => ({ content, source_ref: `chat:${chatId}` })),
         );
+        await consolidateMemoryFabric(tenant, product);
     });
 }
 
 /**
  * rememberFacts — persist durable semantic facts into the GBrain memory lane
- * (memory v2 / M-A). ns-gated by (tenant, product) on the GBrain side. No-op
- * when grounding is off or there are no facts. Honest-skip: a GBrain failure
- * logs once and returns — semantic memory is additive, never load-bearing.
+ * (memory v2 / M-A). ns-gated by (tenant, product) on the GBrain side.
+ * Returns true only when GBrain acknowledges the write. Honest-skip returns
+ * false — semantic memory is additive, never load-bearing.
  */
 export async function rememberFacts(
     tenant: string,
     product: Product,
     facts: Array<{ content: string; source_ref?: string; fact_id?: string }>,
-): Promise<void> {
+): Promise<boolean> {
     // The clean/clamp (trim, drop-empty, cap 64) stays here — the client just
-    // forwards the facts under the ns. A grounding-off no-op is cheap to keep:
-    // gbrainClient.remember is itself a no-op when SHINRAI_BRAIN_URL is unset.
+    // forwards the facts under the ns. With grounding off, gbrainClient.remember
+    // returns false without attempting a network call.
     const clean = facts
         .map((f) => ({ ...f, content: (f.content ?? "").trim() }))
         .filter((f) => f.content.length > 0)
         .slice(0, 64);
-    if (clean.length === 0) return;
-    await remember(tenant, product, clean);
+    if (clean.length === 0) return false;
+    return remember(tenant, product, clean);
 }
 
 /**

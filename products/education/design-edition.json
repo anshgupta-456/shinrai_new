@@ -5,9 +5,9 @@
   "display_name": "SHINRAI Education",
   "route_base": "/education",
   "agentic_chat_profile": "AI/agentic-chat.json",
-  "approval_authority": "core_moat",
+  "approval_authority": "education-approval-executor",
   "data_namespace": "education",
-  "capabilities": ["assistant", "grading", "exams", "files", "approvals", "knowledge"],
+  "capabilities": ["courses", "artifacts", "assistant", "grading", "exams", "files", "approvals", "knowledge"],
   "activation": "candidate",
-  "compatibility_runtime": "hermes"
+  "compatibility_runtime": "none"
 }

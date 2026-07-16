@@ -6,8 +6,8 @@
  * reconciliation through real `grok agent … stdio` ACP sessions. No external
  * route, credential, or model endpoint is involved.
  *
- * Run after building a Factory-compatible runtime image:
- *   SHINRAI_GROK_E2E_IMAGE=shinrai-factory-grok-runtime-test:b189869 \
+ * Run after building the pinned Shinrai Design Grok Build runtime image:
+ *   SHINRAI_GROK_E2E_IMAGE=shinrai-grok-build:<platform-sha> \
  *     node --test ops/tests/agentic-chat-acp.e2e.mjs
  */
 import assert from "node:assert/strict";
@@ -73,18 +73,16 @@ function runAcpTurn({ network, invocation }) {
   const definitionName = basename(invocation.agent_definition);
   const command = [
     "set -eu",
-    "mkdir -p /tmp/grok/prompts",
-    "cp /usr/share/shinrai-factory-grok/config.toml /tmp/grok/config.toml",
-    "cp /usr/share/shinrai-factory-grok/requirements.toml /tmp/grok/requirements.toml",
-    "cp /usr/share/shinrai-factory-grok/prompts/*.md /tmp/grok/prompts/",
+    "mkdir -p /tmp/grok",
+    "cp /shinrai-e2e/grok-build-e2e-config.toml /tmp/grok/config.toml",
     `cp /shinrai-design/agents/${definitionName} /tmp/grok/agent.md`,
-    "sed -i 's#^definition = .*#definition = \"/tmp/grok/agent.md\"#' /tmp/grok/config.toml",
     "GROK_HOME=/tmp/grok GROK_TELEMETRY_ENABLED=false GROK_FEEDBACK_ENABLED=false exec grok agent --model shinrai-genius stdio",
   ].join("; ");
   return new Promise((resolvePromise, reject) => {
     const child = spawn("docker", [
       "run", "--rm", "--network", network, "-i",
       "--volume", `${join(root, "platforms", "shinrai-design")}:/shinrai-design:ro`,
+      "--volume", `${join(root, "ops", "tests", "fixtures")}:/shinrai-e2e:ro`,
       "--entrypoint", "sh", image, "-lc", command,
     ], { stdio: ["pipe", "pipe", "pipe"] });
     let buffer = "";
@@ -149,7 +147,7 @@ function runAcpTurn({ network, invocation }) {
             `Phase: ${invocation.phase}`,
             `Required task: ${invocation.task_id}`,
             `Required skill: ${invocation.skill_id}`,
-            `Skill digest: ${invocation.skill_digest}`,
+            `Skill digest: ${invocation.skill_sha256}`,
             `Skill instructions:\n${invocation.skill_instructions}`,
             `Evidence: ${JSON.stringify(invocation.input)}`,
             `Review reports: ${JSON.stringify(invocation.review_reports ?? [])}`,
@@ -195,7 +193,7 @@ function runAcpTurn({ network, invocation }) {
 }
 
 test("real Grok ACP sessions execute every Shinrai Design edition mesh over an internal-only bridge", {
-  skip: image ? false : "set SHINRAI_GROK_E2E_IMAGE to a built Factory Grok runtime image",
+  skip: image ? false : "set SHINRAI_GROK_E2E_IMAGE to the built Shinrai Design Grok Build runtime image",
 }, async () => {
   const network = `shinrai-agentic-e2e-${process.pid}-${Date.now()}`;
   let mockId = null;
@@ -204,7 +202,7 @@ test("real Grok ACP sessions execute every Shinrai Design edition mesh over an i
     const networkInfo = JSON.parse(await docker(["network", "inspect", network]));
     assert.equal(networkInfo[0]?.Internal, true);
     mockId = await docker([
-      "run", "-d", "--rm", "--network", network, "--network-alias", "factory-llm-proxy",
+      "run", "-d", "--rm", "--network", network, "--network-alias", "shinrai-genius-e2e",
       "--entrypoint", "node", image, "-e", MOCK_MODEL_SERVER,
     ]);
 
@@ -259,7 +257,7 @@ test("real Grok ACP sessions execute every Shinrai Design edition mesh over an i
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line));
-    assert.equal(taskCount, 10);
+    assert.equal(taskCount, 13);
     assert.ok(requests.length >= taskCount * 3);
     assert.ok(requests.every((request) => request.method === "POST" && request.url === "/v1/chat/completions"));
     assert.ok(

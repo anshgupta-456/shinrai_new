@@ -1,0 +1,4 @@
+interface:
+  display_name: "Shinrai Drawing Reconstruction"
+  short_description: "Reconstruct drawings with source-linked evidence"
+  default_prompt: "Use $shinrai-drawing-reconstruction to reconstruct this drawing package as an evidence-linked editable review."

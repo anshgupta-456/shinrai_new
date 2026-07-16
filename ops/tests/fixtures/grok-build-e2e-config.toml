@@ -1,0 +1,55 @@
+[cli]
+auto_update = false
+use_leader = false
+
+[models]
+default = "shinrai-genius"
+allowed_models = ["shinrai-genius"]
+web_search = "shinrai-genius"
+session_summary = "shinrai-genius"
+image_description = "shinrai-genius"
+prompt_suggestion = "shinrai-genius"
+max_completion_tokens = 16384
+inference_idle_timeout_secs = 600
+stream_tool_calls = true
+
+[agent]
+definition = "/tmp/grok/agent.md"
+
+[model.shinrai-genius]
+model = "shinrai-genius"
+base_url = "http://shinrai-genius-e2e:8080/v1"
+name = "Shinrai Design ACP acceptance"
+api_key = "shinrai-internal-e2e-only"
+api_backend = "chat_completions"
+context_window = 131072
+max_completion_tokens = 16384
+stream_tool_calls = true
+
+[features]
+telemetry = false
+feedback = false
+managed_config = false
+remote_fetch = false
+codebase_indexing = false
+lsp_tools = false
+tool_search = false
+web_fetch = false
+backend_tools = false
+
+[session]
+load_envrc = false
+auto_compact_threshold_percent = 85
+
+[memory]
+enabled = false
+
+[tools]
+respect_gitignore = true
+
+[ui]
+default_selected_permission = "reject"
+remember_tool_approvals = false
+
+[subagents]
+enabled = false

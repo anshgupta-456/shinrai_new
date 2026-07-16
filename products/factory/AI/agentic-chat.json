@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "product": "factory",
   "runtime": {
     "adapter": "grok-build",
@@ -10,26 +10,48 @@
   },
   "skills": {
     "selection": "deterministic_explicit",
-    "default_task": "coordinate-work",
+    "default_task": "compose-workspace",
     "task_routes": [
       {
+        "task": "compose-workspace",
+        "skill": "platforms/shinrai-design/skills/shinrai-compose-factory-workspace/SKILL.md",
+        "skill_sha256": "sha256:727921104e25593f63ac2fe35cb8d350019bc54a7e9fc868b1476da718311968",
+        "edition_tasks": ["workspace_artifact"],
+        "capabilities": ["projects", "artifacts"]
+      },
+      {
         "task": "coordinate-work",
-        "skill": "platforms/shinrai-design/skills/shinrai-coordinate-factory-work/SKILL.md",
+        "skill": "platforms/shinrai-design/skills/shinrai-factory-orchestrator/SKILL.md",
+        "skill_sha256": "sha256:9335ce923e56f5e542b32686c9a38e3233f5beae5c09e938722a6d915341c9f2",
+        "edition_tasks": ["knowledge_query"],
+        "capabilities": ["assistant"]
+      },
+      {
+        "task": "memory-consolidate",
+        "skill": "platforms/shinrai-design/skills/shinrai-consolidate-factory-memory/SKILL.md",
+        "skill_sha256": "sha256:2939f225507cd7bfc9b49f906735dc1954a56c36a31390fa81f49a5309738047",
+        "edition_tasks": ["memory_consolidate"],
         "capabilities": ["assistant"]
       },
       {
         "task": "reconstruct-drawing",
-        "skill": "platforms/shinrai-design/skills/shinrai-reconstruct-factory-drawings/SKILL.md",
+        "skill": "platforms/shinrai-design/skills/shinrai-drawing-reconstruction/SKILL.md",
+        "skill_sha256": "sha256:1ba1a2fbd9095ee0dbc45f6382b08b3e08195fca76834dfdff482cdf30713876",
+        "edition_tasks": ["drawing_reconstruct"],
         "capabilities": ["drawing-review", "evidence"]
       },
       {
         "task": "review-engineering",
-        "skill": "platforms/shinrai-design/skills/shinrai-review-factory-engineering/SKILL.md",
+        "skill": "platforms/shinrai-design/skills/shinrai-engineering-review/SKILL.md",
+        "skill_sha256": "sha256:fbf91c37f879c6637095d0fea2769b54cb1b9df8e0fc2a83d8d0703793c81c1c",
+        "edition_tasks": ["engineering_review"],
         "capabilities": ["engineering-review", "evidence"]
       },
       {
         "task": "author-cad-request",
-        "skill": "platforms/shinrai-design/skills/shinrai-author-factory-cad-request/SKILL.md",
+        "skill": "platforms/shinrai-design/skills/shinrai-parametric-cad/SKILL.md",
+        "skill_sha256": "sha256:16974e545d36a03dffdd55ffde090b2c1fe6387fc400ff036d50780265c29aa3",
+        "edition_tasks": ["cad_request"],
         "capabilities": ["cad"]
       }
     ]
@@ -58,6 +80,6 @@
     "external_mcp": false,
     "remote_fetch": false,
     "web_research": false,
-    "approval_authority": "factory_signer"
+    "approval_authority": "factory-approval-signer"
   }
 }

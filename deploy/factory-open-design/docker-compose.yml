@@ -4,6 +4,10 @@ name: shinrai-factory-open-design
 networks:
   factory-open-design-net:
     internal: true
+  # Carries only Caddy authentication subrequests and the platform CAD bridge.
+  # The stateless platform edge never joins the application/RAG/model network.
+  factory-auth-edge-net:
+    internal: true
   factory-ai-net:
     internal: true
   # The mail daemon is the sole Factory process with outbound connectivity.
@@ -13,6 +17,11 @@ networks:
   factory-mail-egress:
   factory-edge-egress:
     name: shinrai-factory-edge
+  # Joined only when the umbrella `platform-sso` profile is explicitly
+  # enabled. No Factory data, model, GBrain, mail, or signer service joins it.
+  factory-identity-net:
+    external: true
+    name: ${SHINRAI_PLATFORM_IDENTITY_NETWORK:-shinrai-platform-identity-net}
 
 volumes:
   factory-open-design-data:
@@ -39,10 +48,14 @@ services:
       args:
         OPEN_DESIGN_UPSTREAM_IMAGE: shinrai-factory-open-design-upstream:4567a0d
         GROK_BUILD_RUST_IMAGE: docker.io/library/rust:1.92-alpine3.21
-        GROK_BUILD_REF: b189869b7755d2b482969acf6c92da3ecfeffd36
-        OPENCODE_VERSION: 1.17.18
-        NPM_VERSION: 12.0.1
-    image: shinrai-factory-open-design:4567a0d-grokb189869-opencode1.17.18-shinrai32
+        GROK_BUILD_REF: c68e39f60462f28d9be5e683d9cbe2c57b1a5027
+        SHINRAI_FACTORY_ROOT_SHA: ${SHINRAI_FACTORY_ROOT_SHA:?set immutable Factory root SHA}
+        SHINRAI_FACTORY_PATCH_STACK_SHA256: ${SHINRAI_FACTORY_PATCH_STACK_SHA256:?set immutable Factory patch-stack digest}
+        SHINRAI_FACTORY_PATCH_STACK_ORDER: ${SHINRAI_FACTORY_PATCH_STACK_ORDER:?set immutable Factory patch-stack order}
+        SHINRAI_FACTORY_GROK_BUILD_SOURCE_REVISION: ${SHINRAI_FACTORY_GROK_BUILD_SOURCE_REVISION:?set immutable Factory Grok Build revision}
+        SHINRAI_FACTORY_MODEL_ALIAS: ${SHINRAI_FACTORY_MODEL_ALIAS:?set immutable Factory model alias}
+        SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST: ${SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST:?set immutable Factory model artifact digest}
+    image: shinrai-factory-design:4567a0d-grokc68e39f-shinrai33
     container_name: shinrai-factory-open-design
     restart: unless-stopped
     networks: [factory-open-design-net]
@@ -56,9 +69,6 @@ services:
       OD_ALLOWED_ORIGINS: ${OPEN_DESIGN_ALLOWED_ORIGINS:?set OPEN_DESIGN_ALLOWED_ORIGINS}
       OD_API_TOKEN: ${OD_API_TOKEN:?set OD_API_TOKEN}
       OD_ALLOWED_INTERNAL_HOSTS: factory-llm-proxy
-      OPENCODE_AUTO_SHARE: "false"
-      OPENCODE_DISABLE_AUTOUPDATE: "true"
-      OPENCODE_DISABLE_MODELS_FETCH: "true"
       GROK_TELEMETRY_ENABLED: "false"
       GROK_FEEDBACK_ENABLED: "false"
       GROK_RESPECT_GITIGNORE: "1"
@@ -71,8 +81,6 @@ services:
       FACTORY_CAD_URL: http://factory-cad-executor:7470
       FACTORY_CAD_EXECUTOR_TOKEN: ${FACTORY_CAD_EXECUTOR_TOKEN:?set FACTORY_CAD_EXECUTOR_TOKEN}
       FACTORY_GENIUS_URL: http://factory-llm-proxy:8080/v1
-      OPENCODE_CONFIG_CONTENT: >-
-        {"model":"shinrai/shinrai-genius","small_model":"shinrai/shinrai-genius","share":"disabled","autoupdate":false,"enabled_providers":["shinrai"],"provider":{"shinrai":{"npm":"@ai-sdk/openai-compatible","name":"SHINRAI Factory Local","options":{"baseURL":"http://factory-llm-proxy:8080/v1","apiKey":"factory-local-on-prem"},"models":{"shinrai-genius":{"name":"SHINRAI Factory Engineering","modalities":{"input":["text","image"],"output":["text"]},"options":{"cache_prompt":true},"limit":{"context":131072,"output":16384}}}}},"permission":{"task":"deny","webfetch":"deny","websearch":"deny"}}
     volumes:
       - factory-open-design-data:/app/.od
       - ${FACTORY_CORPUS_HOST_ROOT:?set FACTORY_CORPUS_HOST_ROOT}:/factory-corpus:ro
@@ -99,7 +107,7 @@ services:
     image: shinrai-factory-auth-gateway:2
     container_name: shinrai-factory-auth-gateway
     restart: unless-stopped
-    networks: [factory-open-design-net]
+    networks: [factory-open-design-net, factory-auth-edge-net]
     environment:
       FACTORY_AUTH_PORT: "7461"
       FACTORY_AUTH_DATA_DIR: /data
@@ -107,6 +115,7 @@ services:
       FACTORY_AUTH_OPERATOR_PASSWORD_FILE: /run/secrets/factory/operator-password
       FACTORY_AUTH_SIGNING_KEY_FILE: /run/secrets/factory/session-signing-key
       FACTORY_CAD_APPROVAL_SIGNING_KEY_FILE: /run/secrets/factory/cad-approval-signing-key
+      FACTORY_PLATFORM_CAD_BRIDGE_TOKEN_FILE: /run/secrets/factory/platform-cad-bridge-token
       FACTORY_CAD_VERIFY_TOKEN: ${FACTORY_CAD_VERIFY_TOKEN:?set FACTORY_CAD_VERIFY_TOKEN}
       FACTORY_AUTH_ORIGIN: ${FACTORY_AUTH_ORIGIN:?set FACTORY_AUTH_ORIGIN}
       # Engineering review and on-prem genius turns can exceed 15 minutes.
@@ -126,6 +135,41 @@ services:
     pids_limit: 64
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7461/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  factory-platform-edge:
+    profiles: [platform-sso]
+    build: {context: ./platform-edge, dockerfile: Dockerfile}
+    image: shinrai-factory-platform-edge:1
+    container_name: shinrai-factory-platform-edge
+    restart: unless-stopped
+    networks: [factory-auth-edge-net, factory-identity-net]
+    environment:
+      FACTORY_PLATFORM_EDGE_PORT: "7462"
+      FACTORY_PLATFORM_ASSERTION_PUBLIC_KEY_FILE: /run/secrets/platform/assertion-public-key
+      FACTORY_PLATFORM_CAD_BRIDGE_TOKEN_FILE: /run/secrets/factory/platform-cad-bridge-token
+      FACTORY_PLATFORM_RECONFIRM_URL: ${FACTORY_PLATFORM_RECONFIRM_URL:-http://shinrai-identity-gateway:8080/auth/factory/reconfirm}
+      FACTORY_PLATFORM_CAD_BRIDGE_URL: http://factory-auth-gateway:7461/cad-approval/platform
+      FACTORY_PLATFORM_APPROVAL_LIST_URL: http://factory-auth-gateway:7461/approvals/platform/list
+      # The umbrella origin is intentionally independent from the standalone
+      # Factory hostname accepted by the local-operator gateway.
+      FACTORY_PLATFORM_ORIGIN: ${FACTORY_PLATFORM_ORIGIN:-https://shinrai.shristyverse.com}
+    volumes:
+      - ${FACTORY_PLATFORM_ASSERTION_PUBLIC_KEY_FILE:?set platform assertion public key file}:/run/secrets/platform/assertion-public-key:ro
+      - ${FACTORY_AUTH_SECRETS_DIR:?set FACTORY_AUTH_SECRETS_DIR}/platform-cad-bridge-token:/run/secrets/factory/platform-cad-bridge-token:ro
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    mem_limit: 96m
+    pids_limit: 64
+    depends_on:
+      factory-auth-gateway: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7462/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -167,7 +211,11 @@ services:
     restart: unless-stopped
     # Only this reverse proxy meets the umbrella edge. The Factory application,
     # auth, data, RAG, model, and CAD services remain on internal networks.
-    networks: [factory-open-design-net, factory-edge-egress]
+    networks:
+      factory-open-design-net:
+      factory-auth-edge-net:
+      factory-edge-egress:
+        aliases: [shinrai-factory-edition]
     ports: ["127.0.0.1:${OPEN_DESIGN_PROXY_PORT:-7457}:7457"]
     environment:
       OD_API_TOKEN: "${OD_API_TOKEN:?set OD_API_TOKEN}"
@@ -258,9 +306,12 @@ services:
     volumes: ["${FACTORY_MODEL_ROOT:?set FACTORY_MODEL_ROOT}:/models:ro"]
     command: >-
       -m ${FACTORY_GENIUS_MODEL_PATH:?set FACTORY_GENIUS_MODEL_PATH} --mmproj ${FACTORY_GENIUS_MMPROJ_PATH:?set FACTORY_GENIUS_MMPROJ_PATH}
-      --alias shinrai-genius -ngl 999 -fa on -c ${FACTORY_GENIUS_CONTEXT:-131072} -np ${FACTORY_GENIUS_PARALLEL:-1} --kv-unified --swa-full
-      -ctk ${FACTORY_GENIUS_CACHE_TYPE_K:-q8_0} -ctv ${FACTORY_GENIUS_CACHE_TYPE_V:-q4_0} -b 2048 -ub 512 --cache-reuse 256
-      --reasoning-budget ${FACTORY_GENIUS_REASONING_BUDGET:-1024} --jinja --metrics --slots -t 6 -tb 6 --host 0.0.0.0 --port 8080
+      --alias shinrai-genius -ngl 999 -fa on -c 262144 -np 1 --kv-unified
+      -ctk turbo4 -ctv turbo4 -b 2048 -ub 512 --cache-reuse 256
+      --reasoning-budget -1 --jinja --temp 1.0 --top-p 0.95 --top-k 64
+      --chat-template-file ${FACTORY_GENIUS_CHAT_TEMPLATE_PATH:?set FACTORY_GENIUS_CHAT_TEMPLATE_PATH}
+      --image-max-tokens 1120 --offline --no-ui
+      --metrics --slots -t 6 -tb 6 --host 0.0.0.0 --port 8080
     read_only: true
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
@@ -283,7 +334,7 @@ services:
     volumes: ["${FACTORY_MODEL_ROOT:?set FACTORY_MODEL_ROOT}:/models:ro"]
     command: >-
       -m ${FACTORY_EMBED_MODEL_PATH:?set FACTORY_EMBED_MODEL_PATH} --alias bge-m3 --embedding --pooling cls
-      -c 8192 -ub 8192 -ngl 999 -np 2 -t 4 --host 0.0.0.0 --port 8080
+      -c 8192 -ub 8192 -ngl 999 -np 2 -t 4 --offline --no-ui --host 0.0.0.0 --port 8080
     read_only: true
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
@@ -306,7 +357,7 @@ services:
     volumes: ["${FACTORY_MODEL_ROOT:?set FACTORY_MODEL_ROOT}:/models:ro"]
     command: >-
       -m ${FACTORY_RERANK_MODEL_PATH:?set FACTORY_RERANK_MODEL_PATH} --alias bge-reranker-v2-m3 --rerank
-      -c 8192 -ub 8192 -ngl 999 -t 4 --host 0.0.0.0 --port 8080
+      -c 8192 -ub 8192 -ngl 999 -t 4 --offline --no-ui --host 0.0.0.0 --port 8080
     read_only: true
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]

@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "product": "replace-with-product-id",
   "runtime": {
     "adapter": "grok-build",
@@ -15,6 +15,8 @@
       {
         "task": "replace-with-default-task",
         "skill": "platforms/shinrai-design/skills/replace-with-skill-name/SKILL.md",
+        "skill_sha256": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "edition_tasks": ["replace_with_edition_task"],
         "capabilities": ["replace-with-capability"]
       }
     ]
@@ -43,6 +45,6 @@
     "external_mcp": false,
     "remote_fetch": false,
     "web_research": false,
-    "approval_authority": "core_moat"
+    "approval_authority": "replace-with-product-id-approval-executor"
   }
 }

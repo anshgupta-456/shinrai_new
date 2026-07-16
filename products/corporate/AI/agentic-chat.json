@@ -1,5 +1,5 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "product": "corporate",
   "runtime": {
     "adapter": "grok-build",
@@ -10,21 +10,41 @@
   },
   "skills": {
     "selection": "deterministic_explicit",
-    "default_task": "ground-knowledge",
+    "default_task": "compose-workspace",
     "task_routes": [
+      {
+        "task": "compose-workspace",
+        "skill": "platforms/shinrai-design/skills/shinrai-compose-corporate-workspace/SKILL.md",
+        "skill_sha256": "sha256:d5f77fdcf2be322c03598e658484e4135f1bbb59dfe9859cf5b6c62defc1dfd8",
+        "edition_tasks": ["workspace_artifact"],
+        "capabilities": ["projects", "artifacts"]
+      },
       {
         "task": "ground-knowledge",
         "skill": "platforms/shinrai-design/skills/shinrai-ground-corporate-knowledge/SKILL.md",
+        "skill_sha256": "sha256:1f7daf2f68b725b095b4db892169f978cf2b8d2ef501bae524ae4ad6f43388d8",
+        "edition_tasks": ["knowledge_query"],
         "capabilities": ["assistant", "files", "knowledge"]
+      },
+      {
+        "task": "memory-consolidate",
+        "skill": "platforms/shinrai-design/skills/shinrai-consolidate-corporate-memory/SKILL.md",
+        "skill_sha256": "sha256:d1be451c19313767c46747fe83e74ff4409d28eea589dcaf7704da4d6d8b63a3",
+        "edition_tasks": ["memory_consolidate"],
+        "capabilities": ["assistant", "knowledge"]
       },
       {
         "task": "draft-communications",
         "skill": "platforms/shinrai-design/skills/shinrai-draft-corporate-actions/SKILL.md",
+        "skill_sha256": "sha256:9b50b85178c6d98bc87375a6d838fbd78147b7964a7f8e38a47a0dbcf269cf29",
+        "edition_tasks": ["mail_triage", "mail_draft", "calendar_plan", "event_draft"],
         "capabilities": ["email", "calendar", "approvals"]
       },
       {
         "task": "prepare-meetings",
         "skill": "platforms/shinrai-design/skills/shinrai-prepare-corporate-meetings/SKILL.md",
+        "skill_sha256": "sha256:d4832d28226222ad472bdd107620c87cd96f96289bfeb001ac64d5105641bc32",
+        "edition_tasks": ["meeting_summary", "meeting_minutes_draft"],
         "capabilities": ["meetings", "approvals"]
       }
     ]
@@ -53,6 +73,6 @@
     "external_mcp": false,
     "remote_fetch": false,
     "web_research": false,
-    "approval_authority": "core_moat"
+    "approval_authority": "corporate-approval-executor"
   }
 }

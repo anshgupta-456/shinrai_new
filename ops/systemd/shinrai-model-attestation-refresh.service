@@ -1,0 +1,27 @@
+[Unit]
+Description=Refresh the signed Shinrai model runtime lease
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+User=dev
+Group=dev
+SupplementaryGroups=docker
+WorkingDirectory=/home/dev/projects/shinrai-ws
+ExecStart=/usr/bin/env bash /home/dev/projects/shinrai-ws/ops/ws-model-runtime-attestation-refresh.sh
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/home/dev/.shinrai/model-attestation
+
+[Install]
+WantedBy=default.target

@@ -1,15 +1,6 @@
 ---
 name: shinrai-drawing-reconstruction
-description: Reconstruct scanned or handwritten engineering documents as evidence-linked, editable review artifacts.
-triggers:
-  - "reconstruct drawing"
-  - "drawing review"
-  - "dimension extraction"
-  - "図面再現"
-  - "寸法抽出"
-od:
-  mode: prototype
-  category: factory-engineering
+description: Reconstruct scanned or handwritten engineering documents as evidence-linked, editable review artifacts. Use for reconstruct drawing, drawing review, dimension extraction, 図面再現, and 寸法抽出 requests before engineering review or CAD authoring.
 ---
 
 # SHINRAI Drawing Reconstruction

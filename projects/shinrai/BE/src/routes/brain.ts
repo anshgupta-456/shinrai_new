@@ -7,7 +7,9 @@
  */
 import { Router } from "express";
 import { productOf, requireAuth, tenantOf } from "../middleware/auth.ts";
-import { brainBaseUrl, listMemory, searchRaw } from "../lib/gbrainClient.ts";
+import { brainBaseUrl, forgetMemoryFact, listMemory, searchRaw } from "../lib/gbrainClient.ts";
+import { scheduleMemoryConsolidation } from "../lib/memoryFabric.ts";
+import { openNs } from "../lib/nsDb.ts";
 
 const MAX_QUERY_CHARS = 2000;
 
@@ -62,6 +64,45 @@ export function brainRouter(): Router {
                 ? { error: "brain_upstream_failed", status: out.status }
                 : { error: "brain_upstream_failed" },
         );
+    });
+
+    // Candidate ledger inspection. The verified principal owns the namespace;
+    // neither tenant nor product can be supplied by the browser.
+    router.get("/brain/memory/observations", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        res.setHeader("Cache-Control", "no-store");
+        res.json({ observations: openNs(tenantOf(res), product).listMemoryObservations(undefined, 100) });
+    });
+
+    // A manual nudge only processes persisted source-linked candidates; it never
+    // accepts a browser-supplied memory body.
+    router.post("/brain/memory/consolidate", requireAuth, (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        scheduleMemoryConsolidation(tenantOf(res), product);
+        res.status(202).json({ accepted: true });
+    });
+
+    router.delete("/brain/memory/:factId", requireAuth, async (req, res) => {
+        const product = productOf(req, res);
+        if (product === null) return;
+        const factId = req.params.factId;
+        if (typeof factId !== "string" || !factId.trim() || factId.length > 256) {
+            res.status(400).json({ error: "bad_request", message: "fact_id required (≤256 chars)" });
+            return;
+        }
+        const forgotten = await forgetMemoryFact(tenantOf(res), product, factId);
+        if (forgotten === null) {
+            res.status(503).json({ error: "brain_unavailable" });
+            return;
+        }
+        if (!forgotten) {
+            res.status(404).json({ error: "not_found" });
+            return;
+        }
+        openNs(tenantOf(res), product).markMemoryObservationForgotten(factId);
+        res.status(204).end();
     });
 
     return router;

@@ -19,16 +19,16 @@ output is advisory and cannot approve, send, grade, publish, export, or release.
 Every agent profile maps each declared capability to an explicit task skill
 under `skills/`. Automatic discovery is disabled: the adapter selects exactly
 one declared task and injects its validated `SKILL.md` into the reviewers and
-primary. Corporate owns three skills, Education owns three, and Factory owns
-four. Edition validation fails when any capability lacks skill coverage.
+primary. Corporate owns four skills, Education owns four, and Factory owns
+five. Edition validation fails when any capability lacks skill coverage.
 
-Corporate and Education remain `candidate` editions until their existing
+Corporate and Education remain `candidate` editions until their replacement
 workflow APIs, session history, GBrain retrieval, and approval loops pass live
-browser acceptance through this shell. Their Hermes integration is a temporary
-compatibility runtime, not the future primary agent.
+browser acceptance through this shell. Stopped legacy services are rollback
+state outside Shinrai Design and are not valid compatibility engines.
 
-Factory is the first active edition. Its OpenCode runtime remains an explicit
-recovery adapter while Grok Build is the primary ACP agent.
+Factory is the first active edition. Grok Build over ACP is its sole declared
+agent engine; the accepted drawing, evidence, and CAD workflow remains intact.
 
 Private source provenance and license records are retained outside public
 edition contracts. They must never be used as product or UI branding.

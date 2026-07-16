@@ -642,6 +642,11 @@ test("maybeSummarize fires the genius at exactly 6 turns (boundary) and persists
     assert.ok(rCall, "key facts should be promoted to GBrain");
     assert.equal(rCall.body.facts.length, 2);
     assert.equal(rCall.body.facts[0].source_ref, `chat:${chat}`);
+    // Fabric writes its canonical candidate ledger before the GBrain mirror.
+    const observations = getDb().open(tenant, "corporate").listMemoryObservations();
+    assert.equal(observations.length, 2);
+    assert.ok(observations.every((row) => row.state === "consolidated"));
+    assert.ok(observations.every((row) => row.source_ref === `chat:${chat}`));
     assert.ok(logs.some((l) => l.includes("episodic summary updated")));
 });
 

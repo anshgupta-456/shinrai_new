@@ -6,19 +6,23 @@
  * profile declares its model route, bounded review topology, agent definitions,
  * and non-negotiable product boundary policy in one place.
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-export const AGENTIC_CHAT_PROFILE_VERSION = 1;
+export const AGENTIC_CHAT_PROFILE_VERSION = 2;
 export const SUPPORTED_ADAPTERS = new Set(["grok-build"]);
 export const SUPPORTED_TRANSPORTS = new Set(["acp"]);
 export const SUPPORTED_TOPOLOGIES = new Set(["persona_handoff", "bounded_review"]);
 export const MAX_PARALLEL_REVIEWERS = 2;
 export const MAX_REVIEW_REPORT_CHARS = 12_000;
 const TASK_ID = /^[a-z][a-z0-9-]{0,47}$/u;
+const EDITION_TASK_ID = /^[a-z][a-z0-9_]{0,63}$/u;
 const CAPABILITY_ID = /^[a-z][a-z0-9-]{0,47}$/u;
+const SHA256_DIGEST = /^sha256:[a-f0-9]{64}$/u;
+const MAX_SKILL_PACKAGE_FILES = 1_024;
+const MAX_SKILL_PACKAGE_BYTES = 64 * 1024 * 1024;
 export const SUPPORTED_REVIEW_TRIGGERS = new Set([
   "assessment",
   "evidence_conflict",
@@ -32,6 +36,20 @@ function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function deepFreeze(value) {
+  if (!value || typeof value !== "object" || Object.isFrozen(value)) return value;
+  for (const child of Object.values(value)) deepFreeze(child);
+  return Object.freeze(value);
+}
+
+function immutableInput(value) {
+  try {
+    return deepFreeze(structuredClone(isRecord(value) ? value : {}));
+  } catch {
+    throw new Error("agent input must be structured-clone compatible");
+  }
+}
+
 function asString(value) {
   return typeof value === "string" ? value.trim() : "";
 }
@@ -42,6 +60,64 @@ function readJson(path) {
   } catch (error) {
     throw new Error(`cannot read JSON ${path}: ${error instanceof Error ? error.message : String(error)}`);
   }
+}
+
+/** SHA-256 of the exact bytes supplied to an agent as SKILL.md instructions. */
+export function exactSkillSha256(value) {
+  return `sha256:${createHash("sha256").update(value).digest("hex")}`;
+}
+
+function lexicalCompare(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/** Deterministically attest the complete immutable skill package. */
+export function inspectSkillPackageSync(skillDirectory) {
+  const configuredRoot = resolve(skillDirectory);
+  const rootStat = lstatSync(configuredRoot);
+  if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+    throw new Error(`skill package root must be a real directory: ${configuredRoot}`);
+  }
+  const root = realpathSync(configuredRoot);
+  const files = [];
+  const walk = (directory) => {
+    for (const entry of readdirSync(directory, { withFileTypes: true }).sort((left, right) => lexicalCompare(left.name, right.name))) {
+      const path = join(directory, entry.name);
+      const stat = lstatSync(path);
+      if (entry.isSymbolicLink() || stat.isSymbolicLink()) throw new Error(`skill package contains a symlink: ${path}`);
+      if (entry.isDirectory() && stat.isDirectory()) {
+        const resolvedDirectory = realpathSync(path);
+        if (relative(root, resolvedDirectory).startsWith("..")) throw new Error(`skill package directory escapes its root: ${path}`);
+        walk(resolvedDirectory);
+        continue;
+      }
+      if (!entry.isFile() || !stat.isFile()) throw new Error(`skill package contains a non-regular file: ${path}`);
+      files.push(path);
+      if (files.length > MAX_SKILL_PACKAGE_FILES) throw new Error(`skill package exceeds ${MAX_SKILL_PACKAGE_FILES} files`);
+    }
+  };
+  walk(root);
+  if (files.length === 0) throw new Error("skill package is empty");
+
+  let totalBytes = 0;
+  let documentBytes;
+  const hash = createHash("sha256");
+  for (const path of files.sort((left, right) => lexicalCompare(relative(root, left), relative(root, right)))) {
+    const relativePath = relative(root, path).replaceAll("\\", "/");
+    const bytes = readFileSync(path);
+    totalBytes += bytes.length;
+    if (totalBytes > MAX_SKILL_PACKAGE_BYTES) throw new Error(`skill package exceeds ${MAX_SKILL_PACKAGE_BYTES} bytes`);
+    hash.update(relativePath);
+    hash.update("\0");
+    hash.update(bytes);
+    hash.update("\0");
+    if (relativePath === "SKILL.md") documentBytes = bytes;
+  }
+  if (!documentBytes) throw new Error("skill package is missing SKILL.md");
+  return Object.freeze({
+    skill_sha256: exactSkillSha256(documentBytes),
+    skill_package_sha256: `sha256:${hash.digest("hex")}`,
+  });
 }
 
 function isSafeRelativePath(value) {
@@ -158,6 +234,7 @@ export function validateAgenticChatProfile(profile, expectedProduct) {
       errors.push("skills.task_routes must be a non-empty array");
     } else {
       const taskIds = new Set();
+      const editionTaskIds = new Set();
       for (const route of routes) {
         if (!isRecord(route)) {
           errors.push("every skill task route must be an object");
@@ -169,6 +246,24 @@ export function validateAgenticChatProfile(profile, expectedProduct) {
         taskIds.add(task);
         if (!isSafeRelativePath(route.skill) || !route.skill.endsWith("/SKILL.md")) {
           errors.push(`skill task ${JSON.stringify(task)} needs a safe SKILL.md path`);
+        }
+        if (!SHA256_DIGEST.test(asString(route.skill_sha256))) {
+          errors.push(`skill task ${JSON.stringify(task)} needs an exact skill_sha256 digest`);
+        }
+        if (!Array.isArray(route.edition_tasks) || route.edition_tasks.length === 0) {
+          errors.push(`skill task ${JSON.stringify(task)} needs edition_tasks`);
+        } else if (
+          new Set(route.edition_tasks).size !== route.edition_tasks.length
+          || route.edition_tasks.some((item) => !EDITION_TASK_ID.test(item))
+        ) {
+          errors.push(`skill task ${JSON.stringify(task)} edition_tasks must be unique safe manifest task ids`);
+        } else {
+          for (const editionTask of route.edition_tasks) {
+            if (editionTaskIds.has(editionTask)) {
+              errors.push(`edition task ${JSON.stringify(editionTask)} is mapped by more than one root task route`);
+            }
+            editionTaskIds.add(editionTask);
+          }
         }
         if (!Array.isArray(route.capabilities) || route.capabilities.length === 0) {
           errors.push(`skill task ${JSON.stringify(task)} needs capabilities`);
@@ -194,8 +289,8 @@ export function validateAgenticChatProfile(profile, expectedProduct) {
         errors.push(`boundaries.${field} must be false or policy_gated`);
       }
     }
-    if (!["core_moat", "factory_signer"].includes(boundaries.approval_authority)) {
-      errors.push("boundaries.approval_authority must be core_moat or factory_signer");
+    if (!/^[a-z][a-z0-9-]{2,63}$/u.test(asString(boundaries.approval_authority))) {
+      errors.push("boundaries.approval_authority must be a safe product authority id");
     }
   }
 
@@ -315,6 +410,12 @@ export function loadProductAgentProfiles(root, { product } = {}) {
       if (skillErrors.length) {
         throw new Error(`${profilePath}: invalid skill ${route.skill}: ${skillErrors.join("; ")}`);
       }
+      const actualSkillSha256 = exactSkillSha256(readFileSync(skillPath));
+      if (actualSkillSha256 !== route.skill_sha256) {
+        throw new Error(
+          `${profilePath}: skill digest mismatch for ${route.skill}: expected ${route.skill_sha256}, got ${actualSkillSha256}`,
+        );
+      }
     }
     entries.push(Object.freeze({ product: productId, manifestPath, profilePath, manifest, profile }));
   }
@@ -333,8 +434,146 @@ export function planAgentTask(profile, input) {
     task_id: route.task,
     skill_id: basename(dirname(route.skill)),
     skill_path: route.skill,
+    skill_sha256: route.skill_sha256,
+    edition_tasks: Object.freeze([...route.edition_tasks]),
     capabilities: Object.freeze([...route.capabilities]),
   });
+}
+
+/**
+ * Enforce the explicit many-edition-tasks-to-one-root-route projection.
+ * Edition manifests carry both the exact SKILL.md digest and a separate
+ * package digest; only the exact digest may authorize agent instructions.
+ */
+export function validateEditionTaskSkillParity(profile, edition, expectedProduct = asString(profile?.product)) {
+  const errors = [];
+  if (!isRecord(edition)) return ["edition manifest must be an object"];
+  if (edition.manifest_version !== 2) errors.push("edition manifest_version must be 2");
+  if (asString(edition.edition_id) !== expectedProduct) {
+    errors.push(`edition_id must be ${JSON.stringify(expectedProduct)}`);
+  }
+  if (asString(edition.approval_authority) !== asString(profile?.boundaries?.approval_authority)) {
+    errors.push("edition approval_authority must equal the root agent profile authority");
+  }
+  if (!isRecord(edition.task_skills)) {
+    errors.push("edition task_skills must be an object");
+    return errors;
+  }
+
+  const mappedEditionTasks = new Set();
+  for (const route of profile?.skills?.task_routes ?? []) {
+    const skillId = basename(dirname(route.skill));
+    for (const taskId of route.edition_tasks ?? []) {
+      if (mappedEditionTasks.has(taskId)) {
+        errors.push(`edition task ${JSON.stringify(taskId)} is mapped more than once`);
+        continue;
+      }
+      mappedEditionTasks.add(taskId);
+      const binding = edition.task_skills[taskId];
+      if (!isRecord(binding)) {
+        errors.push(`root task ${JSON.stringify(route.task)} maps missing edition task ${JSON.stringify(taskId)}`);
+        continue;
+      }
+      if (binding.id !== skillId) {
+        errors.push(
+          `edition task ${JSON.stringify(taskId)} skill id ${JSON.stringify(binding.id)} != root ${JSON.stringify(skillId)}`,
+        );
+      }
+      if (!SHA256_DIGEST.test(asString(binding.skill_sha256))) {
+        errors.push(`edition task ${JSON.stringify(taskId)} needs exact skill_sha256`);
+      } else if (binding.skill_sha256 !== route.skill_sha256) {
+        errors.push(
+          `edition task ${JSON.stringify(taskId)} skill_sha256 ${binding.skill_sha256} != root ${route.skill_sha256}`,
+        );
+      }
+      if (!SHA256_DIGEST.test(asString(binding.skill_package_sha256))) {
+        errors.push(`edition task ${JSON.stringify(taskId)} needs skill_package_sha256`);
+      }
+      if (Object.hasOwn(binding, "sha256") || Object.hasOwn(binding, "package_sha256")) {
+        errors.push(`edition task ${JSON.stringify(taskId)} uses an ambiguous legacy digest field`);
+      }
+    }
+  }
+
+  for (const taskId of Object.keys(edition.task_skills)) {
+    if (!EDITION_TASK_ID.test(taskId)) errors.push(`edition task ${JSON.stringify(taskId)} is not a safe task id`);
+    if (!mappedEditionTasks.has(taskId)) {
+      errors.push(`edition task ${JSON.stringify(taskId)} has no root task-route projection`);
+    }
+  }
+  return errors;
+}
+
+/** Verify root task routes against the edition manifests pinned by the lock. */
+export function verifyPinnedEditionTaskSkillParity(root, profiles) {
+  const workspace = resolve(root);
+  const lockPath = join(workspace, "deploy", "shinrai-design", "repositories.lock.json");
+  const lock = readJson(lockPath);
+  if (!isRecord(lock.editions)) throw new Error(`${lockPath}: editions must be an object`);
+
+  const summaries = [];
+  for (const entry of profiles) {
+    const pin = lock.editions[entry.product];
+    if (!isRecord(pin) || !isSafeRelativePath(pin.path)) {
+      throw new Error(`${lockPath}: missing safe edition pin for ${entry.product}`);
+    }
+    const editionRoot = resolve(workspace, pin.path);
+    if (relative(workspace, editionRoot).startsWith("..")) {
+      throw new Error(`${lockPath}: edition pin for ${entry.product} escapes the workspace root`);
+    }
+    const editionPath = join(editionRoot, "edition.json");
+    const edition = readJson(editionPath);
+    const parityErrors = validateEditionTaskSkillParity(entry.profile, edition, entry.product);
+    if (parityErrors.length) throw new Error(`${editionPath}: ${parityErrors.join("; ")}`);
+
+    const verifiedSkills = new Set();
+    for (const route of entry.profile.skills.task_routes) {
+      const skillId = basename(dirname(route.skill));
+      if (verifiedSkills.has(skillId)) continue;
+      verifiedSkills.add(skillId);
+      const rootSkillDirectory = dirname(resolve(workspace, route.skill));
+      const editionSkillDirectory = resolve(editionRoot, "skills", skillId);
+      const editionSkillPath = join(editionSkillDirectory, "SKILL.md");
+      if (relative(editionRoot, editionSkillDirectory).startsWith("..")) {
+        throw new Error(`${editionPath}: edition skill ${skillId} escapes its repository`);
+      }
+      let rootInspection;
+      let editionInspection;
+      try {
+        rootInspection = inspectSkillPackageSync(rootSkillDirectory);
+        editionInspection = inspectSkillPackageSync(editionSkillDirectory);
+      } catch (error) {
+        throw new Error(
+          `${editionPath}: cannot attest skill ${skillId}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+      if (rootInspection.skill_sha256 !== route.skill_sha256 || editionInspection.skill_sha256 !== route.skill_sha256) {
+        throw new Error(
+          `${editionPath}: SKILL.md digest mismatch for ${skillId}: expected ${route.skill_sha256}, root ${rootInspection.skill_sha256}, edition ${editionInspection.skill_sha256}`,
+        );
+      }
+      const mappedBindings = route.edition_tasks.map((taskId) => edition.task_skills[taskId]);
+      const expectedPackageDigest = mappedBindings[0]?.skill_package_sha256;
+      if (!expectedPackageDigest || mappedBindings.some((binding) => binding.skill_package_sha256 !== expectedPackageDigest)) {
+        throw new Error(`${editionPath}: skill ${skillId} has inconsistent package digests across mapped tasks`);
+      }
+      if (
+        rootInspection.skill_package_sha256 !== expectedPackageDigest
+        || editionInspection.skill_package_sha256 !== expectedPackageDigest
+      ) {
+        throw new Error(
+          `${editionPath}: package digest mismatch for ${skillId}: expected ${expectedPackageDigest}, root ${rootInspection.skill_package_sha256}, edition ${editionInspection.skill_package_sha256}`,
+        );
+      }
+    }
+    summaries.push(Object.freeze({
+      product: entry.product,
+      editionPath,
+      task_count: Object.keys(edition.task_skills).length,
+      skill_count: verifiedSkills.size,
+    }));
+  }
+  return Object.freeze(summaries);
 }
 
 /**
@@ -398,13 +637,17 @@ export async function executeBoundedReview({ profile, input, runAgent, root = de
   }
   const skillErrors = validateSkillPackage(selectedSkillPath);
   if (skillErrors.length) throw new Error(`selected skill is invalid: ${skillErrors.join("; ")}`);
-  const skillInstructions = readFileSync(selectedSkillPath, "utf8");
-  const skillDigest = `sha256:${createHash("sha256").update(skillInstructions).digest("hex")}`;
+  const skillBytes = readFileSync(selectedSkillPath);
+  const skillSha256 = exactSkillSha256(skillBytes);
+  if (skillSha256 !== plan.skill.skill_sha256) {
+    throw new Error(`selected skill digest mismatch: expected ${plan.skill.skill_sha256}, got ${skillSha256}`);
+  }
+  const skillInstructions = skillBytes.toString("utf8");
   const skillBinding = Object.freeze({
     task_id: plan.skill.task_id,
     skill_id: plan.skill.skill_id,
     skill_path: plan.skill.skill_path,
-    skill_digest: skillDigest,
+    skill_sha256: skillSha256,
     skill_instructions: skillInstructions,
   });
   const reviewers = await Promise.all(plan.reviewers.map(async (reviewer) => {
@@ -416,7 +659,7 @@ export async function executeBoundedReview({ profile, input, runAgent, root = de
       ...skillBinding,
       read_only: true,
       can_write: false,
-      input: Object.freeze({ ...input }),
+      input: immutableInput(input),
     }));
     return Object.freeze({ agent_id: reviewer.id, report: normaliseReviewReport(result, reviewer.id) });
   }));
@@ -428,8 +671,8 @@ export async function executeBoundedReview({ profile, input, runAgent, root = de
     ...skillBinding,
     read_only: false,
     can_write: profile.orchestration.topology === "bounded_review",
-    input: Object.freeze({ ...input }),
-    review_reports: Object.freeze(reviewers),
+    input: immutableInput(input),
+    review_reports: deepFreeze(structuredClone(reviewers)),
   }));
   return Object.freeze({
     plan,
@@ -470,11 +713,14 @@ export function main(argv = process.argv.slice(2)) {
   if (command !== "validate" && command !== "describe") throw new Error(usage());
   if (command === "describe" && !product) throw new Error("describe requires --product\n" + usage());
   const profiles = loadProductAgentProfiles(root, { product });
+  const parity = verifyPinnedEditionTaskSkillParity(root, profiles);
   if (command === "describe") {
     process.stdout.write(JSON.stringify(profiles[0], null, 2) + "\n");
     return;
   }
-  process.stdout.write(`[agentic-chat] PASS: ${profiles.map((entry) => entry.product).join(", ")}\n`);
+  process.stdout.write(
+    `[agentic-chat] PASS: ${profiles.map((entry) => entry.product).join(", ")} (${parity.reduce((sum, entry) => sum + entry.task_count, 0)} pinned edition tasks)\n`,
+  );
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

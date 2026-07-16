@@ -82,6 +82,7 @@ process.env.SHINRAI_AGENT_RUNTIME_KEY_CORPORATE = RUNTIME_KEY;
 // ── the FAKE GBrain ────────────────────────────────────────────────────────────
 const recallCalls = [];
 const listCalls = [];
+const forgetCalls = [];
 const FACTS = [
     { fact_id: "fact:aaa", content: "請求書の宛名は常に経理部の田中さんにする。", source_ref: "chat:c1" },
     { fact_id: "fact:bbb", content: "議事録は箇条書きで簡潔にまとめる方針。", source_ref: "chat:c2" },
@@ -100,6 +101,9 @@ const fakeBrain = createServer((req, res) => {
         } else if (req.url === "/memory/list") {
             listCalls.push(parsed);
             res.end(JSON.stringify({ facts: FACTS }));
+        } else if (req.url === "/memory/forget") {
+            forgetCalls.push(parsed);
+            res.end(JSON.stringify({ ok: true, forgotten: true }));
         } else {
             res.writeHead(404).end();
         }
@@ -111,6 +115,7 @@ process.env.SHINRAI_BRAIN_URL = BRAIN_URL;
 
 // ── boot the real app ──────────────────────────────────────────────────────────
 const { buildApp } = await import("../src/app.ts");
+const { getDb } = await import("../src/db/shinraiDb.ts");
 const app = buildApp();
 const server = app.listen(0, "127.0.0.1");
 await new Promise((r) => server.on("listening", r));
@@ -200,6 +205,27 @@ await check("GET /brain/memory (FE panel) returns the ns-gated fact list", async
     const call = listCalls.at(-1);
     assert.equal(call.tenant_id, "tenant-corp");
     assert.equal(call.product, "corporate");
+});
+
+await check("Memory Fabric inspection and forgetting are ns-gated and auditable", async () => {
+    const observation = getDb().open("tenant-corp", "corporate").upsertMemoryObservation({
+        observation_id: "fact:aaa",
+        content: FACTS[0].content,
+        source_ref: "chat:c1",
+    });
+    assert.equal(observation.state, "pending");
+
+    const before = await fetch(`${BE}/agent/brain/memory/observations`, { headers: H });
+    assert.equal(before.status, 200);
+    assert.equal((await before.json()).observations[0].observation_id, "fact:aaa");
+
+    const forgotten = await fetch(`${BE}/agent/brain/memory/fact%3Aaaa`, { method: "DELETE", headers: H });
+    assert.equal(forgotten.status, 204);
+    assert.equal(forgetCalls.at(-1).tenant_id, "tenant-corp");
+    assert.equal(forgetCalls.at(-1).product, "corporate");
+    assert.equal(forgetCalls.at(-1).fact_id, "fact:aaa");
+    assert.equal(getDb().open("tenant-corp", "corporate").listMemoryObservations()[0].state, "forgotten");
+    assert.deepEqual(getDb().open("tenant-edu", "education").listMemoryObservations(), []);
 });
 
 server.close();

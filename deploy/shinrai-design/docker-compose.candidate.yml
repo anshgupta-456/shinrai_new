@@ -1,0 +1,157 @@
+name: shinrai-design-candidate
+
+services:
+  identity-seed:
+    image: ${SHINRAI_PORTAL_IMAGE:?pin the Shinrai Design portal image}
+    command: ["node", "runtime/portal/seed-operator.mjs"]
+    environment:
+      SHINRAI_IDENTITY_DB: /var/lib/shinrai-identity/identity.db
+      SHINRAI_IDENTITY_SIGNING_PRIVATE_KEY_FILE: /run/secrets/identity_signing_private_key
+      SHINRAI_OPERATOR_PASSWORD_FILE: /run/secrets/operator_password
+      SHINRAI_OPERATOR_EMAIL: ${SHINRAI_OPERATOR_EMAIL:?set the demonstration operator email}
+    volumes:
+      - shinrai-identity-candidate:/var/lib/shinrai-identity
+    secrets: [identity_signing_private_key, operator_password]
+    networks: [shinrai-edge]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: "no"
+
+  portal:
+    image: ${SHINRAI_PORTAL_IMAGE:?pin the Shinrai Design portal image}
+    environment:
+      SHINRAI_IDENTITY_DB: /var/lib/shinrai-identity/identity.db
+      SHINRAI_IDENTITY_SIGNING_PRIVATE_KEY_FILE: /run/secrets/identity_signing_private_key
+      SHINRAI_LOGIN_PEER_MODE: account-only
+    volumes:
+      - shinrai-identity-candidate:/var/lib/shinrai-identity
+    secrets: [identity_signing_private_key]
+    networks:
+      shinrai-edge:
+        aliases: [shinrai-portal]
+      platform-identity-net:
+        aliases: [shinrai-identity-gateway]
+    depends_on:
+      identity-seed: {condition: service_completed_successfully}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/login').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 10
+
+  identity-device-broker:
+    image: ${SHINRAI_PORTAL_IMAGE:?pin the Shinrai Design portal image}
+    command: ["node", "runtime/portal/broker-start.mjs"]
+    environment:
+      PORT: "8081"
+      SHINRAI_IDENTITY_DB: /var/lib/shinrai-identity/identity.db
+      SHINRAI_IDENTITY_SIGNING_PRIVATE_KEY_FILE: /run/secrets/identity_signing_private_key
+    volumes:
+      - shinrai-identity-candidate:/var/lib/shinrai-identity
+    secrets: [identity_signing_private_key]
+    networks:
+      meeting-identity-net:
+        aliases: [shinrai-meeting-identity-broker]
+    depends_on:
+      identity-seed: {condition: service_completed_successfully}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/internal/v1/meeting-device-code/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 10
+
+  factory-platform-edge-candidate:
+    image: ${SHINRAI_FACTORY_PLATFORM_EDGE_IMAGE:?pin the candidate Factory platform edge image}
+    environment:
+      FACTORY_PLATFORM_EDGE_PORT: "7462"
+      FACTORY_PLATFORM_ASSERTION_PUBLIC_KEY_FILE: /run/secrets/gateway_assertion_public_key
+      FACTORY_PLATFORM_CAD_BRIDGE_TOKEN_FILE: /run/secrets/factory_cad_bridge_token
+      FACTORY_PLATFORM_RECONFIRM_URL: http://shinrai-identity-gateway:8080/auth/factory/reconfirm
+      FACTORY_PLATFORM_CAD_BRIDGE_URL: http://factory-auth-gateway:7461/cad-approval/platform
+      FACTORY_PLATFORM_APPROVAL_LIST_URL: http://factory-auth-gateway:7461/approvals/platform/list
+      FACTORY_PLATFORM_ORIGIN: ${SHINRAI_FACTORY_PLATFORM_ORIGIN:-https://shinrai.shristyverse.com}
+    secrets: [gateway_assertion_public_key, factory_cad_bridge_token]
+    networks:
+      platform-identity-net:
+      factory-auth-edge:
+        aliases: [factory-platform-edge]
+    depends_on:
+      portal: {condition: service_healthy}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7462/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 10
+
+  edge:
+    image: ${SHINRAI_EDGE_IMAGE:-caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648}
+    ports:
+      - 127.0.0.1:${SHINRAI_CANDIDATE_PORT:-3210}:8080
+    volumes:
+      - ./Caddyfile.candidate:/etc/caddy/Caddyfile:ro
+    networks: [shinrai-edge, factory-edge]
+    depends_on:
+      portal: {condition: service_healthy}
+    read_only: true
+    tmpfs:
+      - /config
+      - /data
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/__candidate/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 10
+
+volumes:
+  shinrai-identity-candidate:
+
+networks:
+  shinrai-edge:
+    external: true
+    name: ${SHINRAI_EDGE_NETWORK:-shinrai-edge-candidate}
+  platform-identity-net:
+    external: true
+    name: ${SHINRAI_PLATFORM_IDENTITY_NETWORK:-shinrai-platform-identity-net}
+  meeting-identity-net:
+    external: true
+    name: ${SHINRAI_MEETING_IDENTITY_NETWORK:-shinrai-meeting-identity-net}
+  factory-edge:
+    external: true
+    name: ${SHINRAI_FACTORY_EDGE_NETWORK:-shinrai-factory-edge}
+  factory-auth-edge:
+    external: true
+    name: ${SHINRAI_FACTORY_AUTH_EDGE_NETWORK:-shinrai-factory-open-design_factory-auth-edge-net}
+
+secrets:
+  identity_signing_private_key:
+    file: ${SHINRAI_IDENTITY_SIGNING_PRIVATE_KEY_FILE:?set the platform identity private key file}
+  operator_password:
+    file: ${SHINRAI_OPERATOR_PASSWORD_FILE:?set the demonstration operator password file}
+  gateway_assertion_public_key:
+    file: ${SHINRAI_GATEWAY_ASSERTION_PUBLIC_KEY_FILE:?set the platform identity public key file}
+  factory_cad_bridge_token:
+    file: ${SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE:?set the existing Factory CAD bridge token file}

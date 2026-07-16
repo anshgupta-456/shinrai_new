@@ -1,5 +1,15 @@
 # Factory Release Roadmap - 2026-07-16
 
+> **2026-07-16 Grok-only source candidate — verified locally, not deployed.**
+> The accepted Factory source and thin edition package now build source-pinned
+> Grok Build as the sole coding/agent runtime. The former fallback executable,
+> environment/configuration, model catalogue, UI selection, and direct API
+> admission are removed. The patch stack rejects every non-Grok agent ID and
+> preserves the native Factory workspace, skills, provenance, product-local
+> model bridge, unified-login overlay, and CAD signer. The live evidence below
+> remains proof of the preceding deployed candidate until this delta passes a
+> separate WS deployment and browser gate.
+
 > **2026-07-16 deployed independent Factory candidate — verified, synced, not
 > merged to `main`.** `codex/factory-project-workflow-hardening` at
 > `93e0fdd17d19f3c95c3a3f9e25652be1751d2819` is the active Factory release
@@ -18,11 +28,10 @@
 > independently generated CAD verification record was checked. Both records are
 > honestly `draft_non_manufacturing`; manufacturing export remains blocked.
 
-> **2026-07-16 startup hardening — passed.** The runtime now ships `ripgrep`
-> and sets `OPENCODE_DISABLE_MODELS_FETCH=true`, preventing OpenCode from
-> attempting models.dev or GitHub downloads on each Factory agent start. The
-> WS container proved both controls after deployment (`/usr/bin/rg` and the
-> runtime environment flag).
+> **2026-07-16 preceding startup hardening — passed.** The deployed predecessor
+> bundled `ripgrep` and disabled its fallback's remote model fetch. The current
+> source candidate retains bundled `/usr/bin/rg` and removes the fallback
+> executable and configuration entirely.
 
 ## 2026-07-16 Release Tasks
 
