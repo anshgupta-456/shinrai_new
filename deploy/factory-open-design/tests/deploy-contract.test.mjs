@@ -26,6 +26,7 @@ const editionPatches = [
   "0013-factory-prepared-project-open.patch",
   "0014-factory-corpus-import.patch",
   "0015-factory-cad-followup-routing.patch",
+  "0016-factory-ui-cad-rendering.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -198,6 +199,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0010-factory-terminal-status\.patch/u);
   assert.match(deployScript, /0011-factory-dependency-security\.patch/u);
   assert.match(deployScript, /0012-factory-genius-cad\.patch/u);
+  assert.match(deployScript, /0016-factory-ui-cad-rendering\.patch/u);
   assert.doesNotMatch(deployScript, /qwen35-9b-vision/u);
   assert.match(editionPatch, /model\.id === 'shinrai\/shinrai-genius'/u);
   assert.match(editionPatch, /model: 'shinrai\/shinrai-genius'/u);

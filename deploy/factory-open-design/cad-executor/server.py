@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import html
 import json
 import math
 import os
@@ -23,6 +24,7 @@ from urllib.request import Request, urlopen
 
 MAX_BODY_BYTES = 262_144
 MAX_OUTPUT_BYTES = 64 * 1024 * 1024
+MAX_PREVIEW_BYTES = 2 * 1024 * 1024
 
 
 def required_env(name: str) -> str:
@@ -140,7 +142,53 @@ def verify_approval(payload: dict[str, object]) -> dict[str, object]:
     return result
 
 
-def build_cad(normalized: dict[str, object]) -> tuple[bytes, bytes, dict[str, object]]:
+def build_preview_svg(shape: object, verification: dict[str, object]) -> bytes:
+    vertices, triangles = shape.tessellate(0.1)
+    if not vertices or not triangles or len(vertices) > 100_000 or len(triangles) > 200_000:
+        raise RuntimeError("CAD mesh is invalid or oversized")
+
+    def project(vertex: object) -> tuple[float, float]:
+        x, y, z = float(vertex.x), float(vertex.y), float(vertex.z)
+        return ((x - y) * 0.8660254, (x + y) * 0.5 - z)
+
+    projected = [project(vertex) for vertex in vertices]
+    minimum_x = min(point[0] for point in projected)
+    maximum_x = max(point[0] for point in projected)
+    minimum_y = min(point[1] for point in projected)
+    maximum_y = max(point[1] for point in projected)
+    span = max(maximum_x - minimum_x, maximum_y - minimum_y, 0.01)
+    scale = 840 / span
+
+    def point(index: int) -> str:
+        x, y = projected[index]
+        return f"{80 + (x - minimum_x) * scale:.2f},{80 + (y - minimum_y) * scale:.2f}"
+
+    def depth(triangle: tuple[int, int, int]) -> float:
+        return sum(float(vertices[index].x) + float(vertices[index].y) + float(vertices[index].z) for index in triangle) / 3
+
+    faces: list[str] = []
+    for triangle in sorted(triangles, key=depth):
+        if len(triangle) != 3 or any(not isinstance(index, int) or index < 0 or index >= len(vertices) for index in triangle):
+            raise RuntimeError("CAD mesh triangle is invalid")
+        a, b, c = (projected[index] for index in triangle)
+        shade = max(0.3, min(0.92, 0.58 + ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / max(span * span, 1)))
+        faces.append(f'<polygon points="{point(triangle[0])} {point(triangle[1])} {point(triangle[2])}" fill="hsl(216 71% {shade * 52:.1f}%)"/>')
+    bounds = verification["boundingBoxMm"]
+    label = f'{bounds["x"]} × {bounds["y"]} × {bounds["z"]} mm'
+    svg = ''.join([
+        '<svg xmlns="http://www.w3.org/2000/svg" data-shinrai-cad-preview="1" viewBox="0 0 1000 1040" role="img" aria-label="Verified draft 3D CAD preview">',
+        '<rect width="1000" height="1040" fill="#0f172a"/><g stroke="#dbeafe" stroke-opacity=".55" stroke-width=".6">',
+        ''.join(faces), '</g>',
+        '<g fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif"><text x="80" y="965" font-size="28" font-weight="700">Verified draft 3D CAD preview</text>',
+        f'<text x="80" y="1005" font-size="22">{html.escape(label)}</text><text x="920" y="1005" text-anchor="end" font-size="18" fill="#fbbf24">Manufacturing export blocked</text></g></svg>',
+    ])
+    encoded = svg.encode("utf-8")
+    if len(encoded) > MAX_PREVIEW_BYTES:
+        raise RuntimeError("CAD preview is oversized")
+    return encoded
+
+
+def build_shape(normalized: dict[str, object]) -> tuple[object, dict[str, object]]:
     import cadquery as cq
     polygon = normalized["polygon"]
     solid = cq.Workplane("XY").polyline(polygon).close().extrude(normalized["depth"])
@@ -155,6 +203,12 @@ def build_cad(normalized: dict[str, object]) -> tuple[bytes, bytes, dict[str, ob
         "volumeMm3": round(float(shape.Volume()), 6),
         "boundingBoxMm": {"x": round(bounds.xlen, 6), "y": round(bounds.ylen, 6), "z": round(bounds.zlen, 6)},
     }
+    return shape, verification
+
+
+def build_cad(normalized: dict[str, object]) -> tuple[bytes, bytes, bytes, dict[str, object]]:
+    shape, verification = build_shape(normalized)
+    preview = build_preview_svg(shape, verification)
     with tempfile.TemporaryDirectory() as directory:
         step_path = Path(directory) / "model.step"
         stl_path = Path(directory) / "model.stl"
@@ -165,7 +219,7 @@ def build_cad(normalized: dict[str, object]) -> tuple[bytes, bytes, dict[str, ob
         stl = stl_path.read_bytes()
     if not step.startswith(b"ISO-10303-21") or not step or not stl or len(step) > MAX_OUTPUT_BYTES or len(stl) > MAX_OUTPUT_BYTES:
         raise RuntimeError("CAD exporter produced an invalid or oversized result")
-    return step, stl, verification
+    return step, stl, preview, verification
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -187,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(HTTPStatus.OK, {"ok": True}) if self.path == "/health" else self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
     def do_POST(self) -> None:
-        if self.path != "/v1/generate":
+        if self.path not in {"/v1/generate", "/v1/preview"}:
             self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
             return
         if not hmac.compare_digest(self.headers.get("X-Shinrai-CAD-Executor", ""), required_env("FACTORY_CAD_EXECUTOR_TOKEN")):
@@ -205,14 +259,20 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("requestSha256") != request_hash:
                 raise ValueError("request hash mismatch")
             normalized = validate_request(request_value)
+            if self.path == "/v1/preview":
+                shape, verification = build_shape(normalized)
+                preview = build_preview_svg(shape, verification)
+                self._json(HTTPStatus.OK, {"previewSvgBase64": base64.b64encode(preview).decode("ascii")})
+                return
             approval = verify_approval({
                 "approvalToken": body.get("approvalToken"), "projectId": project_id,
                 "requestSha256": request_hash, "evidenceSha256": evidence_hash,
             })
-            step, stl, verification = build_cad(normalized)
+            step, stl, preview, verification = build_cad(normalized)
             self._json(HTTPStatus.OK, {
                 "stepBase64": base64.b64encode(step).decode("ascii"),
                 "stlBase64": base64.b64encode(stl).decode("ascii"),
+                "previewSvgBase64": base64.b64encode(preview).decode("ascii"),
                 "verification": {**verification, "approvalId": approval.get("approvalId"),
                                  "operator": approval.get("operator")},
             })

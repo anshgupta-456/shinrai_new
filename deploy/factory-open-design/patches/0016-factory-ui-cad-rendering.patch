@@ -1,0 +1,143 @@
+diff --git a/apps/daemon/src/factory-cad-routes.ts b/apps/daemon/src/factory-cad-routes.ts
+index 2a1aa6cd..1b471622 100644
+--- a/apps/daemon/src/factory-cad-routes.ts
++++ b/apps/daemon/src/factory-cad-routes.ts
+@@ -6,0 +7 @@ const MAX_CAD_BYTES = 64 * 1024 * 1024;
++const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
+@@ -116,0 +118,11 @@ function decodeArtifact(value: unknown, name: string): Buffer {
++function decodeCadPreview(value: unknown): Buffer {
++  const preview = decodeArtifact(value, 'CAD preview');
++  if (preview.length > MAX_PREVIEW_BYTES) throw new Error('CAD preview is oversized');
++  const source = preview.toString('utf8');
++  if (!source.startsWith('<svg ') || !source.includes('data-shinrai-cad-preview="1"')
++    || /<\/?(?:script|foreignObject)\b|\son\w+\s*=|\s(?:href|xlink:href)\s*=/iu.test(source)) {
++    throw new Error('CAD preview is invalid');
++  }
++  return preview;
++}
++
+@@ -170,0 +183 @@ export function registerFactoryCadRoutes(app: Express, options: FactoryCadRouteO
++      const preview = decodeCadPreview(payload.previewSvgBase64);
+@@ -185,0 +199 @@ export function registerFactoryCadRoutes(app: Express, options: FactoryCadRouteO
++      await options.writeFile(req.params.id, '04-cad/model-preview.svg', preview, project.metadata);
+@@ -187 +201,32 @@ export function registerFactoryCadRoutes(app: Express, options: FactoryCadRouteO
+-      res.status(201).json({ ok: true, files: ['04-cad/model.step', '04-cad/model.stl', '04-cad/verification.json'], verification });
++      res.status(201).json({ ok: true, files: ['04-cad/model.step', '04-cad/model.stl', '04-cad/model-preview.svg', '04-cad/verification.json'], verification });
++    } catch (error) {
++      res.status((error as { status?: number }).status ?? 500).json({ error: (error as Error).message });
++    }
++  });
++
++  app.post('/api/factory/cad/projects/:id/preview', async (req, res) => {
++    try {
++      if (!options.executorToken) throw Object.assign(new Error('CAD executor is not configured'), { status: 503 });
++      const challenge = await buildFactoryCadChallenge(req.params.id, options);
++      const project = options.getProject(req.params.id);
++      if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
++      const verificationFile = await options.readFile(req.params.id, '04-cad/verification.json', project.metadata);
++      const verification = JSON.parse(verificationFile.buffer.toString('utf8')) as Record<string, unknown>;
++      if (verification.status !== 'draft_non_manufacturing'
++        || verification.requestSha256 !== challenge.requestSha256
++        || verification.evidenceSha256 !== challenge.evidenceSha256) {
++        throw Object.assign(new Error('verified CAD preview is unavailable'), { status: 409 });
++      }
++      const response = await fetch(`${options.cadBaseUrl.replace(/\/$/u, '')}/v1/preview`, {
++        method: 'POST',
++        headers: { 'Content-Type': 'application/json', 'X-Shinrai-CAD-Executor': options.executorToken },
++        body: JSON.stringify({ request: challenge.request, requestSha256: challenge.requestSha256 }),
++        signal: AbortSignal.timeout(120_000),
++      });
++      const payload = await response.json().catch(() => null) as Record<string, unknown> | null;
++      if (!response.ok || !payload) {
++        throw Object.assign(new Error(typeof payload?.error === 'string' ? payload.error : 'CAD preview generation failed'), { status: response.status || 502 });
++      }
++      const preview = decodeCadPreview(payload.previewSvgBase64);
++      await options.writeFile(req.params.id, '04-cad/model-preview.svg', preview, project.metadata);
++      res.status(201).json({ ok: true, file: '04-cad/model-preview.svg' });
+diff --git a/apps/web/src/components/ChatPane.tsx b/apps/web/src/components/ChatPane.tsx
+index 68c2a758..65b10dad 100644
+--- a/apps/web/src/components/ChatPane.tsx
++++ b/apps/web/src/components/ChatPane.tsx
+@@ -141,0 +142,27 @@ const DEFAULT_STARTER_KEYS: Array<{
++const FACTORY_STARTERS: StarterPrompt[] = [
++  {
++    icon: '▤',
++    title: 'Review drawing evidence',
++    tag: 'DRAWING',
++    prompt: 'Review the attached manufacturing drawing page by page. Extract only evidenced dimensions, material, thickness, holes, bends, and unresolved decisions into the Factory evidence ledger. Keep the result editable and non-manufacturing.',
++  },
++  {
++    icon: '◈',
++    title: 'Prepare a design job',
++    tag: 'ENGINEERING',
++    prompt: 'Prepare this Factory project from the attached drawing evidence. Preserve source provenance, identify any ambiguity, and create an editable design-review checkpoint. Do not claim manufacturing readiness.',
++  },
++  {
++    icon: '▧',
++    title: 'Create CAD request',
++    tag: '3D CAD',
++    prompt: 'Using only the complete reviewed drawing evidence, create a bounded .factory/cad-request.json for the deterministic Factory CAD executor. State assumptions and unresolved decisions explicitly; do not write CAD code or claim manufacturing readiness.',
++  },
++  {
++    icon: '✓',
++    title: 'Engineering review',
++    tag: 'REVIEW',
++    prompt: 'Perform an engineering review of this Factory project. Check every extracted value against the source evidence, identify missing decisions, and return an explicit non-manufacturing review state.',
++  },
++];
++
+@@ -257,0 +285 @@ function pickStarters(
++  if (SHINRAI_FACTORY_EDITION) return FACTORY_STARTERS;
+diff --git a/apps/web/src/components/FactoryProjectStages.tsx b/apps/web/src/components/FactoryProjectStages.tsx
+index 48ad8b2f..e0c667a5 100644
+--- a/apps/web/src/components/FactoryProjectStages.tsx
++++ b/apps/web/src/components/FactoryProjectStages.tsx
+@@ -34 +34,3 @@ export function FactoryProjectStages({ files, activeFileName, locale, projectId,
+-  const cad = paths.find((path) => path.startsWith('04-cad/') && /\.(?:step|stp|glb|html)$/iu.test(path))
++  const cadPreview = paths.find((path) => path === '04-cad/model-preview.svg') ?? null;
++  const cad = cadPreview
++    ?? paths.find((path) => path.startsWith('04-cad/') && /\.(?:step|stp|glb|html)$/iu.test(path))
+@@ -61,0 +64,12 @@ export function FactoryProjectStages({ files, activeFileName, locale, projectId,
++  useEffect(() => {
++    if (!cadVerification || cadPreview) return undefined;
++    const controller = new AbortController();
++    void fetch(`/api/factory/cad/projects/${encodeURIComponent(projectId)}/preview`, {
++      method: 'POST', cache: 'no-store', signal: controller.signal,
++    }).then(async (response) => {
++      if (!response.ok || controller.signal.aborted) return;
++      await onGenerated();
++      if (!controller.signal.aborted) onOpenFile('04-cad/model-preview.svg');
++    }).catch(() => undefined);
++    return () => controller.abort();
++  }, [cadPreview, cadVerification, onGenerated, onOpenFile, projectId]);
+@@ -90 +104 @@ export function FactoryProjectStages({ files, activeFileName, locale, projectId,
+-      onOpenFile('04-cad/verification.json');
++      onOpenFile('04-cad/model-preview.svg');
+diff --git a/apps/web/tests/components/FactoryProjectStages.test.tsx b/apps/web/tests/components/FactoryProjectStages.test.tsx
+index dfa8ceb7..6fd33593 100644
+--- a/apps/web/tests/components/FactoryProjectStages.test.tsx
++++ b/apps/web/tests/components/FactoryProjectStages.test.tsx
+@@ -49,0 +50,23 @@ describe('FactoryProjectStages', () => {
++  it('backfills and opens the deterministic preview for verified CAD created before the preview artifact existed', async () => {
++    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
++    const onOpenFile = vi.fn();
++    const onGenerated = vi.fn(async () => undefined);
++    vi.stubGlobal('fetch', fetchMock);
++    render(<FactoryProjectStages
++      locale="en"
++      projectId="project-existing-cad"
++      activeFileName="verification.json"
++      onOpenFile={onOpenFile}
++      onGenerated={onGenerated}
++      files={[
++        { name: 'model.step', path: '04-cad/model.step', size: 10, mtime: 1, kind: 'binary', mime: 'application/step' },
++        { name: 'verification.json', path: '04-cad/verification.json', size: 10, mtime: 1, kind: 'text', mime: 'application/json' },
++      ]}
++    />);
++    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
++      '/api/factory/cad/projects/project-existing-cad/preview',
++      expect.objectContaining({ method: 'POST', cache: 'no-store' }),
++    ));
++    await waitFor(() => expect(onOpenFile).toHaveBeenCalledWith('04-cad/model-preview.svg'));
++  });
++
