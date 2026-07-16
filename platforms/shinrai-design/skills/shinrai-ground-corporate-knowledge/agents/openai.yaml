@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ground Corporate Knowledge"
+  short_description: "Ground Corporate answers in tenant evidence"
+  default_prompt: "Use $shinrai-ground-corporate-knowledge to answer this Corporate question with verifiable citations."

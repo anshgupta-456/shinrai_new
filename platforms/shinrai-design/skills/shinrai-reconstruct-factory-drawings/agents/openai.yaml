@@ -1,0 +1,4 @@
+interface:
+  display_name: "Reconstruct Factory Drawings"
+  short_description: "Build editable source-linked drawing reviews"
+  default_prompt: "Use $shinrai-reconstruct-factory-drawings to reconstruct this drawing package as an editable review."

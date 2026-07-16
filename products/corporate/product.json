@@ -4,5 +4,8 @@
   "display_name": "SHINRAI Corporate",
   "surfaces": ["FE", "BE", "AI", "Docs-Infra"],
   "shared_platform": true,
-  "product_specific_ai": ["meeting-asr"]
+  "design_platform": "shinrai-design",
+  "design_edition_profile": "design-edition.json",
+  "product_specific_ai": ["meeting-asr"],
+  "agentic_chat_profile": "AI/agentic-chat.json"
 }

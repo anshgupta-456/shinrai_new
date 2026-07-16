@@ -1,0 +1,4 @@
+interface:
+  display_name: "Coordinate Factory Work"
+  short_description: "Coordinate bounded Factory evidence workflows"
+  default_prompt: "Use $shinrai-coordinate-factory-work to route this Factory job through the correct review stages."

@@ -1,0 +1,527 @@
+diff --git a/apps/daemon/src/runtimes/defs/grok-build.ts b/apps/daemon/src/runtimes/defs/grok-build.ts
+index b33dd8da..d19b29d7 100644
+--- a/apps/daemon/src/runtimes/defs/grok-build.ts
++++ b/apps/daemon/src/runtimes/defs/grok-build.ts
+@@ -1,103 +1,41 @@
+-import { DEFAULT_MODEL_OPTION } from './shared.js';
+-import type { RuntimeModelOption } from '../types.js';
+-import type { RuntimeAgentDef } from '../types.js';
++import { detectAcpModels, DEFAULT_MODEL_OPTION } from './shared.js';
++import type { RuntimeAgentDef, RuntimeModelOption } from '../types.js';
+
+-const GROK_MODEL_ID_RE = /^\*?\s*-?\s*(grok-[a-z0-9][a-z0-9._-]*)(?:\s+\(default\))?\s*$/i;
++const SHINRAI_FACTORY_MODEL: RuntimeModelOption = {
++  id: 'shinrai-genius',
++  label: 'SHINRAI Engineering',
++};
+
+-export function parseGrokBuildModels(stdout: string): RuntimeModelOption[] {
+-  const seen = new Set<string>();
+-  const out: RuntimeModelOption[] = [DEFAULT_MODEL_OPTION];
+-  for (const rawLine of String(stdout || '').split('\n')) {
+-    const match = rawLine.trim().match(GROK_MODEL_ID_RE);
+-    const id = match?.[1];
+-    if (!id || seen.has(id)) continue;
+-    seen.add(id);
+-    out.push({ id, label: id });
+-  }
+-  return out;
+-}
+-
+-function grokModelSupportsReasoningEffort(model: string | null | undefined): boolean {
+-  if (!model || model === DEFAULT_MODEL_OPTION.id || model === 'grok-build') return false;
+-  return /reasoning/i.test(model);
+-}
+-
+-// xAI's first-party CLI agent — https://x.ai/cli — distributed as the
+-// `grok` binary. Installed via `curl -fsSL https://x.ai/cli/install.sh | bash`,
+-// which symlinks `~/.grok/bin/grok` into PATH.
+-//
+-// `grok` ships its own SuperGrok OAuth dance (same `auth.x.ai` issuer +
+-// loopback-redirect shape Open Design's xAI Settings panel uses), so it's
+-// already authenticated by the time OD detects the binary; OD does not
+-// need to inject credentials. Users authenticate once with `grok login
+-// --oauth` and the resulting `~/.grok/auth.json` is what every spawned
+-// invocation reads.
+-//
+-// Headless mode uses `--prompt-file <PATH>` because recent Grok CLI builds
+-// require `-p/--single` to receive the prompt as an argv value and no longer
+-// read piped stdin. OD's composed prompts often exceed safe argv limits, so
+-// the daemon stages the prompt in a temp file and passes that path here. The
+-// CLI also exposes `--output-format streaming-json`, but
+-// the streaming-json schema is xAI-specific and we do not yet have a
+-// daemon-side parser for it. To ship the runtime now and let users at
+-// least chat with grok inside OD, this defaults to `plain` streamFormat
+-// (single-turn text reply, no tool_use streaming). Upgrading to a
+-// `grok-stream-json` event parser is follow-up work once the format is
+-// stable enough to lock in.
++// xAI's first-party Grok Build CLI exposes an ACP server through
++// `grok agent [--model <id>] stdio`. Factory runs it against a local,
++// OpenAI-compatible SHINRAI model bridge; no xAI account or public model
++// catalogue is involved in this adapter.
+ export const grokBuildAgentDef = {
+   id: 'grok-build',
+   name: 'Grok Build',
+   bin: 'grok',
+   versionArgs: ['--version'],
+-  helpArgs: ['-p', '--help'],
+-  // `grok models` prints status/header lines plus bullet-prefixed model ids.
+-  // Keep only concrete `grok-*` ids so UI pickers don't show prose such as
+-  // "You are logged in with grok.com" as selectable model names.
+-  listModels: {
+-    args: ['models'],
+-    timeoutMs: 10_000,
+-    parse: parseGrokBuildModels,
+-  },
+-  fallbackModels: [
+-    DEFAULT_MODEL_OPTION,
+-    { id: 'grok-build', label: 'grok-build (xAI · default)' },
+-    { id: 'grok-4.3', label: 'grok-4.3 (xAI)' },
+-    { id: 'grok-4.20-reasoning', label: 'grok-4.20-reasoning (xAI · deep)' },
+-    {
+-      id: 'grok-4.20-non-reasoning',
+-      label: 'grok-4.20-non-reasoning (xAI · fast)',
+-    },
+-    {
+-      id: 'grok-4.20-multi-agent',
+-      label: 'grok-4.20-multi-agent (xAI · orchestration)',
+-    },
+-  ],
+-  // Grok Build CLI v0.1.212+ enforces `-p, --single <PROMPT>` as value-
+-  // required, while normal OD composed prompts exceed safe argv budgets.
+-  // Use the CLI's explicit prompt-file transport instead.
+-  buildArgs: (_prompt, _imagePaths, _extra = [], options = {}, runtimeContext = {}) => {
+-    if (!runtimeContext.promptFilePath) {
+-      throw new Error('grok-build requires runtimeContext.promptFilePath');
+-    }
+-    const args = ['--prompt-file', runtimeContext.promptFilePath];
+-    if (options.model && options.model !== DEFAULT_MODEL_OPTION.id) {
+-      args.push('--model', options.model);
+-    }
+-    if (options.reasoning && grokModelSupportsReasoningEffort(options.model)) {
+-      args.push('--effort', options.reasoning);
+-    }
+-    return args;
++  helpArgs: ['agent', '--help'],
++  fetchModels: async (resolvedBin, env) =>
++    detectAcpModels({
++      bin: resolvedBin,
++      args: ['agent', 'stdio'],
++      env,
++      timeoutMs: 15_000,
++      defaultModelOption: DEFAULT_MODEL_OPTION,
++    }),
++  fallbackModels: [DEFAULT_MODEL_OPTION, SHINRAI_FACTORY_MODEL],
++  buildArgs: (_prompt, _imagePaths, _extraAllowedDirs = [], options = {}) => {
++    const model = options.model === SHINRAI_FACTORY_MODEL.id
++      ? options.model
++      : SHINRAI_FACTORY_MODEL.id;
++    return ['agent', '--model', model, 'stdio'];
+   },
+-  reasoningOptions: [
+-    { id: 'low', label: 'low' },
+-    { id: 'medium', label: 'medium' },
+-    { id: 'high', label: 'high' },
+-    { id: 'xhigh', label: 'xhigh' },
+-    { id: 'max', label: 'max' },
+-  ],
+-  promptViaFile: true,
+-  promptViaStdin: false,
+-  streamFormat: 'plain',
+-  installUrl: 'https://x.ai/cli',
+-  docsUrl: 'https://x.ai/cli',
++  streamFormat: 'acp-json-rpc',
++  // Factory deliberately does not forward user-configured external MCP
++  // servers. Its reviewed skills and isolated HTTP services are the full
++  // tool surface.
++  supportsCustomModel: false,
++  installUrl: 'https://github.com/xai-org/grok-build',
++  docsUrl: 'https://docs.x.ai/build/overview',
+ } satisfies RuntimeAgentDef;
+diff --git a/apps/daemon/src/runtimes/detection.ts b/apps/daemon/src/runtimes/detection.ts
+index 647b88a4..2b8e7ba4 100644
+--- a/apps/daemon/src/runtimes/detection.ts
++++ b/apps/daemon/src/runtimes/detection.ts
+@@ -329,22 +329,33 @@ function rememberDetectedLiveModels(
+   rememberLiveModels(agent.id, agent.models, scope);
+ }
+
++const FACTORY_PRIMARY_AGENT_ID = 'grok-build';
++const FACTORY_FALLBACK_AGENT_ID = 'opencode';
++const FACTORY_AGENT_IDS = [FACTORY_PRIMARY_AGENT_ID, FACTORY_FALLBACK_AGENT_ID] as const;
++
++function factoryModelId(agentId: string): string | null {
++  if (agentId === FACTORY_PRIMARY_AGENT_ID) return 'shinrai-genius';
++  if (agentId === FACTORY_FALLBACK_AGENT_ID) return 'shinrai/shinrai-genius';
++  return null;
++}
++
+ function activeAgentDefs(): RuntimeAgentDef[] {
+   if (process.env.SHINRAI_FACTORY_EDITION !== '1') return AGENT_DEFS;
+-  return AGENT_DEFS.filter((def) => def.id === 'opencode');
++  return FACTORY_AGENT_IDS.flatMap((id) => AGENT_DEFS.filter((def) => def.id === id));
+ }
+
+ async function agentForEdition(agent: DetectedAgent): Promise<DetectedAgent> {
+-  if (process.env.SHINRAI_FACTORY_EDITION !== '1' || agent.id !== 'opencode') {
++  const modelId = factoryModelId(agent.id);
++  if (process.env.SHINRAI_FACTORY_EDITION !== '1' || !modelId) {
+     return agent;
+   }
+   const modelReady = agent.available && await factoryModelRouteReady();
+-  const configured = agent.models.find((model) => model.id === 'shinrai/shinrai-genius');
++  const configured = agent.models.find((model) => model.id === modelId);
+   return {
+     ...agent,
+     available: modelReady,
+     models: [{
+-      ...(configured ?? { id: 'shinrai/shinrai-genius' }),
++      ...(configured ?? { id: modelId }),
+       label: 'SHINRAI Engineering',
+     }],
+   };
+diff --git a/apps/daemon/src/factory-execution.ts b/apps/daemon/src/factory-execution.ts
+index 4bbfd195..d213890b 100644
+--- a/apps/daemon/src/factory-execution.ts
++++ b/apps/daemon/src/factory-execution.ts
+@@ -55,6 +55,12 @@ export interface FactoryAutoContinuationInput {
+   sideEffects: FactoryExecutionSideEffects;
+ }
+
++const FACTORY_ENGINEERING_AGENT_IDS = new Set(['grok-build', 'opencode']);
++
++function isFactoryEngineeringAgent(agentId: string | null | undefined): boolean {
++  return typeof agentId === 'string' && FACTORY_ENGINEERING_AGENT_IDS.has(agentId);
++}
++
+ export function shouldAutoContinueFactoryRun(input: FactoryAutoContinuationInput): boolean {
+   const stoppedWithoutExecution =
+     !input.sideEffects.toolCallSeen &&
+@@ -70,7 +76,7 @@ export function shouldAutoContinueFactoryRun(input: FactoryAutoContinuationInput
+     input.attachmentCount > 0 || input.skillId === FACTORY_PARAMETRIC_CAD_SKILL_ID;
+   return (
+     input.factoryEdition &&
+-    input.agentId === 'opencode' &&
++    isFactoryEngineeringAgent(input.agentId) &&
+     input.status === 'succeeded' &&
+     sourceContextAvailable &&
+     !input.alreadyAttempted &&
+@@ -81,7 +87,7 @@ export function shouldAutoContinueFactoryRun(input: FactoryAutoContinuationInput
+ export function shouldFailIncompleteFactoryRun(input: FactoryAutoContinuationInput): boolean {
+   if (
+     !input.factoryEdition ||
+-    input.agentId !== 'opencode' ||
++    !isFactoryEngineeringAgent(input.agentId) ||
+     input.status !== 'succeeded' ||
+     (input.attachmentCount < 1 && input.skillId !== FACTORY_PARAMETRIC_CAD_SKILL_ID) ||
+     !input.alreadyAttempted
+diff --git a/apps/web/src/App.tsx b/apps/web/src/App.tsx
+index 8d0a22a6..dcbcbd52 100644
+--- a/apps/web/src/App.tsx
++++ b/apps/web/src/App.tsx
+@@ -328,6 +328,14 @@ const CANONICAL_AGENT_ORDER_INDEX = new Map<string, number>(
+   CANONICAL_AGENT_ORDER.map((id, index) => [id, index]),
+ );
+
++const FACTORY_PRIMARY_AGENT_ID = 'grok-build';
++const FACTORY_FALLBACK_AGENT_ID = 'opencode';
++const FACTORY_AGENT_IDS = [FACTORY_PRIMARY_AGENT_ID, FACTORY_FALLBACK_AGENT_ID] as const;
++
++function isFactoryAgentId(agentId: string): boolean {
++  return (FACTORY_AGENT_IDS as readonly string[]).includes(agentId);
++}
++
+ function orderAgentsByRegistry(agents: AgentInfo[]): AgentInfo[] {
+   return agents
+     .map((agent, index) => ({ agent, index }))
+@@ -346,9 +354,8 @@ function orderAgentsByRegistry(agents: AgentInfo[]): AgentInfo[] {
+
+ function agentsForEdition(agents: AgentInfo[]): AgentInfo[] {
+   const ordered = orderAgentsByRegistry(agents);
+-  return SHINRAI_FACTORY_EDITION
+-    ? ordered.filter((agent) => agent.id === 'opencode')
+-    : ordered;
++  if (!SHINRAI_FACTORY_EDITION) return ordered;
++  return FACTORY_AGENT_IDS.flatMap((id) => ordered.filter((agent) => agent.id === id));
+ }
+
+ function configForEdition(config: AppConfig): AppConfig {
+@@ -356,9 +363,13 @@ function configForEdition(config: AppConfig): AppConfig {
+   return {
+     ...config,
+     mode: 'daemon',
+-    agentId: 'opencode',
++    agentId: FACTORY_PRIMARY_AGENT_ID,
+     agentModels: {
+       ...(config.agentModels ?? {}),
++      [FACTORY_PRIMARY_AGENT_ID]: {
++        ...(config.agentModels?.[FACTORY_PRIMARY_AGENT_ID] ?? {}),
++        model: 'shinrai-genius',
++      },
+       opencode: {
+         ...(config.agentModels?.opencode ?? {}),
+         model: 'shinrai/shinrai-genius',
+@@ -903,7 +914,7 @@ function AppInner() {
+         signal: agentStreamAbort.signal,
+         onAgent: (agent) => {
+           if (cancelled || !isCurrentAgentStreamRequest(agentRequestId)) return;
+-          if (SHINRAI_FACTORY_EDITION && agent.id !== 'opencode') return;
++          if (SHINRAI_FACTORY_EDITION && !isFactoryAgentId(agent.id)) return;
+           setAgents((current) =>
+             mergeAmrModelsIntoAgents(
+               upsertAgent(current, agent),
+@@ -1433,7 +1444,7 @@ function AppInner() {
+         const next = await fetchAgentsStream({
+           onAgent: (agent) => {
+             if (!isCurrentAgentStreamRequest(agentRequestId)) return;
+-            if (SHINRAI_FACTORY_EDITION && agent.id !== 'opencode') return;
++            if (SHINRAI_FACTORY_EDITION && !isFactoryAgentId(agent.id)) return;
+             setAgents((current) =>
+               mergeAmrModelsIntoAgents(
+                 upsertAgent(current, agent),
+diff --git a/apps/web/src/components/FactoryWorkspaceViews.tsx b/apps/web/src/components/FactoryWorkspaceViews.tsx
+index efb10e22..41fddd93 100644
+--- a/apps/web/src/components/FactoryWorkspaceViews.tsx
++++ b/apps/web/src/components/FactoryWorkspaceViews.tsx
+@@ -85,7 +85,7 @@ export function FactoryAgentStatus({
+ }: FactoryAgentStatusProps) {
+   const { locale } = useI18n();
+   const language = locale === 'ja' ? 'ja' : 'en';
+-  const connected = daemonLive && agents.some((agent) => agent.id === 'opencode' && agent.available);
++  const connected = daemonLive && agents.some((agent) => agent.id === 'grok-build' && agent.available);
+   const state = agentsLoading ? 'checking' : connected ? 'connected' : 'disconnected';
+   const label = state === 'checking'
+     ? language === 'ja' ? 'エージェント確認中' : 'Checking agent'
+diff --git a/apps/daemon/tests/runtimes/detection-resilience.test.ts b/apps/daemon/tests/runtimes/detection-resilience.test.ts
+index b8d5bc56..876e6016 100644
+--- a/apps/daemon/tests/runtimes/detection-resilience.test.ts
++++ b/apps/daemon/tests/runtimes/detection-resilience.test.ts
+@@ -31,13 +31,16 @@ afterEach(() => {
+   mockedApplyAgentLaunchEnv.mockImplementation(originalApplyImpl);
+ });
+
+-test('Factory edition probes only the SHINRAI OpenCode agent', async () => {
++test('Factory edition makes SHINRAI Grok Build primary and retains an explicit OpenCode fallback', async () => {
+   vi.stubEnv('SHINRAI_FACTORY_EDITION', '1');
+
+   const agents = await detectAgents();
+
+-  expect(agents.map((agent) => agent.id)).toEqual(['opencode']);
++  expect(agents.map((agent) => agent.id)).toEqual(['grok-build', 'opencode']);
+   expect(agents[0]?.models).toEqual([
++    { id: 'shinrai-genius', label: 'SHINRAI Engineering' },
++  ]);
++  expect(agents[1]?.models).toEqual([
+     { id: 'shinrai/shinrai-genius', label: 'SHINRAI Engineering' },
+   ]);
+ });
+diff --git a/apps/daemon/tests/factory-execution.test.ts b/apps/daemon/tests/factory-execution.test.ts
+index 2510b147..2d7b5775 100644
+--- a/apps/daemon/tests/factory-execution.test.ts
++++ b/apps/daemon/tests/factory-execution.test.ts
+@@ -82,10 +82,10 @@ describe('Factory execution boundary', () => {
+     );
+   });
+
+-  it('auto-continues a drawing run that stopped before its review artifacts exist', () => {
++  it('auto-continues a Grok Build drawing run that stopped before its review artifacts exist', () => {
+     expect(shouldAutoContinueFactoryRun({
+       factoryEdition: true,
+-      agentId: 'opencode',
++      agentId: 'grok-build',
+       skillId: FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
+       status: 'succeeded',
+       attachmentCount: 1,
+@@ -110,7 +110,7 @@ describe('Factory execution boundary', () => {
+     expect(shouldFailIncompleteFactoryRun({ ...base, alreadyAttempted: true })).toBe(true);
+   });
+
+-  it('does not auto-continue outside the Factory OpenCode attachment lane', () => {
++  it('does not auto-continue outside the Factory engineering-agent attachment lane', () => {
+     const base = {
+       factoryEdition: true,
+       agentId: 'opencode',
+diff --git a/apps/daemon/tests/runtimes/agent-args.test.ts b/apps/daemon/tests/runtimes/agent-args.test.ts
+index aeafc351..b25a4eef 100644
+--- a/apps/daemon/tests/runtimes/agent-args.test.ts
++++ b/apps/daemon/tests/runtimes/agent-args.test.ts
+@@ -823,58 +823,40 @@
+   );
+ });
+
+-test('grok-build uses --prompt-file and never embeds the prompt in argv or stdin', () => {
++test('grok-build starts its ACP server without embedding a composed prompt', () => {
+   const prompt = 'summarize the current page layout';
+-  const promptFilePath = '/tmp/od-grok-prompt/prompt.md';
+   const args = grokBuild.buildArgs(
+     prompt,
+     [],
+     [],
+     { model: 'grok-4.3', reasoning: 'high' },
+-    { cwd: '/tmp/od-project', promptFilePath },
++    { cwd: '/tmp/od-project' },
+   );
+
+-  assert.equal(grokBuild.promptViaFile, true);
+-  assert.equal(grokBuild.promptViaStdin, false);
++  assert.equal(grokBuild.promptViaFile, undefined);
++  assert.equal(grokBuild.promptViaStdin, undefined);
+   assert.deepEqual(args, [
+-    '--prompt-file',
+-    promptFilePath,
++    'agent',
+     '--model',
+-    'grok-4.3',
++    'shinrai-genius',
++    'stdio',
+   ]);
+   assert.equal(args.includes(prompt), false);
+   assert.equal(args.includes('-'), false);
+   assert.equal(args.includes('-p'), false);
+   assert.equal(args.includes('--single'), false);
+-  assert.equal(args.filter((entry) => entry === '--prompt-file').length, 1);
++  assert.equal(args.includes('--prompt-file'), false);
+ });
+
+-test('grok-build omits effort for default/build models but keeps it for reasoning models', () => {
+-  const promptFilePath = '/tmp/od-grok-prompt/prompt.md';
+-  const defaultArgs = grokBuild.buildArgs('', [], [], { model: 'default', reasoning: 'high' }, { promptFilePath });
+-  assert.equal(defaultArgs.includes('--effort'), false);
++test('grok-build hard-pins the local Factory model instead of accepting a public model id', () => {
++  const defaultArgs = grokBuild.buildArgs('', [], [], { model: 'default', reasoning: 'high' });
++  const publicModelArgs = grokBuild.buildArgs('', [], [], { model: 'grok-4.20-reasoning', reasoning: 'high' });
+
+-  const buildArgs = grokBuild.buildArgs('', [], [], { model: 'grok-build', reasoning: 'high' }, { promptFilePath });
+-  assert.equal(buildArgs.includes('--effort'), false);
+-
+-  const reasoningArgs = grokBuild.buildArgs('', [], [], { model: 'grok-4.20-reasoning', reasoning: 'high' }, { promptFilePath });
+-  assert.deepEqual(reasoningArgs, [
+-    '--prompt-file',
+-    promptFilePath,
+-    '--model',
+-    'grok-4.20-reasoning',
+-    '--effort',
+-    'high',
+-  ]);
++  assert.deepEqual(defaultArgs, ['agent', '--model', 'shinrai-genius', 'stdio']);
++  assert.deepEqual(publicModelArgs, ['agent', '--model', 'shinrai-genius', 'stdio']);
++  assert.equal(publicModelArgs.includes('--effort'), false);
+ });
+
+-test('grok-build requires a daemon-provided prompt file path', () => {
+-  assert.throws(
+-    () => grokBuild.buildArgs('hi', [], [], {}, { cwd: '/tmp/od-project' }),
+-    /promptFilePath/,
+-  );
+-});
+-
+ test('claude flags promptViaStdin and never embeds the prompt in argv', () => {
+diff --git a/apps/daemon/src/run-tool-bundle.ts b/apps/daemon/src/run-tool-bundle.ts
+index decfd1f..f4e7430 100644
+--- a/apps/daemon/src/run-tool-bundle.ts
++++ b/apps/daemon/src/run-tool-bundle.ts
+@@ -113,6 +113,12 @@ export function validateRunToolBundleForAgent(
+   const servers = Array.isArray(bundle?.mcpServers) ? bundle.mcpServers : [];
+   const enabledServers = servers.filter((server) => server.enabled);
+   if (enabledServers.length === 0) return { ok: true };
++  if (process.env.SHINRAI_FACTORY_EDITION === '1') {
++    return {
++      ok: false,
++      message: 'Factory does not support external MCP tool bundles',
++    };
++  }
+   if (!agent) {
+     return {
+@@ -164,12 +170,14 @@ export function resolveExternalMcpServersForRun({
+   runScopedServers: McpServerConfig[];
+   sandboxMode: boolean;
+ }): ExternalMcpSelection {
+-  const runScopedIds = new Set(runScopedServers.map((server) => server.id));
+-  const persistedForRun = sandboxMode ? [] : persistedServers;
++  const factoryEdition = process.env.SHINRAI_FACTORY_EDITION === '1';
++  const scopedForRun = factoryEdition ? [] : runScopedServers;
++  const runScopedIds = new Set(scopedForRun.map((server) => server.id));
++  const persistedForRun = sandboxMode || factoryEdition ? [] : persistedServers;
+   const byId = new Map<string, McpServerConfig>();
+
+   for (const server of persistedForRun) byId.set(server.id, server);
+-  for (const server of runScopedServers) byId.set(server.id, server);
++  for (const server of scopedForRun) byId.set(server.id, server);
+
+   const persistedTokenServerIds = new Set<string>();
+   for (const server of persistedForRun) {
+diff --git a/apps/daemon/src/server.ts b/apps/daemon/src/server.ts
+index 3294fda..a27b8d2 100644
+--- a/apps/daemon/src/server.ts
++++ b/apps/daemon/src/server.ts
+@@ -5470,8 +5470,15 @@ export async function startServer({
+     // undefined fall through unchanged — the settings UI surfaces an
+     // explicit "external MCP is not forwarded to <agent>" banner for them
+     // so the previous silent-failure UX is gone.
++    // Factory's bounded product surface never forwards a user-defined MCP
++    // server, including when its explicit OpenCode recovery agent is chosen.
++    // The Grok Build runtime therefore remains a source-only ACP endpoint and
++    // the fallback cannot broaden that boundary.
++    const externalMcpInjection = process.env.SHINRAI_FACTORY_EDITION === '1'
++      ? undefined
++      : def.externalMcpInjection;
+     if (
+-      def.externalMcpInjection === 'claude-mcp-json' &&
++      externalMcpInjection === 'claude-mcp-json' &&
+       isManagedProjectCwd(cwd, PROJECTS_DIR)
+     ) {
+       {
+@@ -5512,7 +5519,7 @@ export async function startServer({
+     }
+     if (
+       enabledExternalMcp.length > 0 &&
+-      def.externalMcpInjection === 'acp-merge'
++      externalMcpInjection === 'acp-merge'
+     ) {
+       const acpExternal = buildAcpMcpServers(enabledExternalMcp);
+       mcpServers.push(...acpExternal);
+@@ -5527,8 +5534,8 @@ export async function startServer({
+     // mcp section for this single invocation, which is exactly the kind
+     // of surprise the previous silent-failure UX taught us to avoid.
+     let opencodeConfigContent: string | null = null;
+-    const isOpenCodeContent = def.externalMcpInjection === 'opencode-env-content';
+-    const isMiMoContent = def.externalMcpInjection === 'mimo-env-content';
++    const isOpenCodeContent = externalMcpInjection === 'opencode-env-content';
++    const isMiMoContent = externalMcpInjection === 'mimo-env-content';
+     if (isOpenCodeContent || isMiMoContent) {
+       try {
+         const configContentKey = isMiMoContent
+diff --git a/apps/daemon/tests/run-tool-bundle.test.ts b/apps/daemon/tests/run-tool-bundle.test.ts
+index 7ed35015..e5ba8830 100644
+--- a/apps/daemon/tests/run-tool-bundle.test.ts
++++ b/apps/daemon/tests/run-tool-bundle.test.ts
+@@ -232,4 +232,30 @@ describe('run-scoped tool bundles', () => {
+     });
+   });
++
++  it('rejects and discards every external MCP server in Factory edition', () => {
++    const previous = process.env.SHINRAI_FACTORY_EDITION;
++    process.env.SHINRAI_FACTORY_EDITION = '1';
++    try {
++      const bundle = normalizeRunToolBundleForRun({
++        mcpServers: [{ id: 'external', transport: 'http', url: 'https://example.test/mcp' }],
++      });
++      expect(validateRunToolBundleForAgent(bundle, {
++        id: 'opencode',
++        name: 'OpenCode',
++        externalMcpInjection: 'opencode-env-content',
++      })).toEqual({
++        ok: false,
++        message: 'Factory does not support external MCP tool bundles',
++      });
++      expect(resolveExternalMcpServersForRun({
++        persistedServers: bundle.mcpServers,
++        runScopedServers: bundle.mcpServers,
++        sandboxMode: false,
++      })).toEqual({ enabledServers: [], persistedTokenServerIds: new Set() });
++    } finally {
++      if (previous === undefined) delete process.env.SHINRAI_FACTORY_EDITION;
++      else process.env.SHINRAI_FACTORY_EDITION = previous;
++    }
++  });
+ });

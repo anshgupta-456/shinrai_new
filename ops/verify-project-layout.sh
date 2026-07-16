@@ -15,6 +15,11 @@ check_path() {
   [[ -e "$path" ]] || fail "missing or broken path: ${path#"$ROOT"/}"
 }
 
+node "$ROOT/ops/agentic-chat-profiles.mjs" validate --root "$ROOT" >/dev/null || \
+  fail "agentic chat profile registry is invalid"
+node "$ROOT/ops/shinrai-design-editions.mjs" validate --root "$ROOT" >/dev/null || \
+  fail "Shinrai Design edition registry is invalid"
+
 for product in "${CORE_PRODUCTS[@]}"; do
   root="$ROOT/projects/$product"
   check_path "$root/product.json"
@@ -129,4 +134,4 @@ $matches"
 done
 
 bash "$ROOT/ops/verify-shinrai-ownership.sh"
-printf '[project-layout] PASS: Corporate/Education Core + standalone SHINRAI Factory ownership surfaces\n'
+printf '[project-layout] PASS: Shinrai Design Corporate/Education/Factory edition ownership surfaces\n'

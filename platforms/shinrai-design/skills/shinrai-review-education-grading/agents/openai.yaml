@@ -1,0 +1,4 @@
+interface:
+  display_name: "Review Education Grading"
+  short_description: "Draft evidence-linked grading for approval"
+  default_prompt: "Use $shinrai-review-education-grading to evaluate this submission against its rubric and sources."

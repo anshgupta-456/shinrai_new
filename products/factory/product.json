@@ -3,7 +3,9 @@
   "product": "factory",
   "display_name": "SHINRAI Factory",
   "surfaces": ["FE", "BE", "AI", "Docs-Infra"],
-  "shared_platform": false,
-  "vendor_engine": "nexu-io/open-design@4567a0d57557b29eb79ef1f7a40826f2b801d982",
-  "public_runtime_names": ["SHINRAI Factory", "SHINRAI Engineering Agent", "ShinraiCode", "ShinraiDB"]
+  "shared_platform": true,
+  "design_platform": "shinrai-design",
+  "design_edition_profile": "design-edition.json",
+  "public_runtime_names": ["SHINRAI Factory", "SHINRAI Engineering Agent", "ShinraiCode", "ShinraiDB"],
+  "agentic_chat_profile": "AI/agentic-chat.json"
 }

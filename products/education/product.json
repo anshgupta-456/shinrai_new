@@ -4,5 +4,8 @@
   "display_name": "SHINRAI Education",
   "surfaces": ["FE", "BE", "AI", "Docs-Infra"],
   "shared_platform": true,
-  "product_specific_ai": []
+  "design_platform": "shinrai-design",
+  "design_edition_profile": "design-edition.json",
+  "product_specific_ai": [],
+  "agentic_chat_profile": "AI/agentic-chat.json"
 }

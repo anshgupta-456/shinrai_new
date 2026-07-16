@@ -1,0 +1,4 @@
+interface:
+  display_name: "Ground Education Knowledge"
+  short_description: "Ground teaching answers in Education sources"
+  default_prompt: "Use $shinrai-ground-education-knowledge to answer this Education question from tenant-scoped sources."

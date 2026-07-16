@@ -1,0 +1,4 @@
+interface:
+  display_name: "Draft Corporate Actions"
+  short_description: "Draft governed mail and calendar actions"
+  default_prompt: "Use $shinrai-draft-corporate-actions to prepare this Corporate communication or calendar change for approval."

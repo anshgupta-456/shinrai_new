@@ -1,4 +1,25 @@
+# sqlite-vec 0.1.7-alpha.2 redundantly typedefs standard integer types on
+# Unix. Its own alternative-C-environment guard avoids only that bad block;
+# using it preserves the pinned source and produces Factory's native musl CLI.
+ARG GROK_BUILD_RUST_IMAGE=docker.io/library/rust:1.92-alpine3.21
+ARG GROK_BUILD_REF=b189869b7755d2b482969acf6c92da3ecfeffd36
 ARG OPEN_DESIGN_UPSTREAM_IMAGE=shinrai-factory-open-design-upstream:4567a0d
+
+# Build xAI's Apache-2.0 Grok Build from an auditable source revision.  The
+# runtime image receives only the statically linked CLI, never a curl-based
+# installer or auto-updating binary.
+FROM ${GROK_BUILD_RUST_IMAGE} AS grok-build
+ARG GROK_BUILD_REF
+RUN apk add --no-cache build-base cmake git linux-headers pkgconfig protobuf && \
+    git init /src && \
+    git -C /src remote add origin https://github.com/xai-org/grok-build.git && \
+    git -C /src fetch --depth 1 origin "$GROK_BUILD_REF" && \
+    git -C /src checkout --detach FETCH_HEAD && \
+    test "$(git -C /src rev-parse HEAD)" = "$GROK_BUILD_REF"
+WORKDIR /src
+RUN CFLAGS=-D__EMSCRIPTEN__ cargo build --locked --release -p xai-grok-pager-bin && \
+    strip target/release/xai-grok-pager
+
 FROM ${OPEN_DESIGN_UPSTREAM_IMAGE}
 
 USER root
@@ -11,6 +32,21 @@ RUN apk add --no-cache ripgrep && \
       "opencode-ai@${OPENCODE_VERSION}" && \
     npm cache clean --force && \
     test "$(opencode --version)" = "${OPENCODE_VERSION}"
+
+# Grok Build is Factory's primary ACP runtime.  OpenCode stays installed as a
+# deliberately non-default, local-only recovery path while Factory validates
+# the new upstream's early release cadence.
+COPY --from=grok-build /src/target/release/xai-grok-pager /usr/local/bin/grok
+COPY grok/config.toml grok/requirements.toml grok/SOURCE_REVISION grok/factory-orchestrator.md /usr/share/shinrai-factory-grok/
+COPY grok/prompts/ /usr/share/shinrai-factory-grok/prompts/
+COPY grok/entrypoint.sh /usr/local/bin/shinrai-factory-grok-entrypoint
+RUN chmod 0555 /usr/local/bin/grok /usr/local/bin/shinrai-factory-grok-entrypoint && \
+    chmod 0444 /usr/share/shinrai-factory-grok/config.toml \
+      /usr/share/shinrai-factory-grok/requirements.toml \
+      /usr/share/shinrai-factory-grok/SOURCE_REVISION \
+      /usr/share/shinrai-factory-grok/factory-orchestrator.md \
+      /usr/share/shinrai-factory-grok/prompts/*.md && \
+    grok --version >/dev/null
 
 # The upstream runtime is the engine; SHINRAI owns every product catalogue.
 # Remove generic marketplace, brand, media, craft, and pet payloads, then add
@@ -32,5 +68,11 @@ ENV HOME=/app/.od/agent-home
 ENV XDG_CONFIG_HOME=/app/.od/agent-home/.config
 ENV XDG_DATA_HOME=/app/.od/agent-home/.local/share
 ENV XDG_CACHE_HOME=/app/.od/agent-home/.cache
+ENV GROK_HOME=/app/.od/agent-home/.grok
+ENV GROK_TELEMETRY_ENABLED=false
+ENV GROK_FEEDBACK_ENABLED=false
+ENV GROK_RESPECT_GITIGNORE=1
 
 USER open-design
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/shinrai-factory-grok-entrypoint"]
+CMD ["node", "apps/daemon/dist/cli.js", "--no-open"]

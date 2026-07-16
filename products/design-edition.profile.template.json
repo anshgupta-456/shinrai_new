@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "platform": "shinrai-design",
+  "product": "replace-with-product-id",
+  "display_name": "SHINRAI Replace Me",
+  "route_base": "/replace-with-product-id",
+  "agentic_chat_profile": "AI/agentic-chat.json",
+  "approval_authority": "core_moat",
+  "data_namespace": "replace-with-product-id",
+  "capabilities": ["assistant", "files", "knowledge"],
+  "activation": "candidate",
+  "compatibility_runtime": "none"
+}

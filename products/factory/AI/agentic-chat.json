@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "product": "factory",
+  "runtime": {
+    "adapter": "grok-build",
+    "transport": "acp",
+    "model": "shinrai-genius",
+    "local_only": true,
+    "agent_definition": "platforms/shinrai-design/agents/factory-orchestrator.md"
+  },
+  "skills": {
+    "selection": "deterministic_explicit",
+    "default_task": "coordinate-work",
+    "task_routes": [
+      {
+        "task": "coordinate-work",
+        "skill": "platforms/shinrai-design/skills/shinrai-coordinate-factory-work/SKILL.md",
+        "capabilities": ["assistant"]
+      },
+      {
+        "task": "reconstruct-drawing",
+        "skill": "platforms/shinrai-design/skills/shinrai-reconstruct-factory-drawings/SKILL.md",
+        "capabilities": ["drawing-review", "evidence"]
+      },
+      {
+        "task": "review-engineering",
+        "skill": "platforms/shinrai-design/skills/shinrai-review-factory-engineering/SKILL.md",
+        "capabilities": ["engineering-review", "evidence"]
+      },
+      {
+        "task": "author-cad-request",
+        "skill": "platforms/shinrai-design/skills/shinrai-author-factory-cad-request/SKILL.md",
+        "capabilities": ["cad"]
+      }
+    ]
+  },
+  "orchestration": {
+    "topology": "bounded_review",
+    "primary_id": "factory-orchestrator",
+    "primary_is_sole_writer": true,
+    "max_parallel_reviewers": 2,
+    "reviewers": [
+      {
+        "id": "evidence-auditor",
+        "read_only": true,
+        "definition": "platforms/shinrai-design/agents/evidence-auditor.md",
+        "triggers": ["multi_page", "evidence_conflict"]
+      },
+      {
+        "id": "geometry-skeptic",
+        "read_only": true,
+        "definition": "platforms/shinrai-design/agents/geometry-skeptic.md",
+        "triggers": ["geometry", "evidence_conflict"]
+      }
+    ]
+  },
+  "boundaries": {
+    "external_mcp": false,
+    "remote_fetch": false,
+    "web_research": false,
+    "approval_authority": "factory_signer"
+  }
+}

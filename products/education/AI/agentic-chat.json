@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "product": "education",
+  "runtime": {
+    "adapter": "grok-build",
+    "transport": "acp",
+    "model": "shinrai-genius",
+    "local_only": true,
+    "agent_definition": "platforms/shinrai-design/agents/education-orchestrator.md"
+  },
+  "skills": {
+    "selection": "deterministic_explicit",
+    "default_task": "ground-knowledge",
+    "task_routes": [
+      {
+        "task": "ground-knowledge",
+        "skill": "platforms/shinrai-design/skills/shinrai-ground-education-knowledge/SKILL.md",
+        "capabilities": ["assistant", "files", "knowledge"]
+      },
+      {
+        "task": "review-grading",
+        "skill": "platforms/shinrai-design/skills/shinrai-review-education-grading/SKILL.md",
+        "capabilities": ["grading", "approvals"]
+      },
+      {
+        "task": "author-exams",
+        "skill": "platforms/shinrai-design/skills/shinrai-author-education-exams/SKILL.md",
+        "capabilities": ["exams", "approvals"]
+      }
+    ]
+  },
+  "orchestration": {
+    "topology": "bounded_review",
+    "primary_id": "education-orchestrator",
+    "primary_is_sole_writer": true,
+    "max_parallel_reviewers": 2,
+    "reviewers": [
+      {
+        "id": "rubric-grounding-auditor",
+        "read_only": true,
+        "definition": "platforms/shinrai-design/agents/rubric-grounding-auditor.md",
+        "triggers": ["multi_page", "evidence_conflict", "assessment"]
+      },
+      {
+        "id": "learner-data-guardian",
+        "read_only": true,
+        "definition": "platforms/shinrai-design/agents/learner-data-guardian.md",
+        "triggers": ["sensitive_data", "external_action"]
+      }
+    ]
+  },
+  "boundaries": {
+    "external_mcp": false,
+    "remote_fetch": false,
+    "web_research": false,
+    "approval_authority": "core_moat"
+  }
+}

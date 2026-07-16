@@ -1,0 +1,4 @@
+interface:
+  display_name: "Review Factory Engineering"
+  short_description: "Audit engineering evidence and constraints"
+  default_prompt: "Use $shinrai-review-factory-engineering to audit this Factory review against its source evidence."

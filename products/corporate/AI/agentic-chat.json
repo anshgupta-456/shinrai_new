@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "product": "corporate",
+  "runtime": {
+    "adapter": "grok-build",
+    "transport": "acp",
+    "model": "shinrai-genius",
+    "local_only": true,
+    "agent_definition": "platforms/shinrai-design/agents/corporate-orchestrator.md"
+  },
+  "skills": {
+    "selection": "deterministic_explicit",
+    "default_task": "ground-knowledge",
+    "task_routes": [
+      {
+        "task": "ground-knowledge",
+        "skill": "platforms/shinrai-design/skills/shinrai-ground-corporate-knowledge/SKILL.md",
+        "capabilities": ["assistant", "files", "knowledge"]
+      },
+      {
+        "task": "draft-communications",
+        "skill": "platforms/shinrai-design/skills/shinrai-draft-corporate-actions/SKILL.md",
+        "capabilities": ["email", "calendar", "approvals"]
+      },
+      {
+        "task": "prepare-meetings",
+        "skill": "platforms/shinrai-design/skills/shinrai-prepare-corporate-meetings/SKILL.md",
+        "capabilities": ["meetings", "approvals"]
+      }
+    ]
+  },
+  "orchestration": {
+    "topology": "bounded_review",
+    "primary_id": "corporate-orchestrator",
+    "primary_is_sole_writer": true,
+    "max_parallel_reviewers": 2,
+    "reviewers": [
+      {
+        "id": "knowledge-grounding-auditor",
+        "read_only": true,
+        "definition": "platforms/shinrai-design/agents/knowledge-grounding-auditor.md",
+        "triggers": ["multi_page", "evidence_conflict"]
+      },
+      {
+        "id": "action-risk-reviewer",
+        "read_only": true,
+        "definition": "platforms/shinrai-design/agents/action-risk-reviewer.md",
+        "triggers": ["external_action", "sensitive_data"]
+      }
+    ]
+  },
+  "boundaries": {
+    "external_mcp": false,
+    "remote_fetch": false,
+    "web_research": false,
+    "approval_authority": "core_moat"
+  }
+}

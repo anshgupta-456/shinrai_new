@@ -7,6 +7,7 @@ COMPOSE_FILE="$REPO/deploy/factory-open-design/docker-compose.yml"
 EXPECTED_SHA="4567a0d57557b29eb79ef1f7a40826f2b801d982"
 UPSTREAM_IMAGE="shinrai-factory-open-design-upstream:4567a0d"
 OPENCODE_VERSION="1.17.18"
+GROK_BUILD_REF="b189869b7755d2b482969acf6c92da3ecfeffd36"
 EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0001-shinrai-factory-edition.patch"
 MAIL_EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0002-factory-mail-intake.patch"
 ROUTING_EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0003-factory-routing-catalog.patch"
@@ -24,6 +25,10 @@ CORPUS_IMPORT_PATCH="$REPO/deploy/factory-open-design/patches/0014-factory-corpu
 CAD_FOLLOWUP_ROUTING_PATCH="$REPO/deploy/factory-open-design/patches/0015-factory-cad-followup-routing.patch"
 UI_CAD_RENDERING_PATCH="$REPO/deploy/factory-open-design/patches/0016-factory-ui-cad-rendering.patch"
 DIRECT_ARTIFACT_URL_ROUTING_PATCH="$REPO/deploy/factory-open-design/patches/0017-factory-direct-artifact-url-routing.patch"
+GROK_BUILD_PRIMARY_PATCH="$REPO/deploy/factory-open-design/patches/0018-factory-grok-build-primary.patch"
+GROK_BUILD_SOURCE_REVISION="$REPO/deploy/factory-open-design/grok/SOURCE_REVISION"
+GROK_BUILD_CONFIG="$REPO/deploy/factory-open-design/grok/config.toml"
+AGENTIC_CHAT_PROFILE_TOOL="$REPO/ops/agentic-chat-profiles.mjs"
 DRAWING_REVIEW_TEMPLATE="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/template.html"
 DRAWING_REVIEW_RENDERER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/render-review.mjs"
 DRAWING_PDF_RASTERIZER="$REPO/deploy/factory-open-design/skills/shinrai-drawing-reconstruction/assets/rasterize-pdf.mjs"
@@ -56,6 +61,14 @@ git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "repositor
 [[ -f "$CAD_FOLLOWUP_ROUTING_PATCH" ]] || die "Factory CAD follow-up routing patch missing: $CAD_FOLLOWUP_ROUTING_PATCH"
 [[ -f "$UI_CAD_RENDERING_PATCH" ]] || die "Factory UI CAD rendering patch missing: $UI_CAD_RENDERING_PATCH"
 [[ -f "$DIRECT_ARTIFACT_URL_ROUTING_PATCH" ]] || die "Factory direct artifact URL routing patch missing: $DIRECT_ARTIFACT_URL_ROUTING_PATCH"
+[[ -f "$GROK_BUILD_PRIMARY_PATCH" ]] || die "Factory Grok Build primary patch missing: $GROK_BUILD_PRIMARY_PATCH"
+[[ -f "$GROK_BUILD_SOURCE_REVISION" ]] || die "Factory Grok Build source revision missing: $GROK_BUILD_SOURCE_REVISION"
+[[ -f "$GROK_BUILD_CONFIG" ]] || die "Factory Grok Build config missing: $GROK_BUILD_CONFIG"
+[[ -f "$AGENTIC_CHAT_PROFILE_TOOL" ]] || die "agentic chat profile tool missing: $AGENTIC_CHAT_PROFILE_TOOL"
+[[ "$(tr -d '[:space:]' < "$GROK_BUILD_SOURCE_REVISION")" == "$GROK_BUILD_REF" ]] || \
+  die "Factory Grok Build source revision does not match pinned deploy revision"
+node "$AGENTIC_CHAT_PROFILE_TOOL" validate --root "$REPO" --product factory >/dev/null || \
+  die "Factory agentic chat profile contract failed"
 [[ -f "$DRAWING_REVIEW_TEMPLATE" ]] || die "drawing review template missing: $DRAWING_REVIEW_TEMPLATE"
 [[ -f "$DRAWING_REVIEW_RENDERER" ]] || die "drawing review renderer missing: $DRAWING_REVIEW_RENDERER"
 [[ -f "$DRAWING_PDF_RASTERIZER" ]] || die "drawing PDF rasterizer missing: $DRAWING_PDF_RASTERIZER"
@@ -103,6 +116,8 @@ actual_sha="$(git -C "$REPO/projects/Factory" rev-parse HEAD)"
 [[ "$actual_sha" == "$EXPECTED_SHA" ]] || die "Open Design SHA mismatch: $actual_sha"
 git -C "$REPO/projects/Factory" apply --check --unidiff-zero --recount "$EDITION_PATCH" || \
   die "Factory edition patch does not apply cleanly to $EXPECTED_SHA"
+git -C "$REPO/projects/Factory" apply --check --unidiff-zero --recount "$GROK_BUILD_PRIMARY_PATCH" >/dev/null 2>&1 && \
+  die "Factory Grok Build patch must apply after the prior Factory edition patches"
 
 node --test "$REPO/deploy/factory-open-design/tests/deploy-contract.test.mjs" >/dev/null || \
   die "Factory deploy contract tests failed"
@@ -274,6 +289,8 @@ git -C "$build_context" apply --check --unidiff-zero --recount "$UI_CAD_RENDERIN
 git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$UI_CAD_RENDERING_PATCH"
 git -C "$build_context" apply --check --unidiff-zero --recount "$DIRECT_ARTIFACT_URL_ROUTING_PATCH"
 git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$DIRECT_ARTIFACT_URL_ROUTING_PATCH"
+git -C "$build_context" apply --check --unidiff-zero --recount "$GROK_BUILD_PRIMARY_PATCH"
+git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$GROK_BUILD_PRIMARY_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 docker build \
@@ -294,6 +311,14 @@ docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE" up -d --force-recreate 
 installed_opencode="$(docker exec shinrai-factory-open-design opencode --version)"
 [[ "$installed_opencode" == "$OPENCODE_VERSION" ]] || \
   die "OpenCode version mismatch: $installed_opencode"
+
+installed_grok="$(docker exec shinrai-factory-open-design grok --version)"
+[[ -n "$installed_grok" ]] || die "Grok Build binary is not invocable"
+installed_grok_revision="$(docker exec shinrai-factory-open-design cat /usr/share/shinrai-factory-grok/SOURCE_REVISION)"
+[[ "$installed_grok_revision" == "$GROK_BUILD_REF" ]] || \
+  die "Grok Build source revision mismatch: $installed_grok_revision"
+docker exec shinrai-factory-open-design grok agent --help >/dev/null || \
+  die "Grok Build ACP agent command is unavailable"
 
 factory_model_contract="$(docker exec shinrai-factory-open-design node -e '
   const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT || "{}");
@@ -318,9 +343,13 @@ factory_model_selection="$(docker exec shinrai-factory-open-design node -e '
     const current = (await currentResponse.json()).config || {};
     const next = {
       ...current,
-      agentId: "opencode",
+      agentId: "grok-build",
       agentModels: {
         ...(current.agentModels || {}),
+        "grok-build": {
+          ...(current.agentModels?.["grok-build"] || {}),
+          model: "shinrai-genius",
+        },
         opencode: {
           ...(current.agentModels?.opencode || {}),
           model: "shinrai/shinrai-genius",
@@ -334,13 +363,16 @@ factory_model_selection="$(docker exec shinrai-factory-open-design node -e '
     });
     if (!updateResponse.ok) throw new Error(`PUT app-config HTTP ${updateResponse.status}`);
     const updated = (await updateResponse.json()).config || {};
-    process.stdout.write(String(updated.agentModels?.opencode?.model || ""));
+    process.stdout.write([
+      String(updated.agentId || ""),
+      String(updated.agentModels?.["grok-build"]?.model || ""),
+    ].join("|"));
   })().catch((error) => {
     console.error(error.message);
     process.exit(1);
   });
 ')"
-[[ "$factory_model_selection" == "shinrai/shinrai-genius" ]] || \
+[[ "$factory_model_selection" == "grok-build|shinrai-genius" ]] || \
   die "Factory model selection migration failed: $factory_model_selection"
 
 factory_networks="$(docker inspect shinrai-factory-open-design --format '{{json .NetworkSettings.Networks}}' | node -e '
@@ -583,7 +615,7 @@ factory_surface="$(docker exec shinrai-factory-open-design node -e '
       process.exit(1);
     });
 ')"
-[[ "$factory_surface" == "opencode|shinrai/shinrai-genius|0" ]] || \
+[[ "$factory_surface" == "grok-build,opencode|shinrai-genius,shinrai/shinrai-genius|0" ]] || \
   die "unexpected Factory agent/plugin surface: $factory_surface"
 
 if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
@@ -599,4 +631,4 @@ else
 fi
 
 "$BACKUP_SCRIPT"
-log "healthy at upstream commit $EXPECTED_SHA with OpenCode $OPENCODE_VERSION"
+log "healthy at upstream commit $EXPECTED_SHA with Grok Build $installed_grok (source $GROK_BUILD_REF); OpenCode $OPENCODE_VERSION remains an explicit fallback"

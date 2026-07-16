@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "platform": "shinrai-design",
+  "product": "education",
+  "display_name": "SHINRAI Education",
+  "route_base": "/education",
+  "agentic_chat_profile": "AI/agentic-chat.json",
+  "approval_authority": "core_moat",
+  "data_namespace": "education",
+  "capabilities": ["assistant", "grading", "exams", "files", "approvals", "knowledge"],
+  "activation": "candidate",
+  "compatibility_runtime": "hermes"
+}

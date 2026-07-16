@@ -1,0 +1,81 @@
+# SHINRAI-managed Grok Build configuration.
+# Product contract: products/factory/AI/agentic-chat.json
+#
+# This file is copied into GROK_HOME by the Factory entrypoint on each start.
+# It deliberately contains no xAI credentials or public endpoint.  The only
+# inference route is the product-local OpenAI-compatible bridge.
+
+[cli]
+auto_update = false
+
+[models]
+default = "shinrai-genius"
+allowed_models = ["shinrai-genius"]
+web_search = "shinrai-genius"
+session_summary = "shinrai-genius"
+image_description = "shinrai-genius"
+prompt_suggestion = "shinrai-genius"
+max_completion_tokens = 16384
+inference_idle_timeout_secs = 600
+stream_tool_calls = true
+
+# Pin the upstream agent harness as well as the model catalogue. Without an
+# explicit profile, Grok Build's stock harness can use its product-name alias
+# for an otherwise local request. The profile fixes the actual sampler model
+# to this Factory-only alias and exposes read-only tools only.
+[agent]
+definition = "/usr/share/shinrai-factory-grok/factory-orchestrator.md"
+
+[model.shinrai-genius]
+model = "shinrai-genius"
+base_url = "http://factory-llm-proxy:8080/v1"
+name = "SHINRAI Factory Engineering"
+api_key = "factory-local-on-prem"
+api_backend = "chat_completions"
+context_window = 131072
+max_completion_tokens = 16384
+stream_tool_calls = true
+
+[features]
+telemetry = false
+feedback = false
+managed_config = false
+codebase_indexing = true
+lsp_tools = false
+tool_search = false
+web_fetch = false
+backend_tools = false
+
+[session]
+load_envrc = false
+auto_compact_threshold_percent = 85
+
+[tools]
+respect_gitignore = true
+
+[ui]
+default_selected_permission = "reject"
+remember_tool_approvals = false
+
+# Disable broad, general-purpose child sessions.  Factory enables only the
+# two bounded read-only reviewers below; the primary session is the sole
+# writer and the only actor allowed to propose Factory tool actions.
+[subagents]
+enabled = true
+
+[subagents.toggle]
+general-purpose = false
+explore = false
+plan = false
+
+[subagents.roles.evidence-auditor]
+description = "Read-only Factory evidence auditor for source-order and provenance checks."
+default_capability_mode = "read-only"
+model = "shinrai-genius"
+prompt_file = "/usr/share/shinrai-factory-grok/prompts/evidence-auditor.md"
+
+[subagents.roles.geometry-skeptic]
+description = "Read-only Factory geometry skeptic for units, constraints, and ambiguity checks."
+default_capability_mode = "read-only"
+model = "shinrai-genius"
+prompt_file = "/usr/share/shinrai-factory-grok/prompts/geometry-skeptic.md"

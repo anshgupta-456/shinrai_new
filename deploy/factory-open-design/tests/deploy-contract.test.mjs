@@ -9,6 +9,7 @@ import test from "node:test";
 const testDir = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(testDir, "../../..");
 const deployScript = readFileSync(join(repoRoot, "ops", "ws-factory-open-design-deploy.sh"), "utf8");
+const agenticProfileTool = join(repoRoot, "ops", "agentic-chat-profiles.mjs");
 const factoryPin = "4567a0d57557b29eb79ef1f7a40826f2b801d982";
 const editionPatches = [
   "0001-shinrai-factory-edition.patch",
@@ -28,6 +29,7 @@ const editionPatches = [
   "0015-factory-cad-followup-routing.patch",
   "0016-factory-ui-cad-rendering.patch",
   "0017-factory-direct-artifact-url-routing.patch",
+  "0018-factory-grok-build-primary.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -49,6 +51,15 @@ test("Factory deploy preflight accepts only the four isolated Factory skills", (
   assert.match(deployScript, new RegExp(`^EXPECTED_SKILLS="${expectedSkills}"$`, "m"));
   assert.match(deployScript, /unexpected Factory skill source catalogue/u);
   assert.equal(sourceSkills, expectedSkills);
+});
+
+test("Factory deploy is bound to the reusable Factory agentic chat profile", () => {
+  execFileSync(process.execPath, [agenticProfileTool, "validate", "--root", repoRoot, "--product", "factory"]);
+  assert.match(deployScript, /AGENTIC_CHAT_PROFILE_TOOL/u);
+  assert.match(deployScript, /validate --root "\$REPO" --product factory/u);
+  const factoryProfile = readFileSync(join(repoRoot, "products", "factory", "AI", "agentic-chat.json"), "utf8");
+  assert.match(factoryProfile, /"adapter": "grok-build"/u);
+  assert.match(factoryProfile, /"primary_is_sole_writer": true/u);
 });
 
 test("Factory deploy attests active bundled skill source and exact content", () => {
@@ -231,8 +242,42 @@ test("Factory keeps full SWA and exposes the private genius to the bounded runne
 test("Factory agent starts without runtime internet fetches", () => {
   const dockerfile = readFileSync(join(repoRoot, "deploy", "factory-open-design", "Dockerfile.runtime"), "utf8");
   const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
+  const config = readFileSync(join(repoRoot, "deploy", "factory-open-design", "grok", "config.toml"), "utf8");
+  const requirements = readFileSync(join(repoRoot, "deploy", "factory-open-design", "grok", "requirements.toml"), "utf8");
+  const sourceRevision = readFileSync(join(repoRoot, "deploy", "factory-open-design", "grok", "SOURCE_REVISION"), "utf8").trim();
+  const entrypoint = readFileSync(join(repoRoot, "deploy", "factory-open-design", "grok", "entrypoint.sh"), "utf8");
   assert.match(dockerfile, /apk add --no-cache ripgrep/u);
+  assert.match(dockerfile, /FROM \$\{GROK_BUILD_RUST_IMAGE\} AS grok-build/u);
+  assert.match(dockerfile, /GROK_BUILD_RUST_IMAGE=docker\.io\/library\/rust:1\.92-alpine3\.21/u);
+  assert.match(compose, /GROK_BUILD_RUST_IMAGE: docker\.io\/library\/rust:1\.92-alpine3\.21/u);
+  assert.match(dockerfile, /git -C \/src fetch --depth 1 origin "\$GROK_BUILD_REF"/u);
+  assert.match(dockerfile, /git -C \/src checkout --detach FETCH_HEAD/u);
+  assert.match(dockerfile, /apk add --no-cache build-base cmake git/u);
+  assert.match(dockerfile, /CFLAGS=-D__EMSCRIPTEN__ cargo build --locked --release -p xai-grok-pager-bin/u);
+  assert.match(dockerfile, /COPY --from=grok-build .*xai-grok-pager \/usr\/local\/bin\/grok/u);
+  assert.match(dockerfile, /shinrai-factory-grok-entrypoint/u);
   assert.match(compose, /OPENCODE_DISABLE_MODELS_FETCH: "true"/u);
+  assert.match(compose, /GROK_TELEMETRY_ENABLED: "false"/u);
+  assert.match(compose, /GROK_FEEDBACK_ENABLED: "false"/u);
+  assert.equal(sourceRevision, "b189869b7755d2b482969acf6c92da3ecfeffd36");
+  assert.match(config, /default = "shinrai-genius"/u);
+  assert.match(config, /allowed_models = \["shinrai-genius"\]/u);
+  assert.match(config, /session_summary = "shinrai-genius"/u);
+  assert.match(config, /image_description = "shinrai-genius"/u);
+  assert.match(config, /prompt_suggestion = "shinrai-genius"/u);
+  assert.match(config, /base_url = "http:\/\/factory-llm-proxy:8080\/v1"/u);
+  assert.doesNotMatch(config, /remote_fetch/u);
+  assert.match(requirements, /remote_fetch = false/u);
+  assert.match(config, /telemetry = false/u);
+  assert.match(config, /feedback = false/u);
+  assert.match(config, /general-purpose = false/u);
+  assert.match(config, /evidence-auditor/u);
+  assert.match(config, /geometry-skeptic/u);
+  assert.match(entrypoint, /cp \/usr\/share\/shinrai-factory-grok\/config\.toml "\$GROK_HOME\/config\.toml"/u);
+  assert.match(entrypoint, /cp \/usr\/share\/shinrai-factory-grok\/requirements\.toml "\$GROK_HOME\/requirements\.toml"/u);
+  assert.match(deployScript, /GROK_BUILD_REF="b189869b7755d2b482969acf6c92da3ecfeffd36"/u);
+  assert.match(deployScript, /grok agent --help/u);
+  assert.match(deployScript, /grok-build\|shinrai-genius/u);
 });
 
 test("Factory bounds hidden reasoning for predictable single-slot latency", () => {
@@ -337,6 +382,10 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
       join(reconstruction, "apps", "daemon", "src", "server.ts"),
       "utf8",
     );
+    const runToolBundle = readFileSync(
+      join(reconstruction, "apps", "daemon", "src", "run-tool-bundle.ts"),
+      "utf8",
+    );
     const importRoutes = server.indexOf("  registerImportRoutes(app, {");
     const cadRoutes = server.indexOf("  if (factoryEdition) {\n    registerFactoryCadRoutes(app, {");
     const mailRoutes = server.indexOf("    registerFactoryMailRoutes(app, {", cadRoutes);
@@ -384,6 +433,26 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
       /typeof input === 'string' \? factoryApiPath\(input\) : input/u,
       "Factory fetch adapter must leave non-string requests untouched",
     );
+    const grokRuntime = readFileSync(
+      join(reconstruction, "apps", "daemon", "src", "runtimes", "defs", "grok-build.ts"),
+      "utf8",
+    );
+    const detection = readFileSync(
+      join(reconstruction, "apps", "daemon", "src", "runtimes", "detection.ts"),
+      "utf8",
+    );
+    const app = readFileSync(join(reconstruction, "apps", "web", "src", "App.tsx"), "utf8");
+    assert.match(grokRuntime, /\['agent', '--model', model, 'stdio'\]/u);
+    assert.match(grokRuntime, /streamFormat: 'acp-json-rpc'/u);
+    assert.doesNotMatch(grokRuntime, /externalMcpInjection/u);
+    assert.match(server, /const externalMcpInjection = process\.env\.SHINRAI_FACTORY_EDITION === '1'/u);
+    assert.match(server, /externalMcpInjection === 'opencode-env-content'/u);
+    assert.match(runToolBundle, /Factory does not support external MCP tool bundles/u);
+    assert.match(runToolBundle, /const scopedForRun = factoryEdition \? \[\] : runScopedServers/u);
+    assert.match(detection, /FACTORY_PRIMARY_AGENT_ID = 'grok-build'/u);
+    assert.match(detection, /FACTORY_FALLBACK_AGENT_ID = 'opencode'/u);
+    assert.match(app, /agentId: FACTORY_PRIMARY_AGENT_ID/u);
+    assert.match(app, /model: 'shinrai-genius'/u);
   } finally {
     rmSync(temporary, { recursive: true, force: true });
   }

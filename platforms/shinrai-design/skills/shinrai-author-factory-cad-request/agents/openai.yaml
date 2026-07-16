@@ -1,0 +1,4 @@
+interface:
+  display_name: "Author Factory CAD Request"
+  short_description: "Author constrained non-manufacturing CAD requests"
+  default_prompt: "Use $shinrai-author-factory-cad-request to prepare an evidence-linked CAD request for the isolated signer."

@@ -1,0 +1,96 @@
+# Shinrai Design plug-and-play agentic chat
+
+Every SHINRAI product declares its Grok Build ACP topology in
+`products/<product>/AI/agentic-chat.json`. Product data, sessions, credentials,
+and approval systems remain isolated. Shinrai Design is a shared platform
+contract, not a shared tenant or unscoped agent process.
+
+## Contract
+
+Each profile declares:
+
+- a local-only adapter, transport, and `shinrai-genius` model alias;
+- a bounded-review mesh with one primary and no more than two reviewers;
+- a maximum of two parallel reviewers, each read-only;
+- whether only the primary may reconcile/write the resulting review artifact;
+- explicit web, remote-fetch, external-MCP, and approval-authority policy.
+- deterministic task routes, each bound to one validated skill package and its
+  covered edition capabilities.
+
+The contract is deliberately conservative. More parallel agents are not an
+automatic improvement: reviewer work is admitted only for multi-page evidence,
+conflicting evidence, proposed geometry/actions, sensitive data, or assessment
+work. A simple task stays single-agent.
+Reviewer output is advisory untrusted data; it never authorizes an external
+action, CAD export, or approval.
+
+Skill discovery is deliberately disabled in agent definitions. The product
+adapter selects the declared `task_id`, rejects unknown tasks, and injects the
+same skill contract into the read-only reviewers and primary reconciliation.
+Reviewer permissions remain read-only even when the selected skill can prepare
+a draft through the primary. The shared executor validates and loads the skill,
+then attaches its SHA-256 digest so traces can attest the exact instructions
+used for the turn.
+
+## Current products
+
+| Product | Task skills | Review topology | Boundary |
+| --- | ---: | --- | --- |
+| Corporate | 3 | bounded knowledge + action-risk review | Core moat; local-only |
+| Education | 3 | bounded rubric + learner-data review | Core moat; local-only |
+| Factory | 4 | bounded parallel evidence + geometry review | isolated Factory signer; local-only |
+
+Factory is active. Corporate and Education are source-ready candidate editions;
+their existing workflow runtime remains a compatibility lane until live shell,
+history, retrieval, and approval migration proof is complete.
+
+Factory's profile is checked against the Grok Build runtime configuration and
+the Factory deploy preflight. Its two reviewers are `evidence-auditor` and
+`geometry-skeptic`; the Factory orchestrator is the sole reconciliation/writer
+role.
+
+## Add a future product
+
+1. Copy `products/design-edition.profile.template.json` to the new product's
+   `design-edition.json` and replace every placeholder.
+2. Copy `products/agentic-chat.profile.template.json` to its
+   `AI/agentic-chat.json`, then add both profile paths and
+   `"design_platform": "shinrai-design"` to `product.json`.
+3. Initialize a concise product task skill under
+   `platforms/shinrai-design/skills/` with `skill-creator`, author its
+   `SKILL.md`, keep `agents/openai.yaml`, and validate it with
+   `quick_validate.py`.
+4. Add the task route and every covered edition capability to the agent profile.
+   Validation must show that the union of skill capabilities exactly matches
+   the edition manifest.
+5. Create the referenced primary and reviewer definitions under
+   `platforms/shinrai-design/agents/`.
+6. Retain Grok Build + ACP and the local `shinrai-genius` alias.
+7. Define the narrowest topology. For a bounded review, allow no more than two
+   read-only roles and set `primary_is_sole_writer` to `true`.
+8. Implement that product's adapter and authority boundary, then run the
+   registry and its product-specific end-to-end test before deployment.
+
+```bash
+node ops/agentic-chat-profiles.mjs template
+node ops/shinrai-design-editions.mjs template
+node ops/shinrai-design-editions.mjs validate
+node ops/agentic-chat-profiles.mjs validate
+node --test ops/tests/agentic-chat-profiles.test.mjs
+```
+
+`executeBoundedReview()` in `ops/agentic-chat-profiles.mjs` is the reusable
+reference executor for integration tests and future adapters. It starts
+selected reviewer calls concurrently, fences them read-only, bounds reports,
+then gives only the primary an immutable reconciliation packet. It never
+executes a human-authorized action itself.
+
+For an ACP-backed runtime image, run the real isolated-network mesh check as
+well. It executes every declared task skill through two real reviewer ACP
+sessions in parallel and a real primary reconciliation session, backed only by
+a disposable local mock bridge:
+
+```bash
+SHINRAI_GROK_E2E_IMAGE=<built-runtime-image> \
+  node --test ops/tests/agentic-chat-acp.e2e.mjs
+```

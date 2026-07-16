@@ -1,0 +1,4 @@
+interface:
+  display_name: "Author Education Exams"
+  short_description: "Draft source-grounded exams for approval"
+  default_prompt: "Use $shinrai-author-education-exams to create an assessment from the approved Education sources."

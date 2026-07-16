@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "platform": "shinrai-design",
+  "product": "corporate",
+  "display_name": "SHINRAI Corporate",
+  "route_base": "/corporate",
+  "agentic_chat_profile": "AI/agentic-chat.json",
+  "approval_authority": "core_moat",
+  "data_namespace": "corporate",
+  "capabilities": ["assistant", "email", "calendar", "meetings", "files", "approvals", "knowledge"],
+  "activation": "candidate",
+  "compatibility_runtime": "hermes"
+}

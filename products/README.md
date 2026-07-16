@@ -1,12 +1,13 @@
-# SHINRAI Core Compatibility Roots
+# Shinrai Design product editions
 
-This directory is the ownership view for all three products. Corporate and
-Education share SHINRAI Core. Factory is standalone at `projects/Factory`, with
-SHINRAI-owned facets mapped under `products/factory`.
+This directory is the ownership view for every Shinrai Design edition.
+Corporate, Education, and Factory share the same platform contract while
+retaining separate product and tenant data, approval authority, skills, and
+capabilities.
 
-## Legacy Contract
+## Edition contract
 
-Older product entrypoints expose four compatibility surfaces:
+Each product exposes four ownership surfaces:
 
 | Surface | Responsibility |
 | --- | --- |
@@ -18,6 +19,12 @@ Older product entrypoints expose four compatibility surfaces:
 The four-surface contract is declared by each product manifest and enforced by
 `ops/verify-project-layout.sh`.
 
+Each product owns `design-edition.json` plus an AI `agentic-chat.json` profile.
+The shared registries validate Shinrai Design branding, local-only Grok Build
+ACP selection, product isolation, safe multi-agent topology, discoverable skill
+packages, deterministic task routing, and complete skill coverage for every
+edition capability.
+
 ## Products
 
 | Product | Product key | Additional intelligence |
@@ -28,14 +35,13 @@ The four-surface contract is declared by each product manifest and enforced by
 
 ## Source ownership
 
-The roots are symlinked entrypoints into the existing canonical build paths
-under `projects/shinrai/`, `deploy/`, `ops/`, and `docs/`. Corporate and
-Education intentionally share FE, BE, agent, GBrain, and ingest code while
-remaining isolated by product and tenant at runtime.
+The roots map existing canonical code into product ownership views. Corporate
+and Education retain their current Core workflow implementations during
+migration; Factory retains its engineering sidecars. The shared Shinrai Design
+shell and Grok Build ACP runtime are the target platform for all three.
 
-Factory uses a pinned vendor engine and SHINRAI-owned deployment files under
-`deploy/factory-open-design/`. Vendor provenance remains in build and license
-records; Factory edition user surfaces use SHINRAI product names.
+Private upstream provenance remains in build and license records only. It is
+not product naming, public documentation, UI copy, or runtime identity.
 
 Do not copy shared source into a product root. A copy would create independent
 implementations and weaken product separation fixes, security patches, and
@@ -47,6 +53,5 @@ deployment consistency.
 bash ops/verify-project-layout.sh
 ```
 
-The verifier checks both Core product surfaces and symlink boundaries, the
-Factory gitlink, the isolated Factory deployment, and absence of legacy Factory
-source trees.
+The verifier checks product surfaces, edition manifests, local agent profiles,
+public branding, the isolated Factory deployment, and legacy source retirement.

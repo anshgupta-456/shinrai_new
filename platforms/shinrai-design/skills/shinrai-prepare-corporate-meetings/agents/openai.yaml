@@ -1,0 +1,4 @@
+interface:
+  display_name: "Prepare Corporate Meetings"
+  short_description: "Prepare meetings and evidence-linked minutes"
+  default_prompt: "Use $shinrai-prepare-corporate-meetings to prepare this meeting or draft grounded minutes."
