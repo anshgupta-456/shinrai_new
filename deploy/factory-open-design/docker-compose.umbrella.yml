@@ -7,7 +7,7 @@ services:
     networks: [factory-ai-net, shinrai-model-plane]
     volumes: !reset []
     deploy: !reset {}
-    command: ["reverse-proxy", "--from", ":8080", "--to", "http://llm-genius:8080"]
+    command: ["caddy", "reverse-proxy", "--from", ":8080", "--to", "http://llm-genius:8080"]
     mem_limit: 64m
     pids_limit: 64
     healthcheck:
@@ -22,7 +22,7 @@ services:
     networks: [factory-ai-net, shinrai-model-plane]
     volumes: !reset []
     deploy: !reset {}
-    command: ["reverse-proxy", "--from", ":8080", "--to", "http://llm-embed:8080"]
+    command: ["caddy", "reverse-proxy", "--from", ":8080", "--to", "http://llm-embed:8080"]
     mem_limit: 64m
     pids_limit: 64
     healthcheck:
@@ -37,7 +37,7 @@ services:
     networks: [factory-ai-net, shinrai-model-plane]
     volumes: !reset []
     deploy: !reset {}
-    command: ["reverse-proxy", "--from", ":8080", "--to", "http://llm-rerank:8080"]
+    command: ["caddy", "reverse-proxy", "--from", ":8080", "--to", "http://llm-rerank:8080"]
     mem_limit: 64m
     pids_limit: 64
     healthcheck:

@@ -329,6 +329,11 @@ test("Factory has mutually exclusive standalone and umbrella model topologies", 
   assert.match(umbrellaCompose, /http:\/\/llm-genius:8080/u);
   assert.match(umbrellaCompose, /http:\/\/llm-embed:8080/u);
   assert.match(umbrellaCompose, /http:\/\/llm-rerank:8080/u);
+  assert.equal(
+    (umbrellaCompose.match(/command: \["caddy", "reverse-proxy"/gu) || []).length,
+    3,
+    "each umbrella bridge must invoke Caddy explicitly because the image has no entrypoint",
+  );
   assert.match(umbrellaCompose, /deploy: !reset \{\}/u);
   assert.match(umbrellaCompose, /volumes: !reset \[\]/u);
 });
