@@ -30,6 +30,16 @@ test("candidate deploy attests repositories, skills, models, and platform images
   assert.match(source, /docker build --tag "\$SHINRAI_INGEST_IMAGE" "\$REPO\/projects\/shinrai\/ingest"/u);
 });
 
+test("candidate fails before image builds when a pinned Corporate vendor is uninitialized", () => {
+  assert.match(source, /Corporate vendor submodule is not initialized/u);
+  assert.match(source, /services\/mail-calendar\|\.corporate_vendors\.mail_calendar\.commit\|Dockerfile/u);
+  assert.match(source, /vendors\/meetily\|\.corporate_vendors\.meeting_companion\.commit\|LICENSE/u);
+  const vendorGate = source.indexOf("Corporate vendor submodule is not initialized");
+  const firstCandidateBuild = source.indexOf('log "building one Shinrai Design platform image set');
+  assert.ok(vendorGate > 0, "Corporate nested-vendor preflight is missing");
+  assert.ok(firstCandidateBuild > vendorGate, "candidate images build before nested vendors are verified");
+});
+
 test("candidate deploy keeps Corporate, Education, and Factory authority isolated", () => {
   assert.match(source, /SHINRAI_CORPORATE_MODEL_PROXY_TOKEN_FILE/u);
   assert.match(source, /SHINRAI_EDUCATION_MODEL_PROXY_TOKEN_FILE/u);

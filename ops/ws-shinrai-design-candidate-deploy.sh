@@ -458,6 +458,20 @@ platform_sha="$(jq -er '.platform.commit | select(test("^[a-f0-9]{40}$"))' "$LOC
 root_sha="$(git -C "$REPO" rev-parse HEAD)"
 [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=all)" ]] || die "WS source must be clean before candidate deployment"
 node "$REPO/ops/verify-shinrai-design-repositories.mjs"
+while IFS='|' read -r relative_path lock_selector required_file; do
+  vendor_root="$REPO/projects/Shinrai-Corporate/$relative_path"
+  expected_vendor_sha="$(jq -er "$lock_selector | select(test(\"^[a-f0-9]{40}$\"))" "$LOCK_FILE")"
+  [[ -e "$vendor_root/.git" ]] || \
+    die "Corporate vendor submodule is not initialized: $relative_path"
+  actual_vendor_sha="$(git -C "$vendor_root" rev-parse HEAD 2>/dev/null || true)"
+  [[ "$actual_vendor_sha" == "$expected_vendor_sha" ]] || \
+    die "Corporate vendor $relative_path is $actual_vendor_sha, expected $expected_vendor_sha"
+  [[ -f "$vendor_root/$required_file" ]] || \
+    die "Corporate vendor build input is missing: $relative_path/$required_file"
+done <<'CORPORATE_VENDOR_MATRIX'
+services/mail-calendar|.corporate_vendors.mail_calendar.commit|Dockerfile
+vendors/meetily|.corporate_vendors.meeting_companion.commit|LICENSE
+CORPORATE_VENDOR_MATRIX
 node "$REPO/ops/agentic-chat-profiles.mjs" validate --root "$REPO" >/dev/null
 for edition in Shinrai-Corporate Shinrai-Education Shinrai-Factory-Edition; do
   node "$DESIGN_ROOT/scripts/verify-edition-repo.mjs" "$REPO/projects/$edition" "$platform_sha" >/dev/null
