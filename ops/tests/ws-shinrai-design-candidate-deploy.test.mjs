@@ -287,3 +287,13 @@ test("Meeting broker network has exactly one identity authority and Corporate Me
     if (name !== "meeting") assert.doesNotMatch(block, /meeting-identity-net/u, `Corporate/${name}`);
   }
 });
+
+test("identity services retain only the bootstrap capabilities needed for private secret handoff", () => {
+  const blocks = Object.fromEntries([...platformCompose.matchAll(/^  ([a-z][a-z-]+):\n([\s\S]*?)(?=^  [a-z][a-z-]+:\n|^volumes:)/gm)].map((match) => [match[1], match[2]]));
+  for (const service of ["identity-seed", "portal", "identity-device-broker"]) {
+    assert.match(blocks[service], /cap_drop: \[ALL\]/u);
+    assert.match(blocks[service], /cap_add: \[CHOWN, DAC_READ_SEARCH, SETGID, SETUID\]/u);
+  }
+  assert.doesNotMatch(blocks.edge, /cap_add:/u);
+  assert.doesNotMatch(blocks["factory-platform-edge-candidate"], /cap_add:/u);
+});
