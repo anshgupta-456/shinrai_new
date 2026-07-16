@@ -401,6 +401,13 @@ docker build \
   "$build_context"
 
 "${compose[@]}" config -q
+# Replace the model-facing services first, then refresh the second-hop proxy
+# before the dependency-gated full start. Otherwise an existing Caddy process
+# can retain the removed bridge IP and block the full deployment.
+"${compose[@]}" up -d --remove-orphans \
+  factory-llm factory-embed factory-rerank
+"${compose[@]}" up -d --force-recreate --no-deps \
+  factory-llm-proxy
 "${compose[@]}" up -d --build --remove-orphans
 # Caddy can retain stale Docker upstream state when Compose replaces the app or
 # auth gateway without changing the proxy definitions. Recreate both edge hops

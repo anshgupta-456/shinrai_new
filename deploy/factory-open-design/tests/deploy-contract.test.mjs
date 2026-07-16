@@ -172,6 +172,10 @@ test("Factory deploy requires the mail evidence service to report ready", () => 
 test("Factory deploy refreshes both edge hops after dependency replacement", () => {
   assert.match(
     deployScript,
+    /factory-llm-proxy\n"\$\{compose\[@\]\}" up -d --build --remove-orphans/u,
+  );
+  assert.match(
+    deployScript,
     /up -d --force-recreate --no-deps \\\n+  factory-open-design-proxy/u,
   );
   assert.match(
