@@ -1,3 +1,15 @@
 [submodule "factory-open-design"]
 	path = projects/Factory
 	url = https://github.com/nexu-io/open-design.git
+[submodule "projects/Shinrai-Design"]
+	path = projects/Shinrai-Design
+	url = https://github.com/jaishy0x/SHINRAI-DESIGN.git
+[submodule "projects/Shinrai-Corporate"]
+	path = projects/Shinrai-Corporate
+	url = https://github.com/jaishy0x/SHINRAI-CORPORATE.git
+[submodule "projects/Shinrai-Education"]
+	path = projects/Shinrai-Education
+	url = https://github.com/jaishy0x/SHINRAI-EDUCATION.git
+[submodule "projects/Shinrai-Factory-Edition"]
+	path = projects/Shinrai-Factory-Edition
+	url = https://github.com/jaishy0x/SHINRAI-FACTORY.git

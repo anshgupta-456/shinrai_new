@@ -19,6 +19,8 @@ node "$ROOT/ops/agentic-chat-profiles.mjs" validate --root "$ROOT" >/dev/null ||
   fail "agentic chat profile registry is invalid"
 node "$ROOT/ops/shinrai-design-editions.mjs" validate --root "$ROOT" >/dev/null || \
   fail "Shinrai Design edition registry is invalid"
+node "$ROOT/ops/verify-shinrai-design-repositories.mjs" >/dev/null || \
+  fail "Shinrai Design repository pins are invalid"
 
 for product in "${CORE_PRODUCTS[@]}"; do
   root="$ROOT/projects/$product"

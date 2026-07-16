@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "platform": {
+    "path": "projects/Shinrai-Design",
+    "github": "https://github.com/jaishy0x/SHINRAI-DESIGN.git",
+    "forgejo": "http://localhost:13000/shristyverse-ops/SHINRAI-DESIGN.git",
+    "commit": "4991e6833bc55d0a32d58c715b715178e0166d3d"
+  },
+  "editions": {
+    "corporate": {
+      "path": "projects/Shinrai-Corporate",
+      "github": "https://github.com/jaishy0x/SHINRAI-CORPORATE.git",
+      "forgejo": "http://localhost:13000/shristyverse-ops/SHINRAI-CORPORATE.git",
+      "commit": "fbd1b3000a56498ad6dcc864a0ee403fd3c91b24"
+    },
+    "education": {
+      "path": "projects/Shinrai-Education",
+      "github": "https://github.com/jaishy0x/SHINRAI-EDUCATION.git",
+      "forgejo": "http://localhost:13000/shristyverse-ops/SHINRAI-EDUCATION.git",
+      "commit": "2a3085b3f5dc2b789067012934031ce40a181547"
+    },
+    "factory": {
+      "path": "projects/Shinrai-Factory-Edition",
+      "github": "https://github.com/jaishy0x/SHINRAI-FACTORY.git",
+      "forgejo": "http://localhost:13000/shristyverse-ops/SHINRAI-FACTORY.git",
+      "commit": "970516e6f4faaae43e4b563b87dcf825d789f0ad"
+    }
+  },
+  "corporate_vendors": {
+    "mail_calendar": {
+      "path": "services/mail-calendar",
+      "commit": "06ac19249eed54aec267377a265f73db0fbc9f07"
+    },
+    "meeting_companion": {
+      "path": "vendors/meetily",
+      "tag_object": "877225f19787a1a9acf3a3bd585cb40c2df14065",
+      "commit": "0281737d87d26352fb0adc78c8c0975f691b23d1"
+    }
+  }
+}
