@@ -34,6 +34,16 @@ verification, and live health proof before removal.
 
 ## Verification record
 
+- 2026-07-16 release candidate `93e0fdd1` is deployed on the WS and synchronized
+  to GitHub and Forgejo on `codex/factory-project-workflow-hardening`; it is not
+  merged to `main`.
+- Factory deployment/helper Node contracts: 32/32 pass.
+- The full Factory Python deployment gate passed before the WS image replacement.
+- The deployed Factory container has `OPENCODE_DISABLE_MODELS_FETCH=true` and
+  `/usr/bin/rg`; this removes runtime models.dev and ripgrep-download attempts.
+- In-app-browser proof covers Factory corpus → genius → evidence-bound CAD and
+  a persisted Gmail-document CAD record. Both outputs are explicitly
+  non-manufacturing and export remains blocked.
 - Ownership and project-layout guards: pass.
 - Core auth boundary: 28/28 pass, including dangling symlink, unrelated hex
   digest, and symlinked-checkout-root adversarial cases.

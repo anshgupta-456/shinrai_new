@@ -1,15 +1,16 @@
 # STATUS — SHINRAI rebuild · one-glance current state
-> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-07-14
+> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-07-16
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
-**▶ 2026-07-14 FACTORY ACCEPTED MAINLINE ASSEMBLED; SOURCE-VERIFIED, NOT YET DEPLOYED.**
-The clean Open Design baseline plus accepted immutable mail intake, client/project catalog, human-confirmed routing,
-OS-like filing, and crash-atomic promotion are integrated. Local gates pass: Factory Python 72/72, deployment/helper
-Node 13/13, operator 6/6, focused Core auth, project layout, Bash syntax, exact-pin patch reconstruction, and diff checks.
-The release does not claim active GBrain indexing, page understanding, deterministic CAD, quotation, live-provider
-qualification, or canonical WS/browser acceptance. Approval, release-hardening, CI, and the incompatible standalone
-evidence fork remain unmerged until their recorded findings are closed. Current scope and ordered gates:
+**▶ 2026-07-16 FACTORY INDEPENDENT PACKAGE DEPLOYED, BROWSER-VERIFIED, AND SYNCED.**
+Candidate `93e0fdd17d19f3c95c3a3f9e25652be1751d2819` is deployed on the WS and aligned across the Mac workspace, GitHub,
+and Forgejo on `codex/factory-project-workflow-hardening` (not merged to `main`). Factory has its own auth/session/signer,
+mail, corpus, GBrain, retrieval-model, private genius, and CAD-executor planes; it has no Corporate/Education database,
+RAG, model, credential, or network dependency. In the in-app browser, both the Factory corpus and the Gmail-document
+project reached evidence-bound, password-reconfirmed CadQuery output. Both outputs remain `draft_non_manufacturing` and
+manufacturing export is blocked. The deployment additionally bundles `ripgrep` and disables OpenCode remote-model fetches
+to remove blocked-startup egress stalls. Current acceptance record and remaining governed scope:
 `docs/FACTORY-ROADMAP-2026-07-14.md`.
 
 **▶ 2026-07-13 CORE AUTH P1 FOLLOW-UP BUILT; SOURCE-VERIFIED, NOT DEPLOYED.**

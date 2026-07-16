@@ -1,7 +1,47 @@
-# Factory Release Roadmap - 2026-07-14
+# Factory Release Roadmap - 2026-07-16
 
-> **2026-07-16 bounded genius-CAD candidate — source-verified, deployment
-> pending.** Factory now includes a fourth `Parametric 3D CAD` genius skill.
+> **2026-07-16 deployed independent Factory candidate — verified, synced, not
+> merged to `main`.** `codex/factory-project-workflow-hardening` at
+> `93e0fdd17d19f3c95c3a3f9e25652be1751d2819` is the active Factory release
+> candidate on the Mac workspace, WS checkout, GitHub branch, and Forgejo
+> branch. Factory is deployed as a complete package: its own login/session
+> authority, signer, mail service, corpus mount, GBrain, embedding/reranking,
+> evidence indexer, private `shinrai-genius` model path, and CadQuery executor.
+> Corporate and Education are not in its data, RAG, LLM, credential, or Docker
+> network path.
+
+> **2026-07-16 human workflow verification — passed.** In the in-app browser,
+> a Factory corpus drawing was reviewed page by page, the Factory genius created
+> the evidence-bound request for a 779 × 147 × 3 mm SUS 2B plate, and a local
+> operator password re-confirmation generated the deterministic CadQuery 2.8.0
+> artifact. The persisted Gmail-document project was also opened and its
+> independently generated CAD verification record was checked. Both records are
+> honestly `draft_non_manufacturing`; manufacturing export remains blocked.
+
+> **2026-07-16 startup hardening — passed.** The runtime now ships `ripgrep`
+> and sets `OPENCODE_DISABLE_MODELS_FETCH=true`, preventing OpenCode from
+> attempting models.dev or GitHub downloads on each Factory agent start. The
+> WS container proved both controls after deployment (`/usr/bin/rg` and the
+> runtime environment flag).
+
+## 2026-07-16 Release Tasks
+
+| Task | Verified outcome |
+| --- | --- |
+| Complete isolated Factory deployment | WS `93e0fdd1`, all Factory services healthy; Factory remains the standalone `/factory` product. |
+| Corpus → genius → CAD | Browser proof: evidence-only SUS 2B 779 × 147 × 3 mm request, password-bound approval, CadQuery 2.8.0 output, `draft_non_manufacturing`. |
+| Gmail document → CAD | Browser proof: persisted Gmail project has a 590 × 257 × 2.3 mm CadQuery 2.8.0 verification record and blocked manufacturing export. |
+| Eliminate agent startup egress stalls | `ripgrep` is image-bundled and remote models fetch is disabled; private Factory model proxy is retained. |
+| Source gates | Factory Node deployment contracts 32/32; complete Factory Python deployment gate passed before the WS image swap. |
+| Synchronization | Mac, WS, GitHub, and Forgejo all reference `93e0fdd1` on this candidate branch. |
+
+Remaining work is deliberate product scope, not a release blocker: manufacturing
+export stays blocked pending future manufacturing validation, and quotation
+rules remain a separate governed product slice. The older status entries below
+are historical and superseded where they conflict with this release record.
+
+> **2026-07-16 bounded genius-CAD candidate — completed by the release record
+> above.** Factory now includes a fourth `Parametric 3D CAD` genius skill.
 > The agent may author only an evidence-linked `.factory/cad-request.json` for
 > the bounded `sketch_extrude_v1` schema; it cannot execute geometry code or
 > write CAD files. A Factory-local password re-confirmation signer binds the
@@ -14,8 +54,8 @@
 > with Factory's own genius model is still the release gate; no shared
 > Corporate/Education database, RAG, model, auth, network, or secret is used.
 
-> **2026-07-15 package-independence correction — source-verified, not yet
-> deployed.** Factory now owns its login authority, session database and
+> **2026-07-15 package-independence correction — historical; deployed on
+> 2026-07-16.** Factory now owns its login authority, session database and
 > signing key, LLM/embed/rerank/GBrain services, model mounts, GBrain volume,
 > and evidence-index worker. The old Core session bridge and shared model
 > network are retired from `deploy/factory-open-design`. Promoted email bodies
