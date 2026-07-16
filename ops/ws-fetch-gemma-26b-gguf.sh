@@ -89,7 +89,7 @@ if [[ ! -e "$template" ]]; then
   curl --ipv4 --fail --location --retry 6 --retry-all-errors --connect-timeout 20 \
     --output "$template_stage" "$template_url/$template_name?download=true"
   verify_exact_file "$template_stage" "chat template" "$expected_template_size" "$expected_template_sha"
-  chmod 0444 "$template_stage"
+  chmod 0444 "$template_stage" 2>/dev/null || log "chat template host mode is DrvFS-managed; relying on hash verification and read-only mounts"
   mv "$template_stage" "$template"
   trap - EXIT
 fi
@@ -100,7 +100,7 @@ jq -n --arg model_id "$model_id" --arg revision "$revision" --arg weights_sha "$
   --arg template_repository "$template_repository" --arg template_revision "$template_revision" --arg template_sha "$expected_template_sha" \
   --arg verified_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
   '{state:"verified",model_id:$model_id,revision:$revision,weights_sha256:$weights_sha,projector_sha256:$projector_sha,chat_template:{repository:$template_repository,revision:$template_revision,sha256:$template_sha},verified_at:$verified_at}' >"$artifact_tmp"
-chmod 0444 "$artifact_tmp"
+chmod 0444 "$artifact_tmp" 2>/dev/null || log "artifact record host mode is DrvFS-managed; relying on hash verification and read-only mounts"
 mv "$artifact_tmp" "$target/.shinrai-artifact.json"
 
 weights_size="$expected_weights_size"
