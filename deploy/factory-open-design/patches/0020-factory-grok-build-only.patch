@@ -189,3 +189,22 @@ diff --git a/apps/daemon/tests/run-tool-bundle.test.ts b/apps/daemon/tests/run-t
        })).toEqual({
          ok: false,
          message: 'Factory does not support external MCP tool bundles',
+diff --git a/deploy/Dockerfile b/deploy/Dockerfile
+--- a/deploy/Dockerfile
++++ b/deploy/Dockerfile
+@@ -87,6 +87,7 @@ COPY craft ./craft
+ COPY prompt-templates ./prompt-templates
+ COPY assets ./assets
+ COPY plugins/_official ./plugins/_official
++COPY LICENSE ./LICENSE
+ 
+ FROM ${RUNTIME_IMAGE}
+ 
+@@ -112,6 +113,7 @@ COPY --from=build --chown=open-design:open-design /app/assets/community-pets ./a
+ # it on startup so the container ships with first-party atoms reachable
+ # via the same registry path third-party plugins use.
+ COPY --from=build --chown=open-design:open-design /app/plugins/_official ./plugins/_official
++COPY --from=build --chown=open-design:open-design /app/LICENSE ./LICENSE
+ 
+ RUN mkdir -p /app/.od && \
+     chown -R open-design:open-design /app
