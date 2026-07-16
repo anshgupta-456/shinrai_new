@@ -15,6 +15,17 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-16 FACTORY INDEPENDENT PACKAGE DEPLOYED + HUMAN E2E VERIFIED; CANDIDATE SYNCED, NOT MAIN-MERGED.**
+> `codex/factory-project-workflow-hardening` is aligned on the Mac, WS, GitHub, and Forgejo at
+> `34fb3b4be1d4bbad8063b76e4a22a8b322d2ff82`. Factory is a complete standalone package: its own auth/session/signer,
+> mail, corpus, GBrain/retrieval, private `shinrai-genius` path, and CadQuery executor. No Corporate/Education database,
+> RAG, LLM, credential, or Docker network is in the Factory path. In the Codex in-app browser, a Factory corpus drawing
+> completed evidence review → genius request → password re-confirmation → CadQuery 2.8.0 CAD (779 × 147 × 3 mm), and the
+> persisted Gmail-document CAD verification record was rechecked (590 × 257 × 2.3 mm). Both artifacts are honestly
+> `draft_non_manufacturing`; export remains blocked. `ripgrep` is now bundled and `OPENCODE_DISABLE_MODELS_FETCH=true`
+> prevents runtime models.dev/GitHub startup egress. Source gates: Node 32/32, complete Factory Python deploy gate,
+> ownership/layout, Bash, and diff checks pass. Do not merge this candidate to `main` without founder direction.
+
 > 🟠 **2026-07-15 SHINRAI OWNERSHIP/CLEANUP CANDIDATE — SOURCE-VERIFIED, DEPLOY PENDING.**
 > Corporate, Education, and Factory now expose the same canonical ownership facets under `products/`: FE, BE, AI,
 > and Docs-Infra. Factory remains an unmodified pinned vendor submodule behind the SHINRAI edition adapter. Public
