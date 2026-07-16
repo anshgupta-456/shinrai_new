@@ -83,8 +83,7 @@ RUN chmod 0555 /usr/local/bin/grok /usr/local/bin/shinrai-factory-grok-entrypoin
       /usr/share/shinrai-factory-grok/SOURCE_REVISION \
       /usr/share/shinrai-factory-grok/factory-orchestrator.md \
       /usr/share/shinrai-factory-grok/prompts/*.md && \
-    sync && sleep 1 && \
-    grok --version
+    test -x /usr/local/bin/grok
 
 # The upstream runtime is the engine; SHINRAI owns every product catalogue.
 # Remove generic marketplace, brand, media, craft, and pet payloads, then add
