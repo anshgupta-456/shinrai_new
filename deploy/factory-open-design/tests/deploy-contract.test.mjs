@@ -183,6 +183,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(compose, /"modalities":\{"input":\["text","image"\],"output":\["text"\]\}/u);
   assert.match(compose, /"limit":\{"context":262144,"output":16384\}/u);
   assert.match(compose, /"permission":\{"task":"deny","webfetch":"deny","websearch":"deny"\}/u);
+  assert.match(compose, /OPENCODE_DISABLE_MODELS_FETCH: "true"/u);
   assert.match(compose, /factory-llm:/u);
   assert.match(compose, /factory-embed:/u);
   assert.match(compose, /factory-rerank:/u);
@@ -212,6 +213,13 @@ test("Factory keeps full SWA and exposes the private genius to the bounded runne
   assert.doesNotMatch(compose, /--no-cache-idle-slots/u);
   assert.match(compose, /FACTORY_GENIUS_URL: http:\/\/factory-llm-proxy:8080\/v1/u);
   assert.match(deployScript, /stable multimodal tool-loop prefix/u);
+});
+
+test("Factory agent starts without runtime internet fetches", () => {
+  const dockerfile = readFileSync(join(repoRoot, "deploy", "factory-open-design", "Dockerfile.runtime"), "utf8");
+  const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
+  assert.match(dockerfile, /apk add --no-cache ripgrep/u);
+  assert.match(compose, /OPENCODE_DISABLE_MODELS_FETCH: "true"/u);
 });
 
 test("Factory bounds hidden reasoning for predictable single-slot latency", () => {

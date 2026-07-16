@@ -56,6 +56,7 @@ services:
       OD_ALLOWED_INTERNAL_HOSTS: factory-llm-proxy
       OPENCODE_AUTO_SHARE: "false"
       OPENCODE_DISABLE_AUTOUPDATE: "true"
+      OPENCODE_DISABLE_MODELS_FETCH: "true"
       OD_CODEX_DISABLE_PLUGINS: "1"
       SHINRAI_FACTORY_EDITION: "1"
       FACTORY_MAIL_URL: http://factory-mail-intake:7460
