@@ -1,0 +1,21 @@
+diff --git a/apps/web/src/providers/registry.ts b/apps/web/src/providers/registry.ts
+index 9e8fe5f3..359c8093 100644
+--- a/apps/web/src/providers/registry.ts
++++ b/apps/web/src/providers/registry.ts
+@@ -75,6 +75,7 @@ import {
+   isOpenDesignHostAvailable,
+   openHostExternalUrl,
+ } from '@open-design/host';
++import { factoryApiPath } from '../factory-edition';
+ 
+ export const DEFAULT_DEPLOY_PROVIDER_ID = 'vercel-self';
+ export const CLOUDFLARE_PAGES_PROVIDER_ID = 'cloudflare-pages';
+@@ -2143,7 +2144,7 @@ export function projectRawUrl(projectId: string, filePath: string): string {
+     .split('/')
+     .map((seg) => encodeURIComponent(seg))
+     .join('/');
+-  return `/api/projects/${encodeURIComponent(projectId)}/raw/${safePath}`;
++  return factoryApiPath(`/api/projects/${encodeURIComponent(projectId)}/raw/${safePath}`);
+ }
+ 
+ export function designSystemStaticUrl(designSystemId: string, filePath: string): string {

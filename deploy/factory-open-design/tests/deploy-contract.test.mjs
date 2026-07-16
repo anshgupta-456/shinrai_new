@@ -27,6 +27,7 @@ const editionPatches = [
   "0014-factory-corpus-import.patch",
   "0015-factory-cad-followup-routing.patch",
   "0016-factory-ui-cad-rendering.patch",
+  "0017-factory-direct-artifact-url-routing.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -200,11 +201,21 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0011-factory-dependency-security\.patch/u);
   assert.match(deployScript, /0012-factory-genius-cad\.patch/u);
   assert.match(deployScript, /0016-factory-ui-cad-rendering\.patch/u);
+  assert.match(deployScript, /0017-factory-direct-artifact-url-routing\.patch/u);
   assert.doesNotMatch(deployScript, /qwen35-9b-vision/u);
   assert.match(editionPatch, /model\.id === 'shinrai\/shinrai-genius'/u);
   assert.match(editionPatch, /model: 'shinrai\/shinrai-genius'/u);
   assert.match(editionPatch, /SHINRAI Engineering/u);
   assert.doesNotMatch(editionPatch, /qwen35-9b-vision/u);
+});
+
+test("Factory direct artifact URLs retain the Factory mount outside fetch", () => {
+  const routingPatch = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "patches", "0017-factory-direct-artifact-url-routing.patch"),
+    "utf8",
+  );
+  assert.match(routingPatch, /import \{ factoryApiPath \} from '\.\.\/factory-edition';/u);
+  assert.match(routingPatch, /return factoryApiPath\(`\/api\/projects\/\$\{encodeURIComponent\(projectId\)\}\/raw\/\$\{safePath\}`\);/u);
 });
 
 test("Factory keeps full SWA and exposes the private genius to the bounded runner", () => {
