@@ -248,6 +248,14 @@ test("candidate environment contains paths only and distinct product credentials
   assert.doesNotMatch(example, /(?:TOKEN|PASSWORD|PRIVATE_KEY|APPROVAL_KEY)=[A-Za-z0-9+/=_-]{24,}$/u);
 });
 
+test("candidate preserves Factory-owned CAD bridge token custody", () => {
+  assert.match(source, /factory_secret_file\(\)/u);
+  assert.match(source, /must be owned by Factory uid 1001/u);
+  assert.match(source, /factory_secret_file "\$factory_bridge_token" "SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE"/u);
+  const operatorBlock = source.slice(source.indexOf("operator_secret_path_keys=("), source.indexOf(")\nfor key in", source.indexOf("operator_secret_path_keys=(")));
+  assert.doesNotMatch(operatorBlock, /SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE/u);
+});
+
 test("Meeting broker network has exactly one identity authority and Corporate Meeting consumer", () => {
   const platformServiceSource = platformCompose.slice(platformCompose.indexOf("services:"), platformCompose.indexOf("\nvolumes:"));
   const corporateServiceSource = corporateCompose.slice(corporateCompose.indexOf("services:"), corporateCompose.indexOf("\nvolumes:"));

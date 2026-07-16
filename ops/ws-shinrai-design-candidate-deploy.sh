@@ -43,6 +43,18 @@ operator_secret_file() {
   [[ "$(file_mode "$path")" == "600" ]] || die "$label must be mode 0600: $path"
 }
 
+factory_secret_file() {
+  local path="$1" label="$2" parent
+  command -v sudo >/dev/null || die "sudo is required to validate Factory-owned secrets"
+  sudo -n test -f "$path" || die "$label must be a regular file: $path"
+  sudo -n test ! -L "$path" || die "$label must not be a symlink: $path"
+  [[ "$(sudo -n stat -c %a "$path")" == "600" ]] || die "$label must be mode 0600: $path"
+  [[ "$(sudo -n stat -c %u "$path")" == "1001" ]] || die "$label must be owned by Factory uid 1001: $path"
+  parent="$(dirname "$path")"
+  [[ "$(sudo -n stat -c %a "$parent")" == "700" ]] || die "$label parent must be mode 0700: $parent"
+  [[ "$(sudo -n stat -c %u "$parent")" == "1001" ]] || die "$label parent must be owned by Factory uid 1001: $parent"
+}
+
 install_model_attestation_refresh_timer() {
   local unit_dir="/etc/systemd/system"
   command -v systemctl >/dev/null || die "systemctl is required for automatic model-attestation refresh"
@@ -465,7 +477,6 @@ secret_path_keys=(
   SHINRAI_OPERATOR_PASSWORD_FILE
   SHINRAI_IDENTITY_SIGNING_PRIVATE_KEY_FILE
   SHINRAI_GATEWAY_ASSERTION_PUBLIC_KEY_FILE
-  SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE
   SHINRAI_CORPORATE_MODEL_PROXY_TOKEN_FILE
   SHINRAI_EDUCATION_MODEL_PROXY_TOKEN_FILE
   SHINRAI_CORPORATE_GENIUS_UPSTREAM_TOKEN_FILE
@@ -485,10 +496,13 @@ for key in "${secret_path_keys[@]}"; do
   trusted_regular_file "$value" "$key"
 done
 
+factory_bridge_token="$(env_value SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE)"
+[[ "$factory_bridge_token" = /* ]] || die "SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE must be an absolute path"
+factory_secret_file "$factory_bridge_token" "SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE"
+
 operator_secret_path_keys=(
   SHINRAI_OPERATOR_PASSWORD_FILE
   SHINRAI_IDENTITY_SIGNING_PRIVATE_KEY_FILE
-  SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE
   SHINRAI_CORPORATE_MODEL_PROXY_TOKEN_FILE
   SHINRAI_EDUCATION_MODEL_PROXY_TOKEN_FILE
   SHINRAI_CORPORATE_GENIUS_UPSTREAM_TOKEN_FILE
