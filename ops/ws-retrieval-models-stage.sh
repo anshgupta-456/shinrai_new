@@ -68,7 +68,10 @@ stage_entry() {
   # Walk every existing component before install is allowed to create the
   # missing suffix. This is portable across the WS and the Mac review host.
   validate_directory_path "$directory" "$label"
-  install -d -m 0755 "$directory"
+  # /mnt/d is DrvFS on the canonical WS and rejects Unix mode changes even
+  # though it permits directory creation. Integrity is enforced by exact
+  # size/SHA-256 plus read-only container mounts, not host mode bits.
+  mkdir -p "$directory"
   [[ ! -L "$directory" && ! -L "$destination" ]] || die "$label target cannot use symlinks"
   canonical_directory="$(realpath "$directory")"
   [[ "$canonical_directory" == "$directory" && "$canonical_directory" == "$MODEL_ROOT"/* ]] \
@@ -90,7 +93,7 @@ stage_entry() {
     --retry 4 --retry-all-errors --connect-timeout 30 \
     --output "$temporary" "$url"
   verify_file "$temporary" "$expected_size" "$expected_sha" "$label download"
-  chmod 0444 "$temporary"
+  chmod 0444 "$temporary" 2>/dev/null || log "$label host mode is DrvFS-managed; relying on hash verification and read-only mounts"
   mv "$temporary" "$destination"
   temporary_files=()
   log "$label installed and verified: $expected_sha"
