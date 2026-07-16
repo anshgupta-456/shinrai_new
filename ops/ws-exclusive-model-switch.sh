@@ -183,12 +183,11 @@ activate() {
   profile="$(canonical_profile "$1")"
   alias="$(profile_alias "$profile")"
   query="$(profile_query "$profile")"
-  if state_is_ready "$profile" "$alias"; then
-    log "$profile is already ready on :$SLOT_PORT"
-    cat "$STATE_FILE"
-    return 0
-  fi
-
+  # Activation is deliberately a fresh, serialized reconciliation. A healthy
+  # alias and an old state file are not proof that the container still uses
+  # the registry's current paths, template, context, KV cache, or image ID.
+  # `status` is the non-mutating operation; `activate` always re-attests bytes
+  # before replacing the one managed slot.
   weights="$(verify_artifact "$query.weights" "$profile weights")"
   projector="$(verify_artifact "$query.projector" "$profile projector")"
   template=""
