@@ -23,21 +23,6 @@ command -v docker >/dev/null || die "docker missing"
 EXCLUSIVE_ROUTER="${SHINRAI_MODEL_ROUTER:-/home/dev/.local/bin/shinrai-model}"
 if [[ "${SHINRAI_ALLOW_LEGACY_MULTI_MODEL_SWITCH:-0}" != "1" ]]; then
   [[ -x "$EXCLUSIVE_ROUTER" ]] || die "exclusive GPU model controller is required"
-  case "${1:-status}" in
-    product|genius|shinrai-genius)
-      exec "$EXCLUSIVE_ROUTER" activate 26b-a4b
-      ;;
-    status|list)
-      exec "$EXCLUSIVE_ROUTER" "${1:-status}"
-      ;;
-    verify)
-      "$EXCLUSIVE_ROUTER" status
-      curl -fsS "http://127.0.0.1:${CHAT_PORT}/health" >/dev/null || die "exclusive Genius is unhealthy"
-      curl -fsS "http://127.0.0.1:${CHAT_PORT}/v1/models" | jq -e '.data[]? | select(.id == "shinrai-genius")' >/dev/null \
-        || die "exclusive Genius identity is absent"
-      exit 0
-      ;;
-  esac
 fi
 
 for factory_model in shinrai-factory-llm shinrai-factory-embed shinrai-factory-rerank; do
@@ -121,6 +106,13 @@ start_product_models() {
   printf 'product\n' >"$ACTIVE_FILE"
 }
 
+start_retrieval_models() {
+  local compose=(docker compose -f "$LLM_STACK_DIR/docker-compose.yml")
+  [[ -f "$LLM_ENV_FILE" ]] && compose+=(--env-file "$LLM_ENV_FILE")
+  log "starting the pinned retrieval plane after exclusive Genius reconciliation"
+  "${compose[@]}" up -d --force-recreate embed rerank
+}
+
 show_status() {
   printf 'active (required): product\n'
   printf 'chat endpoint:    http://127.0.0.1:%s/v1\n' "$CHAT_PORT"
@@ -142,15 +134,30 @@ EOF
 
 case "${1:-status}" in
   product|genius|shinrai-genius)
-    start_product_models
+    if [[ "${SHINRAI_ALLOW_LEGACY_MULTI_MODEL_SWITCH:-0}" == "1" ]]; then
+      start_product_models
+    else
+      "$EXCLUSIVE_ROUTER" activate 26b-a4b
+      start_retrieval_models
+      verify_product_models
+      mkdir -p "$(dirname "$ACTIVE_FILE")"
+      printf 'product\n' >"$ACTIVE_FILE"
+    fi
     show_status
     ;;
   verify)
     log "verifying the already-running Shinrai Models plane without recreating it"
+    [[ "${SHINRAI_ALLOW_LEGACY_MULTI_MODEL_SWITCH:-0}" == "1" ]] || "$EXCLUSIVE_ROUTER" status
     verify_product_models
     show_status
     ;;
-  status) show_status ;;
-  list) list_models ;;
+  status)
+    [[ "${SHINRAI_ALLOW_LEGACY_MULTI_MODEL_SWITCH:-0}" == "1" ]] || "$EXCLUSIVE_ROUTER" status
+    show_status
+    ;;
+  list)
+    [[ "${SHINRAI_ALLOW_LEGACY_MULTI_MODEL_SWITCH:-0}" == "1" ]] || "$EXCLUSIVE_ROUTER" list
+    list_models
+    ;;
   *) die "usage: $0 {product|genius|verify|status|list}" ;;
 esac

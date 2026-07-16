@@ -28,11 +28,11 @@ The controller accepts only these registry-backed profiles:
 - A filesystem lock serializes concurrent selections. A selection drains then
   stops only the explicit model-container allow-list; it never stops a product,
   database, auth gateway, or public edge container.
-- The selected model runs alone on `127.0.0.1:8003` and receives all GPU VRAM
-  not used by the driver/display. Embedding, reranking, OCR, and other declared
-  GPU model peers are stopped too. A RAG turn therefore needs a deliberate
-  retrieval phase before activating the generation profile, or a CPU retrieval
-  deployment; it cannot be both fully exclusive and concurrently GPU-RAG.
+- The selected **generative** model is the only chat/vision model on
+  `127.0.0.1:8003`. The controller drains every prior model process first; the
+  product wrapper then starts only the pinned BGE-M3 embedding and reranking
+  services. Those stateless retrieval utilities are not alternative generation
+  identities and are required by each product-local GBrain and Memory Fabric.
 - The existing QAT artifacts are GGUF plus llama.cpp projectors, not a vLLM
   deployment format. The WS controller runs its existing, digest-pinned
   TurboQuant-compatible llama.cpp image; a stock llama.cpp image was rejected
@@ -56,9 +56,6 @@ start, stop, or restart a model container directly. The WS wrapper is:
 ```
 
 The wrapper is deliberately the only host-level authority in the demonstration
-environment. For a fully transparent cloud-style product picker, the next
-application slice is a small authenticated model broker: it validates the
-requested profile, invokes this controller, waits for the ready state, then
-forwards the OpenAI-compatible request to `:8003`. Until that broker is wired,
-each product must invoke the wrapper before it opens a new model turn. Do not
-use the legacy multi-container switch helper in an exclusive-GPU demonstration.
+environment. `ops/ws-llm-switch.sh product` reconciles the exclusive Genius
+first, then restores and attests only the two pinned retrieval utilities. Do
+not enable the legacy multi-model override.
