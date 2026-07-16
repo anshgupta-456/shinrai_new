@@ -10,15 +10,20 @@ A sidecar outage raises :class:`OcrError` (infra), never a wrong-answer.
 from __future__ import annotations
 
 from ...records import StageResult
-from ..base import OcrError, SkipSample, Stage, StageContext, StageTimeout
+from ..base import OcrError, SkipSample, Stage, StageContext, StageTimeout, content_type_for
 
 
 class OcrStage(Stage):
     name = "ocr"
 
     def applies(self, ctx: StageContext) -> bool:
-        # build_pipeline (MODE_STAGES) already includes ocr only for the modes that use
-        # it; here we just skip when OCR is explicitly disabled (engine "none").
+        # The product's full pipeline (extractor=product_pipeline) runs its OWN OCR
+        # internally and is fail-soft about it (ingest_degraded -> continue). Running a
+        # separate OCR stage first would duplicate the work AND hard-fail the sample on
+        # an OCR outage the product itself would have tolerated.
+        if str(ctx.cfg.get("pipeline.vision.extractor") or "") == "product_pipeline":
+            return False
+        # Otherwise: skip only when OCR is explicitly disabled (engine "none").
         return str(ctx.cfg.get("ocr_engines.default")) not in ("none", "None", "")
 
     def _ocr_url(self, ctx: StageContext) -> str:
@@ -40,15 +45,19 @@ class OcrStage(Stage):
         url = self._ocr_url(ctx).rstrip("/") + "/ingest"
         budget = ctx.budget("ocr") or 180
         data = src.read_bytes()
-        files = {"file": (src.name, data, "application/octet-stream")}
+        files = {"file": (src.name, data, content_type_for(src))}
         form = {"tenant_id": "benchmark", "product": "factory"}
         try:
             resp = httpx.post(url, data=form, files=files, timeout=budget)
-            resp.raise_for_status()
         except httpx.TimeoutException as exc:
             raise StageTimeout(f"ocr timed out after {budget}s") from exc
         except httpx.HTTPError as exc:
-            raise OcrError(f"ocr sidecar error: {exc}") from exc
+            raise OcrError(f"ocr sidecar unreachable: {exc}") from exc
+        if resp.status_code >= 400:
+            # Carry the sidecar's OWN message — a bare status code turns a 10-second
+            # diagnosis ("OCR could not process this document's pages" = no OCR engine
+            # configured) into a guessing game.
+            raise OcrError(f"ocr sidecar HTTP {resp.status_code}: {resp.text[:300]}")
 
         payload = resp.json()
         text = "\n".join(str(c.get("content") or "") for c in (payload.get("chunks") or []))

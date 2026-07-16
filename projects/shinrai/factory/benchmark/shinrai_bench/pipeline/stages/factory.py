@@ -26,7 +26,7 @@ import os
 import time
 
 from ...records import StageResult
-from ..base import InfraError, SkipSample, Stage, StageContext, StageTimeout
+from ..base import InfraError, SkipSample, Stage, StageContext, StageTimeout, content_type_for
 
 _TERMINAL = {"ready", "failed", "needs_clarify"}
 _NON_TERMINAL = {None, "", "queued", "processing", "running", "pending"}
@@ -95,7 +95,7 @@ class FactoryStage(Stage):
         try:
             with httpx.Client(timeout=budget) as client:
                 r = client.post(f"{base}/jobs", headers=headers,
-                                files={"file": (src.name, src.read_bytes(), "application/octet-stream")})
+                                files={"file": (src.name, src.read_bytes(), content_type_for(src))})
                 if r.status_code not in (200, 202):
                     raise InfraError(f"factory submit HTTP {r.status_code}: {r.text[:200]}")
                 job = r.json()

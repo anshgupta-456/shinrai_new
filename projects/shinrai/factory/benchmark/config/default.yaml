@@ -65,12 +65,35 @@ preflight:
 # ── model registry (a run selects one or more backends by key) ───────────────
 models:
   default: "gemma26b"
+  # `model_id` = the id the SERVER expects in the API payload (ollama tag / HF name).
+  # Omit it and the registry key is sent (fine for llama.cpp, which ignores it;
+  # ollama / vLLM will reject a wrong name).
   registry:
     gemma26b:
       label: "Gemma 4 26B-A4B QAT (+mmproj, :8003)"
       kind: "vlm"
       url_env: "FACTORY_GENIUS_URL"
       default_url: "http://127.0.0.1:8003/v1"
+      prompt_version: "eud.v1"
+    # Any OpenAI-compatible VLM you serve yourself (ollama / llama.cpp / vLLM).
+    # Point it at your port and set model_id to the served tag, e.g.:
+    #   FACTORY_LOCAL_VL_URL=http://127.0.0.1:8003/v1
+    local_vl:
+      label: "local OpenAI-compatible VLM (set model_id + url)"
+      kind: "vlm"
+      model_id: "qwen2.5vl:7b"        # -> FACTORY_VISION_MODEL (MUST match your server)
+      vision_backend: "gemma"         # -> FACTORY_VISION_BACKEND (the OpenAI-compatible lane)
+      url_env: "FACTORY_GENIUS_URL"   # -> the product reads this URL
+      default_url: "http://127.0.0.1:8003/v1"
+      prompt_version: "eud.v1"
+    # The report's baseline model (gemma3:12b on an Ollama/H200 tunnel) — for the A/B.
+    gemma3_12b:
+      label: "gemma3:12b (report baseline, factory_eval_results.md)"
+      kind: "vlm"
+      model_id: "gemma3:12b"
+      vision_backend: "gemma"
+      url_env: "FACTORY_GENIUS_URL"
+      default_url: "http://127.0.0.1:11500/v1"
       prompt_version: "eud.v1"
     qwen9b:
       label: "Qwen3.5-9B vision (:8009)"
@@ -113,6 +136,18 @@ pipeline:
   # offline_pred  → score pre-emitted EUD/SketchIR JSON (no GPU; laptop-runnable)
   mode: "vision_eud"
   stages: ["ocr", "vision_eud", "sketchir", "verify", "cad"]
+  vision:
+    # Which extractor the vision_eud stage drives:
+    #   product_eud      -> vision/extract_eud.py::extract_sketch_ir_via_eud
+    #                       (== eval/eud_accuracy.py --live; the report's image-only lane)
+    #   product_pipeline -> vision/factory_pipeline.py::run_factory_fugu_pipeline
+    #                       (== eud_accuracy.py --full-pipeline; OCR->vision->merge->verify,
+    #                        in-process — use when the Factory HTTP API :8420 isn't running)
+    #   raw_vlm          -> the suite's own generic prompt (model-agnostic probe; NOT
+    #                       comparable to the product report)
+    # Default = the product path, so v2's facet numbers stay continuous with
+    # factory_eval_results.md.
+    extractor: "product_eud"
   offline:
     # dir of pre-emitted predictions for mode: offline_pred (or pass --pred-dir).
     # One <sample_id>.sketchir.json (or .json) per drawing.
@@ -145,6 +180,28 @@ datasets:
       root: "${FACTORY_AI_TEST_DATASET}"
       manifest: "manifest.json"
       split: "all"
+    # ---- LARGE generated corpora (eval/gen_synth_corpus.py) ---------------------
+    # 6 families x --per-family drawings, each with ground-truth SketchIR in the same
+    # images/ + ir/ layout → real accuracy AT SCALE (the 14-sketch set is too small to
+    # trust a percentage). Tier is inferred from hole count, so you also get a
+    # per-tier (easy/standard/complex) breakdown for free.
+    synth_sketch:
+      adapter: "factory_ir"
+      root: "${FACTORY_SYNTH_CORPUS}"
+      images_subdir: "images"
+      golden_subdir: "ir"
+      split: "all"
+      language: "en"
+    # The SAME parts rendered as poor scans (gen_synth_corpus.py --degrade): rotation,
+    # resolution loss, blur, noise, faded toner — ground truth UNCHANGED. Diff its
+    # accuracy against synth_sketch to get a real robustness-degradation number.
+    synth_sketch_degraded:
+      adapter: "factory_ir"
+      root: "${FACTORY_SYNTH_DEGRADED_CORPUS}"
+      images_subdir: "images"
+      golden_subdir: "ir"
+      split: "all"
+      language: "en"
     # ---- public candidates (opt-in; fetched via scripts/download_datasets.py) ----
     # Each downloads into the normalized 'prepared' layout, so one adapter serves
     # all. Verify each license before download; NC/research-only sets are for

@@ -128,7 +128,7 @@ def main() -> None:
             img = _degrade(img, drng)
         img.save(out / "images" / f"{stem}.png", format="PNG", optimize=True)
         (out / "ir" / f"{stem}.json").write_text(json.dumps(ir, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"generated {len(samples)} drawings → {out}")
+    print(f"generated {len(samples)} drawings -> {out}")
 
 
 if __name__ == "__main__":

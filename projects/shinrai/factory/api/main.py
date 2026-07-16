@@ -843,7 +843,9 @@ def _load_job(job_id: str, tenant_id: str | None = None) -> JobRecord:
     path = _job_path(job_id) / "job.json"
     if not path.exists():
         raise HTTPException(status_code=404, detail="job not found")
-    job = JobRecord.model_validate_json(path.read_text())
+    # encoding is explicit — the default locale codec (cp1252 on Windows) raises
+    # UnicodeDecodeError on JA titles / φ / ° and turns a job read into a 500.
+    job = JobRecord.model_validate_json(path.read_text(encoding="utf-8"))
     # Tenant wall: when the caller presents a tenant (Core BE always does), it
     # must match the job's owner. A mismatch is a 404 (never reveal existence).
     if tenant_id is not None and job.tenant_id is not None and job.tenant_id != tenant_id:
@@ -855,7 +857,18 @@ def _save_job(job: JobRecord) -> None:
     d = _job_path(job.id)
     d.mkdir(parents=True, exist_ok=True)
     job.updated_at = datetime.now(timezone.utc).isoformat()
-    (_job_path(job.id) / "job.json").write_text(job.model_dump_json(indent=2))
+    # ATOMIC write: write_text() truncates first, so a concurrent GET /jobs/{id}
+    # (the operator UI / an eval poller) can read a 0-byte file mid-write and 500.
+    # Write to a temp file in the same dir, then os.replace() — atomic on POSIX and
+    # on Windows (MoveFileEx semantics). encoding is explicit: the default is the
+    # locale codec (cp1252 on Windows), which mangles JA/φ/° job payloads.
+    final = d / "job.json"
+    tmp = d / f".job.json.{uuid.uuid4().hex}.tmp"
+    try:
+        tmp.write_text(job.model_dump_json(indent=2), encoding="utf-8")
+        os.replace(tmp, final)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def _fail_orphaned_jobs() -> int:
@@ -863,7 +876,7 @@ def _fail_orphaned_jobs() -> int:
     count = 0
     for path in DATA_DIR.glob("*/job.json"):
         try:
-            job = JobRecord.model_validate_json(path.read_text())
+            job = JobRecord.model_validate_json(path.read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001
             continue
         if job.status not in {

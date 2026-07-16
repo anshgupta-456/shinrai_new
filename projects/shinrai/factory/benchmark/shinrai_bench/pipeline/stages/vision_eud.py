@@ -72,6 +72,13 @@ class VisionEudStage(Stage):
             raise InfraError(err)
         return url
 
+    def _model_id(self, ctx: StageContext) -> str:
+        """The id the SERVER expects (ollama tag / HF name), which is not the registry
+        key. llama.cpp ignores it; ollama/vLLM reject a wrong one."""
+        key = str(ctx.cfg.get("models.default"))
+        reg = ctx.cfg.get(f"models.registry.{key}") or {}
+        return str(reg.get("model_id") or key)
+
     def _run_live(self, ctx: StageContext) -> StageResult:
         if not ctx.sample.images:
             raise SkipSample("no rendered image (PDF rendering lands in a later phase)")
@@ -83,7 +90,7 @@ class VisionEudStage(Stage):
         img_path = ctx.sample.images[0]
         b64 = base64.b64encode(Path(img_path).read_bytes()).decode("ascii")
         payload = {
-            "model": str(ctx.cfg.get("models.default")),
+            "model": self._model_id(ctx),
             "messages": [
                 {"role": "system", "content": _SYSTEM_PROMPT},
                 {"role": "user", "content": [
@@ -118,7 +125,52 @@ class VisionEudStage(Stage):
         return self.ok(source="live", model=str(ctx.cfg.get("models.default")),
                        chars=len(str(content)))
 
+    # ── the product's own extractor (continuous with factory_eval_results.md) ────
+    def _run_product(self, ctx: StageContext, extractor: str) -> StageResult:
+        """Drive the PRODUCT's front-end so v2's facets are directly comparable to the
+        existing report (same functions eud_accuracy.py --live / --full-pipeline call)."""
+        from .. import product_bridge as pb
+
+        if not ctx.sample.images:
+            raise SkipSample("no image for the product extractor")
+        img = ctx.sample.images[0]
+        key = str(ctx.cfg.get("models.default"))
+        reg = ctx.cfg.get(f"models.registry.{key}") or {}
+        applied = pb.set_model_env(
+            url=self._model_url(ctx),
+            backend=str(reg.get("vision_backend") or "gemma"),
+            model_id=self._model_id(ctx),
+        )
+        try:
+            if extractor == "product_pipeline":
+                from ...config import resolve_registry_url
+                ocr_key = str(ctx.cfg.get("ocr_engines.default"))
+                ingest, err = resolve_registry_url(ctx.cfg, "ocr_engines", ocr_key)
+                if err or not ingest:
+                    raise InfraError(f"product_pipeline needs an ingest URL: {err}")
+                pred = pb.run_full_pipeline_ir(img, ingest_url=ingest)
+            else:
+                pred = pb.extract_eud_ir(img, ocr_markdown=ctx.artifacts.get("ocr_text", "") or "")
+        except pb.ProductUnavailable as exc:
+            raise InfraError(str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001 — the product raised; not a model verdict
+            raise InfraError(f"product extractor {extractor} failed: {type(exc).__name__}: {exc}") from exc
+
+        if not pred:
+            raise ModelError("product extractor returned no IR")
+        try:
+            validate_sketchir_envelope(pred)
+        except ValueError as exc:
+            raise JsonError(str(exc)) from exc
+        ctx.artifacts["prediction"] = pred
+        return self.ok(source=extractor, model=self._model_id(ctx), env=applied)
+
     def run(self, ctx: StageContext) -> StageResult:
         if ctx.mode == "offline_pred":
             return self._run_offline(ctx)
+        # extractor: product_eud (default; = eud_accuracy --live) | product_pipeline
+        # (= --full-pipeline) | raw_vlm (generic prompt; model-agnostic probe)
+        extractor = str(ctx.cfg.get("pipeline.vision.extractor") or "product_eud")
+        if extractor.startswith("product"):
+            return self._run_product(ctx, extractor)
         return self._run_live(ctx)

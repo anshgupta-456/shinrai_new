@@ -20,7 +20,8 @@ live = [
 datasets = [
   "datasets>=2.19",        # HuggingFace public corpora
   "huggingface-hub>=0.23",
-  "pillow>=10",            # image handling for rendered drawings
+  "pillow>=10",            # image handling + rendering generated drawings
+  "numpy>=1.26",           # eval/gen_synth_corpus.py --degrade (poor-scan augmentation)
   "pypdfium2>=4",          # PDF → page raster (customer tiers)
 ]
 report = [

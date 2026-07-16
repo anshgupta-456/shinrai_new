@@ -1,0 +1,15 @@
+# =============================================================================
+# Pure-VLM comparison lane — layer for `compare` (Gemma vs Qwen on Vision→EUD).
+#   python scripts/compare_models.py --models gemma26b,qwen9b --override config/vlm-compare.yaml
+#
+# Isolates the MODEL: image-only Vision→EUD with OCR OFF, so the test measures the
+# VLM's own vision+reasoning against the labeled golden sketches and needs ONLY the
+# VLM endpoints up (not the ingest sidecar). The 14-sketch corpus is in the repo, so
+# no WS dataset root is required for this lane.
+# =============================================================================
+
+ocr_engines:
+  default: "none"          # image-only VLM probe → no :8209 dependency
+
+# No GPU check here: this lane only needs the VLM endpoint to answer, wherever it runs
+# (WS, a tunnel, or a local ollama). ws.yaml turns the GPU check on when you want it.

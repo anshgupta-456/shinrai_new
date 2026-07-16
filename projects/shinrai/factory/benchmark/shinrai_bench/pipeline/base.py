@@ -24,6 +24,25 @@ from ..records import StageResult
 from ..status import SampleStatus
 
 
+#: Upload content types. The Factory/ingest APIs route on the declared type, so send
+#: the real one — a PNG sketch posted as octet-stream can be rejected or mis-routed
+#: (v1 sent "application/pdf" explicitly). Shared by the ocr + factory stages.
+_CONTENT_TYPES = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".tif": "image/tiff",
+    ".tiff": "image/tiff",
+}
+
+
+def content_type_for(path: Path) -> str:
+    """Best-effort MIME type from the file extension (default: octet-stream)."""
+    return _CONTENT_TYPES.get(Path(path).suffix.lower(), "application/octet-stream")
+
+
 class StageError(Exception):
     """Base for typed stage failures. ``status`` is the taxonomy verdict."""
 
