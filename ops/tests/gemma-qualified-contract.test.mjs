@@ -40,4 +40,5 @@ test("qualified fetch and activation verify the template before any Docker actio
   assert.match(controller, /verify_artifact '\.production\.chat_template'/u);
   assert.match(controller, /template_args=\(--chat-template-file "\/models\/\$template"\)/u);
   assert.match(controller, /--jinja \$\{template_args\[@\]\+"\$\{template_args\[@\]\}"\} --image-max-tokens/u);
+  assert.match(controller, /--health-cmd 'curl -sf http:\/\/127\.0\.0\.1:8080\/health \|\| exit 1'/u);
 });

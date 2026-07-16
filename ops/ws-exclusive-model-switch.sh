@@ -228,6 +228,11 @@ activate() {
     --network-alias llm-genius \
     --label 'shinrai.gpu-model=managed' \
     --label "shinrai.gpu-profile=$profile" \
+    --health-cmd 'curl -sf http://127.0.0.1:8080/health || exit 1' \
+    --health-interval 10s \
+    --health-timeout 5s \
+    --health-retries 10 \
+    --health-start-period 30s \
     -p "127.0.0.1:${SLOT_PORT}:8080" \
     -v "$MODEL_ROOT:/models:ro" \
     "$image" \
