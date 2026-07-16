@@ -334,6 +334,11 @@ test("Factory has mutually exclusive standalone and umbrella model topologies", 
     3,
     "each umbrella bridge must invoke Caddy explicitly because the image has no entrypoint",
   );
+  assert.equal(
+    (umbrellaCompose.match(/cap_add: \[NET_BIND_SERVICE\]/gu) || []).length,
+    3,
+    "each bridge must admit only the file capability required to execute the official Caddy binary",
+  );
   assert.match(umbrellaCompose, /deploy: !reset \{\}/u);
   assert.match(umbrellaCompose, /volumes: !reset \[\]/u);
 });
