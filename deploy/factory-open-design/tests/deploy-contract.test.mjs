@@ -183,7 +183,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.doesNotMatch(llmProxy, /llm-genius|llm-qwen9b/u);
   assert.match(compose, /"model":"shinrai\/shinrai-genius"/u);
   assert.match(compose, /"modalities":\{"input":\["text","image"\],"output":\["text"\]\}/u);
-  assert.match(compose, /"limit":\{"context":262144,"output":16384\}/u);
+  assert.match(compose, /"limit":\{"context":131072,"output":16384\}/u);
   assert.match(compose, /"permission":\{"task":"deny","webfetch":"deny","websearch":"deny"\}/u);
   assert.match(compose, /OPENCODE_DISABLE_MODELS_FETCH: "true"/u);
   assert.match(compose, /factory-llm:/u);
