@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "release": "2026-07-17-turboquant-f272689",
+  "release": "2026-07-17-qualified",
   "serving_runtime": {
     "engine": "llama.cpp-turboquant",
     "image": "shinrai/llama.cpp-turboquant:f272689",
