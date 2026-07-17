@@ -15,7 +15,9 @@ assert_shinrai_shell_chrome() {
     || die "$product route is missing product-chrome provenance marker"
   grep -q 'Built by Shinrai' "$body" || die "$product route is missing Shinrai attribution"
   grep -q 'Shinrai Build' "$body" || die "$product route is missing Shinrai Build agent identity"
-  grep -q 'sd-build-trace' "$body" || die "$product route is missing Shinrai Build work-loop chrome"
+  if ! grep -Eq 'sd-build-trace|shinrai-native-work-trace' "$body"; then
+    die "$product route is missing Shinrai Build work-loop chrome"
+  fi
   grep -q 'Research' "$body" || die "$product route is missing Research work-loop phase"
   grep -q 'Plan' "$body" || die "$product route is missing Plan work-loop phase"
   grep -q 'Act' "$body" || die "$product route is missing Act work-loop phase"
