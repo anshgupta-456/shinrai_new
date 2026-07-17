@@ -9,6 +9,22 @@ AGENT_PROBE="${SHINRAI_DESIGN_AGENT_PROBE:-0}"
 die() { printf '[shinrai-auth-smoke] ERROR: %s\n' "$*" >&2; exit 1; }
 log() { printf '[shinrai-auth-smoke] %s\n' "$*"; }
 
+assert_shinrai_shell_chrome() {
+  local product="$1"
+  grep -q 'data-shinrai-provenance="product-chrome"' "$body" \
+    || die "$product route is missing product-chrome provenance marker"
+  grep -q 'Built by Shinrai' "$body" || die "$product route is missing Shinrai attribution"
+  grep -q 'Shinrai Build' "$body" || die "$product route is missing Shinrai Build agent identity"
+  grep -q 'sd-build-trace' "$body" || die "$product route is missing Shinrai Build work-loop chrome"
+  grep -q 'Research' "$body" || die "$product route is missing Research work-loop phase"
+  grep -q 'Plan' "$body" || die "$product route is missing Plan work-loop phase"
+  grep -q 'Act' "$body" || die "$product route is missing Act work-loop phase"
+  grep -q 'Verify' "$body" || die "$product route is missing Verify work-loop phase"
+  if grep -qi 'Open Design' "$body"; then
+    die "$product route exposes legacy Open Design branding"
+  fi
+}
+
 [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" ]] || die "missing regular candidate environment: $ENV_FILE"
 # shellcheck disable=SC1090
 source "$ENV_FILE"
@@ -61,6 +77,11 @@ status="$(curl -sS -o "$body" -w '%{http_code}' \
 [[ "$(grep -o 'class="card"' "$body" | wc -l | tr -d ' ')" == "3" ]] \
   || die "launcher does not expose exactly three memberships"
 grep -q 'Built by Shinrai' "$body" || die "launcher is missing Shinrai attribution"
+grep -q 'data-shinrai-provenance="product-chrome"' "$body" \
+  || die "launcher is missing product-chrome provenance marker"
+if grep -qi 'Open Design' "$body"; then
+  die "launcher exposes legacy Open Design branding"
+fi
 log "launcher=200 memberships=3 attribution=present"
 
 declare -A product_cookies=()
@@ -85,8 +106,8 @@ for product in corporate education factory; do
     # artifact rather than mutating the native workspace's static payload.
     log "$product=200 attribution=agent-response-gated"
   else
-    grep -q 'Built by Shinrai' "$body" || die "$product route is missing Shinrai attribution"
-    log "$product=200 attribution=present"
+    assert_shinrai_shell_chrome "$product"
+    log "$product=200 attribution=present agent=shinrai-build work-loop=present"
   fi
 done
 
