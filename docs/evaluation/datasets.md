@@ -111,30 +111,38 @@ into a corpus dir.
 | `gen_eng_corpus.py` | Drawings annotated with MATERIAL + TOLERANCE + a HANDWRITTEN instruction, with recorded `eng` ground truth for the engineering-metrics eval |
 | `gen_robustness.py` | Per-degradation variants (`clean/blur/rotate/lowres/noise/occlusion`) with unchanged golden IR — measures degradation by type |
 
-!!! danger "`sketch_synth.py` renders a different corpus on Windows than on Linux/macOS"
-    `_load_font()` probes three hardcoded font paths — DejaVu, macOS Arial, Liberation — **all
-    Linux/macOS**. On Windows none resolve and it silently falls back to `ImageFont.load_default()`,
-    which renders `Ø120 mm` at an **~8 px glyph height instead of the requested 22 px (~16 px
-    glyphs)**. The requested `_load_font(28)` / `_load_font(22)` sizes are ignored, with no warning.
+!!! danger "FIXED 2026-07-17 — the corpus used to render 8px text, and it invalidated §1–§19"
+    `_load_font()` probed three hardcoded font paths (DejaVu, macOS Arial, Liberation) — **all
+    Linux/macOS**. On Windows none resolved, so it fell back to `ImageFont.load_default()`, **which
+    ignores the `size` argument** and renders PIL's ~8 px bitmap default. Every drawing carried
+    **8 px text instead of the requested 22 px**, and the same seed produced a **different corpus per
+    operating system**.
 
-    **Consequences:** (1) the same seed and command produce **different images** depending on the
-    host OS — a reproducibility defect in a corpus whose purpose is reproducibility; (2) the
-    Windows-generated corpus has half-size text, which no real engineering drawing has, so the
-    OCR-dependent facets (`dims`, `primary_op`, `hole_count`) are measured against an
-    unrepresentative stressor.
+    **This was the single most expensive defect in the project's history.** It made OCR look like the
+    bottleneck for three report sections. Measured on the same 24 drawings through the live OCR
+    server:
 
-    **Before comparing any two runs, confirm both corpora were generated on the same OS.** The
-    effect size on the score is not yet isolated — an isolated-label probe scored 5/6 at 8 px vs 6/6
-    at 16 px, directional but not decisive because it did not reproduce the real corpus's cluttered
-    labels. Fixing `_load_font` to find a Windows font (`C:\Windows\Fonts\arial.ttf`) would change
-    the corpus and break comparability with the §12 / §17 baselines — treat it as a deliberate
-    re-baseline, not a bug fix. See `docs/factory_eval_results.md` §19.
+    | | 8 px corpus | **16 px (fixed)** |
+    |---|---|---|
+    | verbatim number recall | 53 % | **97 %** |
+    | values carrying a decimal | 33 % | **100 %** |
+
+    Combined with the [metric fix](metrics.md#dims-double-counting) — **and no pipeline change at
+    all** — `geometry_ok` went **38.9 % → 86.1 %**. See `docs/factory_eval_results.md` §20.
+
+    **Fixed at the source:** `_load_font` now always uses PIL's bundled scalable font
+    (`ImageFont.load_default(size)`), which honours the size, needs no system font, and is identical
+    on every platform — and **raises** rather than silently rendering at the wrong scale. Adding a
+    Windows path would have left the same trap for the next platform.
+
+    ⚠ **Any corpus generated before 2026-07-17 is invalid — regenerate it.** Numbers measured on it
+    (§1–§19) are not comparable to anything after.
 
 !!! note "Canvas is 960×720 — smaller than any real drawing"
-    `sketch_synth.CANVAS` is hardcoded `(960, 720)`. A real A4 at 300 dpi is 2480×3508. This is why
-    the OCR server needs an upscale floor (`SHINRAI_OCR_MIN_SIDE`, see
-    [services/ocr](../services/ocr.md)): PaddleOCR's `det_limit_side_len` only ever *downscales*, so
-    these drawings reached the detector at native size with ~12 px callouts.
+    `sketch_synth.CANVAS` is hardcoded `(960, 720)`; a real A4 at 300 dpi is 2480×3508. With the font
+    fixed this is no longer an OCR problem (97 % recall at 960×720), but it does mean the corpus
+    stresses *scale and consistency*, not real-world resolution. The OCR upscale floor that was built
+    for it was rejected by A/B and ships off — see [services/ocr](../services/ocr.md).
 
 ## `trocr-engineering` — external OCR stressor
 

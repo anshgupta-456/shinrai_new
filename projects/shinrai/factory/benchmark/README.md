@@ -130,17 +130,21 @@ tests/               49 offline tests (8 files)
 
 ## Known caveats (honest)
 
+- **Any corpus generated before 2026-07-17 is INVALID — regenerate it.** `sketch_synth._load_font`
+  silently rendered 8px text instead of the requested 22px on Windows, and produced different images
+  per OS from the same seed. Fixed — but every number in `docs/factory_eval_results.md` §1–§19 was
+  measured on that corpus **and** the pre-fix metric. **Do not compare across that line** (§20).
+- **Read `manifest.json::captured_env` before believing a run's label.**
+  `run_factory_fugu_pipeline` routes internally on `FACTORY_EUD` (default `0` = the legacy one-shot,
+  NOT the EUD). Report §17–§19 were published as EUD results while running the legacy path — the
+  manifest didn't capture that flag. It captures all 13 path-deciding flags now; that is the file's
+  entire job.
 - **The synthetic corpora are clean and small-canvas.** They stress scale and consistency, not
   real-world noise. `gen_synth_corpus.py --degrade` is the robustness tier; the real fax/handwriting
-  tail (customer `ai-test-data`) is founder-gated.
-- **`sketch_synth.py` renders a different corpus on Windows than on Linux/macOS** — its font lookup
-  only knows Linux/macOS paths and silently falls back to a ~8px default. Same seed, different
-  images. See [evaluation/datasets](../../../../docs/evaluation/datasets.md).
-- **`dims` mostly measures record redundancy — do not diagnose from it.** ~70% of its false positives
-  are the pipeline stating a *correct* number twice (`merge` emits duplicate `dimensions[]` records;
-  the scorer counts multiset multiplicity), not misreads. Anything that makes the pipeline emit more
-  dimension records inflates it, *including changes that improve reading*. Use `geometry_ok`
-  (drawing-level, all-or-nothing) to judge reading quality. Rationale + the variant table:
-  `docs/factory_eval_results.md` §18.5 and `docs/evaluation/metrics.md`.
-- **Component-boundary numbers are not pipeline numbers.** An OCR change that improved text recall
-  53%→83% *regressed* the pipeline, because it also broke bbox coordinate space (§19.5). Measure both.
+  tail (customer `ai-test-data`) is founder-gated. **86.1% `geometry_ok` is a clean-synthetic
+  number** — the honest figure for real fax/hand-sketch input remains unmeasured.
+- **Component-boundary numbers are not pipeline numbers — this cost us three wrong conclusions.**
+  An OCR change that lifted text recall 53%→83% delivered **zero** extra correct dimensions
+  end-to-end and was rejected by a controlled A/B (§19.6). Another passed its unit tests *and* a live
+  probe while silently corrupting bbox coordinate space, because the corpus's single aspect ratio
+  hid it (§19.3/§19.5). **Measure end-to-end, and A/B one variable at a time.**

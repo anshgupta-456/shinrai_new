@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 try:
+    import PIL
     from PIL import Image, ImageDraw, ImageFont, ImageFilter
 except ImportError as exc:  # pragma: no cover
     raise SystemExit("sketch_synth requires Pillow: pip install pillow") from exc
@@ -28,16 +29,33 @@ CANVAS = (960, 720)
 MARGIN = 80
 
 
-def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    candidates = [
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
-    ]
-    for path in candidates:
-        if Path(path).exists():
-            return ImageFont.truetype(path, size)
-    return ImageFont.load_default()
+def _load_font(size: int) -> ImageFont.FreeTypeFont:
+    """A scalable font that ACTUALLY honours ``size``, identically on every OS.
+
+    This used to probe three hardcoded paths (DejaVu, macOS Arial, Liberation)
+    and, on a miss, fall back to ``ImageFont.load_default()`` — which silently
+    IGNORES ``size`` and renders PIL's ~8px bitmap default. On Windows none of
+    the three paths exist, so every drawing was rendered with ~8px glyphs
+    instead of the requested 22px, and the same seed produced a DIFFERENT
+    corpus per platform. Both are correctness bugs for a corpus whose entire
+    purpose is reproducible measurement: OCR-dependent facets were being scored
+    against text no real drawing has, and no two machines agreed on the fixture.
+
+    Fixed at the source rather than by adding a Windows path — that would leave
+    the identical trap for the next platform. ``load_default(size)`` returns
+    PIL's own bundled scalable font: no system dependency, no hardcoded paths,
+    byte-identical output everywhere. If it is unavailable we RAISE rather than
+    render at the wrong scale — a loud failure beats a silently invalid corpus.
+    """
+    try:
+        return ImageFont.load_default(size)  # Pillow >= 10.1: bundled, scalable
+    except TypeError as exc:  # pragma: no cover — Pillow < 10.1
+        raise RuntimeError(
+            f"Pillow >= 10.1 is required to render the corpus at size={size}px "
+            f"(installed: {getattr(PIL, '__version__', 'unknown')}). Refusing to "
+            "fall back to load_default(), which ignores the size and silently "
+            "produces an ~8px, platform-dependent corpus."
+        ) from exc
 
 
 def _jitter_point(x: float, y: float, amp: float = 1.8) -> tuple[float, float]:

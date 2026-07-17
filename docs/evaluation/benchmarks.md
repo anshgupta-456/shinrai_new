@@ -156,27 +156,37 @@ uv --project api run python eval/eud_accuracy.py --live
 
 ### Measured baselines
 
-Full history + method in `docs/factory_eval_results.md`. Read the **72-drawing, with-OCR** row as
-the honest number — the 14-drawing corpus flatters every model:
+**Current — 72 drawings, `qwen2.5vl:7b`, full pipeline + OCR, corrected corpus + metric** (report §20):
 
-| Corpus · lane | `gemma3:12b` | `qwen2.5vl:7b` |
-|---|---|---|
-| 14, image-only | 65.8 % (§2) | 81.0 % |
-| 14, full pipeline + OCR | 80.3 % (§9.3) | 97.4 % |
-| **72, full pipeline + OCR** | **47.6 %** (§12) | **84.8 %** (§17) |
-| 72, degraded scans + OCR | *not measured* | 69.7 % (§18.3) |
+| `geometry_ok` | facet overall | dims | primary_op | hole_count | macro-F1 |
+|---|---|---|---|---|---|
+| **86.1 %** (62/72) | **97.4 %** | 97.2 % | 97.2 % | **83.3 %** | 0.957 |
 
-!!! warning "Facet accuracy is not drawing correctness"
-    At 84.8 % facet, drawing-level `geometry_ok` is **38.9 %** — facets score independently, but a
-    drawing is right only if *every* golden number is present. **Quote both.**
+!!! danger "Every number measured before 2026-07-17 is an artifact — do not compare across that line"
+    The corpus rendered its text at [8 px instead of 22 px](datasets.md) and the scorer
+    [punished the pipeline for reading a dimension correctly](metrics.md#dims-double-counting).
+    Fixing both — **with no pipeline change** — moved `geometry_ok` **38.9 % → 86.1 %**.
 
-!!! danger "Do not diagnose from `dims`"
-    `dims` (40.3 % as scored, ≈49 % true) is the lowest facet, but **~70 % of its false positives are
-    the pipeline recording a *correct* number twice**, not misreads — see
-    [metrics](metrics.md#dims-double-counting). Anything that makes the pipeline emit more dimension
-    records inflates it, including changes that improve reading. Two "top lever" conclusions have
-    already been published off this signal and both were retracted
-    (`docs/factory_eval_results.md` §17.9, §18.5). Use `geometry_ok` for reading quality.
+    | | as published | corrected |
+    |---|---|---|
+    | `geometry_ok` | 38.9 % (§17) | **86.1 %** |
+    | facet overall | 84.8 % (§17) | **97.4 %** |
+    | dims | 40.3 % | **97.2 %** |
+    | OCR number recall | 53 % | **97 %** |
+
+    Retracted with it: *"the OCR upgrade is the top lever"* (OCR has ~1 pt of headroom, `dims`
+    R=0.991) and §12's **47.6 %** "most important number in the report". The gemma-vs-qwen delta
+    survives — both sides ran the same configuration.
+
+!!! warning "Facet accuracy is not drawing correctness — quote both"
+    Facets score independently; a drawing is correct only if *every* golden number is present. The
+    gap is now small (97.4 % facet vs 86.1 % `geometry_ok`) but it is never zero.
+
+!!! danger "Check which path you actually ran — `FACTORY_EUD` defaults to 0"
+    `run_factory_fugu_pipeline` routes internally: Pipeline A first, then **`extract_sketch_ir`
+    (legacy one-shot)** unless `FACTORY_EUD=1`, which selects the EUD. Report §17–§19 set neither
+    flag and were published as EUD results while measuring the legacy path (§20.5). The run manifest
+    now captures all 13 path-deciding flags — **read `captured_env` before trusting a label.**
 
 ## Other harnesses
 

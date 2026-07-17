@@ -69,21 +69,75 @@ def _hole_diams(ir: dict) -> list[float]:
     return [d for d in out if d > 0]
 
 
-def _all_numbers(ir: dict) -> list[float]:
-    vals = []
-    for d in ir.get("dimensions") or []:
+def _iter_numbers(ir: dict) -> "list[float]":
+    """Every number the IR asserts, from EVERY field a number can live in.
+
+    A number is the same physical fact whether it is recorded in ``dimensions[]``,
+    on an entity, on a feature, or as an ``ops[].height``. This must therefore
+    read all of them — reading only some fields makes the score depend on which
+    field a producer happened to choose, not on whether the number was right.
+    """
+    vals: list[float] = []
+
+    def _add(v: Any) -> None:
         try:
-            vals.append(float(d.get("value")))
+            vals.append(float(v))
         except (TypeError, ValueError):
             pass
+
+    for d in ir.get("dimensions") or []:
+        if isinstance(d, dict):
+            _add(d.get("value"))
     for e in ir.get("entities") or []:
-        for k in ("width", "height", "diameter", "radius"):
-            if e.get(k) is not None:
-                try:
-                    vals.append(float(e[k]))
-                except (TypeError, ValueError):
-                    pass
+        if isinstance(e, dict):
+            for k in ("width", "height", "diameter", "radius"):
+                if e.get(k) is not None:
+                    _add(e[k])
+    for f in ir.get("features") or []:
+        if isinstance(f, dict):
+            for k in ("diameter", "radius", "depth"):
+                if f.get(k) is not None:
+                    _add(f[k])
+    # ops[].height is the extrude thickness -- a number the drawing LABELS ("t=15")
+    # and which was previously invisible here. See _all_numbers for why that matters.
+    for o in ir.get("ops") or []:
+        if isinstance(o, dict) and o.get("height") is not None:
+            _add(o["height"])
     return [v for v in vals if v > 0]
+
+
+def _all_numbers(ir: dict, tol: float = 0.02) -> list[float]:
+    """The DISTINCT numbers the IR asserts — deduped within the given tolerance.
+
+    Two fixes in one, both measured on a real 72-drawing run (fp 86 -> 31,
+    P 0.74 -> 0.86, F1 0.78 -> 0.84, facet dims 40.3% -> 48.6%):
+
+    1. ``ops[].height`` is now read (via ``_iter_numbers``). Every synthetic
+       drawing paints a ``t=15`` thickness label, but the golden records that
+       value ONLY in ``ops[].height`` while the pipeline also records it in
+       ``dimensions[]``. Reading only ``dimensions[]`` meant a CORRECTLY-read
+       thickness had no golden counterpart and scored as a FALSE POSITIVE, while
+       missing it entirely cost nothing -- the metric rewarded not reading it.
+
+    2. The result is deduped. The same physical number is legitimately recorded
+       in several fields (a disk's Ø20 appears in ``dimensions[]`` AND on the
+       entity; a thickness in ``dimensions[]`` AND ``ops[]``), and golden and
+       prediction do not use the same conventions. Matching raw multisets made
+       the score depend on how many places each side happened to write a number.
+       Adding ops[] WITHOUT dedupe measured *worse* than the original (fp 86 ->
+       101): it gave the prediction two copies against the golden's one.
+
+    Multiplicity is deliberately not preserved: this facet answers "did we read
+    the numbers on the drawing". How MANY holes there are is scored separately
+    and precisely by the ``holes`` and ``hole_count`` facets, and entity counts
+    by ``entity_count``. Two distinct Ø6 holes contributing a single 6 here is
+    correct for this question -- and is why dedupe costs no real signal.
+    """
+    distinct: list[float] = []
+    for v in _iter_numbers(ir):
+        if not any(_num_eq(v, seen, tol) for seen in distinct):
+            distinct.append(v)
+    return distinct
 
 
 def score_geometry(golden: dict, pred: dict, tol: float = 0.02) -> dict[str, Counts]:
@@ -96,7 +150,7 @@ def score_geometry(golden: dict, pred: dict, tol: float = 0.02) -> dict[str, Cou
     out["entity_kinds"] = Counts(tp=tp, fp=sum(pk.values()) - tp, fn=sum(gk.values()) - tp)
 
     out["holes"] = _match_values(_hole_diams(golden), _hole_diams(pred), tol)
-    out["dims"] = _match_values(_all_numbers(golden), _all_numbers(pred), tol)
+    out["dims"] = _match_values(_all_numbers(golden, tol), _all_numbers(pred, tol), tol)
 
     # extrude height (primary op) — binary presence+value
     def eh(ir):
@@ -156,7 +210,7 @@ def _geometry_correct(golden: dict, pred: dict, tol: float) -> bool:
         return False
     if len(_hole_diams(golden)) != len(_hole_diams(pred)):
         return False
-    return _match_values(_all_numbers(golden), _all_numbers(pred), tol).fn == 0
+    return _match_values(_all_numbers(golden, tol), _all_numbers(pred, tol), tol).fn == 0
 
 
 def pipeline_outcome(result, golden: dict, tol: float = 0.02) -> Outcome:
