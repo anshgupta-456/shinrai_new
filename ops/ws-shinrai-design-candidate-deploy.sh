@@ -563,6 +563,9 @@ factory_env="$(env_value FACTORY_OPEN_DESIGN_ENV /home/dev/.shinrai/factory-open
 operator_secret_file "$factory_env" "Factory environment"
 [[ "$(grep -Ec '^FACTORY_MODEL_TOPOLOGY=umbrella$' "$factory_env" || true)" -eq 1 ]] || \
   die "Factory environment must select FACTORY_MODEL_TOPOLOGY=umbrella"
+factory_allowed_origins="$(sed -n 's/^OPEN_DESIGN_ALLOWED_ORIGINS=//p' "$factory_env" | tail -n 1)"
+[[ -n "$factory_allowed_origins" && ",$factory_allowed_origins," == *",$factory_platform_origin,"* ]] || \
+  die "accepted Factory daemon does not admit the canonical platform browser origin"
 
 edge_network="$(env_value SHINRAI_EDGE_NETWORK shinrai-edge-candidate)"
 identity_network="$(env_value SHINRAI_PLATFORM_IDENTITY_NETWORK shinrai-platform-identity-net)"

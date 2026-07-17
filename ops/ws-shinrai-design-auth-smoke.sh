@@ -106,6 +106,16 @@ status="$(curl -sS -o /dev/null -w '%{http_code}' \
 [[ "$status" =~ ^(302|303|401|403)$ ]] || die "cross-product assertion replay returned HTTP $status"
 log "cross-product-replay=$status"
 
+# Exercise the real browser-origin guard used by the native Factory workspace.
+# A curl without Origin would bypass this boundary and miss umbrella CORS drift.
+factory_cookies="$platform_cookie; ${product_cookies[factory]}; ${active_product_cookies[factory]}"
+status="$(curl -sS -o "$body" -w '%{http_code}' \
+  -H "Host: $PUBLIC_HOST" -H "Origin: https://$PUBLIC_HOST" \
+  -H "Cookie: $factory_cookies" \
+  "$BASE_URL/factory/api/projects")"
+[[ "$status" == "200" ]] || die "Factory browser-origin project API returned HTTP $status"
+log "factory-browser-origin-projects=200"
+
 if [[ "$AGENT_PROBE" == "1" ]]; then
   command -v jq >/dev/null 2>&1 || die "jq is required for the agent acceptance probe"
   for product in corporate education; do

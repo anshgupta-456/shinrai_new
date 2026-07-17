@@ -245,6 +245,14 @@ test("Factory corpus is an authenticated read-only product-local mount", () => {
   assert.match(corpusPatch, /Factory corpus path escaped its configured root/u);
 });
 
+test("Factory browser origins admit only standalone and declared umbrella hosts", () => {
+  const example = readFileSync(join(repoRoot, "deploy", "factory-open-design", ".env.example"), "utf8");
+  assert.match(example, /OPEN_DESIGN_ALLOWED_ORIGINS=https:\/\/factory\.example\.com,https:\/\/shinrai\.example\.com/u);
+  assert.match(deployScript, /expected_factory_origins="\$factory_auth_origin"/u);
+  assert.match(deployScript, /expected_factory_origins\+=",\$factory_platform_origin"/u);
+  assert.match(deployScript, /OPEN_DESIGN_ALLOWED_ORIGINS must contain exactly the standalone and declared platform origins/u);
+});
+
 test("Factory CAD follow-ups switch skill before prompt composition and fail closed", () => {
   const routingPatch = readFileSync(
     join(repoRoot, "deploy", "factory-open-design", "patches", "0015-factory-cad-followup-routing.patch"),

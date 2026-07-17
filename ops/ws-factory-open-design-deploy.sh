@@ -306,12 +306,21 @@ done
 factory_public_hostname="$(sed -n 's/^FACTORY_PUBLIC_HOSTNAME=//p' "$ENV_FILE" | tail -n 1)"
 factory_auth_origin="$(sed -n 's/^FACTORY_AUTH_ORIGIN=//p' "$ENV_FILE" | tail -n 1)"
 factory_allowed_origins="$(sed -n 's/^OPEN_DESIGN_ALLOWED_ORIGINS=//p' "$ENV_FILE" | tail -n 1)"
+factory_platform_origin="$(sed -n 's/^FACTORY_PLATFORM_ORIGIN=//p' "$ENV_FILE" | tail -n 1)"
 [[ "$factory_public_hostname" =~ ^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || \
   die "FACTORY_PUBLIC_HOSTNAME must be one DNS hostname"
 [[ "$factory_auth_origin" == "https://$factory_public_hostname" ]] || \
   die "FACTORY_AUTH_ORIGIN must equal https://FACTORY_PUBLIC_HOSTNAME"
-[[ "$factory_allowed_origins" == "https://$factory_public_hostname" ]] || \
-  die "OPEN_DESIGN_ALLOWED_ORIGINS must equal https://FACTORY_PUBLIC_HOSTNAME"
+expected_factory_origins="$factory_auth_origin"
+if [[ -n "$factory_platform_origin" ]]; then
+  [[ "$factory_platform_origin" =~ ^https://([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$ ]] || \
+    die "FACTORY_PLATFORM_ORIGIN must be one exact HTTPS origin"
+  if [[ "$factory_platform_origin" != "$factory_auth_origin" ]]; then
+    expected_factory_origins+=",$factory_platform_origin"
+  fi
+fi
+[[ "$factory_allowed_origins" == "$expected_factory_origins" ]] || \
+  die "OPEN_DESIGN_ALLOWED_ORIGINS must contain exactly the standalone and declared platform origins"
 mail_env_count="$(grep -Ec '^FACTORY_MAIL_IMAP_(HOST|USERNAME|PASSWORD)=.+' "$ENV_FILE" || true)"
 [[ "$mail_env_count" -eq 0 || "$mail_env_count" -eq 3 ]] || \
   die "FACTORY_MAIL_IMAP_HOST, USERNAME, and PASSWORD must be configured together"

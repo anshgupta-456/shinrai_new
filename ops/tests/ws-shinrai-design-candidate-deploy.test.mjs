@@ -51,6 +51,7 @@ test("candidate deploy keeps Corporate, Education, and Factory authority isolate
   assert.match(source, /shinrai-meeting-identity-net/u);
   assert.match(source, /shinrai-factory-edge/u);
   assert.match(source, /SHINRAI_FACTORY_PLATFORM_ORIGIN must be the canonical HTTPS platform origin/u);
+  assert.match(source, /accepted Factory daemon does not admit the canonical platform browser origin/u);
   assert.match(source, /operator_secret_file "\$\(env_value "\$key"\)" "\$key"/u);
 });
 
