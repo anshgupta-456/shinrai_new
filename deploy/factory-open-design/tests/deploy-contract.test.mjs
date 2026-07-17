@@ -11,6 +11,8 @@ const repoRoot = resolve(testDir, "../../..");
 const deployScript = readFileSync(join(repoRoot, "ops", "ws-factory-open-design-deploy.sh"), "utf8");
 const runtimeDockerfile = readFileSync(join(repoRoot, "deploy", "factory-open-design", "Dockerfile.runtime"), "utf8");
 const runtimeAttestationTool = readFileSync(join(repoRoot, "deploy", "factory-open-design", "runtime-attestation.mjs"), "utf8");
+const grokConfig = readFileSync(join(repoRoot, "deploy", "factory-open-design", "grok", "config.toml"), "utf8");
+const grokOrchestrator = readFileSync(join(repoRoot, "deploy", "factory-open-design", "grok", "factory-orchestrator.md"), "utf8");
 const factoryCompose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
 const umbrellaCompose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.umbrella.yml"), "utf8");
 const agenticProfileTool = join(repoRoot, "ops", "agentic-chat-profiles.mjs");
@@ -48,7 +50,7 @@ test("Factory image carries immutable root, patch-stack, Grok, and model attesta
   assert.match(runtimeAttestationTool, /FACTORY_PATCH_FILES = Object\.freeze/u);
   assert.match(runtimeAttestationTool, /canonicalPatchStackSha256/u);
   assert.match(runtimeAttestationTool, /name NUL content-sha256 LF/u);
-  assert.match(runtimeAttestationTool, /c68e39f60462f28d9be5e683d9cbe2c57b1a5027/u);
+  assert.match(runtimeAttestationTool, /8adf9013a0929e5c7f1d4e849492d2387837a28d/u);
   assert.match(runtimeAttestationTool, /sha256:7c0fa446e7cf7369a29c2da2542a29c6dab35152dc11b154095606cec229e8f1/u);
   for (const argument of [
     "SHINRAI_FACTORY_ROOT_SHA",
@@ -96,6 +98,17 @@ test("Factory deploy is bound to the reusable Factory agentic chat profile", () 
   const factoryProfile = readFileSync(join(repoRoot, "products", "factory", "AI", "agentic-chat.json"), "utf8");
   assert.match(factoryProfile, /"adapter": "grok-build"/u);
   assert.match(factoryProfile, /"primary_is_sole_writer": true/u);
+});
+
+test("Factory gives Shinrai Build one typed local reconstruction MCP and no generic shell", () => {
+  assert.match(grokConfig, /\[mcp_servers\.shinrai_factory_review\]/u);
+  assert.match(grokConfig, /\/usr\/share\/shinrai-factory-mcp\/factory-review\.mjs/u);
+  assert.match(grokConfig, /MCPTool\(shinrai_factory_review__reconstruct_drawing_review\)/u);
+  assert.match(grokConfig, /\[compat\.claude\][\s\S]*?mcps = false/u);
+  assert.match(grokConfig, /\[compat\.cursor\][\s\S]*?mcps = false/u);
+  assert.doesNotMatch(grokOrchestrator, /^\s*-\s*(?:bash|run_terminal_command)\s*$/mu);
+  assert.match(grokOrchestrator, /shinrai_factory_review__reconstruct_drawing_review/u);
+  assert.match(runtimeDockerfile, /factory-review\.mjs/u);
 });
 
 test("Factory deploy attests active bundled skill source and exact content", () => {
@@ -366,8 +379,8 @@ test("Factory agent starts without runtime internet fetches", () => {
   assert.match(dockerfile, /FROM \$\{GROK_BUILD_RUST_IMAGE\} AS grok-build/u);
   assert.match(dockerfile, /GROK_BUILD_RUST_IMAGE=docker\.io\/library\/rust:1\.92-alpine3\.21/u);
   assert.match(compose, /GROK_BUILD_RUST_IMAGE: docker\.io\/library\/rust:1\.92-alpine3\.21/u);
-  assert.match(dockerfile, /GROK_BUILD_REF=c68e39f60462f28d9be5e683d9cbe2c57b1a5027/u);
-  assert.match(compose, /GROK_BUILD_REF: c68e39f60462f28d9be5e683d9cbe2c57b1a5027/u);
+  assert.match(dockerfile, /GROK_BUILD_REF=8adf9013a0929e5c7f1d4e849492d2387837a28d/u);
+  assert.match(compose, /GROK_BUILD_REF: 8adf9013a0929e5c7f1d4e849492d2387837a28d/u);
   assert.match(dockerfile, /git -C \/src fetch --depth 1 origin "\$GROK_BUILD_REF"/u);
   assert.match(dockerfile, /git -C \/src checkout --detach FETCH_HEAD/u);
   assert.match(dockerfile, /apk add --no-cache build-base cmake git/u);
@@ -378,7 +391,7 @@ test("Factory agent starts without runtime internet fetches", () => {
   assert.doesNotMatch(compose, /OPENCODE_/u);
   assert.match(compose, /GROK_TELEMETRY_ENABLED: "false"/u);
   assert.match(compose, /GROK_FEEDBACK_ENABLED: "false"/u);
-  assert.equal(sourceRevision, "c68e39f60462f28d9be5e683d9cbe2c57b1a5027");
+  assert.equal(sourceRevision, "8adf9013a0929e5c7f1d4e849492d2387837a28d");
   assert.match(config, /default = "shinrai-genius"/u);
   assert.match(config, /allowed_models = \["shinrai-genius"\]/u);
   assert.match(config, /session_summary = "shinrai-genius"/u);
@@ -394,7 +407,7 @@ test("Factory agent starts without runtime internet fetches", () => {
   assert.match(config, /geometry-skeptic/u);
   assert.match(entrypoint, /cp \/usr\/share\/shinrai-factory-grok\/config\.toml "\$GROK_HOME\/config\.toml"/u);
   assert.match(entrypoint, /cp \/usr\/share\/shinrai-factory-grok\/requirements\.toml "\$GROK_HOME\/requirements\.toml"/u);
-  assert.match(deployScript, /GROK_BUILD_REF="c68e39f60462f28d9be5e683d9cbe2c57b1a5027"/u);
+  assert.match(deployScript, /GROK_BUILD_REF="8adf9013a0929e5c7f1d4e849492d2387837a28d"/u);
   assert.match(deployScript, /grok agent --help/u);
   assert.match(deployScript, /grok-build\|shinrai-genius/u);
   assert.match(deployScript, /retired OpenCode executable remains/u);
@@ -424,12 +437,14 @@ test("Drawing reconstruction keeps vision and skill reads inside trusted roots",
     "utf8",
   );
 
-  assert.match(drawingSkill, /reconstruct-review\.mjs/u);
+  assert.match(drawingSkill, /shinrai_factory_review__reconstruct_drawing_review/u);
   assert.match(drawingSkill, /complete ordered page set to the private SHINRAI Factory genius/u);
   assert.match(drawingSkill, /Do not read `template\.html`, `render-review\.mjs`, or `references\/checklist\.md`/u);
-  assert.match(drawingSkill, /successful runner invocation as the terminal tool call/u);
-  assert.match(drawingSkill, /timeout` to `900000` milliseconds/u);
-  assert.match(drawingSkill, /retry the same runner once with the required `timeout: 900000` tool input/u);
+  assert.match(drawingSkill, /successful MCP result as the terminal tool call/u);
+  assert.match(drawingSkill, /shinrai_factory_review__reconstruct_drawing_review/u);
+  assert.match(drawingSkill, /900-second limit/u);
+  assert.match(drawingSkill, /Do not run shell commands/u);
+  assert.match(drawingSkill, /retry the same typed operation once with the identical arguments/u);
   assert.match(drawingSkill, /legacy multi-turn actions defeat the Factory genius latency boundary/u);
   assert.match(drawingSkill, /Do not read, inspect, list, grep, chmod, rerasterize, rewrite/u);
   assert.match(drawingSkill, /`metadata` must be an array of strings, never an object/u);

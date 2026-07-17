@@ -7,7 +7,7 @@ COMPOSE_FILE="$REPO/deploy/factory-open-design/docker-compose.yml"
 UMBRELLA_COMPOSE_FILE="$REPO/deploy/factory-open-design/docker-compose.umbrella.yml"
 EXPECTED_SHA="4567a0d57557b29eb79ef1f7a40826f2b801d982"
 UPSTREAM_IMAGE="shinrai-factory-open-design-upstream:4567a0d"
-GROK_BUILD_REF="c68e39f60462f28d9be5e683d9cbe2c57b1a5027"
+GROK_BUILD_REF="8adf9013a0929e5c7f1d4e849492d2387837a28d"
 EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0001-shinrai-factory-edition.patch"
 MAIL_EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0002-factory-mail-intake.patch"
 ROUTING_EDITION_PATCH="$REPO/deploy/factory-open-design/patches/0003-factory-routing-catalog.patch"
@@ -204,6 +204,8 @@ node --test "$REPO/deploy/factory-open-design/tests/render-review.test.mjs" >/de
   die "drawing review renderer tests failed"
 node --test "$REPO/deploy/factory-open-design/tests/reconstruct-review.test.mjs" >/dev/null || \
   die "drawing reconstruction runner tests failed"
+node --test "$REPO/deploy/factory-open-design/tests/factory-review-mcp.test.mjs" >/dev/null || \
+  die "Factory Review MCP tests failed"
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
   -s "$REPO/deploy/factory-open-design/tests" \
   -p 'test_*.py' >/dev/null || \
@@ -452,6 +454,21 @@ expected_grok_config_sha="$(sha256sum "$GROK_BUILD_CONFIG" | awk '{print $1}')"
 installed_grok_config_sha="$(docker exec shinrai-factory-open-design sha256sum /usr/share/shinrai-factory-grok/config.toml | awk '{print $1}')"
 [[ "$installed_grok_config_sha" == "$expected_grok_config_sha" ]] || \
   die "Grok Build managed configuration differs from the reviewed source"
+factory_review_mcp="$(docker exec shinrai-factory-open-design grok mcp list --json | node -e '
+  let input = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (chunk) => { input += chunk; });
+  process.stdin.on("end", () => {
+    const parsed = JSON.parse(input);
+    const servers = Array.isArray(parsed) ? parsed : (parsed.servers || []);
+    const match = servers.find((server) => server.name === "shinrai_factory_review");
+    process.stdout.write(match && match.enabled !== false ? "configured" : "missing");
+  });
+')"
+[[ "$factory_review_mcp" == "configured" ]] || \
+  die "product-local Factory Review MCP is not configured"
+docker exec shinrai-factory-open-design grok mcp doctor shinrai_factory_review --json >/dev/null || \
+  die "product-local Factory Review MCP failed its runtime handshake"
 if docker exec shinrai-factory-open-design sh -c \
   'command -v opencode >/dev/null 2>&1 || command -v opencode-cli >/dev/null 2>&1'; then
   die "retired OpenCode executable remains in the Factory runtime"

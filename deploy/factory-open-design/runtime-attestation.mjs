@@ -29,7 +29,7 @@ export const FACTORY_PATCH_FILES = Object.freeze([
   "0020-factory-grok-build-only.patch",
 ]);
 
-export const FACTORY_GROK_BUILD_SOURCE_REVISION = "c68e39f60462f28d9be5e683d9cbe2c57b1a5027";
+export const FACTORY_GROK_BUILD_SOURCE_REVISION = "8adf9013a0929e5c7f1d4e849492d2387837a28d";
 export const FACTORY_MODEL_ALIAS = "shinrai-genius";
 export const FACTORY_MODEL_ARTIFACT_DIGEST =
   "sha256:7c0fa446e7cf7369a29c2da2542a29c6dab35152dc11b154095606cec229e8f1";

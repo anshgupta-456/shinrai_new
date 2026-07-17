@@ -36,7 +36,7 @@
       {
         "task": "reconstruct-drawing",
         "skill": "platforms/shinrai-design/skills/shinrai-drawing-reconstruction/SKILL.md",
-        "skill_sha256": "sha256:1ba1a2fbd9095ee0dbc45f6382b08b3e08195fca76834dfdff482cdf30713876",
+        "skill_sha256": "sha256:489e2efdc45eb62394711911366b96c85d1af51f57017ae562197212a9afc2f8",
         "edition_tasks": ["drawing_reconstruct"],
         "capabilities": ["drawing-review", "evidence"]
       },

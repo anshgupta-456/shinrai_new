@@ -46,12 +46,40 @@ tool_search = false
 web_fetch = false
 backend_tools = false
 
+# The primary never receives a generic shell. One reviewed, product-local MCP
+# validates project/source boundaries and invokes the immutable drawing runner
+# with fixed argv. Client-supplied and remote MCP servers remain rejected by
+# the Factory adapter.
+[mcp_servers.shinrai_factory_review]
+command = "/usr/local/bin/node"
+args = ["/usr/share/shinrai-factory-mcp/factory-review.mjs"]
+env = { SHINRAI_FACTORY_MCP_PROJECT_ROOTS = "/app/.od/projects", SHINRAI_FACTORY_RECONSTRUCT_RUNNER = "/app/skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs" }
+enabled = true
+startup_timeout_sec = 10
+tool_timeout_sec = 900
+tool_timeouts = { reconstruct_drawing_review = 900 }
+
+[permission]
+allow = ["MCPTool(shinrai_factory_review__reconstruct_drawing_review)"]
+
 [session]
 load_envrc = false
 auto_compact_threshold_percent = 85
 
 [tools]
 respect_gitignore = true
+
+[compat.claude]
+skills = false
+rules = false
+agents = false
+mcps = false
+
+[compat.cursor]
+skills = false
+rules = false
+agents = false
+mcps = false
 
 [ui]
 default_selected_permission = "reject"

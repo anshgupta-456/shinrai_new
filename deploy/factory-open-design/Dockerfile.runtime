@@ -2,7 +2,7 @@
 # Unix. Its own alternative-C-environment guard avoids only that bad block;
 # using it preserves the pinned source and produces Factory's native musl CLI.
 ARG GROK_BUILD_RUST_IMAGE=docker.io/library/rust:1.92-alpine3.21
-ARG GROK_BUILD_REF=c68e39f60462f28d9be5e683d9cbe2c57b1a5027
+ARG GROK_BUILD_REF=8adf9013a0929e5c7f1d4e849492d2387837a28d
 ARG OPEN_DESIGN_UPSTREAM_IMAGE=shinrai-factory-open-design-upstream:4567a0d
 ARG SHINRAI_FACTORY_ROOT_SHA
 ARG SHINRAI_FACTORY_PATCH_STACK_SHA256
@@ -73,6 +73,7 @@ COPY --from=grok-build /src/THIRD-PARTY-NOTICES /usr/share/licenses/shinrai-fact
 COPY --from=grok-build /src/third_party/NOTICE /usr/share/licenses/shinrai-factory-agent/grok-build-third-party-NOTICE
 COPY grok/config.toml grok/requirements.toml grok/SOURCE_REVISION grok/factory-orchestrator.md /usr/share/shinrai-factory-grok/
 COPY grok/prompts/ /usr/share/shinrai-factory-grok/prompts/
+COPY mcp/factory-review/server.mjs /usr/share/shinrai-factory-mcp/factory-review.mjs
 COPY grok/entrypoint.sh /usr/local/bin/shinrai-factory-grok-entrypoint
 RUN chmod 0555 /usr/local/bin/grok /usr/local/bin/shinrai-factory-grok-entrypoint && \
     test -f /app/LICENSE && \
@@ -82,7 +83,8 @@ RUN chmod 0555 /usr/local/bin/grok /usr/local/bin/shinrai-factory-grok-entrypoin
       /usr/share/shinrai-factory-grok/requirements.toml \
       /usr/share/shinrai-factory-grok/SOURCE_REVISION \
       /usr/share/shinrai-factory-grok/factory-orchestrator.md \
-      /usr/share/shinrai-factory-grok/prompts/*.md && \
+      /usr/share/shinrai-factory-grok/prompts/*.md \
+      /usr/share/shinrai-factory-mcp/factory-review.mjs && \
     test -x /usr/local/bin/grok
 
 # The upstream runtime is the engine; SHINRAI owns every product catalogue.
