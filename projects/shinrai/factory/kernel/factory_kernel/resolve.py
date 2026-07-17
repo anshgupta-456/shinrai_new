@@ -14,6 +14,7 @@ from factory_kernel.ir import (
     SketchIR,
     PolygonEntity,
 )
+from factory_kernel.merge import harvest_sheet_thickness, sanitize_plate_extrude
 
 
 @dataclass
@@ -155,34 +156,82 @@ def _apply_preview_solid(model: ResolvedModel, ir: SketchIR) -> None:
 
 
 def _apply_dimensions(ir: SketchIR) -> None:
-    """Apply dimension overrides to entities (mutates copy via rebuild — caller passes fresh IR)."""
+    """Apply dimension overrides to entities (mutates copy via rebuild — caller passes fresh IR).
+
+    When multiple dims target the same property (e.g. labeled ``w=360`` and
+    ``ocr_w=80``), prefer the larger credible plate edge and never let a later
+    OCR underfit silently overwrite a better labeled size.
+    """
     entity_map = {e.id: e for e in ir.entities}
+    # Collect candidates per (entity_id, prop) then pick best.
+    rect_w: dict[str, list[tuple[float, str]]] = {}
+    rect_h: dict[str, list[tuple[float, str]]] = {}
     for dim in ir.dimensions:
         target = dim.target
+        dim_id = str(getattr(dim, "id", "") or "")
         if "." in target:
             eid, prop = target.split(".", 1)
             ent = entity_map.get(eid)
-            if ent is None:
+            if ent is None or not isinstance(ent, RectEntity):
                 continue
-            if isinstance(ent, RectEntity) and prop == "w":
-                ent.width = dim.value
-            elif isinstance(ent, RectEntity) and prop == "h":
-                ent.height = dim.value
+            if prop == "w":
+                rect_w.setdefault(eid, []).append((float(dim.value), dim_id))
+            elif prop == "h":
+                rect_h.setdefault(eid, []).append((float(dim.value), dim_id))
         else:
             ent = entity_map.get(target)
             if ent is None:
                 for f in ir.features:
                     if f.id == target and isinstance(f, HoleFeature):
-                        f.diameter = dim.value
+                        # Prefer plausible hole diameters (≤50) over spacing misreads (e.g. 114).
+                        val = float(dim.value)
+                        if 0.8 <= val <= 50.0 or f.diameter <= 0:
+                            f.diameter = val
                 continue
             if isinstance(ent, CircleEntity) and dim.type in ("diameter", "linear"):
                 ent.diameter = dim.value
+
+    def _pick_edge(cands: list[tuple[float, str]], current: float) -> float:
+        if not cands:
+            return current
+        # Prefer non-ocr_ ids; among those, largest ≥10mm; else largest overall.
+        labeled = [v for v, i in cands if not i.startswith("ocr_")]
+        ocr_only = [v for v, i in cands if i.startswith("ocr_")]
+        # When a labeled dim agrees with the entity (±20%), keep it — do not let a
+        # larger noisy ocr_* sibling (common on multi-view sheets) overwrite.
+        if labeled and current > 0:
+            close = [v for v in labeled if abs(v - current) / current < 0.2]
+            if close:
+                return max(close)
+        pool = labeled or ocr_only
+        best = max(pool)
+        # If current entity is tiny vs a labeled dim, take labeled.
+        if labeled and (current <= 0 or best >= current * 1.5 or current < 10):
+            return best
+        if best > 0 and (not labeled or best >= current * 0.9):
+            return best
+        return current
+
+    for eid, cands in rect_w.items():
+        ent = entity_map.get(eid)
+        if isinstance(ent, RectEntity):
+            ent.width = _pick_edge(cands, float(ent.width))
+    for eid, cands in rect_h.items():
+        ent = entity_map.get(eid)
+        if isinstance(ent, RectEntity):
+            ent.height = _pick_edge(cands, float(ent.height))
 
 
 def resolve(ir: SketchIR) -> ResolvedModel:
     """Build a resolved numeric model from validated SketchIR."""
     # Work on a copy so dimension application does not mutate caller state
     data = ir.model_dump()
+    # Clamp flat-plate extrude that equals outline W/H (Height:340 → cube bug).
+    ocr_blob = ""
+    meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    if isinstance(meta, dict):
+        ocr_blob = str(meta.get("ocr_text") or "")
+    sanitize_plate_extrude(data, ocr_text=ocr_blob)
     from factory_kernel.ir import SketchIR as SketchIRModel
 
     working = SketchIRModel.model_validate(data)
@@ -247,5 +296,100 @@ def resolve(ir: SketchIR) -> ResolvedModel:
             model.revolve_profile = op.profile
             model.revolve_angle = float(op.angle)
 
+    _normalize_l_profile_extrude_depth(model, working)
+    # Final guard: if still absurd vs plate outline, clamp from OCR gauge.
+    _normalize_plate_extrude_vs_outline(model, working, ocr_blob)
     _apply_preview_solid(model, working)
     return model
+
+
+def _normalize_plate_extrude_vs_outline(
+    model: ResolvedModel, ir: SketchIR, ocr_text: str = ""
+) -> None:
+    """If flat-plate extrude ≈ plate W or H, rewrite to sheet gauge."""
+    if model.polygons or model.revolve_profile:
+        return
+    if any(getattr(op, "kind", None) == "sheet_bend" for op in ir.ops):
+        return
+    if not model.rects or model.extrude_height is None:
+        return
+    h = float(model.extrude_height)
+    outline_hit = False
+    for r in model.rects:
+        for edge in (float(r.width), float(r.height)):
+            if edge > 0 and abs(h - edge) / max(edge, 1e-6) < 0.08:
+                outline_hit = True
+                break
+        if outline_hit:
+            break
+    if not outline_hit and h <= 50.0:
+        return
+    gauge = harvest_sheet_thickness(ocr_text)
+    if gauge is None:
+        meta = ir.metadata or {}
+        raw = meta.get("sheet_thickness_mm") or meta.get("thickness")
+        try:
+            if raw is not None:
+                gauge = float(raw)
+        except (TypeError, ValueError):
+            gauge = None
+    if gauge is not None and gauge > 0:
+        model.extrude_height = gauge
+    elif outline_hit:
+        model.extrude_height = 3.0
+
+
+def _l_wall_thickness_from_polygon(poly: ResolvedPolygon) -> float | None:
+    """Infer sheet thickness from an L-profile polygon (min edge length of the wall)."""
+    if len(poly.points) < 4:
+        return None
+    edges: list[float] = []
+    pts = poly.points
+    for i in range(len(pts)):
+        x0, y0 = pts[i]
+        x1, y1 = pts[(i + 1) % len(pts)]
+        edges.append(((x1 - x0) ** 2 + (y1 - y0) ** 2) ** 0.5)
+    positive = [e for e in edges if e > 0.05]
+    if not positive:
+        return None
+    return min(positive)
+
+
+def _normalize_l_profile_extrude_depth(model: ResolvedModel, ir: SketchIR) -> None:
+    """L-profiles must extrude by bracket WIDTH, not sheet thickness.
+
+    Older IRs set extrude height = t (e.g. 1.6mm) which renders as a paper-thin
+    wireframe. When a sheet_bend op is present and extrude ≈ wall thickness,
+    rewrite to a visible depth.
+    """
+    has_bend = any(getattr(op, "kind", None) == "sheet_bend" for op in ir.ops)
+    if not has_bend or not model.extrude_profile or model.extrude_height is None:
+        return
+    poly = next((p for p in model.polygons if p.id == model.extrude_profile), None)
+    if poly is None and model.polygons:
+        poly = model.polygons[0]
+    if poly is None:
+        return
+    wall = _l_wall_thickness_from_polygon(poly)
+    if wall is None:
+        return
+    h = float(model.extrude_height)
+    # Thin = extrude within ~2× wall thickness (classic bug: height=t).
+    if h > wall * 2.5:
+        return
+    # Prefer explicit width dim if present.
+    for dim in ir.dimensions:
+        target = str(getattr(dim, "target", "") or "").lower()
+        dim_id = str(getattr(dim, "id", "") or "").lower()
+        if dim_id in {"width", "extrude", "length", "depth"} or target.endswith(".extrude"):
+            try:
+                val = float(dim.value)
+            except (TypeError, ValueError):
+                continue
+            if val > wall * 3:
+                model.extrude_height = val
+                return
+    xs = [p[0] for p in poly.points]
+    ys = [p[1] for p in poly.points]
+    leg_short = min(max(xs) - min(xs), max(ys) - min(ys))
+    model.extrude_height = max(leg_short * 0.35, wall * 20.0, 25.0)

@@ -2,7 +2,28 @@
 
 SHINRAI is an on-prem, bilingual agentic workspace for Japanese enterprises.
 This repository is organized as one deployable monorepo with explicit domain
-entrypoints under `domains/`.
+entrypoints under `domains/` and product ownership entrypoints under `projects/`.
+
+> **New engineer?** Start with the documentation site — see
+> [Documentation (MkDocs)](#documentation-mkdocs) below. It covers architecture,
+> pipelines, APIs, deployment, and per-service guides, generated from this codebase.
+
+The product folders under `projects/` are the canonical human-facing layout.
+The lowercase `products/`
+tree remains as a compatibility view for existing scripts and older branches.
+
+## Product Entry Points
+
+Use `projects/` when working on one sellable SHINRAI product:
+
+- `Projects/Corporate/` - Corporate workspace.
+- `Projects/Factory/` - Factory manufacturing workspace.
+- `Projects/Education/` - Education workspace.
+
+Each product root exposes five surfaces: `FE`, `BE`, `AI`, `Infra`, and `Docs`.
+These are ownership entrypoints into the canonical shared source tree. They do
+not duplicate shared code. Run
+`ops/verify-project-layout.sh` after changing the product structure.
 
 ## Domain Entry Points
 
@@ -23,3 +44,57 @@ managed by clean areas.
 
 See `docs/PROJECT-OPERATING-MODEL.md` for labels, ownership, PR rules, and
 verification gates.
+
+## Documentation (MkDocs)
+
+The engineering documentation is a searchable [MkDocs Material](https://squidfunk.github.io/mkdocs-material/)
+site defined by `mkdocs.yml` at the repo root, with all pages under `docs/`.
+It documents the architecture (C4), every service, the pipelines (RAG, ingest,
+Factory drawing→CAD, chat), API references with curl examples, deployment,
+evaluation harnesses, and Architecture Decision Records.
+
+### View the docs locally
+
+```bash
+# one-time install (any Python 3.11+)
+pip install mkdocs-material mkdocs-mermaid2-plugin
+
+# live-reload dev server at http://127.0.0.1:8000
+mkdocs serve
+```
+
+`mkdocs serve` watches `docs/` and `mkdocs.yml` and hot-reloads on save.
+
+### Build the static site
+
+```bash
+mkdocs build --strict   # outputs to ./site (gitignored); --strict fails on broken links
+```
+
+The `site/` folder is self-contained static HTML — serve it from any web server
+(on-prem friendly, no external calls except the Mermaid JS asset; pin/vendor it
+for fully offline sites).
+
+### Where to start reading
+
+| You want to… | Read |
+|---|---|
+| Understand the system | `docs/getting-started/` → `docs/architecture/overall-system.md` |
+| Run it locally | `docs/getting-started/development-setup.md` |
+| Work on the Factory drawing→CAD pipeline | `docs/pipelines/factory.md` |
+| Call an API | `docs/api/` |
+| Deploy / operate | `docs/deployment/` |
+| Know why it is built this way | `docs/adr/` |
+
+### Editing the docs
+
+- Pages are plain Markdown with Material extensions (admonitions, tabs, Mermaid
+  diagrams in ` ```mermaid ` fences). Add a page under the right `docs/<section>/`
+  and register it in the `nav:` block of `mkdocs.yml`.
+- Update the relevant page **in the same PR** as a behavior change.
+- Never guess: if the implementation is unclear, add a
+  `!!! warning "TODO – requires architectural clarification"` admonition instead.
+- The historical design/planning records at the `docs/` root (`ARCHITECTURE.md`,
+  `DESIGN-V2-SYNTHESIS.md`, …) are source material — reachable by link, deliberately
+  outside the curated nav.
+- Verify before pushing: `mkdocs build --strict` must pass with zero warnings.

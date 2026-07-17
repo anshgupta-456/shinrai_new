@@ -1,132 +1,214 @@
-# SHRISTYVERSE campus LLM stack — SINGLE-GENIUS doctrine (founder 2026-06-10).
-# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
-# ONE model does it all: Gemma 4 26B-A4B QAT (MoE, ~4B active) + its mmproj = text +
-# tools + vision/doc-understanding + voice-understanding, squeezed to MAX (256K ctx,
-# unlimited thinking). The separate 12B tier is DROPPED; its vRAM went to the genius.
-# + bge-m3 (embed) + bge-reranker-v2-m3 (rerank) on GPU; faster-whisper ASR on CPU.
-# vRAM measured 2026-06-10: genius 256K×2 = 41.8GB; full stack fits 48GB (see README).
-#
-# Doctrine:
-#  * ALL host ports bind 127.0.0.1 (hardening) — in-cluster DNS on llm-stack-net for services.
-#  * Image pinned by digest in .env (pull fresh at deploy; old digests lack --reasoning-budget
-#    and the gemma4 projector). Record the digest in .ws-image-digests.txt at every bump.
-#  * NEVER pass --swa-full (defeats Gemma-4 iSWA KV economics — the most expensive wrong flag).
-#  * --reasoning-budget caps CoT server-side (retires the nothink-proxy hack class).
-#  * Models mount read-only from /mnt/d/models (NVMe, mmap'd; no --mlock — page cache handles it).
-#
-# Bring-up:  docker compose --env-file .env up -d
-# Verify:    see README.md (the §2.4 checklist: digest, KV ledger from boot log, JA quality, soak)
+# # SHRISTYVERSE campus LLM stack — SINGLE-GENIUS doctrine (founder 2026-06-10).
+# # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+# # ONE model does it all: Gemma 4 26B-A4B QAT (MoE, ~4B active) + its mmproj = text +
+# # tools + vision/doc-understanding + voice-understanding, squeezed to MAX (256K ctx,
+# # unlimited thinking). The separate 12B tier is DROPPED; its vRAM went to the genius.
+# # + bge-m3 (embed) + bge-reranker-v2-m3 (rerank) on GPU; faster-whisper ASR on CPU.
+# # vRAM measured 2026-06-10: genius 256K×2 = 41.8GB; full stack fits 48GB (see README).
+# #
+# # Doctrine:
+# #  * ALL host ports bind 127.0.0.1 (hardening) — in-cluster DNS on llm-stack-net for services.
+# #  * Image pinned by digest in .env (pull fresh at deploy; old digests lack --reasoning-budget
+# #    and the gemma4 projector). Record the digest in .ws-image-digests.txt at every bump.
+# #  * NEVER pass --swa-full (defeats Gemma-4 iSWA KV economics — the most expensive wrong flag).
+# #  * --reasoning-budget caps CoT server-side (retires the nothink-proxy hack class).
+# #  * Models mount read-only from /mnt/d/models (NVMe, mmap'd; no --mlock — page cache handles it).
+# #
+# # Bring-up:  docker compose --env-file .env up -d
+# # Verify:    see README.md (the §2.4 checklist: digest, KV ledger from boot log, JA quality, soak)
 
-name: shristyverse-llm
+# name: shristyverse-llm
 
-networks:
-  llm-stack-net:
-    name: llm-stack-net
-    external: true
+# networks:
+#   llm-stack-net:
+#     name: llm-stack-net
+#     external: true
 
-x-gpu: &gpu
-  deploy:
-    resources:
-      reservations:
-        devices:
-          - driver: nvidia
-            count: all
-            capabilities: [gpu]
+# # x-gpu: &gpu
+#   # deploy:
+#     # resources:
+#       # reservations:
+#         # devices:
+#           # - driver: nvidia
+#             # count: all
+#             # capabilities: [gpu]
+
+# services:
+#   # ── genius — Gemma 4 26B-A4B QAT + mmproj — THE single multimodal brain ── ~42 GB
+#   llm-genius:
+#     # <<: *gpu
+#     image: ${GENIUS_LLAMACPP_IMAGE:-${LLAMACPP_IMAGE:?pin the server-cuda digest in .env}}
+#     container_name: llm-genius
+#     restart: unless-stopped
+#     networks: [llm-stack-net]
+#     ports: ["127.0.0.1:8003:8080"]
+#     volumes: [ "/mnt/d/models:/models:ro" ]
+#     # SINGLE-GENIUS DOCTRINE (founder 2026-06-10): ONE model does it all — text +
+#     # tools + vision/doc-understanding + voice-understanding — squeezed to MAX.
+#     # The 26B-A4B QAT is a MoE (≈4B active → fast) with an mmproj (multimodal,
+#     # VERIFIED loads on this build) and a 262144 (256K) trained context. We dropped
+#     # the separate 12B tier and gave its vRAM to the genius:
+#     #   -c 524288 -np 2  → each conversation gets the FULL 256K model-max context,
+#     #                      2 truly-concurrent heavy sessions (measured ~41.8 GB).
+#     #   --reasoning-budget -1  → UNLIMITED thinking (founder: "max thinking").
+#     #   --mmproj  → vision + chart/figure reading + voice-understanding in ONE model.
+#     # TRUST LAW (G0-proven, non-negotiable): the VLM does NOT draw bounding boxes
+#     # (zero-shot VLM bbox ≈1.5% acc) — deterministic extractors own bbox coordinates;
+#     # the genius READS/VERIFIES/SELECTS regions. NEVER add --swa-full (kills iSWA KV).
+#     command: >
+#       -m /models/gemma4-e4b/gemma-4-E4B-it-Q4_K_M.gguf
+#       --mmproj /models/gemma4-e4b/mmproj-gemma-4-E4B-it-bf16.gguf
+#       --alias shinrai-genius
+#       -ngl 999 -fa on -c 131702 -np 2 --kv-unified
+#       -ctk ${GENIUS_CACHE_TYPE_K:-q8_0} -ctv ${GENIUS_CACHE_TYPE_V:-q4_0}
+#       -b 2048 -ub 512 --cache-reuse 256 --reasoning-budget -1
+#       --jinja --metrics --slots -t 6 -tb 6
+#       --host 0.0.0.0 --port 8080
+#     healthcheck:
+#       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
+#       interval: 30s
+#       timeout: 5s
+#       start_period: 180s
+#       retries: 6
+
+#   # ── embed — bge-m3 FP16 ── cap 2.5 GB
+#   embed:
+#     # <<: *gpu
+#     image: ${LLAMACPP_IMAGE:?pin the server-cuda digest in .env}
+#     container_name: llm-embed
+#     restart: unless-stopped
+#     networks: [llm-stack-net]
+#     ports: ["127.0.0.1:8220:8080"]
+#     volumes: [ "/mnt/d/models:/models:ro" ]
+#     command: >
+#       -m /models/retrieval/bge-m3-Q8_0.gguf
+#       --alias bge-m3 --embedding --pooling cls
+#       -c 8192 -ub 8192 -ngl 999 -np 4 -t 4
+#       --host 0.0.0.0 --port 8080
+#     healthcheck:
+#       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
+#       interval: 30s
+#       timeout: 5s
+#       start_period: 30s
+#       retries: 5
+
+#   # ── rerank — bge-reranker-v2-m3 FP16 (Jina-style /v1/rerank) ── cap 2.5 GB
+#   rerank:
+#     # <<: *gpu
+#     image: ${LLAMACPP_IMAGE:?pin the server-cuda digest in .env}
+#     container_name: llm-rerank
+#     restart: unless-stopped
+#     networks: [llm-stack-net]
+#     ports: ["127.0.0.1:8221:8080"]
+#     volumes: [ "/mnt/d/models:/models:ro" ]
+#     command: >
+#       -m /models/retrieval/bge-reranker-v2-m3-FP16.gguf
+#       --alias bge-reranker-v2-m3 --rerank
+#       -c 8192 -ub 8192 -ngl 999 -t 4
+#       --host 0.0.0.0 --port 8080
+#     healthcheck:
+#       test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
+#       interval: 30s
+#       timeout: 5s
+#       start_period: 30s
+#       retries: 5
+
+#   # ── asr — faster-whisper GPU (kotoba-v2 JA + large-v3-turbo EN, int8_float16) ── cap 4.0 GB
+#   # The ASR server is built at P4 (projects/shinrai/ingest); profile-gated until then.
+#   # Models pre-staged at /mnt/d/models/asr/{kotoba-whisper-v2.0-faster, faster-whisper-large-v3-turbo-ct2}.
+#   mcp-asr:
+#     # <<: *gpu
+#     profiles: ["asr"]
+#     image: ${ASR_IMAGE:-shristyverse/mcp-asr:dev}
+#     container_name: mcp-asr
+#     restart: unless-stopped
+#     networks: [llm-stack-net]
+#     ports: ["127.0.0.1:8207:8207"]
+#     volumes: [ "/mnt/d/models/asr:/models/asr:ro" ]
+#     environment:
+#       ASR_DEVICE: "${ASR_DEVICE:-cpu}"           # CPU by default — frees GPU for the max-context single genius; ~2-6min/hr penalty (acceptable, G0-measured)
+#       ASR_COMPUTE_TYPE: "${ASR_COMPUTE_TYPE:-int8_float16}"
+#       ASR_MODEL_JA: "/models/asr/kotoba-whisper-v2.0-faster"
+#       ASR_MODEL_EN: "/models/asr/faster-whisper-large-v3-turbo-ct2"
+name: shristyverse-llm-cpu
 
 services:
-  # ── genius — Gemma 4 26B-A4B QAT + mmproj — THE single multimodal brain ── ~42 GB
+
   llm-genius:
-    <<: *gpu
-    image: ${GENIUS_LLAMACPP_IMAGE:-${LLAMACPP_IMAGE:?pin the server-cuda digest in .env}}
+    image: ghcr.io/ggml-org/llama.cpp:server
     container_name: llm-genius
     restart: unless-stopped
-    networks: [llm-stack-net]
-    ports: ["127.0.0.1:8003:8080"]
-    volumes: [ "/mnt/d/models:/models:ro" ]
-    # SINGLE-GENIUS DOCTRINE (founder 2026-06-10): ONE model does it all — text +
-    # tools + vision/doc-understanding + voice-understanding — squeezed to MAX.
-    # The 26B-A4B QAT is a MoE (≈4B active → fast) with an mmproj (multimodal,
-    # VERIFIED loads on this build) and a 262144 (256K) trained context. We dropped
-    # the separate 12B tier and gave its vRAM to the genius:
-    #   -c 524288 -np 2  → each conversation gets the FULL 256K model-max context,
-    #                      2 truly-concurrent heavy sessions (measured ~41.8 GB).
-    #   --reasoning-budget -1  → UNLIMITED thinking (founder: "max thinking").
-    #   --mmproj  → vision + chart/figure reading + voice-understanding in ONE model.
-    # TRUST LAW (G0-proven, non-negotiable): the VLM does NOT draw bounding boxes
-    # (zero-shot VLM bbox ≈1.5% acc) — deterministic extractors own bbox coordinates;
-    # the genius READS/VERIFIES/SELECTS regions. NEVER add --swa-full (kills iSWA KV).
-    command: >
-      -m /models/gemma4-qat/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B_q4_0-it.gguf
-      --mmproj /models/gemma4-qat/gemma-4-26B-A4B-it-qat-q4_0-gguf/gemma-4-26B-it-mmproj.gguf
-      --alias shinrai-genius
-      -ngl 999 -fa on -c 524288 -np 2 --kv-unified
-      -ctk ${GENIUS_CACHE_TYPE_K:-q8_0} -ctv ${GENIUS_CACHE_TYPE_V:-q4_0}
-      -b 2048 -ub 512 --cache-reuse 256 --reasoning-budget -1
-      --jinja --metrics --slots -t 6 -tb 6
-      --host 0.0.0.0 --port 8080
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
-      interval: 30s
-      timeout: 5s
-      start_period: 180s
-      retries: 6
 
-  # ── embed — bge-m3 FP16 ── cap 2.5 GB
+    ports:
+      - "127.0.0.1:8003:8080"
+
+    volumes:
+      - "D:/models:/models:ro"
+
+    command: >
+      -m /models/gemma4-e4b/gemma-4-E4B-it-Q4_K_M.gguf
+      --mmproj /models/gemma4-e4b/mmproj-gemma-4-E4B-it-bf16.gguf
+      --alias shinrai-genius
+      -ngl 0
+      -c 65536
+      -np 1
+      --kv-unified
+      -ctk q8_0
+      -ctv q4_0
+      -b 2048
+      -ub 512
+      --cache-reuse 256
+      --reasoning-budget 0
+      --jinja
+      --metrics
+      --slots
+      -t 8
+      -tb 8
+      --host 0.0.0.0
+      --port 8080
+
   embed:
-    <<: *gpu
-    image: ${LLAMACPP_IMAGE:?pin the server-cuda digest in .env}
+    image: ghcr.io/ggml-org/llama.cpp:server
     container_name: llm-embed
     restart: unless-stopped
-    networks: [llm-stack-net]
-    ports: ["127.0.0.1:8220:8080"]
-    volumes: [ "/mnt/d/models:/models:ro" ]
-    command: >
-      -m /models/retrieval/bge-m3-FP16.gguf
-      --alias bge-m3 --embedding --pooling cls
-      -c 8192 -ub 8192 -ngl 999 -np 4 -t 4
-      --host 0.0.0.0 --port 8080
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
-      interval: 30s
-      timeout: 5s
-      start_period: 30s
-      retries: 5
 
-  # ── rerank — bge-reranker-v2-m3 FP16 (Jina-style /v1/rerank) ── cap 2.5 GB
+    ports:
+      - "127.0.0.1:8220:8080"
+
+    volumes:
+      - "D:/models:/models:ro"
+
+    command: >
+      -m /models/retrieval/bge-m3-Q8_0.gguf
+      --alias bge-m3
+      --embedding
+      --pooling cls
+      -ngl 0
+      -c 8192
+      -ub 8192
+      -np 4
+      -t 8
+      --host 0.0.0.0
+      --port 8080
+
   rerank:
-    <<: *gpu
-    image: ${LLAMACPP_IMAGE:?pin the server-cuda digest in .env}
+    image: ghcr.io/ggml-org/llama.cpp:server
     container_name: llm-rerank
     restart: unless-stopped
-    networks: [llm-stack-net]
-    ports: ["127.0.0.1:8221:8080"]
-    volumes: [ "/mnt/d/models:/models:ro" ]
+
+    ports:
+      - "127.0.0.1:8221:8080"
+
+    volumes:
+      - "D:/models:/models:ro"
+
     command: >
       -m /models/retrieval/bge-reranker-v2-m3-FP16.gguf
-      --alias bge-reranker-v2-m3 --rerank
-      -c 8192 -ub 8192 -ngl 999 -t 4
-      --host 0.0.0.0 --port 8080
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:8080/health || exit 1"]
-      interval: 30s
-      timeout: 5s
-      start_period: 30s
-      retries: 5
-
-  # ── asr — faster-whisper GPU (kotoba-v2 JA + large-v3-turbo EN, int8_float16) ── cap 4.0 GB
-  # The ASR server is built at P4 (projects/shinrai/ingest); profile-gated until then.
-  # Models pre-staged at /mnt/d/models/asr/{kotoba-whisper-v2.0-faster, faster-whisper-large-v3-turbo-ct2}.
-  mcp-asr:
-    <<: *gpu
-    profiles: ["asr"]
-    image: ${ASR_IMAGE:-shristyverse/mcp-asr:dev}
-    container_name: mcp-asr
-    restart: unless-stopped
-    networks: [llm-stack-net]
-    ports: ["127.0.0.1:8207:8207"]
-    volumes: [ "/mnt/d/models/asr:/models/asr:ro" ]
-    environment:
-      ASR_DEVICE: "${ASR_DEVICE:-cpu}"           # CPU by default — frees GPU for the max-context single genius; ~2-6min/hr penalty (acceptable, G0-measured)
-      ASR_COMPUTE_TYPE: "${ASR_COMPUTE_TYPE:-int8_float16}"
-      ASR_MODEL_JA: "/models/asr/kotoba-whisper-v2.0-faster"
-      ASR_MODEL_EN: "/models/asr/faster-whisper-large-v3-turbo-ct2"
+      --alias bge-reranker-v2-m3
+      --rerank
+      -ngl 0
+      -c 8192
+      -ub 8192
+      -t 8
+      --host 0.0.0.0
+      --port 8080

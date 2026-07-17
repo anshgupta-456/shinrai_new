@@ -10,8 +10,10 @@ from pathlib import Path
 from typing import Any
 
 from dispatch import DispatchResult, InputKind, classify_input
-from engineering_parser import DrawingParseResult, parse_drawing_page
+from engineering_parser import DrawingParseResult, parse_drawing_pages
+from factory_kernel.cad_j_repair import repair_ir_from_verify
 from factory_kernel.constraint_graph import build_constraint_graph
+from factory_kernel.cad_workspace import build_cad_workspace
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
 from factory_kernel.ir_from_constraints import ir_from_constraints
 from factory_kernel.merge import merge_sketch_ir
@@ -20,6 +22,7 @@ from factory_kernel.verify import verify_sketch_ir
 
 PIPELINE_MODE = os.environ.get("FACTORY_PIPELINE_MODE", "pipeline_a").strip().lower()
 MIN_CONF = float(os.environ.get("FACTORY_PIPELINE_A_MIN_CONF", "0.72"))
+CAD_J_REPAIR = os.environ.get("FACTORY_CAD_J_REPAIR", "1").strip().lower() not in ("0", "off", "false")
 
 
 @dataclass
@@ -75,8 +78,8 @@ async def run_pipeline_a(
             parse=None,
         )
 
-    page_image = vision_images[0] if vision_images else image_path
-    parse = parse_drawing_page(page_image, ocr_text, regions=regions)
+    selected_pages = vision_images if vision_images else [image_path]
+    parse = parse_drawing_pages(selected_pages, ocr_text, regions=regions)
 
     bend_meta = None
     if parse.bend is not None:
@@ -92,7 +95,39 @@ async def run_pipeline_a(
         ocr_text,
         part_family=parse.part_family.value,
         bend=bend_meta,
+        parsed_dimensions=parse.dimensions,
     )
+    source_meta = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    source_pages = source_meta.get("source_pages") if isinstance(source_meta, dict) else {}
+    pages_read = (
+        (source_pages or {}).get("read_pages")
+        if isinstance(source_pages, dict)
+        else None
+    )
+    if not pages_read:
+        # Direct Pipeline A callers already provide the complete page list.
+        pages_read = list(range(1, len(selected_pages) + 1))
+    workspace = build_cad_workspace(
+        graph,
+        source_page_count=len(selected_pages),
+        pages_read=pages_read,
+        confidence=graph.confidence,
+    )
+    if not workspace.task_understood:
+        return PipelineAResult(
+            validation=parse_sketch_ir(
+                {
+                    "units": "mm",
+                    "view": "unknown",
+                    "entities": [],
+                    "clarify": workspace.clarify_items(),
+                    "metadata": {"pipeline_a": True, "cad_workspace": workspace.model_dump()},
+                }
+            ),
+            confidence=workspace.confidence,
+            dispatch=dispatch,
+            parse=parse,
+        )
     ir_dict, conf = ir_from_constraints(graph, ocr_text)
     if ir_dict is None:
         return PipelineAResult(
@@ -103,6 +138,19 @@ async def run_pipeline_a(
         )
 
     ir_dict = merge_sketch_ir(ir_dict, payload)
+    page_views = parse.metadata.get("pages") if isinstance(parse.metadata, dict) else None
+    if isinstance(page_views, list):
+        ir_dict["views"] = [
+            {
+                "id": str(view.get("id") or f"page-{index + 1}"),
+                "kind": str(view.get("kind") or "unknown"),
+                "page": int(view.get("page") or index + 1),
+                "bbox": view.get("bbox"),
+                "entity_ids": [],
+            }
+            for index, view in enumerate(page_views)
+            if isinstance(view, dict)
+        ]
     if isinstance(ir_dict["metadata"], dict):
         ir_dict["metadata"].update(
             {
@@ -111,6 +159,9 @@ async def run_pipeline_a(
                 "dispatch_kind": dispatch.kind.value,
                 "part_family": parse.part_family.value,
                 "constraint_unresolved": graph.unresolved,
+                "constraint_graph": graph.to_metadata(),
+                "source_pages_fused": len(selected_pages),
+                "cad_workspace": workspace.model_dump(),
             }
         )
 
@@ -124,6 +175,29 @@ async def run_pipeline_a(
         )
 
     report = verify_sketch_ir(parsed.ir, ocr_text=ocr_text, vision_degraded=False)
+
+    # CAD-J repair loop: only fixable, OCR-grounded mutations (never fabricates
+    # new dimensions) — attempt before declaring the parse a clarify failure.
+    # Includes bend_geometry → L-profile repair (not plate-family-only).
+    if not report.ok and CAD_J_REPAIR:
+        codes = {i.code for i in report.issues}
+        family = parse.part_family.value if parse and parse.part_family else ""
+        should_repair = (
+            family == "plate"
+            or "bend_geometry" in codes
+            or family in ("l_profile", "sheet_metal_bend")
+        )
+        if should_repair:
+            repaired_dict = repair_ir_from_verify(parsed.ir.model_dump(), ocr_text)
+            repaired_parsed = parse_sketch_ir(repaired_dict)
+            if repaired_parsed.ok and repaired_parsed.ir is not None:
+                repaired_report = verify_sketch_ir(
+                    repaired_parsed.ir, ocr_text=ocr_text, vision_degraded=False
+                )
+                if repaired_report.ok or repaired_report.score > report.score:
+                    parsed = repaired_parsed
+                    report = repaired_report
+
     qa = qa_drawing_parity(parsed.ir, ocr_text)
     ir_out = parsed.ir.model_dump()
     ir_out.setdefault("metadata", {})
@@ -156,6 +230,18 @@ async def run_pipeline_a(
                         "message_ja": issue.message_ja,
                     }
                 )
+        # Repair may have produced a formed solid — drop stale bend_geometry.
+        ops_out = ir_out.get("ops") or []
+        ents_out = ir_out.get("entities") or []
+        formed = any(isinstance(o, dict) and o.get("kind") == "sheet_bend" for o in ops_out) or (
+            any(isinstance(e, dict) and e.get("kind") == "polygon" for e in ents_out)
+        )
+        if formed:
+            clarify = [
+                c
+                for c in clarify
+                if not (isinstance(c, dict) and c.get("code") in {"bend_geometry", "degraded_flat_plate"})
+            ]
         ir_out["clarify"] = clarify
 
     return PipelineAResult(

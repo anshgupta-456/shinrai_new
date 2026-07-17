@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "product": "education",
+  "display_name": "SHINRAI Education",
+  "surfaces": ["FE", "BE", "AI", "Infra", "Docs"],
+  "runtime_namespace": "education",
+  "shared_platform": true
+}

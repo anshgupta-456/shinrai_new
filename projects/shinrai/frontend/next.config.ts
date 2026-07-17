@@ -1,20 +1,44 @@
 import type { NextConfig } from "next";
 
-const beTarget = process.env.CORE_API_PROXY_TARGET ?? "http://127.0.0.1:3001";
+const beTarget = process.env.CORE_API_PROXY_TARGET ?? "http://127.0.0.1:3051";
+const apiBase = process.env.NEXT_PUBLIC_SHINRAI_API_BASE ?? "";
+const isDev = process.env.NODE_ENV !== "production";
+
+function originOf(value: string): string {
+    if (!value) return "";
+    try {
+        return new URL(value).origin;
+    } catch {
+        return "";
+    }
+}
+
+const connectSrc = Array.from(
+    new Set(
+        [
+            "'self'",
+            "https://shinrai-api.shristyverse.com",
+            "http://localhost:3001",
+            "http://127.0.0.1:3001",
+            "http://localhost:3051",
+            "http://127.0.0.1:3051",
+            originOf(beTarget),
+            originOf(apiBase),
+        ].filter(Boolean),
+    ),
+).join(" ");
 
 const securityHeaders = [
     {
         key: "Content-Security-Policy",
         value: [
             "default-src 'self'",
-            // Next.js dev mode needs 'unsafe-eval' + 'unsafe-inline' for HMR/bootstrap; production stays strict
-            process.env.NODE_ENV === "development"
-                ? "script-src 'self' 'unsafe-inline' 'unsafe-eval'"
-                : "script-src 'self'",
+            // Next needs 'unsafe-inline' for its bootstrap; dev additionally needs 'unsafe-eval' for HMR.
+            `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
             "style-src 'self' 'unsafe-inline'",
             "img-src 'self' data: blob:",
             "font-src 'self' data:",
-            "connect-src 'self' https://shinrai-api.shristyverse.com http://localhost:3001 http://127.0.0.1:3001",
+            `connect-src ${connectSrc}`,
             "frame-src 'self' blob:",
             "object-src 'self' blob:",
             "frame-ancestors 'none'",

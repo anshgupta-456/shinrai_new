@@ -31,6 +31,16 @@ def _page_count(pdf: Path) -> int:
         doc.close()
         return n
     except Exception:
+        pass
+    try:
+        import pypdfium2 as pdfium  # type: ignore[import-untyped]
+
+        doc = pdfium.PdfDocument(pdf.read_bytes())
+        try:
+            return len(doc)
+        finally:
+            doc.close()
+    except Exception:
         return 0
 
 

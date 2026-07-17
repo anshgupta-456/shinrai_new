@@ -128,16 +128,43 @@ class RevolveOp(BaseModel):
 
 
 class SheetBendOp(BaseModel):
-    """Sheet-metal bend metadata — formed solid via L-profile polygon + extrude."""
+    """One formed sheet-metal bend with evidence-backed dimensions."""
 
     kind: Literal["sheet_bend"] = "sheet_bend"
     profile: str
     angle_deg: float = Field(default=90.0, gt=0, le=180)
     radius: float = Field(default=1.0, gt=0)
     axis: str = "edge_0"
+    thickness: float | None = Field(default=None, gt=0)
+    length: float | None = Field(default=None, gt=0)
+    leg_a: float | None = Field(default=None, gt=0)
+    leg_b: float | None = Field(default=None, gt=0)
 
 
-Op = Annotated[Union[ExtrudeOp, RevolveOp, SheetBendOp], Field(discriminator="kind")]
+class LoftOp(BaseModel):
+    """Loft between closed profiles for a hopper/transition solid."""
+
+    kind: Literal["loft"] = "loft"
+    profile: str
+    top_profile: str
+    height: float = Field(gt=0)
+    thickness: float = Field(gt=0)
+
+
+class SheetTrayOp(BaseModel):
+    """Open sheet tray with a bottom and four formed flanges."""
+
+    kind: Literal["sheet_tray"] = "sheet_tray"
+    profile: str
+    wall_height: float = Field(gt=0)
+    thickness: float = Field(gt=0)
+    radius: float = Field(default=1.0, gt=0)
+
+
+Op = Annotated[
+    Union[ExtrudeOp, RevolveOp, SheetBendOp, LoftOp, SheetTrayOp],
+    Field(discriminator="kind"),
+]
 
 
 class ClarifyItem(BaseModel):
@@ -159,6 +186,26 @@ class SketchAnnotation(BaseModel):
     supersedes: str | None = None  # dimension id or prior annotation id this overrides
 
 
+class PartCandidate(BaseModel):
+    """One labeled manufacturable part discovered on a source sheet."""
+
+    id: str
+    label: str
+    page: int = Field(default=1, ge=1)
+    bbox: list[float] | None = None
+    ocr_excerpt: str = ""
+
+
+class SourceView(BaseModel):
+    """Drawing-view provenance used for cross-view constraint fusion."""
+
+    id: str
+    kind: View = View.UNKNOWN
+    page: int = Field(default=1, ge=1)
+    bbox: list[float] | None = None
+    entity_ids: list[str] = Field(default_factory=list)
+
+
 class SketchIR(BaseModel):
     units: Units = Units.MM
     view: View = View.FRONT
@@ -167,6 +214,9 @@ class SketchIR(BaseModel):
     features: list[Feature] = Field(default_factory=list)
     ops: list[Op] = Field(default_factory=list)
     annotations: list[SketchAnnotation] = Field(default_factory=list)
+    parts: list[PartCandidate] = Field(default_factory=list)
+    selected_part_id: str | None = None
+    views: list[SourceView] = Field(default_factory=list)
     clarify: list[ClarifyItem] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -186,9 +236,18 @@ class SketchIR(BaseModel):
         for op in self.ops:
             if op.profile not in ids:
                 raise ValueError(f"{op.kind} profile {op.profile!r} not found in entities")
+            if isinstance(op, LoftOp) and op.top_profile not in ids:
+                raise ValueError(f"loft top_profile {op.top_profile!r} not found in entities")
         for f in self.features:
             if isinstance(f, HoleFeature) and f.diameter <= 0:
                 raise ValueError(f"hole {f.id} diameter must be positive")
+        part_ids = {p.id for p in self.parts}
+        if self.selected_part_id and self.selected_part_id not in part_ids:
+            raise ValueError(f"selected_part_id {self.selected_part_id!r} not found in parts")
+        for view in self.views:
+            missing = set(view.entity_ids) - ids
+            if missing:
+                raise ValueError(f"view {view.id!r} references missing entities: {sorted(missing)}")
         return self
 
     def entity_by_id(self, eid: str) -> Entity | None:

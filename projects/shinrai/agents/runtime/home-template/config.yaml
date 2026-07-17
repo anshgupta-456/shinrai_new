@@ -11,11 +11,13 @@ model:
   provider: custom            # the OpenAI-compatible profile — the only one in the artifact
   default: __MODEL_NAME__     # verified live: GET /v1/models on the on-prem gateway
   base_url: __GENIUS_BASE_URL__
-  context_length: 131072      # match the genius server -c (Qwopus -c 131072 -np 2, f16 KV)
-  max_tokens: 65536
-  # SPEED: disable per-turn reasoning on the agentic genius call. The agentic prompt
-  # is large; the model is fast (1.4s prefill / ~110 tok/s) — unbounded thinking
-  # over-reasons it (60-80s). web_research opts back INTO thinking per request.
+  context_length: 64000       # hermes MINIMUM (64K); keep it AT the floor so prompts
+                              # compress sooner. Server -c must be >= this + max_tokens.
+                              # (Was 131072 for the GPU 26B; too large for CPU E4B.)
+  max_tokens: 1024            # CPU: bounded output (~1-2 min gen). Was 65536 (GPU).
+  # SPEED: disable per-turn reasoning on the agentic genius call. The model reasons
+  # first — on CPU, unbounded thinking means the turn never returns. enable_thinking
+  # stays false here; web_research opts back INTO thinking per request (GPU only).
   extra_body:
     chat_template_kwargs:
       enable_thinking: false
@@ -31,7 +33,7 @@ agent:
 # server's -c (avoids the "below the minimum 64K" rejection on wrong detection).
 auxiliary:
   compression:
-    context_length: 131072
+    context_length: 64000
 
 # P9·2 delegate: per-child iteration budget (the 26B runs -np 2 — two
 # physical slots; children queue beyond that). Keep children SHORT.

@@ -1,0 +1,15 @@
+{
+  "hf_id": "BeIR/scifact",
+  "qrels_id": "BeIR/scifact-qrels",
+  "split": "test",
+  "corpus": {
+    "corpus": 5183
+  },
+  "queries": {
+    "queries": 1109
+  },
+  "qrels": {
+    "test": 339
+  },
+  "language": "en"
+}

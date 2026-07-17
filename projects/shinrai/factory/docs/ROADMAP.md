@@ -9,11 +9,22 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
 ---
 
-## Team status board (2026-07-03) — read before picking up FACTORY work
+## Team status board (2026-07-10) — read before picking up FACTORY work
 
 > **Purpose:** avoid duplicate effort. Update this section when you start/finish a slice.
 > **Active lane:** Cursor/Codex agent · **WS deploy:** `shinrai.shristyverse.com/factory/*`
-> **Do NOT rebuild:** `projects/dimdraft/` (stale) · standalone `factory/frontend/` Vite SPA (dev-only)
+> **Do NOT rebuild:** `projects/dimdraft/` (stale) · standalone Vite Factory SPA was removed; main FE owns Factory.
+
+### ✅ Production-hardening implementation (2026-07-10; WS corpus proof pending)
+
+| Slice | What | Local proof |
+|-------|------|-------------|
+| Readiness law | Server-derived draft/review/quote-ready; no operator-confirmed bypass; RFQ/exports use quote-ready | kernel + FE/BE gates |
+| Per-part workflow | OCR part catalog, tenant-scoped async select/split, mandatory picker | catalog/kernel + typecheck |
+| Geometry honesty | Evidence-only hole solver; formed L/tray/hopper CadQuery/OpenSCAD/DXF parity; STEP metrics | emitter/golden unit tests |
+| Multi-view | All selected pages fused; dimensions retain page/view/region/bbox anchors; QA unavailability blocks | vision 24/24 |
+| Async UX | 202 finalize/instruct/select, nonce idempotency, refresh resume, truthful draft/review states | FE build + API smoke |
+| Release gate | False-ready scoring, artifact/bounds/volume checks, 69-PDF thresholds, richer browser gate/doctor | honesty 3/3 + script syntax |
 
 ### ✅ Shipped & verified (2026-07-08)
 
@@ -37,9 +48,11 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
 | Slice | Owner | Status | Notes |
 |-------|-------|--------|-------|
-| **P4.1–P4.4** | **Codex (NEXT)** | 🔒 claimed | SketchIR `annotations[]` + vision v2 + Factory assistant `:8805` verify chat |
+| **P4.1–P4.4** | Codex | annotations shipped; chat follow-up open | SketchIR `annotations[]` + Factory assistant `:8805` verify chat |
+| **CAD-J runtime** | Codex | ✅ shipped | `cad_j_planner.py` + `metadata.cad_j` reflection; `CAD-J-PLAN.md`; `export_cad_j_traces.py` |
+| **CAD-J train** | — | open | QLoRA reflection SFT on WS; J-lens/SAE eval-gated only |
 | P6.4 spec↔IR sync | — | open | Editable spec textarea round-trip |
-| P6.5 advisory on Ready | — | open | Backend ships soft notes; FE polish |
+| P6.5 readiness contract | Codex | ✅ built | Advisories remain review-required; no overloaded Ready |
 | P7 Fugu conductor | — | open | Extend Corporate Conductor to factory job DAG |
 | P8.1 CadQuery emitter | ✅ | `emit_cadquery.py` from SketchIR resolver |
 | P8.2 STEP + DXF export | ✅ | `factory-compile` sidecar :8422 + `emit_dxf.py` |
@@ -54,7 +67,7 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
 ### Known gaps (not bugs — tracked)
 
-- Standard/complex tier **ready-rate lift** on AIテストデータ — Pipeline A shipped; full `--limit 10` tier eval in progress
+- WS full-corpus proof remains: 69 terminal, zero false-ready, easy ≥80%, standard ≥60%, complex ≥40%
 - Complex multi-view shafts → often `needs_clarify` (correct fail-closed)
 - Forgejo push needs `ops/forge-tunnel.sh` when tunnel down
 
@@ -155,7 +168,7 @@ and multi-view pages need honest topology — not collapsed rects.
 - [ ] **P5.1 Polygon profile from dimension graph** — L/C/Z profiles from labeled dims (not 100×60 defaults)
 - [ ] **P5.2 Multi-hole patterns** — `n-øD` callouts, arrays, PCD when dimensioned
 - [ ] **P5.3 Multi-view fusion** — third-angle orthographic → single 3D profile (skill already instructs; emitter must follow)
-- [ ] **P5.4 Sheet-metal / bend** — `complex_drawing` hard clarify until bend-unfold kernel exists; no fake flat solid
+- [x] **P5.4 Sheet-metal / bend** — `sheet_bend` SketchIR op + L-profile polygon IR; verify allows formed parts (2026-07-08 Pipeline v2)
 - [ ] **P5.5 Fillets/chamfers** — R/C callouts as soft notes until kernel supports (or STEP post-process)
 
 ---
@@ -171,6 +184,11 @@ and multi-view pages need honest topology — not collapsed rects.
 ---
 
 ## P7 — Fugu-style orchestrator (Factory DAG)
+
+> **Global workspace direction:** [GLOBAL-WORKSPACE-PLAN.md](GLOBAL-WORKSPACE-PLAN.md)
+> defines the evidence-backed CAD workspace that evolves existing CAD-J from
+> post-hoc reflection to active routing. This is not a claim to reproduce an
+> internal model J-space; deterministic SketchIR remains manufacturing truth.
 
 Extend Corporate **Conductor** pattern to FACTORY job steps — Worker plans, Thinker reads, Verifier gates:
 

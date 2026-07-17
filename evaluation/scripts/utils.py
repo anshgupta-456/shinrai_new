@@ -1,0 +1,603 @@
+"""utils.py — shared core for the SHINRAI RAG evaluation framework.
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+
+This module holds EVERYTHING the six scripts share, so no I/O or config logic is
+duplicated:
+
+  * ``load_config`` — reads ``config.yaml``, interpolates ``${ENV}`` values, and
+    resolves repo-relative paths. Nothing else in the framework reads env or
+    hardcodes a path/URL/model/top-k.
+  * ``setup_logging`` — console + rotating file logs, per script.
+  * ``ShinraiClient`` — the ONE HTTP client for the running SHINRAI stack
+    (login → ingest → search → chat-SSE). Every network call retries with
+    exponential backoff. The client is a pure consumer of the existing API; it
+    imports no SHINRAI code and changes nothing server-side.
+  * dataclasses for the records that flow between scripts.
+
+The framework is a CLIENT. It must behave identically to any other API caller.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import re
+import time
+import uuid
+from dataclasses import dataclass, field
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from typing import Any, Iterable
+
+import requests
+from tenacity import (
+    retry,
+    retry_if_exception_type,
+    stop_after_attempt,
+    wait_exponential,
+)
+
+# The repo root = two levels above this file (evaluation/scripts/utils.py).
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_CONFIG_PATH = REPO_ROOT / "evaluation" / "config.yaml"
+
+_ENV_PATTERN = re.compile(r"\$\{([A-Z0-9_]+)\}")
+
+
+class ConfigError(RuntimeError):
+    """A configuration value is missing or malformed."""
+
+
+# ─────────────────────────────── configuration ──────────────────────────────
+def _interpolate_env(value: Any) -> Any:
+    """Recursively replace ``${VAR}`` with ``os.environ['VAR']`` (empty when
+    unset — the caller decides whether an empty value is fatal)."""
+    if isinstance(value, str):
+        return _ENV_PATTERN.sub(lambda m: os.environ.get(m.group(1), ""), value)
+    if isinstance(value, dict):
+        return {k: _interpolate_env(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_interpolate_env(v) for v in value]
+    return value
+
+
+class Config:
+    """Dotted-path accessor over the parsed YAML, with repo-relative path help."""
+
+    def __init__(self, data: dict[str, Any]):
+        self._data = data
+
+    def get(self, dotted: str, default: Any = None) -> Any:
+        node: Any = self._data
+        for part in dotted.split("."):
+            if not isinstance(node, dict) or part not in node:
+                return default
+            node = node[part]
+        return node
+
+    def require(self, dotted: str) -> Any:
+        val = self.get(dotted, None)
+        if val is None or val == "":
+            raise ConfigError(f"missing required config value: {dotted}")
+        return val
+
+    def path(self, dotted: str) -> Path:
+        """Resolve a configured (repo-relative) path to an absolute Path."""
+        raw = self.require(dotted)
+        p = Path(raw)
+        return p if p.is_absolute() else (REPO_ROOT / p)
+
+    @property
+    def raw(self) -> dict[str, Any]:
+        return self._data
+
+
+def load_config(path: str | Path | None = None) -> Config:
+    """Load + env-interpolate ``config.yaml``."""
+    import yaml  # local import so `--help` works without PyYAML installed
+
+    cfg_path = Path(path) if path else DEFAULT_CONFIG_PATH
+    if not cfg_path.exists():
+        raise ConfigError(f"config not found: {cfg_path}")
+    data = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+    return Config(_interpolate_env(data))
+
+
+# ──────────────────────────────── logging ───────────────────────────────────
+def setup_logging(cfg: Config, script_name: str) -> logging.Logger:
+    """Console + rotating file logging. One log file per script under logs/."""
+    level = str(cfg.get("logging.level", "INFO")).upper()
+    logger = logging.getLogger(script_name)
+    logger.setLevel(level)
+    logger.handlers.clear()
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+
+    console = logging.StreamHandler()
+    console.setFormatter(fmt)
+    logger.addHandler(console)
+
+    if bool(cfg.get("logging.to_file", True)):
+        logs_dir = cfg.path("paths.logs_dir")
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        fh = RotatingFileHandler(
+            logs_dir / f"{script_name}.log", maxBytes=5_000_000, backupCount=3, encoding="utf-8"
+        )
+        fh.setFormatter(fmt)
+        logger.addHandler(fh)
+    logger.propagate = False
+    return logger
+
+
+# ──────────────────────────── shared dataclasses ────────────────────────────
+@dataclass
+class Question:
+    question_id: str
+    document: str            # dataset-local id of the primarily-relevant document
+    question: str
+    expected_answer: str
+    dataset: str
+    language: str
+    page: str                # "" when unknown; string to survive CSV round-trips
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class IngestResult:
+    dataset_doc_id: str
+    dataset: str
+    file_id: str | None
+    chunks_indexed: int
+    status: str              # "done" | "failed" | "skipped"
+    error: str | None = None
+
+
+@dataclass
+class RetrievalHit:
+    chunk_id: str
+    document_id: str
+    page_start: int | None
+    page_end: int | None
+    score: float | None
+    section_path: str | None
+    # additive (improvement pass): char span + observed content size, so the
+    # retrieval-debug lane and chunk-statistics can measure chunk length, overlap,
+    # and duplicates WITHOUT storing full content. All default → back-compatible.
+    char_start: int | None = None
+    char_end: int | None = None
+    content_length: int = 0
+    content_sha: str = ""
+
+
+@dataclass
+class RetrievalResult:
+    hits: list[RetrievalHit]
+    latency_ms: float
+    dense_used: bool | None = None
+    rerank_used: bool | None = None
+    abstained: bool | None = None
+    error: str | None = None
+
+
+@dataclass
+class Citation:
+    ref: int | None
+    document_id: str | None
+    chunk_id: str | None
+    page_start: int | None
+    page_end: int | None
+
+
+@dataclass
+class ChatResult:
+    answer: str
+    citations: list[Citation]
+    total_ms: float
+    ttft_ms: float | None = None
+    generation_ms: float | None = None
+    error: str | None = None
+
+
+# ─────────────────────────────── SHINRAI client ─────────────────────────────
+def _now_ms() -> float:
+    return time.perf_counter() * 1000.0
+
+
+class ShinraiClient:
+    """The single HTTP seam to a running SHINRAI stack. Reused by
+    ingest_documents.py and run_evaluation.py — a pure API consumer."""
+
+    def __init__(self, cfg: Config, logger: logging.Logger):
+        self.cfg = cfg
+        self.log = logger
+        self.api_base = str(cfg.require("shinrai.api_base")).rstrip("/")
+        self.product = str(cfg.require("shinrai.auth.product"))
+        self.timeout_request = int(cfg.get("shinrai.timeouts_s.request", 120))
+        self.timeout_chat = int(cfg.get("shinrai.timeouts_s.chat_turn", 300))
+        self.timeout_login = int(cfg.get("shinrai.timeouts_s.login", 30))
+        self.max_attempts = int(cfg.get("shinrai.retries.max_attempts", 3))
+        self.backoff = float(cfg.get("shinrai.retries.backoff_s", 2))
+        self.retrieval_via = str(cfg.get("shinrai.retrieval.via", "be_proxy"))
+        self.gbrain_url = str(cfg.get("shinrai.retrieval.gbrain_url", "")).rstrip("/")
+        self.top_k = int(cfg.get("shinrai.retrieval.top_k", 10))
+        self.session = requests.Session()
+        self.token: str | None = None
+        self.tenant_id: str | None = None
+
+    def _retryer(self):
+        return retry(
+            reraise=True,
+            stop=stop_after_attempt(self.max_attempts),
+            wait=wait_exponential(multiplier=self.backoff, min=self.backoff, max=30),
+            retry=retry_if_exception_type((requests.RequestException,)),
+        )
+
+    # ── auth ────────────────────────────────────────────────────────────────
+    def login(self) -> None:
+        """Email+password login (falls back to legacy dev-tenant login when a
+        dev_tenant_id is configured and the server allows it)."""
+        dev_tenant = str(self.cfg.get("shinrai.auth.dev_tenant_id", "") or "").strip()
+        email = str(self.cfg.get("shinrai.auth.email", "") or "").strip()
+        password = str(self.cfg.get("shinrai.auth.password", "") or "")
+
+        @self._retryer()
+        def _do() -> dict[str, Any]:
+            if not dev_tenant and (not email or not password):
+                raise ConfigError(
+                    "set shinrai.auth.email + $SHINRAI_EVAL_PASSWORD (or a dev_tenant_id)"
+                )
+            if dev_tenant:
+                # Legacy dev login: tenant-only (server needs SHINRAI_ALLOW_DEV_LOGIN=1).
+                body = {"tenant_id": dev_tenant, "product": self.product}
+            else:
+                body = {"email": email, "password": password, "product": self.product}
+            r = self.session.post(
+                f"{self.api_base}/auth/login", json=body, timeout=self.timeout_login
+            )
+            if r.status_code >= 500:
+                raise requests.RequestException(f"login {r.status_code}")
+            if not r.ok:
+                raise ConfigError(f"login failed {r.status_code}: {r.text[:200]}")
+            return r.json()
+
+        data = _do()
+        self.token = data.get("token")
+        self.tenant_id = data.get("tenantId") or data.get("tenant_id") or dev_tenant
+        if not self.token and not self.tenant_id:
+            raise ConfigError("login returned neither token nor tenantId")
+        self.log.info("logged in: tenant=%s product=%s", self.tenant_id, self.product)
+
+    def _headers(self, extra: dict[str, str] | None = None) -> dict[str, str]:
+        h = {"X-Shinrai-Product": self.product}
+        if self.token:
+            h["Authorization"] = f"Bearer {self.token}"
+        if extra:
+            h.update(extra)
+        return h
+
+    # ── ingestion (reuses the existing /agent/ingest pipeline) ───────────────
+    def ingest_document(self, path: Path, dataset_doc_id: str, dataset: str) -> IngestResult:
+        """Upload one document through the EXISTING ingest pipeline (raw bytes to
+        /agent/ingest; the BE parses via the sidecar, embeds, and indexes into
+        GBrain). Returns the assigned SHINRAI file_id = the GBrain document_id."""
+        data = path.read_bytes()
+        filename = path.name
+        want_async = bool(self.cfg.get("shinrai.ingest.async", False))
+
+        @self._retryer()
+        def _upload() -> requests.Response:
+            url = f"{self.api_base}/agent/ingest?filename={requests.utils.quote(filename)}"
+            if want_async:
+                url += "&async=1"
+            r = self.session.post(
+                url,
+                data=data,
+                headers=self._headers({"Content-Type": "application/octet-stream"}),
+                timeout=self.timeout_request,
+            )
+            if r.status_code >= 500 or r.status_code == 502:
+                raise requests.RequestException(f"ingest {r.status_code}: {r.text[:150]}")
+            return r
+
+        try:
+            r = _upload()
+        except Exception as exc:  # noqa: BLE001 — record + continue with the batch
+            return IngestResult(dataset_doc_id, dataset, None, 0, "failed", str(exc)[:200])
+        if not r.ok:
+            return IngestResult(dataset_doc_id, dataset, None, 0, "failed", f"HTTP {r.status_code}")
+
+        body = r.json()
+        file_id = (body.get("file") or {}).get("file_id")
+        chunks = int(body.get("chunks_indexed") or 0)
+        if want_async and file_id:
+            chunks = self._await_async_ingest(file_id, dataset_doc_id, dataset)
+            if chunks < 0:
+                return IngestResult(dataset_doc_id, dataset, file_id, 0, "failed", "async timeout/failed")
+        if not file_id:
+            return IngestResult(dataset_doc_id, dataset, None, 0, "failed", "no file_id in response")
+        return IngestResult(dataset_doc_id, dataset, file_id, chunks, "done")
+
+    def _await_async_ingest(self, file_id: str, dataset_doc_id: str, dataset: str) -> int:
+        """Poll the file's status until done/failed (async ingest). Returns
+        chunks_indexed, or -1 on failure/timeout. File status rides in the file
+        metadata surfaced by /agent/files/:id."""
+        poll = float(self.cfg.get("shinrai.ingest.poll_interval_s", 3))
+        deadline = time.time() + float(self.cfg.get("shinrai.ingest.max_wait_s", 600))
+        while time.time() < deadline:
+            time.sleep(poll)
+            try:
+                r = self.session.get(
+                    f"{self.api_base}/agent/files/{file_id}",
+                    headers=self._headers(),
+                    timeout=self.timeout_request,
+                )
+                if not r.ok:
+                    continue
+                meta = (r.json().get("file") or {}).get("meta")
+                meta = json.loads(meta) if isinstance(meta, str) else (meta or {})
+                status = meta.get("status")
+                if status == "done":
+                    return int(meta.get("chunks_indexed") or 0)
+                if status == "failed":
+                    return -1
+            except requests.RequestException:
+                continue
+        return -1
+
+    # ── retrieval (the existing /search engine, never reimplemented) ─────────
+    def search(self, query: str) -> RetrievalResult:
+        if self.retrieval_via == "gbrain_direct":
+            return self._search_gbrain_direct(query)
+        return self._search_be_proxy(query)
+
+    def _parse_hits(self, results: Iterable[dict[str, Any]]) -> list[RetrievalHit]:
+        hits: list[RetrievalHit] = []
+        for r in results:
+            if not isinstance(r, dict):
+                continue
+            content = r.get("content") if isinstance(r.get("content"), str) else ""
+            hits.append(
+                RetrievalHit(
+                    chunk_id=str(r.get("chunk_id", "")),
+                    document_id=str(r.get("document_id", "")),
+                    page_start=_as_int(r.get("page_start")),
+                    page_end=_as_int(r.get("page_end")),
+                    score=_as_float(r.get("score")),
+                    section_path=r.get("section_path") if isinstance(r.get("section_path"), str) else None,
+                    char_start=_as_int(r.get("char_start")),
+                    char_end=_as_int(r.get("char_end")),
+                    content_length=len(content),
+                    content_sha=hashlib.sha1(content.encode("utf-8")).hexdigest()[:12] if content else "",
+                )
+            )
+        return hits
+
+    def _search_be_proxy(self, query: str) -> RetrievalResult:
+        @self._retryer()
+        def _do() -> requests.Response:
+            r = self.session.post(
+                f"{self.api_base}/agent/brain/search",
+                json={"query": query},
+                headers=self._headers({"Content-Type": "application/json"}),
+                timeout=self.timeout_request,
+            )
+            if r.status_code >= 500:
+                raise requests.RequestException(f"search {r.status_code}")
+            return r
+
+        t0 = _now_ms()
+        try:
+            r = _do()
+        except Exception as exc:  # noqa: BLE001
+            return RetrievalResult([], _now_ms() - t0, error=str(exc)[:200])
+        latency = _now_ms() - t0
+        if not r.ok:
+            return RetrievalResult([], latency, error=f"HTTP {r.status_code}")
+        body = r.json()
+        return RetrievalResult(
+            hits=self._parse_hits(body.get("results") or []),
+            latency_ms=latency,
+            dense_used=body.get("dense_used"),
+            rerank_used=body.get("rerank_used"),
+            abstained=body.get("abstained"),
+        )
+
+    def _search_gbrain_direct(self, query: str) -> RetrievalResult:
+        if not self.gbrain_url:
+            return RetrievalResult([], 0.0, error="gbrain_url not configured")
+        if not self.tenant_id:
+            return RetrievalResult([], 0.0, error="not logged in (no tenant_id)")
+
+        @self._retryer()
+        def _do() -> requests.Response:
+            r = self.session.post(
+                f"{self.gbrain_url}/search",
+                json={
+                    "tenant_id": self.tenant_id,
+                    "product": self.product,
+                    "query": query,
+                    "top_k": self.top_k,
+                },
+                timeout=self.timeout_request,
+            )
+            if r.status_code >= 500:
+                raise requests.RequestException(f"gbrain search {r.status_code}")
+            return r
+
+        t0 = _now_ms()
+        try:
+            r = _do()
+        except Exception as exc:  # noqa: BLE001
+            return RetrievalResult([], _now_ms() - t0, error=str(exc)[:200])
+        latency = _now_ms() - t0
+        if not r.ok:
+            return RetrievalResult([], latency, error=f"HTTP {r.status_code}")
+        body = r.json()
+        return RetrievalResult(
+            hits=self._parse_hits(body.get("results") or []),
+            latency_ms=latency,
+            dense_used=body.get("dense_used"),
+            rerank_used=body.get("rerank_used"),
+            abstained=body.get("abstained"),
+        )
+
+    # ── answer + citations (the existing agentic chat turn, via SSE) ─────────
+    def chat(self, query: str) -> ChatResult:
+        """Drive one full agent turn through the EXISTING pipeline and parse the
+        SSE stream for the answer + citations. A chat must exist first, so we
+        create a throwaway one per question (ns-scoped, deleted-safe)."""
+        chat_id = f"eval-{uuid.uuid4().hex[:16]}"
+        try:
+            cr = self.session.post(
+                f"{self.api_base}/agent/chats",
+                json={"chat_id": chat_id, "title": "eval"},
+                headers=self._headers({"Content-Type": "application/json"}),
+                timeout=self.timeout_request,
+            )
+            if not cr.ok:
+                return ChatResult("", [], 0.0, error=f"create chat HTTP {cr.status_code}")
+        except requests.RequestException as exc:
+            return ChatResult("", [], 0.0, error=f"create chat: {exc}")
+
+        answer_parts: list[str] = []
+        final_message: str | None = None
+        citations: list[Citation] = []
+        error: str | None = None
+        t0 = _now_ms()
+        ttft: float | None = None
+        finished = False
+        try:
+            with self.session.post(
+                f"{self.api_base}/agent/chats/{chat_id}/turns",
+                json={"message": query, "web_enabled": False},
+                headers=self._headers({"Content-Type": "application/json", "Accept": "text/event-stream"}),
+                timeout=self.timeout_chat,
+                stream=True,
+            ) as resp:
+                if not resp.ok:
+                    return ChatResult("", [], _now_ms() - t0, error=f"turn HTTP {resp.status_code}")
+                for frame in _iter_sse(resp):
+                    ftype = frame.get("type")
+                    if ftype == "text_delta":
+                        if ttft is None:
+                            ttft = _now_ms() - t0
+                        delta = frame.get("delta")
+                        if isinstance(delta, str):
+                            answer_parts.append(delta)
+                    elif ftype == "message":
+                        content = frame.get("content")
+                        if isinstance(content, str):
+                            final_message = content
+                    elif ftype == "agent_sources":
+                        citations = _parse_citations(frame.get("citations"))
+                    elif ftype == "run_finished":
+                        finished = True
+                        break
+                    elif ftype == "run_error":
+                        error = str(frame.get("message") or frame.get("code") or "run_error")
+                        break
+        except requests.RequestException as exc:
+            error = f"stream: {exc}"
+
+        total = _now_ms() - t0
+        answer = final_message if final_message is not None else "".join(answer_parts)
+        max_chars = int(self.cfg.get("evaluation.answer.max_answer_chars", 4000))
+        answer = (answer or "").strip()[:max_chars]
+        gen = (total - ttft) if (ttft is not None) else None
+        if not finished and error is None:
+            error = "stream ended without run_finished"
+        return ChatResult(answer, citations, total, ttft_ms=ttft, generation_ms=gen, error=error)
+
+
+# ─────────────────────────────── SSE parsing ────────────────────────────────
+def _iter_sse(resp: requests.Response):
+    """Yield decoded JSON objects from a text/event-stream response. Frames are
+    ``data: {json}`` lines separated by blank lines; we tolerate multi-line data
+    and ignore comments/other fields."""
+    data_buf: list[str] = []
+    for raw in resp.iter_lines(decode_unicode=True):
+        if raw is None:
+            continue
+        line = raw.rstrip("\r")
+        if line == "":
+            if data_buf:
+                payload = "\n".join(data_buf)
+                data_buf = []
+                try:
+                    yield json.loads(payload)
+                except json.JSONDecodeError:
+                    continue
+            continue
+        if line.startswith(":"):
+            continue  # SSE comment / keep-alive
+        if line.startswith("data:"):
+            data_buf.append(line[5:].lstrip())
+    if data_buf:
+        try:
+            yield json.loads("\n".join(data_buf))
+        except json.JSONDecodeError:
+            pass
+
+
+def _parse_citations(raw: Any) -> list[Citation]:
+    out: list[Citation] = []
+    if not isinstance(raw, list):
+        return out
+    for c in raw:
+        if not isinstance(c, dict):
+            continue
+        out.append(
+            Citation(
+                ref=_as_int(c.get("ref")),
+                document_id=c.get("document_id") if isinstance(c.get("document_id"), str) else None,
+                chunk_id=c.get("chunk_id") if isinstance(c.get("chunk_id"), str) else None,
+                page_start=_as_int(c.get("page_start")),
+                page_end=_as_int(c.get("page_end")),
+            )
+        )
+    return out
+
+
+# ───────────────────────────────── helpers ──────────────────────────────────
+def _as_int(v: Any) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) else None
+
+
+def _as_float(v: Any) -> float | None:
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    return None
+
+
+def ensure_dirs(cfg: Config) -> None:
+    """Create the output/report/log dirs (idempotent)."""
+    for key in ("paths.outputs_dir", "paths.reports_dir", "paths.logs_dir", "paths.datasets_dir"):
+        cfg.path(key).mkdir(parents=True, exist_ok=True)
+
+
+_ARTICLES = re.compile(r"\b(a|an|the)\b")
+_PUNCT = re.compile(r"[^\w\s　-鿿가-힯]", re.UNICODE)
+_WS = re.compile(r"\s+")
+
+
+def normalize_answer(text: str) -> str:
+    """SQuAD-style normalization for Exact Match / token-F1 (kept CJK-safe: we
+    only strip ASCII/general punctuation, never CJK codepoints)."""
+    t = (text or "").lower()
+    t = _PUNCT.sub(" ", t)
+    t = _ARTICLES.sub(" ", t)
+    return _WS.sub(" ", t).strip()
+
+
+def tokenize_for_f1(text: str) -> list[str]:
+    """Whitespace tokens for EN; per-character for CJK-dense text (no wakati dep,
+    but char-level F1 is a fair language-agnostic overlap proxy for JA)."""
+    norm = normalize_answer(text)
+    if not norm:
+        return []
+    cjk = sum(1 for ch in norm if "぀" <= ch <= "ヿ" or "一" <= ch <= "鿿")
+    if cjk >= max(1, len(norm.replace(" ", "")) // 2):
+        return [ch for ch in norm if not ch.isspace()]
+    return norm.split()

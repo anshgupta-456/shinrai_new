@@ -29,6 +29,69 @@ def emit_openscad(ir: SketchIR, *, preview_fn: int = 32) -> str:
         "",
     ]
 
+    bend = next((op for op in ir.ops if op.kind == "sheet_bend"), None)
+    if bend is not None:
+        poly = next((p for p in model.polygons if p.id == bend.profile), None)
+        xs = [p[0] for p in poly.points] if poly else [0.0, 50.0]
+        ys = [p[1] for p in poly.points] if poly else [0.0, 50.0]
+        leg_a = float(getattr(bend, "leg_a", None) or (max(xs) - min(xs)))
+        leg_b = float(getattr(bend, "leg_b", None) or (max(ys) - min(ys)))
+        thickness = float(getattr(bend, "thickness", None) or 2.0)
+        length = float(getattr(bend, "length", None) or model.extrude_height or 25.0)
+        lines.extend(
+            [
+                f"length = {_fmt_num(length)};",
+                f"leg_a = {_fmt_num(leg_a)};",
+                f"leg_b = {_fmt_num(leg_b)};",
+                f"thickness = {_fmt_num(thickness)};",
+                "union() {",
+                "  cube([length, leg_a, thickness], center=false);",
+                "  cube([length, thickness, leg_b], center=false);",
+                "}",
+            ]
+        )
+        return "\n".join(lines) + "\n"
+
+    loft = next((op for op in ir.ops if op.kind == "loft"), None)
+    if loft is not None:
+        bottom = next((r for r in model.rects if r.id == loft.profile), None)
+        top = next((r for r in model.rects if r.id == loft.top_profile), None)
+        if bottom and top:
+            lines.extend(
+                [
+                    f"bw={_fmt_num(bottom.width)}; bd={_fmt_num(bottom.height)};",
+                    f"tw={_fmt_num(top.width)}; td={_fmt_num(top.height)};",
+                    f"h={_fmt_num(loft.height)}; t={_fmt_num(loft.thickness)};",
+                    "difference() {",
+                    "  hull() { cube([bw,bd,0.1],center=true); translate([0,0,h]) cube([tw,td,0.1],center=true); }",
+                    "  translate([0,0,t]) hull() {",
+                    "    cube([bw-2*t,bd-2*t,0.1],center=true);",
+                    "    translate([0,0,h]) cube([tw-2*t,td-2*t,0.1],center=true);",
+                    "  }",
+                    "}",
+                ]
+            )
+            return "\n".join(lines) + "\n"
+
+    tray = next((op for op in ir.ops if op.kind == "sheet_tray"), None)
+    if tray is not None:
+        base = next((r for r in model.rects if r.id == tray.profile), None)
+        if base:
+            lines.extend(
+                [
+                    f"w={_fmt_num(base.width)}; d={_fmt_num(base.height)};",
+                    f"wall={_fmt_num(tray.wall_height)}; t={_fmt_num(tray.thickness)};",
+                    "union() {",
+                    "  cube([w,d,t],center=false);",
+                    "  cube([w,t,wall],center=false);",
+                    "  translate([0,d-t,0]) cube([w,t,wall],center=false);",
+                    "  cube([t,d,wall],center=false);",
+                    "  translate([w-t,0,0]) cube([t,d,wall],center=false);",
+                    "}",
+                ]
+            )
+            return "\n".join(lines) + "\n"
+
     var_lines: list[str] = []
     profile_module: str | None = None
 

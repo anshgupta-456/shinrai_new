@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Callable, Sequence
 
 from shinrai_ingest.types import ParsedDocument, TextSegment
 
@@ -35,6 +35,11 @@ class Chunk:
     primary_content: str = ""
     page_start: int | None = None
     page_end: int | None = None
+    # Section tagging (additive, Stage 2): the deepest heading section this
+    # chunk starts in, and its deterministic heading trail. None = unsectioned
+    # (preamble, appended tables, or a format with no headings).
+    section_id: str | None = None
+    section_path: str | None = None
 
     @property
     def token_count(self) -> int:
@@ -108,6 +113,94 @@ def chunk_text(text: str, max_chars: int = 1000, overlap: int = 200) -> list[Chu
     return chunk_parsed(parsed, max_chars=max_chars, overlap=overlap)
 
 
+def chunk_sections(
+    parsed: ParsedDocument, max_chars: int = 1000, overlap: int = 200
+) -> list[Chunk]:
+    """Structure-aware chunking (Stage 3), layered ON TOP of ``chunk_parsed``.
+
+    - **No structure** (``parsed.sections`` empty) → delegate to ``chunk_parsed``
+      VERBATIM. The PDF / OCR / plain-text / CSV lanes are byte-for-byte
+      unchanged, so the frozen contract and every existing chunker test hold.
+    - **Structured** → cut the text at every heading start into contiguous
+      slices and chunk each slice on its own, so a chunk NEVER crosses a heading
+      and its overlap tail NEVER bleeds across one (overlap resets per slice).
+      A table block is kept whole (``_looks_like_table``) — never split mid-row.
+
+    Char offsets stay absolute into ``parsed.text``; page spans use the same
+    ``_spans_to_pages`` mapping; ``content`` / ``primary_content`` / overlap
+    semantics match ``chunk_parsed`` exactly. Section TAGGING is deliberately
+    NOT done here (it lives in ``sections.assign_sections``, called by the
+    server) to keep chunker.py free of an import cycle with sections.py — and
+    because no chunk crosses a heading, that by-start tag is now exact.
+    """
+    sections = parsed.sections
+    if not sections:
+        return chunk_parsed(parsed, max_chars=max_chars, overlap=overlap)
+
+    text = parsed.text
+    if not text.strip():
+        return []
+    n = len(text)
+    bounds = sorted({0, n} | {s.char_start for s in sections if 0 < s.char_start < n})
+
+    out: list[Chunk] = []
+    for a, b in zip(bounds, bounds[1:]):
+        local = _build_pieces(text[a:b], max_chars, keep_whole=_looks_like_table)
+        pieces = [_Piece(p.text, p.char_start + a, p.char_end + a) for p in local]
+        _emit_with_overlap(out, pieces, overlap)
+
+    page_segments = [s for s in parsed.segments if s.kind == "page"]
+    if page_segments:
+        for ch in out:
+            ch.page_start, ch.page_end = _spans_to_pages(
+                ch.char_start, ch.char_end, page_segments
+            )
+    return out
+
+
+def _emit_with_overlap(out: list[Chunk], pieces: list[_Piece], overlap: int) -> None:
+    """Append ``pieces`` to ``out`` as chunks with continuous GLOBAL indices,
+    replicating ``chunk_parsed``'s overlap + primary_content contract. Overlap
+    is local to this call — it never reaches back into ``out`` — so a tail never
+    crosses a section boundary."""
+    if not pieces:
+        return
+    base = len(out)
+    if overlap <= 0 or len(pieces) == 1:
+        for j, p in enumerate(pieces):
+            out.append(
+                Chunk(index=base + j, content=p.text, char_start=p.char_start,
+                      char_end=p.char_end, primary_content=p.text)
+            )
+        return
+    first = pieces[0]
+    out.append(
+        Chunk(index=base, content=first.text, char_start=first.char_start,
+              char_end=first.char_end, primary_content=first.text)
+    )
+    for j, (prev, cur) in enumerate(zip(pieces, pieces[1:]), start=1):
+        tail = prev.text[-overlap:]
+        out.append(
+            Chunk(index=base + j, content=f"{tail}\n\n{cur.text}",
+                  char_start=cur.char_start, char_end=cur.char_end,
+                  primary_content=cur.text)
+        )
+
+
+def _looks_like_table(block: str) -> bool:
+    """Deterministic table sniff for the never-split-a-table rule: our parsers
+    emit table rows as TAB-joined cells (docx / xlsx) or markdown pipe rows
+    (odl). A block that is mostly such rows is kept WHOLE even past max_chars,
+    so a table is never cut mid-row."""
+    lines = [ln for ln in block.splitlines() if ln.strip()]
+    if len(lines) < 2:
+        return False
+    threshold = max(2, (len(lines) + 1) // 2)
+    if sum(1 for ln in lines if "\t" in ln) >= threshold:
+        return True
+    return sum(1 for ln in lines if ln.count("|") >= 2) >= threshold
+
+
 def _split_paragraphs(text: str) -> list[_Piece]:
     out: list[_Piece] = []
     pos = 0
@@ -177,7 +270,15 @@ def _split_sentences_with_offsets(text: str, base: int) -> list[_Piece]:
 _PARA_JOIN = "\n\n"
 
 
-def _build_pieces(text: str, max_chars: int) -> list[_Piece]:
+def _build_pieces(
+    text: str,
+    max_chars: int,
+    keep_whole: Callable[[str], bool] | None = None,
+) -> list[_Piece]:
+    # keep_whole: an oversize paragraph for which this returns True is emitted
+    # WHOLE instead of hard-split (the never-split-a-table rule, Stage 3). The
+    # default None reproduces the original behavior exactly, so chunk_parsed is
+    # byte-for-byte unchanged.
     paragraphs = _split_paragraphs(text)
     out: list[_Piece] = []
     buf: _Piece | None = None
@@ -187,7 +288,10 @@ def _build_pieces(text: str, max_chars: int) -> list[_Piece]:
             if buf:
                 out.append(buf)
                 buf = None
-            out.extend(_hard_split_piece(p, max_chars))
+            if keep_whole is not None and keep_whole(p.text):
+                out.append(p)
+            else:
+                out.extend(_hard_split_piece(p, max_chars))
             continue
         if buf is None:
             buf = _Piece(p.text, p.char_start, p.char_end)

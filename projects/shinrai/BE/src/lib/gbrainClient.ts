@@ -38,6 +38,32 @@ export interface BrainResult {
     table_index: number | null;
     bbox: [number, number, number, number] | null;
     score: number;
+    /** Document-first RAG (Stage 4/5): the deterministic heading section this
+     *  chunk sits in. Optional — a pre-section GBrain omits them (null/absent),
+     *  and the citation shape is UNCHANGED (these never enter AnswerCitation). */
+    section_id?: string | null;
+    section_path?: string | null;
+}
+
+/** One parent-section expansion row from /search (Stage 5 `expand_parents`):
+ *  the reconstructed text of a hit's heading section, for grounding context. */
+export interface SectionExpansion {
+    document_id: string;
+    section_id: string;
+    section_path: string;
+    heading: string;
+    page_start: number | null;
+    page_end: number | null;
+    content: string;
+    truncated: boolean;
+}
+
+/** The richer grounding read: rows + optional parent-section expansions + the
+ *  brain's honest abstention flag. Used by brainClient.groundInBrain only. */
+export interface GroundedSearch {
+    results: BrainResult[];
+    sections: SectionExpansion[];
+    abstained: boolean;
 }
 
 /** One durable semantic fact, as GBrain /memory/recall returns it. */
@@ -111,6 +137,19 @@ function validFact(r: unknown): r is RecalledFact {
         r !== null &&
         typeof (r as RecalledFact).fact_id === "string" &&
         typeof (r as RecalledFact).content === "string"
+    );
+}
+
+/** Validate one /search `sections[]` expansion row (fail-closed: a bad row is
+ *  simply dropped from the expansion, never half-shaped into the prompt). */
+function validExpansion(s: unknown): s is SectionExpansion {
+    if (typeof s !== "object" || s === null) return false;
+    const o = s as Record<string, unknown>;
+    return (
+        typeof o.document_id === "string" &&
+        typeof o.section_id === "string" &&
+        typeof o.section_path === "string" &&
+        typeof o.content === "string"
     );
 }
 
@@ -197,6 +236,83 @@ export async function search(
             );
         }
         return [];
+    }
+}
+
+/** Opt-in knobs for `searchGrounded` (absent → pre-Stage-6 request shape). */
+export interface GroundedOpts {
+    topK?: number;
+    timeoutMs?: number;
+    /** Scope to one document / one heading section (subtree). */
+    documentId?: string;
+    sectionId?: string;
+    /** Evidence threshold → honest abstention when nothing clears it. */
+    minScore?: number;
+    /** Ask GBrain for each hit-section's reconstructed text. */
+    expandParents?: boolean;
+}
+
+/**
+ * searchGrounded — the grounding-lane read used by brainClient.groundInBrain.
+ * Like `search` (strict validation, the `[brain] …` warns, ns-scoped body) but
+ * returns the RICHER shape groundInBrain needs: the rows PLUS the optional
+ * parent-section expansions (Stage 5 `expand_parents`) and the brain's honest
+ * `abstained` flag. FAIL-SOFT: off / unreachable / non-200 / malformed →
+ * `{ results: [], sections: [], abstained: true }` (turn proceeds ungrounded,
+ * never throws). Opt-in knobs default OFF, so with no opts the request body is
+ * byte-identical to the pre-Stage-6 `{ tenant_id, product, query, top_k }`.
+ */
+export async function searchGrounded(
+    tenant: string,
+    product: Product,
+    query: string,
+    opts: GroundedOpts = {},
+): Promise<GroundedSearch> {
+    const empty: GroundedSearch = { results: [], sections: [], abstained: true };
+    const base = brainBaseUrl(product);
+    if (base === null) return empty;
+    const topK = opts.topK ?? DEFAULT_TOP_K;
+    const timeoutMs = opts.timeoutMs ?? SEARCH_TIMEOUT_MS;
+    const payload: Record<string, unknown> = { tenant_id: tenant, product, query, top_k: topK };
+    if (opts.documentId !== undefined) payload.document_id = opts.documentId;
+    if (opts.sectionId !== undefined) payload.section_id = opts.sectionId;
+    if (opts.minScore !== undefined) payload.min_score = opts.minScore;
+    if (opts.expandParents) payload.expand_parents = true;
+    try {
+        const res = await fetch(`${base}/search`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: AbortSignal.timeout(timeoutMs),
+            body: JSON.stringify(payload),
+        });
+        if (!res.ok) {
+            // eslint-disable-next-line no-console
+            console.warn(`[brain] /search HTTP ${res.status} — turn proceeds ungrounded`);
+            return empty;
+        }
+        const body = (await res.json()) as {
+            results?: unknown;
+            sections?: unknown;
+            abstained?: unknown;
+        };
+        if (!Array.isArray(body.results)) return empty;
+        if (!body.results.every(validResult)) {
+            // eslint-disable-next-line no-console
+            console.warn(`[brain] malformed /search results — turn proceeds ungrounded`);
+            return empty;
+        }
+        const sections = Array.isArray(body.sections) ? body.sections.filter(validExpansion) : [];
+        return {
+            results: body.results,
+            sections,
+            abstained: body.abstained === true || body.results.length === 0,
+        };
+    } catch (err) {
+        // eslint-disable-next-line no-console
+        console.warn(
+            `[brain] unreachable (honest-skip): ${err instanceof Error ? err.message : String(err)}`,
+        );
+        return empty;
     }
 }
 

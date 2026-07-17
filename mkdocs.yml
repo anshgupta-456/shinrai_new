@@ -1,0 +1,191 @@
+# SHINRAI platform documentation — MkDocs Material configuration.
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Build:   pip install mkdocs-material mkdocs-mermaid2-plugin && mkdocs serve
+# Publish: mkdocs build   (outputs to ./site)
+site_name: SHINRAI Platform Docs
+site_description: >-
+  Engineering documentation for SHINRAI (信頼 = TRUST) — the on-prem, bilingual
+  agentic workspace for Japanese enterprises. Corporate · Education · Factory.
+site_author: SHRISTYVERSE G.K
+docs_dir: docs
+site_dir: site
+use_directory_urls: true
+
+# Historical design/planning records live at docs/ root (ARCHITECTURE.md,
+# DESIGN-V2-SYNTHESIS.md, …). They are source material for this site, reachable
+# via links, and intentionally not part of the curated navigation.
+not_in_nav: |
+  /*.md
+  !/index.md
+  !/glossary.md
+
+# Repo links (Forgejo on-prem is the remote of record; GitHub mirror shown here).
+repo_name: jaishy0x/SHINRAI
+repo_url: https://github.com/jaishy0x/SHINRAI
+edit_uri: edit/main/docs/
+
+theme:
+  name: material
+  language: en
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.indexes
+    - navigation.footer
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - search.share
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+  palette:
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
+  icon:
+    repo: fontawesome/brands/git-alt
+    admonition:
+      note: material/pencil-circle
+      abstract: material/clipboard-text
+      info: material/information
+      tip: material/lightbulb
+      warning: material/alert
+      danger: material/skull
+      example: material/test-tube
+
+plugins:
+  - search
+  # Diagrams are authored as ```mermaid fenced blocks. mermaid2 renders them at
+  # build time; if the plugin is not installed, Material's built-in superfences
+  # mermaid support (configured below) still renders them client-side.
+  - mermaid2:
+      arguments:
+        theme: neutral
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      toc_depth: 3
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets:
+      check_paths: true
+      base_path: [docs, .]
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.keys
+  - pymdownx.emoji
+
+extra:
+  status:
+    live: Live in production
+    wip: In progress
+    planned: Planned / roadmap
+  social:
+    - icon: fontawesome/solid/globe
+      link: https://shinrai.shristyverse.com
+      name: SHINRAI (Corporate) live site
+
+nav:
+  - Home: index.md
+  - Getting Started:
+      - getting-started/introduction.md
+      - getting-started/repository-overview.md
+      - getting-started/architecture-overview.md
+      - getting-started/terminology.md
+      - getting-started/development-setup.md
+  - Architecture:
+      - architecture/overall-system.md
+      - architecture/backend.md
+      - architecture/gbrain.md
+      - architecture/ingest.md
+      - architecture/factory.md
+      - architecture/vision.md
+      - architecture/cad.md
+      - architecture/agents.md
+      - architecture/frontend.md
+      - architecture/authentication.md
+      - architecture/deployment.md
+  - Pipelines:
+      - pipelines/rag.md
+      - pipelines/ingest.md
+      - pipelines/factory.md
+      - pipelines/vision.md
+      - pipelines/cad.md
+      - pipelines/chat.md
+      - pipelines/evaluation.md
+  - Services:
+      - services/backend.md
+      - services/gbrain.md
+      - services/ingest.md
+      - services/factory.md
+      - services/render.md
+      - services/compile.md
+      - services/ocr.md
+      - services/asr.md
+  - API Reference:
+      - api/backend.md
+      - api/gbrain.md
+      - api/ingest.md
+      - api/factory.md
+  - Developers:
+      - developers/adding-model.md
+      - developers/adding-service.md
+      - developers/adding-pipeline.md
+      - developers/coding-guidelines.md
+      - developers/testing.md
+  - Evaluation:
+      - evaluation/benchmarks.md
+      - evaluation/datasets.md
+      - evaluation/metrics.md
+  - Deployment:
+      - deployment/docker.md
+      - deployment/gpu.md
+      - deployment/production.md
+      - deployment/configuration.md
+  - Decisions (ADR):
+      - adr/README.md
+      - adr/0001-sqlite-per-namespace.md
+      - adr/0002-sketchir-intermediate-representation.md
+      - adr/0003-openscad-cad-emit.md
+      - adr/0004-hmac-approve-then-send.md
+      - adr/0005-edu-corp-namespace-separation.md
+  - Glossary: glossary.md

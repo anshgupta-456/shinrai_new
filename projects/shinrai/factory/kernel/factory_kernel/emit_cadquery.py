@@ -28,6 +28,7 @@ def emit_cadquery(ir: SketchIR) -> str:
         "from __future__ import annotations",
         "",
         "import os",
+        "import json",
         "",
         "import cadquery as cq",
         "",
@@ -91,6 +92,65 @@ def emit_cadquery(ir: SketchIR) -> str:
         )
 
     lines.extend(["", "", "def build() -> cq.Workplane:", '    """Build the solid from parametric variables above."""'])
+
+    bend = next((op for op in ir.ops if op.kind == "sheet_bend"), None)
+    loft = next((op for op in ir.ops if op.kind == "loft"), None)
+    tray = next((op for op in ir.ops if op.kind == "sheet_tray"), None)
+
+    if bend is not None:
+        poly = next((p for p in model.polygons if p.id == bend.profile), None)
+        xs = [p[0] for p in poly.points] if poly else [0.0, 50.0]
+        ys = [p[1] for p in poly.points] if poly else [0.0, 50.0]
+        leg_a = float(getattr(bend, "leg_a", None) or (max(xs) - min(xs)))
+        leg_b = float(getattr(bend, "leg_b", None) or (max(ys) - min(ys)))
+        thickness = float(getattr(bend, "thickness", None) or min(
+            (abs(a - b) for vals in (xs, ys) for a in vals for b in vals if abs(a - b) > 0.05),
+            default=2.0,
+        ))
+        length = float(getattr(bend, "length", None) or model.extrude_height or 25.0)
+        lines.extend(
+            [
+                f"    length = {_fmt_num(length)}",
+                f"    leg_a = {_fmt_num(leg_a)}",
+                f"    leg_b = {_fmt_num(leg_b)}",
+                f"    thickness = {_fmt_num(thickness)}",
+                "    horizontal = cq.Workplane('XY').box(length, leg_a, thickness, centered=(False, False, False))",
+                "    vertical = cq.Workplane('XY').box(length, thickness, leg_b, centered=(False, False, False))",
+                "    return horizontal.union(vertical)",
+            ]
+        )
+
+    if loft is not None:
+        bottom = next((r for r in model.rects if r.id == loft.profile), None)
+        top = next((r for r in model.rects if r.id == loft.top_profile), None)
+        if bottom and top:
+            lines.extend(
+                [
+                    f"    bw, bd = {_fmt_num(bottom.width)}, {_fmt_num(bottom.height)}",
+                    f"    tw, td = {_fmt_num(top.width)}, {_fmt_num(top.height)}",
+                    f"    height, thickness = {_fmt_num(loft.height)}, {_fmt_num(loft.thickness)}",
+                    "    outer = cq.Workplane('XY').rect(bw, bd).workplane(offset=height).rect(tw, td).loft(combine=True)",
+                    "    inner = cq.Workplane('XY').workplane(offset=thickness).rect(bw - 2*thickness, bd - 2*thickness)"
+                    ".workplane(offset=height).rect(tw - 2*thickness, td - 2*thickness).loft(combine=True)",
+                    "    return outer.cut(inner)",
+                ]
+            )
+
+    if tray is not None:
+        base = next((r for r in model.rects if r.id == tray.profile), None)
+        if base:
+            lines.extend(
+                [
+                    f"    width, depth = {_fmt_num(base.width)}, {_fmt_num(base.height)}",
+                    f"    wall, thickness = {_fmt_num(tray.wall_height)}, {_fmt_num(tray.thickness)}",
+                    "    bottom = cq.Workplane('XY').box(width, depth, thickness, centered=(False, False, False))",
+                    "    front = cq.Workplane('XY').box(width, thickness, wall, centered=(False, False, False))",
+                    "    back = cq.Workplane('XY').transformed(offset=(0, depth-thickness, 0)).box(width, thickness, wall, centered=(False, False, False))",
+                    "    left = cq.Workplane('XY').box(thickness, depth, wall, centered=(False, False, False))",
+                    "    right = cq.Workplane('XY').transformed(offset=(width-thickness, 0, 0)).box(thickness, depth, wall, centered=(False, False, False))",
+                    "    return bottom.union(front).union(back).union(left).union(right)",
+                ]
+            )
 
     if model.revolve_profile and model.revolve_angle is not None:
         poly = next((p for p in model.polygons if p.id == model.revolve_profile), None)
@@ -170,6 +230,12 @@ def emit_cadquery(ir: SketchIR) -> str:
             "        cq.exporters.export(face, out_dxf)",
             "    except Exception:",
             "        pass",
+            'out_metrics = os.environ.get("OUT_METRICS")',
+            "if out_metrics:",
+            "    solid = result.val()",
+            "    bbox = solid.BoundingBox()",
+            "    with open(out_metrics, 'w', encoding='utf-8') as fh:",
+            "        json.dump({'volume_mm3': solid.Volume(), 'bounds_mm': [bbox.xlen, bbox.ylen, bbox.zlen]}, fh)",
             "",
         ]
     )

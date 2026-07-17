@@ -49,6 +49,10 @@ else
 fi
 : > "$HOME_DIR/config.yaml"
 while IFS= read -r line; do
+  # Tolerate a CRLF-checked-out template (Windows git autocrlf): strip a trailing
+  # carriage return so the "__PRODUCT_TOOLSETS__" exact match + YAML output stay
+  # valid. Without this the placeholder is left verbatim → invalid config.yaml.
+  line="${line%$'\r'}"
   if [[ "$line" == "__PRODUCT_TOOLSETS__" ]]; then
     for ts in "${TOOLSET_LINES[@]}"; do printf '    - %s\n' "$ts" >> "$HOME_DIR/config.yaml"; done
   else

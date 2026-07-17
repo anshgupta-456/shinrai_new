@@ -43,7 +43,7 @@ cd "$REPO"
 log "repo=$REPO"
 
 if ! command -v docker >/dev/null; then die "docker missing — run ws-bootstrap.sh first"; fi
-campus-doctor.sh >/dev/null || die "campus-doctor failed — fix infra before product deploy"
+bash "$REPO/ops/campus-doctor.sh" >/dev/null || die "campus-doctor failed — fix infra before product deploy"
 
 log "git pull (Forgejo origin)…"
 if [[ "${SHINRAI_SKIP_GIT_PULL:-}" != "1" ]]; then
@@ -60,6 +60,10 @@ if [[ ! -f "$ENV_FILE" ]]; then
 fi
 # shellcheck disable=SC1090
 source "$ENV_FILE"
+# Compose interpolates this host path before container startup. Older WS env
+# files predate the variable, but the credential file already lives here.
+export CLOUDFLARED_CREDENTIALS_FILE="${CLOUDFLARED_CREDENTIALS_FILE:-/home/dev/.shinrai/cloudflared-credentials.json}"
+[[ -f "$CLOUDFLARED_CREDENTIALS_FILE" ]] || die "cloudflared credentials missing: $CLOUDFLARED_CREDENTIALS_FILE"
 
 gen_hex() { openssl rand -hex 32; }
 

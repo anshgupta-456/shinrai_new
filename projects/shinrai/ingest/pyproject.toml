@@ -59,7 +59,7 @@ dev = [
 ]
 
 [tool.setuptools]
-packages = ["shinrai_ingest", "shinrai_ingest.adapters"]
+packages = ["shinrai_ingest", "shinrai_ingest.adapters", "shinrai_ingest.parsers"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

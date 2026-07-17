@@ -65,73 +65,72 @@ function mapPipelineStatus(status) {
     return status || "unknown";
 }
 
-async function waitPipelineStart(page) {
+async function armJobLifecycle(page, expectedSourceName) {
+    await page.evaluate((sourceName) => {
+        window.__shinraiBrowserJobCleanup?.();
+        const state = { sourceName, jobId: "", status: "", done: false };
+        window.__shinraiBrowserJob = state;
+        const capture = (event) => {
+            const snap = event?.detail;
+            if (!snap || snap.sourceName !== sourceName || !snap.jobId || snap.jobId === "…") return;
+            if (state.jobId && state.jobId !== snap.jobId) return;
+            state.jobId = snap.jobId;
+            state.status = snap.status || "";
+            if (event.type === "shinrai:sketch-pipeline-end" && !snap.active) state.done = true;
+        };
+        const events = [
+            "shinrai:sketch-pipeline-start",
+            "shinrai:sketch-pipeline-progress",
+            "shinrai:sketch-pipeline-end",
+        ];
+        for (const event of events) window.addEventListener(event, capture);
+        window.__shinraiBrowserJobCleanup = () => {
+            for (const event of events) window.removeEventListener(event, capture);
+        };
+    }, expectedSourceName);
+}
+
+async function waitPipelineStart(page, expectedSourceName) {
     await page.waitForFunction(
-        () => {
+        (expected) => {
             const busy = document.querySelector(".factory-status-pill-busy");
             const dock = document.querySelector(".sketch-pipeline-dock");
             const name = document.querySelector(".factory-sketch-bar-meta-name");
-            return Boolean(busy || dock || name);
+            const source = document.querySelector(".sketch-pipeline-dock-source");
+            const displayed = `${name?.textContent || ""} ${source?.textContent || ""}`;
+            return Boolean(busy && dock && displayed.includes(expected));
         },
+        expectedSourceName,
         { timeout: 120_000 },
     );
-}
-
-/** Wait for sketch pipeline end event or terminal status pill (pill lags busy=false). */
-async function waitTerminal(page) {
-    const statusFromEvent = page.evaluate(
-        (timeoutMs) =>
-            new Promise((resolve, reject) => {
-                const finish = (value) => {
-                    clearTimeout(timer);
-                    clearInterval(poll);
-                    window.removeEventListener("shinrai:sketch-pipeline-end", onEnd);
-                    resolve(value);
-                };
-                const onEnd = (event) => {
-                    const snap = event?.detail;
-                    if (!snap || snap.active) return;
-                    finish(mapStatus(snap.status));
-                };
-                const mapStatus = (status) => {
-                    if (status === "ready") return "ready";
-                    if (status === "needs_clarify") return "needs_clarify";
-                    if (status === "failed") return "failed";
-                    return status || "unknown";
-                };
-                const poll = setInterval(() => {
-                    const pill = document.querySelector(
-                        ".factory-status-pill-ready, .factory-status-pill-clarify, .factory-status-pill-failed",
-                    );
-                    if (!pill) return;
-                    const cls = pill.className;
-                    if (cls.includes("ready")) finish("ready");
-                    else if (cls.includes("clarify")) finish("needs_clarify");
-                    else if (cls.includes("failed")) finish("failed");
-                }, 1500);
-                const timer = setTimeout(() => {
-                    clearInterval(poll);
-                    window.removeEventListener("shinrai:sketch-pipeline-end", onEnd);
-                    reject(new Error(`Job timeout after ${timeoutMs}ms`));
-                }, timeoutMs);
-                window.addEventListener("shinrai:sketch-pipeline-end", onEnd);
-            }),
-        JOB_TIMEOUT_MS,
-    );
-    return mapPipelineStatus(await statusFromEvent);
 }
 
 async function runOne(page, pdf, tierEn, shotDir) {
     const t0 = Date.now();
     const fileInput = page.locator('input[type="file"]').first();
+    await armJobLifecycle(page, pdf.name);
     await fileInput.setInputFiles(pdf.abs);
     let status = "timeout";
     let error = "";
+    let jobId = "";
     try {
-        await waitPipelineStart(page);
-        status = await waitTerminal(page);
+        await waitPipelineStart(page, pdf.name);
+        await page.waitForFunction(
+            () => Boolean(window.__shinraiBrowserJob?.jobId),
+            undefined,
+            { timeout: 120_000 },
+        );
+        await page.waitForFunction(
+            () => Boolean(window.__shinraiBrowserJob?.done),
+            undefined,
+            { timeout: JOB_TIMEOUT_MS },
+        );
+        const lifecycle = await page.evaluate(() => window.__shinraiBrowserJob);
+        jobId = String(lifecycle?.jobId || "");
+        status = mapPipelineStatus(lifecycle?.status);
         await page.waitForFunction(
             () => !document.querySelector(".factory-status-pill-busy"),
+            undefined,
             { timeout: 30_000 },
         );
     } catch (err) {
@@ -144,15 +143,55 @@ async function runOne(page, pdf, tierEn, shotDir) {
     await page.screenshot({ path: shotPath, fullPage: true });
     const dockText = await page.locator(".sketch-pipeline-dock-subtitle").textContent().catch(() => "");
     const docLane = await page.locator(".sketch-pipeline-dock-doclane").textContent().catch(() => "");
-    const has3d = await page.locator("canvas").count().then((n) => n > 0).catch(() => false);
+    const readinessText = await page
+        .locator(".factory-status-pill-ready, .factory-status-pill-clarify, .factory-status-pill-failed")
+        .first()
+        .textContent()
+        .catch(() => "");
+    const pillClass = await page
+        .locator(".factory-status-pill-ready, .factory-status-pill-clarify, .factory-status-pill-failed")
+        .first()
+        .getAttribute("class")
+        .catch(() => "");
+    if (pillClass?.includes("clarify")) status = "needs_clarify";
+    else if (pillClass?.includes("ready")) status = "ready";
+    else if (pillClass?.includes("failed")) status = "failed";
+    const has3d = await page.locator(".factory-cad-canvas-host").count().then((n) => n > 0).catch(() => false);
+    const isDraftPreview = await page.locator(".factory-cad-badge").count().then((n) => n > 0).catch(() => false);
+    const warnings = await page
+        .locator(".factory-clarify-notes li, .factory-sketch-bar-clarify li")
+        .allTextContents()
+        .catch(() => []);
+    const partSelection = await page
+        .locator('[aria-label="Part selection"], [aria-label="部品選択"]')
+        .count()
+        .then((n) => n > 0)
+        .catch(() => false);
+    const exportLabels = await page
+        .locator(".factory-viewport-export-actions button")
+        .allTextContents()
+        .catch(() => []);
+    const hasStep = exportLabels.some((label) => /step/i.test(label));
+    const hasDxf = exportLabels.some((label) => /dxf/i.test(label));
+    const uiTruthOk =
+        status === "ready"
+            ? has3d && !isDraftPreview && hasStep && hasDxf
+            : exportLabels.length === 0 && (!partSelection || status === "needs_clarify");
     return {
         tier: tierEn,
         filename: pdf.name,
+        jobId,
         status,
         elapsed_s,
         dockText: (dockText || "").trim(),
         docLane: (docLane || "").trim(),
         has3d,
+        isDraftPreview,
+        readinessText: (readinessText || "").trim(),
+        warnings,
+        partSelection,
+        exports: exportLabels.map((label) => label.trim()),
+        uiTruthOk,
         screenshot: shotPath,
         error: error || undefined,
     };
@@ -194,6 +233,7 @@ async function main() {
                 needs_clarify: rows.filter((r) => r.status === "needs_clarify").length,
                 failed: rows.filter((r) => r.status === "failed").length,
                 timeout: rows.filter((r) => r.status === "timeout").length,
+                ui_truth_failures: rows.filter((r) => !r.uiTruthOk).length,
             };
         }
         const report = {
@@ -257,6 +297,9 @@ async function main() {
         );
     }
     console.log(`[browser-tier] report: ${finalPath}`);
+    if (results.some((row) => !row.uiTruthOk)) {
+        throw new Error("Factory browser truth gate failed");
+    }
     await browser.close();
 }
 

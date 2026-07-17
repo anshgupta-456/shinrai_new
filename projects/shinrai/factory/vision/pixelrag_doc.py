@@ -23,6 +23,7 @@ from typing import Any
 import httpx
 
 from doc_vision_markdown import DEFAULT_DOC_URL, DEFAULT_MODEL, TIMEOUT_S, _mime
+from factory_kernel.document_context import score_page_for_drawing
 
 SKILL_PATH = Path(__file__).resolve().parent / "skills" / "doc_genius_markdown.md"
 
@@ -36,11 +37,11 @@ QWEN9B_DOC_URL = os.environ.get(
 QWEN9B_DOC_MODEL = os.environ.get(
     "FACTORY_QWEN9B_DOC_MODEL", os.environ.get("SHINRAI_QWEN9B_DOC_MODEL", DEFAULT_MODEL)
 )
-MAX_PAGES = int(os.environ.get("FACTORY_PIXELRAG_MAX_PAGES", os.environ.get("SHINRAI_PIXELRAG_MAX_PAGES", "20")))
-COMPLEX_MAX_PAGES = int(os.environ.get("FACTORY_PIXELRAG_COMPLEX_MAX_PAGES", "12"))
 MAX_TOKENS = int(os.environ.get("FACTORY_PIXELRAG_MAX_TOKENS", os.environ.get("SHINRAI_PIXELRAG_MAX_TOKENS", "8192")))
 PAGE_CONCURRENCY = max(1, int(os.environ.get("FACTORY_PIXELRAG_CONCURRENCY", "2")))
 FUSE_TIMEOUT = float(os.environ.get("FACTORY_PIXELRAG_TIMEOUT", str(TIMEOUT_S)))
+VISION_SCORE_MIN = float(os.environ.get("FACTORY_PIXELRAG_VISION_SCORE_MIN", "4"))
+VISION_TEXT_MIN_CHARS = max(0, int(os.environ.get("FACTORY_PIXELRAG_VISION_TEXT_MIN_CHARS", "80")))
 
 _PAGE_SPLIT = re.compile(r"<PAGE>\s*", re.IGNORECASE)
 
@@ -67,6 +68,18 @@ def _split_baseline_pages(md: str, page_count: int) -> list[str]:
     while len(parts) < page_count:
         parts.append("")
     return parts
+
+
+def _vision_page_indices(ocr_slices: list[str], page_count: int) -> list[int]:
+    """Select pages that need pixel-native review after all-page OCR."""
+    if page_count <= 1:
+        return [0]
+    selected: list[int] = []
+    for index in range(page_count):
+        text = ocr_slices[index].strip() if index < len(ocr_slices) else ""
+        if len(text) < VISION_TEXT_MIN_CHARS or score_page_for_drawing(text) >= VISION_SCORE_MIN:
+            selected.append(index)
+    return selected
 
 
 async def _unlimited_ocr_baseline(source: Path) -> str | None:
@@ -150,23 +163,14 @@ async def _fuse_one_page(
         return None
 
 
-def _tier_max_pages(page_count: int, source_name: str = "") -> int:
-    """Cap PixelRAG fan-in on complex multi-page fabrication PDFs."""
-    name = (source_name or "").lower()
-    complex_hints = ("complex", "曲げ", "bend", "板金", "bracket", "展開")
-    if page_count > 10 or any(h in name for h in complex_hints):
-        return min(MAX_PAGES, COMPLEX_MAX_PAGES)
-    return MAX_PAGES
-
-
 def _resolve_page_paths(
     source: Path,
     vision_pages: list[Path] | None,
 ) -> list[Path]:
-    page_count = len(vision_pages) if vision_pages else 1
-    cap = _tier_max_pages(page_count, source.name)
     if vision_pages:
-        return vision_pages[:cap]
+        # Page completeness is a correctness gate. Context/latency controls
+        # belong in the worker, never in source-page selection.
+        return list(vision_pages)
     if source.is_file() and source.suffix.lower() != ".pdf":
         return [source]
     return [source]
@@ -191,6 +195,7 @@ async def pixelrag_doc_markdown(
     base_url = (doc_url or QWEN9B_DOC_URL).strip()
     vlm_model = model or QWEN9B_DOC_MODEL
     sem = asyncio.Semaphore(PAGE_CONCURRENCY)
+    vision_indices = set(_vision_page_indices(ocr_slices, len(pages)))
 
     async def _run(i: int, page_path: Path) -> tuple[int, str]:
         async with sem:
@@ -208,9 +213,12 @@ async def pixelrag_doc_markdown(
         fallback = ocr_slices[i] if i < len(ocr_slices) else ""
         return i, fallback or f"[page {i + 1}: vision fusion unavailable]"
 
-    results = await asyncio.gather(*[_run(i, p) for i, p in enumerate(pages)])
-    results.sort(key=lambda row: row[0])
-    page_mds = [text for _, text in results]
+    fused_results = await asyncio.gather(*[_run(i, pages[i]) for i in sorted(vision_indices)])
+    fused_by_index = dict(fused_results)
+    page_mds = [
+        fused_by_index.get(i, ocr_slices[i] or f"[page {i + 1}: vision fusion unavailable]")
+        for i in range(len(pages))
+    ]
 
     if not any(t.strip() and not t.startswith("[page") for t in page_mds):
         if baseline:
@@ -222,7 +230,13 @@ async def pixelrag_doc_markdown(
         "lane": "pixelrag",
         "page_count": len(pages),
         "baseline_chars": len(baseline or ""),
-        "fused_pages": sum(1 for t in page_mds if t and not t.startswith("[page")),
+        "vision_pages": [index + 1 for index in sorted(vision_indices)],
+        "ocr_only_pages": [index + 1 for index in range(len(pages)) if index not in vision_indices],
+        "fused_pages": sum(
+            1
+            for index in vision_indices
+            if fused_by_index.get(index, "") and not fused_by_index[index].startswith("[page")
+        ),
         "unlimited_ocr": bool(baseline),
     }
     return stitched, meta

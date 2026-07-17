@@ -12,7 +12,7 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY formatting.py server.py ./
+COPY formatting.py imageprep.py server.py ./
 
 # Bake the JA det/rec/cls models at BUILD time AS the runtime user —
 # zero runtime egress (C5). The image ships ready; the container never

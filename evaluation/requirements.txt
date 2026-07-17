@@ -1,0 +1,28 @@
+# SHINRAI RAG evaluation framework — client-side only.
+# This talks to a RUNNING SHINRAI stack over HTTP; it never imports SHINRAI code
+# and never pulls in the on-prem model/embedding/rerank stack.
+#
+#   pip install -r requirements.txt
+#
+# Python 3.12+.
+
+# --- core (always required) ---
+requests>=2.32,<3          # the only HTTP client (ingest / search / chat SSE)
+PyYAML>=6.0,<7             # config.yaml
+pandas>=2.2,<3             # questions.csv / results.csv / metrics.csv
+tqdm>=4.66,<5              # progress bars
+tenacity>=8.3,<9           # retry/backoff for every network call
+
+# --- dataset download / preparation ---
+datasets>=2.19,<3          # HuggingFace: FinanceBench, BEIR SciFact/FiQA, JaQuAD
+huggingface-hub>=0.23      # snapshot_download for FinanceBench source PDFs
+
+# --- reporting (charts + HTML) ---
+matplotlib>=3.8,<4         # PDF-ready charts embedded in the report
+Jinja2>=3.1,<4             # HTML report templating
+
+# --- optional: embedding-based semantic similarity ---
+# Off by default (config: evaluation.answer.semantic_model: ""). The framework
+# falls back to deterministic token-F1 when this is absent, so it stays runnable
+# fully offline / on-prem. Install + set the model in config.yaml to enable.
+# sentence-transformers>=3.0,<4

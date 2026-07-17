@@ -1,0 +1,15 @@
+{
+  "hf_id": "BeIR/fiqa",
+  "qrels_id": "BeIR/fiqa-qrels",
+  "split": "test",
+  "corpus": {
+    "corpus": 57638
+  },
+  "queries": {
+    "queries": 6648
+  },
+  "qrels": {
+    "test": 1706
+  },
+  "language": "en"
+}

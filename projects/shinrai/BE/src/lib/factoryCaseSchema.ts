@@ -14,22 +14,6 @@ export type FactoryCaseStage =
 
 export type FactoryCaseTier = "easy" | "standard" | "complex";
 
-export type FactoryQuoteLine = {
-    key: string;
-    label_en: string;
-    label_ja: string;
-    amount: number;
-};
-
-export type FactoryQuoteEstimate = {
-    lines: FactoryQuoteLine[];
-    subtotal: number;
-    tax: number;
-    total: number;
-    lead_time_days: number;
-    currency: "JPY";
-};
-
 export type FactoryCaseRow = {
     case_id: string;
     tenant_id: string;
@@ -50,7 +34,6 @@ export type FactoryCaseRow = {
     job_id: string | null;
     quote_brief: string | null;
     quote_draft_md: string | null;
-    quote_estimate_json: string | null;
     created_at: string;
     updated_at: string;
 };
@@ -99,7 +82,6 @@ export function ensureFactoryCaseSchema(db: Database.Database): void {
             job_id               TEXT,
             quote_brief          TEXT,
             quote_draft_md       TEXT,
-            quote_estimate_json  TEXT,
             created_at           TEXT NOT NULL,
             updated_at           TEXT NOT NULL,
             PRIMARY KEY (tenant_id, product, case_id)

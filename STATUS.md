@@ -3,6 +3,34 @@
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
+**▶ 2026-07-10 FACTORY PRODUCTION HARDENING BUILT; local gates green, WS deploy/corpus proof in progress.**
+Factory now separates lifecycle from manufacturing readiness (`draft` / `review_required` / `quote_ready`);
+operator confirmation cannot bypass missing geometry, degraded vision, multi-part ambiguity, QA, or artifact failures.
+Multi-part drawings expose a labeled part catalog with async select/split; hole layouts require pitch/offset/coordinate
+evidence; formed L/tray/hopper parts emit deterministic CadQuery/STEP, OpenSCAD, and DXF/unfold outputs from one IR.
+Pipeline A fuses every selected page and retains page/view/bbox dimension provenance. Long finalize/instruct mutations
+return 202 with idempotency and resume polling. The RFQ cockpit fetches live readiness and blocks manufacturing exports
+and quote progression until quote-ready. Release gates now score wrong family/flat-formed/hole/layout/fabricated-dimension/
+artifact/bounds/volume failures and reject any false-ready CAD. Local proof: kernel **107/107**, vision **24/24**,
+geometry-honesty **3/3**, FE unit/type/build, BE typecheck, API/compile/script smokes green.
+**NEXT:** deploy this SHA to WS; run one-doc-per-tier live API/browser smoke, then the full 69-PDF terminal/zero-false-ready
+gate. Honest `review_required` is allowed; thresholds remain easy ≥80%, standard ≥60%, complex ≥40%.
+
+**▶ 2026-07-10 DOCUMENT-FIRST RAG EVOLUTION (Stages 1–6 BUILT; local gates green, WS recall gate pending).**
+Evolved (not rebuilt) the document ingestion + retrieval path per docs/DOCUMENT-RAG-EVOLUTION-PLAN.md, additive at every
+layer: **native document router** (docx/xlsx/csv/md → native parsers; PDF/images/pptx → LiteParse fallback verbatim) →
+**deterministic section tree** (heading hierarchy, `section_path`, NO LLM, no bbox) → **structure-aware chunking**
+(never cross a heading / split a table; no structure ⇒ `chunk_parsed` VERBATIM) → **GBrain `sections` table + nullable
+`chunks.section_id`** (idempotent additive migration; separation preserved) → **section-aware retrieval** (section scope,
+parent expansion, dedup, `min_score` threshold, honest abstention — all opt-in on the UNCHANGED RRF→rerank) →
+**`groundInBrain` section context** (section_path per excerpt + opt-in parent expansion; **AnswerCitation UNTOUCHED**).
+Sacred invariants intact: on-prem, zero-LLM-at-query-time, namespace isolation, citation TRUST, deterministic bbox,
+existing API contracts. **Local gates GREEN:** ingest pytest **542**, brain pytest **585** (+ separation 6/6), BE `tsc`
+clean + brainClient unit 59/59 + new sectionGrounding 8/8 + brain-grounding smoke 6/6 (only Windows-dev-box sqlite-EBUSY /
+`/bin/sleep` / `mode==0o700` fail — pass on the Linux WS). **NEXT:** on the WS run `testdata/evals/docfirst_regression_eval.py
+--skip-ingest` (JDocQA, needs sidecar + GBrain + embed/rerank/OCR) — must be GREEN (≥ hit@1 0.85 / hit@4 0.933 / hit@8 0.967)
+before `SHINRAI_BRAIN_MIN_SCORE` / `SHINRAI_BRAIN_PARENT_EXPANSION` are defaulted ON; then deploy + push both remotes.
+
 Rebuilding SHINRAI from zero after the 2026-06-10 wipe — **better than before**: clean architecture,
 survivability-first, one max-squeezed model, adversarially-verified at every layer.
 

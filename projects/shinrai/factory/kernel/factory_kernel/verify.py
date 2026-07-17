@@ -4,22 +4,35 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from factory_kernel.emit_openscad import emit_openscad
+from factory_kernel.emit_cadquery import emit_cadquery
+from factory_kernel.emit_dxf import emit_dxf
 from factory_kernel.ir import SketchIR, parse_sketch_ir
 from factory_kernel.merge import parse_ocr_dimensions
 from factory_kernel.hole_normalize import holes_off_plate_count
 from factory_kernel.tolerance import build_tolerance_report
 
-PartFamily = Literal["shaft", "plate", "disk", "unknown"]
+PartFamily = Literal["shaft", "plate", "disk", "hopper", "tray", "unknown"]
 
 _SLOT_KEYWORDS = re.compile(r"長穴|スロット|slot|cutout|開口|抜き|window", re.IGNORECASE)
+_HOPPER_KEYWORDS = re.compile(r"ホッパー|hopper|シュート|chute|transition", re.IGNORECASE)
+_TRAY_KEYWORDS = re.compile(r"トレイ|tray|受け皿|\bpan\b", re.IGNORECASE)
 
 _SHAFT_KEYWORDS = re.compile(
     r"hohlwelle|hollow\s*shaft|\bwelle\b|\bshaft\b|stepped\s*shaft|軸|空心",
+    re.IGNORECASE,
+)
+
+# Plate / panel / sheet signals — override the "many diameters ⇒ shaft" heuristic.
+# PixelRAG often emits hole/view diameters that falsely trip shaft classification.
+_PLATE_KEYWORDS = re.compile(
+    r"パネル|平板|プレート|板金|片研|板厚|フランジ|"
+    r"t\s*=\s*[\d.]+\s*mm|\bplate\b|\bpanel\b|flat\s*bar|sheet\s*metal",
     re.IGNORECASE,
 )
 
@@ -58,25 +71,48 @@ class VerifyReport:
 
 def infer_part_family(ocr_text: str, ir: SketchIR | None = None) -> PartFamily:
     """Heuristic part class from OCR labels and IR topology."""
-    if _SHAFT_KEYWORDS.search(ocr_text):
+    blob = ocr_text or ""
+    if ir and any(op.kind == "loft" for op in ir.ops):
+        return "hopper"
+    if ir and any(op.kind == "sheet_tray" for op in ir.ops):
+        return "tray"
+    if _HOPPER_KEYWORDS.search(blob):
+        return "hopper"
+    if _TRAY_KEYWORDS.search(blob):
+        return "tray"
+    has_shaft_kw = bool(_SHAFT_KEYWORDS.search(blob))
+    has_plate_kw = bool(_PLATE_KEYWORDS.search(blob))
+
+    # Explicit shaft wording wins only when the sheet is not clearly a plate/panel.
+    if has_shaft_kw and not has_plate_kw:
         return "shaft"
-    dims = parse_ocr_dimensions(ocr_text)
-    diameters = [d for d in dims if d.kind == "diameter"]
-    linears = [d for d in dims if d.kind == "linear"]
-    if len(diameters) >= 3 and len(linears) >= 1:
-        return "shaft"
+
     if ir:
         has_revolve = any(op.kind == "revolve" for op in ir.ops)
         if has_revolve:
             return "shaft"
         rects = sum(1 for e in ir.entities if e.kind == "rect")
         circles = sum(1 for e in ir.entities if e.kind == "circle")
+        # Prefer IR topology: a rect+extrude model is a plate unless shaft keywords
+        # alone (no plate/panel wording) say otherwise.
         if rects >= 1 and not has_revolve:
+            if has_shaft_kw and not has_plate_kw:
+                return "shaft"
             return "plate"
         if circles == 1 and not rects:
             return "disk"
+
+    dims = parse_ocr_dimensions(blob)
+    diameters = [d for d in dims if d.kind == "diameter"]
+    linears = [d for d in dims if d.kind == "linear"]
+    # Many diameters used to force "shaft", but panel drawings often list hole/view
+    # diameters (Ø20/40/60) without being turned parts. Require no plate signals.
+    if len(diameters) >= 3 and len(linears) >= 1 and not has_plate_kw:
+        return "shaft"
     if len(diameters) >= 1 and len(linears) <= 1:
         return "disk"
+    if has_plate_kw:
+        return "plate"
     return "unknown"
 
 
@@ -115,20 +151,36 @@ _MULTI_FEATURE_CALLOUT = re.compile(
 
 # Sheet-metal / bend signals — flat rect+extrude must not pass as the formed part.
 _SHEET_METAL_KEYWORDS = re.compile(
-    r"曲げ|ベンド|板金|展開図|展開|L型|ブラケット|リブ|溶接|"
+    r"曲げ|ベンド|板金|展開図|展開|L型|ブラケット|リブ|溶接|ホッパー|tray|hopper|"
     r"\bbend(?:ing)?\b|\bunfold\b|sheet\s*metal|formed\s*part|bracket|flange",
     re.IGNORECASE,
 )
 
-# Numbered part callouts on one sheet: "1. 77", "2. BOX", "① 部品"
+# Numbered part callouts on one sheet: "1. 77", "2. BOX", "① 部品",
+# PixelRAG markdown: "### 3.1 Item ①: L-Bracket", "*Label: ① L型*"
 _LABELED_PART_LINE = re.compile(
     r"(?:^|\n)\s*(?:[①②③④⑤⑥⑦⑧⑨⑩]|\d{1,2})\s*[\.\)、]\s*[^\n]{1,40}",
     re.MULTILINE,
 )
+_LABELED_PART_MARKDOWN = re.compile(
+    r"(?:Item\s*)?([①②③④⑤⑥⑦⑧⑨⑩])\s*[:：]|Label:\s*([①②③④⑤⑥⑦⑧⑨⑩])|"
+    r"(?:^|\n)\s*#+\s*\d+(?:\.\d+)*\s*Item\s*([①②③④⑤⑥⑦⑧⑨⑩])",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 
 def _count_labeled_parts(ocr_text: str) -> int:
-    return len(_LABELED_PART_LINE.findall(ocr_text or ""))
+    text = ocr_text or ""
+    marks = set(_LABELED_PART_LINE.findall(text))
+    for m in _LABELED_PART_MARKDOWN.finditer(text):
+        for g in m.groups():
+            if g:
+                marks.add(g)
+    # Also count distinct circled numerals anywhere (①…⑩) when ≥2 appear.
+    circled = set(re.findall(r"[①②③④⑤⑥⑦⑧⑨⑩]", text))
+    if len(circled) >= 2:
+        marks |= circled
+    return len(marks)
 
 
 def _ir_has_sheet_bend(ir: SketchIR) -> bool:
@@ -201,7 +253,12 @@ def build_shaft_ir_from_ocr(ocr_text: str, *, units: str = "mm") -> dict[str, An
         "features": [],
         "ops": [{"kind": "revolve", "profile": "shaft_profile", "angle": 360}],
         "clarify": [],
-        "metadata": {"shaft_from_ocr": True, "hybrid": True},
+        "metadata": {
+            "shaft_from_ocr": True,
+            "hybrid": True,
+            "synthetic_step_split": True,
+            "fabricated_dimensions": ["shaft_step_split"],
+        },
     }
 
 
@@ -210,10 +267,17 @@ def verify_sketch_ir(
     *,
     ocr_text: str = "",
     vision_degraded: bool = False,
+    operator_confirmed: bool = False,
 ) -> VerifyReport:
-    """Run deterministic gates; fail-closed on topology mismatch."""
+    """Run deterministic gates; fail-closed on topology mismatch.
+
+    ``operator_confirmed`` records that a human reviewed the extracted fields; it
+    never authorizes missing geometry. Quote-critical topology, feature, degraded
+    vision, and ambiguity gates remain hard errors.
+    """
     issues: list[VerifyIssue] = []
     family = infer_part_family(ocr_text, ir)
+    hard = "error"
 
     parsed = parse_sketch_ir(ir.model_dump() if isinstance(ir, SketchIR) else ir)
     if not parsed.ir:
@@ -228,12 +292,24 @@ def verify_sketch_ir(
 
     working = parsed.ir
 
+    fabricated = working.metadata.get("fabricated_dimensions") if isinstance(working.metadata, dict) else None
+    if fabricated:
+        issues.append(
+            VerifyIssue(
+                code="synthetic_dimension",
+                message_en=f"Model contains estimated dimensions without drawing evidence: {', '.join(map(str, fabricated))}.",
+                message_ja=f"図面根拠のない推定寸法があります: {', '.join(map(str, fabricated))}。",
+                severity=hard,
+            )
+        )
+
     if family == "shaft" and _ir_has_plate_extrude(working) and not _ir_has_revolve(working):
         issues.append(
             VerifyIssue(
                 code="topology_mismatch",
                 message_en="Drawing looks like a shaft but model is a flat plate — use revolve + polygon profile.",
                 message_ja="図面は軸部品ですがモデルが平板です。回転体（revolve）+ ポリゴンプロファイルが必要です。",
+                severity=hard,
             )
         )
 
@@ -244,6 +320,7 @@ def verify_sketch_ir(
                 code="ocr_underfit",
                 message_en="OCR found many dimensions but the model captured too few.",
                 message_ja="OCRで多くの寸法を検出しましたが、モデルに反映されていません。",
+                severity=hard,
             )
         )
 
@@ -264,17 +341,23 @@ def verify_sketch_ir(
                     f"図面には約{expected_features}個の穴/特徴の指示がありますが、モデルは"
                     f"{actual_features}個のみです。穴配置をトレースしてから生成してください。"
                 ),
+                severity=hard,
             )
         )
 
     tol_rows = build_tolerance_report(working)
     bad_tol = [r for r in tol_rows if not r.get("ok")]
     if bad_tol:
+        # Formed profiles can carry dimensions from several orthographic views.
+        # Keep this advisory only when an actual formed profile exists; operator
+        # confirmation alone must never downgrade a geometry mismatch.
+        dim_sev = "warn" if (_ir_has_sheet_bend(working) or _ir_has_formed_profile(working)) else hard
         issues.append(
             VerifyIssue(
                 code="dimension_mismatch",
                 message_en=f"{len(bad_tol)} dimension(s) do not match resolved geometry.",
                 message_ja=f"{len(bad_tol)} 件の寸法が幾何と一致しません。",
+                severity=dim_sev,
             )
         )
 
@@ -297,12 +380,27 @@ def verify_sketch_ir(
             )
         )
 
+    try:
+        cadquery = emit_cadquery(working)
+        dxf = emit_dxf(working)
+        if "def build()" not in cadquery or len(dxf) < 80:
+            raise ValueError("manufacturing emitter returned incomplete output")
+    except Exception as exc:  # noqa: BLE001
+        issues.append(
+            VerifyIssue(
+                code="manufacturing_emit_failed",
+                message_en=f"STEP/DXF source generation failed: {exc}",
+                message_ja=f"STEP/DXFソース生成失敗: {exc}",
+            )
+        )
+
     if vision_degraded and family == "shaft" and not _ir_has_revolve(working):
         issues.append(
             VerifyIssue(
                 code="degraded_shaft",
                 message_en="Vision degraded on a shaft drawing — revolve profile required.",
                 message_ja="軸部品の図面でビジョンが劣化しました。回転プロファイルが必要です。",
+                severity=hard,
             )
         )
 
@@ -312,6 +410,7 @@ def verify_sketch_ir(
                 code="degraded_flat_plate",
                 message_en="Vision degraded and the model is only a flat rectangle. Review the drawing views and trace the real part before generating.",
                 message_ja="ビジョンが劣化し、モデルが単なる平板になっています。図面ビューを確認し、実形状をトレースしてから生成してください。",
+                severity=hard,
             )
         )
 
@@ -324,6 +423,7 @@ def verify_sketch_ir(
                 code="degraded_disk",
                 message_en="Vision degraded and the model is only a single disk (likely a hole diameter, not the part outline). Review the drawing and trace the real part before generating.",
                 message_ja="ビジョンが劣化し、モデルが単一の円板になっています（穴径を部品外形と誤認した可能性）。図面を確認し、実形状をトレースしてから生成してください。",
+                severity=hard,
             )
         )
 
@@ -341,6 +441,7 @@ def verify_sketch_ir(
                         "図面は曲げ/板金/成形部品を示していますが、モデルは平板です。"
                         "曲げ展開カーネルが必要です — 寸法を確認するかプロファイルをトレースしてください。"
                     ),
+                    severity=hard,
                 )
             )
 
@@ -356,6 +457,7 @@ def verify_sketch_ir(
                     "1枚の図面に複数部品がありますが、モデルは1つだけです。"
                     "生成する部品を選ぶか、図面を分割してください。"
                 ),
+                severity=hard,
             )
         )
 
@@ -388,9 +490,11 @@ def verify_sketch_ir(
                     "図面に角穴/スロット/開口がありますが、モデルに反映されていません。"
                     "生成前に開口位置をトレースしてください。"
                 ),
+                severity=hard,
             )
         )
 
     errors = [i for i in issues if i.severity == "error"]
     score = max(0.0, 1.0 - 0.25 * len(errors) - 0.1 * len(issues))
+
     return VerifyReport(ok=len(errors) == 0, part_family=family, issues=issues, score=score)

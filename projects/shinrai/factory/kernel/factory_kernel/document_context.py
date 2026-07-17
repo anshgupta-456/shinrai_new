@@ -32,10 +32,17 @@ _FORM_KIND_PATTERNS: list[tuple[DocKind, re.Pattern[str]]] = [
 ]
 
 _MATERIAL = re.compile(
-    r"(SUS\d{3}|SS\d{3,4}|A5052|アルミ|ステンレス|ミガキ|SS400|SCM\d{3})",
+    r"(SUS\d{3}|SS\d{3,4}|A5052|アルミ|ステンレス|ミガキ|SS400|SCM\d{3}|SPHC|SPCC|SECC|SGCC)",
     re.I,
 )
-_THICKNESS = re.compile(r"(?:t\s*[=＝]?\s*|厚\s*[=＝]?\s*|板厚\s*)(\d+(?:\.\d+)?)\s*(?:mm)?", re.I)
+# Prefer material gauges (SPHC 3.2t) over bare t= that can false-match Height:
+# Digit must be immediately before t (no newline) — "SUS304 No.1\nt8" must not → 1.
+_THICKNESS = re.compile(
+    r"(?:SPHC|SPCC|SECC|SGCC|SPH[A-Z]?|SS\d{3,4}|SUS\d{3}|SCM\d{3}|A\d{4})"
+    r"[^\n\d]{0,16}?(\d+(?:\.\d+)?)[^\S\n]{0,2}[tｔT](?![A-Za-z])"
+    r"|(?:(?<![A-Za-z])t\s*[=＝]?\s*|厚\s*[=＝]?\s*|板厚\s*)(\d+(?:\.\d+)?)\s*(?:mm)?",
+    re.I,
+)
 _QTY = re.compile(r"(?:数量|個数|Qty)\s*[:：]?\s*(\d+)", re.I)
 _PART_NAME = re.compile(r"(?:品名|部品名称|部品名)\s*[:：]?\s*([^\n\r]{2,80})")
 _CUSTOMER = re.compile(r"(?:客先名|納入先|得意先)\s*[:：]?\s*([^\n\r]{2,60})")
@@ -131,8 +138,11 @@ def parse_document_context(ocr_text: str, *, source_path: str = "") -> DocumentC
         ctx.material = m.group(1).strip()
     if m := _THICKNESS.search(text):
         try:
-            ctx.thickness_mm = float(m.group(1))
-        except ValueError:
+            raw = m.group(1) or m.group(2)
+            val = float(raw)
+            if 0.2 <= val <= 50.0:
+                ctx.thickness_mm = val
+        except (TypeError, ValueError):
             pass
     if m := _QTY.search(text):
         try:
@@ -153,6 +163,19 @@ def parse_document_context(ocr_text: str, *, source_path: str = "") -> DocumentC
                 ctx.raw_snippets.append(snippet[:160])
 
     return ctx
+
+
+FORM_GEOMETRY_SCORE_MIN = 4.0
+
+
+def form_without_drawing_geometry(ocr_text: str, *, source_path: str = "") -> bool:
+    """True when OCR looks like a quote/order cover sheet without dimensioned geometry."""
+    kind = infer_doc_kind(ocr_text)
+    if kind not in ("order_form", "quote_request"):
+        return False
+    if kind == "mixed":
+        return False
+    return score_page_for_drawing(ocr_text) < FORM_GEOMETRY_SCORE_MIN
 
 
 def score_page_for_drawing(ocr_text: str) -> float:

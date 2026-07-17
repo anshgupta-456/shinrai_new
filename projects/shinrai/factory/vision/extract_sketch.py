@@ -13,6 +13,7 @@ from typing import Any
 import httpx
 
 from factory_kernel.ir import ValidationResult, parse_sketch_ir
+from factory_model_policy import model_spec, normalize_model_key
 
 DEFAULT_GENIUS_URL = os.environ.get("FACTORY_GENIUS_URL", "http://127.0.0.1:8090/v1")
 DEFAULT_MODEL = os.environ.get("FACTORY_VISION_MODEL", "gemma-4-26b")
@@ -22,7 +23,7 @@ MAX_OUTPUT_TOKENS = int(os.environ.get("FACTORY_VISION_MAX_TOKENS", "4096"))
 
 
 def vision_backend() -> str:
-    return os.environ.get("FACTORY_VISION_BACKEND", "gemma").strip().lower()
+    return normalize_model_key(os.environ.get("FACTORY_VISION_BACKEND", "gemma"))
 
 
 def resolve_vision_url(override_url: str | None = None) -> str:
@@ -34,6 +35,9 @@ def resolve_vision_url(override_url: str | None = None) -> str:
         return os.environ.get("FACTORY_ERNIE_VL_URL", "http://127.0.0.1:8007/v1").rstrip("/")
     if backend in ("qwen9b", "qwen35", "qwen3.5", "qwen-9b"):
         return os.environ.get("FACTORY_QWEN9B_VL_URL", "http://llm-qwen9b:8080/v1").rstrip("/")
+    if backend in ("gemma12b", "supernova7b"):
+        spec = model_spec(backend)
+        return os.environ.get(spec.url_env, spec.default_url).rstrip("/")
     return (override_url or DEFAULT_GENIUS_URL).rstrip("/")
 
 
@@ -49,6 +53,9 @@ def resolve_vision_model(override_model: str | None = None) -> str:
         )
     if backend in ("qwen9b", "qwen35", "qwen3.5", "qwen-9b"):
         return override_model or os.environ.get("FACTORY_QWEN9B_VL_MODEL", "qwen35-9b-vision")
+    if backend in ("gemma12b", "supernova7b"):
+        spec = model_spec(backend)
+        return override_model or os.environ.get(spec.model_env, spec.default_model)
     return override_model or DEFAULT_MODEL
 
 # The 26B genius emits its chain-of-thought as CONTENT on hard multi-view drawings

@@ -5,6 +5,7 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 from __future__ import annotations
 
 import os
+import json
 import subprocess
 import tempfile
 import uuid
@@ -39,6 +40,7 @@ def compile_cad(req: CompileRequest) -> JSONResponse:
     script_path = job_dir / "build.py"
     step_path = job_dir / "model.step"
     dxf_path = job_dir / "profile.dxf"
+    metrics_path = job_dir / "metrics.json"
 
     script_path.write_text(req.cadquery, encoding="utf-8")
     if req.dxf:
@@ -47,6 +49,7 @@ def compile_cad(req: CompileRequest) -> JSONResponse:
     env = os.environ.copy()
     env["OUT_STEP"] = str(step_path)
     env["OUT_DXF"] = str(dxf_path)
+    env["OUT_METRICS"] = str(metrics_path)
 
     try:
         proc = subprocess.run(
@@ -74,6 +77,12 @@ def compile_cad(req: CompileRequest) -> JSONResponse:
         detail = (proc.stderr or proc.stdout or "cadquery compile failed").strip()[:2000]
         raise HTTPException(status_code=422, detail=detail)
 
+    metrics = None
+    if metrics_path.is_file():
+        try:
+            metrics = json.loads(metrics_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            metrics = None
     return JSONResponse(
         {
             "job_id": job_id,
@@ -82,6 +91,7 @@ def compile_cad(req: CompileRequest) -> JSONResponse:
             "step_ok": step_ok,
             "dxf_ok": dxf_ok,
             "ap242": ap242,
+            "geometry_metrics": metrics,
             "stderr": (proc.stderr or "").strip()[:500] or None,
         }
     )

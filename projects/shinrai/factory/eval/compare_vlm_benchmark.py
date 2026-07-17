@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# DEPRECATED: superseded by SHINRAI Benchmark Suite v2
+# (projects/shinrai/factory/benchmark/ -- see docs/MIGRATION.md). Prefer per-model v2
+# runs + comparing metrics.json / report.*. Kept for back-compat with ops call-sites.
 """Compare Factory VLM A/B/C benchmark reports → leaderboard JSON.
 
 Reads per-backend ai_test_report*.json under a work dir and emits

@@ -16,6 +16,7 @@
 | semantic memory recall (M-A) | 10 seeded JA+EN tenant facts, paraphrased questions (surface-token gap) | recall@k via GBrain /memory/recall (real Sudachi-FTS5 + bge-m3 RRF → reranker) + cross-ns isolation | **bar: recall@4 ≥ 0.9 + isolation** — wired + unit-proven (brain pytest 62/62); headline number pending WS run (needs bge-m3 + reranker) | ▶ awaiting WS bge-m3 run (memory_recall_eval.py) |
 | embedding candidate switch | same M-A memory corpus first; then JDocQA before any default flip | compare active `SHINRAI_EMBED_MODEL` profiles via GBrain `/embedding/registry`; record recall@k, latency, lanes, and isolation | **default remains bge-m3**. LFM2.5/Qwen candidates are eval-only until they beat the recorded bge-m3 baseline without breaking latency/VRAM/client-on-prem constraints | ▶ registry wired; run per candidate |
 | **C1 multi-query recall lift** (P10·C1) | **JDocQA** (same 30-doc/60-q ground truth, real GBrain chain) | hit@k: single-query vs qwopus-rewrite multi-query + RRF | **NO LIFT — regressed.** baseline hit@1 0.70/@4 0.70/@8 0.75 → multi-query 0.65/0.667/0.733 (Δ −0.05/−0.033/−0.017); ≈neutral within noise even w/ original×3 weighted RRF; **~8× latency** (169s vs 22s/60q). (2026-06-15, evals/c1_recall_eval.py; 25/30 docs indexed this run → both modes depressed equally, delta valid) | ❌ default OFF (opt-in `SHINRAI_MULTIQUERY=1`) |
+| **document-first no-regression** (doc-RAG evolution Stages 1–6) | **JDocQA** (same 30-doc/60-q ground truth, real chain) | doc-level hit@k of the DEFAULT `/search` after native parsers + section tree + structure-aware chunking + sections table + section-aware retrieval | **bar: ≥ baseline hit@1 0.85 · hit@4 0.933 · hit@8 0.967** (JDocQA is PDF-only → LiteParse fallback → `chunk_parsed` verbatim → chunks byte-identical; default `/search` unchanged, so recall MUST hold). Harness written (evals/docfirst_regression_eval.py); headline number pending a WS run. **This gate must be GREEN before `SHINRAI_BRAIN_MIN_SCORE` / `SHINRAI_BRAIN_PARENT_EXPANSION` default ON.** | ▶ awaiting WS run |
 
 ## Eval-REJECTED enhancements (measured, not opinions)
 - **C1 multi-query expansion as a default (2026-06-15)**: `groundInBrain` expands the query
@@ -43,6 +44,20 @@
   output length and may dodge the CoT spiral. Harness: ndl_ocr_eval.py --vision-assist.
 
 ## Run ledger
+- 2026-07-10 (document-first RAG evolution, Stages 1–6): native document router
+  (docx/xlsx/csv/md → native parsers, PDF/images → LiteParse fallback) · deterministic
+  section tree + structure-aware chunking (never cross a heading / split a table;
+  fallback = `chunk_parsed` verbatim) · GBrain `sections` table + nullable
+  `chunks.section_id` (additive migration) · section-aware retrieval (section scope,
+  parent expansion, dedup, min_score threshold, honest abstention — all opt-in on top
+  of the unchanged RRF→rerank) · `groundInBrain` section-path context + optional parent
+  expansion (AnswerCitation UNTOUCHED). **Local gates GREEN:** ingest pytest **542**,
+  brain pytest **585** (+ separation 6/6), BE `tsc` clean + brainClient unit 59/59 + new
+  sectionGrounding 8/8 + brain-grounding smoke 6/6 (Windows-only sqlite EBUSY / `/bin/sleep`
+  / `mode==0o700` excepted — pass on the Linux WS). **NO-REGRESSION recall gate written**
+  (docfirst_regression_eval.py) — the empirical JDocQA number is a WS run (needs sidecar +
+  GBrain + embed/rerank/OCR); the default retrieval path is byte-safe by construction, so the
+  gate is expected GREEN. Detailed record: docs/DOCUMENT-RAG-EVOLUTION-PLAN.md.
 - 2026-06-15 (P10·C1 deploy + recall-eval): C1 multi-query expansion deployed live
   (core-be @ 44348f9, qwopus fast lane), then measured against the JDocQA ground truth.
   **Verdict: NO recall lift — slight regression + ~8× latency** → flipped to DEFAULT OFF

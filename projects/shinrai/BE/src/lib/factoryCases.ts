@@ -12,7 +12,6 @@ import {
     type FactoryCaseRow,
     type FactoryCaseStage,
     type FactoryCaseTier,
-    type FactoryQuoteEstimate,
 } from "./factoryCaseSchema.ts";
 
 function dbRaw(): Database.Database {
@@ -61,7 +60,6 @@ export type FactoryCaseSummary = {
 export type FactoryCaseDetail = FactoryCaseRow & {
     files: FactoryCaseFileRow[];
     events: FactoryCaseEventRow[];
-    quote_estimate: FactoryQuoteEstimate | null;
 };
 
 export type FactoryWorkflowStats = {
@@ -69,42 +67,6 @@ export type FactoryWorkflowStats = {
     drawing_threads_unlinked: number;
     pending_approvals: number;
 };
-
-export function buildQuoteEstimate(brief: string): FactoryQuoteEstimate {
-    const seed = [...brief].reduce((a, c) => a + c.charCodeAt(0), 0) || 100;
-    const qtyMatch = brief.match(/(?:qty|数量)\s*[:：]?\s*(\d+)/i);
-    const qty = qtyMatch ? Math.max(1, Number(qtyMatch[1])) : 50;
-    const material = 1800 + (seed % 900) + qty * 12;
-    const processing = 3200 + (seed % 1200) + qty * 18;
-    const surface = brief.match(/surface|表面/i) ? 0 : 800 + (seed % 400);
-    const inspection = 400 + (seed % 300);
-    const overhead = Math.round((material + processing + surface + inspection) * 0.12);
-    const subtotal = material + processing + surface + inspection + overhead;
-    const tax = Math.round(subtotal * 0.1);
-    return {
-        currency: "JPY",
-        lines: [
-            { key: "material", label_en: "Material cost", label_ja: "材料費", amount: material },
-            { key: "processing", label_en: "Processing cost", label_ja: "加工費", amount: processing },
-            { key: "surface", label_en: "Surface treatment", label_ja: "表面処理", amount: surface },
-            { key: "inspection", label_en: "Inspection", label_ja: "検査", amount: inspection },
-            { key: "overhead", label_en: "Overhead", label_ja: "間接費", amount: overhead },
-        ],
-        subtotal,
-        tax,
-        total: subtotal + tax,
-        lead_time_days: 5 + (seed % 6),
-    };
-}
-
-function parseQuoteEstimate(raw: string | null): FactoryQuoteEstimate | null {
-    if (!raw?.trim()) return null;
-    try {
-        return JSON.parse(raw) as FactoryQuoteEstimate;
-    } catch {
-        return null;
-    }
-}
 
 function appendEvent(
     db: Database.Database,
@@ -181,11 +143,13 @@ export function getFactoryCase(tenantId: string, product: Product, caseId: strin
         )
         .all(tenantId, product, caseId) as FactoryCaseEventRow[];
 
+    const { quote_estimate_json: _legacyEstimate, ...caseRow } = row as FactoryCaseRow & {
+        quote_estimate_json?: string | null;
+    };
     return {
-        ...row,
+        ...caseRow,
         files,
         events,
-        quote_estimate: parseQuoteEstimate(row.quote_estimate_json),
     };
 }
 
@@ -223,14 +187,14 @@ export function createFactoryCase(
             customer_en, customer_ja, title_en, title_ja,
             tier, stage, priority, due,
             owner_en, owner_ja, progress_en, progress_ja,
-            thread_id, job_id, quote_brief, quote_draft_md, quote_estimate_json,
+            thread_id, job_id, quote_brief, quote_draft_md,
             created_at, updated_at
         ) VALUES (
             ?, ?, ?,
             ?, ?, ?, ?,
             ?, 'drawings', ?, ?,
             ?, ?, ?, ?,
-            ?, NULL, NULL, NULL, NULL,
+            ?, NULL, NULL, NULL,
             ?, ?
         )`,
     ).run(
@@ -285,7 +249,6 @@ export type PatchFactoryCaseInput = {
     job_id?: string | null;
     quote_brief?: string | null;
     quote_draft_md?: string | null;
-    quote_estimate?: FactoryQuoteEstimate | null;
 };
 
 export function patchFactoryCase(
@@ -305,17 +268,10 @@ export function patchFactoryCase(
     const jobId = patch.job_id !== undefined ? patch.job_id : existing.job_id;
     const quoteBrief = patch.quote_brief !== undefined ? patch.quote_brief : existing.quote_brief;
     const quoteDraft = patch.quote_draft_md !== undefined ? patch.quote_draft_md : existing.quote_draft_md;
-    const quoteEstimateJson =
-        patch.quote_estimate !== undefined
-            ? patch.quote_estimate
-                ? JSON.stringify(patch.quote_estimate)
-                : null
-            : existing.quote_estimate_json;
-
     db.prepare(
         `UPDATE factory_rfq_cases SET
             stage = ?, progress_en = ?, progress_ja = ?,
-            job_id = ?, quote_brief = ?, quote_draft_md = ?, quote_estimate_json = ?,
+            job_id = ?, quote_brief = ?, quote_draft_md = ?,
             updated_at = ?
          WHERE tenant_id = ? AND product = ? AND case_id = ?`,
     ).run(
@@ -325,7 +281,6 @@ export function patchFactoryCase(
         jobId,
         quoteBrief,
         quoteDraft,
-        quoteEstimateJson,
         nowIso(),
         tenantId,
         product,

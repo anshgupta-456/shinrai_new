@@ -16,6 +16,19 @@ brain, NEVER egresses** (D1) — Node owns bge-m3 embedding + ns-gated brain wri
 `tenant_id`/`product` on the sidecar = defense-in-depth ONLY; Node owns the namespace (D2) — but the sidecar
 still REJECTS (422) when either is absent/unknown (guards.py, fail-closed per §3.1).
 
+> 🟢 **2026-07-10 DOCUMENT-FIRST EVOLUTION (Stages 1–3, additive) — full record: docs/DOCUMENT-RAG-EVOLUTION-PLAN.md.**
+> The sidecar is no longer PDF-centric. **Stage 1 — native router** (`parser_router.py` + `parsers/`): `.docx`→python-docx,
+> `.xlsx`→openpyxl, `.csv`/`.md`→native, and **PDF · images · pptx · plain-text · unknown → LiteParse (fallback, verbatim)** —
+> office formats skip the LibreOffice→PDF→OCR funnel (structure + JA text survive); fail-closed on a malformed office file
+> (`GuardRejection(422)`, never a silent fallback). **Stage 2 — deterministic section tree** (`sections.py`, NO LLM): parsers
+> emit a `Section` hierarchy (docx heading styles · md ATX `#` · xlsx sheets) with a `section_path` trail (`" › "`-joined);
+> `/ingest` tags each chunk with `section_id`/`section_path` and returns an additive top-level `sections[]`. A Section has
+> **no bbox** — prose scoping, never a rectangle (TRUST law). **Stage 3 — structure-aware chunking** (`chunker.chunk_sections`
+> ON TOP of an untouched `chunk_parsed`): chunk WITHIN a heading section (never cross a heading, overlap resets per section),
+> never split a table; **no structure → delegate to `chunk_parsed` VERBATIM**, so the PDF/OCR/plain-text lanes are byte-for-byte
+> unchanged. The `/ingest` response stays byte-compatible + ADDITIVE (frozen `source_kind` + `chunks[].{index,content}`; new keys
+> = `section_id`/`section_path` per chunk + `sections[]`). Gate: `uv run pytest` **542 passed** (Stage 1–3 tests included).
+
 **Coordinate law (§6.1, the silent-breakage class):** canonical = **PDF points (1/72"), TOP-LEFT origin,
 `[x0,y0,x1,y1]`, displayed-page (rotation/cropbox-applied) space** — exactly what `events/protocol.ts:69-94`
 `AnswerCitation.bbox` carries. **`coords.py` is THE single conversion module**: ODL flips bottom-left→top-left

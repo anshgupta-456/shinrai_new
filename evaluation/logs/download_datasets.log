@@ -1,0 +1,31 @@
+2026-07-12 12:16:45,742 [INFO] download_datasets: ↓ downloading financebench …
+2026-07-12 12:16:55,802 [INFO] download_datasets:   load_dataset(PatronusAI/financebench)
+2026-07-12 12:16:59,818 [ERROR] download_datasets: ✗ financebench failed: Pickler._batch_setitems() takes 2 positional arguments but 3 were given
+2026-07-12 12:16:59,819 [INFO] download_datasets: ↓ downloading beir_scifact …
+2026-07-12 12:16:59,821 [INFO] download_datasets:   load_dataset(BeIR/scifact, corpus)
+2026-07-12 12:17:02,718 [ERROR] download_datasets: ✗ beir_scifact failed: Pickler._batch_setitems() takes 2 positional arguments but 3 were given
+2026-07-12 12:17:02,719 [INFO] download_datasets: ↓ downloading beir_fiqa …
+2026-07-12 12:17:02,722 [INFO] download_datasets:   load_dataset(BeIR/fiqa, corpus)
+2026-07-12 12:17:05,734 [ERROR] download_datasets: ✗ beir_fiqa failed: Pickler._batch_setitems() takes 2 positional arguments but 3 were given
+2026-07-12 12:17:05,736 [INFO] download_datasets: ↓ downloading jaquad …
+2026-07-12 12:17:05,737 [INFO] download_datasets:   load_dataset(SkelterLabsInc/JaQuAD, split=validation)
+2026-07-12 12:17:09,609 [ERROR] download_datasets: ✗ jaquad failed: Pickler._batch_setitems() takes 2 positional arguments but 3 were given
+2026-07-12 12:17:09,609 [INFO] download_datasets: done: 0 ok, 4 failed ['financebench', 'beir_scifact', 'beir_fiqa', 'jaquad']
+2026-07-12 12:26:24,909 [INFO] download_datasets: ↓ downloading financebench …
+2026-07-12 12:26:31,658 [INFO] download_datasets:   load_dataset(PatronusAI/financebench)
+2026-07-12 12:26:38,865 [INFO] download_datasets: ✓ financebench ready: {"train": 150}
+2026-07-12 12:26:38,866 [INFO] download_datasets: ↓ downloading beir_scifact …
+2026-07-12 12:26:38,867 [INFO] download_datasets:   load_dataset(BeIR/scifact, corpus)
+2026-07-12 12:26:44,026 [INFO] download_datasets:   load_dataset(BeIR/scifact, queries)
+2026-07-12 12:26:47,492 [INFO] download_datasets:   load_dataset(BeIR/scifact-qrels, split=test)
+2026-07-12 12:26:53,767 [INFO] download_datasets: ✓ beir_scifact ready: {"corpus": 5183}
+2026-07-12 12:26:53,768 [INFO] download_datasets: ↓ downloading beir_fiqa …
+2026-07-12 12:26:53,769 [INFO] download_datasets:   load_dataset(BeIR/fiqa, corpus)
+2026-07-12 12:27:01,666 [INFO] download_datasets:   load_dataset(BeIR/fiqa, queries)
+2026-07-12 12:27:05,449 [INFO] download_datasets:   load_dataset(BeIR/fiqa-qrels, split=test)
+2026-07-12 12:27:12,014 [INFO] download_datasets: ✓ beir_fiqa ready: {"corpus": 57638}
+2026-07-12 12:27:12,015 [INFO] download_datasets: ↓ downloading jaquad …
+2026-07-12 12:27:12,015 [INFO] download_datasets:   load_dataset(SkelterLabsInc/JaQuAD, split=validation)
+2026-07-12 12:27:21,392 [INFO] download_datasets: ✓ jaquad ready: {"validation": 3939}
+2026-07-12 12:27:21,393 [INFO] download_datasets: done: 4 ok, 0 failed 
+2026-07-12 12:27:21,393 [INFO] download_datasets: note: FinanceBench source PDFs are NOT on HuggingFace. Drop real PDFs into D:\Ansh Gupta\downloads\SHINRAI\evaluation\datasets\financebench\pdfs to ingest them; otherwise prepare_dataset uses the dataset's evidence text.

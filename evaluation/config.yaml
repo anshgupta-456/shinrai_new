@@ -1,0 +1,162 @@
+# =============================================================================
+# SHINRAI RAG evaluation framework — single source of configuration.
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# NOTHING is hardcoded in the scripts: every URL, path, model name, timeout,
+# top-k, temperature, output dir, and dataset id lives HERE. `${VAR}` values are
+# interpolated from the process environment at load time (secrets stay out of
+# the file — e.g. the demo password below).
+#
+# This framework is a CLIENT of a running SHINRAI stack. It changes nothing in
+# the RAG pipeline; it only calls the existing HTTP API.
+# =============================================================================
+
+shinrai:
+  # Base URL of the SHINRAI backend (core-be). On the WS this is the loopback
+  # core-be; against the live product it is https://shinrai-api.shristyverse.com.
+  api_base: "http://127.0.0.1:3001"
+
+  auth:
+    # The seeded demo account (see AGENTS.md / auth.ts). Password from the env so
+    # it never lands in the repo. product selects the cockpit/namespace to eval.
+    email: "user@shinrai.shristyverse.com"
+    password: "password123"
+    product: "corporate"          # corporate | education | factory
+    # Legacy dev-login escape (tenant-only) when SHINRAI_ALLOW_DEV_LOGIN=1 on the
+    # server. Leave empty to use email+password above.
+    dev_tenant_id: "${SHINRAI_EVAL_DEV_TENANT}"
+
+  retrieval:
+    # Where the ranked/scored retrieval comes from — BOTH are the EXISTING engine:
+    #   be_proxy     → POST /agent/brain/search (authed, the true client path; the
+    #                  proxy is fixed at top_k=8, so Recall@10 caps at 8).
+    #   gbrain_direct→ POST <gbrain_url>/search (the retrieval engine directly;
+    #                  honours retrieval.top_k — use for full Recall@10. This is
+    #                  the same call the repo's own evals make.)
+    via: "be_proxy"
+    gbrain_url: "http://127.0.0.1:8210"
+    top_k: 10                     # only honoured when via = gbrain_direct
+
+  timeouts_s:
+    request: 120                  # ingest / search
+    chat_turn: 300                # one full agentic answer (SSE)
+    login: 30
+
+  ingest:
+    async: false                  # false = synchronous 201 (simplest to gate on)
+    concurrency: 2                # parallel uploads (be gentle with the sidecar)
+    poll_interval_s: 3            # async status polling
+    max_wait_s: 600               # per-document ceiling before giving up
+
+  retries:
+    max_attempts: 3
+    backoff_s: 2                  # exponential base (2, 4, 8 …)
+
+evaluation:
+  # full        → retrieval metrics + generated answer + citations (drives the
+  #               chat turn; needs the LLM stack).
+  # retrieval_only → only /search (fast; no answer generation).
+  mode: "full"
+
+  datasets:                       # which to prepare/ingest/evaluate
+    - financebench
+    - beir_scifact
+    - beir_fiqa
+    - jaquad
+    - custom
+
+  limits:
+    # Cap the work for a smoke run; null = everything. Documents are capped
+    # independently of questions so a BEIR corpus can be sub-sampled.
+    max_questions_per_dataset: 100
+    max_documents_per_dataset: 200
+
+  answer:
+    # Exact Match normalization (SQuAD-style: lowercase, strip punctuation/articles).
+    normalize_exact_match: true
+    # token-F1 threshold above which an answer counts as "accurate".
+    accuracy_f1_threshold: 0.5
+    # Optional embedding model for Semantic Similarity. EMPTY = skip it and use
+    # token-F1 (keeps the framework offline-safe). Requires sentence-transformers.
+    semantic_model: ""
+    # Answer text is taken from the streamed message; clip for storage/metrics.
+    max_answer_chars: 4000
+
+  retrieval_scoring:
+    # Metrics are computed at DOCUMENT level (chunks aggregated to their
+    # document_id, first occurrence = the document's rank) — matching how
+    # FinanceBench / JaQuAD / BEIR relevance is annotated.
+    k_values: [5, 10]
+    primary_k: 5                  # for Precision@k / the headline hit-rate
+
+  latency:
+    # Percentiles reported for retrieval / generation / total latency.
+    percentiles: [50, 95, 99]
+
+  failure_analysis:
+    # A question is a FAILURE when it errored, retrieval missed the relevant doc,
+    # or the answer F1 < evaluation.answer.accuracy_f1_threshold. Classification is
+    # priority-ordered; the hallucination heuristic uses the threshold below.
+    hallucination_max_f1: 0.2     # substantive answer + no citation + F1 below this → "Hallucination"
+
+  chunk_analysis:
+    enabled: true
+    # duplicate ratio + average size are OBSERVED via retrieved chunks
+    # (retrieval_debug.csv); chunk COUNT per document is exact (ingest manifest).
+    normalize_duplicates: true
+
+  report:
+    top_n_success: 20             # "Top Improvements" table size
+    top_n_failure: 20             # "Top Failures" table size
+    max_document_rows: 100        # per-document table cap in the report
+    # thresholds the auto-generated Recommendations section flags against
+    recommendation:
+      retrieval_hit_floor: 0.7
+      citation_floor: 0.7
+      answer_floor: 0.6
+      p95_latency_ceiling_ms: 20000
+
+# HuggingFace dataset coordinates + language tags (all overridable).
+datasets:
+  financebench:
+    hf_id: "PatronusAI/financebench"
+    language: "en"
+    # FinanceBench ships question + doc_name + evidence page; source PDFs come
+    # from the companion repo snapshot when available (see download_datasets.py).
+    source_repo: "patronus-ai/financebench"
+  beir_scifact:
+    hf_id: "BeIR/scifact"
+    qrels_id: "BeIR/scifact-qrels"
+    language: "en"
+    split: "test"
+  beir_fiqa:
+    hf_id: "BeIR/fiqa"
+    qrels_id: "BeIR/fiqa-qrels"
+    language: "en"
+    split: "test"
+  jaquad:
+    hf_id: "SkelterLabsInc/JaQuAD"
+    language: "ja"
+    split: "validation"          # train is gated on some mirrors; validation is open
+  custom:
+    language: "en"               # default tag for user docs; per-file override in questions.jsonl
+
+paths:
+  datasets_dir: "evaluation/datasets"
+  outputs_dir: "evaluation/outputs"
+  reports_dir: "evaluation/reports"
+  logs_dir: "evaluation/logs"
+  questions_csv: "evaluation/questions.csv"
+  ingest_manifest: "evaluation/outputs/ingest_manifest.csv"
+  results_csv: "evaluation/outputs/results.csv"
+  metrics_csv: "evaluation/outputs/metrics.csv"
+  metrics_json: "evaluation/outputs/metrics.json"
+  # additive analysis outputs (improvement pass)
+  retrieval_debug_csv: "evaluation/outputs/retrieval_debug.csv"
+  document_metrics_csv: "evaluation/outputs/document_metrics.csv"
+  failure_analysis_csv: "evaluation/outputs/failure_analysis.csv"
+  chunk_statistics_csv: "evaluation/outputs/chunk_statistics.csv"
+
+logging:
+  level: "INFO"                   # DEBUG | INFO | WARNING | ERROR
+  to_file: true

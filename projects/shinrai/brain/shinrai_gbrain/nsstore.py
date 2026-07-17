@@ -76,6 +76,31 @@ class ChunkRow:
     page_start: int
     page_end: int
     bbox: list[float] | None
+    # Document-first RAG (Stage 4): the deterministic heading section this chunk
+    # belongs to. section_id is document-local (e.g. "s3"); section_path is the
+    # denormalized display/citation trail. Both NULL for pre-migration chunks,
+    # table rows, and unstructured formats — identical behavior when absent.
+    section_id: str | None = None
+    section_path: str | None = None
+
+
+@dataclass
+class SectionRow:
+    """One node of a document's heading tree (Stage 4). Document-local
+    ``section_id`` + ``parent_id``; ``char_start``/``char_end`` are NESTED
+    (a parent spans its children) — the primitive Stage 5 parent-expansion and
+    section-scoped retrieval build on. No bbox: a section is prose scoping,
+    never a rectangle (TRUST law)."""
+
+    section_id: str
+    parent_id: str | None
+    level: int
+    heading: str
+    section_path: str
+    char_start: int
+    char_end: int
+    page_start: int | None = None
+    page_end: int | None = None
 
 
 @dataclass
@@ -122,13 +147,34 @@ CREATE TABLE IF NOT EXISTS chunks (
     page_start    INTEGER NOT NULL DEFAULT 1,
     page_end      INTEGER NOT NULL DEFAULT 1,
     bbox          TEXT,
+    section_id    TEXT,
+    section_path  TEXT,
     emb           BLOB
 );
 CREATE INDEX IF NOT EXISTS chunks_by_doc ON chunks (document_id, chunk_index);
+-- NB: the (document_id, section_id) index is created in _migrate_section_columns,
+-- AFTER the section_id column is guaranteed present — a pre-Stage-4 file only
+-- grows that column at migration time, so indexing it here would crash on open.
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(
     wakati,
     content='chunks',
     content_rowid='id'
+);
+-- Document-first RAG (Stage 4): the deterministic heading tree per document.
+-- Separation stays by construction (it lives in the ns-engraved file); NULL
+-- sections for pre-migration / unstructured docs = identical behavior.
+CREATE TABLE IF NOT EXISTS sections (
+    document_id  TEXT NOT NULL REFERENCES documents(document_id) ON DELETE CASCADE,
+    section_id   TEXT NOT NULL,
+    parent_id    TEXT,
+    level        INTEGER NOT NULL DEFAULT 1,
+    heading      TEXT NOT NULL DEFAULT '',
+    section_path TEXT NOT NULL DEFAULT '',
+    char_start   INTEGER NOT NULL DEFAULT 0,
+    char_end     INTEGER NOT NULL DEFAULT 0,
+    page_start   INTEGER,
+    page_end     INTEGER,
+    PRIMARY KEY (document_id, section_id)
 );
 """
 
@@ -211,19 +257,42 @@ class NsStore:
         with _ns_locks_guard:
             self._lock = _ns_locks.setdefault(self.path, threading.Lock())
         self._conn = sqlite3.connect(self.path, check_same_thread=False)
-        self._conn.execute("PRAGMA journal_mode = WAL")
-        self._conn.execute("PRAGMA foreign_keys = ON")
         # Single-writer is SQLite's one real ceiling (DB deep-research 2026-06-15
         # confirmed STAY-ON-SQLITE for SHINRAI's air-gapped per-ns profile). busy_timeout
         # makes a reader/WAL-checkpoint contend-then-wait instead of raising SQLITE_BUSY —
         # matches the Core BE (shinraiDb.ts). Read-dominant RAG load covers the per-ns write mix.
-        self._conn.execute("PRAGMA busy_timeout = 5000")
+        # It MUST be set FIRST: the WAL-mode switch + schema pragmas below also take a
+        # lock, so without a busy_timeout in effect a concurrent open (grounding +
+        # memory-recall fire together) raises "database is locked" immediately. Env-
+        # tunable for slow/CPU boxes where an index write holds the lock longer.
+        busy_ms = int(os.environ.get("SHINRAI_GBRAIN_BUSY_TIMEOUT_MS", "15000") or "15000")
+        self._conn.execute(f"PRAGMA busy_timeout = {busy_ms}")
+        self._conn.execute("PRAGMA journal_mode = WAL")
+        self._conn.execute("PRAGMA foreign_keys = ON")
         with self._lock, self._conn:
             self._conn.executescript(_SCHEMA)
             self._conn.executescript(_MEM_SCHEMA)
             if graph_enabled():
                 self._conn.executescript(_GRAPH_SCHEMA)
+            self._migrate_section_columns()
             self._verify_engraving()
+
+    def _migrate_section_columns(self) -> None:
+        """Additive migration (Stage 4): a pre-Stage-4 ns file already has a
+        ``chunks`` table, so ``CREATE TABLE IF NOT EXISTS`` above skipped the new
+        ``section_id``/``section_path`` columns. Add them here — idempotent
+        (checked against PRAGMA), a no-op for freshly-created files. The
+        ``sections`` table itself is created by the schema (IF NOT EXISTS)."""
+        cols = {row[1] for row in self._conn.execute("PRAGMA table_info(chunks)").fetchall()}
+        if "section_id" not in cols:
+            self._conn.execute("ALTER TABLE chunks ADD COLUMN section_id TEXT")
+        if "section_path" not in cols:
+            self._conn.execute("ALTER TABLE chunks ADD COLUMN section_path TEXT")
+        # Safe now: section_id is guaranteed to exist (new file via CREATE, old
+        # file via the ALTER above).
+        self._conn.execute(
+            "CREATE INDEX IF NOT EXISTS chunks_by_section ON chunks (document_id, section_id)"
+        )
 
     # ── ns engraving (file-swap defense) ─────────────────────────────────────
     def _verify_engraving(self) -> None:
@@ -292,11 +361,15 @@ class NsStore:
         rows: list[ChunkRow],
         embeddings: np.ndarray | None,
         wakati_texts: list[str],
+        sections: list[SectionRow] | None = None,
     ) -> int:
         """Transactional idempotent re-index: the old document's rows (and
-        their FTS entries) vanish and the new set lands, or nothing changes.
-        ``embeddings`` row-aligns with ``rows`` (None = index without vectors
-        is NOT allowed — the caller 503s honestly before reaching here)."""
+        their FTS entries + section tree) vanish and the new set lands, or
+        nothing changes. ``embeddings`` row-aligns with ``rows`` (None = index
+        without vectors is NOT allowed — the caller 503s honestly before
+        reaching here). ``sections`` is additive (Stage 4): None/[] simply
+        stores no section tree, and chunks keep whatever section_id they carry
+        (typically None) — pre-Stage-4 behavior exactly."""
         if embeddings is None or embeddings.shape[0] != len(rows):
             raise ValueError("embeddings must row-align with chunks (honest-fail upstream)")
         if len(wakati_texts) != len(rows):
@@ -316,7 +389,8 @@ class NsStore:
                 cur = self._conn.execute(
                     "INSERT INTO chunks (chunk_id, document_id, chunk_index, evidence_type,"
                     " table_index, content, wakati, char_start, char_end, page_start, page_end,"
-                    " bbox, emb) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    " bbox, section_id, section_path, emb)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (
                         r.chunk_id,
                         document_id,
@@ -330,12 +404,32 @@ class NsStore:
                         r.page_start,
                         r.page_end,
                         json.dumps(r.bbox) if r.bbox is not None else None,
+                        r.section_id,
+                        r.section_path,
                         emb_blob,
                     ),
                 )
                 self._conn.execute(
                     "INSERT INTO chunks_fts (rowid, wakati) VALUES (?, ?)",
                     (cur.lastrowid, wakati_texts[i]),
+                )
+            for s in sections or []:
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO sections (document_id, section_id, parent_id, level,"
+                    " heading, section_path, char_start, char_end, page_start, page_end)"
+                    " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        document_id,
+                        s.section_id,
+                        s.parent_id,
+                        s.level,
+                        s.heading,
+                        s.section_path,
+                        s.char_start,
+                        s.char_end,
+                        s.page_start,
+                        s.page_end,
+                    ),
                 )
         return len(rows)
 
@@ -350,6 +444,7 @@ class NsStore:
                 (rowid, wak),
             )
         self._conn.execute("DELETE FROM chunks WHERE document_id = ?", (document_id,))
+        self._conn.execute("DELETE FROM sections WHERE document_id = ?", (document_id,))
         cur = self._conn.execute("DELETE FROM documents WHERE document_id = ?", (document_id,))
         return cur.rowcount
 
@@ -359,39 +454,60 @@ class NsStore:
 
     # ── retrieval primitives ─────────────────────────────────────────────────
     def bm25_top(
-        self, match_expr: str, limit: int, document_id: str | None = None
+        self,
+        match_expr: str,
+        limit: int,
+        document_id: str | None = None,
+        char_range: tuple[int, int] | None = None,
     ) -> list[tuple[int, float]]:
         """(rowid, bm25_rank) best-first. bm25() is lower-is-better; we return
-        it as-is — RRF consumes RANKS, never raw scores."""
+        it as-is — RRF consumes RANKS, never raw scores. ``char_range`` (Stage 5
+        section scope) restricts to prose chunks whose char_start is in
+        [lo, hi) — the section's nested span, so a parent scope includes its
+        subsections."""
         if not match_expr:
             return []
-        if document_id is None:
-            sql = (
-                "SELECT f.rowid, bm25(chunks_fts) AS r FROM chunks_fts f"
-                " WHERE chunks_fts MATCH ? ORDER BY r LIMIT ?"
-            )
-            params: tuple = (match_expr, limit)
-        else:
-            sql = (
-                "SELECT f.rowid, bm25(chunks_fts) AS r FROM chunks_fts f"
-                " JOIN chunks c ON c.id = f.rowid"
-                " WHERE chunks_fts MATCH ? AND c.document_id = ? ORDER BY r LIMIT ?"
-            )
-            params = (match_expr, document_id, limit)
+        where = ["chunks_fts MATCH ?"]
+        params: list = [match_expr]
+        need_join = document_id is not None or char_range is not None
+        joins = " JOIN chunks c ON c.id = f.rowid" if need_join else ""
+        if document_id is not None:
+            where.append("c.document_id = ?")
+            params.append(document_id)
+        if char_range is not None:
+            where.append("c.evidence_type = 'chunk'")
+            where.append("c.char_start >= ?")
+            where.append("c.char_start < ?")
+            params.extend([char_range[0], char_range[1]])
+        sql = (
+            f"SELECT f.rowid, bm25(chunks_fts) AS r FROM chunks_fts f{joins}"
+            f" WHERE {' AND '.join(where)} ORDER BY r LIMIT ?"
+        )
+        params.append(limit)
         with self._lock:
             return [(int(a), float(b)) for a, b in self._conn.execute(sql, params).fetchall()]
 
     def dense_top(
-        self, query_vec: np.ndarray, limit: int, document_id: str | None = None
+        self,
+        query_vec: np.ndarray,
+        limit: int,
+        document_id: str | None = None,
+        char_range: tuple[int, int] | None = None,
     ) -> list[tuple[int, float]]:
         """(rowid, cosine) best-first via brute-force dot (vectors stored
-        L2-normalized; the query vec is normalized by the caller)."""
-        if document_id is None:
-            sql = "SELECT id, emb FROM chunks WHERE emb IS NOT NULL"
-            params: tuple = ()
-        else:
-            sql = "SELECT id, emb FROM chunks WHERE emb IS NOT NULL AND document_id = ?"
-            params = (document_id,)
+        L2-normalized; the query vec is normalized by the caller). ``char_range``
+        (Stage 5 section scope) restricts to prose chunks in [lo, hi)."""
+        clauses = ["emb IS NOT NULL"]
+        params: list = []
+        if document_id is not None:
+            clauses.append("document_id = ?")
+            params.append(document_id)
+        if char_range is not None:
+            clauses.append("evidence_type = 'chunk'")
+            clauses.append("char_start >= ?")
+            clauses.append("char_start < ?")
+            params.extend([char_range[0], char_range[1]])
+        sql = "SELECT id, emb FROM chunks WHERE " + " AND ".join(clauses)
         with self._lock:
             rows = self._conn.execute(sql, params).fetchall()
         if not rows:
@@ -410,7 +526,8 @@ class NsStore:
             rows = self._conn.execute(
                 f"""SELECT c.id, c.chunk_id, c.document_id, d.title, c.chunk_index,
                            c.evidence_type, c.table_index, c.content, c.char_start,
-                           c.char_end, c.page_start, c.page_end, c.bbox
+                           c.char_end, c.page_start, c.page_end, c.bbox,
+                           c.section_id, c.section_path
                     FROM chunks c JOIN documents d ON d.document_id = c.document_id
                     WHERE c.id IN ({qmarks})""",
                 rowids,
@@ -430,8 +547,75 @@ class NsStore:
                 page_start=int(r[10]),
                 page_end=int(r[11]),
                 bbox=json.loads(r[12]) if r[12] is not None else None,
+                section_id=r[13],
+                section_path=r[14],
             )
         return out
+
+    def sections_for_document(self, document_id: str) -> list[SectionRow]:
+        """The heading tree of one document, reading order (by char_start).
+        Empty for pre-migration / unstructured documents. Powers Stage-5
+        parent expansion + section-scoped retrieval; ns-confined by
+        construction."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT section_id, parent_id, level, heading, section_path,"
+                " char_start, char_end, page_start, page_end FROM sections"
+                " WHERE document_id = ? ORDER BY char_start, section_id",
+                (document_id,),
+            ).fetchall()
+        return [
+            SectionRow(
+                section_id=r[0],
+                parent_id=r[1],
+                level=int(r[2]),
+                heading=r[3],
+                section_path=r[4],
+                char_start=int(r[5]),
+                char_end=int(r[6]),
+                page_start=int(r[7]) if r[7] is not None else None,
+                page_end=int(r[8]) if r[8] is not None else None,
+            )
+            for r in rows
+        ]
+
+    def fetch_section(self, document_id: str, section_id: str) -> SectionRow | None:
+        """One section by id (Stage 5 — section-scope resolution + parent
+        expansion). ``char_start``/``char_end`` are the NESTED span, so scoping
+        or expanding to a section covers its subsections."""
+        with self._lock:
+            r = self._conn.execute(
+                "SELECT section_id, parent_id, level, heading, section_path,"
+                " char_start, char_end, page_start, page_end FROM sections"
+                " WHERE document_id = ? AND section_id = ?",
+                (document_id, section_id),
+            ).fetchone()
+        if r is None:
+            return None
+        return SectionRow(
+            section_id=r[0],
+            parent_id=r[1],
+            level=int(r[2]),
+            heading=r[3],
+            section_path=r[4],
+            char_start=int(r[5]),
+            char_end=int(r[6]),
+            page_start=int(r[7]) if r[7] is not None else None,
+            page_end=int(r[8]) if r[8] is not None else None,
+        )
+
+    def chunks_in_range(self, document_id: str, lo: int, hi: int) -> list[str]:
+        """Prose chunk contents whose char_start is in [lo, hi), reading order —
+        the text of a section (+ its subsections) for parent expansion. Tables
+        (char_start 0, no section) are excluded. ns-confined by construction."""
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT content FROM chunks WHERE document_id = ?"
+                " AND evidence_type = 'chunk' AND char_start >= ? AND char_start < ?"
+                " ORDER BY char_start, chunk_index",
+                (document_id, lo, hi),
+            ).fetchall()
+        return [r[0] for r in rows]
 
     def chunks_for_document(self, document_id: str) -> list[str]:
         """The extracted-text spine for one document — every chunk's ``content``

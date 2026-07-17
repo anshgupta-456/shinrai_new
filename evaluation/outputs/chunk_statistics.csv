@@ -1,0 +1,7 @@
+scope,n_documents,n_distinct_retrieved_chunks,avg_chunk_size,median_chunk_size,avg_chunks_per_document,median_chunks_per_document,total_chunks,duplicate_chunk_ratio,avg_retrieved_chunk_length,avg_chunk_overlap_chars
+overall,534,961,763.5,882,2.34,2.0,1250,0.001,763.5,0.0
+beir_fiqa,237,349,781.5,825,1.58,1,375,0.0,781.5,0.0
+beir_scifact,200,396,745.2,974.5,2.96,3.0,592,0.0,745.2,0.0
+custom,1,0,,,1.0,1,1,,,
+financebench,53,199,898.7,983,4.51,4,239,0.005,898.7,0.0
+jaquad,43,131,764.4,939,1.0,1,43,0.0,764.4,0.0

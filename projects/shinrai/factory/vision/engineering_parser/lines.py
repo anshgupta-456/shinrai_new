@@ -22,6 +22,8 @@ class LineSegment:
     x1: float
     y1: float
     orientation: str  # horizontal | vertical | diagonal
+    page: int = 1
+    view_id: str | None = None
 
 
 @dataclass
@@ -38,7 +40,7 @@ def _orientation(dx: float, dy: float) -> str:
     return "diagonal"
 
 
-def detect_lines(image_path: Path | None, *, max_segments: int = 64) -> LineParseResult:
+def detect_lines(image_path: Path | None, *, max_segments: int = 64, page: int = 1) -> LineParseResult:
     """Detect coarse line segments via run-length edge clustering."""
     if Image is None or np is None or image_path is None or not image_path.is_file():
         return LineParseResult(segments=[], view_frame_count=0)
@@ -66,6 +68,8 @@ def detect_lines(image_path: Path | None, *, max_segments: int = 64) -> LinePars
                             x1=float(prev),
                             y1=float(row),
                             orientation="horizontal",
+                            page=page,
+                            view_id=f"page-{page}",
                         )
                     )
                 start = c
@@ -78,6 +82,8 @@ def detect_lines(image_path: Path | None, *, max_segments: int = 64) -> LinePars
                     x1=float(prev),
                     y1=float(row),
                     orientation="horizontal",
+                    page=page,
+                    view_id=f"page-{page}",
                 )
             )
 
@@ -99,6 +105,8 @@ def detect_lines(image_path: Path | None, *, max_segments: int = 64) -> LinePars
                             x1=float(col),
                             y1=float(prev),
                             orientation="vertical",
+                            page=page,
+                            view_id=f"page-{page}",
                         )
                     )
                 start = r
@@ -111,6 +119,8 @@ def detect_lines(image_path: Path | None, *, max_segments: int = 64) -> LinePars
                     x1=float(col),
                     y1=float(prev),
                     orientation="vertical",
+                    page=page,
+                    view_id=f"page-{page}",
                 )
             )
 

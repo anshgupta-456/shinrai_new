@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "product": "factory",
+  "display_name": "SHINRAI Factory",
+  "surfaces": ["FE", "BE", "AI", "Docs-Infra"],
+  "shared_platform": true,
+  "product_specific_ai": [
+    "cad-kernel",
+    "vision",
+    "factory-api",
+    "compile",
+    "render",
+    "evaluation"
+  ]
+}

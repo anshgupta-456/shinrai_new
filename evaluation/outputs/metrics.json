@@ -1,0 +1,160 @@
+{
+  "scopes": {
+    "overall": {
+      "exact_match": 0.0,
+      "token_f1": 0.1171,
+      "answer_accuracy": 0.025,
+      "recall@5": 0.9305,
+      "recall@10": 0.9419,
+      "precision@5": 0.2355,
+      "mrr": 0.8885,
+      "hit_rate": 0.9625,
+      "citation_accuracy": 0.9719,
+      "avg_retrieval_latency_ms": 546.2699,
+      "avg_generation_latency_ms": 1779.5229,
+      "avg_total_latency_ms": 10360.0756,
+      "retrieval_latency_p50_ms": 513.28,
+      "retrieval_latency_p95_ms": 687.42,
+      "retrieval_latency_p99_ms": 1343.37,
+      "generation_latency_p50_ms": 945.91,
+      "generation_latency_p95_ms": 5581.28,
+      "generation_latency_p99_ms": 7147.03,
+      "total_latency_p50_ms": 7744.25,
+      "total_latency_p95_ms": 16933.21,
+      "total_latency_p99_ms": 21366.52,
+      "p95_total_latency_ms": 16933.21,
+      "counts": {
+        "n": 400,
+        "n_answer": 200,
+        "n_retrieval": 400,
+        "n_citation": 392
+      }
+    },
+    "financebench": {
+      "exact_match": 0.0,
+      "token_f1": 0.1221,
+      "answer_accuracy": 0.03,
+      "recall@5": 0.98,
+      "recall@10": 0.99,
+      "precision@5": 0.196,
+      "mrr": 0.8653,
+      "hit_rate": 0.98,
+      "citation_accuracy": 0.9891,
+      "avg_retrieval_latency_ms": 536.3908,
+      "avg_generation_latency_ms": 2248.1834,
+      "avg_total_latency_ms": 12438.5212,
+      "retrieval_latency_p50_ms": 520.1,
+      "retrieval_latency_p95_ms": 658.89,
+      "retrieval_latency_p99_ms": 891.37,
+      "generation_latency_p50_ms": 1511.78,
+      "generation_latency_p95_ms": 5581.28,
+      "generation_latency_p99_ms": 7431.58,
+      "total_latency_p50_ms": 12737.61,
+      "total_latency_p95_ms": 19415.21,
+      "total_latency_p99_ms": 29219.01,
+      "p95_total_latency_ms": 19415.21,
+      "counts": {
+        "n": 100,
+        "n_answer": 100,
+        "n_retrieval": 100,
+        "n_citation": 92
+      }
+    },
+    "beir_scifact": {
+      "recall@5": 0.96,
+      "recall@10": 0.96,
+      "precision@5": 0.212,
+      "mrr": 0.8733,
+      "hit_rate": 0.96,
+      "citation_accuracy": 0.96,
+      "avg_retrieval_latency_ms": 559.0853,
+      "avg_generation_latency_ms": 1167.0763,
+      "avg_total_latency_ms": 7789.0204,
+      "retrieval_latency_p50_ms": 494.31,
+      "retrieval_latency_p95_ms": 811.22,
+      "retrieval_latency_p99_ms": 1367.85,
+      "generation_latency_p50_ms": 852.7,
+      "generation_latency_p95_ms": 4181.14,
+      "generation_latency_p99_ms": 4766.34,
+      "total_latency_p50_ms": 7462.75,
+      "total_latency_p95_ms": 12171.62,
+      "total_latency_p99_ms": 13345.49,
+      "p95_total_latency_ms": 12171.62,
+      "counts": {
+        "n": 100,
+        "n_retrieval": 100,
+        "n_citation": 100
+      }
+    },
+    "beir_fiqa": {
+      "recall@5": 0.7822,
+      "recall@10": 0.8175,
+      "precision@5": 0.334,
+      "mrr": 0.8454,
+      "hit_rate": 0.91,
+      "citation_accuracy": 0.94,
+      "avg_retrieval_latency_ms": 508.5701,
+      "avg_generation_latency_ms": 3278.6703,
+      "avg_total_latency_ms": 14897.4576,
+      "retrieval_latency_p50_ms": 478.66,
+      "retrieval_latency_p95_ms": 608.84,
+      "retrieval_latency_p99_ms": 1374.23,
+      "generation_latency_p50_ms": 2776.75,
+      "generation_latency_p95_ms": 5977.07,
+      "generation_latency_p99_ms": 7724.58,
+      "total_latency_p50_ms": 11045.22,
+      "total_latency_p95_ms": 14754.84,
+      "total_latency_p99_ms": 248310.53,
+      "p95_total_latency_ms": 14754.84,
+      "counts": {
+        "n": 100,
+        "n_retrieval": 100,
+        "n_citation": 100
+      }
+    },
+    "jaquad": {
+      "exact_match": 0.0,
+      "token_f1": 0.1122,
+      "answer_accuracy": 0.02,
+      "recall@5": 1.0,
+      "recall@10": 1.0,
+      "precision@5": 0.2,
+      "mrr": 0.97,
+      "hit_rate": 1.0,
+      "citation_accuracy": 1.0,
+      "avg_retrieval_latency_ms": 581.0334,
+      "avg_generation_latency_ms": 424.1615,
+      "avg_total_latency_ms": 6315.3033,
+      "retrieval_latency_p50_ms": 569.4,
+      "retrieval_latency_p95_ms": 687.42,
+      "retrieval_latency_p99_ms": 852.58,
+      "generation_latency_p50_ms": 351.07,
+      "generation_latency_p95_ms": 1042.8,
+      "generation_latency_p99_ms": 1555.18,
+      "total_latency_p50_ms": 6264.82,
+      "total_latency_p95_ms": 7480.07,
+      "total_latency_p99_ms": 8197.08,
+      "p95_total_latency_ms": 7480.07,
+      "counts": {
+        "n": 100,
+        "n_answer": 100,
+        "n_retrieval": 100,
+        "n_citation": 100
+      }
+    }
+  },
+  "config": {
+    "f1_threshold": 0.5,
+    "k_values": [
+      5,
+      10
+    ],
+    "primary_k": 5,
+    "percentiles": [
+      50,
+      95,
+      99
+    ],
+    "semantic_enabled": false
+  }
+}

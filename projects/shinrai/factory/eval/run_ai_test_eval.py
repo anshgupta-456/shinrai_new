@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# DEPRECATED: superseded by SHINRAI Benchmark Suite v2
+# (projects/shinrai/factory/benchmark/ -- see docs/MIGRATION.md). This script still
+# works and v2 imports its scoring math; prefer `ops/ws-factory-bench-v2.sh` for new
+# runs. Kept for back-compat with existing ops call-sites.
 """FACTORY AIテストデータ eval — customer PDF tiers → SketchIR → verify → 3D CAD.
 
 Runs the engineer workflow on real manufacturing PDFs (簡単/普通/複雑):
@@ -20,6 +24,7 @@ import json
 import os
 import sys
 import time
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -36,19 +41,38 @@ from factory_kernel.document_context import parse_document_context, score_page_f
 from factory_kernel.emit_openscad import emit_openscad  # noqa: E402
 from factory_kernel.ir import parse_sketch_ir  # noqa: E402
 from factory_kernel.verify import verify_sketch_ir  # noqa: E402
+from factory_model_policy import (  # noqa: E402
+    model_pool_decision,
+    model_pool_turns,
+    normalize_model_key,
+)
 
 try:
     from factory_pipeline import run_factory_fugu_pipeline  # noqa: E402
 except ImportError:
     run_factory_fugu_pipeline = None  # type: ignore[misc, assignment]
 
-VISION_BACKENDS = ("gemma", "ernie", "genie", "qwen9b")
+VISION_BACKENDS = (
+    "production",
+    "gemma",
+    "gemma26b",
+    "gemma12b",
+    "supernova7b",
+    "ernie",
+    "genie",
+    "qwen9b",
+)
 
 
 def _backend_url(backend: str) -> str | None:
-    b = backend.strip().lower()
-    if b == "gemma":
+    b = normalize_model_key(backend)
+    if b == "gemma26b":
         return os.environ.get("FACTORY_GENIUS_URL")
+    if b in ("gemma12b", "supernova7b"):
+        from factory_model_policy import model_spec
+
+        spec = model_spec(b)
+        return os.environ.get(spec.url_env, spec.default_url)
     if b == "qwen9b":
         return os.environ.get("FACTORY_QWEN9B_VL_URL", "http://127.0.0.1:8009/v1")
     if b == "ernie":
@@ -60,7 +84,9 @@ def _backend_url(backend: str) -> str | None:
 
 def _apply_vision_backend(backend: str) -> str | None:
     """Set FACTORY_VISION_BACKEND for this process; return vision URL for hybrid eval."""
-    os.environ["FACTORY_VISION_BACKEND"] = backend.strip().lower()
+    if backend == "production":
+        return None
+    os.environ["FACTORY_VISION_BACKEND"] = normalize_model_key(backend)
     return _backend_url(backend)
 
 
@@ -72,19 +98,22 @@ def _load_manifest(dataset: Path) -> dict[str, Any]:
 
 
 def _render_pdf_local(pdf: Path, out_dir: Path, *, dpi: int = 200, max_pages: int = 8) -> list[Path]:
-    import fitz  # type: ignore[import-untyped]
+    import pypdfium2 as pdfium  # type: ignore[import-untyped]
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    doc = fitz.open(pdf)
+    doc = pdfium.PdfDocument(pdf.read_bytes())
     paths: list[Path] = []
-    scale = dpi / 72.0
-    for i in range(min(doc.page_count, max_pages)):
-        page = doc[i]
-        pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
-        out = out_dir / f"{pdf.stem}-page{i + 1}.png"
-        pix.save(str(out))
-        paths.append(out)
-    doc.close()
+    try:
+        scale = dpi / 72.0
+        for i in range(min(len(doc), max_pages)):
+            page = doc[i]
+            bitmap = page.render(scale=scale)
+            image = bitmap.to_pil().convert("RGB")
+            out = out_dir / f"{pdf.stem}-page{i + 1}.png"
+            image.save(str(out), format="PNG")
+            paths.append(out)
+    finally:
+        doc.close()
     return paths
 
 
@@ -148,6 +177,85 @@ def _status_label(result: Any, report: Any | None) -> str:
     if report and not report.ok:
         return "verify_failed"
     return "failed"
+
+
+def geometry_honesty(job: dict[str, Any], sample: dict[str, Any]) -> dict[str, Any]:
+    """Score manufacturing truth; a false-ready job is always a release failure."""
+    reasons: list[str] = []
+    ir = job.get("ir") if isinstance(job.get("ir"), dict) else {}
+    meta = ir.get("metadata") if isinstance(ir.get("metadata"), dict) else {}
+    verify = job.get("verify_report") if isinstance(job.get("verify_report"), dict) else {}
+    expected = sample.get("expected_geometry") if isinstance(sample.get("expected_geometry"), dict) else {}
+    expected_family = sample.get("expected_family") or expected.get("family")
+    actual_family = verify.get("part_family")
+    if expected_family and actual_family and str(expected_family) != str(actual_family):
+        reasons.append("wrong_part_family")
+
+    ops = [op for op in (ir.get("ops") or []) if isinstance(op, dict)]
+    op_kinds = {str(op.get("kind") or "") for op in ops}
+    formed_expected = str(expected_family or "").lower() in {"hopper", "tray", "l_profile", "sheet_metal_bend"}
+    formed_actual = bool(op_kinds & {"sheet_bend", "loft", "sheet_tray"})
+    if formed_expected and not formed_actual:
+        reasons.append("formed_part_flat_or_missing")
+
+    expected_holes = expected.get("hole_count")
+    actual_holes = len([f for f in (ir.get("features") or []) if isinstance(f, dict) and f.get("kind") == "hole"])
+    if isinstance(expected_holes, int) and actual_holes != expected_holes:
+        reasons.append("hole_count_mismatch")
+    expected_centers = expected.get("hole_centers_mm")
+    if isinstance(expected_centers, list):
+        actual_centers = [
+            f.get("center")
+            for f in (ir.get("features") or [])
+            if isinstance(f, dict) and f.get("kind") == "hole" and isinstance(f.get("center"), list)
+        ]
+        if len(actual_centers) != len(expected_centers) or any(
+            abs(float(actual[i]) - float(want[i])) > 0.5
+            for actual, want in zip(actual_centers, expected_centers)
+            for i in (0, 1)
+        ):
+            reasons.append("hole_layout_mismatch")
+    if "multi_part_drawing" in (job.get("blocking_clarify_codes") or []) or (
+        len(ir.get("parts") or []) > 1 and not ir.get("selected_part_id")
+    ):
+        reasons.append("unresolved_multi_part")
+    if float(verify.get("score") or 0) < 0.75:
+        reasons.append("low_verify_score")
+    if not job.get("step_available"):
+        reasons.append("missing_step")
+    if not job.get("dxf_available"):
+        reasons.append("missing_dxf")
+    if meta.get("fabricated_dimensions"):
+        reasons.append("fabricated_dimensions")
+    if meta.get("vision_degraded") or meta.get("ingest_degraded"):
+        reasons.append("degraded_extraction")
+    metrics = job.get("geometry_metrics") if isinstance(job.get("geometry_metrics"), dict) else {}
+    expected_bounds = expected.get("bounds_mm")
+    actual_bounds = metrics.get("bounds_mm")
+    if isinstance(expected_bounds, list):
+        if not isinstance(actual_bounds, list) or len(actual_bounds) != 3 or any(
+            abs(float(actual) - float(want)) > max(0.5, abs(float(want)) * 0.01)
+            for actual, want in zip(actual_bounds or [], expected_bounds)
+        ):
+            reasons.append("bounds_mismatch")
+    expected_volume = expected.get("volume_mm3")
+    actual_volume = metrics.get("volume_mm3")
+    if isinstance(expected_volume, (int, float)):
+        if not isinstance(actual_volume, (int, float)) or abs(actual_volume - expected_volume) > max(
+            1.0, abs(expected_volume) * 0.02
+        ):
+            reasons.append("volume_mismatch")
+    if job.get("readiness") != "quote_ready" or not job.get("quote_ready"):
+        reasons.append("not_quote_ready")
+
+    score = max(0.0, 1.0 - 0.18 * len(set(reasons)))
+    false_ready = bool(job.get("status") == "ready" and reasons)
+    return {
+        "score": round(score, 3),
+        "pass": not reasons,
+        "false_ready": false_ready,
+        "reasons": sorted(set(reasons)),
+    }
 
 
 async def eval_sample_hybrid(
@@ -317,26 +425,49 @@ async def eval_sample_api(
         job = resp.json()
         job_id = job["id"]
         deadline = time.monotonic() + timeout_s
+        st = "processing"
         while time.monotonic() < deadline:
-            g = await client.get(f"{factory_url.rstrip('/')}/jobs/{job_id}", headers=headers)
-            g.raise_for_status()
-            job = g.json()
+            for attempt in range(5):
+                try:
+                    g = await client.get(f"{factory_url.rstrip('/')}/jobs/{job_id}", headers=headers)
+                    g.raise_for_status()
+                    job = g.json()
+                    break
+                except (httpx.ReadError, httpx.ConnectError, httpx.RemoteProtocolError):
+                    if attempt >= 4:
+                        raise
+                    await asyncio.sleep(min(30, poll_s * (attempt + 1)))
             st = job.get("status")
             if st in {"ready", "failed", "needs_clarify"}:
                 break
             await asyncio.sleep(poll_s)
         verify = job.get("verify_report") or {}
         scad = job.get("scad") or ""
-        ok = st == "ready" and len(scad) >= 40
+        honesty = geometry_honesty(job, sample)
+        ok = bool(job.get("quote_ready")) and honesty["pass"] and len(scad) >= 40
         clarify_codes = [
             c.get("code") for c in (job.get("clarify") or []) if isinstance(c, dict)
         ]
+        ir = job.get("ir") or {}
+        meta = ir.get("metadata") if isinstance(ir, dict) else {}
+        meta = meta if isinstance(meta, dict) else {}
+        fugu = meta.get("fugu") if isinstance(meta.get("fugu"), dict) else {}
+        designer = meta.get("designer_brief") if isinstance(meta.get("designer_brief"), dict) else {}
+        qa = meta.get("qa_reverify") if isinstance(meta.get("qa_reverify"), dict) else {}
+        task_plan = meta.get("drawing_task_plan") if isinstance(meta.get("drawing_task_plan"), dict) else {}
+        task_rev = meta.get("task_reverify") if isinstance(meta.get("task_reverify"), dict) else {}
+        annotations = ir.get("annotations") if isinstance(ir, dict) else []
+        ann_n = len(annotations) if isinstance(annotations, list) else 0
         return {
             "id": sample_id,
             "tier": sample.get("tier"),
             "filename": sample.get("filename"),
+            "pages": sample.get("pages"),
             "ok": ok,
             "status": st,
+            "readiness": job.get("readiness"),
+            "quote_ready": bool(job.get("quote_ready")),
+            "geometry_honesty": honesty,
             "part_family": verify.get("part_family", "unknown"),
             "verify_score": verify.get("score", 0),
             "scad_bytes": len(scad),
@@ -344,8 +475,28 @@ async def eval_sample_api(
             "doc_pages": job.get("doc_pages"),
             "step_available": bool(job.get("step_available")),
             "dxf_available": bool(job.get("dxf_available")),
+            "artifact_state": job.get("artifact_state") or {},
+            "geometry_metrics": job.get("geometry_metrics") or {},
             "clarify_codes": clarify_codes,
             "has_spec_text": bool(job.get("spec_text")),
+            "document_kind": meta.get("document_kind"),
+            "annotation_count": ann_n,
+            "designer_summary": (designer.get("summary_en") or designer.get("summary_ja") or "")[:200],
+            "designer_page": designer.get("primary_geometry_page"),
+            "qa_reverify": qa,
+            "task_plan": {
+                "tasks_done": task_plan.get("tasks_done"),
+                "tasks_total": task_plan.get("tasks_total"),
+                "geometry_page": task_plan.get("geometry_page"),
+                "handwriting_notes": len(task_plan.get("handwriting_notes") or []),
+            },
+            "task_reverify": task_rev,
+            "pipeline": {
+                "pipeline_mode": fugu.get("pipeline_mode"),
+                "skipped_vlm": fugu.get("pipeline_a_skipped_vlm"),
+                "skipped_pixelrag": fugu.get("pipeline_a_skipped_pixelrag"),
+                "confidence": fugu.get("pipeline_a_confidence"),
+            },
             "notes": (job.get("errors") or [])[:5] + [f"clarify:{c}" for c in clarify_codes[:3]],
             "job_id": job_id,
             "elapsed_s": round(time.monotonic() - t0, 2),
@@ -360,12 +511,21 @@ def _tier_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
     summary: dict[str, Any] = {}
     for tier, rows in sorted(by_tier.items()):
         n = len(rows)
-        ready = sum(1 for r in rows if r.get("status") == "ready")
+        ready = sum(1 for r in rows if r.get("quote_ready") or r.get("ok"))
+        lifecycle_ready = sum(1 for r in rows if r.get("status") == "ready")
+        false_ready = sum(
+            1
+            for r in rows
+            if isinstance(r.get("geometry_honesty"), dict)
+            and r["geometry_honesty"].get("false_ready")
+        )
         clarify = sum(1 for r in rows if r.get("status") == "needs_clarify")
         failed = n - ready - clarify
         summary[tier] = {
             "total": n,
             "ready": ready,
+            "lifecycle_ready": lifecycle_ready,
+            "false_ready": false_ready,
             "needs_clarify": clarify,
             "failed": failed,
             "ready_rate": round(ready / n, 3) if n else 0.0,
@@ -374,8 +534,44 @@ def _tier_summary(results: list[dict[str, Any]]) -> dict[str, Any]:
             )
             if n
             else 0.0,
+            "avg_geometry_honesty": round(
+                sum(float((r.get("geometry_honesty") or {}).get("score") or 0) for r in rows) / n,
+                3,
+            )
+            if n
+            else 0.0,
         }
     return summary
+
+
+def _release_metadata() -> dict[str, Any]:
+    try:
+        sha = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"],
+            cwd=ROOT,
+            text=True,
+            timeout=5,
+        ).strip()
+    except Exception:
+        sha = os.environ.get("FACTORY_RELEASE_GIT_SHA", "unknown")
+    env_keys = (
+        "FACTORY_PIPELINE_MODE",
+        "FACTORY_DOC_LANE",
+        "FACTORY_VISION_BACKEND",
+        "FACTORY_PIPELINE_TIMEOUT",
+        "FACTORY_PIPELINE_A_MIN_CONF",
+        "FACTORY_QA_REQUIRED",
+        "FACTORY_PIXELRAG_MAX_PAGES",
+    )
+    return {
+        "git_sha": sha,
+        "model_hashes": {
+            key: value
+            for key, value in os.environ.items()
+            if key.startswith("FACTORY_MODEL_HASH_") and value
+        },
+        "effective_env": {key: os.environ.get(key) for key in env_keys},
+    }
 
 
 async def run_eval(args: argparse.Namespace) -> int:
@@ -395,11 +591,16 @@ async def run_eval(args: argparse.Namespace) -> int:
     work_dir.mkdir(parents=True, exist_ok=True)
 
     backends: list[str]
-    if args.abc:
+    if args.model_pool:
+        raw = args.backends or "gemma12b,supernova7b,gemma26b"
+        backends = [normalize_model_key(b) for b in raw.split(",") if b.strip()]
+    elif args.abc:
         raw = args.backends or "gemma,ernie,genie"
         backends = [b.strip().lower() for b in raw.split(",") if b.strip()]
     elif args.vision_backend:
         backends = [args.vision_backend.strip().lower()]
+    elif args.gate == "api":
+        backends = ["production"]
     else:
         backends = [os.environ.get("FACTORY_VISION_BACKEND", "gemma").strip().lower()]
 
@@ -440,6 +641,7 @@ async def run_eval(args: argparse.Namespace) -> int:
                     sample,
                     factory_url=args.factory_url,
                     tenant_id=args.tenant_id,
+                    timeout_s=float(args.api_timeout),
                 )
             else:
                 max_redo = args.max_redo
@@ -469,8 +671,14 @@ async def run_eval(args: argparse.Namespace) -> int:
             "vision_backend": backend,
             "dataset": str(dataset),
             "sample_count": len(results),
+            "release": _release_metadata(),
             "summary": _tier_summary(results),
             "results": results,
+            "model_pool_turns": model_pool_turns(
+                page_count=max((int(s.get("pages") or 1) for s in samples), default=1),
+                complexity="complex" if "complex" in {str(s.get("tier")) for s in samples} else "simple",
+                available=set(backends),
+            ),
         }
         out_name = "ai_test_report.json" if len(backends) == 1 else f"ai_test_report_{backend}.json"
         out_path = backend_dir / out_name
@@ -510,6 +718,36 @@ async def run_eval(args: argparse.Namespace) -> int:
             ready = sum(v.get("ready", 0) for v in summ.values())
             rate = ready / total if total else 0.0
             print(f"  {b}: {ready}/{total} ready ({rate:.1%})")
+        by_id: dict[str, list[dict[str, object]]] = {}
+        for backend in backends:
+            report_path = work_dir / backend / f"ai_test_report_{backend}.json"
+            if not report_path.is_file():
+                continue
+            for row in json.loads(report_path.read_text(encoding="utf-8")).get("results") or []:
+                by_id.setdefault(str(row.get("id")), []).append({**row, "model": backend})
+        consensus = [
+            {
+                "id": sample_id,
+                "models": rows,
+                "decision": model_pool_decision(rows, backends),
+            }
+            for sample_id, rows in sorted(by_id.items())
+        ]
+        pool_path = work_dir / "model_pool_consensus.json"
+        pool_path.write_text(
+            json.dumps(
+                {
+                    "requested_models": backends,
+                    "turn_order": model_pool_turns(page_count=2, complexity="complex", available=set(backends)),
+                    "samples": consensus,
+                },
+                indent=2,
+                ensure_ascii=False,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        print(f"=== model-pool consensus → {pool_path} ===")
 
     if args.require_ready_rate > 0:
         total = len(last_results)
@@ -518,6 +756,21 @@ async def run_eval(args: argparse.Namespace) -> int:
         if rate < args.require_ready_rate:
             print(f"FAIL ready_rate {rate:.2%} < {args.require_ready_rate:.2%}", file=sys.stderr)
             return 1
+    false_ready = sum(
+        1
+        for row in last_results
+        if isinstance(row.get("geometry_honesty"), dict)
+        and row["geometry_honesty"].get("false_ready")
+    )
+    if false_ready and not args.allow_false_ready:
+        print(f"FAIL false-ready/wrong-CAD jobs: {false_ready}", file=sys.stderr)
+        return 1
+    if args.require_terminal_count and len(last_results) != args.require_terminal_count:
+        print(
+            f"FAIL corpus coverage {len(last_results)} != {args.require_terminal_count}",
+            file=sys.stderr,
+        )
+        return 1
     return 0
 
 
@@ -545,8 +798,16 @@ def main() -> int:
         help="Doc markdown lane: pixelrag | qwen9b | unlimited-ocr | hybrid",
     )
     ap.add_argument("--max-redo", type=int, default=int(os.environ.get("FACTORY_VERIFY_MAX_REDO", "1")))
-    ap.add_argument("--local-render", action="store_true", help="Use PyMuPDF instead of ingest /render")
+    ap.add_argument("--local-render", action="store_true", help="Use local pypdfium2 rendering instead of ingest /render")
     ap.add_argument("--require-ready-rate", type=float, default=0.0)
+    ap.add_argument("--require-terminal-count", type=int, default=0)
+    ap.add_argument("--allow-false-ready", action="store_true")
+    ap.add_argument(
+        "--api-timeout",
+        type=float,
+        default=float(os.environ.get("FACTORY_PIPELINE_TIMEOUT", "1800")),
+        help="API poll timeout per PDF (default FACTORY_PIPELINE_TIMEOUT or 1800s)",
+    )
     ap.add_argument(
         "--vision-backend",
         choices=list(VISION_BACKENDS),
@@ -557,6 +818,11 @@ def main() -> int:
         "--abc",
         action="store_true",
         help="Run A/B/C eval across vision backends (writes vision_abc_report.json)",
+    )
+    ap.add_argument(
+        "--model-pool",
+        action="store_true",
+        help="Run the complex model pool sequentially: 12B vision, Supernova 7B, then 26B.",
     )
     ap.add_argument(
         "--backends",

@@ -11,7 +11,7 @@ from typing import Any
 
 import httpx
 
-from factory_kernel.document_context import parse_document_context
+from factory_kernel.document_context import form_without_drawing_geometry, parse_document_context
 from factory_kernel.merge import parse_ocr_dimensions
 from factory_kernel.verify import _expected_feature_count, _count_labeled_parts, _SHEET_METAL_KEYWORDS
 
@@ -26,6 +26,7 @@ QWEN9B_DOC_URL = os.environ.get(
 ).strip().rstrip("/")
 QWEN9B_DOC_TIMEOUT = float(os.environ.get("FACTORY_QWEN9B_DOC_TIMEOUT", "300"))
 DOC_LANE = os.environ.get("FACTORY_DOC_LANE", "pixelrag").strip().lower()
+_PAGE_MARKER = re.compile(r"<PAGE>\s*", re.IGNORECASE)
 
 
 def ocr_source_path(image_path: Path, vision_images: list[Path] | None) -> Path:
@@ -35,6 +36,21 @@ def ocr_source_path(image_path: Path, vision_images: list[Path] | None) -> Path:
     if vision_images:
         return vision_images[0]
     return image_path
+
+
+def markdown_page_count(markdown: str) -> int:
+    """Count page sections emitted by the document lanes.
+
+    PixelRAG joins pages with markers while Unlimited-OCR may prefix every page
+    with one. Both forms must produce the same count before task planning.
+    """
+    text = (markdown or "").strip()
+    if not text:
+        return 0
+    markers = list(_PAGE_MARKER.finditer(text))
+    if not markers:
+        return 1
+    return len(markers) if markers[0].start() == 0 else len(markers) + 1
 
 
 async def unlimited_ocr_markdown(image_path: Path) -> str | None:
@@ -161,7 +177,7 @@ def enrich_payload_with_doc_md(payload: dict[str, Any], markdown: str, lane: str
         {
             "text": markdown,
             "page_start": 1,
-            "page_end": max(1, markdown.count("<PAGE>") + 1),
+            "page_end": max(1, markdown_page_count(markdown)),
             "source": lane,
         },
     )
@@ -188,6 +204,40 @@ def ocr_text_from_ingest(ingest_payload: dict[str, Any]) -> str:
     for c in chunks:
         parts.append(str(c.get("content") or c.get("text") or ""))
     return "\n".join(parts)
+
+
+def order_form_clarify_stub(
+    ingest_payload: dict[str, Any],
+    *,
+    source_path: str = "",
+) -> dict[str, Any]:
+    """Honest clarify when the upload is a form/cover sheet without drawable geometry."""
+    text = ocr_text_from_ingest(ingest_payload)
+    ctx = parse_document_context(text, source_path=source_path)
+    meta = ctx.to_metadata()
+    meta["form_only"] = True
+    if ctx.spec_context():
+        meta["document_context_text"] = ctx.spec_context()
+    return {
+        "units": "mm",
+        "view": "unknown",
+        "entities": [],
+        "features": [],
+        "clarify": [
+            {
+                "code": "form_only_no_drawing",
+                "message_en": (
+                    "This upload looks like a quote or order form without dimensioned geometry. "
+                    "Attach a technical drawing PDF or scan with labeled dimensions."
+                ),
+                "message_ja": (
+                    "見積・発注フォームのみで寸法付き図面が見つかりません。"
+                    "寸法のある技術図面PDFまたはスキャンを添付してください。"
+                ),
+            }
+        ],
+        "metadata": meta,
+    }
 
 
 def attach_document_context(
@@ -283,9 +333,13 @@ def stamp_drawing_complexity(ir: dict[str, Any], text: str) -> dict[str, Any]:
     codes = {c.get("code") for c in clarify if isinstance(c, dict)}
 
     entities = ir.get("entities") or []
+    ops = ir.get("ops") or []
+    has_polygon = any(isinstance(e, dict) and e.get("kind") == "polygon" for e in entities)
+    has_bend = any(isinstance(op, dict) and op.get("kind") == "sheet_bend" for op in ops)
     is_flat = (
-        not any(e.get("kind") == "polygon" for e in entities if isinstance(e, dict))
-        and not any(isinstance(op, dict) and op.get("kind") == "revolve" for op in ir.get("ops") or [])
+        not has_polygon
+        and not has_bend
+        and not any(isinstance(op, dict) and op.get("kind") == "revolve" for op in ops)
     )
 
     if _SHEET_METAL_KEYWORDS.search(text or "") and is_flat and "bend_geometry" not in codes:
@@ -302,6 +356,10 @@ def stamp_drawing_complexity(ir: dict[str, Any], text: str) -> dict[str, Any]:
                 ),
             }
         )
+    elif has_bend or has_polygon:
+        # Formed solid already present — strip stale bend_geometry from earlier flat pass.
+        clarify = [c for c in clarify if not (isinstance(c, dict) and c.get("code") == "bend_geometry")]
+        codes = {c.get("code") for c in clarify if isinstance(c, dict)}
 
     if _count_labeled_parts(text or "") >= 2 and len(entities) <= 1 and "multi_part_drawing" not in codes:
         clarify.append(
