@@ -140,10 +140,32 @@ curl -s http://localhost:3051/agent/approve \
 
 | Method + path | Purpose |
 |---|---|
-| `GET /agent/inbox/threads` · `GET /agent/inbox/threads/:id` | mirrored threads (502 upstream → FE shows empty list) |
+| `GET /agent/inbox/threads` · `GET /agent/inbox/threads/:id` | mirrored threads (502 upstream → FE shows empty list). `?label=<gmail_label_id>` filters by a user label (**400 `invalid_label`** on a malformed id; Gmail AND-s it with the folder label). Rows carry `label_ids[]`. |
 | `POST /agent/inbox/threads/:id/archive` \| `/trash` \| `/read` \| `/unread` | mailbox actions |
 | `POST /agent/inbox/threads/:id/summarize` | AI thread summary |
+| `GET /agent/inbox/labels` | **E2** — the mailbox's own labels → `{labels:[{id,name,type:"user",color?}]}`. User labels only (Gmail `system` labels are folder/state plumbing). Deterministic, no AI. `no-store`. |
+| `GET /agent/inbox/triage` | **E1** — `{counts:{needs_reply,waiting_on,fyi}, threads:{<thread_id>: bucket}, folder}`. Deterministic (see below) — **no model call**. `no-store`. |
 | `GET /agent/calendar/events` | read-only from the calendar mirror |
+
+### Inbox triage (E1) — deterministic by design
+
+`GET /agent/inbox/triage` classifies from **message direction + read state**, not the model:
+
+| Condition (in order) | Bucket |
+|---|---|
+| last message's sender == the connected mailbox address | `waiting_on` (they owe you a reply) |
+| thread is unread | `needs_reply` |
+| otherwise | `fyi` |
+
+- **Why not AI:** classifying every thread on every render would be slow and burn Gmail *and* GPU
+  quota for something the direction already answers exactly. Listing stays free.
+- **Degrade:** if the account row (own address) is missing, it falls back to
+  `unread ? needs_reply : fyi` rather than mislabelling everything `waiting_on`.
+- **Omitted on purpose:** the design mock also shows an *Auto-archived* chip. Nothing in this lane
+  archives mail, so there is no honest number for it — it is **not** returned, and the FE shows it in
+  sample/preview only. See [BACKEND-SERVICES-PLAN](../BACKEND-SERVICES-PLAN.md).
+- Pure core (`bareAddress` / `sameAddress` / `triageBucket` in `lib/google/triage.ts`) is unit-tested:
+  `tests/unit/google_triage.test.mts`.
 
 ## OAuth & IMAP connectors
 

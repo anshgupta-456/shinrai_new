@@ -17,6 +17,20 @@
 - **Gap** = the UI renders it, but it is sample/static/hardcoded. Listed with a proposed endpoint.
 - Each gap names the **surface it feeds**, so you can see the blast radius of building it.
 - ⚠️ marks an item with an invariant constraint (moat / on-prem egress / separation).
+- ✅ = **shipped**. Keep this file current as slices land.
+
+### Status board
+
+| Slice | State |
+|---|---|
+| **E1** inbox triage buckets | ✅ shipped 2026-07-13 (`3c0389e`) — deterministic, no model call |
+| **E2** Gmail labels + filter | ✅ shipped 2026-07-13 (`3c0389e`) — deterministic, no AI |
+| E3 starred · E4 inbox search | ▶ next (small, same lane) |
+| A1 briefing · A2 connectors | ▶ recommended next slice (unlocks 3 surfaces) |
+| P1 approval metadata | ▶ then (P2–P4 follow) |
+| B1 brain source-type · B2 recent asks | ⏳ deeper (ingest change + backfill) |
+| C1 calendar suggestions | ⏳ needs moat wiring |
+| S1 weather · S6 quotes · S5 tasks | ⏳ founder decisions / cosmetic |
 
 ---
 
@@ -43,12 +57,18 @@ The majority of the app is already backed by real services:
 ## 2. THE GAPS
 
 ### 2.1 Email — *highest value, logic already exists*
-| # | Service | Proposed endpoint | Feeds (currently sample) |
+| # | Service | Endpoint | Feeds (was sample) |
 |---|---|---|---|
-| E1 | **Triage / classification** | `GET /agent/inbox/triage` | The hero chips **Needs reply · Waiting on · FYI · Auto-archived**, and the **per-thread category tag** (Finance/Product/Ops/HR colour chips). |
-| E2 | **Labels** | `GET /agent/inbox/labels` + `?label=` filter on threads | The **Labels rail** (Finance/Product/Ops/HR) — renders but is inert. |
-| E3 | **Starred folder** | extend `EmailFolderId` + Gmail `is:starred` | The **Starred** nav item renders but does nothing. `EmailFolderId` is only `inbox\|sent\|drafts\|trash`. |
+| E1 | ✅ **Triage buckets** | `GET /agent/inbox/triage` | The hero chips **Needs reply · Waiting on · FYI**. **Shipped deterministic** (direction + read state) — no model call, no extra quota. **"Auto-archived" was dropped**: nothing archives mail here, so no honest number exists; it shows in sample/preview only. Per-thread *category* is served by E2's real labels instead of an AI category. |
+| E2 | ✅ **Labels** | `GET /agent/inbox/labels` + `?label=` filter | The **Labels rail** + the per-thread tag chip — both now real (`label_ids` was already on the wire; the FE type just never declared it). Gmail's arbitrary user colour is mapped to the preset palette by hashing the label name (stable per label) rather than injecting raw hex. |
+| E3 | **Starred folder** | extend `EmailFolderId` + Gmail `STARRED` label | The **Starred** nav item renders but does nothing. `EmailFolderId` is only `inbox\|sent\|drafts\|trash`. |
 | E4 | **Inbox search/filter** | `GET /agent/inbox/threads?q=` | The **Filter** control in the list header is decorative. |
+
+!!! note "E1 landed deterministic, not AI (2026-07-13)"
+    The original plan proposed reusing `lib/google/triage.ts`'s model classifier. In build it turned
+    out message **direction** answers the buckets exactly — so `triageBucket()` is a pure function
+    (unit-tested, `google_triage.test.mts`), listing costs zero model calls, and the AI classifier
+    stays where it earns its keep: the reader's per-thread overview.
 
 **Note (E1):** the BE *already has* the classification logic in `BE/src/lib/google/triage.ts` (used for the reader
 overview). It has **no endpoint** that returns a per-thread category + inbox-wide counts. This is mostly an
