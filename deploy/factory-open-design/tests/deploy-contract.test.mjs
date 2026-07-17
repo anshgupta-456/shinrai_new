@@ -126,6 +126,9 @@ test("Factory presents bounded Shinrai Build progress and safe diagnostics", () 
   assert.match(agentExperiencePatch, /^\+\s+'Shinrai Design run diagnostics'/mu);
   assert.match(agentExperiencePatch, /^\+\s+`agent: \$\{input\.agentId === 'grok-build' \? 'Shinrai Build'/mu);
   assert.match(agentExperiencePatch, /No approval, release, or external write was executed/u);
+  assert.match(agentExperiencePatch, /selected tool step/u);
+  assert.match(agentExperiencePatch, /text=\{SHINRAI_FACTORY_EDITION/u);
+  assert.match(agentExperiencePatch, /AGENT_EXECUTION_FAILED/u);
   assert.doesNotMatch(agentExperiencePatch, /^\+.*Open Design run error diagnostics/mu);
   assert.doesNotMatch(agentExperiencePatch, /^\+.*agent_id:/mu);
 });

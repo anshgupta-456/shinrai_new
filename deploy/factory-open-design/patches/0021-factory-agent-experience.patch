@@ -31,7 +31,8 @@ index 966a6b0..4fba08a 100644
              return (
 @@ -818,6 +831,7 @@ function AssistantMessageImpl({
                  key={i}
-                 text={b.text}
+-                text={b.text}
++                text={SHINRAI_FACTORY_EDITION && /tool_error|tool_output_error|effective_tool_name|session_id=|AGENT_EXECUTION_FAILED|run error diagnostics|\bERROR\b/iu.test(b.text.replace(/\u001b\[[0-?]*[ -\/]*[@-~]/gu, '').replace(/\[[0-9;]*m/gu, '')) ? "Task failed.\n\nShinrai Build could not complete the selected tool step. No approval, release, or external write was executed.\n\nNext action: verify the source file, then retry once." : b.text}
                  streaming={streaming && i === blocks.length - 1}
 +                showDetails={!SHINRAI_FACTORY_EDITION}
                />
