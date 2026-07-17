@@ -8,28 +8,76 @@ tags:
 
 # Factory benchmarks & eval harnesses
 
-How FACTORY's drawing→CAD pipeline is measured: the official reproducible benchmark
-(`factory_bench.py`), the dataset gates (`run_sketch_eval.py`, `run_eval.py`), and the EUD facet
-harness (`eud_accuracy.py`) — all under `projects/shinrai/factory/eval/`. Metric definitions live
-in [evaluation/metrics](metrics.md); the corpora in [evaluation/datasets](datasets.md); the
-pipeline being scored in [pipelines/factory](../pipelines/factory.md).
+How FACTORY's drawing→CAD pipeline is measured. **[Benchmark Suite v2](#benchmark-suite-v2) is the
+primary QA framework**; the v1 one-off harnesses under `projects/shinrai/factory/eval/` still work
+and still own the scoring math, but new work should target v2. Metric definitions live in
+[evaluation/metrics](metrics.md); the corpora in [evaluation/datasets](datasets.md); the pipeline
+being scored in [pipelines/factory](../pipelines/factory.md).
 
 ```mermaid
 graph LR
-    C[(corpora<br/>golden IR + images)] --> FB[factory_bench.py<br/>official benchmark]
+    C[(corpora<br/>golden IR + images)] --> V2[shinrai_bench v2<br/>PRIMARY QA framework]
+    V2 --> ST[status taxonomy<br/>infra ≠ model]
+    V2 -->|imports| BM[bench_metrics · eud_accuracy<br/>the v1 scoring math]
+    V2 --> EXP[experiments/&lt;run&gt;/<br/>report · metrics · samples.jsonl · manifest]
+    C -.deprecated.-> FB[factory_bench.py]
+    C -.deprecated.-> EA[eud_accuracy.py --live]
     C --> SE[run_sketch_eval.py<br/>gates ir/ocr/api/hybrid]
-    C --> EA[eud_accuracy.py<br/>facet scoring]
     F[(eval/fixtures<br/>5 IR JSONs)] --> RE[run_eval.py<br/>parse + emit smoke]
-    FB --> BM[bench_metrics.py<br/>P/R/F1 + outcomes]
-    BM --> OUT[per-model JSON +<br/>comparison markdown]
     SE --> API[Factory API :8420<br/>/jobs/from-ir]
 ```
 
-## `factory_bench.py` — the official benchmark
+## Benchmark Suite v2 {#benchmark-suite-v2}
 
-The reproducible, production-oriented framework: it evaluates one or more VLM models under
-**identical conditions** (same prompts, drawings, OCR, metrics) across the **full production
-pipeline** (`run_factory_fugu_pipeline`), and reports:
+`projects/shinrai/factory/benchmark/` — a **production evaluation framework**, not an ML research
+benchmark. Full docs: `benchmark/README.md` · `benchmark/docs/ARCHITECTURE.md` · the v1→v2 map in
+`benchmark/docs/MIGRATION.md`.
+
+Its defining property is **failure attribution**: a timeout, OCR outage, GPU OOM or unreachable
+endpoint is never counted as a wrong prediction. Each sample lands in one of seven statuses
+(`PASS · MODEL_ERROR · TIMEOUT · OCR_ERROR · JSON_ERROR · INFRA_ERROR · SKIPPED`) which map to four
+attributions (ok / model / infra / inconclusive); accuracy is computed over model-attributable
+samples only, and reliability (`model_success_rate`) is reported separately from correctness
+(`facet_accuracy`, `macro_f1`). Under v1, an infra outage silently dragged the percentage down.
+
+!!! info "One source of scoring truth"
+    v2 **imports** v1's verified math (`metrics/_v1.py` → `bench_metrics.score_geometry`,
+    `eud_accuracy.score_one`) instead of reimplementing it, and drives the *product's own*
+    front-ends via `pipeline/product_bridge.py`. Numbers therefore stay continuous with the
+    historical report.
+
+```bash
+cd projects/shinrai/factory/benchmark
+python -m shinrai_bench preflight                 # abort before burning GPU if the stack is down
+python -m shinrai_bench run --mode offline_pred --pred-dir <dir> --name demo   # no GPU
+
+# live lanes import the product -> use the product's env, not the suite's venv
+uv --project ../api run --with pyyaml --with httpx python -m shinrai_bench run \
+   --mode vision_eud --model local_vl --only synth_sketch --name qwen-72
+
+bash ops/ws-factory-bench-v2.sh gate              # WS release gate (exit 1 = blocked)
+```
+
+Every run writes `experiments/{ts}__{name}__{model}/` — `report.{md,json,html}` · `metrics.json` ·
+`samples.jsonl` (per-sample status/latency/error) · `manifest.json` (git sha + effective config +
+env + seed) · `config.snapshot.yaml`. 49 offline tests, no GPU required.
+
+!!! warning "Running it in the wrong environment fails the whole run"
+    `uv run python -m shinrai_bench run --mode vision_eud` from the benchmark dir resolves the
+    *suite's* venv, which has no `pydantic` → all samples die `INFRA_ERROR: cannot import
+    vision/factory_pipeline`. v2 reports that as infra rather than a 0% score, but the run is
+    wasted. Use `uv --project ../api run`. Before trusting any with-OCR number, confirm the lane is
+    actually live: `docker logs shinrai-ocr | grep -c "POST /ocr"` must increase.
+
+## `factory_bench.py` — v1 benchmark (deprecated)
+
+!!! warning "Superseded by Benchmark Suite v2"
+    Kept working for back-compat with existing ops call-sites; it carries a deprecation banner. Its
+    scoring math (`bench_metrics.py`) remains the source of truth and is imported by v2. Prefer
+    per-model v2 runs + comparing `metrics.json` / `report.*`.
+
+It evaluates one or more VLM models under **identical conditions** (same prompts, drawings, OCR,
+metrics) across the **full production pipeline** (`run_factory_fugu_pipeline`), and reports:
 
 - **Per-feature precision / recall / F1** — `entity_kinds`, `holes`, `dims`, `extrude`
   (via `bench_metrics.score_geometry`, tol 0.02; see [metrics](metrics.md#score_geometry)).
@@ -93,20 +141,42 @@ cd projects/shinrai/factory/kernel && uv run python ../eval/run_eval.py
 
 Scores the EUD → SketchIR path per facet — `units · view · entity_kinds · entity_count ·
 hole_count · dims · primary_op` — so weakness is localized, not one opaque number
-(definitions in [metrics](metrics.md#eud-facet-scoring)). Two modes:
+(definitions in [metrics](metrics.md#eud-facet-scoring)). `score_one` / `FACET_ORDER` are imported
+by v2 (`metrics/eud_facets.py`), so this file stays the definition of a facet even though the
+`--live` CLI is deprecated in favour of a v2 run.
 
 ```bash
 # offline — score already-emitted <stem>.sketchir.json files; no GPU
 uv --project api run python eval/eud_accuracy.py --pred-dir <dir-of-sketchir-json>
 
-# live — run extract_sketch_ir_via_eud over every corpus image
+# live — deprecated; equivalent to v2 --mode vision_eud with extractor=product_eud
 FACTORY_GENIUS_URL=... FACTORY_VISION_BACKEND=gemma FACTORY_VISION_MODEL=gemma3:12b \
 uv --project api run python eval/eud_accuracy.py --live
 ```
 
-Measured baseline: **65.8 % overall** on the 14-drawing corpus, image-only, with the `gemma3:12b`
-dev stand-in. Known weak facets image-only: `hole_count` 0 %, `primary_op` 10 % — both
-OCR-dependent; the EUD-tier eval *with* OCR is not yet measured.
+### Measured baselines
+
+Full history + method in `docs/factory_eval_results.md`. Read the **72-drawing, with-OCR** row as
+the honest number — the 14-drawing corpus flatters every model:
+
+| Corpus · lane | `gemma3:12b` | `qwen2.5vl:7b` |
+|---|---|---|
+| 14, image-only | 65.8 % (§2) | 81.0 % |
+| 14, full pipeline + OCR | 80.3 % (§9.3) | 97.4 % |
+| **72, full pipeline + OCR** | **47.6 %** (§12) | **84.8 %** (§17) |
+| 72, degraded scans + OCR | *not measured* | 69.7 % (§18.3) |
+
+!!! warning "Facet accuracy is not drawing correctness"
+    At 84.8 % facet, drawing-level `geometry_ok` is **38.9 %** — facets score independently, but a
+    drawing is right only if *every* golden number is present. **Quote both.**
+
+!!! danger "Do not diagnose from `dims`"
+    `dims` (40.3 % as scored, ≈49 % true) is the lowest facet, but **~70 % of its false positives are
+    the pipeline recording a *correct* number twice**, not misreads — see
+    [metrics](metrics.md#dims-double-counting). Anything that makes the pipeline emit more dimension
+    records inflates it, including changes that improve reading. Two "top lever" conclusions have
+    already been published off this signal and both were retracted
+    (`docs/factory_eval_results.md` §17.9, §18.5). Use `geometry_ok` for reading quality.
 
 ## Other harnesses
 

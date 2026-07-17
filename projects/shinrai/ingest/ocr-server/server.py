@@ -5,7 +5,8 @@ later, the Education scan path — the contract is the shared seam, nothing
 LiteParse-specific.
 
 Engine: PaddleOCR-jpn 2.10.0 with **det_limit_side_len=2880** (G0 B1: the
-default 960 downscales dense JP pages to near-zero recall — 0.058 vs 0.883).
+default 960 downscales dense JP pages to near-zero recall — 0.058 vs 0.883)
+and a **1440px upscale floor** (see imageprep.fit_for_detector).
 CPU-only by design (no GPU/VRAM contention with the 26B). Models are baked
 into the image at BUILD time as the runtime user — zero runtime egress (C5).
 
@@ -25,10 +26,25 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 
 from formatting import format_paddle2_page, normalize_language
+from imageprep import fit_for_detector, rescale_items
 
 logger = logging.getLogger("shinrai-ocr")
 
 DET_LIMIT_SIDE_LEN = int(os.environ.get("SHINRAI_OCR_DET_LIMIT", "2880"))
+# Optional FLOOR for that cap — det_limit_side_len only ever downscales, so an
+# under-resolved page reaches the detector at native size.
+# DEFAULT OFF (0): raising OCR text recall 53%->83% on the synthetic corpus
+# bought the PIPELINE nothing — A/B at 72 drawings, floor 1440 vs off:
+#   dims recall 0.820 vs 0.818 (+0.002) · dims fp 132 vs 85 (+47!)
+#   hole_count 75.0% vs 77.8% · macro_f1 81.8% vs 84.5% · geometry_ok 26 vs 26
+# i.e. ZERO extra correct dimensions, 47 extra false ones, the same 26 correct
+# drawings. The pipeline does not source dims from raw OCR text; the extra reads
+# only add duplicate dimensions[] records. It is also a no-op on real inputs (a
+# 300dpi A4 is 2480x3508, already above any sane floor), so it would only ever
+# fire on the mis-rendered 960x720 synthetic corpus. Kept as a knob for a real
+# low-resolution corpus; enable only with an end-to-end A/B, never on a text-
+# recall number alone. Rationale: imageprep.fit_for_detector, report §19.
+MIN_SIDE_LEN = int(os.environ.get("SHINRAI_OCR_MIN_SIDE", "0"))
 # Loopback-only hop fed by the sidecar's already-pixel-guarded renders. A
 # legitimate 50 MPix page can be a 20–60 MB PNG, so 20 MB starved real scans
 # (27/80 NDL pages 400'd → sidecar 500, 2026-06-12). Pixel budget stays the
@@ -109,7 +125,10 @@ async def ocr_endpoint(file: UploadFile = File(...), language: str = Form(defaul
         image = PIL.Image.open(io.BytesIO(data))
         if image.mode != "RGB":
             image = image.convert("RGB")
-        array = np.array(image)
+        fitted, scale = fit_for_detector(
+            image, min_side=MIN_SIDE_LEN, max_side=DET_LIMIT_SIDE_LEN
+        )
+        array = np.array(fitted)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"invalid image: {e}")
 
@@ -120,7 +139,8 @@ async def ocr_endpoint(file: UploadFile = File(...), language: str = Form(defaul
         raise HTTPException(status_code=500, detail="OCR processing failed")
 
     page = raw[0] if isinstance(raw, list) and raw else raw
-    return {"results": format_paddle2_page(page)}
+    # back to the CALLER's pixel space — Paddle reported in detector space
+    return {"results": rescale_items(format_paddle2_page(page), scale)}
 
 
 @app.get("/health")

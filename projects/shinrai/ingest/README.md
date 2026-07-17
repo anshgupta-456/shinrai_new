@@ -23,6 +23,13 @@ Companion services in this tree: `ocr-server/` (PaddleOCR, :8829, CPU, models ba
 build) and `unlimited-ocr/` (baidu 3B VLM, :9010, GPU, separate image — the only place
 AGPL PyMuPDF is allowed).
 
+**OCR resolution contract** (`ocr-server/imageprep.py`): `det_limit_side_len=2880`
+(`SHINRAI_OCR_DET_LIMIT`) caps big dense-JP scans, and a **1440px floor**
+(`SHINRAI_OCR_MIN_SIDE`, `0` disables) upscales under-resolved pages — Paddle only ever
+downscales, so a 960px drawing otherwise reaches the detector at ~12px glyphs. Measured
++30pt verbatim number recall (53%→83%); the curve saturates at 1440, so do not raise it
+to the cap. Pages already ≥ the floor are untouched.
+
 Docs: [architecture/ingest](../../../docs/architecture/ingest.md) ·
 [api/ingest](../../../docs/api/ingest.md) ·
 [pipelines/ingest](../../../docs/pipelines/ingest.md) ·

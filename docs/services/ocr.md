@@ -53,21 +53,82 @@ The inline OCR seam. CPU-only (`paddleocr==2.10.0` + `paddlepaddle==3.3.1`), imp
 | POST | `/ocr` | multipart `file` (image) + `language` form field (default `en`) → OCR items |
 | GET | `/health` | liveness |
 
-`format_paddle2_page` (`formatting.py`) maps Paddle `[[poly(4x2),(text,score)],...]` → `OCR_API_SPEC`
-items: `{text, bbox:[x1,y1,x2,y2] px top-left, confidence, polygon TL→TR→BR→BL}`.
+Two engine-free modules keep the contract testable without paddle/numpy (the ingest suite imports
+them by path — `tests/test_ocr_server_contract.py`):
+
+| Module | Owns |
+|---|---|
+| `formatting.py` | the **output** map: Paddle `[[poly(4x2),(text,score)],...]` → `OCR_API_SPEC` items `{text, bbox:[x1,y1,x2,y2] px top-left, confidence, polygon TL→TR→BR→BL}` |
+| `imageprep.py` | the **input** resolution contract (`fit_for_detector`) + the coordinate map back (`rescale_items`) |
 
 ### Key config
 
 | Env var | Default | Effect |
 |---|---|---|
-| `SHINRAI_OCR_DET_LIMIT` | `2880` | `det_limit_side_len` (`det_limit_type="max"`) |
+| `SHINRAI_OCR_DET_LIMIT` | `2880` | `det_limit_side_len` (`det_limit_type="max"`) — the downscale **cap** |
+| `SHINRAI_OCR_MIN_SIDE` | `0` (off) | optional upscale **floor**; `1440` is the measured knee. Off by default — see below |
 | `SHINRAI_OCR_LANGS` | `japan,en` | language allowlist (`ALLOWED_PADDLE_LANGS`) |
 | `SHINRAI_OCR_MAX_IMAGE_BYTES` | 64 MB | transport cap (`MAX_IMAGE_BYTES`) |
+
+### The resolution contract — a cap *and* a floor
 
 !!! warning "det_limit_side_len is JA-recall critical"
     The Paddle default `960` **near-zeroes** dense Japanese recall (0.058 vs **0.883** at 2880,
     finding B1). `use_angle_cls=True`. Do not lower `SHINRAI_OCR_DET_LIMIT` without re-running the
     JA eval gate.
+
+!!! info "…the cap only ever downscales — which is why the floor exists at all"
+    PaddleOCR's `DetResizeForTest` with `limit_type="max"` computes `ratio = 1.0` whenever
+    `max(h,w) <= limit`, so an **under-resolved** page reaches the detector at native size. A
+    960×720 CAD drawing puts a `Ø120` callout at ~12 px and the reads corrupt characteristically
+    (`Ø120` → `"20 mm"` / `"1 2D mm"`). `fit_for_detector` upscales the long side to
+    `SHINRAI_OCR_MIN_SIDE` first. Measured on 24 drawings / 77 golden numbers — verbatim number
+    recall by resulting long side:
+
+    | 960 px (native) | **1440 px** | 1920 px | 2400 px | 2880 px |
+    |---|---|---|---|---|
+    | 53 % | **83 %** | 78 % | 81 % | 83 % |
+
+    The curve saturates at 1440 — the knee, not the maximum. 3× costs 4× the pixels for the same
+    recall and *regresses* thin-line drawings (LANCZOS rings on hairline geometry).
+
+!!! danger "But it is OFF by default — that 53 %→83 % does not survive the pipeline"
+    **A component-boundary win is not a pipeline win.** A/B on 72 drawings, floor `1440` vs off:
+
+    | | floor off | floor 1440 |
+    |---|---|---|
+    | `dims` recall | 0.818 | **0.820** (+0.002 — *zero* extra correct dimensions) |
+    | `dims` false positives | 85 | **132** (+47 extra *false* ones) |
+    | `hole_count` | 77.8 % | 75.0 % |
+    | macro-F1 | 84.5 % | 81.8 % |
+    | **`geometry_ok`** | **26/71** | **26/72** — *the same 26 correct drawings* |
+
+    The pipeline does not source dimensions from raw OCR text — the EUD/VLM does. Extra reads only
+    add duplicate `dimensions[]` records, which the scorer counts as false positives (see
+    [metrics](../evaluation/metrics.md#dims-double-counting)). The floor is also a **no-op on real
+    inputs** — a 300 dpi A4 is 2480×3508, already far above 1440 — so it would only ever fire on the
+    mis-rendered 960×720 synthetic corpus ([datasets](../evaluation/datasets.md)).
+
+    Kept as a knob for a genuinely low-resolution corpus. **Enable only on an end-to-end A/B, never
+    on a text-recall number alone.** Full account: `docs/factory_eval_results.md` §19.
+
+!!! danger "Upscaling owes a coordinate debt — `rescale_items` pays it"
+    Paddle reports coordinates in the space of the array it was handed; `OCR_API_SPEC` bboxes are in
+    the space of the image the **caller** sent. Upscaling without inverting inflates every bbox by
+    the scale factor, and the citation rectangle lands off the source — **silently corrupting the
+    bbox TRUST spine**. This shipped once and cost the pipeline accuracy while *improving* OCR text
+    recall (a 720 px-tall page returned a box at `y=948`). `fit_for_detector` therefore returns
+    `(image, scale)` — a tuple so the debt cannot be forgotten — and the route ends with
+    `rescale_items(format_paddle2_page(page), scale)`. Three regression tests pin it, including a
+    round-trip property. **Any change to what this server returns needs a render-verified bbox
+    overlay, not just a text-recall number.**
+
+!!! info "The floor is not a substitute for render dpi"
+    `fit_for_detector` keys on the **long side**, a proxy for glyph height (a bare PNG carries no
+    physical size). A 150 dpi A4 raster is 1240×1754 — it clears the floor untouched while its 9 pt
+    text still lands at ~19 px. That lane is governed by the sidecar's **render dpi** instead
+    (dpi 150→300 lifted `s104` recall 0.293→0.858). Two dials, two lanes: the floor covers images
+    arriving under-resolved, render dpi covers PDFs rasterised under-resolved.
 
 !!! warning "Language allowlist prevents egress"
     A language outside `ALLOWED_PADDLE_LANGS` returns `400` — because an unknown language would

@@ -106,10 +106,35 @@ into a corpus dir.
 
 | Generator | Produces |
 |---|---|
-| `sketch_synth.py` | Handwritten-style dimensioned sketch PNGs from SketchIR fixtures (+ `manifest.json` OCR hints) — builds `handwritten-sketch` |
+| `sketch_synth.py` | Handwritten-style dimensioned sketch PNGs from SketchIR fixtures (+ `manifest.json` OCR hints) — builds `handwritten-sketch`; the shared renderer for the generators below |
 | `gen_synth_corpus.py` | A **larger** parametric corpus (plate, plate+holes, disk, wide plate, thick block families) — 14 drawings is too small to trust a percentage |
 | `gen_eng_corpus.py` | Drawings annotated with MATERIAL + TOLERANCE + a HANDWRITTEN instruction, with recorded `eng` ground truth for the engineering-metrics eval |
 | `gen_robustness.py` | Per-degradation variants (`clean/blur/rotate/lowres/noise/occlusion`) with unchanged golden IR — measures degradation by type |
+
+!!! danger "`sketch_synth.py` renders a different corpus on Windows than on Linux/macOS"
+    `_load_font()` probes three hardcoded font paths — DejaVu, macOS Arial, Liberation — **all
+    Linux/macOS**. On Windows none resolve and it silently falls back to `ImageFont.load_default()`,
+    which renders `Ø120 mm` at an **~8 px glyph height instead of the requested 22 px (~16 px
+    glyphs)**. The requested `_load_font(28)` / `_load_font(22)` sizes are ignored, with no warning.
+
+    **Consequences:** (1) the same seed and command produce **different images** depending on the
+    host OS — a reproducibility defect in a corpus whose purpose is reproducibility; (2) the
+    Windows-generated corpus has half-size text, which no real engineering drawing has, so the
+    OCR-dependent facets (`dims`, `primary_op`, `hole_count`) are measured against an
+    unrepresentative stressor.
+
+    **Before comparing any two runs, confirm both corpora were generated on the same OS.** The
+    effect size on the score is not yet isolated — an isolated-label probe scored 5/6 at 8 px vs 6/6
+    at 16 px, directional but not decisive because it did not reproduce the real corpus's cluttered
+    labels. Fixing `_load_font` to find a Windows font (`C:\Windows\Fonts\arial.ttf`) would change
+    the corpus and break comparability with the §12 / §17 baselines — treat it as a deliberate
+    re-baseline, not a bug fix. See `docs/factory_eval_results.md` §19.
+
+!!! note "Canvas is 960×720 — smaller than any real drawing"
+    `sketch_synth.CANVAS` is hardcoded `(960, 720)`. A real A4 at 300 dpi is 2480×3508. This is why
+    the OCR server needs an upscale floor (`SHINRAI_OCR_MIN_SIDE`, see
+    [services/ocr](../services/ocr.md)): PaddleOCR's `det_limit_side_len` only ever *downscales*, so
+    these drawings reached the detector at native size with ~12 px callouts.
 
 ## `trocr-engineering` — external OCR stressor
 

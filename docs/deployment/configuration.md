@@ -70,10 +70,11 @@ carry the narrower per-service tables; this page is the cross-cutting index.
 
 | Var | Default | Purpose |
 |---|---|---|
-| `SHINRAI_OCR_URL` | unset | PaddleOCR seam; unset + scan → 503 |
+| `SHINRAI_OCR_URL` | unset | PaddleOCR seam; unset + scan → 503. **Must include the `/ocr` path** — a bare origin makes LiteParse POST `/` → 404 → misleading `error decoding response body` |
 | `SHINRAI_LAYOUT_MODE` | `off` | `odl` enables tables lane |
 | `SHINRAI_INGEST_DPI` | 300 | render dpi (JA recall-critical) |
-| `SHINRAI_OCR_DET_LIMIT` / `SHINRAI_OCR_LANGS` | 2880 / `japan,en` | Paddle det limit / language allowlist |
+| `SHINRAI_OCR_DET_LIMIT` / `SHINRAI_OCR_LANGS` | 2880 / `japan,en` | Paddle det limit (downscale **cap**) / language allowlist |
+| `SHINRAI_OCR_MIN_SIDE` | 0 (off) | optional upscale **floor** (`1440` = the measured knee). Lifts OCR *text* recall 53%→83% but gained the **pipeline nothing** in an A/B (same 26 correct drawings, +47 false dims) and is a no-op on real 300dpi scans — enable only on an end-to-end A/B. See [services/ocr](../services/ocr.md) |
 | `UOCR_MODEL_DIR` / `UOCR_PDF_DPI` / `UOCR_MAX_PAGES` | `/models/unlimited-ocr` / 200 / 60 | Unlimited-OCR |
 | `SHINRAI_TESSERACT_FALLBACK` | 0 | dev-only OCR fallback |
 

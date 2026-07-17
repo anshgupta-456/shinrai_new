@@ -18,7 +18,7 @@ baseline is the committed `origin/main` code, whose parser lane is the single `L
 
 Independent verification done during this pass (not trusting prior notes):
 - `git reflog` confirms `clone @ d8784bd → reset → origin/main @ 7b5c89c`; tree now clean.
-- The frozen contract is real: [`tests/contract_v1.json`](../projects/shinrai/ingest/tests/contract_v1.json) —
+- The frozen contract is real: `projects/shinrai/ingest/tests/contract_v1.json` —
   `frozen_top_level_keys=[source_kind, chunks]`, `frozen_chunk_keys=[index, content]`,
   `source_kinds=[born_digital, ocr, office, image, text]`, **superset-only (may ADD keys forever)**.
 - Toolchain present locally: Python 3.13.14 + uv 0.11.27 (so the ingest gate can actually be RUN, unlike the
@@ -32,9 +32,9 @@ Independent verification done during this pass (not trusting prior notes):
 ### 1.1 Ingest sidecar — `projects/shinrai/ingest/shinrai_ingest/`
 - **`server.py`** — FastAPI :8209. `/ingest` (fail-closed ns → guards → `text_parser.parse` → optional ODL
   tables on `.pdf` → `chunk_parsed` → additive response), `/render`, `/preview`, `/chunk-markdown`, `/health`.
-  One injected `TextParser` ([`server.py:56`](../projects/shinrai/ingest/shinrai_ingest/server.py)).
+  One injected `TextParser` (`shinrai_ingest/server.py:56`).
 - **`adapters/liteparse_text.py` — the single parser lane today.** `LiteParseTextParser.parse()` routes by
-  extension ([`:357`](../projects/shinrai/ingest/shinrai_ingest/adapters/liteparse_text.py)):
+  extension (`shinrai_ingest/adapters/liteparse_text.py:357`):
   - text family `{txt,md,json,yaml,yml,xml,log,ini,conf,toml}` → `_parse_plain_text` (flat, `source_kind="text"`)
   - images `{png,jpg,jpeg,webp,bmp,tif,tiff}` → `_parse_image_via_ocr` (on-prem OCR server) — **the image lane**
   - `.pptx` → `_parse_pptx` (**already native** via python-pptx; slide = page; `source_kind="office"`) — but FLAT
@@ -49,7 +49,7 @@ Independent verification done during this pass (not trusting prior notes):
 - **`office_preview.py`** — native docx/xlsx/csv/pptx/text → structured preview blocks (already uses
   python-docx + openpyxl). Proves the deps are present and gives a house pattern (`doc.iter_inner_content()`,
   `wb.worksheets`, caps).
-- **Deps already pinned** ([`pyproject.toml`](../projects/shinrai/ingest/pyproject.toml)): `python-docx==1.2.0`,
+- **Deps already pinned** (`projects/shinrai/ingest/pyproject.toml`): `python-docx==1.2.0`,
   `openpyxl==3.1.5`, `python-pptx==1.0.0` — **no new dependency is needed for native routing.**
 
 ### 1.2 GBrain — `projects/shinrai/brain/shinrai_gbrain/`

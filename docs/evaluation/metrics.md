@@ -55,6 +55,58 @@ Per-feature `Counts` for the geometry layer of one drawing:
 | `dims` | Greedy tolerant match of **all numbers**: every `dimensions[].value` plus entity intrinsics (`width`, `height`, `diameter`, `radius` > 0) |
 | `extrude` | Binary presence+value of the primary op: the first `extrude.height` in golden vs pred — TP 1 iff pred exists and matches within tol; FP 1 iff pred exists but wrong; FN 1 iff missed. Only emitted when the golden has an extrude |
 
+### `dims` mostly measures record redundancy {#dims-double-counting}
+
+!!! danger "`dims` cannot adjudicate a reading-quality change — 70 % of its FPs are an artifact"
+    A per-sample audit of every false positive in a real 72-drawing run (fp = 132), classified by
+    *"is this FP value a number the drawing actually contains?"*:
+
+    | | count | share | what it is |
+    |---|---|---|---|
+    | **duplicate of a CORRECT number** | **92** | **70 %** | the prediction stated a right number more times than the golden did |
+    | a number not on the drawing | 40 | 30 % | a genuine misread or invention |
+
+    **The mechanism** (`disk_11`, a plain Ø20 disk — nothing hallucinated, entity list holds exactly
+    one circle, and the CAD built from it is correct):
+
+    ```
+    PREDICTION  dimensions[]: [20.0, 20.0]  entities[]: circle Ø20.0  -> _all_numbers = [20,20,20]
+    GOLDEN      dimensions[]: [20]          entities[]: circle Ø20    -> _all_numbers = [20,20]
+    ```
+
+    `merge` records the same physical dimension twice in `dimensions[]` (OCR and the VLM each
+    contribute it; nothing dedupes). `_all_numbers` then collects `dimensions[].value` **and** the
+    entity intrinsic, and `_match_values` counts multiset multiplicity — so the leftover *correct*
+    number scores as a false positive. It also ignores `ops[].height`, so a correctly-read thickness
+    has nothing to match and is an FP too.
+
+    **Consequence:** anything that makes the pipeline emit more dimension records inflates `dims` FPs
+    — *including changes that improve reading*. A worked example: an OCR fix that lifted verbatim
+    number recall 53 %→83 % drove `dims` fp 86→132 with recall flat at 0.82
+    (`docs/factory_eval_results.md` §19). **Use `geometry_ok` (drawing-level, all-or-nothing) to
+    judge reading quality, not `dims`.**
+
+!!! warning "Variants measured — the obvious fix makes it worse"
+    | Variant | P | R | F1 | fp | facet `dims` |
+    |---|---|---|---|---|---|
+    | **current (every published number)** | 0.74 | 0.82 | 0.78 | 86 | **40.3 %** |
+    | `+ops.height` both sides | 0.75 | 0.81 | 0.78 | 101 | 29.2 % |
+    | `+ops.height` golden only | 0.78 | 0.69 | 0.73 | 73 | 6.9 % |
+    | `+ops` both + **dedupe** | 0.86 | 0.82 | 0.84 | 31 | **48.6 %** |
+
+    "Just include `ops[].height`" makes it **worse** — the prediction carries thickness in *both*
+    places, manufacturing a new FP per drawing. Only dedupe helps.
+
+    **`bench_metrics` left unchanged on purpose:** every number from §2 to §19 of
+    `docs/factory_eval_results.md` is computed this way, and switching would make §17's 84.8 %
+    incomparable to §12's 47.6 % — a model change and a metric change read at once. Dedupe also has a
+    real cost: a plate with two distinct Ø6 holes would collapse to one number, and multiplicity is
+    information. **Calibration: true `dims` ≈49 %, true dims-F1 ≈0.84.**
+
+    **The better fix is upstream** — dedupe `merge`'s redundant `dimensions[]` records (a real, if
+    minor, pipeline defect) rather than papering over it in the scorer. Re-score the historical runs
+    alongside, or the report loses its through-line.
+
 ## `score_engineering(eng_gt, eud)` {#score_engineering}
 
 Per-feature `Counts` for the non-geometric layer. Requires the EUD (not SketchIR), because
@@ -103,9 +155,15 @@ applies to it**, aggregate = per-facet pass rate + overall mean:
 | `dims` | Golden dimension values (incl. entity intrinsics and hole diameters) recovered within `--tol` (default 2 %, relative) |
 | `primary_op` | The primary modeling op (kind + magnitude) matches |
 
-Measured: **65.8 % overall** on the 14-drawing corpus, image-only, `gemma3:12b` stand-in —
-with `hole_count` 0 % and `primary_op` 10 % image-only (OCR-dependent facets; run modes in
-[benchmarks](benchmarks.md)).
+The **72-drawing, with-OCR** figure is the honest one: `gemma3:12b` **47.6 %** → `qwen2.5vl:7b`
+**84.8 %**. The 14-drawing corpus flatters every model (80.3 % / 97.4 % on the same lane), and
+image-only penalises the EUD by design — it defers numbers to OCR, so `hole_count` and `primary_op`
+collapse without it and recover with it. Baselines table + run modes in
+[benchmarks](benchmarks.md#measured-baselines).
+
+!!! warning "Facet accuracy ≠ drawing correctness"
+    Facets score independently; a drawing is correct only if *every* golden number is present. At
+    84.8 % facet, drawing-level `geometry_ok` is **38.9 %**. Always quote both.
 
 ## JA char-bigram recall (ingest gate) {#ja-char-bigram-recall}
 
