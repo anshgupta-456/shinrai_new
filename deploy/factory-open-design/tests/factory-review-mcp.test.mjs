@@ -62,3 +62,45 @@ test("Factory Review MCP fails closed outside its product-local project root", a
     /product-local project/u,
   );
 });
+
+test("Factory Review MCP keeps invalid requests as tool errors", async () => {
+  const response = await handleRequest({
+    jsonrpc: "2.0",
+    id: 7,
+    method: "tools/call",
+    params: { name: "reconstruct_drawing_review", arguments: { source: "../secret.pdf", locale: "en" } },
+  });
+  assert.equal(response.result.isError, true);
+  assert.match(response.result.content[0].text, /^Factory review request rejected:/u);
+});
+
+test("Factory Review MCP returns a bounded retryable result when Genius output is incomplete", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "shinrai-factory-mcp-incomplete-"));
+  const projects = join(root, "projects");
+  const project = join(projects, "factory-test-project");
+  const runnerRoot = join(root, "runner");
+  const runner = join(runnerRoot, "reconstruct-review.mjs");
+  mkdirSync(project, { recursive: true });
+  mkdirSync(runnerRoot, { recursive: true });
+  writeFileSync(join(project, "sample.pdf"), "source");
+  writeFileSync(runner, `process.stderr.write("[shinrai-review-reconstruction] Factory genius exhausted its analysis budget before completing source JSON\\n"); process.exit(1);\n`);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const response = await handleRequest({
+    jsonrpc: "2.0",
+    id: 8,
+    method: "tools/call",
+    params: { name: "reconstruct_drawing_review", arguments: { source: "sample.pdf", locale: "en" } },
+  }, { cwd: project, runner, runnerRoot, env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects } });
+
+  assert.equal(response.result.isError, false);
+  assert.deepEqual(response.result.structuredContent, {
+    status: "blocked",
+    manufacturing: false,
+    attribution: "Built by Shinrai",
+    code: "SHINRAI_GENIUS_OUTPUT_INCOMPLETE",
+    retryable: true,
+    message: "Shinrai Genius did not finish the required source record. Retry once with the same drawing.",
+  });
+  assert.doesNotMatch(response.result.content[0].text, /stderr|Command failed|tool_output_error/iu);
+});

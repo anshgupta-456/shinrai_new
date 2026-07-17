@@ -16,6 +16,23 @@ function fail(message) {
   throw new Error(message);
 }
 
+function publicRunnerFailure(error) {
+  const diagnostic = `${error?.message || ""}\n${error?.stderr || ""}`;
+  if (/timed out|timeout|SIGKILL/iu.test(diagnostic)) {
+    return { code: "FACTORY_REVIEW_TIMEOUT", retryable: true, message: "The drawing review exceeded its bounded analysis time. Retry once; the source remains unchanged." };
+  }
+  if (/Factory genius analysis failed with HTTP/iu.test(diagnostic)) {
+    return { code: "SHINRAI_GENIUS_UNAVAILABLE", retryable: true, message: "Shinrai Genius could not complete the drawing analysis. Retry once after model health recovers." };
+  }
+  if (/exhausted its analysis budget|no final source JSON|did not return a JSON object|invalid JSON/iu.test(diagnostic)) {
+    return { code: "SHINRAI_GENIUS_OUTPUT_INCOMPLETE", retryable: true, message: "Shinrai Genius did not finish the required source record. Retry once with the same drawing." };
+  }
+  if (/rasterize-pdf|pdfinfo|pdftoppm|source PDF/iu.test(diagnostic)) {
+    return { code: "FACTORY_SOURCE_RENDER_FAILED", retryable: false, message: "The selected drawing could not be rendered safely. Verify that the source is a valid supported PDF or image." };
+  }
+  return { code: "FACTORY_REVIEW_FAILED", retryable: false, message: "The drawing review stopped safely before creating an artifact. The source and approval state were not changed." };
+}
+
 function configuredProjectRoots(env = process.env) {
   return String(env.SHINRAI_FACTORY_MCP_PROJECT_ROOTS || DEFAULT_PROJECT_ROOT)
     .split(":")
@@ -112,10 +129,16 @@ export async function handleRequest(message, options = {}) {
   if (message?.method === "tools/call") {
     if (message.params?.name !== "reconstruct_drawing_review") return { jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text: "Unknown Factory Review MCP tool." }] } };
     try {
+      validateToolInput(message.params?.arguments);
+    } catch (error) {
+      return { jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text: `Factory review request rejected: ${error.message}` }] } };
+    }
+    try {
       const result = await runReconstruction(message.params?.arguments, options);
       return { jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }], structuredContent: result, isError: false } };
     } catch (error) {
-      return { jsonrpc: "2.0", id, result: { isError: true, content: [{ type: "text", text: `Factory review failed closed: ${error.message}` }] } };
+      const failure = { status: "blocked", manufacturing: false, attribution: "Built by Shinrai", ...publicRunnerFailure(error) };
+      return { jsonrpc: "2.0", id, result: { isError: false, content: [{ type: "text", text: JSON.stringify(failure) }], structuredContent: failure } };
     }
   }
   if (id === undefined) return null;

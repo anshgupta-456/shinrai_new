@@ -38,6 +38,7 @@ const editionPatches = [
   "0018-factory-grok-build-primary.patch",
   "0019-factory-shinrai-provenance.patch",
   "0020-factory-grok-build-only.patch",
+  "0021-factory-agent-experience.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -109,6 +110,20 @@ test("Factory gives Shinrai Build one typed local reconstruction MCP and no gene
   assert.doesNotMatch(grokOrchestrator, /^\s*-\s*(?:bash|run_terminal_command)\s*$/mu);
   assert.match(grokOrchestrator, /shinrai_factory_review__reconstruct_drawing_review/u);
   assert.match(runtimeDockerfile, /factory-review\.mjs/u);
+});
+
+test("Factory presents bounded Shinrai Build progress and safe diagnostics", () => {
+  const agentExperiencePatch = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "patches", "0021-factory-agent-experience.patch"),
+    "utf8",
+  );
+  assert.match(agentExperiencePatch, /showDetails=\{!SHINRAI_FACTORY_EDITION\}/u);
+  assert.match(agentExperiencePatch, /available_commands_update/u);
+  assert.match(agentExperiencePatch, /^\+\s+'Shinrai Design run diagnostics'/mu);
+  assert.match(agentExperiencePatch, /^\+\s+`agent: \$\{input\.agentId === 'grok-build' \? 'Shinrai Build'/mu);
+  assert.match(agentExperiencePatch, /No approval, release, or external write was executed/u);
+  assert.doesNotMatch(agentExperiencePatch, /^\+.*Open Design run error diagnostics/mu);
+  assert.doesNotMatch(agentExperiencePatch, /^\+.*agent_id:/mu);
 });
 
 test("Factory deploy attests active bundled skill source and exact content", () => {
@@ -310,6 +325,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0016-factory-ui-cad-rendering\.patch/u);
   assert.match(deployScript, /0017-factory-direct-artifact-url-routing\.patch/u);
   assert.match(deployScript, /0020-factory-grok-build-only\.patch/u);
+  assert.match(deployScript, /0021-factory-agent-experience\.patch/u);
   assert.doesNotMatch(deployScript, /qwen35-9b-vision/u);
   assert.match(editionPatch, /model\.id === 'shinrai\/shinrai-genius'/u);
   assert.match(editionPatch, /model: 'shinrai\/shinrai-genius'/u);
@@ -436,6 +452,10 @@ test("Drawing reconstruction keeps vision and skill reads inside trusted roots",
     join(repoRoot, "deploy", "factory-open-design", "skills", "shinrai-drawing-reconstruction", "SKILL.md"),
     "utf8",
   );
+  const reconstructionRunner = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "skills", "shinrai-drawing-reconstruction", "assets", "reconstruct-review.mjs"),
+    "utf8",
+  );
 
   assert.match(drawingSkill, /shinrai_factory_review__reconstruct_drawing_review/u);
   assert.match(drawingSkill, /complete ordered page set to the private SHINRAI Factory genius/u);
@@ -449,6 +469,11 @@ test("Drawing reconstruction keeps vision and skill reads inside trusted roots",
   assert.match(drawingSkill, /Do not read, inspect, list, grep, chmod, rerasterize, rewrite/u);
   assert.match(drawingSkill, /`metadata` must be an array of strings, never an object/u);
   assert.match(drawingSkill, /Never probe or read `\.od-skills`, `\/app\/\.od-skills`/u);
+  assert.match(reconstructionRunner, /DEFAULT_ANALYSIS_TOKENS = 16_384/u);
+  assert.match(reconstructionRunner, /MAX_ANALYSIS_TOKENS = 32_768/u);
+  assert.match(reconstructionRunner, /choice\?\.message\?\.content/u);
+  assert.match(reconstructionRunner, /finish_reason === "length"/u);
+  assert.doesNotMatch(reconstructionRunner, /reasoning_content/u);
 });
 
 test("Factory deploy initializes and verifies the exact pin before reconstruction tests", () => {

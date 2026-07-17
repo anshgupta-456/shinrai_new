@@ -1,0 +1,183 @@
+diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/components/AssistantMessage.tsx
+index 966a6b0f..1591ec2e 100644
+--- a/apps/web/src/components/AssistantMessage.tsx
++++ b/apps/web/src/components/AssistantMessage.tsx
+@@ -818,6 +818,7 @@ function AssistantMessageImpl({
+                 key={i}
+                 text={b.text}
+                 streaming={streaming && i === blocks.length - 1}
++                showDetails={!SHINRAI_FACTORY_EDITION}
+               />
+             );
+           if (b.kind === "tool-group") {
+@@ -2619,7 +2620,7 @@ function SystemReminderBlock({
+   );
+ }
+ 
+-function ThinkingBlock({ text, streaming }: { text: string; streaming?: boolean }) {
++function ThinkingBlock({ text, streaming, showDetails = true }: { text: string; streaming?: boolean; showDetails?: boolean }) {
+   const t = useT();
+   const [open, setOpen] = useState(false);
+   const isThinking = streaming === true;
+@@ -2645,7 +2646,7 @@ function ThinkingBlock({ text, streaming }: { text: string; streaming?: boolean
+       : t("assistant.thought");
+   return (
+     <div className="thinking-block">
+-      <button className="thinking-toggle" onClick={() => setOpen((o) => !o)}>
++      <button className="thinking-toggle" onClick={() => { if (showDetails) setOpen((o) => !o); }} aria-expanded={showDetails ? open : undefined}>
+         <span className={`thinking-status${isThinking ? ' op-status-running' : open ? ' thinking-status-active' : ''}`} aria-hidden>
+           {isThinking
+             ? <Icon name="spinner" size={14} />
+@@ -2655,15 +2656,19 @@ function ThinkingBlock({ text, streaming }: { text: string; streaming?: boolean
+         <span className={`thinking-label${isThinking ? ' shimmer-text' : ''}`}>
+           {label}
+         </span>
+-        <span className="thinking-chev">
+-          <Icon name={open ? "chevron-down" : "chevron-right"} size={11} />
+-        </span>
++        {showDetails ? (
++          <span className="thinking-chev">
++            <Icon name={open ? "chevron-down" : "chevron-right"} size={11} />
++          </span>
++        ) : null}
+       </button>
+-      <div className={`accordion-collapsible${open ? ' open' : ''}`}>
+-        <div className="accordion-collapsible-inner">
+-          <div className="thinking-body">{renderMarkdown(text)}</div>
++      {showDetails ? (
++        <div className={`accordion-collapsible${open ? ' open' : ''}`}>
++          <div className="accordion-collapsible-inner">
++            <div className="thinking-body">{renderMarkdown(text)}</div>
++          </div>
+         </div>
+-      </div>
++      ) : null}
+     </div>
+   );
+ }
+@@ -3215,6 +3220,7 @@ function buildBlocks(events: AgentEvent[]): Block[] {
+       continue;
+     }
+     if (ev.kind === "status") {
++      if (SHINRAI_FACTORY_EDITION && ["available_commands_update", "user_message_chunk", "model"].includes(ev.label)) continue;
+       if (
+         ev.label === "streaming" ||
+         ev.label === "starting" ||
+diff --git a/apps/web/src/components/ChatPane.tsx b/apps/web/src/components/ChatPane.tsx
+index 65b10dad..0e7eab4e 100644
+--- a/apps/web/src/components/ChatPane.tsx
++++ b/apps/web/src/components/ChatPane.tsx
+@@ -3759,20 +3759,25 @@ export function isAssistantMessageStreaming(
+ 
+ export function buildRunErrorDiagnosticText(input: RunErrorDiagnosticInput): string {
+   const lines: string[] = [];
+-  const sourceText = input.rawMessage?.trim() || input.message.trim();
++  const candidate = (input.rawMessage?.trim() || input.message.trim())
++    .replace(/\u001b\[[0-?]*[ -\/]*[@-~]/gu, '');
++  const technical = /tool_output_error|effective_tool_name|session_id=|json-rpc|\bERROR\b/iu.test(candidate);
++  const sourceText = technical
++    ? 'Shinrai Build stopped safely before completing this task. No approval, release, or external write was executed.'
++    : candidate.slice(0, 2_000);
+   if (sourceText) {
+     lines.push(sourceText, '');
+   }
+ 
+   lines.push(
+-    'Open Design run error diagnostics',
++    'Shinrai Design run diagnostics',
+     `trace_id: ${input.traceId ?? 'n/a'}`,
+     `run_id: ${input.traceId ?? 'n/a'}`,
+     `error_code: ${input.errorCode ?? 'n/a'}`,
+     `project_id: ${input.projectId ?? 'n/a'}`,
+     `conversation_id: ${input.conversationId ?? 'n/a'}`,
+     `assistant_message_id: ${input.assistantMessageId ?? 'n/a'}`,
+-    `agent_id: ${input.agentId ?? 'n/a'}`,
++    `agent: ${input.agentId === 'grok-build' ? 'Shinrai Build' : input.agentId ?? 'n/a'}`,
+   );
+ 
+   return lines.join('\n');
+diff --git a/apps/web/tests/components/ChatPane.streaming.test.tsx b/apps/web/tests/components/ChatPane.streaming.test.tsx
+index 5d69a3ce..80307649 100644
+--- a/apps/web/tests/components/ChatPane.streaming.test.tsx
++++ b/apps/web/tests/components/ChatPane.streaming.test.tsx
+@@ -364,7 +364,9 @@ describe('ChatPane streaming state', () => {
+     expect(copied).toContain('error_code: AGENT_EXECUTION_FAILED');
+     expect(copied).toContain('project_id: project-1');
+     expect(copied).toContain('conversation_id: conv-1');
+-    expect(copied).toMatch(/^json-rpc id 4: Connection reset by server\n\nOpen Design run error diagnostics/);
++    expect(copied).toMatch(/^Shinrai Build stopped safely before completing this task\./);
++    expect(copied).toContain('Shinrai Design run diagnostics');
++    expect(copied).not.toContain('json-rpc');
+     expect(copied).not.toContain('raw_error:');
+     expect(copied).not.toContain('\nerror:\n');
+   });
+@@ -381,7 +383,9 @@ describe('ChatPane streaming state', () => {
+       agentId: 'amr',
+     });
+ 
+-    expect(text).toMatch(/^json-rpc id 4: Connection reset by server\n\nOpen Design run error diagnostics/);
++    expect(text).toMatch(/^Shinrai Build stopped safely before completing this task\./);
++    expect(text).toContain('Shinrai Design run diagnostics');
++    expect(text).not.toContain('json-rpc');
+     expect(text).not.toContain('raw_error:');
+     expect(text).toContain('error_code: UPSTREAM_UNAVAILABLE');
+     expect(text).not.toContain('\nerror:\n');
+@@ -399,12 +403,28 @@ describe('ChatPane streaming state', () => {
+       agentId: 'amr',
+     });
+ 
+-    expect(text).toMatch(/^Connection dropped\. Try again\.\n\nOpen Design run error diagnostics/);
++    expect(text).toMatch(/^Connection dropped\. Try again\.\n\nShinrai Design run diagnostics/);
+     expect(text).not.toContain('raw_error:');
+     expect(text).toContain('error_code: AGENT_CONNECTION_DROPPED');
+     expect(text).not.toContain('\nerror:\n');
+   });
+ 
++  it('removes terminal control codes and vendor agent ids from Factory diagnostics', () => {
++    const text = buildRunErrorDiagnosticText({
++      message: 'Task failed',
++      rawMessage: '\u001b[31mERROR\u001b[0m tool_error: tool_output_error session_id=private',
++      errorCode: 'AGENT_EXECUTION_FAILED',
++      traceId: 'run-safe',
++      projectId: 'project-1',
++      conversationId: 'conv-1',
++      assistantMessageId: 'assistant-1',
++      agentId: 'grok-build',
++    });
++
++    expect(text).toContain('agent: Shinrai Build');
++    expect(text).not.toMatch(/\u001b|tool_output_error|session_id|grok-build|Open Design/u);
++  });
++
+   it('renders user turns with the chat bubble styling hook', () => {
+     const messages: ChatMessage[] = [
+       {
+diff --git a/apps/web/tests/components/FactoryHomeView.test.tsx b/apps/web/tests/components/FactoryHomeView.test.tsx
+index 591ebeb2..bc39304c 100644
+--- a/apps/web/tests/components/FactoryHomeView.test.tsx
++++ b/apps/web/tests/components/FactoryHomeView.test.tsx
+@@ -57,10 +57,13 @@ describe('FactoryHomeView', () => {
+         conversationId: 'factory-corpus-conversation',
+       } }));
+     vi.stubGlobal('fetch', fetchMock);
+-    const { onOpenPreparedProject } = renderHome();
++    const { onOpenPreparedProject, onSubmit } = renderHome();
+ 
+-    expect(await screen.findByRole('combobox', { name: 'Factory corpus drawing' })).toHaveValue('corpus-file-054');
+-    fireEvent.click(screen.getByRole('button', { name: 'Import corpus' }));
++    const corpus = await screen.findByRole('combobox', { name: 'Factory corpus drawing' });
++    expect(corpus).toHaveValue('');
++    expect(screen.getByRole('option', { name: 'Start a blank project' })).toBeVisible();
++    fireEvent.change(corpus, { target: { value: 'corpus-file-054' } });
++    fireEvent.click(screen.getByRole('button', { name: 'Start job' }));
+     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+     expect(fetchMock).toHaveBeenLastCalledWith(
+       '/api/factory/corpus/files/corpus-file-054/workspace-project',
+@@ -69,6 +72,7 @@ describe('FactoryHomeView', () => {
+     expect(onOpenPreparedProject).toHaveBeenCalledWith(
+       '/factory/projects/factory-corpus-project/conversations/factory-corpus-conversation',
+     );
++    expect(onSubmit).not.toHaveBeenCalled();
+   });
+ 
+   it('passes an attached PDF through the drawing workflow', async () => {

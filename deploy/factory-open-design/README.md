@@ -211,7 +211,7 @@ artifact digest `sha256:ed5614461538200943b0a5cf02e0890dcc22aea1de1eb3df1fe421d1
 
 Every Factory release is minted only from a clean workspace. The deploy derives
 one canonical, immutable runtime attestation from the exact root commit, the
-ordered `0001`-`0020` patch names and content digests, the pinned Grok Build
+ordered `0001`-`0021` patch names and content digests, the pinned Grok Build
 source revision, and the exact `shinrai-genius` artifact digest. The document is
 stored read-only at `/usr/share/shinrai-factory/runtime-attestation.json` and
 duplicated as OCI image labels. The unified candidate resolves the running

@@ -325,7 +325,7 @@ index 01fcb6ac..a2ea78c5 100644
    const inputRef = useRef<HTMLInputElement | null>(null);
    const workflow = FACTORY_WORKFLOWS.find((item) => item.id === workflowId) ?? FACTORY_WORKFLOWS[0]!;
  
-@@ -118,6 +131,56 @@ export function FactoryHomeView({
+@@ -118,6 +131,68 @@ export function FactoryHomeView({
      setWorkflowId(initialWorkflowId);
    }, [initialWorkflowId]);
  
@@ -341,7 +341,12 @@ index 01fcb6ac..a2ea78c5 100644
 +        const payload = await response.json() as { files?: FactoryCorpusFile[] };
 +        const available = Array.isArray(payload.files) ? payload.files : [];
 +        setCorpusFiles(available);
-+        setSelectedCorpusId((current) => current || available[0]?.id || '');
++        // Never silently select a corpus file: blank jobs and corpus imports have
++        // different evidence contracts. An explicit selection is required before
++        // Start job may promote a drawing into a project workspace.
++        setSelectedCorpusId((current) => (
++          current && available.some((file) => file.id === current) ? current : ''
++        ));
 +      } catch (caught) {
 +        if ((caught as Error)?.name !== 'AbortError') setCorpusFiles([]);
 +      }
@@ -380,9 +385,16 @@ index 01fcb6ac..a2ea78c5 100644
 +  };
 +
    const submit = async () => {
++    // A selected read-only corpus drawing is evidence, not a prompt hint. Promote
++    // it first so the resulting project contains the immutable source before the
++    // Factory agent can discover its typed reconstruction tool.
++    if (selectedCorpusId) {
++      await importCorpusFile();
++      return;
++    }
      const request = prompt.trim() || (
        language === 'ja'
-@@ -229,6 +292,30 @@ export function FactoryHomeView({
+@@ -229,6 +303,31 @@ export function FactoryHomeView({
          ) : null}
  
          <div className={styles.actions}>
@@ -394,6 +406,7 @@ index 01fcb6ac..a2ea78c5 100644
 +                disabled={importingCorpus}
 +                onChange={(event) => setSelectedCorpusId(event.target.value)}
 +              >
++                <option value="">{language === 'ja' ? '空のプロジェクトを開始' : 'Start a blank project'}</option>
 +                {corpusFiles.map((file) => (
 +                  <option key={file.id} value={file.id}>{file.relativePath}</option>
 +                ))}
@@ -561,4 +574,3 @@ index e3968bee..0ab6c454 100644
        tests/components/FactoryProjectStages.test.tsx \
        tests/components/FactoryUpstreamSurfaceIsolation.test.tsx \
        tests/components/FactoryTerminalStatus.test.ts && \
-

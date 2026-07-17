@@ -10,6 +10,9 @@ const PROJECT_ROOT = process.cwd();
 const IMAGE_MIME = new Map([[".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".webp", "image/webp"]]);
 const MAX_PAGES = 20;
 const MAX_TOTAL_IMAGE_BYTES = 64 * 1024 * 1024;
+const DEFAULT_ANALYSIS_TOKENS = 16_384;
+const MIN_ANALYSIS_TOKENS = 8_192;
+const MAX_ANALYSIS_TOKENS = 32_768;
 
 function fail(message) { throw new Error(message); }
 function text(value, fallback = "Not stated") {
@@ -98,15 +101,25 @@ async function analyzeAllPages(sourceName, staged) {
     content.push({ type: "image_url", image_url: { url: `data:${mime};base64,${bytes.toString("base64")}` } });
   }
   const baseUrl = (process.env.FACTORY_GENIUS_URL || "http://factory-llm-proxy:8080/v1").replace(/\/+$/u, "");
+  const configuredTokens = Number(process.env.FACTORY_RECONSTRUCTION_MAX_TOKENS || DEFAULT_ANALYSIS_TOKENS);
+  const maxTokens = Number.isSafeInteger(configuredTokens)
+    ? Math.min(MAX_ANALYSIS_TOKENS, Math.max(MIN_ANALYSIS_TOKENS, configuredTokens))
+    : DEFAULT_ANALYSIS_TOKENS;
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "shinrai-genius", messages: [{ role: "user", content }], temperature: 0.1, max_tokens: 8_192, response_format: { type: "json_object" }, cache_prompt: false }),
+    body: JSON.stringify({ model: "shinrai-genius", messages: [{ role: "user", content }], temperature: 0.1, max_tokens: maxTokens, response_format: { type: "json_object" }, cache_prompt: false }),
     signal: AbortSignal.timeout(Number(process.env.FACTORY_RECONSTRUCTION_TIMEOUT_MS || 900_000)),
   });
   if (!response.ok) fail(`Factory genius analysis failed with HTTP ${response.status}`);
   const payload = await response.json();
-  return parseAnalysisJson(payload?.choices?.[0]?.message?.content);
+  const choice = payload?.choices?.[0];
+  const answer = choice?.message?.content;
+  if (typeof answer !== "string" || !answer.trim()) {
+    if (choice?.finish_reason === "length") fail("Factory genius exhausted its analysis budget before completing source JSON");
+    fail("Factory genius returned no final source JSON");
+  }
+  return parseAnalysisJson(answer);
 }
 
 export function buildArtifacts({ analysis, sourceName, stem, locale, pageNames }) {
