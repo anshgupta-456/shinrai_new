@@ -67,17 +67,48 @@ diff --git a/apps/web/src/components/ChatPane.tsx b/apps/web/src/components/Chat
 index 65b10dad..0e7eab4e 100644
 --- a/apps/web/src/components/ChatPane.tsx
 +++ b/apps/web/src/components/ChatPane.tsx
-@@ -3759,20 +3759,25 @@ export function isAssistantMessageStreaming(
+@@ -1264,9 +1264,12 @@ function ChatPane({
+   const failedAgentLabel =
+     agentDisplayName(retryAssistant?.agentId, retryAssistant?.agentName) ??
+     t('chat.runError.agentFallback');
++  const sanitizedRunError = rawError
++    ? buildRunErrorDisplayText({ message: rawError, rawMessage: rawError, agentId: retryAssistant?.agentId })
++    : null;
+   const displayError = runFailureUi?.messageKey
+     ? t(runFailureUi.messageKey, { agent: failedAgentLabel })
+-    : rawError;
++    : sanitizedRunError;
+   const errorDiagnosticText = displayError
+     ? buildRunErrorDiagnosticText({
+         message: displayError,
+@@ -3757,22 +3760,42 @@ export function isAssistantMessageStreaming(
+   return true;
+ }
  
++function stripRunErrorControlText(text: string): string {
++  return text
++    .replace(/\u001b\[[0-?]*[ -\/]*[@-~]/gu, '')
++    .replace(/\[[0-9;]*m/gu, '')
++    .trim();
++}
++
++function isTechnicalRunError(text: string): boolean {
++  return /tool_error|tool_output_error|effective_tool_name|session_id=|json-rpc|\bERROR\b/iu.test(text);
++}
++
++export function buildRunErrorDisplayText(input: Pick<RunErrorDiagnosticInput, 'message' | 'rawMessage' | 'agentId'>): string {
++  const candidate = stripRunErrorControlText(input.rawMessage?.trim() || input.message.trim());
++  if (!candidate) return input.message.trim();
++  if (isTechnicalRunError(candidate)) {
++    return 'Shinrai Build stopped safely before completing this task. No approval, release, or external write was executed. Check the source file, then retry once.';
++  }
++  return candidate.slice(0, 2_000);
++}
++
  export function buildRunErrorDiagnosticText(input: RunErrorDiagnosticInput): string {
    const lines: string[] = [];
 -  const sourceText = input.rawMessage?.trim() || input.message.trim();
-+  const candidate = (input.rawMessage?.trim() || input.message.trim())
-+    .replace(/\u001b\[[0-?]*[ -\/]*[@-~]/gu, '');
-+  const technical = /tool_output_error|effective_tool_name|session_id=|json-rpc|\bERROR\b/iu.test(candidate);
-+  const sourceText = technical
-+    ? 'Shinrai Build stopped safely before completing this task. No approval, release, or external write was executed.'
-+    : candidate.slice(0, 2_000);
++  const sourceText = buildRunErrorDisplayText(input);
    if (sourceText) {
      lines.push(sourceText, '');
    }
@@ -100,6 +131,15 @@ diff --git a/apps/web/tests/components/ChatPane.streaming.test.tsx b/apps/web/te
 index 5d69a3ce..80307649 100644
 --- a/apps/web/tests/components/ChatPane.streaming.test.tsx
 +++ b/apps/web/tests/components/ChatPane.streaming.test.tsx
+@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react
+ import { forwardRef, useImperativeHandle } from 'react';
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ 
+-import { ChatPane, buildRunErrorDiagnosticText, retryableAssistantMessage } from '../../src/components/ChatPane';
++import { ChatPane, buildRunErrorDiagnosticText, buildRunErrorDisplayText, retryableAssistantMessage } from '../../src/components/ChatPane';
+ import { DESIGN_SYSTEM_WORKSPACE_PROMPT_PREFIX } from '../../src/design-system-auto-prompt';
+ import { readExpandedIndexCss } from '../helpers/read-expanded-css';
+ import type { ChatMessage, Conversation, ProjectMetadata } from '../../src/types';
 @@ -364,7 +364,9 @@ describe('ChatPane streaming state', () => {
      expect(copied).toContain('error_code: AGENT_EXECUTION_FAILED');
      expect(copied).toContain('project_id: project-1');
@@ -122,7 +162,7 @@ index 5d69a3ce..80307649 100644
      expect(text).not.toContain('raw_error:');
      expect(text).toContain('error_code: UPSTREAM_UNAVAILABLE');
      expect(text).not.toContain('\nerror:\n');
-@@ -399,12 +403,28 @@ describe('ChatPane streaming state', () => {
+@@ -399,12 +403,35 @@ describe('ChatPane streaming state', () => {
        agentId: 'amr',
      });
  
@@ -134,6 +174,11 @@ index 5d69a3ce..80307649 100644
    });
  
 +  it('removes terminal control codes and vendor agent ids from Factory diagnostics', () => {
++    const display = buildRunErrorDisplayText({
++      message: 'Task failed',
++      rawMessage: '\u001b[31mERROR\u001b[0m tool_error: tool_output_error session_id=private',
++      agentId: 'grok-build',
++    });
 +    const text = buildRunErrorDiagnosticText({
 +      message: 'Task failed',
 +      rawMessage: '\u001b[31mERROR\u001b[0m tool_error: tool_output_error session_id=private',
@@ -145,6 +190,8 @@ index 5d69a3ce..80307649 100644
 +      agentId: 'grok-build',
 +    });
 +
++    expect(display).toMatch(/^Shinrai Build stopped safely before completing this task\./);
++    expect(display).not.toMatch(/\u001b|\[31m|tool_output_error|session_id|grok-build|Open Design/u);
 +    expect(text).toContain('agent: Shinrai Build');
 +    expect(text).not.toMatch(/\u001b|tool_output_error|session_id|grok-build|Open Design/u);
 +  });
