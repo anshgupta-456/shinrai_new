@@ -116,10 +116,11 @@ if [[ "$AGENT_PROBE" == "1" ]]; then
     [[ "$status" == "200" ]] || die "$product project list returned HTTP $status"
     project_id="$(jq -er '.projects[0].id | select(type == "string" and length > 0)' "$body" 2>/dev/null || true)"
     if [[ -z "$project_id" ]]; then
+      project_id="acceptance-${product}-$(date -u +%Y%m%dT%H%M%SZ)"
       status="$(curl -sS -o "$body" -w '%{http_code}' \
         -H "Host: $PUBLIC_HOST" -H "Cookie: $cookies" \
         -H 'Content-Type: application/json' \
-        --data "$(jq -cn --arg name "Shinrai acceptance $(date -u +%Y%m%dT%H%M%SZ)" '{name:$name}')" \
+        --data "$(jq -cn --arg id "$project_id" --arg name "Shinrai acceptance $(date -u +%Y%m%dT%H%M%SZ)" '{id:$id,name:$name}')" \
         "$BASE_URL/api/projects")"
       [[ "$status" =~ ^20[01]$ ]] || die "$product project creation returned HTTP $status"
       project_id="$(jq -er '(.project.id // .id) | select(type == "string" and length > 0)' "$body")"
