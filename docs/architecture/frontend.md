@@ -32,8 +32,19 @@ cockpit on top of the same shell.
   `@fontsource/zen-old-mincho`), strict CSP, on-prem API origins only.
 
 Stack: Next.js `^15.1.0` (App Router), React `^19.0.0`, TypeScript `^5.7`, Tailwind CSS v4,
-Astryx design system (`@astryxdesign/core` + `@astryxdesign/theme-neutral`), `three ^0.172.0`,
+shadcn/Radix primitives copied into the tree (`src/components/shadcn/*`) + `lucide-react` +
+`react-icons` (simple-icons glyphs), Astryx design system (`@astryxdesign/core` +
+`@astryxdesign/theme-neutral`, still wired at the root layout), `three ^0.172.0`,
 `pdfjs-dist ^4.10.38`, `react-markdown ^10` + `remark-gfm`, `recharts ^3.8.1`.
+
+!!! info "Design of record: the Homepage Presets port (2026-07-13)"
+    The shell and every non-factory page were ported to the **Homepage Presets** design (a Lovable
+    Vite/TanStack prototype kept in-repo at `Homepage Presets (1)/` as the visual source of truth).
+    Ported surfaces use the preset's **raw Tailwind slate/indigo palette** directly (dark `#0f1633`
+    sidebar, `indigo-600` active state, `bg-white/85` cards, serif heroes, a `bg-japan` wash) rather
+    than the Astryx `var(--*)` tokens. Astryx still compiles and still styles the factory cockpit and
+    older components, so **both systems coexist** — see [The Homepage Presets port](#the-homepage-presets-port)
+    below.
 
 ## Architecture
 
@@ -42,10 +53,10 @@ graph TD
   B[Browser] --> FE["Next.js shell :3137<br/>(App Router, standalone output)"]
   subgraph FE_app ["src/app"]
     L[login/page.tsx] --> DL["/api/dev-login route<br/>(SHINRAI_ALLOW_DEV_LOGIN=1 only)"]
-    SH["(shell)/layout.tsx<br/>auth gate + TopBar/Sidebar/Docks"]
+    SH["(shell)/layout.tsx<br/>auth gate + SidebarProvider<br/>AppSidebar + TopBar + Docks"]
     P["(shell)/[product]/layout.tsx<br/>URL segment = SKU boundary"]
     SH --> P
-    P --> PG["assistant · approvals · brain · files · email ·<br/>calendar · meetings · grading · exams ·<br/>cases · drawings · sketch · quotes · settings"]
+    P --> PG["home · assistant · approvals · brain · files · email ·<br/>calendar · meetings · grading · exams ·<br/>cases · drawings · sketch · quotes · settings"]
   end
   FE --> FE_app
   P -->|"prd mismatch → /auth/switch-product"| BE
@@ -60,9 +71,19 @@ graph TD
 - `src/app/layout.tsx` — root: fonts, inline theme-boot script (reads `localStorage
   shinrai.prefs`, sets `data-theme` before paint), wraps `AstryxProviders` → `AppProvider`.
 - `src/app/page.tsx` — redirects `/` → `/corporate/assistant`.
-- `src/app/(shell)/layout.tsx` — auth gate (redirect to `/login` when no session); TopBar +
-  Sidebar (mini-collapse persisted as `shinrai.sidebar.mini`), `PageAgentBar`,
-  `ShellAssistantDock`, `ToastHost`, skip-link, "washi" background.
+- `src/app/(shell)/layout.tsx` — auth gate (redirect to `/login` when no session); wraps the
+  shadcn `SidebarProvider` → `AppSidebar` (`components/shell/AppSidebar.tsx`) + `TopBar`
+  (`components/shell/AppChrome.tsx`), plus `PageAgentBar`, `ShellAssistantDock`, `ToastHost`,
+  skip-link, background wash. The shell owns the chrome; **each page renders only its own content**
+  inside a `mx-auto max-w-[1600px] px-6 py-6 lg:px-10` wrapper (the preset convention).
+    - **`AppSidebar`** — dark `#0f1633` rail on the ported shadcn `Sidebar` primitive: brand
+      (`信 · trust`), the product-scoped nav, Settings, and the footer **profile block**.
+    - **`TopBar`** — search (`GlobalSearch`, ⌘K), a weather pill (**hardcoded** — see
+      [BACKEND-SERVICES-PLAN](../BACKEND-SERVICES-PLAN.md) S1), `DockLauncher`, `ApprovalsBell`
+      (real pending count).
+    - **Profile is sidebar-only** (2026-07-13): the top-bar avatar was removed, so
+      `ProfileMenu variant="sidebar"` in the sidebar footer is the **one** profile affordance —
+      it still carries appearance · language (EN/JA) · product switch · settings · sign out.
 - `src/app/(shell)/[product]/layout.tsx` — validates the slug, redirects a segment to its owning
   product, and calls `switchProduct` (BE `POST /auth/switch-product`) to re-mint a
   product-scoped token whenever the session JWT `prd` claim mismatches the URL.
@@ -71,7 +92,7 @@ Route ownership (`src/lib/product-routes.ts`):
 
 | Segment | corporate | education | factory |
 |---|---|---|---|
-| `assistant`, `approvals`, `brain`, `files`, `settings` | yes | yes | yes |
+| `home`, `assistant`, `approvals`, `brain`, `files`, `settings` | yes | yes | yes |
 | `calendar`, `meetings` | **only** | – | – |
 | `grading`, `exams` | – | **only** | – |
 | `cases`, `cases/[caseId]`, `drawings`, `sketch`, `quotes` | – | – | **only** |
@@ -85,6 +106,47 @@ from the JWT — **unverified**; signature verification is exclusively the backe
 [architecture/authentication](authentication.md)). Styling is Astryx tokens compiled by
 `astryx theme build` from `src/theme/shinrai.theme.ts` plus Tailwind v4
 (`@tailwindcss/postcss`, postcss pinned `8.5.15` via overrides).
+
+## The Homepage Presets port
+
+Ported 2026-07-13. The visual source of truth is `Homepage Presets (1)/src/routes/*.tsx` (a Lovable
+Vite/TanStack prototype, in-repo for reference — **never imported**; it is a separate app).
+
+### What each page got
+
+| Page | Treatment | Real wiring preserved |
+|---|---|---|
+| `home` | full preset cockpit | inbox · calendar · approvals · files · chats (all fail-soft) |
+| `email` | **exact** preset copy — "Inbox, quieted." hero, triage chips, 3-column folders / list / AI-summary reader | threads, thread detail, AI overview, compose, archive; pending email approvals |
+| `calendar` | **exact** preset week grid + Suggested/Up-next/This-week rails | real Google events mapped into the grid; month/day views + `EventModal` kept |
+| `brain` | **exact** preset copy — synthesized answer, 5 source tabs, evidence list, memory jar | GBrain search, **bbox citation panel**, memory facts |
+| `approvals` | **exact** preset copy — Pending/Today/Overdue pills, underline tabs, rails | **the moat**: real pending items still render through `ApprovalCard` (信 hanko seal + HMAC approve/reject) |
+| `assistant` | preset layout (hero · conversation card · skills grid · rails) wrapping the real chat | `AgentThread` + `ChatComposer` + all SSE/run/upload logic untouched; the aside replaces `ChatHistoryRail` |
+| `files`, `meetings` | full preset layouts | `FilesView`/`FileViewer` upload→ingest; `MeetingsView` ASR + minutes→moat |
+
+### The `usingSample` pattern
+
+The preset mocks ship hardcoded content; the real pages must not fabricate data. The convention
+(reference implementation: `src/app/(shell)/[product]/email/page.tsx`):
+
+```ts
+const usingSample = threads.length === 0;          // no real data yet / no backend
+const viewThreads = usingSample ? SAMPLE_THREADS   // the preset's own array, verbatim
+                                : threads.map(toViewShape);
+```
+
+- **With a backend** → real data renders in the preset layout.
+- **Without one** (local preview, mailbox not connected, empty queue) → the preset's sample content
+  renders so the design is fully visible, rather than an empty page.
+- Nothing is fabricated *on top of* real data: where a surface has **no** backend at all (policy
+  checks, delegates, connector stats, the weather pill) it stays sample/advisory only, and is
+  tracked as a gap in [BACKEND-SERVICES-PLAN](../BACKEND-SERVICES-PLAN.md).
+
+!!! warning "Moat + TRUST are unchanged by the port"
+    The redesign is presentation-only. Approvals still mint-then-approve through `ApprovalCard`
+    (the signature remains the sole authorization; the frozen 10-member `ApprovalActionKind` union
+    is untouched), Brain still resolves citations to the bbox rectangle on the source, and the
+    product/`x-shinrai-product` separation and EN/JA catalogs are preserved.
 
 ## Public API
 
@@ -204,20 +266,40 @@ Port **3137** (`next dev -p 3137` / `next start -p 3137`; `output: "standalone"`
 | `NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP` | client | hide the signup tab |
 | `NEXT_PUBLIC_SHINRAI_FACTORY_EVAL_PANEL` | client | show the Factory eval panel |
 
-Security headers (`next.config.ts`): strict CSP (connect-src allow-list including the API origin
-plus localhost `3001`/`3051`), HSTS, `X-Frame-Options: DENY`,
+Security headers (`next.config.ts`): CSP (connect-src allow-list including the API origin plus
+localhost `3001`/`3051`), HSTS, `X-Frame-Options: DENY`,
 `Permissions-Policy: microphone=(self)` (voice/dictation), nosniff, no-referrer,
 `poweredByHeader: false`, `reactStrictMode` on.
+`script-src` is `'self' 'unsafe-inline'`, plus `'unsafe-eval'` in dev only (Next's inline bootstrap
+needs `unsafe-inline`; HMR needs `unsafe-eval`). Tightening this to `'self'` in production requires
+moving to nonces first.
 
-Theme: `src/theme/shinrai.theme.ts` (Astryx `defineTheme`, token pairs `[light, dark]`) —
-cream/ink/terracotta/gold palette, accent `#c45c3e`/`#e07a5f`, body bg `#faf6f0`/`#141210`,
-radius 12 px; modes light/dark/system via `matchMedia` applied as `data-theme` on `<html>`;
-hanko seal "信".
+Theme — **two systems coexist since the Presets port**:
+
+- **Astryx** (`src/theme/shinrai.theme.ts`, `defineTheme`, token pairs `[light, dark]`) — cream/ink/
+  terracotta/gold, accent `#c45c3e`/`#e07a5f`, body bg `#faf6f0`/`#141210`, radius 12 px; light/dark/
+  system via `matchMedia` → `data-theme` on `<html>`; hanko seal "信". Compiled by `astryx theme build`
+  and still used by the factory cockpit and older components (`var(--fg)`, `var(--line)`, `shinrai-*`).
+- **Homepage Presets** — raw Tailwind slate/indigo used directly on the ported shell + pages
+  (`#0f1633` sidebar, `indigo-600` active, `bg-white/85` cards, `font-serif` heroes, `/bg-japan.jpg`).
+
+!!! warning "Known gap: the preset palette is light-only"
+    Ported surfaces hardcode light slate/indigo and do **not** respond to `data-theme="dark"`; the
+    dark-mode toggle still works for Astryx-styled surfaces. Unifying the two systems (or committing
+    to the preset light look) is an open design decision.
 
 ## Key files
 
 | Path | Role |
 |---|---|
+| `projects/shinrai/frontend/src/components/shell/AppSidebar.tsx` | the `#0f1633` nav rail (shadcn `Sidebar`) + the footer `ProfileMenu` |
+| `projects/shinrai/frontend/src/components/shell/AppChrome.tsx` | `TopBar`: search · weather pill · dock launcher · approvals bell |
+| `projects/shinrai/frontend/src/components/shell/PageHeader.tsx` | the shared serif page hero (1:1 with the preset `app-shell` `PageHeader`) |
+| `projects/shinrai/frontend/src/components/shell/ProfileMenu.tsx` | account menu; `variant="sidebar"` is the only placement |
+| `projects/shinrai/frontend/src/components/shadcn/*` | copied-in shadcn/Radix primitives (sidebar, sheet, tooltip, button, input, separator, skeleton) |
+| `projects/shinrai/frontend/src/app/(shell)/[product]/email/page.tsx` | reference implementation of the `usingSample` preset-port pattern |
+| `projects/shinrai/frontend/src/lib/utils.ts` | `cn()` (clsx + tailwind-merge), required by the shadcn primitives |
+| `Homepage Presets (1)/src/routes/*.tsx` | the design source of truth (separate app — reference only, never imported) |
 | `projects/shinrai/frontend/src/lib/coreClient.ts` | the entire BE API seam (auth headers, 401 latch, SSE, factory polling) |
 | `projects/shinrai/frontend/src/lib/product-routes.ts` | SKU slug validation + per-product segment ownership |
 | `projects/shinrai/frontend/src/lib/app-context.tsx` | React Context state root; session lifecycle |
@@ -257,6 +339,15 @@ hanko seal "信".
 
 ## Future improvements / known gaps
 
+- **Surfaces with no backend** — the Presets port introduced UI that has nothing behind it yet:
+  email triage chips + labels, the Assistant "Today's briefing" and "Grounded on" panels, Brain's
+  source tabs + connector stats, approval policy checks / delegates / recommendation, calendar
+  suggestions, and the hardcoded weather pill. Each renders sample/advisory content via
+  `usingSample`. Full inventory, proposed endpoints and the invariants they must respect:
+  **[BACKEND-SERVICES-PLAN](../BACKEND-SERVICES-PLAN.md)**.
+- **Two design systems coexist** (Astryx tokens vs the preset's raw slate/indigo); the ported
+  surfaces are light-only and ignore `data-theme="dark"`.
+- **CSP** allows `'unsafe-inline'` in `script-src` in production; nonces would be needed to tighten it.
 - `grep` for `TODO/FIXME/XXX/HACK` in `frontend/src` is clean; the codebase uses dated inline
   notes (e.g. "live-debugged 2026-06-11") as its change journal.
 - The intended production combination of the dev-login/signup gates lives on the backend side —
@@ -264,6 +355,7 @@ hanko seal "信".
 
 ## Related
 
+- [BACKEND-SERVICES-PLAN](../BACKEND-SERVICES-PLAN.md) — the services the ported UI still needs
 - [architecture/backend](backend.md) — the policy wall this shell talks to
 - [architecture/authentication](authentication.md) — JWT + product switching in depth
 - [api/backend](../api/backend.md) — full route reference behind `coreClient.ts`
