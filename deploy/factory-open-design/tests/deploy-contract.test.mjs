@@ -49,7 +49,7 @@ test("Factory image carries immutable root, patch-stack, Grok, and model attesta
   assert.match(runtimeAttestationTool, /canonicalPatchStackSha256/u);
   assert.match(runtimeAttestationTool, /name NUL content-sha256 LF/u);
   assert.match(runtimeAttestationTool, /c68e39f60462f28d9be5e683d9cbe2c57b1a5027/u);
-  assert.match(runtimeAttestationTool, /sha256:3b81974d0f4d3c77e9b788b07c0078a911f43cf34748b3192d22878d1f26d982/u);
+  assert.match(runtimeAttestationTool, /sha256:7c0fa446e7cf7369a29c2da2542a29c6dab35152dc11b154095606cec229e8f1/u);
   for (const argument of [
     "SHINRAI_FACTORY_ROOT_SHA",
     "SHINRAI_FACTORY_PATCH_STACK_SHA256",
@@ -407,7 +407,7 @@ test("Factory uses the same unlimited-reasoning artifact contract as every editi
   assert.match(compose, /--reasoning-budget -1/u);
   assert.doesNotMatch(envExample, /^FACTORY_GENIUS_REASONING_BUDGET=/mu);
   assert.doesNotMatch(deployScript, /factory_genius_reasoning_budget/u);
-  assert.match(envExample, /^FACTORY_GENIUS_ARTIFACT_DIGEST=3b81974d0f4d3c77e9b788b07c0078a911f43cf34748b3192d22878d1f26d982$/mu);
+  assert.match(envExample, /^FACTORY_GENIUS_ARTIFACT_DIGEST=7c0fa446e7cf7369a29c2da2542a29c6dab35152dc11b154095606cec229e8f1$/mu);
 });
 
 test("Drawing reconstruction keeps vision and skill reads inside trusted roots", () => {

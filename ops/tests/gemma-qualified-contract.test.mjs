@@ -24,8 +24,8 @@ test("qualified 26B source pins exact model, projector, template, and local imag
     sha256: "ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4"
   });
   assert.equal(source.llama_runtime.engine, "llama.cpp-turboquant");
-  assert.equal(source.llama_runtime.image, "llama-cpp-turboquant:cuda");
-  assert.equal(source.llama_runtime.image_id, "sha256:a7bf8f64e397e20f89e50db17577601b1d80417cedf254905390d4d010920688");
+  assert.equal(source.llama_runtime.image, "shinrai/llama.cpp-turboquant:f272689");
+  assert.equal(source.llama_runtime.image_id, "sha256:b7d403de5a2ca19c2d760386f1def391bb24c98f729cfdc4f9e23419efe7b5a3");
   assert.equal(source.llama_runtime.context_size, 262144);
   assert.equal(source.llama_runtime.parallel, 1);
   assert.equal(source.llama_runtime.cache_type_k, "turbo4");

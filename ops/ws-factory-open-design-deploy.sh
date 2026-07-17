@@ -257,9 +257,9 @@ done
 factory_model_root="$(sed -n 's/^FACTORY_MODEL_ROOT=//p' "$ENV_FILE" | tail -n 1)"
 factory_llamacpp_image="$(sed -n 's/^FACTORY_LLAMACPP_IMAGE=//p' "$ENV_FILE" | tail -n 1)"
 factory_llamacpp_image_id="$(sed -n 's/^FACTORY_LLAMACPP_IMAGE_ID=//p' "$ENV_FILE" | tail -n 1)"
-[[ "$factory_llamacpp_image" == "llama-cpp-turboquant:cuda" ]] || \
+[[ "$factory_llamacpp_image" == "shinrai/llama.cpp-turboquant:f272689" ]] || \
   die "FACTORY_LLAMACPP_IMAGE differs from the attested Shinrai runtime"
-[[ "$factory_llamacpp_image_id" == "sha256:a7bf8f64e397e20f89e50db17577601b1d80417cedf254905390d4d010920688" ]] || \
+[[ "$factory_llamacpp_image_id" == "sha256:b7d403de5a2ca19c2d760386f1def391bb24c98f729cfdc4f9e23419efe7b5a3" ]] || \
   die "FACTORY_LLAMACPP_IMAGE_ID differs from the attested Shinrai runtime"
 [[ "$(docker image inspect --format '{{.Id}}' "$factory_llamacpp_image" 2>/dev/null || true)" == "$factory_llamacpp_image_id" ]] || \
   die "Factory TurboQuant image ID is unavailable or mismatched"
@@ -276,7 +276,7 @@ factory_chat_template_path="$(sed -n 's/^FACTORY_GENIUS_CHAT_TEMPLATE_PATH=//p' 
   die "Factory genius weights contract differs from Shinrai Design"
 [[ "$factory_mmproj_sha" == "d8e2de16e17515d9061b23c9a002715f996f9e0c87b93a9354264611bfab9239" ]] || \
   die "Factory genius projector contract differs from Shinrai Design"
-[[ "$factory_artifact_digest" == "3b81974d0f4d3c77e9b788b07c0078a911f43cf34748b3192d22878d1f26d982" ]] || \
+[[ "$factory_artifact_digest" == "7c0fa446e7cf7369a29c2da2542a29c6dab35152dc11b154095606cec229e8f1" ]] || \
   die "Factory genius artifact digest differs from Shinrai Design"
 SHINRAI_MODEL_ROOT="$factory_model_root" "$REPO/ops/ws-model-registry-verify.sh" all
 grep -qE '^FACTORY_CORPUS_HOST_ROOT=.+' "$ENV_FILE" || \

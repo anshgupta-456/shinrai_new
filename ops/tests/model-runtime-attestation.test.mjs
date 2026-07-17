@@ -146,12 +146,12 @@ test("a local TurboQuant image is authoritative only through its immutable image
   const localRegistry = registry();
   localRegistry.serving_runtime = {
     engine: "llama.cpp-turboquant",
-    image: "llama-cpp-turboquant:cuda",
+    image: "shinrai/llama.cpp-turboquant:f272689",
     image_id: imageId,
     cuda_architecture: "sm_89"
   };
   const localInspect = inspect();
-  localInspect[0].Config.Image = "llama-cpp-turboquant:cuda";
+  localInspect[0].Config.Image = "shinrai/llama.cpp-turboquant:f272689";
   const contract = buildServingContract({ registry: localRegistry, inspect: localInspect });
   assert.equal(contract.identity, `llama.cpp-turboquant@${imageId}`);
   localInspect[0].Image = `sha256:${"0".repeat(64)}`;

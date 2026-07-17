@@ -48,7 +48,7 @@ test("model migration pins one attested runtime and keeps ASR off the product GP
     assert.equal(values(factoryDocument, "FACTORY_LLAMACPP_IMAGE").length, 1);
     assert.match(factoryDocument, /^KEEP_FACTORY_SECRET=unchanged$/mu);
     assert.deepEqual(values(sharedDocument, "LLAMACPP_IMAGE"), [
-      "LLAMACPP_IMAGE=llama-cpp-turboquant:cuda"
+      "LLAMACPP_IMAGE=shinrai/llama.cpp-turboquant:f272689"
     ]);
     assert.deepEqual(values(sharedDocument, "ASR_DEVICE"), ["ASR_DEVICE=cpu"]);
     assert.doesNotMatch(sharedDocument, /^GENIUS_(?:LLAMACPP_IMAGE|CACHE_TYPE_[KV])=/mu);

@@ -18,8 +18,8 @@
   "qualification": "last 26B GGUF revision that booted on the WS TurboQuant llama.cpp runtime; retain only until current GGUF tokenizer support is available",
   "llama_runtime": {
     "engine": "llama.cpp-turboquant",
-    "image": "llama-cpp-turboquant:cuda",
-    "image_id": "sha256:a7bf8f64e397e20f89e50db17577601b1d80417cedf254905390d4d010920688",
+    "image": "shinrai/llama.cpp-turboquant:f272689",
+    "image_id": "sha256:b7d403de5a2ca19c2d760386f1def391bb24c98f729cfdc4f9e23419efe7b5a3",
     "cuda_architecture": "sm_89",
     "context_size": 262144,
     "parallel": 1,

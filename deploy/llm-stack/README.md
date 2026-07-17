@@ -46,14 +46,14 @@ attestation root writable; it may inspect but never mutate Docker runtime state.
 - Chat-template SHA-256:
   `ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4`.
 - Runtime is the exact local TurboQuant image ID
-  `sha256:a7bf8f64e397e20f89e50db17577601b1d80417cedf254905390d4d010920688`,
+  `sha256:b7d403de5a2ca19c2d760386f1def391bb24c98f729cfdc4f9e23419efe7b5a3`,
   one 262144-token slot, and Turbo4 K/V cache on RTX 6000 Ada.
 - Default visual budget remains 280 tokens; the server permits 1120 for
   high-detail OCR/drawings. Request policy chooses the lower budget when enough.
 - Normal product turns use the official temperature 1.0, top-p 0.95, and
   top-k 64 defaults; deterministic release probes override temperature only.
 - The attested Shinrai artifact digest is
-  `sha256:3b81974d0f4d3c77e9b788b07c0078a911f43cf34748b3192d22878d1f26d982`.
+  `sha256:7c0fa446e7cf7369a29c2da2542a29c6dab35152dc11b154095606cec229e8f1`.
 
 ## Historical bring-up record — 2026-06-10
 - Digest: `ghcr.io/ggml-org/llama.cpp@sha256:1c4ff61ab157cdaee20dcae39860394384e5e9703c8848a33d2e40d68b6df0fa`

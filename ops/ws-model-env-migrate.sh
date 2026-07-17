@@ -35,15 +35,15 @@ factory_keys=(
 factory_value() {
   case "$1" in
     FACTORY_MODEL_TOPOLOGY) printf '%s' 'umbrella' ;;
-    FACTORY_LLAMACPP_IMAGE) printf '%s' 'llama-cpp-turboquant:cuda' ;;
-    FACTORY_LLAMACPP_IMAGE_ID) printf '%s' 'sha256:a7bf8f64e397e20f89e50db17577601b1d80417cedf254905390d4d010920688' ;;
+    FACTORY_LLAMACPP_IMAGE) printf '%s' 'shinrai/llama.cpp-turboquant:f272689' ;;
+    FACTORY_LLAMACPP_IMAGE_ID) printf '%s' 'sha256:b7d403de5a2ca19c2d760386f1def391bb24c98f729cfdc4f9e23419efe7b5a3' ;;
     FACTORY_MODEL_ROOT) printf '%s' '/mnt/d/models' ;;
     FACTORY_GENIUS_MODEL_PATH) printf '%s' '/models/gemma-4/qualified/26b-a4b-compatible-2026-07-14/gemma-4-26B_q4_0-it.gguf' ;;
     FACTORY_GENIUS_MMPROJ_PATH) printf '%s' '/models/gemma-4/qualified/26b-a4b-compatible-2026-07-14/gemma-4-26B-it-mmproj.gguf' ;;
     FACTORY_GENIUS_CHAT_TEMPLATE_PATH) printf '%s' '/models/gemma-4/qualified/26b-a4b-compatible-2026-07-14/chat_template.jinja' ;;
     FACTORY_GENIUS_WEIGHTS_SHA256) printf '%s' '4c856523d61d77922dbc0b26753a6bf6208e5d69d80db0c04dcd776832d054c5' ;;
     FACTORY_GENIUS_MMPROJ_SHA256) printf '%s' 'd8e2de16e17515d9061b23c9a002715f996f9e0c87b93a9354264611bfab9239' ;;
-    FACTORY_GENIUS_ARTIFACT_DIGEST) printf '%s' '3b81974d0f4d3c77e9b788b07c0078a911f43cf34748b3192d22878d1f26d982' ;;
+    FACTORY_GENIUS_ARTIFACT_DIGEST) printf '%s' '7c0fa446e7cf7369a29c2da2542a29c6dab35152dc11b154095606cec229e8f1' ;;
     FACTORY_EMBED_MODEL_PATH) printf '%s' '/models/retrieval/2026-07-16/bge-m3-FP16.gguf' ;;
     FACTORY_RERANK_MODEL_PATH) printf '%s' '/models/retrieval/2026-07-16/bge-reranker-v2-m3-FP16.gguf' ;;
     *) return 1 ;;
@@ -54,7 +54,7 @@ shared_keys=(LLAMACPP_IMAGE ASR_DEVICE)
 
 shared_value() {
   case "$1" in
-    LLAMACPP_IMAGE) printf '%s' 'llama-cpp-turboquant:cuda' ;;
+    LLAMACPP_IMAGE) printf '%s' 'shinrai/llama.cpp-turboquant:f272689' ;;
     ASR_DEVICE) printf '%s' 'cpu' ;;
     *) return 1 ;;
   esac
