@@ -49,13 +49,14 @@ The controller accepts only these registry-backed profiles:
 ## Selection contract
 
 Every product and automation must select through this controller; they must not
-start, stop, or restart a model container directly. The WS wrapper is:
+start, stop, or restart a model container directly. The versioned product
+wrapper is:
 
 ```text
-/home/dev/.local/bin/shinrai-model activate <profile>
+/home/dev/projects/shinrai-ws/ops/ws-llm-switch.sh product
 ```
 
-The wrapper is deliberately the only host-level authority in the demonstration
-environment. `ops/ws-llm-switch.sh product` reconciles the exclusive Genius
-first, then restores and attests only the two pinned retrieval utilities. Do
-not enable the legacy multi-model override.
+`ops/ws-llm-switch.sh` invokes the controller from the same exact Git checkout;
+it never delegates production activation to a copied `.local/bin` script. It
+reconciles the exclusive Genius first, then restores and attests only the two
+pinned retrieval utilities. Do not enable the legacy multi-model override.

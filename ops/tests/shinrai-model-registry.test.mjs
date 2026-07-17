@@ -84,6 +84,8 @@ test("release verification covers every local Gemma artifact while startup reche
   assert.match(verifier, /model registry differs from the committed Shinrai Design model contract/u);
   assert.match(switcher, /REGISTRY_VERIFY\" runtime/g);
   assert.match(switcher, /RUNTIME_ATTEST/);
+  assert.match(switcher, /\$REPO\/ops\/ws-exclusive-model-switch\.sh/u);
+  assert.doesNotMatch(switcher, /\.local\/bin\/shinrai-model/u);
   for (const exactFlag of [
     "-ngl 999", "-b 2048", "-ub 2048", "--cache-reuse 256",
     "--temp 1.0", "--top-p 0.95", "--top-k 64", "--jinja", "-t 6", "-tb 6"

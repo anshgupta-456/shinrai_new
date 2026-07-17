@@ -18,9 +18,10 @@ die() { printf '[ws-llm-switch] ERROR: %s\n' "$*" >&2; exit 1; }
 command -v docker >/dev/null || die "docker missing"
 
 # The old compose switch could start Genius, embeddings, and reranking together.
-# On the WS, always hand off to the one-slot controller when it is installed so
-# a conventional `ws-llm-switch.sh product` cannot bypass GPU arbitration.
-EXCLUSIVE_ROUTER="${SHINRAI_MODEL_ROUTER:-/home/dev/.local/bin/shinrai-model}"
+# Always execute the controller from this exact versioned checkout. A copied
+# host wrapper can lag behind the registry and silently reintroduce retired
+# runtime flags, so it is never the product switch's source of authority.
+EXCLUSIVE_ROUTER="${SHINRAI_MODEL_ROUTER:-$REPO/ops/ws-exclusive-model-switch.sh}"
 if [[ "${SHINRAI_ALLOW_LEGACY_MULTI_MODEL_SWITCH:-0}" != "1" ]]; then
   [[ -x "$EXCLUSIVE_ROUTER" ]] || die "exclusive GPU model controller is required"
 fi
