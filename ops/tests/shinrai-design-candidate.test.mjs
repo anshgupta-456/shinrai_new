@@ -7,10 +7,13 @@ const root = resolve(import.meta.dirname, "../..");
 const read = (path) => readFileSync(resolve(root, path), "utf8");
 const compose = read("deploy/shinrai-design/docker-compose.candidate.yml");
 const edge = read("deploy/shinrai-design/Caddyfile.candidate");
+const edgeImage = read("deploy/shinrai-design/Dockerfile.edge");
 
 test("candidate edge is loopback-only, digest-pinned, and preserves the legacy runtime", () => {
   assert.match(compose, /127\.0\.0\.1:\$\{SHINRAI_CANDIDATE_PORT:-3210\}:8080/u);
-  assert.match(compose, /caddy:2-alpine@sha256:[a-f0-9]{64}/u);
+  assert.match(compose, /SHINRAI_EDGE_IMAGE:\?pin the capability-free Shinrai candidate edge image/u);
+  assert.match(edgeImage, /caddy:2-alpine@sha256:[a-f0-9]{64}/u);
+  assert.match(edgeImage, /setcap -r \/usr\/bin\/caddy/u);
   assert.doesNotMatch(compose, /cloudflared|legacy|down|remove|prune|volume rm|rm -rf/iu);
   assert.match(compose, /shinrai-identity-candidate:\/var\/lib\/shinrai-identity/u);
 });

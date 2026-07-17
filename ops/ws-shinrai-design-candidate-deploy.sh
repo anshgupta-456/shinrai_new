@@ -626,6 +626,7 @@ export SHINRAI_GROK_RUNTIME_IMAGE="shinrai-grok-build:$short_platform"
 export SHINRAI_MODEL_PROXY_IMAGE="shinrai-model-proxy:$short_platform"
 export SHINRAI_PORTAL_IMAGE="shinrai-design-portal:$short_platform"
 export SHINRAI_FACTORY_PLATFORM_EDGE_IMAGE="shinrai-factory-platform-edge-candidate:$short_root"
+export SHINRAI_EDGE_IMAGE="shinrai-design-candidate-edge:$short_root"
 SHINRAI_GBRAIN_IMAGE="$(env_value SHINRAI_GBRAIN_IMAGE "shinrai-gbrain:$short_root")"
 export SHINRAI_GBRAIN_IMAGE
 SHINRAI_INGEST_IMAGE="$(env_value SHINRAI_INGEST_IMAGE "shinrai-ingest:$short_root")"
@@ -649,6 +650,8 @@ docker build --file "$DESIGN_ROOT/runtime/portal/Dockerfile" \
   --tag "$SHINRAI_PORTAL_IMAGE" "$DESIGN_ROOT"
 docker build --file "$REPO/deploy/factory-open-design/platform-edge/Dockerfile" \
   --tag "$SHINRAI_FACTORY_PLATFORM_EDGE_IMAGE" "$REPO/deploy/factory-open-design/platform-edge"
+docker build --file "$REPO/deploy/shinrai-design/Dockerfile.edge" \
+  --tag "$SHINRAI_EDGE_IMAGE" "$REPO/deploy/shinrai-design"
 docker build --tag "$SHINRAI_GBRAIN_IMAGE" "$REPO/projects/shinrai/brain"
 docker build --tag "$SHINRAI_INGEST_IMAGE" "$REPO/projects/shinrai/ingest"
 

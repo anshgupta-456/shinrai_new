@@ -107,7 +107,7 @@ services:
       retries: 10
 
   edge:
-    image: ${SHINRAI_EDGE_IMAGE:-caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648}
+    image: ${SHINRAI_EDGE_IMAGE:?pin the capability-free Shinrai candidate edge image}
     ports:
       - 127.0.0.1:${SHINRAI_CANDIDATE_PORT:-3210}:8080
     volumes:
