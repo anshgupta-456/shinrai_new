@@ -36,7 +36,7 @@ export function ShellAssistantDock() {
         [page, sketchCtx],
     );
 
-    if (!isDockPage(pathname) || page === "assistant") {
+    if (!isDockPage(pathname) || page === "assistant" || page === "home") {
         return null;
     }
 

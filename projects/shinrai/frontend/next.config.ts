@@ -33,6 +33,7 @@ const securityHeaders = [
         key: "Content-Security-Policy",
         value: [
             "default-src 'self'",
+            // Next needs 'unsafe-inline' for its bootstrap; dev additionally needs 'unsafe-eval' for HMR.
             `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ""}`,
             "style-src 'self' 'unsafe-inline'",
             "img-src 'self' data: blob:",

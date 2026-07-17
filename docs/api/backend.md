@@ -140,10 +140,62 @@ curl -s http://localhost:3051/agent/approve \
 
 | Method + path | Purpose |
 |---|---|
-| `GET /agent/inbox/threads` · `GET /agent/inbox/threads/:id` | mirrored threads (502 upstream → FE shows empty list) |
+| `GET /agent/inbox/threads` · `GET /agent/inbox/threads/:id` | mirrored threads (502 upstream → FE shows empty list). `?label=<gmail_label_id>` filters by a user label (**400 `invalid_label`** on a malformed id; Gmail AND-s it with the folder label). Rows carry `label_ids[]`. |
 | `POST /agent/inbox/threads/:id/archive` \| `/trash` \| `/read` \| `/unread` | mailbox actions |
 | `POST /agent/inbox/threads/:id/summarize` | AI thread summary |
+| `GET /agent/inbox/labels` | **E2** — the mailbox's own labels → `{labels:[{id,name,type:"user",color?}]}`. User labels only (Gmail `system` labels are folder/state plumbing). Deterministic, no AI. `no-store`. |
+| `GET /agent/inbox/triage` | **E1** — `{counts:{needs_reply,waiting_on,fyi}, threads:{<thread_id>: bucket}, folder}`. Deterministic (see below) — **no model call**. `no-store`. |
 | `GET /agent/calendar/events` | read-only from the calendar mirror |
+
+### Connectors & Today's Briefing (A1/A2)
+
+One connector framework (`lib/connectors/*`) behind a normalized fact layer — Assistant/Home/Brain
+consume this, never Gmail/Calendar/GitHub directly. All ns-gated, `no-store`.
+
+| Method + path | Purpose |
+|---|---|
+| `GET /agent/connectors` | `{connectors:[ConnectorStatus]}` — connection · sync · account label · scope names · capabilities, for all connectors. **Fail-safe:** a broken connector reports `sync.state:"error"`; the request still 200s. No credential is ever in the response. |
+| `GET /agent/briefing` | **A1** — `{items:[BriefingItem], connectors:[…], generated_at}`. **Deterministic** (counted signals → fixed bilingual templates, **no model call**), so it cannot fabricate. Each item carries `sources[]` + `evidence[]` — the grounding audit trail. BE-cached per-ns (`SHINRAI_BRIEFING_TTL_MS`, default 60s). |
+| `POST /agent/connectors/github` | Link a GitHub PAT `{token, scopes?}`. Verified against the API **before** storage, then encrypted at rest (AES-256-GCM, `google/tokenStore.ts`). `400 invalid_token` on failure; the token is never echoed back. |
+| `DELETE /agent/connectors/github` | Unlink — removes the encrypted credential from this ns. |
+
+**Grounding path (one pipeline, no new AI).** The briefing's items also render as a fenced UNTRUSTED
+context block (`briefingBlock`, same house style as `memory.ts`) and are appended to the Assistant
+turn's `extraInstructions` in `routes/chats.ts` — the identical path semantic/episodic/workspace
+context already travels, inheriting the same `scanForThreats` pass. The Assistant grounds on connector
+data through the existing reasoning pipeline; there is no second model.
+
+**Connector framework guarantees** (`lib/connectors/`):
+
+- **Normalized layer** — every connector emits `NormalizedSignal`s; nothing above the connector layer
+  knows a provider. Adding a connector = a module + one registry line, no Assistant change.
+- **Security** — a `ConnectorStatus` is credential-free (account label + scope names only); tokens
+  live encrypted, are decrypted only inside the connector, and never reach the LLM.
+- **Fail-safe** — `registry.ts` wraps every call in `safeStatus`/`safeSignals`; a connector cannot
+  throw into a caller, so one failure never breaks another connector or a page.
+- **Deterministic** — the Briefing has no generator, so "today looks busy" is structurally
+  impossible. Gmail buckets reuse E1's `triageBucket` (one source of truth with the Email page).
+- Pure core is unit-tested: `tests/unit/connectors.test.mts` (15 tests).
+
+### Inbox triage (E1) — deterministic by design
+
+`GET /agent/inbox/triage` classifies from **message direction + read state**, not the model:
+
+| Condition (in order) | Bucket |
+|---|---|
+| last message's sender == the connected mailbox address | `waiting_on` (they owe you a reply) |
+| thread is unread | `needs_reply` |
+| otherwise | `fyi` |
+
+- **Why not AI:** classifying every thread on every render would be slow and burn Gmail *and* GPU
+  quota for something the direction already answers exactly. Listing stays free.
+- **Degrade:** if the account row (own address) is missing, it falls back to
+  `unread ? needs_reply : fyi` rather than mislabelling everything `waiting_on`.
+- **Omitted on purpose:** the design mock also shows an *Auto-archived* chip. Nothing in this lane
+  archives mail, so there is no honest number for it — it is **not** returned, and the FE shows it in
+  sample/preview only. See [BACKEND-SERVICES-PLAN](../BACKEND-SERVICES-PLAN.md).
+- Pure core (`bareAddress` / `sameAddress` / `triageBucket` in `lib/google/triage.ts`) is unit-tested:
+  `tests/unit/google_triage.test.mts`.
 
 ## OAuth & IMAP connectors
 

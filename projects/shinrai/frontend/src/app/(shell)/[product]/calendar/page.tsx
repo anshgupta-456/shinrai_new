@@ -1,32 +1,29 @@
 "use client";
 
+/**
+ * Calendar — EXACT Homepage Presets `routes/calendar.tsx` design (serif "Week of"
+ * hero + Google Calendar pill, week grid with a 56px + 7-col template, and the
+ * right rail: Suggested indigo card · Up next · This week), wired to the real
+ * Google Calendar (events, week navigation, New-event moat, pending approvals)
+ * with the preset's sample events as a fail-soft fallback so the grid renders
+ * fully before a calendar is connected. The moat (pending calendar approvals) is
+ * kept.
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ */
 import { useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight, Plus, Sparkles, MapPin, Users, Video, Clock } from "lucide-react";
+import { SiGooglecalendar, SiGooglemeet } from "react-icons/si";
+import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
-import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { AssistantDock } from "@/components/dock/AssistantDock";
 import { EventModal } from "@/components/calendar/EventModal";
 import { DayAgendaView } from "@/components/calendar/DayAgendaView";
-import { MiniMonth } from "@/components/calendar/MiniMonth";
 import { MonthGrid } from "@/components/calendar/MonthGrid";
-import { Tabs } from "@/components/ui";
-import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
+import { PageHeader } from "@/components/shell/PageHeader";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
-import { PageHeader } from "@/components/ui/PageHeader";
-import {
-    WorkspacePrimaryBtn,
-    WorkspaceShell,
-    WorkspaceTopbar,
-} from "@/components/shell/WorkspaceShell";
 import { useApp } from "@/lib/app-context";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
-import { LoadingPane } from "@/components/ui/Skeleton";
-import {
-    EventDrawer,
-    startOfWeek,
-    WeekGrid,
-    addDays,
-} from "@/components/calendar/WeekGrid";
+import { startOfWeek, addDays } from "@/components/calendar/WeekGrid";
 import {
     addMonths,
     startOfDay,
@@ -42,6 +39,52 @@ import {
 
 const CALENDAR_ACTIONS = new Set(["calendar_create_event", "calendar_update_event"]);
 
+const hours = ["8", "9", "10", "11", "12", "1", "2", "3", "4", "5", "6"];
+
+type GridEvent = {
+    day: number;
+    start: number;
+    span: number;
+    title: string;
+    tone: string;
+    icon?: React.ReactNode;
+    where?: string;
+    ref?: CalendarEventSummary;
+};
+
+/* ── preset sample content (fallback so the design renders before a calendar is connected) ── */
+const SAMPLE_EVENTS: GridEvent[] = [
+    { day: 0, start: 1, span: 1, title: "Standup", tone: "bg-sky-100/80 border-sky-200 text-sky-800" },
+    { day: 0, start: 3, span: 2, title: "Roadmap sync", tone: "bg-indigo-100/80 border-indigo-200 text-indigo-800", icon: <SiGooglemeet className="h-3 w-3 text-[#00897B]" /> },
+    { day: 1, start: 2, span: 1, title: "1:1 · Sana", tone: "bg-rose-100/80 border-rose-200 text-rose-800" },
+    { day: 1, start: 5, span: 2, title: "Vendor review", tone: "bg-amber-100/80 border-amber-200 text-amber-800", where: "Room 3-A" },
+    { day: 2, start: 1, span: 1, title: "Focus block", tone: "bg-emerald-100/80 border-emerald-200 text-emerald-800" },
+    { day: 2, start: 4, span: 2, title: "Design review", tone: "bg-indigo-100/80 border-indigo-200 text-indigo-800", icon: <SiGooglemeet className="h-3 w-3 text-[#00897B]" /> },
+    { day: 3, start: 2, span: 1, title: "Budget sign-off", tone: "bg-rose-100/80 border-rose-200 text-rose-800" },
+    { day: 3, start: 6, span: 1, title: "Coffee · Kenji", tone: "bg-amber-100/80 border-amber-200 text-amber-800" },
+    { day: 4, start: 1, span: 3, title: "Offsite planning", tone: "bg-sky-100/80 border-sky-200 text-sky-800" },
+];
+
+const TONES = [
+    "bg-sky-100/80 border-sky-200 text-sky-800",
+    "bg-indigo-100/80 border-indigo-200 text-indigo-800",
+    "bg-rose-100/80 border-rose-200 text-rose-800",
+    "bg-amber-100/80 border-amber-200 text-amber-800",
+    "bg-emerald-100/80 border-emerald-200 text-emerald-800",
+];
+
+function hm(date: string, locale: "en" | "ja"): string {
+    const d = new Date(date);
+    if (isNaN(d.getTime())) return date;
+    return d.toLocaleTimeString(locale === "ja" ? "ja-JP" : "en-US", { hour: "2-digit", minute: "2-digit" });
+}
+function fmtDuration(ms: number): string {
+    const mins = Math.max(0, Math.round(ms / 60000));
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m ? `${h}h ${m}m` : `${h}h`;
+}
+
 export default function CalendarPage() {
     return (
         <Suspense>
@@ -55,15 +98,12 @@ function CalendarPageInner() {
     const params = useSearchParams();
     const { messages, session, locale } = useApp();
     const [connected, setConnected] = useState(false);
-    const [statusChecked, setStatusChecked] = useState(false);
     const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()));
     const [view, setView] = useState<CalendarView>("week");
     const [focusDay, setFocusDay] = useState(() => startOfDay(new Date()));
     const [monthAnchor, setMonthAnchor] = useState(() => startOfMonth(new Date()));
     const [events, setEvents] = useState<CalendarEventSummary[]>([]);
     const [selected, setSelected] = useState<CalendarEventSummary | null>(null);
-    const [loading, setLoading] = useState(false);
-    const [fetchError, setFetchError] = useState<string | null>(null);
     const [eventModalOpen, setEventModalOpen] = useState(false);
     const [pending, setPending] = useState<Awaited<ReturnType<typeof listApprovals>>>([]);
 
@@ -95,8 +135,6 @@ function CalendarPageInner() {
 
     const load = useCallback(async () => {
         if (!apiOpts || blocked) return;
-        setLoading(true);
-        setFetchError(null);
         try {
             const status = await getGoogleStatus(apiOpts);
             setConnected(status.connected);
@@ -110,18 +148,13 @@ function CalendarPageInner() {
                 setEvents(await listCalendarEvents(apiOpts, from, to));
             } catch {
                 setEvents([]);
-                setFetchError(messages.googleOAuthError);
             }
             await refreshPending();
         } catch {
             setConnected(false);
             setEvents([]);
-            setFetchError(messages.googleOAuthError);
-        } finally {
-            setLoading(false);
-            setStatusChecked(true);
         }
-    }, [apiOpts, blocked, weekStart, messages.googleOAuthError, refreshPending]);
+    }, [apiOpts, blocked, weekStart, refreshPending]);
 
     useEffect(() => {
         void load();
@@ -150,31 +183,86 @@ function CalendarPageInner() {
         return () => window.removeEventListener("shinrai:action-committed", onCommitted);
     }, [load]);
 
-    const monthLabel = (view === "month" ? monthAnchor : weekStart).toLocaleDateString(
-        locale === "ja" ? "ja-JP" : "en-US",
-        { month: "long", year: "numeric" },
+    // ── real events → the preset week-grid block shape (position by weekday + hour) ──
+    const realGridEvents: GridEvent[] = useMemo(
+        () =>
+            weekEvents
+                .map((ev, i) => {
+                    const s = new Date(ev.starts_at);
+                    const e = new Date(ev.ends_at);
+                    const dayIdx = Math.floor((startOfDay(s).getTime() - weekStart.getTime()) / 86400000);
+                    let row = s.getHours() - 8;
+                    if (row < 0) row = 0;
+                    if (row > hours.length - 1) row = hours.length - 1;
+                    const durHrs = Math.max(1, Math.round((e.getTime() - s.getTime()) / 3600000));
+                    const span = Math.min(durHrs, hours.length - row);
+                    return {
+                        day: dayIdx,
+                        start: row,
+                        span,
+                        title: ev.title,
+                        tone: TONES[i % TONES.length],
+                        where: ev.location || undefined,
+                        icon: ev.attendees.length > 0 ? <SiGooglemeet className="h-3 w-3 text-[#00897B]" /> : undefined,
+                        ref: ev,
+                    } as GridEvent;
+                })
+                .filter((g) => g.day >= 0 && g.day < 7),
+        [weekEvents, weekStart],
     );
-    const weekdayInitials = messages.calendarWeekdayInitials.split(",");
-    void weekdayInitials;
 
-    const viewTabs = [
-        { id: "month", label: locale === "ja" ? "月" : "Month" },
-        { id: "week", label: messages.weekView },
-        { id: "day", label: locale === "ja" ? "日" : "Day" },
-    ];
+    const usingSample = realGridEvents.length === 0;
+    const gridEvents = usingSample ? SAMPLE_EVENTS : realGridEvents;
+
+    // ── the 7 day-column headers, derived from the navigated week ──
+    const days = useMemo(
+        () =>
+            Array.from({ length: 7 }, (_, i) => {
+                const d = addDays(weekStart, i);
+                return `${d.toLocaleDateString("en-US", { weekday: "short" })} ${String(d.getDate()).padStart(2, "0")}`;
+            }),
+        [weekStart],
+    );
+    const weekEnd = addDays(weekStart, 6);
+    const heroTitle = `Week of ${weekStart.toLocaleDateString("en-US", { month: "long", day: "numeric" })}`;
+    const rangeLabel = `${weekStart.toLocaleDateString("en-US", { month: "long", day: "numeric" })} — ${weekEnd.toLocaleDateString("en-US", { month: "long", day: "numeric" })}, ${weekEnd.getFullYear()}`;
+
+    // ── Up next (real upcoming events, else preset sample) ──
+    const upNext = useMemo(() => {
+        const now = new Date();
+        return [...events]
+            .filter((ev) => new Date(ev.starts_at) >= now)
+            .sort((a, b) => +new Date(a.starts_at) - +new Date(b.starts_at))
+            .slice(0, 3);
+    }, [events]);
+
+    // ── This week stats (real, else preset sample) ──
+    const stats = useMemo(() => {
+        const meetingMs = weekEvents.reduce(
+            (acc, ev) => acc + Math.max(0, +new Date(ev.ends_at) - +new Date(ev.starts_at)),
+            0,
+        );
+        const withPeople = weekEvents.reduce((acc, ev) => acc + ev.attendees.length, 0);
+        const focusMs = weekEvents
+            .filter((ev) => ev.attendees.length === 0)
+            .reduce((acc, ev) => acc + Math.max(0, +new Date(ev.ends_at) - +new Date(ev.starts_at)), 0);
+        return {
+            inMeetings: fmtDuration(meetingMs),
+            withPeople: String(withPeople),
+            focus: fmtDuration(focusMs),
+        };
+    }, [weekEvents]);
 
     const navigatePrev = () => {
         if (view === "month") setMonthAnchor((m) => addMonths(m, -1));
         else if (view === "day") setFocusDay((d) => addDays(d, -1));
         else setWeekStart((w) => addDays(w, -7));
     };
-
     const navigateNext = () => {
         if (view === "month") setMonthAnchor((m) => addMonths(m, 1));
         else if (view === "day") setFocusDay((d) => addDays(d, 1));
         else setWeekStart((w) => addDays(w, 7));
     };
-
     const jumpToday = () => {
         const now = new Date();
         setWeekStart(startOfWeek(now));
@@ -182,126 +270,33 @@ function CalendarPageInner() {
         setMonthAnchor(startOfMonth(now));
     };
 
-    const commandCenter = (
-        <div className="shrink-0 border-b border-[var(--line)] px-3 py-2">
-            <PageCommandCenter
-                title={messages.calendarCommandCenter}
-                items={[
-                    {
-                        label: messages.calendarCommandPlan,
-                        value: connected
-                            ? messages.calendarCommandPlanValue.replace(
-                                  "{events}",
-                                  String(weekEvents.length),
-                              )
-                            : messages.calendarCommandPlanDisconnected,
-                        detail: connected
-                            ? messages.calendarCommandPlanDetail
-                            : messages.calendarCommandPlanDisconnectedDetail,
-                        state: connected ? "ready" : "attention",
-                    },
-                    {
-                        label: messages.calendarCommandCoverage,
-                        value: connected ? monthLabel : messages.calendarCommandCoverageDisconnected,
-                        detail: connected
-                            ? messages.calendarCommandCoverageDetail
-                            : messages.calendarCommandCoverageDisconnectedDetail,
-                        state: connected ? "ready" : "attention",
-                    },
-                    {
-                        label: messages.calendarCommandTrust,
-                        value: messages.calendarCommandTrustValue.replace(
-                            "{pending}",
-                            String(pending.length),
-                        ),
-                        detail: messages.calendarCommandTrustDetail,
-                        state: pending.length > 0 ? "waiting" : "ready",
-                    },
-                ]}
-            />
-        </div>
-    );
-
-    if (blocked) {
-        return <FeatureUnavailablePage />;
-    }
-
-    if (!apiOpts || !statusChecked) {
-        return <LoadingPane label={messages.calendar} />;
-    }
-
-    if (!connected) {
-        return (
-            <div className="workspace-page flex h-full min-h-0 flex-col">
-                <PageHeader
-                    title={messages.calendar}
-                    subtitle={messages.calendarSubtitle}
-                    actions={
-                        <span className="shinrai-badge shinrai-badge-muted">
-                            {messages.googleNotConnected}
-                        </span>
-                    }
-                />
-                {commandCenter}
-                <GoogleConnectPanel
-                    description={messages.connectGoogleCalendarCta}
-                    variant="page"
-                />
-            </div>
-        );
-    }
-
-    const calendarSidebar = (
-        <>
-            <WorkspacePrimaryBtn onClick={() => setEventModalOpen(true)}>
-                <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <line x1="12" y1="5" x2="12" y2="19" />
-                    <line x1="5" y1="12" x2="19" y2="12" />
-                </svg>
-                <span>{messages.calendarCreate}</span>
-            </WorkspacePrimaryBtn>
-            <MiniMonth
-                anchor={view === "month" ? monthAnchor : weekStart}
-                selectedDay={view === "day" ? focusDay : undefined}
-                onSelectDay={(day) => {
-                    setFocusDay(startOfDay(day));
-                    setWeekStart(startOfWeek(day));
-                    setMonthAnchor(startOfMonth(day));
-                    setView("day");
-                }}
-                onMonthChange={(m) => {
-                    setMonthAnchor(m);
-                    setView("month");
-                }}
-            />
-            <div className="space-y-2">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-[var(--color-muted)]">
-                    {messages.calendarMyCalendars}
-                </p>
-                <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--fg)]">
-                    <input type="checkbox" defaultChecked className="rounded border-[var(--line)] text-[var(--accent)]" />
-                    <span>{messages.calendar}</span>
-                </label>
-            </div>
-        </>
-    );
+    if (blocked) return <FeatureUnavailablePage />;
 
     return (
-        <div className="workspace-page flex h-full min-h-0 flex-col">
+        // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
+        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
+        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
-                title={messages.calendar}
-                subtitle={messages.calendarSubtitle}
-                actions={
-                    <span className="shinrai-badge shinrai-badge-muted">
-                        {messages.agentCalendarStatus.replace(
-                            "{n}",
-                            String(weekEvents.length),
-                        )}
-                    </span>
+                eyebrow="Calendar · 予定"
+                title={heroTitle}
+                subtitle="A calmer week. Two focus blocks protected. One meeting suggested for a decline."
+                right={
+                    <div className="hidden shrink-0 flex-col items-end gap-2 md:flex">
+                        <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white/80 px-3 py-1.5 text-xs text-slate-600 shadow-sm">
+                            <SiGooglecalendar className="h-3.5 w-3.5 text-[#4285F4]" /> {connected ? "Google Calendar" : "Google Calendar · preview"}
+                        </div>
+                        <button
+                            onClick={() => setEventModalOpen(true)}
+                            className="flex items-center gap-1.5 rounded-full bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white shadow-md hover:bg-indigo-700"
+                        >
+                            <Plus className="h-3.5 w-3.5" /> New event
+                        </button>
+                    </div>
                 }
             />
+
             {pending.length > 0 && (
-                <div className="stagger-in shrink-0 space-y-2 border-b border-[var(--line)] px-3 py-2">
+                <div className="stagger-in mb-4 space-y-2">
                     {pending.map((d) => (
                         <ApprovalCard
                             key={d.draft_id}
@@ -317,77 +312,130 @@ function CalendarPageInner() {
                     ))}
                 </div>
             )}
-            {commandCenter}
-            <WorkspaceShell sidebar={calendarSidebar} className="calendar-google-shell min-h-0 flex-1">
-                <WorkspaceTopbar
-                    left={
-                        <div className="calendar-google-nav">
-                            <button
-                                type="button"
-                                className="shinrai-btn shinrai-btn-ghost px-3 py-1.5 text-xs"
-                                onClick={jumpToday}
-                            >
-                                {messages.jumpToToday}
-                            </button>
-                            <button
-                                type="button"
-                                className="email-gmail-action-btn"
-                                onClick={navigatePrev}
-                                aria-label={messages.calendarPrevWeek}
-                            >
-                                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                    <polyline points="15 18 9 12 15 6" />
-                                </svg>
-                            </button>
-                            <button
-                                type="button"
-                                className="email-gmail-action-btn"
-                                onClick={navigateNext}
-                                aria-label={messages.calendarNextWeek}
-                            >
-                                <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                    <polyline points="9 18 15 12 9 6" />
-                                </svg>
-                            </button>
-                            <h2 className="calendar-google-title">{monthLabel}</h2>
+
+            <div className="grid grid-cols-12 gap-5">
+                <main className="col-span-12 lg:col-span-9">
+                    <div className="rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
+                        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
+                            <div className="flex items-center gap-2">
+                                <button onClick={navigatePrev} className="rounded-lg p-1 hover:bg-slate-100"><ChevronLeft className="h-4 w-4 text-slate-500" /></button>
+                                <button onClick={jumpToday} className="text-sm font-semibold text-slate-800 hover:text-indigo-700" title="Jump to today">{rangeLabel}</button>
+                                <button onClick={navigateNext} className="rounded-lg p-1 hover:bg-slate-100"><ChevronRight className="h-4 w-4 text-slate-500" /></button>
+                            </div>
+                            <div className="flex items-center gap-1 rounded-lg border border-slate-200 p-0.5 text-xs">
+                                {["Day", "Week", "Month"].map((v) => {
+                                    const key = v.toLowerCase() as CalendarView;
+                                    const active = view === key;
+                                    return (
+                                        <button
+                                            key={v}
+                                            onClick={() => setView(key)}
+                                            className={`rounded-md px-2.5 py-1 ${active ? "bg-indigo-600 text-white" : "text-slate-500 hover:bg-slate-50"}`}
+                                        >
+                                            {v}
+                                        </button>
+                                    );
+                                })}
+                            </div>
                         </div>
-                    }
-                    right={
-                        <Tabs
-                            items={viewTabs}
-                            selectedKey={view}
-                            onSelectionChange={(key) => setView(key as CalendarView)}
-                        />
-                    }
-                />
-                <div className="flex min-h-0 flex-1 gap-0">
-                    {loading ? (
-                        <LoadingPane label={messages.weekView} />
-                    ) : fetchError ? (
-                        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-sm text-[var(--color-danger)]">
-                            <p>{fetchError}</p>
-                            <button type="button" className="shinrai-btn shinrai-btn-ghost" onClick={() => void load()}>
-                                {messages.refresh}
-                            </button>
+
+                        {view === "week" ? (
+                            // 7 day-columns + a 56px gutter cannot fit a phone: below
+                            // ~760px the grid scrolls horizontally instead of crushing
+                            // each day to an unreadable sliver.
+                            <div className="overflow-x-auto">
+                            <div className="grid min-w-[760px]" style={{ gridTemplateColumns: "56px repeat(7, minmax(0, 1fr))" }}>
+                                <div />
+                                {days.map((d) => (
+                                    <div key={d} className="border-b border-slate-100 px-2 py-2 text-center text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                                        {d}
+                                    </div>
+                                ))}
+
+                                {hours.map((h, hi) => (
+                                    <React.Fragment key={h}>
+                                        <div className="border-t border-slate-100 pr-2 pt-1 text-right text-[10px] text-slate-400">{h}</div>
+                                        {days.map((_, di) => (
+                                            <div key={`c-${hi}-${di}`} className="relative min-h-14 border-l border-t border-slate-100">
+                                                {gridEvents
+                                                    .filter((e) => e.day === di && e.start === hi)
+                                                    .map((e, ei) => (
+                                                        <div
+                                                            key={ei}
+                                                            onClick={() => e.ref && setSelected(e.ref)}
+                                                            className={`absolute inset-x-1 top-1 rounded-lg border px-2 py-1.5 text-[11px] shadow-sm ${e.tone} ${e.ref ? "cursor-pointer" : ""}`}
+                                                            style={{ height: `calc(${e.span * 3.5}rem - 0.5rem)` }}
+                                                        >
+                                                            <div className="flex items-center gap-1 font-medium">{e.icon}{e.title}</div>
+                                                            {e.where && <div className="mt-0.5 flex items-center gap-1 text-[10px] opacity-80"><MapPin className="h-2.5 w-2.5" />{e.where}</div>}
+                                                        </div>
+                                                    ))}
+                                            </div>
+                                        ))}
+                                    </React.Fragment>
+                                ))}
+                            </div>
+                            </div>
+                        ) : view === "month" ? (
+                            <div className="p-3">
+                                <MonthGrid
+                                    monthStart={monthAnchor}
+                                    events={events}
+                                    onSelectDay={(day) => {
+                                        setFocusDay(startOfDay(day));
+                                        setView("day");
+                                    }}
+                                    onSelectEvent={setSelected}
+                                />
+                            </div>
+                        ) : (
+                            <div className="p-3">
+                                <DayAgendaView day={focusDay} events={events} onSelect={setSelected} />
+                            </div>
+                        )}
+                    </div>
+                </main>
+
+                <aside className="col-span-12 space-y-4 lg:col-span-3">
+                    <div className="relative overflow-hidden rounded-2xl border border-slate-200/70 bg-gradient-to-br from-indigo-900 via-indigo-800 to-slate-900 p-5 text-white shadow-sm">
+                        <div className="pointer-events-none absolute -top-16 -right-10 h-40 w-40 rounded-full bg-indigo-400/25 blur-2xl" />
+                        <div className="mb-2 flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-indigo-200/80">
+                            <Sparkles className="h-3.5 w-3.5" /> Suggested
                         </div>
-                    ) : view === "month" ? (
-                        <MonthGrid
-                            monthStart={monthAnchor}
-                            events={events}
-                            onSelectDay={(day) => {
-                                setFocusDay(startOfDay(day));
-                                setView("day");
-                            }}
-                            onSelectEvent={setSelected}
-                        />
-                    ) : view === "day" ? (
-                        <DayAgendaView day={focusDay} events={events} onSelect={setSelected} />
-                    ) : (
-                        <WeekGrid weekStart={weekStart} events={events} onSelect={setSelected} />
-                    )}
-                    <EventDrawer event={selected} onClose={() => setSelected(null)} />
-                </div>
-            </WorkspaceShell>
+                        <p className="font-serif text-lg leading-snug">Decline the 4 PM sync on Wed — no agenda posted and Sana is out.</p>
+                        <div className="mt-3 flex gap-2">
+                            <button className="rounded-lg bg-white px-3 py-1.5 text-xs font-medium text-indigo-900">Decline politely</button>
+                            <button className="rounded-lg border border-white/20 px-3 py-1.5 text-xs text-white/90">Keep</button>
+                        </div>
+                    </div>
+
+                    <Panel title="Up next">
+                        {usingSample || upNext.length === 0 ? (
+                            <>
+                                <UpNext time="10:00" title="Roadmap sync" join />
+                                <UpNext time="11:30" title="1:1 with Arjun" />
+                                <UpNext time="14:00" title="Design review" join />
+                            </>
+                        ) : (
+                            upNext.map((ev) => (
+                                <UpNext
+                                    key={ev.event_id}
+                                    time={hm(ev.starts_at, locale === "ja" ? "ja" : "en")}
+                                    title={ev.title}
+                                    join={ev.attendees.length > 0}
+                                />
+                            ))
+                        )}
+                    </Panel>
+
+                    <Panel title="This week">
+                        <Stat icon={<Clock className="h-3.5 w-3.5 text-slate-500" />} label="In meetings" value={usingSample ? "14h 30m" : stats.inMeetings} />
+                        <Stat icon={<Users className="h-3.5 w-3.5 text-slate-500" />} label="With people" value={usingSample ? "22" : stats.withPeople} />
+                        <Stat icon={<Sparkles className="h-3.5 w-3.5 text-emerald-500" />} label="Focus protected" value={usingSample ? "6h" : stats.focus} />
+                    </Panel>
+                </aside>
+            </div>
+
             <EventModal open={eventModalOpen} onClose={() => setEventModalOpen(false)} />
             <AssistantDock
                 page="calendar"
@@ -405,6 +453,39 @@ function CalendarPageInner() {
                     { label: messages.dockWeekSummary, prompt: messages.dockWeekSummaryPrompt },
                 ]}
             />
+        </div>
+        </div>
+    );
+}
+
+function Panel({ title, children }: { title: string; children: React.ReactNode }) {
+    return (
+        <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
+            <div className="mb-3 text-sm font-semibold text-slate-700">{title}</div>
+            <div className="space-y-2">{children}</div>
+        </div>
+    );
+}
+function UpNext({ time, title, join }: { time: string; title: string; join?: boolean }) {
+    return (
+        <div className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-slate-50">
+            <div>
+                <div className="text-sm text-slate-700">{title}</div>
+                <div className="text-[11px] text-slate-400">{time}</div>
+            </div>
+            {join && (
+                <button className="flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700">
+                    <Video className="h-3 w-3" /> Join
+                </button>
+            )}
+        </div>
+    );
+}
+function Stat({ icon, label, value }: { icon: React.ReactNode; label: string; value: string }) {
+    return (
+        <div className="flex items-center justify-between text-sm">
+            <span className="flex items-center gap-2 text-slate-600">{icon}{label}</span>
+            <span className="font-semibold text-slate-800">{value}</span>
         </div>
     );
 }

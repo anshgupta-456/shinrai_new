@@ -1,35 +1,127 @@
 "use client";
 
+/**
+ * Email — EXACT Homepage Presets `routes/email.tsx` design (Inbox-quieted hero +
+ * stat chips, 3-column: folders · inbox list · AI-summary reader), wired to the
+ * real inbox (threads, thread detail, AI overview, compose, archive) with the
+ * preset's sample content as a fail-soft fallback so the layout renders fully
+ * before a mailbox is connected. The moat (pending email approvals) is kept.
+ * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+ */
 import { useSearchParams } from "next/navigation";
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useApp } from "@/lib/app-context";
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
-import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
-import { AssistantDock } from "@/components/dock/AssistantDock";
 import { ComposeModal, type ComposeSeed } from "@/components/email/ComposeModal";
-import { EmailShell } from "@/components/email/EmailShell";
 import type { EmailFolderId } from "@/components/email/FolderSidebar";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
-import { PageHeader } from "@/components/ui/PageHeader";
+import { PageHeader } from "@/components/shell/PageHeader";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
+import { SiGmail } from "react-icons/si";
+import {
+    Inbox, Star, Send, FileText, Trash2, Tag, Paperclip, Sparkles,
+    Search, ChevronDown, Reply, Forward, Archive, MoreHorizontal,
+} from "lucide-react";
 import {
     archiveInboxThread,
     getGoogleStatus,
     getInboxThread,
+    getInboxTriage,
     listApprovals,
+    listInboxLabels,
     listInboxThreads,
     markInboxThreadRead,
-    markInboxThreadUnread,
     summarizeInboxThread,
-    trashInboxThread,
     RateLimitedError,
     type ApprovalRow,
+    type GmailLabel,
     type InboxThreadDetail,
-    type InboxThreadOverview,
     type InboxThreadSummary,
+    type InboxTriage,
 } from "@/lib/coreClient";
 
 const EMAIL_ACTIONS = new Set(["email_send_new_draft", "email_send_reply_draft"]);
+
+/* ── preset sample content (fallback so the design renders before a mailbox is connected) ── */
+type ViewThread = {
+    id: string;
+    initials: string;
+    from: string;
+    subject: string;
+    preview: string;
+    time: string;
+    unread: boolean;
+    tag?: string;
+    tagColor?: string;
+};
+const SAMPLE_THREADS: ViewThread[] = [
+    { id: "s1", initials: "AM", from: "Arjun Mehta", subject: "Re: Budget sign-off — final numbers", preview: "Confirming ¥42.8M ceiling. Please treat 12 FTE as the hard hiring limit until Oct 1.", time: "9:42", unread: true, tag: "Finance", tagColor: "bg-emerald-50 text-emerald-700" },
+    { id: "s2", initials: "SI", from: "Sana Ito", subject: "Design review deck — v4", preview: "Attaching the latest deck for tomorrow's review. Two open questions on the settings flow.", time: "9:10", unread: true, tag: "Product", tagColor: "bg-sky-50 text-sky-700" },
+    { id: "s3", initials: "KS", from: "Kenji Sato", subject: "Vendor renewal — Datadog", preview: "Renewal date is Aug 12. Want me to negotiate the same 18% discount as last year?", time: "8:31", unread: false, tag: "Ops", tagColor: "bg-amber-50 text-amber-700" },
+    { id: "s4", initials: "HR", from: "HR Team", subject: "July 2026 payroll summary", preview: "Payroll processed. 3 exceptions attached, please review by Friday.", time: "Yesterday", unread: false, tag: "HR", tagColor: "bg-rose-50 text-rose-700" },
+    { id: "s5", initials: "N", from: "Notion", subject: "Weekly digest — 4 pages updated", preview: "Roadmap, Q3 Planning, Vendor list, and 1 more page were edited this week.", time: "Yesterday", unread: false, tag: "Digest", tagColor: "bg-slate-100 text-slate-600" },
+];
+
+/** Preset's label rail, shown only in preview (no mailbox connected). */
+const SAMPLE_LABELS: GmailLabel[] = [
+    { id: "s-fin", name: "Finance", type: "user" },
+    { id: "s-prod", name: "Product", type: "user" },
+    { id: "s-ops", name: "Ops", type: "user" },
+    { id: "s-hr", name: "HR", type: "user" },
+];
+
+/* Gmail labels carry an arbitrary user colour, but the preset's chips are a fixed
+   slate/indigo palette. Rather than inject raw Gmail hex (which would break the
+   design language), map a label to a stable tone by hashing its name — the same
+   label always gets the same colour. */
+const LABEL_TONES = [
+    "bg-emerald-50 text-emerald-700",
+    "bg-sky-50 text-sky-700",
+    "bg-amber-50 text-amber-700",
+    "bg-rose-50 text-rose-700",
+    "bg-indigo-50 text-indigo-700",
+    "bg-slate-100 text-slate-600",
+];
+const LABEL_ICON_TONES = [
+    "text-emerald-500",
+    "text-sky-500",
+    "text-amber-500",
+    "text-rose-500",
+    "text-indigo-500",
+    "text-slate-400",
+];
+function labelToneIndex(l: GmailLabel): number {
+    let h = 0;
+    for (let i = 0; i < l.name.length; i++) h = (h * 31 + l.name.charCodeAt(i)) >>> 0;
+    return h % LABEL_TONES.length;
+}
+function labelTone(l: GmailLabel): string {
+    return LABEL_TONES[labelToneIndex(l)];
+}
+function labelIconTone(l: GmailLabel): string {
+    return LABEL_ICON_TONES[labelToneIndex(l)];
+}
+
+function cleanName(from: string): string {
+    const m = from.match(/^\s*"?([^"<]+?)"?\s*(?:<.*>)?\s*$/);
+    return (m ? m[1] : from).trim() || from;
+}
+function initialsOf(from: string): string {
+    const name = cleanName(from);
+    const parts = name.split(/\s+/).filter(Boolean);
+    if (parts.length === 0) return "?";
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+}
+function shortTime(date: string, locale: "en" | "ja"): string {
+    const d = new Date(date);
+    if (isNaN(d.getTime())) return date;
+    const now = new Date();
+    const sameDay = d.toDateString() === now.toDateString();
+    return sameDay
+        ? d.toLocaleTimeString(locale === "ja" ? "ja-JP" : "en-US", { hour: "2-digit", minute: "2-digit" })
+        : d.toLocaleDateString(locale === "ja" ? "ja-JP" : "en-US", { month: "short", day: "numeric" });
+}
 
 export default function EmailPage() {
     return (
@@ -55,6 +147,11 @@ function EmailPageInner() {
     const [composeOpen, setComposeOpen] = useState(false);
     const [composeSeed, setComposeSeed] = useState<ComposeSeed | null>(null);
     const [pending, setPending] = useState<ApprovalRow[]>([]);
+    // E2 — real Gmail labels: the rail + the per-thread tag chip.
+    const [labels, setLabels] = useState<GmailLabel[]>([]);
+    const [activeLabel, setActiveLabel] = useState<string | null>(null);
+    // E1 — real triage buckets for the hero chips (deterministic, fail-soft null).
+    const [triage, setTriage] = useState<InboxTriage | null>(null);
 
     const apiOpts = useMemo(
         () => (session ? { token: session.token, product, locale } : null),
@@ -86,11 +183,14 @@ function EmailPageInner() {
             setConnected(status.connected);
             if (status.connected) {
                 try {
-                    const [list] = await Promise.all([
-                        listInboxThreads(apiOpts, 50, folder),
+                    const [list, tri] = await Promise.all([
+                        listInboxThreads(apiOpts, 50, folder, activeLabel ?? undefined),
+                        // E1 — deterministic, so it costs no model call; fail-soft to null.
+                        getInboxTriage(apiOpts, 50, folder).catch(() => null),
                         refreshPending(),
                     ]);
                     setThreads(list);
+                    setTriage(tri);
                 } catch (err) {
                     if (err instanceof RateLimitedError) {
                         setRateLimited(true);
@@ -109,15 +209,31 @@ function EmailPageInner() {
         } finally {
             setLoading(false);
         }
-    }, [apiOpts, blocked, folder, refreshPending]);
+    }, [apiOpts, blocked, folder, activeLabel, refreshPending]);
 
     useEffect(() => {
         void refresh();
     }, [refresh]);
 
+    // E2 — load the mailbox's real labels once connected (fail-soft: [] keeps the rail empty).
     useEffect(() => {
-        const thread = params.get("thread");
-        if (thread) setSelectedId(thread);
+        if (!apiOpts || blocked || !connected) return;
+        let cancelled = false;
+        void listInboxLabels(apiOpts)
+            .then((rows) => {
+                if (!cancelled) setLabels(rows);
+            })
+            .catch(() => {
+                if (!cancelled) setLabels([]);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [apiOpts, blocked, connected]);
+
+    useEffect(() => {
+        const t = params.get("thread");
+        if (t) setSelectedId(t);
     }, [params]);
 
     useEffect(() => {
@@ -141,17 +257,13 @@ function EmailPageInner() {
                 setThread(detail);
                 setDetailLoading(false);
                 setDetailError(null);
-
                 if (wasUnread) {
                     void markInboxThreadRead(apiOpts, selectedId).then(() => {
                         setThreads((prev) =>
-                            prev.map((t) =>
-                                t.thread_id === selectedId ? { ...t, unread: false } : t,
-                            ),
+                            prev.map((t) => (t.thread_id === selectedId ? { ...t, unread: false } : t)),
                         );
                     });
                 }
-
                 if (!detail.overview) {
                     void summarizeInboxThread(apiOpts, selectedId)
                         .then((overview) => {
@@ -161,9 +273,7 @@ function EmailPageInner() {
                                 );
                             }
                         })
-                        .catch(() => {
-                            // fail-soft — summarize pill remains
-                        });
+                        .catch(() => {});
                 }
             })
             .catch(() => {
@@ -173,121 +283,129 @@ function EmailPageInner() {
                 }
                 setDetailLoading(false);
             });
-
         return () => {
             cancelled = true;
         };
     }, [apiOpts, blocked, selectedId, threads, messages.emailThreadLoadFailed]);
 
-    const openCompose = useCallback(() => {
-        setComposeSeed(null);
-        setComposeOpen(true);
-    }, []);
-
-    const openForward = useCallback((seed: ComposeSeed) => {
+    const openCompose = useCallback((seed: ComposeSeed | null = null) => {
         setComposeSeed(seed);
         setComposeOpen(true);
     }, []);
-
     const closeCompose = useCallback(() => {
         setComposeOpen(false);
         setComposeSeed(null);
     }, []);
-
     const archiveThread = useCallback(
         async (threadId: string) => {
             if (!apiOpts) return;
             await archiveInboxThread(apiOpts, threadId);
+            setThreads((prev) => prev.filter((t) => t.thread_id !== threadId));
+            setSelectedId(null);
         },
         [apiOpts],
     );
-
-    const trashThread = useCallback(
-        async (threadId: string) => {
-            if (!apiOpts) return;
-            await trashInboxThread(apiOpts, threadId);
-        },
-        [apiOpts],
-    );
-
-    const markRead = useCallback(
-        async (threadId: string) => {
-            if (!apiOpts) return;
-            await markInboxThreadRead(apiOpts, threadId);
-        },
-        [apiOpts],
-    );
-
-    const markUnread = useCallback(
-        async (threadId: string) => {
-            if (!apiOpts) return;
-            await markInboxThreadUnread(apiOpts, threadId);
-        },
-        [apiOpts],
-    );
-
-    const summarizeThread = useCallback(
-        async (threadId: string) => {
-            if (!apiOpts) throw new Error("not authenticated");
-            const overview = await summarizeInboxThread(apiOpts, threadId);
-            setThread((prev) =>
-                prev?.thread_id === threadId ? { ...prev, overview } : prev,
-            );
-            return overview;
-        },
-        [apiOpts],
-    );
-
-    const retryThreadLoad = useCallback(() => {
-        if (!selectedId) return;
-        setDetailError(null);
-        setThread(null);
-        setSelectedId(null);
-        queueMicrotask(() => setSelectedId(selectedId));
-    }, [selectedId]);
-
     const handleFolderSelect = useCallback((next: EmailFolderId) => {
         setFolder(next);
         setSelectedId(null);
         setThread(null);
     }, []);
 
-    const unreadCount = threads.filter((t) => t.unread).length;
-    const selectedSubject = thread?.subject?.trim();
+    // E2 — resolve a thread's Gmail label ids to the first user label (the tag chip).
+    const labelById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels]);
+    const tagOf = useCallback(
+        (t: InboxThreadSummary): { tag?: string; tagColor?: string } => {
+            const hit = (t.label_ids ?? []).map((id) => labelById.get(id)).find(Boolean);
+            if (!hit) return {};
+            return { tag: hit.name, tagColor: labelTone(hit) };
+        },
+        [labelById],
+    );
 
-    if (blocked) {
-        return <FeatureUnavailablePage />;
-    }
+    // View model: real threads mapped to the preset row shape, else sample data.
+    const usingSample = threads.length === 0;
+    const viewThreads: ViewThread[] = usingSample
+        ? SAMPLE_THREADS
+        : threads.map((t) => ({
+              id: t.thread_id,
+              initials: initialsOf(t.from),
+              from: cleanName(t.from),
+              subject: t.subject || "(no subject)",
+              preview: t.snippet,
+              time: shortTime(t.date, locale === "ja" ? "ja" : "en"),
+              unread: t.unread,
+              ...tagOf(t),
+          }));
+
+    const unreadCount = threads.filter((t) => t.unread).length;
+    const showRealReader = !usingSample && !!thread;
+    const readerMsg = thread?.messages?.[thread.messages.length - 1];
+
+    // Hero chips. Sample keeps the preset's 4; real data uses the deterministic
+    // triage buckets (E1) — "Auto-archived" is intentionally absent because
+    // nothing archives mail, so there is no honest number for it.
+    const chips = usingSample
+        ? [
+              { label: "Needs reply", count: "5", tone: "text-rose-600 bg-rose-50" },
+              { label: "Waiting on", count: "8", tone: "text-amber-600 bg-amber-50" },
+              { label: "FYI", count: "24", tone: "text-slate-600 bg-slate-100" },
+              { label: "Auto-archived", count: "61", tone: "text-emerald-700 bg-emerald-50" },
+          ]
+        : triage
+          ? [
+                { label: "Needs reply", count: String(triage.counts.needs_reply), tone: "text-rose-600 bg-rose-50" },
+                { label: "Waiting on", count: String(triage.counts.waiting_on), tone: "text-amber-600 bg-amber-50" },
+                { label: "FYI", count: String(triage.counts.fyi), tone: "text-slate-600 bg-slate-100" },
+            ]
+          : [
+                // triage unavailable → fall back to what the list alone proves
+                { label: "Unread", count: String(unreadCount), tone: "text-rose-600 bg-rose-50" },
+                { label: "Inbox", count: String(threads.length), tone: "text-slate-600 bg-slate-100" },
+            ];
+
+    if (blocked) return <FeatureUnavailablePage />;
 
     return (
-        <div className="workspace-page flex h-full min-h-0 flex-col">
+        // The shell's #shinrai-main is overflow-hidden — every page owns its own
+        // scroll (same contract home/files already follow), or content below the
+        // fold is unreachable. Padding tightens on small screens.
+        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
+        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
-                title={messages.email}
-                variant={product === "factory" ? "compact" : "default"}
-                subtitle={product === "factory" ? undefined : messages.emailSubtitle}
-                actions={
-                    <span className="shinrai-badge shinrai-badge-muted">
-                        {connected
-                            ? messages.agentEmailStatus
-                                  .replace("{total}", String(threads.length))
-                                  .replace(
-                                      "{unread}",
-                                      String(unreadCount),
-                                  )
-                            : messages.googleNotConnected}
-                    </span>
+                eyebrow="Email · メール"
+                title={usingSample ? "Inbox, quieted." : messages.email}
+                subtitle="Only what needs you today. Everything else is triaged, tagged, and waiting."
+                right={
+                    <div className="hidden shrink-0 flex-col items-end gap-2 md:flex">
+                        <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white/80 px-3 py-1.5 text-xs text-slate-600 shadow-sm">
+                            <SiGmail className="h-3.5 w-3.5 text-[#EA4335]" />
+                            Gmail · {connected ? "connected" : (messages.googleNotConnected ?? "not connected")}
+                        </div>
+                        {loading ? (
+                            <div className="text-[11px] text-slate-400">…</div>
+                        ) : (
+                            <div className="text-[11px] text-slate-400">
+                                {connected ? "Synced" : "Preview"}
+                            </div>
+                        )}
+                    </div>
+                }
+                accent={
+                    <div className="mt-4 flex flex-wrap gap-2">
+                        {chips.map((c) => (
+                            <Stat key={c.label} label={c.label} count={c.count} tone={c.tone} />
+                        ))}
+                    </div>
                 }
             />
+
             {rateLimited && (
-                <p className="shrink-0 border-b border-[var(--line)] bg-[color-mix(in_srgb,var(--color-gold)_10%,transparent)] px-3 py-2 text-sm">
+                <p className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-800">
                     {messages.gmailRateLimited}
                 </p>
             )}
             {pending.length > 0 && (
-                <div
-                    id="email-pending-approvals"
-                    className="stagger-in shrink-0 space-y-2 border-b border-[var(--line)] px-3 py-2"
-                >
+                <div id="email-pending-approvals" className="stagger-in mb-4 space-y-2">
                     {pending.map((d) => (
                         <ApprovalCard
                             key={d.draft_id}
@@ -303,99 +421,227 @@ function EmailPageInner() {
                     ))}
                 </div>
             )}
-            {product !== "factory" && (
-            <div className="shrink-0 border-b border-[var(--line)] px-3 py-2">
-                <PageCommandCenter
-                    title={messages.emailCommandCenter}
-                    items={[
-                        {
-                            label: messages.emailCommandTriage,
-                            value: connected
-                                ? messages.emailCommandTriageValue.replace(
-                                      "{unread}",
-                                      String(unreadCount),
-                                  )
-                                : messages.emailCommandTriageDisconnected,
-                            detail: connected
-                                ? messages.emailCommandTriageDetail
-                                : messages.emailCommandTriageDisconnectedDetail,
-                            state: !connected ? "attention" : unreadCount > 0 ? "waiting" : "ready",
-                        },
-                        {
-                            label: messages.emailCommandReadiness,
-                            value: connected
-                                ? messages.emailCommandReadinessValue.replace(
-                                      "{total}",
-                                      String(threads.length),
-                                  )
-                                : messages.emailCommandReadinessDisconnected,
-                            detail: selectedSubject
-                                ? messages.emailCommandReadinessSelected.replace(
-                                      "{subject}",
-                                      selectedSubject,
-                                  )
-                                : connected
-                                  ? messages.emailCommandReadinessDetail
-                                  : messages.emailCommandReadinessDisconnectedDetail,
-                            state: connected ? "ready" : "attention",
-                        },
-                        {
-                            label: messages.emailCommandTrust,
-                            value: messages.emailCommandTrustValue.replace(
-                                "{pending}",
-                                String(pending.length),
-                            ),
-                            detail: messages.emailCommandTrustDetail,
-                            state: pending.length > 0 ? "waiting" : "ready",
-                        },
-                    ]}
-                />
+
+            <div className="grid grid-cols-12 gap-5">
+                {/* Folder rail */}
+                <aside className="col-span-12 lg:col-span-2">
+                    <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-3 shadow-sm backdrop-blur">
+                        <button
+                            onClick={() => openCompose()}
+                            className="mb-3 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-2 text-sm font-medium text-white shadow-md hover:bg-indigo-700"
+                        >
+                            <Sparkles className="h-4 w-4" /> {messages.compose ?? "Compose with AI"}
+                        </button>
+                        <NavItem icon={<Inbox className="h-4 w-4" />} label="Inbox" count={usingSample ? "12" : String(threads.length)} active={folder === "inbox"} onClick={() => handleFolderSelect("inbox")} />
+                        <NavItem icon={<Star className="h-4 w-4" />} label="Starred" />
+                        <NavItem icon={<Send className="h-4 w-4" />} label="Sent" active={folder === "sent"} onClick={() => handleFolderSelect("sent")} />
+                        <NavItem icon={<FileText className="h-4 w-4" />} label="Drafts" active={folder === "drafts"} onClick={() => handleFolderSelect("drafts")} />
+                        <NavItem icon={<Trash2 className="h-4 w-4" />} label="Trash" active={folder === "trash"} onClick={() => handleFolderSelect("trash")} />
+                        {/* E2 — the mailbox's REAL labels; sample list only in preview. */}
+                        {(usingSample ? SAMPLE_LABELS : labels).length > 0 && (
+                            <div className="mt-4 mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                Labels
+                            </div>
+                        )}
+                        {usingSample
+                            ? SAMPLE_LABELS.map((l) => (
+                                  <NavItem key={l.id} icon={<Tag className={`h-4 w-4 ${labelIconTone(l)}`} />} label={l.name} />
+                              ))
+                            : labels.map((l) => (
+                                  <NavItem
+                                      key={l.id}
+                                      icon={<Tag className={`h-4 w-4 ${labelIconTone(l)}`} />}
+                                      label={l.name}
+                                      active={activeLabel === l.id}
+                                      onClick={() => {
+                                          setActiveLabel((cur) => (cur === l.id ? null : l.id));
+                                          setSelectedId(null);
+                                          setThread(null);
+                                      }}
+                                  />
+                              ))}
+                    </div>
+                </aside>
+
+                {/* Inbox list */}
+                <section className="col-span-12 lg:col-span-5">
+                    <div className="rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
+                        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                            <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                                <Inbox className="h-4 w-4" /> Inbox
+                                <span className="rounded-full bg-indigo-50 px-1.5 text-[10px] text-indigo-600">
+                                    {usingSample ? "12" : threads.length}
+                                </span>
+                            </div>
+                            <div className="flex items-center gap-2 text-xs text-slate-500">
+                                <Search className="h-3.5 w-3.5" />
+                                <span>Filter</span>
+                                <ChevronDown className="h-3.5 w-3.5" />
+                            </div>
+                        </div>
+                        <ul className="divide-y divide-slate-100">
+                            {viewThreads.map((t, i) => {
+                                const isActive = showRealReader ? selectedId === t.id : i === 0;
+                                return (
+                                    <li
+                                        key={t.id}
+                                        onClick={() => {
+                                            if (!usingSample) setSelectedId(t.id);
+                                        }}
+                                        className={`group flex cursor-pointer gap-3 px-4 py-3 transition hover:bg-slate-50/70 ${isActive ? "bg-indigo-50/40" : ""}`}
+                                    >
+                                        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-gradient-to-br from-indigo-100 to-rose-100 text-xs font-semibold text-indigo-900">
+                                            {t.initials}
+                                        </div>
+                                        <div className="min-w-0 flex-1">
+                                            <div className="flex items-center justify-between">
+                                                <span className={`truncate text-sm ${t.unread ? "font-semibold text-slate-900" : "text-slate-600"}`}>{t.from}</span>
+                                                <span className="text-[11px] text-slate-400">{t.time}</span>
+                                            </div>
+                                            <div className={`truncate text-sm ${t.unread ? "text-slate-800" : "text-slate-600"}`}>{t.subject}</div>
+                                            <div className="mt-0.5 flex items-center gap-2">
+                                                {t.tag && <span className={`rounded-md px-1.5 py-0.5 text-[10px] font-medium ${t.tagColor}`}>{t.tag}</span>}
+                                                <span className="truncate text-xs text-slate-500">{t.preview}</span>
+                                            </div>
+                                        </div>
+                                    </li>
+                                );
+                            })}
+                            {viewThreads.length === 0 && (
+                                <li className="px-4 py-10 text-center text-sm text-slate-400">
+                                    {loading ? "…" : "Inbox zero."}
+                                </li>
+                            )}
+                        </ul>
+                    </div>
+                </section>
+
+                {/* Reader */}
+                <section className="col-span-12 lg:col-span-5">
+                    <div className="rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
+                        {showRealReader && readerMsg ? (
+                            <>
+                                <div className="border-b border-slate-100 p-5">
+                                    <h2 className="font-serif text-xl text-slate-900">{thread!.subject}</h2>
+                                    <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
+                                        <div className="grid h-7 w-7 place-items-center rounded-full bg-indigo-100 text-[11px] font-semibold text-indigo-900">
+                                            {initialsOf(readerMsg.from)}
+                                        </div>
+                                        <div>
+                                            <div className="text-slate-700">{cleanName(readerMsg.from)}</div>
+                                            <div className="text-[11px]">{shortTime(readerMsg.date, locale === "ja" ? "ja" : "en")}</div>
+                                        </div>
+                                    </div>
+                                </div>
+                                {thread!.overview && thread!.overview.bullets.length > 0 && (
+                                    <div className="border-b border-slate-100 bg-gradient-to-br from-indigo-50/50 via-white to-rose-50/40 p-5">
+                                        <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-indigo-600">
+                                            <Sparkles className="h-3.5 w-3.5" /> AI summary
+                                        </div>
+                                        <ul className="space-y-1 text-sm text-slate-700">
+                                            {thread!.overview.bullets.map((b, i) => (
+                                                <li key={i}>• {b}</li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                )}
+                                <div className="whitespace-pre-wrap p-5 text-sm leading-relaxed text-slate-700">
+                                    {detailLoading ? "…" : readerMsg.body_text}
+                                </div>
+                                <div className="flex items-center gap-2 border-t border-slate-100 p-3">
+                                    <button onClick={() => openCompose()} className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm text-white hover:bg-indigo-700">
+                                        <Reply className="h-3.5 w-3.5" /> {"Reply"}
+                                    </button>
+                                    <button onClick={() => openCompose()} className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
+                                        <Forward className="h-3.5 w-3.5" /> {"Forward"}
+                                    </button>
+                                    <button onClick={() => void archiveThread(thread!.thread_id)} className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
+                                        <Archive className="h-3.5 w-3.5" /> {"Archive"}
+                                    </button>
+                                    <button className="ml-auto rounded-lg p-1.5 hover:bg-slate-100"><MoreHorizontal className="h-4 w-4 text-slate-500" /></button>
+                                </div>
+                            </>
+                        ) : detailError ? (
+                            <div className="p-10 text-center text-sm text-rose-600">{detailError}</div>
+                        ) : (
+                            /* preset sample reader (visual fallback) */
+                            <>
+                                <div className="border-b border-slate-100 p-5">
+                                    <div className="mb-2 flex items-center gap-2 text-[11px] uppercase tracking-wider text-emerald-700">
+                                        <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 font-medium">Finance</span>
+                                        <span className="text-slate-400">Priority · needs reply today</span>
+                                    </div>
+                                    <h2 className="font-serif text-xl text-slate-900">Re: Budget sign-off — final numbers</h2>
+                                    <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
+                                        <div className="grid h-7 w-7 place-items-center rounded-full bg-indigo-100 text-[11px] font-semibold text-indigo-900">AM</div>
+                                        <div>
+                                            <div className="text-slate-700">Arjun Mehta <span className="text-slate-400">&lt;arjun@shinrai.co&gt;</span></div>
+                                            <div className="text-[11px]">to you · Jul 12, 09:42</div>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="border-b border-slate-100 bg-gradient-to-br from-indigo-50/50 via-white to-rose-50/40 p-5">
+                                    <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-indigo-600">
+                                        <Sparkles className="h-3.5 w-3.5" /> AI summary
+                                    </div>
+                                    <p className="text-sm text-slate-700">
+                                        Arjun confirms the <b>¥42.8M Q3 cap</b> and a <b>hard 12-FTE hiring limit</b> until Oct 1. He needs your acknowledgement before end of day.
+                                    </p>
+                                    <div className="mt-3 flex flex-wrap gap-1.5">
+                                        {["Acknowledge", "Ask about overflow process", "Loop in finance"].map((c) => (
+                                            <button key={c} onClick={() => openCompose()} className="rounded-full border border-indigo-200 bg-white px-2.5 py-1 text-[11px] text-indigo-700 hover:bg-indigo-50">{c}</button>
+                                        ))}
+                                    </div>
+                                </div>
+                                <div className="p-5 text-sm leading-relaxed text-slate-700">
+                                    <p>Hi Hiroshi,</p>
+                                    <p className="mt-3">Confirming <b>¥42.8M</b> ceiling for Q3. Please treat <b>12 FTE</b> as the hard hiring limit until Oct 1. Any overflow needs to route through the exec committee — I've attached the intake form.</p>
+                                    <p className="mt-3">Thanks,<br />Arjun</p>
+                                    <div className="mt-4 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                                        <Paperclip className="h-3.5 w-3.5" /> overflow-intake.pdf · 214 KB
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-2 border-t border-slate-100 p-3">
+                                    <button onClick={() => openCompose()} className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm text-white hover:bg-indigo-700">
+                                        <Reply className="h-3.5 w-3.5" /> Reply
+                                    </button>
+                                    <button onClick={() => openCompose()} className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
+                                        <Forward className="h-3.5 w-3.5" /> Forward
+                                    </button>
+                                    <button className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-700 hover:bg-slate-50">
+                                        <Archive className="h-3.5 w-3.5" /> Archive
+                                    </button>
+                                    <button className="ml-auto rounded-lg p-1.5 hover:bg-slate-100"><MoreHorizontal className="h-4 w-4 text-slate-500" /></button>
+                                </div>
+                            </>
+                        )}
+                    </div>
+                </section>
             </div>
-            )}
-            <div className="min-h-0 flex-1">
-                <EmailShell
-                    threads={threads}
-                    thread={thread}
-                    selectedId={selectedId}
-                    onSelect={setSelectedId}
-                    onRefresh={() => void refresh()}
-                    onCompose={openCompose}
-                    onForward={openForward}
-                    onArchiveThread={archiveThread}
-                    onTrashThread={trashThread}
-                    onMarkThreadRead={markRead}
-                    onMarkThreadUnread={markUnread}
-                    onSummarizeThread={summarizeThread}
-                    loading={loading}
-                    detailLoading={detailLoading}
-                    detailError={detailError}
-                    onRetryThread={retryThreadLoad}
-                    connected={connected}
-                    composeOpen={composeOpen}
-                    activeFolder={folder}
-                    onFolderSelect={handleFolderSelect}
-                />
-            </div>
+
             <ComposeModal open={composeOpen} onClose={closeCompose} seed={composeSeed} />
-            <AssistantDock
-                page="email"
-                context={
-                    thread
-                        ? `Selected email thread: "${thread.subject}"\n` +
-                          thread.messages
-                              .map((m) => `From ${m.from} (${m.date}): ${m.body_text.slice(0, 800)}`)
-                              .join("\n---\n")
-                              .slice(0, 5000)
-                        : threads.length > 0
-                          ? `Inbox overview: ${threads.length} threads, ${threads.filter((t) => t.unread).length} unread.`
-                          : null
-                }
-                suggestions={[
-                    { label: messages.agentEmailCatchUp, prompt: messages.agentEmailCatchUpPrompt },
-                    { label: messages.agentEmailTriage, prompt: messages.agentEmailTriagePrompt },
-                    { label: messages.dockDraftReply, prompt: messages.dockDraftReplyPrompt },
-                ]}
-            />
         </div>
+        </div>
+    );
+}
+
+function Stat({ label, count, tone }: { label: string; count: string; tone: string }) {
+    return (
+        <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white/80 px-3 py-1.5 text-xs shadow-sm">
+            <span className={`grid h-5 min-w-5 place-items-center rounded-full px-1 text-[11px] font-semibold ${tone}`}>{count}</span>
+            <span className="text-slate-600">{label}</span>
+        </div>
+    );
+}
+
+function NavItem({ icon, label, count, active, onClick }: { icon: ReactNode; label: string; count?: string; active?: boolean; onClick?: () => void }) {
+    return (
+        <button
+            onClick={onClick}
+            className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-sm ${active ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-600 hover:bg-slate-50"}`}
+        >
+            <span className="flex items-center gap-2">{icon}{label}</span>
+            {count && <span className="text-[11px] text-slate-400">{count}</span>}
+        </button>
     );
 }

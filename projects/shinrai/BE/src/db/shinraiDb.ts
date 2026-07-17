@@ -44,6 +44,8 @@ import type {
     EmailAiCacheUpsert,
     FileInsert,
     FileRow,
+    GithubAccountRow,
+    GithubAccountUpsert,
     GoogleAccountRow,
     GoogleAccountUpsert,
     ImapAccountRow,
@@ -133,6 +135,20 @@ function ensureSchema(db: Database.Database): void {
             product            TEXT NOT NULL,
             email              TEXT NOT NULL,
             encrypted_refresh  TEXT NOT NULL,
+            scopes             TEXT NOT NULL DEFAULT '',
+            connected_at       TEXT NOT NULL,
+            PRIMARY KEY (tenant_id, product)
+        );
+
+        -- A2 connector framework: GitHub credentials, ns-gated exactly like
+        -- google_accounts. encrypted_token is AES-256-GCM at rest
+        -- (google/tokenStore.ts): a PAT is NEVER stored in plaintext and never
+        -- leaves the deployment. login/scopes are display labels only.
+        CREATE TABLE IF NOT EXISTS github_accounts (
+            tenant_id          TEXT NOT NULL,
+            product            TEXT NOT NULL,
+            login              TEXT NOT NULL,
+            encrypted_token    TEXT NOT NULL,
             scopes             TEXT NOT NULL DEFAULT '',
             connected_at       TEXT NOT NULL,
             PRIMARY KEY (tenant_id, product)
@@ -786,6 +802,53 @@ class Handle implements ShinraiHandle {
     deleteGoogleAccount(): number {
         const info = this.db
             .prepare(`DELETE FROM google_accounts WHERE tenant_id = ? AND product = ?`)
+            .run(...this.ns);
+        return info.changes;
+    }
+
+    // ── github_accounts (A2 connector framework, ns-gated) ───────────────────
+    // Same shape/guarantees as google_accounts: the token is stored ENCRYPTED
+    // (tokenStore.encryptSecret) and is only ever decrypted inside the GitHub
+    // connector. It is never returned by a route and never reaches the LLM.
+    getGithubAccount(): GithubAccountRow | null {
+        const row = this.db
+            .prepare(
+                `SELECT tenant_id, product, login, encrypted_token, scopes, connected_at
+                 FROM github_accounts
+                 WHERE tenant_id = ? AND product = ?`,
+            )
+            .get(...this.ns) as GithubAccountRow | undefined;
+        return row ?? null;
+    }
+
+    upsertGithubAccount(input: GithubAccountUpsert): GithubAccountRow {
+        const now = new Date().toISOString();
+        this.db
+            .prepare(
+                `INSERT INTO github_accounts (tenant_id, product, login, encrypted_token, scopes, connected_at)
+                 VALUES (@tenant_id, @product, @login, @encrypted_token, @scopes, @connected_at)
+                 ON CONFLICT (tenant_id, product) DO UPDATE SET
+                     login = excluded.login,
+                     encrypted_token = excluded.encrypted_token,
+                     scopes = excluded.scopes,
+                     connected_at = excluded.connected_at`,
+            )
+            .run({
+                tenant_id: this.ns[0],
+                product: this.ns[1],
+                login: input.login,
+                encrypted_token: input.encrypted_token,
+                scopes: input.scopes ?? "",
+                connected_at: now,
+            });
+        const row = this.getGithubAccount();
+        if (row === null) throw new Error("upsertGithubAccount: row vanished after write");
+        return row;
+    }
+
+    deleteGithubAccount(): number {
+        const info = this.db
+            .prepare(`DELETE FROM github_accounts WHERE tenant_id = ? AND product = ?`)
             .run(...this.ns);
         return info.changes;
     }
