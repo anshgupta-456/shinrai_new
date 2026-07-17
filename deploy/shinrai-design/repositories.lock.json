@@ -11,7 +11,7 @@
       "path": "projects/Shinrai-Corporate",
       "github": "https://github.com/jaishy0x/SHINRAI-CORPORATE.git",
       "forgejo": "http://localhost:13000/shristyverse-ops/SHINRAI-CORPORATE.git",
-      "commit": "c06e7ccaa07ca662c4b01d6b91f88aa0df3dc1a2"
+      "commit": "693f181ee618e0a60d7911a361749cfd43db5634"
     },
     "education": {
       "path": "projects/Shinrai-Education",
@@ -29,7 +29,7 @@
   "corporate_vendors": {
     "mail_calendar": {
       "path": "services/mail-calendar",
-      "commit": "124e5579f5482b9c77666eebb046282ff118dba5"
+      "commit": "e2bd14f07f4f020c0ee34bc29e985cb44a543dc2"
     },
     "meeting_companion": {
       "path": "vendors/meetily",
