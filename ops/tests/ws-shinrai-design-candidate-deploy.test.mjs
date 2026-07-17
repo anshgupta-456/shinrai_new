@@ -27,7 +27,7 @@ test("candidate deploy attests repositories, skills, models, and platform images
   for (const image of ["SHINRAI_DESIGN_IMAGE", "SHINRAI_GROK_RUNTIME_IMAGE", "SHINRAI_MODEL_PROXY_IMAGE", "SHINRAI_PORTAL_IMAGE", "SHINRAI_FACTORY_PLATFORM_EDGE_IMAGE", "SHINRAI_EDGE_IMAGE", "SHINRAI_GBRAIN_IMAGE", "SHINRAI_INGEST_IMAGE"]) {
     assert.match(source, new RegExp(`export ${image}(?:=|\\n)`, "u"));
   }
-  assert.match(source, /docker build --tag "\$SHINRAI_INGEST_IMAGE" "\$REPO\/projects\/shinrai\/ingest"/u);
+  assert.match(source, /docker build --tag "\$SHINRAI_INGEST_IMAGE" "\$REPO\/services\/document-ingest"/u);
   assert.match(source, /Dockerfile\.edge/u);
 });
 

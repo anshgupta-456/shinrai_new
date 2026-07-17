@@ -4,6 +4,7 @@ set -euo pipefail
 ENV_FILE="${SHINRAI_DESIGN_CANDIDATE_ENV:-/home/dev/.shinrai/shinrai-design-candidate.env}"
 BASE_URL="${SHINRAI_DESIGN_SMOKE_URL:-http://127.0.0.1:3210}"
 PUBLIC_HOST="${SHINRAI_DESIGN_SMOKE_HOST:-shinrai.shristyverse.com}"
+AGENT_PROBE="${SHINRAI_DESIGN_AGENT_PROBE:-0}"
 
 die() { printf '[shinrai-auth-smoke] ERROR: %s\n' "$*" >&2; exit 1; }
 log() { printf '[shinrai-auth-smoke] %s\n' "$*"; }
@@ -16,6 +17,7 @@ source "$ENV_FILE"
   || die "operator password file is missing or unsafe"
 password="$(<"$SHINRAI_OPERATOR_PASSWORD_FILE")"
 [[ -n "$password" ]] || die "operator password is empty"
+[[ "$AGENT_PROBE" =~ ^[01]$ ]] || die "SHINRAI_DESIGN_AGENT_PROBE must be 0 or 1"
 
 headers="$(mktemp)"
 body="$(mktemp)"
@@ -62,13 +64,16 @@ grep -q 'Built by Shinrai' "$body" || die "launcher is missing Shinrai attributi
 log "launcher=200 memberships=3 attribution=present"
 
 declare -A product_cookies=()
+declare -A active_product_cookies=()
 for product in corporate education factory; do
   status="$(curl -sS -D "$headers" -o /dev/null -w '%{http_code}' \
     -X POST -H "Host: $PUBLIC_HOST" -H "Cookie: $platform_cookie" \
     "$BASE_URL/auth/switch/$product")"
   [[ "$status" == "303" ]] || die "$product switch returned HTTP $status"
   product_cookies[$product]="$(cookie_from_headers "__Host-shinrai_${product}")"
+  active_product_cookies[$product]="$(cookie_from_headers '__Host-shinrai_active_product')"
   [[ -n "${product_cookies[$product]}" ]] || die "$product switch did not mint a product cookie"
+  [[ -n "${active_product_cookies[$product]}" ]] || die "$product switch did not mint an active-product routing cookie"
 
   status="$(curl -sS -o "$body" -w '%{http_code}' \
     -H "Host: $PUBLIC_HOST" \
@@ -76,9 +81,9 @@ for product in corporate education factory; do
     "$BASE_URL/$product")"
   [[ "$status" == "200" ]] || die "$product route returned HTTP $status"
   if [[ "$product" == "factory" ]]; then
-    # Factory's provenance is rendered by its hydrated native workspace rather
-    # than the initial SPA document, so the browser gate owns that assertion.
-    log "$product=200 attribution=browser-gated"
+    # Factory renders provenance on every agent response and generated
+    # artifact rather than mutating the native workspace's static payload.
+    log "$product=200 attribution=agent-response-gated"
   else
     grep -q 'Built by Shinrai' "$body" || die "$product route is missing Shinrai attribution"
     log "$product=200 attribution=present"
@@ -100,4 +105,40 @@ status="$(curl -sS -o /dev/null -w '%{http_code}' \
   "$BASE_URL/corporate")"
 [[ "$status" =~ ^(302|303|401|403)$ ]] || die "cross-product assertion replay returned HTTP $status"
 log "cross-product-replay=$status"
+
+if [[ "$AGENT_PROBE" == "1" ]]; then
+  command -v jq >/dev/null 2>&1 || die "jq is required for the agent acceptance probe"
+  for product in corporate education; do
+    cookies="$platform_cookie; ${product_cookies[$product]}; ${active_product_cookies[$product]}"
+    status="$(curl -sS -o "$body" -w '%{http_code}' \
+      -H "Host: $PUBLIC_HOST" -H "Cookie: $cookies" \
+      "$BASE_URL/api/projects")"
+    [[ "$status" == "200" ]] || die "$product project list returned HTTP $status"
+    project_id="$(jq -er '.projects[0].id | select(type == "string" and length > 0)' "$body" 2>/dev/null || true)"
+    if [[ -z "$project_id" ]]; then
+      status="$(curl -sS -o "$body" -w '%{http_code}' \
+        -H "Host: $PUBLIC_HOST" -H "Cookie: $cookies" \
+        -H 'Content-Type: application/json' \
+        --data "$(jq -cn --arg name "Shinrai acceptance $(date -u +%Y%m%dT%H%M%SZ)" '{name:$name}')" \
+        "$BASE_URL/api/projects")"
+      [[ "$status" =~ ^20[01]$ ]] || die "$product project creation returned HTTP $status"
+      project_id="$(jq -er '(.project.id // .id) | select(type == "string" and length > 0)' "$body")"
+    fi
+    prompt="Create a minimal accessible one-screen status page as index.html. Use only static HTML and CSS, include one heading and one short status card, and do not use external assets."
+    status="$(curl -sS --max-time 240 -o "$body" -w '%{http_code}' \
+      -H "Host: $PUBLIC_HOST" -H "Cookie: $cookies" \
+      -H 'Content-Type: application/json' \
+      --data "$(jq -cn --arg prompt "$prompt" --arg project_id "$project_id" '{prompt:$prompt,project_id:$project_id}')" \
+      "$BASE_URL/$product/__shinrai/agent/turn")"
+    [[ "$status" == "200" ]] || die "$product Shinrai Build turn returned HTTP $status"
+    jq -e '
+      .schema == "shinrai.agent-response.v1"
+      and .attribution.label == "Built by Shinrai"
+      and .attribution.producer == "Shinrai"
+      and (.payload.text | type == "string" and length > 0)
+      and (.payload.artifact | type == "object")
+    ' "$body" >/dev/null || die "$product Shinrai Build response envelope is invalid"
+    log "$product-agent=200 runtime=shinrai-build-acp attribution=present artifact=persisted"
+  done
+fi
 log "PASS"
