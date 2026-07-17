@@ -69,7 +69,7 @@ async function createGeneration({ corruptSqlite = false, omitRole = "", omitProt
   execFileSync("tar", ["-C", payload, "-czf", archive, "volumes", "protected"]);
   const digest = execFileSync("sha256sum", [archive], { encoding: "utf8" }).split(/\s+/u)[0];
   const manifest = [
-    "schema_version=2",
+    "schema_version=3",
     `generation_id=${generationId}`,
     "created_at=2026-07-17T00:00:00Z",
     "archive_file=data.tar.gz",
@@ -151,15 +151,15 @@ function runProtectedPaths(fixture) {
   });
 }
 
-test("contract enumerates the complete exact 16-volume candidate boundary", () => {
-  assert.equal(rows.length, 16);
+test("contract enumerates the complete exact 18-volume candidate boundary", () => {
+  assert.equal(rows.length, 18);
   assert.deepEqual(rows.map(({ role }) => role), [
-    "identity", "corporate-data", "corporate-blobs", "corporate-sessions", "corporate-grok-home",
+    "identity", "corporate-data", "corporate-memory", "corporate-blobs", "corporate-sessions", "corporate-grok-home",
     "corporate-communications", "corporate-approvals", "corporate-meeting", "corporate-gbrain",
-    "education-data", "education-blobs", "education-sessions", "education-grok-home",
+    "education-data", "education-memory", "education-blobs", "education-sessions", "education-grok-home",
     "education-assessment", "education-approvals", "education-gbrain",
   ]);
-  assert.equal(new Set(rows.map(({ volume }) => volume)).size, 16);
+  assert.equal(new Set(rows.map(({ volume }) => volume)).size, 18);
 });
 
 test("contract enumerates the exact 18-file recovery inventory", () => {
@@ -170,7 +170,7 @@ test("contract enumerates the exact 18-file recovery inventory", () => {
   assert.ok(protectedRows.every(({ mode }) => mode === "600" || mode === "644"));
 });
 
-test("boundary helper fails closed on any partial 1-of-16 candidate state", async (t) => {
+test("boundary helper fails closed on any partial 1-of-18 candidate state", async (t) => {
   const temporary = await mkdtemp("/private/tmp/shinrai-boundary-partial-");
   t.after(() => rm(temporary, { recursive: true, force: true }));
   const docker = join(temporary, "docker");
@@ -184,7 +184,7 @@ test("boundary helper fails closed on any partial 1-of-16 candidate state", asyn
     env: { ...process.env, PATH: `${temporary}:${process.env.PATH}`, SHINRAI_WS_ROOT: root },
   });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /found 1 of 16 exact volumes/u);
+  assert.match(result.stderr, /found 1 of 18 exact volumes/u);
 });
 
 test("boundary helper never mistakes Docker access failure for an absent candidate", async (t) => {

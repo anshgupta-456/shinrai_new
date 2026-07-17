@@ -3,12 +3,13 @@
 # The Shinrai Design candidate backup boundary is intentionally literal. A
 # partially populated boundary is a failed deployment, not a smaller backup.
 # shellcheck disable=SC2034  # These constants are consumed by sourcing scripts.
-SHINRAI_DESIGN_BACKUP_SCHEMA_VERSION=2
+SHINRAI_DESIGN_BACKUP_SCHEMA_VERSION=3
 SHINRAI_DESIGN_BACKUP_ARCHIVE_NAME=data.tar.gz
 
 SHINRAI_DESIGN_BACKUP_VOLUMES=(
   "identity|shinrai-design-candidate_shinrai-identity-candidate|shinrai-design-candidate|sqlite"
   "corporate-data|shinrai-corporate_corporate-data|shinrai-corporate|sqlite"
+  "corporate-memory|shinrai-corporate_corporate-memory|shinrai-corporate|sqlite"
   "corporate-blobs|shinrai-corporate_corporate-blobs|shinrai-corporate|files"
   "corporate-sessions|shinrai-corporate_corporate-sessions|shinrai-corporate|files"
   "corporate-grok-home|shinrai-corporate_corporate-grok-home|shinrai-corporate|files"
@@ -17,6 +18,7 @@ SHINRAI_DESIGN_BACKUP_VOLUMES=(
   "corporate-meeting|shinrai-corporate_corporate-meeting|shinrai-corporate|sqlite"
   "corporate-gbrain|shinrai-corporate_corporate-gbrain|shinrai-corporate|files"
   "education-data|shinrai-education_education-data|shinrai-education|sqlite"
+  "education-memory|shinrai-education_education-memory|shinrai-education|sqlite"
   "education-blobs|shinrai-education_education-blobs|shinrai-education|files"
   "education-sessions|shinrai-education_education-sessions|shinrai-education|files"
   "education-grok-home|shinrai-education_education-grok-home|shinrai-education|files"

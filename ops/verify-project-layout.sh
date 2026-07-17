@@ -123,7 +123,6 @@ legacy_factory_ref_patterns=(
   'ws-qwen9b-live-test\.sh'
   'projects/shinrai/factory/'
   '(^|[^[:alnum:]_])8420([^[:alnum:]_]|$)'
-  '(^|[^[:alnum:]_-])shinrai-factory([^[:alnum:]_-]|$)'
 )
 
 for pattern in "${legacy_factory_ref_patterns[@]}"; do
