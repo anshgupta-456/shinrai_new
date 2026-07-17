@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/app-context";
 import { languageName } from "@/lib/localeNames";
@@ -31,6 +31,17 @@ export default function LoginPage() {
     const [devTenantId, setDevTenantId] = useState(DEV_TENANT_BY_PRODUCT[preferredProduct]);
     const [devProduct, setDevProduct] = useState<Product>(preferredProduct);
     const signupDisabled = process.env.NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP === "1";
+
+    // Local preview aid: on localhost, always surface + expand the no-backend dev
+    // login (the backend at :3001 isn't running, so email/password can't work).
+    const [isLocalhost, setIsLocalhost] = useState(false);
+    useEffect(() => {
+        const h = window.location.hostname;
+        if (h === "localhost" || h === "127.0.0.1") {
+            setIsLocalhost(true);
+            setShowDev(true);
+        }
+    }, []);
 
     const selectProduct = (next: Product) => {
         setProduct(next);
@@ -69,7 +80,7 @@ export default function LoginPage() {
                 locale,
                 theme: "system",
             });
-            router.replace(productPath(data.product, "assistant"));
+            router.replace(productPath(data.product, "home"));
         } catch (err) {
             setError(err instanceof Error ? err.message : "login failed");
         } finally {
@@ -96,7 +107,7 @@ export default function LoginPage() {
                 locale,
                 theme: "system",
             });
-            router.replace(productPath(devProduct, "assistant"));
+            router.replace(productPath(devProduct, "home"));
         } catch (err) {
             setError(err instanceof Error ? err.message : "dev login failed");
         } finally {
@@ -252,7 +263,7 @@ export default function LoginPage() {
                     </button>
                 </form>
 
-                {process.env.NEXT_PUBLIC_SHINRAI_DEV_LOGIN === "1" && (
+                {(process.env.NEXT_PUBLIC_SHINRAI_DEV_LOGIN === "1" || isLocalhost) && (
                 <div className="mt-4 border-t border-[color-mix(in_srgb,var(--color-ink)_8%,transparent)] pt-3">
                     <button
                         type="button"

@@ -22,13 +22,13 @@ export default function ProductLayout({ children }: { children: React.ReactNode 
     useEffect(() => {
         let cancelled = false;
         if (!urlProduct) {
-            router.replace(productPath("corporate", "assistant"));
+            router.replace(productPath("corporate", "home"));
             return () => {
                 cancelled = true;
             };
         }
         if (foreignProduct) {
-            const seg = pathSegment(pathname) ?? "assistant";
+            const seg = pathSegment(pathname) ?? "home";
             router.replace(productPath(foreignProduct, seg));
             return () => {
                 cancelled = true;

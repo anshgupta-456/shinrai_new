@@ -33,19 +33,20 @@ import { pageAgentRouter } from "./routes/pageAgent.ts";
 import { PRODUCT_HEADER } from "./lib/product.ts";
 import { createRequire } from "node:module";
 
-const DEFAULT_CORS_ORIGIN = "http://localhost:3137";
+// Dev accepts both localhost + 127.0.0.1 spellings; production sets CORS_ORIGIN.
+const DEFAULT_CORS_ORIGINS = ["http://localhost:3137", "http://127.0.0.1:3137"];
 const BOOT_MARKER = "shinrai-be-p9";
 const require_ = createRequire(import.meta.url);
 const pkg = require_("../package.json");
 const VERSION = pkg.version;
 
-/** Strict CORS: reflect ONLY the configured FE origin; enumerate every verb the
+/** Strict CORS: reflect ONLY an allow-listed FE origin; enumerate every verb the
  *  API uses (GET/POST/PATCH/DELETE/OPTIONS) + the headers the FE must send. */
-function cors(allowedOrigin: string) {
+function cors(allowedOrigins: string[]) {
     return (req: Request, res: Response, next: NextFunction): void => {
         const origin = req.headers.origin;
-        if (origin === allowedOrigin) {
-            res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
+        if (origin && allowedOrigins.includes(origin)) {
+            res.setHeader("Access-Control-Allow-Origin", origin);
             res.setHeader("Vary", "Origin");
             res.setHeader("Access-Control-Allow-Credentials", "true");
         }
@@ -65,11 +66,13 @@ function cors(allowedOrigin: string) {
 /** Build the Express app (no listen — caller bootstraps). */
 export function buildApp(): express.Express {
     const app = express();
-    const corsOrigin = process.env.CORS_ORIGIN || DEFAULT_CORS_ORIGIN;
+    const corsOrigins = process.env.CORS_ORIGIN
+        ? process.env.CORS_ORIGIN.split(",").map((s) => s.trim()).filter(Boolean)
+        : DEFAULT_CORS_ORIGINS;
 
     app.disable("x-powered-by");
     app.disable("etag"); // never ETag tenant-private reads (304 would leak stale ns data)
-    app.use(cors(corsOrigin));
+    app.use(cors(corsOrigins));
     app.use((_req: Request, res: Response, next: NextFunction) => {
         res.setHeader("Cache-Control", "no-store");
         next();

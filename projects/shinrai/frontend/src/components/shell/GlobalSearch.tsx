@@ -416,21 +416,26 @@ export function GlobalSearch() {
 
             <div
                 role="search"
-                className="hidden min-w-0 flex-1 justify-center sm:flex"
+                className="hidden min-w-0 flex-1 justify-start sm:flex"
             >
                 <button
                     type="button"
-                    className="glass-input flex w-full max-w-xl cursor-text items-center overflow-hidden rounded-full border border-[var(--glass-border)] shadow-[var(--shadow-1)] transition hover:border-[color-mix(in_srgb,var(--accent)_30%,var(--line))]"
+                    className="flex w-full max-w-xl cursor-text items-center gap-2.5 overflow-hidden rounded-full border px-4 py-2 transition hover:border-[color-mix(in_srgb,var(--accent)_35%,var(--line))]"
+                    style={{
+                        background: "var(--surface)",
+                        border: "1px solid var(--line)",
+                    }}
                     onClick={openSpotlight}
                     aria-label={messages.globalSearch}
                     aria-expanded={open}
                 >
-                    <span className="min-w-0 flex-1 truncate px-4 py-1.5 text-left text-sm text-[var(--color-muted)]">
+                    <NavIconSearch className="h-[18px] w-[18px] shrink-0 text-[var(--color-muted)]" />
+                    <span className="min-w-0 flex-1 truncate text-left text-sm text-[var(--color-muted)]">
                         {messages.globalSearch}
                     </span>
-                    <span className="flex shrink-0 items-center justify-center self-stretch border-l border-[var(--line)] px-3.5 text-[var(--color-muted)]">
-                        <NavIconSearch className="h-[18px] w-[18px]" />
-                    </span>
+                    <kbd className="hidden shrink-0 rounded-md border border-[var(--line)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-muted)] sm:inline">
+                        ⌘K
+                    </kbd>
                 </button>
             </div>
 

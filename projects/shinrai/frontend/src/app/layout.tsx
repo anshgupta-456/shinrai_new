@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Fraunces, Inter } from "next/font/google";
+import { IBM_Plex_Sans, Inter } from "next/font/google";
 import { AppProvider } from "@/lib/app-context";
 import { AstryxProviders } from "@/components/providers/AstryxProviders";
 // JA fonts are SELF-HOSTED via fontsource (OFL-1.1): next/font has no japanese
@@ -9,12 +9,10 @@ import { AstryxProviders } from "@/components/providers/AstryxProviders";
 import "@fontsource/zen-kaku-gothic-new/japanese-400.css";
 import "@fontsource/zen-kaku-gothic-new/japanese-500.css";
 import "@fontsource/zen-kaku-gothic-new/japanese-700.css";
-import "@fontsource/zen-old-mincho/japanese-400.css";
-import "@fontsource/zen-old-mincho/japanese-700.css";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
-const fraunces = Fraunces({ subsets: ["latin"], variable: "--font-fraunces" });
+const ibmPlexSans = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-fraunces" });
 
 export const metadata: Metadata = {
     title: "SHINRAI",
@@ -22,7 +20,9 @@ export const metadata: Metadata = {
     icons: { icon: "/icon" },
 };
 
-const themeBoot = `(function(){try{var theme='system';var s=localStorage.getItem('shinrai.prefs');if(s){var j=JSON.parse(s);theme=j.theme||'system';if(j.locale)document.documentElement.lang=j.locale;}var r=theme==='system'?(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'):theme;document.documentElement.dataset.theme=r;}catch(e){}})();`;
+// Default is 'light' — this is a light-first enterprise app (spec mandate).
+// Users who explicitly saved 'dark' in prefs get dark; system-preference is ignored.
+const themeBoot = `(function(){try{var theme='light';var s=localStorage.getItem('shinrai.prefs');if(s){var j=JSON.parse(s);theme=j.theme||'light';if(j.locale)document.documentElement.lang=j.locale;}document.documentElement.dataset.theme=theme;}catch(e){document.documentElement.dataset.theme='light';}})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
     return (
@@ -30,7 +30,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         // refs AT THE DECLARING ELEMENT — :root tokens composing
         // var(--font-fraunces) need the hashed vars ON :root (live-debugged
         // 2026-06-11; on <body> they computed to guaranteed-invalid → empty).
-        <html lang="en" className={`${inter.variable} ${fraunces.variable}`} suppressHydrationWarning>
+        <html lang="en" className={`${inter.variable} ${ibmPlexSans.variable}`} suppressHydrationWarning>
             <head>
                 <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
             </head>

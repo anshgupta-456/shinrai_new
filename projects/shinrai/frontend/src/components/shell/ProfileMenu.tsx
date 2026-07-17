@@ -1,20 +1,25 @@
 "use client";
 
 /**
- * ProfileMenu — the YouTube-style account dropdown (founder reference
- * 2026-06-12): avatar top-right → identity block + grouped controls
+ * ProfileMenu — the account dropdown: identity block + grouped controls
  * (appearance · language · product · settings · sign out).
+ *
+ * `variant="sidebar"` (the only placement as of 2026-07-13 — founder removed the
+ * top-bar avatar so there is ONE profile affordance) renders the sidebar-footer
+ * trigger and opens the popover upward. `variant="topbar"` keeps the legacy
+ * round-avatar trigger.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import { useApp } from "@/lib/app-context";
 import { switchProduct } from "@/lib/coreClient";
 import { languageName } from "@/lib/localeNames";
 import { productPath } from "@/lib/product-routes";
+import { ChevronDown } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-export function ProfileMenu() {
+export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "sidebar" }) {
     const { session, messages, product, setProduct, locale, setLocale, theme, setTheme, setSession } =
         useApp();
     const router = useRouter();
@@ -62,19 +67,58 @@ export function ProfileMenu() {
         );
     };
 
+    const productLabel =
+        product === "corporate"
+            ? messages.corporate
+            : product === "education"
+              ? messages.education
+              : messages.factory;
+
     return (
         <div className="relative" ref={ref}>
-            <button
-                type="button"
-                aria-label={messages.account}
-                aria-expanded={open}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-sm font-semibold text-white shadow-[var(--shadow-1)] transition hover:shadow-[var(--shadow-2)]"
-                onClick={() => setOpen((o) => !o)}
-            >
-                {initial}
-            </button>
+            {variant === "sidebar" ? (
+                <button
+                    type="button"
+                    aria-label={messages.account}
+                    aria-expanded={open}
+                    className="flex w-full items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-2 text-left transition hover:bg-white/10"
+                    onClick={() => setOpen((o) => !o)}
+                >
+                    <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white text-xs font-semibold text-indigo-900">
+                        {initial}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-white">
+                            {session.tenantId}
+                        </span>
+                        <span className="flex items-center gap-1 text-[11px] text-slate-400">
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" />
+                            <span className="truncate">{productLabel}</span>
+                        </span>
+                    </span>
+                    <ChevronDown
+                        className={`h-4 w-4 shrink-0 text-slate-400 transition ${open ? "rotate-180" : ""}`}
+                    />
+                </button>
+            ) : (
+                <button
+                    type="button"
+                    aria-label={messages.account}
+                    aria-expanded={open}
+                    className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-sm font-semibold text-white shadow-[var(--shadow-1)] transition hover:shadow-[var(--shadow-2)]"
+                    onClick={() => setOpen((o) => !o)}
+                >
+                    {initial}
+                </button>
+            )}
             {open && (
-                <div className="shinrai-popover absolute top-10 right-0 z-50 w-72 overflow-hidden py-1">
+                <div
+                    className={`shinrai-popover absolute z-50 overflow-hidden py-1 ${
+                        variant === "sidebar"
+                            ? "bottom-full left-0 mb-2 w-full min-w-[16rem]"
+                            : "top-10 right-0 w-72"
+                    }`}
+                >
                     <div className="flex items-center gap-3 px-4 py-3">
                         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-base font-semibold text-white">
                             {initial}

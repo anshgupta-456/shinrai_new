@@ -88,12 +88,9 @@ function writePrefs(s: Pick<SessionState, "locale" | "theme" | "product">): void
 
 function applyTheme(mode: ThemeMode) {
     const root = document.documentElement;
-    const resolved =
-        mode === "system"
-            ? window.matchMedia("(prefers-color-scheme: dark)").matches
-                ? "dark"
-                : "light"
-            : mode;
+    // Light-first: "system" resolves to LIGHT (do not follow the OS into dark).
+    // Dark is opt-in only — the app is never mostly dark unless explicitly chosen.
+    const resolved = mode === "dark" ? "dark" : "light";
     root.dataset.theme = resolved;
 }
 

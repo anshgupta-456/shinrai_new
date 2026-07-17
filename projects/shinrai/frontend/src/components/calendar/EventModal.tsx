@@ -76,7 +76,7 @@ export function EventModal({ open, onClose }: EventModalProps) {
                         onChange={(e) => setTitle(e.target.value)}
                     />
                 </label>
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                     <label className="block text-sm">
                         <span className="mb-1.5 block font-medium">{messages.eventDate}</span>
                         <input

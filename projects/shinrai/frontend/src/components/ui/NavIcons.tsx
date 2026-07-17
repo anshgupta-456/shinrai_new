@@ -2,6 +2,16 @@
 
 type IconProps = { className?: string };
 
+export function NavIconHome({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M4 11.5 12 4l8 7.5" />
+            <path d="M6 10.5V20h12v-9.5" />
+            <path d="M10 20v-5h4v5" />
+        </svg>
+    );
+}
+
 export function NavIconAssistant({ className = "h-4 w-4" }: IconProps) {
     return (
         <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
@@ -124,6 +134,7 @@ export function NavIconSketch({ className = "h-4 w-4" }: IconProps) {
 }
 
 const NAV_ICONS = {
+    home: NavIconHome,
     assistant: NavIconAssistant,
     email: NavIconEmail,
     calendar: NavIconCalendar,

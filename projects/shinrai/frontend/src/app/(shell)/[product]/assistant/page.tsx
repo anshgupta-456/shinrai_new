@@ -1,9 +1,8 @@
 "use client";
 
 import { AgentThread, type TraceTurn } from "@/components/trace/AgentThread";
-import { PageCommandCenter } from "@/components/agent/PageCommandCenter";
 import { ChatComposer } from "@/components/chat/ChatComposer";
-import { ChatHistoryRail } from "@/components/chat/ChatHistoryRail";
+import { PageHeader } from "@/components/shell/PageHeader";
 import { toast } from "@/components/shell/Toast";
 import { SkeletonChatTurns } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
@@ -26,9 +25,17 @@ import {
 } from "@/lib/coreClient";
 import { reduceTurnEvent, uiControlOf } from "@/lib/turnReducer";
 import { NavIconAssistant } from "@/components/ui/NavIcons";
-import { PageHeader } from "@/components/ui/PageHeader";
+import { productPath } from "@/lib/product-routes";
+import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import {
+    Sparkles, ArrowUpRight, Zap, Wand2, Quote, History, Shield, Plus,
+} from "lucide-react";
+import {
+    SiGmail, SiGooglecalendar, SiGooglemeet, SiNotion, SiGoogledrive,
+} from "react-icons/si";
 
 const PRODUCT_HEADER = "x-shinrai-product";
 
@@ -439,163 +446,329 @@ export default function AssistantPage() {
         await dispatchMessage(userText);
     };
 
+    const skillIcons = [
+        <SiGmail key="i0" className="h-4 w-4 text-[#EA4335]" />,
+        <SiGooglecalendar key="i1" className="h-4 w-4 text-[#4285F4]" />,
+        <SiGooglemeet key="i2" className="h-4 w-4 text-[#00897B]" />,
+        <Wand2 key="i3" className="h-4 w-4 text-indigo-500" />,
+    ];
+
     return (
-        <div className="flex h-full min-h-0 min-w-0">
-            <ChatHistoryRail
-                chats={chats}
-                activeChatId={chatId}
-                open={railOpen}
-                onClose={() => setRailOpen(false)}
-                onSelect={(id) => void openChat(id)}
-                onNewChat={() => void startNewChat()}
-                onChanged={() => void refreshChats()}
-            />
-            <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
-                <PageHeader
-                    title={`${
-                        product === "corporate"
-                            ? messages.corporate
-                            : product === "factory"
-                              ? messages.factory
-                              : messages.education
-                    } ${messages.assistant}`}
-                    subtitle={
-                        product === "corporate"
-                            ? messages.assistantCorporateSubtitle
-                            : product === "factory"
-                              ? undefined
-                              : messages.assistantEducationSubtitle
-                    }
-                    actions={
-                        product === "factory" ? undefined : (
-                            <span className="shinrai-badge shinrai-badge-muted">
-                                {messages.agentLabel}
-                            </span>
-                        )
-                    }
-                />
-                <div className="flex items-center gap-2 border-b border-[var(--line)] px-4 py-2 md:hidden">
-                    <button
-                        type="button"
-                        className="shinrai-btn shinrai-btn-ghost px-2 text-xs"
-                        onClick={() => setRailOpen(true)}
-                    >
-                        {messages.chatHistory}
-                    </button>
-                </div>
-                {product !== "factory" && (
-                    <div className="shrink-0 px-4 pt-3 md:px-8">
-                        <PageCommandCenter
-                            title={messages.assistantCommandCenter}
-                            items={assistantCommandItems}
-                        />
-                    </div>
-                )}
-                <div className="min-h-0 flex-1 overflow-y-auto px-4 py-6 md:px-8">
-                    {hydrating && <SkeletonChatTurns />}
-                    {!hydrating && turns.length === 0 && !busy && (
-                        <div className="assistant-hero">
-                            <div className="rounded-full bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-4 text-[var(--accent)]">
-                                <NavIconAssistant className="h-14 w-14" />
-                            </div>
-                            <div className="assistant-hero__copy">
-                                <p className="assistant-hero__title">{messages.heroPrompt}</p>
-                                {product !== "factory" && (
-                                    <p className="assistant-hero__subline">{messages.heroSubline}</p>
-                                )}
-                            </div>
-                            <div className="assistant-hero__suggestions stagger-in">
-                                {heroSuggestions.map((s) => (
-                                    <button
-                                        key={s.label}
-                                        type="button"
-                                        className="shinrai-btn shinrai-btn-ghost assistant-suggestion-chip text-sm"
-                                        disabled={busy}
-                                        onClick={() => void dispatchMessage(s.prompt)}
-                                    >
-                                        {s.label}
-                                    </button>
-                                ))}
-                            </div>
+        <div className="relative mx-auto w-full max-w-[1600px] px-6 py-6 lg:px-10">
+            <PageHeader
+                eyebrow="Assistant · 助手"
+                title="One grounded workspace, one calm assistant"
+                subtitle={
+                    product !== "factory"
+                        ? "Mail, calendar, meetings, files, and approvals — orchestrated in a single, cited conversation."
+                        : undefined
+                }
+                right={
+                    product !== "factory" ? (
+                        <div className="hidden shrink-0 items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-[11px] font-medium text-emerald-700 md:inline-flex">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Grounded on your workspace
                         </div>
-                    )}
-                    {!hydrating && (
-                    <AgentThread
-                        turns={turns}
-                        activeSource={activeSource}
-                        onCitationClick={(turnId, ref) =>
-                            setActiveSource((prev) =>
-                                prev?.turnId === turnId && prev?.ref === ref ? null : { turnId, ref },
-                            )
-                        }
-                        onDraftResolved={onDraftResolved}
-                        onRetry={(turnId) => {
-                            const idx = turns.findIndex((t) => t.id === turnId);
-                            const prevUser = [...turns.slice(0, idx)].reverse().find((t) => t.role === "user");
-                            if (prevUser) {
-                                setInput(prevUser.content);
-                            }
-                        }}
-                        onEditUserTurn={(turnId, newContent) => {
-                            void dispatchMessage(newContent, { truncateBeforeTurnId: turnId });
-                        }}
-                        interactionDisabled={busy}
-                    />
-                    )}
-                </div>
-                <div className="glass-panel shrink-0 border-t border-[var(--glass-border)] px-4 py-4 md:px-8">
-                    {turns.length > 0 && suggestions.length > 0 && (
-                        <div className="mb-2 flex flex-wrap gap-1.5">
-                            {suggestions.map((s) => (
-                                <button
+                    ) : undefined
+                }
+            />
+
+            <div className="grid grid-cols-12 gap-5">
+                <main className="col-span-12 space-y-4 lg:col-span-8">
+                    {/* Conversation */}
+                    <section className="rounded-2xl border border-slate-200/70 bg-white/85 p-6 shadow-sm backdrop-blur">
+                        {hydrating && <SkeletonChatTurns />}
+                        {!hydrating && turns.length === 0 && !busy && (
+                            <div className="assistant-hero">
+                                <div className="rounded-full bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-4 text-[var(--accent)]">
+                                    <NavIconAssistant className="h-14 w-14" />
+                                </div>
+                                <div className="assistant-hero__copy">
+                                    <p className="assistant-hero__title">{messages.heroPrompt}</p>
+                                    {product !== "factory" && (
+                                        <p className="assistant-hero__subline">{messages.heroSubline}</p>
+                                    )}
+                                </div>
+                                <div className="assistant-hero__suggestions stagger-in">
+                                    {heroSuggestions.map((s) => (
+                                        <button
+                                            key={s.label}
+                                            type="button"
+                                            className="shinrai-btn shinrai-btn-ghost assistant-suggestion-chip text-sm"
+                                            disabled={busy}
+                                            onClick={() => void dispatchMessage(s.prompt)}
+                                        >
+                                            {s.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                        {!hydrating && (
+                            <AgentThread
+                                turns={turns}
+                                activeSource={activeSource}
+                                onCitationClick={(turnId, ref) =>
+                                    setActiveSource((prev) =>
+                                        prev?.turnId === turnId && prev?.ref === ref ? null : { turnId, ref },
+                                    )
+                                }
+                                onDraftResolved={onDraftResolved}
+                                onRetry={(turnId) => {
+                                    const idx = turns.findIndex((t) => t.id === turnId);
+                                    const prevUser = [...turns.slice(0, idx)].reverse().find((t) => t.role === "user");
+                                    if (prevUser) {
+                                        setInput(prevUser.content);
+                                    }
+                                }}
+                                onEditUserTurn={(turnId, newContent) => {
+                                    void dispatchMessage(newContent, { truncateBeforeTurnId: turnId });
+                                }}
+                                interactionDisabled={busy}
+                            />
+                        )}
+
+                        {/* Composer (inside the conversation card, per the mock) */}
+                        <div className="mt-6">
+                            {turns.length > 0 && suggestions.length > 0 && (
+                                <div className="mb-2 flex flex-wrap gap-1.5">
+                                    {suggestions.map((s) => (
+                                        <button
+                                            key={s.label}
+                                            type="button"
+                                            className="shinrai-btn shinrai-btn-ghost assistant-suggestion-chip px-2.5 py-1 text-xs"
+                                            disabled={busy}
+                                            onClick={() => void dispatchMessage(s.prompt)}
+                                        >
+                                            {s.label}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                            <ChatComposer
+                                value={input}
+                                onChange={setInput}
+                                onSubmit={() => void send()}
+                                placeholder={messages.composerPlaceholder}
+                                disabled={!chatId}
+                                busy={busy}
+                                webEnabled={webEnabled}
+                                onToggleWeb={() => setWebEnabled((v) => !v)}
+                                onStop={() => {
+                                    // Cancel the run SERVER-side (it survives a mere disconnect now),
+                                    // then drop the local stream. Both best-effort.
+                                    if (opts && chatId && runIdRef.current) {
+                                        void stopRun(opts, chatId, runIdRef.current);
+                                    }
+                                    abortRef.current?.abort();
+                                }}
+                                api={opts}
+                                onAttach={
+                                    session
+                                        ? async (file, onProgress) => {
+                                              const r = await ingestFileWithProgress(
+                                                  session.token,
+                                                  product,
+                                                  file,
+                                                  onProgress ?? (() => undefined),
+                                              );
+                                              setInput(
+                                                  (prev) =>
+                                                      `${prev}${prev ? " " : ""}[${messages.attached}: ${file.name} — ${r.chunks_indexed} ${messages.chunks}] `,
+                                              );
+                                          }
+                                        : undefined
+                                }
+                            />
+                        </div>
+                    </section>
+
+                    {/* Skills grid */}
+                    <section className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
+                        <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
+                            <Zap className="h-4 w-4 text-amber-500" /> Try a skill
+                        </div>
+                        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                            {heroSuggestions.map((s, i) => (
+                                <Skill
                                     key={s.label}
-                                    type="button"
-                                    className="shinrai-btn shinrai-btn-ghost assistant-suggestion-chip px-2.5 py-1 text-xs"
+                                    icon={skillIcons[i % skillIcons.length]}
+                                    title={s.label}
+                                    body={s.prompt}
                                     disabled={busy}
                                     onClick={() => void dispatchMessage(s.prompt)}
-                                >
-                                    {s.label}
-                                </button>
+                                />
                             ))}
                         </div>
-                    )}
-                    <ChatComposer
-                        value={input}
-                        onChange={setInput}
-                        onSubmit={() => void send()}
-                        placeholder={messages.composerPlaceholder}
-                        disabled={!chatId}
-                        busy={busy}
-                        webEnabled={webEnabled}
-                        onToggleWeb={() => setWebEnabled((v) => !v)}
-                        onStop={() => {
-                            // Cancel the run SERVER-side (it survives a mere disconnect now),
-                            // then drop the local stream. Both best-effort.
-                            if (opts && chatId && runIdRef.current) {
-                                void stopRun(opts, chatId, runIdRef.current);
-                            }
-                            abortRef.current?.abort();
-                        }}
-                        api={opts}
-                        onAttach={
-                            session
-                                ? async (file, onProgress) => {
-                                      const r = await ingestFileWithProgress(
-                                          session.token,
-                                          product,
-                                          file,
-                                          onProgress ?? (() => undefined),
-                                      );
-                                      setInput(
-                                          (prev) =>
-                                              `${prev}${prev ? " " : ""}[${messages.attached}: ${file.name} — ${r.chunks_indexed} ${messages.chunks}] `,
-                                      );
-                                  }
-                                : undefined
+                    </section>
+                </main>
+
+                <aside className="col-span-12 space-y-4 lg:col-span-4">
+                    <div className="relative overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50 via-white to-rose-50 p-5 shadow-sm">
+                        <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-indigo-500">
+                            <Sparkles className="h-3.5 w-3.5" /> Today&apos;s briefing
+                        </div>
+                        <p className="font-serif text-[15px] leading-relaxed text-slate-800">
+                            3 replies waiting, 1 approval overdue, and a focus window at 10:00. Say the word and I&apos;ll clear the morning.
+                        </p>
+                        <button
+                            type="button"
+                            className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-indigo-600"
+                            onClick={() => void dispatchMessage(heroSuggestions[0]?.prompt ?? messages.heroPrompt)}
+                        >
+                            Run morning routine <ArrowUpRight className="h-3.5 w-3.5" />
+                        </button>
+                    </div>
+
+                    <Panel title="Grounded on" icon={<Shield className="h-4 w-4 text-emerald-500" />}>
+                        <Ground icon={<SiGmail className="h-4 w-4 text-[#EA4335]" />} name="Gmail" stat="Inbox · this week" />
+                        <Ground icon={<SiGooglecalendar className="h-4 w-4 text-[#4285F4]" />} name="Calendar" stat="Next 14 days" />
+                        <Ground icon={<SiGooglemeet className="h-4 w-4 text-[#00897B]" />} name="Meet" stat="Recent transcripts" />
+                        <Ground icon={<SiGoogledrive className="h-4 w-4 text-[#0F9D58]" />} name="Drive" stat="Starred + shared" />
+                        <Ground icon={<SiNotion className="h-4 w-4 text-slate-800" />} name="Notion" stat="Cabinet workspace" />
+                    </Panel>
+
+                    <Panel
+                        title="Recent conversations"
+                        icon={<History className="h-4 w-4 text-slate-500" />}
+                        action={
+                            <button
+                                type="button"
+                                onClick={() => void startNewChat()}
+                                className="ml-auto inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                            >
+                                <Plus className="h-3 w-3" /> New
+                            </button>
                         }
-                    />
-                </div>
-            </section>
+                    >
+                        {chats.length === 0 && (
+                            <div className="px-2 py-3 text-xs text-slate-400">No conversations yet.</div>
+                        )}
+                        {chats.map((c) => (
+                            <Recent
+                                key={c.chat_id}
+                                q={c.title || c.last_turn_preview || "New conversation"}
+                                when={relTime(c.updated_at)}
+                                active={c.chat_id === chatId}
+                                onClick={() => void openChat(c.chat_id)}
+                            />
+                        ))}
+                    </Panel>
+
+                    <Link
+                        href={productPath(product, "brain")}
+                        className="block rounded-2xl border border-slate-200 bg-white/85 p-4 text-sm text-slate-600 shadow-sm hover:border-indigo-200"
+                    >
+                        <div className="flex items-center gap-2 text-slate-800">
+                            <Quote className="h-4 w-4 text-indigo-400" />
+                            <span className="font-serif italic">&ldquo;An assistant that cites its sources earns trust.&rdquo;</span>
+                        </div>
+                        <div className="mt-1 text-xs text-slate-400">Read grounded answers in the Brain →</div>
+                    </Link>
+                </aside>
+            </div>
         </div>
+    );
+}
+
+/* ── Preset helper components (Homepage Presets assistant), wired to real handlers ── */
+
+function relTime(iso?: string): string {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return "";
+    const diff = Date.now() - d.getTime();
+    const min = Math.floor(diff / 60000);
+    if (min < 1) return "now";
+    if (min < 60) return `${min}m`;
+    const hr = Math.floor(min / 60);
+    if (hr < 24) return `${hr}h`;
+    const day = Math.floor(hr / 24);
+    if (day < 7) return `${day}d`;
+    return d.toLocaleDateString();
+}
+
+function Skill({
+    icon,
+    title,
+    body,
+    onClick,
+    disabled,
+}: {
+    icon: ReactNode;
+    title: string;
+    body: string;
+    onClick?: () => void;
+    disabled?: boolean;
+}) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            disabled={disabled}
+            className="group flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left transition hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60"
+        >
+            <span className="mt-0.5 grid h-8 w-8 place-items-center rounded-lg bg-slate-50 ring-1 ring-slate-100">{icon}</span>
+            <div className="min-w-0">
+                <div className="text-sm font-semibold text-slate-800">{title}</div>
+                <div className="mt-0.5 line-clamp-2 text-xs text-slate-500">{body}</div>
+            </div>
+            <ArrowUpRight className="ml-auto h-4 w-4 text-slate-300 group-hover:text-indigo-500" />
+        </button>
+    );
+}
+
+function Panel({
+    title,
+    icon,
+    action,
+    children,
+}: {
+    title: string;
+    icon?: ReactNode;
+    action?: ReactNode;
+    children: ReactNode;
+}) {
+    return (
+        <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
+            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
+                {icon}
+                {title}
+                {action}
+            </div>
+            <div className="space-y-2">{children}</div>
+        </div>
+    );
+}
+
+function Ground({ icon, name, stat }: { icon: ReactNode; name: string; stat: string }) {
+    return (
+        <div className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-slate-50">
+            <div className="flex items-center gap-2 text-sm text-slate-700">{icon}{name}</div>
+            <div className="text-[11px] text-slate-400">{stat}</div>
+        </div>
+    );
+}
+
+function Recent({
+    q,
+    when,
+    active,
+    onClick,
+}: {
+    q: string;
+    when: string;
+    active?: boolean;
+    onClick?: () => void;
+}) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-slate-50 ${active ? "bg-indigo-50/60 text-indigo-700" : "text-slate-600"}`}
+        >
+            <History className="mt-0.5 h-3.5 w-3.5 text-slate-400" />
+            <span className="line-clamp-1 flex-1">{q}</span>
+            {when && <span className="text-[11px] text-slate-400">{when}</span>}
+        </button>
     );
 }
