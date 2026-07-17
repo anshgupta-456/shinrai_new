@@ -1,0 +1,11 @@
+# Built by Shinrai. Canonical public ingress for every Shinrai product edition.
+tunnel: 63218949-4717-4551-a825-4b1932bca56a
+credentials-file: /etc/cloudflared/credentials.json
+ingress:
+  - hostname: factory.shristyverse.com
+    service: http://shinrai-design-candidate-edge-1:8080
+  - hostname: shinrai.shristyverse.com
+    service: http://shinrai-design-candidate-edge-1:8080
+  - hostname: shinrai-api.shristyverse.com
+    service: http://shinrai-design-candidate-edge-1:8080
+  - service: http_status:404

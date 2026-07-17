@@ -1,0 +1,23 @@
+name: shinrai-ingress
+
+services:
+  tunnel:
+    image: cloudflare/cloudflared@sha256:ba461b8aa9c042156dbd39c38657fe7431bafa063220eab8d5330a523863da9f
+    container_name: shinrai-cloudflared
+    restart: unless-stopped
+    networks: [shinrai-public-edge]
+    volumes:
+      - ./cloudflared-config.yml:/etc/cloudflared/config.yml:ro
+      - ${CLOUDFLARED_CREDENTIALS_FILE:?set the Cloudflare tunnel credentials file}:/etc/cloudflared/credentials.json:ro
+    command: tunnel --no-autoupdate --config /etc/cloudflared/config.yml run
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 128
+    mem_limit: 256m
+
+networks:
+  shinrai-public-edge:
+    external: true
+    name: ${SHINRAI_PUBLIC_EDGE_NETWORK:-shinrai-factory-edge}

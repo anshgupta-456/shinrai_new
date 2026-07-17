@@ -674,8 +674,8 @@ docker build --file "$REPO/deploy/factory-open-design/platform-edge/Dockerfile" 
   --tag "$SHINRAI_FACTORY_PLATFORM_EDGE_IMAGE" "$REPO/deploy/factory-open-design/platform-edge"
 docker build --file "$REPO/deploy/shinrai-design/Dockerfile.edge" \
   --tag "$SHINRAI_EDGE_IMAGE" "$REPO/deploy/shinrai-design"
-docker build --tag "$SHINRAI_GBRAIN_IMAGE" "$REPO/projects/shinrai/brain"
-docker build --tag "$SHINRAI_INGEST_IMAGE" "$REPO/projects/shinrai/ingest"
+docker build --tag "$SHINRAI_GBRAIN_IMAGE" "$REPO/services/gbrain"
+docker build --tag "$SHINRAI_INGEST_IMAGE" "$REPO/services/document-ingest"
 
 corporate=(docker compose --env-file "$ENV_FILE" -f "$CORPORATE_COMPOSE")
 education=(docker compose --env-file "$ENV_FILE" -f "$EDUCATION_COMPOSE")

@@ -9,15 +9,22 @@
   SSH: `ssh shristyverse-win` (BatchMode works). Tailscale 100.92.25.101 — VERIFY before use (verify-state rule).
 
 ## WS drive doctrine (which drive, what for, why) — MULTI-PROJECT by design
-The drives serve the whole company, not one product: every future project gets
-`/mnt/d/projects/<name>` (hot checkout) + `/mnt/e/ai/datasets/<name>` (bulk data) +
-a Forgejo repo + automatic membership in the campus backup set. Nothing is Shinrai-hardcoded.
+The drives serve the whole company, not one product. Every future project is
+registered before it receives one ext4 checkout at `/home/dev/projects/<name>`, bulk storage at
+`/mnt/e/shristyverse/projects/<name>`, operational storage at
+`/mnt/f/shristyverse/projects/<name>`, and a Forgejo repo. Deployment is blocked
+until its backup selection is registered. The WSL ext4 virtual disk is physically on D:, so the
+source checkout retains hot-drive placement without using a 9p-mounted Git
+working tree. Nothing is Shinrai-hardcoded. See
+`docs/SHRISTYVERSE-WS-FILESYSTEM-DRIVE-ARCHITECTURE.md`, the machine-readable
+`deploy/workstation/layout.v1.json` drive contract, and
+`deploy/workstation/projects.v1.json` project registry.
 | Drive | Size | Role | Contents | Rules |
 |---|---|---|---|---|
 | **C:** | 3.7T | Windows | OS only | never touch |
-| **D:** | 3.7T NVMe | **HOT / working** | `/mnt/d/WSL` (distro vhdx) · `/mnt/d/docker-data` · `/mnt/d/models/{gemma4-qat,retrieval}` (ACTIVE serving models only) · `/mnt/d/projects/` (active checkouts pulled from Forgejo) · `/mnt/d/secrets/` · `/mnt/d/docs/` · **Forgejo data** | fast path only; anything >few-hundred-MB that isn't actively served goes to E: |
-| **E:** | 15T HDD | **BULK / cold** | `/mnt/e/ai/{datasets,corpora,models-archive,eval,scratch}` (dataset home; reseed staging `/mnt/e/ai/datasets/shinrai`) · `/mnt/e/archive/<date>/` (retired things MOVE here — never deleted) · `/mnt/e/shristyverse/backup-repo` (**restic DR repo — separate physical disk from D:**) | datasets land here FIRST; archives are append-only |
-| **F:** | 3.7T | **snapshots / scratch** | `/mnt/f/restic-snapshots` (second restic repo) · `/mnt/f/restic-cache` · logs · scratch | the second copy of every backup |
+| **D:** | 3.7T NVMe | **HOT immutable assets/cache** | `/mnt/d/WSL` (ext4 source and live state) · `/mnt/d/models` (active verified models) · `/mnt/d/builds/shristyverse` · `/mnt/d/cache/shristyverse` · `/mnt/d/secrets` | no direct Git worktrees or live SQLite under `/mnt/d`; large non-active bytes move to E: |
+| **E:** | 15T HDD | **BULK / cold / primary DR** | `/mnt/e/shristyverse/projects/<name>/{shared,products/<product>}/{datasets,corpora,artifacts,exports,archive}` · `/mnt/e/shristyverse/backup-repo` | datasets land here first; archives are append-only |
+| **F:** | 3.7T | **operational / secondary DR** | `/mnt/f/shristyverse/projects/<name>/{shared,products/<product>}/{logs,checkpoints,staging}` · `/mnt/f/restic-snapshots-v2` | no sole copy of source, data, or release evidence |
 
 ## Source-of-truth + sync (the 2026-06-10 lesson, never again)
 1. **Forgejo on the WS is the git remote of record** (`http://localhost:3000`, ops user `shristyverse-ops`,

@@ -286,7 +286,7 @@ def main():
     # ── 9. vision (genius + mmproj, loopback) ───────────────────────────────
     if not args.skip_vision:
         png_b64 = None
-        rast = REPO / "projects/shinrai/ingest"
+        rast = REPO / "services/document-ingest"
         if pdf.is_file() and (rast / ".venv").exists():
             code = ("import pypdfium2,base64,io;d=pypdfium2.PdfDocument(r'%s');p=d[0].render(scale=1.5)"
                     ".to_pil();b=io.BytesIO();p.save(b,format='PNG');print(base64.b64encode(b.getvalue()).decode())"

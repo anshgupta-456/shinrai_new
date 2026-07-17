@@ -12,6 +12,16 @@
 	}
 
 	route {
+		@legacy_factory host factory.shristyverse.com
+		handle @legacy_factory {
+			redir https://shinrai.shristyverse.com/factory{uri} permanent
+		}
+
+		@legacy_api host shinrai-api.shristyverse.com
+		handle @legacy_api {
+			redir https://shinrai.shristyverse.com{uri} permanent
+		}
+
 		handle /__candidate/health {
 			header Content-Type application/json
 			respond `{"status":"ready","platform":"shinrai-design","mode":"blue-green-candidate"}` 200

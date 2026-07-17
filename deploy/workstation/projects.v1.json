@@ -1,0 +1,20 @@
+{
+  "schema": "shristyverse.project-registry.v1",
+  "projects": [
+    {
+      "id": "shinrai",
+      "display_name": "Shinrai",
+      "class": "product-platform",
+      "source": "/home/dev/projects/shinrai-ws",
+      "products": [
+        "identity",
+        "corporate",
+        "education",
+        "factory"
+      ],
+      "public_origins": [
+        "https://shinrai.shristyverse.com"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,63 @@
+{
+  "schema": "shristyverse.ws-layout.v1",
+  "machine": "SHRISTYVERSE",
+  "project_registry": "deploy/workstation/projects.v1.json",
+  "linux": {
+    "source_root": "/home/dev/projects",
+    "release_root": "/srv/shristyverse/releases",
+    "state_root": "/var/lib/shristyverse",
+    "required_filesystem": "ext4",
+    "warning_percent": 85,
+    "critical_percent": 90
+  },
+  "drives": {
+    "c": {
+      "mount": "/mnt/c",
+      "role": "windows-system",
+      "writable_by_shristyverse": false
+    },
+    "d": {
+      "mount": "/mnt/d",
+      "role": "hot-immutable-assets-and-cache",
+      "roots": {
+        "active_models": "/mnt/d/models",
+        "build_cache": "/mnt/d/builds/shristyverse",
+        "download_cache": "/mnt/d/cache/shristyverse",
+        "secrets": "/mnt/d/secrets"
+      },
+      "forbidden": [
+        "live-sqlite",
+        "docker-volume-data",
+        "git-working-trees"
+      ]
+    },
+    "e": {
+      "mount": "/mnt/e",
+      "role": "bulk-cold-and-primary-dr",
+      "project_root": "/mnt/e/shristyverse/projects",
+      "backup_root": "/mnt/e/shristyverse/backup-repo"
+    },
+    "f": {
+      "mount": "/mnt/f",
+      "role": "operational-artifacts-and-secondary-dr",
+      "project_root": "/mnt/f/shristyverse/projects",
+      "backup_root": "/mnt/f/restic-snapshots-v2"
+    }
+  },
+  "project_layout": {
+    "shared_directory": "shared",
+    "products_directory": "products",
+    "bulk": [
+      "datasets",
+      "corpora",
+      "artifacts",
+      "exports",
+      "archive"
+    ],
+    "operational": [
+      "logs",
+      "checkpoints",
+      "staging"
+    ]
+  }
+}

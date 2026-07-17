@@ -5,8 +5,8 @@ provenance, and namespace-gated memory.
 
 ## Current Entry Points
 
-- `gbrain` -> `projects/shinrai/brain`
-- `ingest` -> `projects/shinrai/ingest`
+- `gbrain` -> `services/gbrain`
+- `ingest` -> `services/document-ingest`
 - `asr` -> `projects/shinrai/asr`
 
 ## Responsibilities

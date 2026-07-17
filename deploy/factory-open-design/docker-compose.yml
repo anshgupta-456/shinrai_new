@@ -394,8 +394,7 @@ services:
       start_period: 10s
 
   factory-gbrain:
-    build: {context: ../../projects/shinrai/brain, dockerfile: Dockerfile}
-    image: shinrai-factory-gbrain:1
+    image: ${SHINRAI_GBRAIN_IMAGE:-shinrai-factory-gbrain:1}
     container_name: shinrai-factory-gbrain
     restart: unless-stopped
     networks: [factory-open-design-net, factory-ai-net]

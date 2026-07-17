@@ -86,7 +86,7 @@ Founder mandate: treat everything previously built as an OUTLINE. Keep what was 
 - [x] Apply the Codex harvest (28 files) wherever the new FE/BE matches its shape.
 
 ## P5 — DOC-INGEST + RETRIEVAL  ✅ SHIPPED EARLY as STATUS P4·6–P4·7 (regenerated G1–G5)
-- [x] `lib/doc_ingest` sidecar → landed as `projects/shinrai/ingest/` (P4·6): LiteParse spine, tenant
+- [x] `lib/doc_ingest` sidecar → promoted to reusable `services/document-ingest/` (P4·6): LiteParse spine, tenant
       fail-closed, `tables[]` via ODL w/ JVM-timeout+threadpool hardening, PaddleOCR-jpn density-gated OCR.
       **Pixel-cap security fix CLOSED at P4·6 step 4** (per-page budget + PIL MAX_IMAGE_PIXELS).
 - [x] G4 rerank post-step (bge-reranker @ :8221 — live contract is llama.cpp `/v1/rerank {documents[]}` →

@@ -15,6 +15,21 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-17 MAC + WS PROJECT/STORAGE CONSOLIDATION COMPLETE; LIVE DATA UNMOVED.**
+> The Mac now has one Shinrai workspace, `~/Desktop/SHINRAI-WS`; the five clean standalone Shinrai
+> repository copies were preserved as ten verified legacy/candidate Git bundles under the ignored
+> `salvage/mac-checkout-bundles-20260717/` root and then removed. The WS now has a machine-readable
+> Shristyverse drive contract plus project registry, with one canonical source root at
+> `/home/dev/projects`, product-separated Shinrai bulk roots on E:, operational roots on F:, and
+> bounded build/download caches on D:. The active registry now contains only `shinrai`; unrelated
+> training workspaces are outside the Shinrai development environment. Three clean, unmounted legacy Factory worktrees were preserved as verified
+> bundles at `/mnt/e/shristyverse/projects/shinrai/shared/archive/ws-checkouts-20260717` and retired
+> through `git worktree remove`; the live audit now passes checkout uniqueness and registry coverage.
+> Ext4 remains at 83%. Docker still reports 658.3 GB of images and 585.2 GB of build cache; do not run
+> a global prune until current/candidate/two rollback image digests are protected. The 277 GB D-drive
+> dataset classification and every live database/model/container move remain separate checksum,
+> backup, restore-drill, and public-health-gated work.
+
 > 🟢 **2026-07-16 FACTORY INDEPENDENT PACKAGE DEPLOYED + HUMAN E2E VERIFIED; CANDIDATE SYNCED, NOT MAIN-MERGED.**
 > `codex/factory-project-workflow-hardening` is aligned on the Mac, WS, GitHub, and Forgejo at
 > `34fb3b4be1d4bbad8063b76e4a22a8b322d2ff82`. Factory is a complete standalone package: its own auth/session/signer,

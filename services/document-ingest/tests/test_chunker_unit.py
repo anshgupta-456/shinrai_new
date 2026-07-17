@@ -6,7 +6,7 @@ maps. These tests pin every exported function, every branch, JA+EN behavior,
 and boundary/edge/fail-soft paths. Pure + hermetic: the chunker is stdlib-only
 (``re`` + dataclasses) with NO network/db/subprocess/fs/clock — nothing to mock.
 
-Source: projects/shinrai/ingest/shinrai_ingest/chunker.py
+Source: services/document-ingest/shinrai_ingest/chunker.py
 """
 from __future__ import annotations
 

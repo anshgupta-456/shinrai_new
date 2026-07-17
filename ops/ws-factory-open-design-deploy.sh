@@ -94,6 +94,11 @@ factory_model_topology="$(sed -n 's/^FACTORY_MODEL_TOPOLOGY=//p' "$ENV_FILE" | t
 factory_model_topology="${factory_model_topology:-standalone}"
 [[ "$factory_model_topology" == "standalone" || "$factory_model_topology" == "umbrella" ]] || \
   die "FACTORY_MODEL_TOPOLOGY must be standalone or umbrella"
+SHINRAI_GBRAIN_IMAGE="$(sed -n 's/^SHINRAI_GBRAIN_IMAGE=//p' "$ENV_FILE" | tail -n 1)"
+SHINRAI_GBRAIN_IMAGE="${SHINRAI_GBRAIN_IMAGE:-shinrai-factory-gbrain:1}"
+[[ "$SHINRAI_GBRAIN_IMAGE" =~ ^[a-zA-Z0-9._/-]+:[a-zA-Z0-9._-]+$ ]] || \
+  die "SHINRAI_GBRAIN_IMAGE must be an explicit local image tag"
+export SHINRAI_GBRAIN_IMAGE
 compose=(docker compose --env-file "$ENV_FILE" -f "$COMPOSE_FILE")
 if [[ "$factory_model_topology" == "umbrella" ]]; then
   [[ -f "$UMBRELLA_COMPOSE_FILE" ]] || die "Factory umbrella model override is missing"
@@ -399,6 +404,9 @@ docker build \
   --file "$build_context/deploy/Dockerfile" \
   --tag "$UPSTREAM_IMAGE" \
   "$build_context"
+
+log "building the reusable Shinrai GBrain service image"
+docker build --tag "$SHINRAI_GBRAIN_IMAGE" "$REPO/services/gbrain"
 
 "${compose[@]}" config -q
 # Replace the model-facing services first, then refresh the second-hop proxy

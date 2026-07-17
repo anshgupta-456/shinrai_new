@@ -1,0 +1,40 @@
+{
+  "schema": "shinrai.inference-runtime-lock.v1",
+  "primary": "llama.cpp-turboquant",
+  "hardware": {
+    "gpu": "NVIDIA RTX 6000 Ada Generation",
+    "compute_capability": "8.9",
+    "flash_attention_policy": "llama.cpp CUDA flash attention; Hopper-only FA4 claims do not apply"
+  },
+  "runtimes": {
+    "llama.cpp-turboquant": {
+      "repository": "https://github.com/TheTom/llama-cpp-turboquant.git",
+      "revision": "f27268914e948aec208937e8b867a68d85f886ce",
+      "branch": "feature/turboquant-kv-cache",
+      "cuda": "12.8.1",
+      "cuda_architecture": "89",
+      "production": true,
+      "required_features": [
+        "gemma-4",
+        "multimodal-projector",
+        "jinja-tool-calling",
+        "turboquant-kv"
+      ]
+    },
+    "vllm": {
+      "version": "0.25.1",
+      "source_revision": "752a3a504485790a2e8491cacbb35c137339ad34",
+      "image_digest": "sha256:f0b9a0dc75a9fca3b6811e3279367b2d6a448055a000bfd13859587d74cef268",
+      "production": false,
+      "qualification": "blocked-on-ada",
+      "reason": "Gemma 4 plus TurboQuant selects a Triton attention backend that is not admitted on the RTX 6000 Ada runtime"
+    }
+  },
+  "model_contract": {
+    "alias": "shinrai-genius",
+    "artifact_digest": "sha256:3b81974d0f4d3c77e9b788b07c0078a911f43cf34748b3192d22878d1f26d982",
+    "weights_sha256": "4c856523d61d77922dbc0b26753a6bf6208e5d69d80db0c04dcd776832d054c5",
+    "projector_sha256": "d8e2de16e17515d9061b23c9a002715f996f9e0c87b93a9354264611bfab9239",
+    "chat_template_sha256": "ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4"
+  }
+}

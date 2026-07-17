@@ -120,7 +120,7 @@ services:
       retries: 5
 
   # ── asr — faster-whisper GPU (kotoba-v2 JA + large-v3-turbo EN, int8_float16) ── cap 4.0 GB
-  # The ASR server is built at P4 (projects/shinrai/ingest); profile-gated until then.
+  # The ASR server is a reusable service pack; profile-gated until enabled.
   # Models pre-staged at /mnt/d/models/asr/{kotoba-whisper-v2.0-faster, faster-whisper-large-v3-turbo-ct2}.
   mcp-asr:
     <<: *gpu
