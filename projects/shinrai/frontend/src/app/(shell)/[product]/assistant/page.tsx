@@ -454,7 +454,9 @@ export default function AssistantPage() {
     ];
 
     return (
-        <div className="relative mx-auto w-full max-w-[1600px] px-6 py-6 lg:px-10">
+        // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
+        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
+        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow="Assistant · 助手"
                 title="One grounded workspace, one calm assistant"
@@ -666,6 +668,7 @@ export default function AssistantPage() {
                     </Link>
                 </aside>
             </div>
+        </div>
         </div>
     );
 }

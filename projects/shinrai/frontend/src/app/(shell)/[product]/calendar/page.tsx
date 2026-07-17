@@ -273,7 +273,9 @@ function CalendarPageInner() {
     if (blocked) return <FeatureUnavailablePage />;
 
     return (
-        <div className="relative mx-auto w-full max-w-[1600px] px-6 py-6 lg:px-10">
+        // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
+        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
+        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow="Calendar · 予定"
                 title={heroTitle}
@@ -338,7 +340,11 @@ function CalendarPageInner() {
                         </div>
 
                         {view === "week" ? (
-                            <div className="grid" style={{ gridTemplateColumns: "56px repeat(7, minmax(0, 1fr))" }}>
+                            // 7 day-columns + a 56px gutter cannot fit a phone: below
+                            // ~760px the grid scrolls horizontally instead of crushing
+                            // each day to an unreadable sliver.
+                            <div className="overflow-x-auto">
+                            <div className="grid min-w-[760px]" style={{ gridTemplateColumns: "56px repeat(7, minmax(0, 1fr))" }}>
                                 <div />
                                 {days.map((d) => (
                                     <div key={d} className="border-b border-slate-100 px-2 py-2 text-center text-[11px] font-medium uppercase tracking-wider text-slate-500">
@@ -368,6 +374,7 @@ function CalendarPageInner() {
                                         ))}
                                     </React.Fragment>
                                 ))}
+                            </div>
                             </div>
                         ) : view === "month" ? (
                             <div className="p-3">
@@ -446,6 +453,7 @@ function CalendarPageInner() {
                     { label: messages.dockWeekSummary, prompt: messages.dockWeekSummaryPrompt },
                 ]}
             />
+        </div>
         </div>
     );
 }

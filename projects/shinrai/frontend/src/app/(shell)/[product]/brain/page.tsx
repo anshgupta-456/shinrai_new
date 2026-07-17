@@ -202,7 +202,9 @@ function BrainPageInner() {
     const memSample = !facts || facts.length === 0;
 
     return (
-        <div className="relative mx-auto w-full max-w-[1600px] px-6 py-6 lg:px-10">
+        // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
+        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
+        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow="Brain · 記憶"
                 title="Ask your second brain"
@@ -482,6 +484,7 @@ function BrainPageInner() {
                     </div>
                 </aside>
             </div>
+        </div>
         </div>
     );
 }

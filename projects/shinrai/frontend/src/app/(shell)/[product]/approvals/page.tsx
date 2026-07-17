@@ -164,7 +164,9 @@ export default function ApprovalsPage() {
         "Requests come in from mail, docs, and workflows — each packaged with the rationale, budget, and owner in one calm view.";
 
     return (
-        <div className="relative mx-auto w-full max-w-[1600px] px-6 py-6 lg:px-10">
+        // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
+        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
+        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow={`${messages.approvals} · 承認`}
                 title="Decide, with the context in front of you"
@@ -432,6 +434,7 @@ export default function ApprovalsPage() {
                     </Panel>
                 </aside>
             </div>
+        </div>
         </div>
     );
 }

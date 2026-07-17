@@ -199,7 +199,7 @@ function FilesPageInner() {
             <div className="pointer-events-none absolute -top-40 -left-32 h-96 w-96 rounded-full bg-sky-200/40 blur-3xl" />
             <div className="pointer-events-none absolute top-1/3 -right-40 h-96 w-96 rounded-full bg-rose-200/30 blur-3xl" />
 
-            <div className="relative mx-auto w-full max-w-[1600px] px-6 py-6 lg:px-10">
+            <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
                 <PageHeader
                     eyebrow={`${messages.files} · 書類`}
                     title={t("Your living library", "生きたナレッジ")}

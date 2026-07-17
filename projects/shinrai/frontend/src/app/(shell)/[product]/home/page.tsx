@@ -248,7 +248,7 @@ export default function HomeOverview() {
             <div className="pointer-events-none absolute top-1/3 -right-40 h-96 w-96 rounded-full bg-rose-200/30 blur-3xl" />
             <div className="pointer-events-none absolute bottom-0 left-1/3 h-80 w-80 rounded-full bg-amber-100/40 blur-3xl" />
 
-            <div className="relative mx-auto w-full max-w-[1600px] px-6 py-6 lg:px-10">
+            <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
                 <div className="grid grid-cols-12 gap-6">
                     {/* Left / main */}
                     <main className="col-span-12 space-y-5 lg:col-span-8">

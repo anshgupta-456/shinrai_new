@@ -366,7 +366,11 @@ function EmailPageInner() {
     if (blocked) return <FeatureUnavailablePage />;
 
     return (
-        <div className="relative mx-auto w-full max-w-[1600px] px-6 py-6 lg:px-10">
+        // The shell's #shinrai-main is overflow-hidden — every page owns its own
+        // scroll (same contract home/files already follow), or content below the
+        // fold is unreachable. Padding tightens on small screens.
+        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
+        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow="Email · メール"
                 title={usingSample ? "Inbox, quieted." : messages.email}
@@ -616,6 +620,7 @@ function EmailPageInner() {
             </div>
 
             <ComposeModal open={composeOpen} onClose={closeCompose} seed={composeSeed} />
+        </div>
         </div>
     );
 }
