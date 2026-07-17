@@ -32,7 +32,7 @@ export const FACTORY_PATCH_FILES = Object.freeze([
 export const FACTORY_GROK_BUILD_SOURCE_REVISION = "8adf9013a0929e5c7f1d4e849492d2387837a28d";
 export const FACTORY_MODEL_ALIAS = "shinrai-genius";
 export const FACTORY_MODEL_ARTIFACT_DIGEST =
-  "sha256:7c0fa446e7cf7369a29c2da2542a29c6dab35152dc11b154095606cec229e8f1";
+  "sha256:ed5614461538200943b0a5cf02e0890dcc22aea1de1eb3df1fe421d16ffd0a70";
 export const FACTORY_RUNTIME_ATTESTATION_PATH = "/usr/share/shinrai-factory/runtime-attestation.json";
 
 const SHA40 = /^[a-f0-9]{40}$/u;

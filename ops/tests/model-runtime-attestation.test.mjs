@@ -45,7 +45,7 @@ function registry() {
         flash_attention: true,
         swa_full: false,
         batch: 2048,
-        ubatch: 512,
+        ubatch: 2048,
         cache_reuse: 256,
         image_default_tokens: 280,
         image_max_tokens: 1120,
@@ -72,7 +72,7 @@ function inspect({ commandSuffix = "", id = containerId } = {}) {
     State: { Running: true, StartedAt: "2026-07-17T01:59:00.000000000Z", Health: { Status: "healthy" } },
     Config: {
       Image: `ghcr.io/ggml-org/llama.cpp@sha256:${imageDigest}`,
-      Cmd: [`-m /models/gemma-4/26b.gguf --mmproj /models/gemma-4/mmproj.gguf --alias shinrai-genius -ngl 999 -fa on -c 524288 -np 2 --kv-unified -ctk q8_0 -ctv q4_0 -b 2048 -ub 512 --cache-reuse 256 --reasoning-budget -1 --temp 1.0 --top-p 0.95 --top-k 64 --jinja --image-max-tokens 1120 --offline --no-ui --metrics --slots -t 6 -tb 6 --host 0.0.0.0 --port 8080 ${commandSuffix}`]
+      Cmd: [`-m /models/gemma-4/26b.gguf --mmproj /models/gemma-4/mmproj.gguf --alias shinrai-genius -ngl 999 -fa on -c 524288 -np 2 --kv-unified -ctk q8_0 -ctv q4_0 -b 2048 -ub 2048 --cache-reuse 256 --reasoning-budget -1 --temp 1.0 --top-p 0.95 --top-k 64 --jinja --image-max-tokens 1120 --offline --no-ui --metrics --slots -t 6 -tb 6 --host 0.0.0.0 --port 8080 ${commandSuffix}`]
     },
     Mounts: [{ Type: "bind", Source: "/mnt/d/models", Destination: "/models", RW: false }],
     NetworkSettings: { Networks: { "llm-stack-net": {} } }
@@ -107,7 +107,7 @@ test("serving contract binds exact healthy image, command, mount, and network", 
   for (const [from, to, flag] of [
     ["-ngl 999", "-ngl 998", "-ngl"],
     ["-b 2048", "-b 1024", "-b"],
-    ["-ub 512", "-ub 256", "-ub"],
+    ["-ub 2048", "-ub 256", "-ub"],
     ["--cache-reuse 256", "--cache-reuse 128", "--cache-reuse"],
     ["-t 6", "-t 5", "-t"],
     ["-tb 6", "-tb 5", "-tb"]

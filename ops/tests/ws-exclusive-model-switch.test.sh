@@ -133,6 +133,7 @@ run_switch activate 26b-a4b >/dev/null
 jq -e '.state == "ready" and .profile == "26b-a4b" and .alias == "shinrai-genius" and .chat_template == "gemma/26b/chat_template.jinja"' "$STATE" >/dev/null || fail "qualified 26B ready state not written"
 assert_contains "$DOCKER_LOG" "image inspect --format {{.Id}} shinrai/llama.cpp-turboquant:f272689"
 assert_contains "$DOCKER_LOG" "-c 262144 -np 1 --kv-unified -ctk turbo4 -ctv turbo4"
+assert_contains "$DOCKER_LOG" "-b 2048 -ub 2048 --cache-reuse 256"
 assert_contains "$DOCKER_LOG" "--jinja --chat-template-file /models/gemma/26b/chat_template.jinja --image-max-tokens 1120"
 
 rm -f "$DOCKER_LOG" "$STATE"

@@ -224,7 +224,7 @@ Why KV is tiny: Gemma 4 iSWA — 1024-token sliding window, ~5:1 SWA:global laye
 # 1. llm-genius  127.0.0.1:8003 → 8080   (text + tools ONLY — no mmproj on the genius)
 llama-server -m /models/gemma4-qat/gemma-4-26B_q4_0-it.gguf
   -ngl 999 -fa on -c 131072 -np 4 --kv-unified -ctk q8_0 -ctv q8_0
-  -b 2048 -ub 512 --cache-reuse 256 --reasoning-budget 2048
+  -b 2048 -ub 2048 --cache-reuse 256 --reasoning-budget 2048
   --jinja --metrics --slots -t 6 -tb 6
 # 2. llm-multimodal  127.0.0.1:8092 → 8080   (vision + audio assist)
 llama-server -m /models/gemma4-qat/gemma-4-12b-it-qat-q4_0.gguf

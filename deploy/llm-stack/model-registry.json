@@ -9,7 +9,7 @@
   },
   "production": {
     "alias": "shinrai-genius",
-    "artifact_digest": "sha256:7c0fa446e7cf7369a29c2da2542a29c6dab35152dc11b154095606cec229e8f1",
+    "artifact_digest": "sha256:ed5614461538200943b0a5cf02e0890dcc22aea1de1eb3df1fe421d16ffd0a70",
     "role": "primary-and-read-only-reviewers",
     "modalities": ["text", "image"],
     "weights": {
@@ -45,7 +45,7 @@
       "flash_attention": true,
       "swa_full": false,
       "batch": 2048,
-      "ubatch": 512,
+      "ubatch": 2048,
       "cache_reuse": 256,
       "image_default_tokens": 280,
       "image_max_tokens": 1120,

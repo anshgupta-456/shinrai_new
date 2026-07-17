@@ -55,7 +55,7 @@ verify_runtime_containers() {
     '/models/gemma-4/qualified/26b-a4b-compatible-2026-07-14/gemma-4-26B_q4_0-it.gguf' \
     '/models/gemma-4/qualified/26b-a4b-compatible-2026-07-14/gemma-4-26B-it-mmproj.gguf' \
     '--alias shinrai-genius' '-ngl 999' '-fa on' '-c 262144' '-np 1' '--kv-unified' \
-    '-ctk turbo4' '-ctv turbo4' '-b 2048' '-ub 512' '--cache-reuse 256' \
+    '-ctk turbo4' '-ctv turbo4' '-b 2048' '-ub 2048' '--cache-reuse 256' \
     '--reasoning-budget -1' '--temp 1.0' '--top-p 0.95' '--top-k 64' '--jinja' \
     '--chat-template-file /models/gemma-4/qualified/26b-a4b-compatible-2026-07-14/chat_template.jinja' \
     '--image-max-tokens 1120' '--offline' '--no-ui' '-t 6' '-tb 6'; do

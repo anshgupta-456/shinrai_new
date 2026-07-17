@@ -241,7 +241,7 @@ activate() {
     --alias "$alias" \
     -ngl 999 -fa on -c "$context" -np "$parallel" --kv-unified \
     -ctk "$cache_k" -ctv "$cache_v" \
-    -b 2048 -ub 512 --cache-reuse 256 --reasoning-budget -1 \
+    -b 2048 -ub 2048 --cache-reuse 256 --reasoning-budget -1 \
     --temp 1.0 --top-p 0.95 --top-k 64 \
     --jinja ${template_args[@]+"${template_args[@]}"} --image-max-tokens "$image_tokens" --offline --no-ui \
     --metrics --slots -t 6 -tb 6 --host 0.0.0.0 --port 8080 >/dev/null; then

@@ -85,7 +85,7 @@ test("release verification covers every local Gemma artifact while startup reche
   assert.match(switcher, /REGISTRY_VERIFY\" runtime/g);
   assert.match(switcher, /RUNTIME_ATTEST/);
   for (const exactFlag of [
-    "-ngl 999", "-b 2048", "-ub 512", "--cache-reuse 256",
+    "-ngl 999", "-b 2048", "-ub 2048", "--cache-reuse 256",
     "--temp 1.0", "--top-p 0.95", "--top-k 64", "--jinja", "-t 6", "-tb 6"
   ]) assert.ok(switcher.includes(exactFlag), `switcher must verify ${exactFlag}`);
   assert.match(switcher, /verify\)[\s\S]*verify_product_models[\s\S]*show_status/u);

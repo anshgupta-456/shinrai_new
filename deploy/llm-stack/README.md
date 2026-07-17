@@ -53,7 +53,7 @@ attestation root writable; it may inspect but never mutate Docker runtime state.
 - Normal product turns use the official temperature 1.0, top-p 0.95, and
   top-k 64 defaults; deterministic release probes override temperature only.
 - The attested Shinrai artifact digest is
-  `sha256:7c0fa446e7cf7369a29c2da2542a29c6dab35152dc11b154095606cec229e8f1`.
+  `sha256:ed5614461538200943b0a5cf02e0890dcc22aea1de1eb3df1fe421d16ffd0a70`.
 
 ## Historical bring-up record — 2026-06-10
 - Digest: `ghcr.io/ggml-org/llama.cpp@sha256:1c4ff61ab157cdaee20dcae39860394384e5e9703c8848a33d2e40d68b6df0fa`
