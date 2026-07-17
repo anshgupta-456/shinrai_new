@@ -71,6 +71,27 @@ install_model_attestation_refresh_timer() {
     die "model-attestation refresh timer did not become active"
 }
 
+model_attestation_timer_quiesced=0
+model_attestation_timer_was_active=0
+
+quiesce_model_attestation_refresh_timer() {
+  command -v systemctl >/dev/null || die "systemctl is required to coordinate model-attestation refresh"
+  command -v sudo >/dev/null || die "sudo is required to coordinate model-attestation refresh"
+  if sudo systemctl is-active --quiet shinrai-model-attestation-refresh.timer; then
+    model_attestation_timer_was_active=1
+  fi
+  sudo systemctl stop shinrai-model-attestation-refresh.timer >/dev/null 2>&1 || true
+  sudo systemctl stop shinrai-model-attestation-refresh.service >/dev/null 2>&1 || true
+  model_attestation_timer_quiesced=1
+}
+
+restore_model_attestation_refresh_timer() {
+  if [[ "$model_attestation_timer_quiesced" == "1" && "$model_attestation_timer_was_active" == "1" ]]; then
+    sudo systemctl start shinrai-model-attestation-refresh.timer >/dev/null 2>&1 || true
+  fi
+  model_attestation_timer_quiesced=0
+}
+
 env_value() {
   local key="$1" default_value="${2:-}" count line value
   count="$(grep -Ec "^${key}=" "$ENV_FILE" || true)"
@@ -668,6 +689,8 @@ portal=(docker compose --env-file "$ENV_FILE" -f "$PORTAL_COMPOSE")
 # resulting digest, then independently cross-check signed instance/image IDs
 # against Docker inspect. No Docker socket enters an edition container.
 log "refreshing and live-verifying the signed model lease immediately before proxy startup"
+quiesce_model_attestation_refresh_timer
+trap restore_model_attestation_refresh_timer EXIT
 "$REPO/ops/ws-model-runtime-attestation.sh" refresh
 set -a
 # shellcheck disable=SC1090
@@ -735,8 +758,8 @@ education_shell_health="$(jq -cn --arg platform "$platform_sha" \
 
 wait_container_json "$corporate_edition_id" "http://127.0.0.1:8080/health" "$corporate_shell_health" "Corporate product shell"
 wait_container_json "$corporate_edition_id" "http://agent-runner:8787/healthz" \
-  '{"status":"ok","edition_id":"corporate","runtime":"grok-build-acp","attribution":{"label":"Built by Shinrai","producer":"Shinrai"},"memory_fabric":"ready"}' \
-  "Corporate Grok ACP host"
+  '{"status":"ok","edition_id":"corporate","runtime":"shinrai-build-acp","attribution":{"label":"Built by Shinrai","producer":"Shinrai"},"memory_fabric":"ready"}' \
+  "Corporate Shinrai Build ACP host"
 wait_container_json "$corporate_edition_id" "http://model-proxy:8000/health" "$corporate_model_health" \
   "Corporate signed model proxy"
 wait_container_json "$corporate_edition_id" "http://ingest:8209/health" \
@@ -758,8 +781,8 @@ wait_container_json "$corporate_edition_id" "http://approval-executor:8080/healt
 
 wait_container_json "$education_edition_id" "http://127.0.0.1:8080/health" "$education_shell_health" "Education product shell"
 wait_container_json "$education_edition_id" "http://agent-runner:8787/healthz" \
-  '{"status":"ok","edition_id":"education","runtime":"grok-build-acp","attribution":{"label":"Built by Shinrai","producer":"Shinrai"},"memory_fabric":"ready"}' \
-  "Education Grok ACP host"
+  '{"status":"ok","edition_id":"education","runtime":"shinrai-build-acp","attribution":{"label":"Built by Shinrai","producer":"Shinrai"},"memory_fabric":"ready"}' \
+  "Education Shinrai Build ACP host"
 wait_container_json "$education_edition_id" "http://model-proxy:8000/health" "$education_model_health" \
   "Education signed model proxy"
 wait_container_json "$education_edition_id" "http://ingest:8209/health" \
@@ -801,6 +824,7 @@ for route in corporate education factory; do
 done
 
 install_model_attestation_refresh_timer
+model_attestation_timer_quiesced=0
 log "root-owned automatic 10-minute signed model lease refresh is active; expired proxies fail closed"
 
 log "candidate ready on http://127.0.0.1:${candidate_port} at root=$root_sha platform=$platform_sha"

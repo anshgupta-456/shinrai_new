@@ -22,7 +22,7 @@ Use this as the default coordination and Factory knowledge skill. It is the comp
 
 ## Bounded parallel review
 
-For a multi-page package, conflicting dimensions, or a proposed geometry interpretation, the trusted host may admit at most two read-only Grok Build reviewers in parallel:
+For a multi-page package, conflicting dimensions, or a proposed geometry interpretation, the trusted host may admit at most two read-only Shinrai Build reviewers in parallel:
 
 - `evidence-auditor`: source order, ledger provenance, and verbatim-versus-normalized conflicts.
 - `geometry-skeptic`: units, sheet thickness, bends, feature counts, coordinates, and constraint conflicts.

@@ -5,7 +5,7 @@ diff --git a/apps/daemon/src/runtimes/defs/grok-build.ts b/apps/daemon/src/runti
  export const grokBuildAgentDef = {
    id: 'grok-build',
 -  name: 'Grok Build',
-+  name: 'Shinrai Agent',
++  name: 'Shinrai Build',
    bin: 'grok',
    versionArgs: ['--version'],
    helpArgs: ['agent', '--help'],
@@ -185,7 +185,7 @@ diff --git a/apps/daemon/tests/run-tool-bundle.test.ts b/apps/daemon/tests/run-t
 -        name: 'OpenCode',
 -        externalMcpInjection: 'opencode-env-content',
 +        id: 'grok-build',
-+        name: 'Shinrai Agent',
++        name: 'Shinrai Build',
        })).toEqual({
          ok: false,
          message: 'Factory does not support external MCP tool bundles',

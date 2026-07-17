@@ -22,7 +22,7 @@
       {
         "task": "coordinate-work",
         "skill": "platforms/shinrai-design/skills/shinrai-factory-orchestrator/SKILL.md",
-        "skill_sha256": "sha256:9335ce923e56f5e542b32686c9a38e3233f5beae5c09e938722a6d915341c9f2",
+        "skill_sha256": "sha256:a6a5cda47a47ea44d898014284ec12cfc29021c4fb6e31f958b36d4ecf1abd72",
         "edition_tasks": ["knowledge_query"],
         "capabilities": ["assistant"]
       },
