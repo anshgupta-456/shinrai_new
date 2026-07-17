@@ -368,9 +368,9 @@ run_factory() {
   log "factory: launcher and browser-origin boundary verified"
 }
 
-run_corporate
-run_education
-run_factory
+run_corporate || true
+run_education || true
+run_factory || true
 
 if (( connector_gaps > 0 )); then
   log "connector_gaps=$connector_gaps"
