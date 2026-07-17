@@ -1254,3 +1254,46 @@ test("buildMessages: {ui_locale} token resolves to Japanese label for ja triage"
     assert.match(msgs[0]!.content, /Japanese \(日本語/);
     assert.match(msgs[0]!.content, /Write ALL bullets in Japanese/);
 });
+
+/* ── E1: deterministic triage buckets (no model call, no Gmail quota) ────────
+   triageBucket/sameAddress/bareAddress are PURE — exercised directly. The
+   contract: direction wins over read-state (a thread I answered last is
+   `waiting_on` even if it somehow reads unread), and an unknown own-address
+   degrades honestly instead of mislabelling everything `waiting_on`. */
+
+test("bareAddress: strips display name, lowercases, trims", async () => {
+    const { bareAddress } = await import("../../src/lib/google/triage.ts");
+    assert.equal(bareAddress("Arjun Mehta <Arjun@Shinrai.co>"), "arjun@shinrai.co");
+    assert.equal(bareAddress("  PLAIN@Example.COM  "), "plain@example.com");
+    assert.equal(bareAddress('"Sato, Kenji" <kenji@x.jp>'), "kenji@x.jp");
+});
+
+test("sameAddress: matches across display-name forms; empty never matches", async () => {
+    const { sameAddress } = await import("../../src/lib/google/triage.ts");
+    assert.equal(sameAddress("Me <me@shinrai.co>", "me@shinrai.co"), true);
+    assert.equal(sameAddress("me@shinrai.co", "ME@SHINRAI.CO"), true);
+    assert.equal(sameAddress("other@x.com", "me@shinrai.co"), false);
+    // empty ⇒ no match (guards the "no account row" degrade path)
+    assert.equal(sameAddress("", ""), false);
+    assert.equal(sameAddress("", "me@shinrai.co"), false);
+});
+
+test("triageBucket: last message from ME → waiting_on (direction beats unread)", async () => {
+    const { triageBucket } = await import("../../src/lib/google/triage.ts");
+    const me = "me@shinrai.co";
+    assert.equal(triageBucket({ from: "Me <me@shinrai.co>", unread: false, myAddress: me }), "waiting_on");
+    assert.equal(triageBucket({ from: "me@shinrai.co", unread: true, myAddress: me }), "waiting_on");
+});
+
+test("triageBucket: from others → needs_reply when unread, fyi when read", async () => {
+    const { triageBucket } = await import("../../src/lib/google/triage.ts");
+    const me = "me@shinrai.co";
+    assert.equal(triageBucket({ from: "Arjun <arjun@x.com>", unread: true, myAddress: me }), "needs_reply");
+    assert.equal(triageBucket({ from: "Arjun <arjun@x.com>", unread: false, myAddress: me }), "fyi");
+});
+
+test("triageBucket: unknown own address degrades to unread?needs_reply:fyi (never waiting_on)", async () => {
+    const { triageBucket } = await import("../../src/lib/google/triage.ts");
+    assert.equal(triageBucket({ from: "anyone@x.com", unread: true, myAddress: "" }), "needs_reply");
+    assert.equal(triageBucket({ from: "anyone@x.com", unread: false, myAddress: "" }), "fyi");
+});

@@ -36,6 +36,47 @@ export interface TriageVerdict {
     event_candidate?: unknown;
 }
 
+/**
+ * E1 — inbox triage buckets. DETERMINISTIC by design: derived from message
+ * direction + read state, so listing costs ZERO model calls and zero extra
+ * Gmail quota (classifying every thread on every render would do both).
+ *
+ * We deliberately expose only buckets we can actually compute. The design mock
+ * also showed an "Auto-archived" chip; nothing in this lane archives mail, so
+ * inventing that number would be a lie — it is omitted instead.
+ */
+export type TriageBucket = "needs_reply" | "waiting_on" | "fyi";
+
+/** Extract the bare address from `Name <a@b.com>` / `a@b.com`, lowercased. */
+export function bareAddress(raw: string): string {
+    const m = raw.match(/<([^>]+)>/);
+    return (m ? m[1] : raw).trim().toLowerCase();
+}
+
+export function sameAddress(a: string, b: string): boolean {
+    const x = bareAddress(a);
+    const y = bareAddress(b);
+    return x.length > 0 && x === y;
+}
+
+/**
+ * Bucket one thread.
+ * - last message is from ME  → `waiting_on` (they owe me a reply)
+ * - unread                   → `needs_reply`
+ * - otherwise                → `fyi`
+ *
+ * `myAddress` empty (account row missing) degrades to unread ? needs_reply : fyi.
+ */
+export function triageBucket(input: {
+    /** The LAST message's sender (what listThreads puts in `from`). */
+    from: string;
+    unread: boolean;
+    myAddress: string;
+}): TriageBucket {
+    if (input.myAddress && sameAddress(input.from, input.myAddress)) return "waiting_on";
+    return input.unread ? "needs_reply" : "fyi";
+}
+
 /** UI chrome locale — summaries follow this, not the email body language. */
 export type UiLocale = "en" | "ja";
 

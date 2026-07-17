@@ -1253,6 +1253,16 @@ export interface InboxThreadSummary {
     snippet: string;
     date: string;
     unread: boolean;
+    /** Gmail label ids on the thread (E2) — resolve to names via listInboxLabels(). */
+    label_ids?: string[];
+}
+
+/** A mailbox label the user owns (Finance/Product/Ops/…). System labels are not returned. */
+export interface GmailLabel {
+    id: string;
+    name: string;
+    type: "user";
+    color?: { background?: string; text?: string };
 }
 
 export interface InboxAttachment {
@@ -1302,9 +1312,13 @@ export async function listInboxThreads(
     opts: ApiOptions,
     limit = 15,
     folder: EmailFolderId = "inbox",
+    /** Optional Gmail user-label id filter (E2). */
+    label?: string,
 ): Promise<InboxThreadSummary[]> {
+    const q = new URLSearchParams({ limit: String(limit), folder });
+    if (label) q.set("label", label);
     const res = await apiFetch(
-        `/agent/inbox/threads?limit=${limit}&folder=${encodeURIComponent(folder)}&${inboxLocaleQuery(opts)}`,
+        `/agent/inbox/threads?${q.toString()}&${inboxLocaleQuery(opts)}`,
         {
         headers: headers(opts),
         cache: "no-store",
@@ -1315,6 +1329,42 @@ export async function listInboxThreads(
     if (!res.ok) throw new Error(`listInboxThreads ${res.status}`);
     const data = (await res.json()) as { threads: InboxThreadSummary[] };
     return data.threads;
+}
+
+/** E1 — deterministic inbox triage buckets. Only computable buckets are returned. */
+export type TriageBucket = "needs_reply" | "waiting_on" | "fyi";
+export interface InboxTriage {
+    counts: Record<TriageBucket, number>;
+    /** thread_id → bucket */
+    threads: Record<string, TriageBucket>;
+}
+
+/** E1 — the triage chips + per-thread bucket. Fail-soft: null when unavailable. */
+export async function getInboxTriage(
+    opts: ApiOptions,
+    limit = 50,
+    folder: EmailFolderId = "inbox",
+): Promise<InboxTriage | null> {
+    const res = await apiFetch(
+        `/agent/inbox/triage?limit=${limit}&folder=${encodeURIComponent(folder)}`,
+        { headers: headers(opts), cache: "no-store" },
+    );
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as InboxTriage | null;
+    return data && data.counts ? data : null;
+}
+
+/** E2 — the mailbox's own labels, for the Email rail + per-thread tag chips. Fail-soft. */
+export async function listInboxLabels(opts: ApiOptions): Promise<GmailLabel[]> {
+    const res = await apiFetch("/agent/inbox/labels", {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (res.status === 429) throw new RateLimitedError("gmail rate limited");
+    // Not connected / upstream down → no labels, never break the page.
+    if (!res.ok) return [];
+    const data = (await res.json().catch(() => ({}))) as { labels?: GmailLabel[] };
+    return data.labels ?? [];
 }
 
 export async function getInboxThread(

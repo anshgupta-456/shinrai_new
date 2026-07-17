@@ -14,6 +14,8 @@ import {
     overviewMatchesLocale,
     parseUiLocale,
     summarizeThreadForReader,
+    triageBucket,
+    type TriageBucket,
 } from "../lib/google/triage.ts";
 import type { ShinraiHandle } from "../types/shinraiDb.d.ts";
 
@@ -160,14 +162,70 @@ export function inboxRouter(): Router {
     router.get("/inbox/threads", requireAuth, async (req, res) => {
         const max = Math.min(Number(req.query.limit) || 50, 100);
         const folder = gmail.parseGmailFolder(req.query.folder);
-        if (storeThreads(req, res, max, folder)) return;
+        // E2: optional user-label filter. Rejected unless it matches Gmail's id
+        // shape — never interpolate caller input into the upstream query raw.
+        const rawLabel = req.query.label;
+        const label = gmail.isValidLabelId(rawLabel) ? rawLabel : undefined;
+        if (rawLabel !== undefined && !label) {
+            res.status(400).json({ error: "invalid_label" });
+            return;
+        }
+        // The local-store lane has no label index — labels are a Gmail-lane feature.
+        if (!label && storeThreads(req, res, max, folder)) return;
         const tok = await access(req, res);
         if (!tok) return;
         try {
-            const threads = await gmail.listThreads(tok.accessToken, max, folder);
-            res.json({ threads, folder });
+            const threads = await gmail.listThreads(tok.accessToken, max, folder, label);
+            res.json({ threads, folder, ...(label ? { label } : {}) });
         } catch (err) {
             upstream502(res, "listThreads", err);
+        }
+    });
+
+    /**
+     * E1 — inbox triage: per-thread bucket + the header counts.
+     * DETERMINISTIC (direction + read state) → no model call, no extra Gmail
+     * quota beyond the thread list itself. Only computable buckets are returned
+     * (needs_reply / waiting_on / fyi); the mock's "Auto-archived" is omitted
+     * because nothing in this lane archives mail.
+     */
+    router.get("/inbox/triage", requireAuth, async (req, res) => {
+        const max = Math.min(Number(req.query.limit) || 50, 100);
+        const folder = gmail.parseGmailFolder(req.query.folder);
+        const product = productOf(req, res);
+        if (!product) return; // productOf already answered (invalid product)
+        const tok = await access(req, res);
+        if (!tok) return;
+        try {
+            const me = openNs(tenantOf(res), product).getGoogleAccount()?.email ?? "";
+            const threads = await gmail.listThreads(tok.accessToken, max, folder);
+            const counts: Record<TriageBucket, number> = { needs_reply: 0, waiting_on: 0, fyi: 0 };
+            const buckets: Record<string, TriageBucket> = {};
+            for (const t of threads) {
+                const bucket = triageBucket({ from: t.from, unread: t.unread, myAddress: me });
+                buckets[t.thread_id] = bucket;
+                counts[bucket] += 1;
+            }
+            res.set("Cache-Control", "no-store");
+            res.json({ counts, threads: buckets, folder });
+        } catch (err) {
+            upstream502(res, "triage", err);
+        }
+    });
+
+    /**
+     * E2 — the mailbox's own labels (Finance/Product/Ops/…), for the Email rail
+     * and the per-thread tag chip. User labels only; deterministic (no AI).
+     * ns-gated by requireAuth + the per-(tenant,product) Google token.
+     */
+    router.get("/inbox/labels", requireAuth, async (req, res) => {
+        const tok = await access(req, res);
+        if (!tok) return;
+        try {
+            res.set("Cache-Control", "no-store");
+            res.json({ labels: await gmail.listLabels(tok.accessToken) });
+        } catch (err) {
+            upstream502(res, "listLabels", err);
         }
     });
 

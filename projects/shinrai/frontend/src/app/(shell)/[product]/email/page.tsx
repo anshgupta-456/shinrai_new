@@ -26,14 +26,18 @@ import {
     archiveInboxThread,
     getGoogleStatus,
     getInboxThread,
+    getInboxTriage,
     listApprovals,
+    listInboxLabels,
     listInboxThreads,
     markInboxThreadRead,
     summarizeInboxThread,
     RateLimitedError,
     type ApprovalRow,
+    type GmailLabel,
     type InboxThreadDetail,
     type InboxThreadSummary,
+    type InboxTriage,
 } from "@/lib/coreClient";
 
 const EMAIL_ACTIONS = new Set(["email_send_new_draft", "email_send_reply_draft"]);
@@ -57,6 +61,46 @@ const SAMPLE_THREADS: ViewThread[] = [
     { id: "s4", initials: "HR", from: "HR Team", subject: "July 2026 payroll summary", preview: "Payroll processed. 3 exceptions attached, please review by Friday.", time: "Yesterday", unread: false, tag: "HR", tagColor: "bg-rose-50 text-rose-700" },
     { id: "s5", initials: "N", from: "Notion", subject: "Weekly digest — 4 pages updated", preview: "Roadmap, Q3 Planning, Vendor list, and 1 more page were edited this week.", time: "Yesterday", unread: false, tag: "Digest", tagColor: "bg-slate-100 text-slate-600" },
 ];
+
+/** Preset's label rail, shown only in preview (no mailbox connected). */
+const SAMPLE_LABELS: GmailLabel[] = [
+    { id: "s-fin", name: "Finance", type: "user" },
+    { id: "s-prod", name: "Product", type: "user" },
+    { id: "s-ops", name: "Ops", type: "user" },
+    { id: "s-hr", name: "HR", type: "user" },
+];
+
+/* Gmail labels carry an arbitrary user colour, but the preset's chips are a fixed
+   slate/indigo palette. Rather than inject raw Gmail hex (which would break the
+   design language), map a label to a stable tone by hashing its name — the same
+   label always gets the same colour. */
+const LABEL_TONES = [
+    "bg-emerald-50 text-emerald-700",
+    "bg-sky-50 text-sky-700",
+    "bg-amber-50 text-amber-700",
+    "bg-rose-50 text-rose-700",
+    "bg-indigo-50 text-indigo-700",
+    "bg-slate-100 text-slate-600",
+];
+const LABEL_ICON_TONES = [
+    "text-emerald-500",
+    "text-sky-500",
+    "text-amber-500",
+    "text-rose-500",
+    "text-indigo-500",
+    "text-slate-400",
+];
+function labelToneIndex(l: GmailLabel): number {
+    let h = 0;
+    for (let i = 0; i < l.name.length; i++) h = (h * 31 + l.name.charCodeAt(i)) >>> 0;
+    return h % LABEL_TONES.length;
+}
+function labelTone(l: GmailLabel): string {
+    return LABEL_TONES[labelToneIndex(l)];
+}
+function labelIconTone(l: GmailLabel): string {
+    return LABEL_ICON_TONES[labelToneIndex(l)];
+}
 
 function cleanName(from: string): string {
     const m = from.match(/^\s*"?([^"<]+?)"?\s*(?:<.*>)?\s*$/);
@@ -103,6 +147,11 @@ function EmailPageInner() {
     const [composeOpen, setComposeOpen] = useState(false);
     const [composeSeed, setComposeSeed] = useState<ComposeSeed | null>(null);
     const [pending, setPending] = useState<ApprovalRow[]>([]);
+    // E2 — real Gmail labels: the rail + the per-thread tag chip.
+    const [labels, setLabels] = useState<GmailLabel[]>([]);
+    const [activeLabel, setActiveLabel] = useState<string | null>(null);
+    // E1 — real triage buckets for the hero chips (deterministic, fail-soft null).
+    const [triage, setTriage] = useState<InboxTriage | null>(null);
 
     const apiOpts = useMemo(
         () => (session ? { token: session.token, product, locale } : null),
@@ -134,11 +183,14 @@ function EmailPageInner() {
             setConnected(status.connected);
             if (status.connected) {
                 try {
-                    const [list] = await Promise.all([
-                        listInboxThreads(apiOpts, 50, folder),
+                    const [list, tri] = await Promise.all([
+                        listInboxThreads(apiOpts, 50, folder, activeLabel ?? undefined),
+                        // E1 — deterministic, so it costs no model call; fail-soft to null.
+                        getInboxTriage(apiOpts, 50, folder).catch(() => null),
                         refreshPending(),
                     ]);
                     setThreads(list);
+                    setTriage(tri);
                 } catch (err) {
                     if (err instanceof RateLimitedError) {
                         setRateLimited(true);
@@ -157,11 +209,27 @@ function EmailPageInner() {
         } finally {
             setLoading(false);
         }
-    }, [apiOpts, blocked, folder, refreshPending]);
+    }, [apiOpts, blocked, folder, activeLabel, refreshPending]);
 
     useEffect(() => {
         void refresh();
     }, [refresh]);
+
+    // E2 — load the mailbox's real labels once connected (fail-soft: [] keeps the rail empty).
+    useEffect(() => {
+        if (!apiOpts || blocked || !connected) return;
+        let cancelled = false;
+        void listInboxLabels(apiOpts)
+            .then((rows) => {
+                if (!cancelled) setLabels(rows);
+            })
+            .catch(() => {
+                if (!cancelled) setLabels([]);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [apiOpts, blocked, connected]);
 
     useEffect(() => {
         const t = params.get("thread");
@@ -243,6 +311,17 @@ function EmailPageInner() {
         setThread(null);
     }, []);
 
+    // E2 — resolve a thread's Gmail label ids to the first user label (the tag chip).
+    const labelById = useMemo(() => new Map(labels.map((l) => [l.id, l])), [labels]);
+    const tagOf = useCallback(
+        (t: InboxThreadSummary): { tag?: string; tagColor?: string } => {
+            const hit = (t.label_ids ?? []).map((id) => labelById.get(id)).find(Boolean);
+            if (!hit) return {};
+            return { tag: hit.name, tagColor: labelTone(hit) };
+        },
+        [labelById],
+    );
+
     // View model: real threads mapped to the preset row shape, else sample data.
     const usingSample = threads.length === 0;
     const viewThreads: ViewThread[] = usingSample
@@ -255,12 +334,16 @@ function EmailPageInner() {
               preview: t.snippet,
               time: shortTime(t.date, locale === "ja" ? "ja" : "en"),
               unread: t.unread,
+              ...tagOf(t),
           }));
 
     const unreadCount = threads.filter((t) => t.unread).length;
     const showRealReader = !usingSample && !!thread;
     const readerMsg = thread?.messages?.[thread.messages.length - 1];
 
+    // Hero chips. Sample keeps the preset's 4; real data uses the deterministic
+    // triage buckets (E1) — "Auto-archived" is intentionally absent because
+    // nothing archives mail, so there is no honest number for it.
     const chips = usingSample
         ? [
               { label: "Needs reply", count: "5", tone: "text-rose-600 bg-rose-50" },
@@ -268,11 +351,17 @@ function EmailPageInner() {
               { label: "FYI", count: "24", tone: "text-slate-600 bg-slate-100" },
               { label: "Auto-archived", count: "61", tone: "text-emerald-700 bg-emerald-50" },
           ]
-        : [
-              { label: "Needs reply", count: String(unreadCount), tone: "text-rose-600 bg-rose-50" },
-              { label: "Pending", count: String(pending.length), tone: "text-amber-600 bg-amber-50" },
-              { label: "Inbox", count: String(threads.length), tone: "text-slate-600 bg-slate-100" },
-          ];
+        : triage
+          ? [
+                { label: "Needs reply", count: String(triage.counts.needs_reply), tone: "text-rose-600 bg-rose-50" },
+                { label: "Waiting on", count: String(triage.counts.waiting_on), tone: "text-amber-600 bg-amber-50" },
+                { label: "FYI", count: String(triage.counts.fyi), tone: "text-slate-600 bg-slate-100" },
+            ]
+          : [
+                // triage unavailable → fall back to what the list alone proves
+                { label: "Unread", count: String(unreadCount), tone: "text-rose-600 bg-rose-50" },
+                { label: "Inbox", count: String(threads.length), tone: "text-slate-600 bg-slate-100" },
+            ];
 
     if (blocked) return <FeatureUnavailablePage />;
 
@@ -344,11 +433,29 @@ function EmailPageInner() {
                         <NavItem icon={<Send className="h-4 w-4" />} label="Sent" active={folder === "sent"} onClick={() => handleFolderSelect("sent")} />
                         <NavItem icon={<FileText className="h-4 w-4" />} label="Drafts" active={folder === "drafts"} onClick={() => handleFolderSelect("drafts")} />
                         <NavItem icon={<Trash2 className="h-4 w-4" />} label="Trash" active={folder === "trash"} onClick={() => handleFolderSelect("trash")} />
-                        <div className="mt-4 mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Labels</div>
-                        <NavItem icon={<Tag className="h-4 w-4 text-emerald-500" />} label="Finance" />
-                        <NavItem icon={<Tag className="h-4 w-4 text-sky-500" />} label="Product" />
-                        <NavItem icon={<Tag className="h-4 w-4 text-amber-500" />} label="Ops" />
-                        <NavItem icon={<Tag className="h-4 w-4 text-rose-500" />} label="HR" />
+                        {/* E2 — the mailbox's REAL labels; sample list only in preview. */}
+                        {(usingSample ? SAMPLE_LABELS : labels).length > 0 && (
+                            <div className="mt-4 mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                                Labels
+                            </div>
+                        )}
+                        {usingSample
+                            ? SAMPLE_LABELS.map((l) => (
+                                  <NavItem key={l.id} icon={<Tag className={`h-4 w-4 ${labelIconTone(l)}`} />} label={l.name} />
+                              ))
+                            : labels.map((l) => (
+                                  <NavItem
+                                      key={l.id}
+                                      icon={<Tag className={`h-4 w-4 ${labelIconTone(l)}`} />}
+                                      label={l.name}
+                                      active={activeLabel === l.id}
+                                      onClick={() => {
+                                          setActiveLabel((cur) => (cur === l.id ? null : l.id));
+                                          setSelectedId(null);
+                                          setThread(null);
+                                      }}
+                                  />
+                              ))}
                     </div>
                 </aside>
 

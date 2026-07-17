@@ -28,6 +28,39 @@ export function parseGmailFolder(raw: unknown): GmailFolder {
     return "inbox";
 }
 
+/**
+ * A Gmail label. `type: "user"` are the mailbox owner's own labels (Finance,
+ * Product, …) — those are the only ones we surface; Gmail's `system` labels
+ * (INBOX/SENT/UNREAD/CATEGORY_*) are folder/state plumbing, not user taxonomy.
+ */
+export interface GmailLabel {
+    id: string;
+    name: string;
+    type: "system" | "user";
+    /** Gmail's own label colour, when the user set one. */
+    color?: { background?: string; text?: string };
+}
+
+/** A Gmail label id is opaque; only accept the shape Gmail actually issues. */
+export function isValidLabelId(raw: unknown): raw is string {
+    return typeof raw === "string" && raw.length > 0 && raw.length <= 128 && /^[A-Za-z0-9_-]+$/.test(raw);
+}
+
+/** List the mailbox's labels (~1 quota unit). User labels only — system labels are folders. */
+export async function listLabels(accessToken: string): Promise<GmailLabel[]> {
+    const url = new URL(`${GMAIL_BASE}/gmail/v1/users/me/labels`);
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!res.ok) {
+        const detail = await res.text().catch(() => "");
+        throw new Error(`Gmail listLabels failed: ${res.status} ${detail.slice(0, 400)}`);
+    }
+    const data = (await res.json()) as { labels?: GmailLabel[] };
+    return (data.labels ?? [])
+        .filter((l) => l.type === "user" && typeof l.id === "string" && typeof l.name === "string")
+        .map((l) => ({ id: l.id, name: l.name, type: "user" as const, ...(l.color ? { color: l.color } : {}) }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 export interface InboxAttachment {
     attachment_id: string;
     filename: string;
@@ -180,13 +213,19 @@ export async function listThreads(
     accessToken: string,
     maxResults = 15,
     folder: GmailFolder = "inbox",
+    /** Optional user-label filter (E2): AND-ed with the folder label by Gmail. */
+    labelId?: string,
 ): Promise<InboxThreadSummary[]> {
     // QUOTA DOCTRINE (2026-06-11, learned at 429): listing uses metadata-format
     // thread fetches (1-2 quota units) — full bodies load only on thread open.
-    const labelId = GMAIL_FOLDER_LABEL[folder];
+    const folderLabel = GMAIL_FOLDER_LABEL[folder];
     const url = new URL(`${GMAIL_BASE}/gmail/v1/users/me/threads`);
     url.searchParams.set("maxResults", String(Math.min(maxResults, 25)));
-    url.searchParams.set("labelIds", labelId);
+    // Repeated labelIds are AND-ed by Gmail — folder ∧ user label.
+    url.searchParams.append("labelIds", folderLabel);
+    if (labelId && isValidLabelId(labelId) && labelId !== folderLabel) {
+        url.searchParams.append("labelIds", labelId);
+    }
     const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
     if (!res.ok) {
         const detail = await res.text().catch(() => "");
