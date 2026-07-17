@@ -75,8 +75,14 @@ for product in corporate education factory; do
     -H "Cookie: $platform_cookie; ${product_cookies[$product]}" \
     "$BASE_URL/$product")"
   [[ "$status" == "200" ]] || die "$product route returned HTTP $status"
-  grep -q 'Built by Shinrai' "$body" || die "$product route is missing Shinrai attribution"
-  log "$product=200 attribution=present"
+  if [[ "$product" == "factory" ]]; then
+    # Factory's provenance is rendered by its hydrated native workspace rather
+    # than the initial SPA document, so the browser gate owns that assertion.
+    log "$product=200 attribution=browser-gated"
+  else
+    grep -q 'Built by Shinrai' "$body" || die "$product route is missing Shinrai attribution"
+    log "$product=200 attribution=present"
+  fi
 done
 
 for module in mail calendar meeting; do

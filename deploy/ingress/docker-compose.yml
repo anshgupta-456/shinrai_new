@@ -1,6 +1,31 @@
 name: shinrai-ingress
 
 services:
+  origin-compat:
+    # The Cloudflare tunnel is centrally managed and still names the historical
+    # core-fe/core-be origins. Keep those DNS names as capability-free aliases
+    # while routing both ports into the canonical Shinrai Design edge.
+    image: sha256:d6aaa93d3b39f0fa729a8bee884d9b9a44f9a5ae10db712ccb5abf66f55a6a2d
+    container_name: shinrai-ingress-origin-compat
+    restart: unless-stopped
+    networks:
+      shinrai-public-edge:
+        aliases: [core-fe, core-be]
+    volumes:
+      - ./Caddyfile.origin-compat:/etc/caddy/Caddyfile:ro
+    read_only: true
+    tmpfs: [/config, /data]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 128
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3137/__candidate/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 10
+
   tunnel:
     image: cloudflare/cloudflared@sha256:ba461b8aa9c042156dbd39c38657fe7431bafa063220eab8d5330a523863da9f
     container_name: shinrai-cloudflared
@@ -16,6 +41,8 @@ services:
     cap_drop: [ALL]
     pids_limit: 128
     mem_limit: 256m
+    depends_on:
+      origin-compat: {condition: service_healthy}
 
 networks:
   shinrai-public-edge:

@@ -1,0 +1,11 @@
+{
+	admin off
+	auto_https off
+}
+
+# Compatibility origins for the centrally managed Cloudflare tunnel. These
+# listeners carry no product capability or data; the canonical edge still owns
+# authentication, product routing, and every API boundary.
+:3137, :3001 {
+	reverse_proxy shinrai-design-candidate-edge-1:8080
+}
