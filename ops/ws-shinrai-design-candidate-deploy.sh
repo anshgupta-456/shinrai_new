@@ -184,6 +184,7 @@ wait_http() {
 # shellcheck disable=SC2016
 JSON_HEALTH_PROBE_JS='
 (async () => {
+  const { isDeepStrictEqual } = require("node:util");
   const [url, expectedJson] = process.argv.slice(1);
   const expected = JSON.parse(expectedJson);
   const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(3_000) });
@@ -195,7 +196,7 @@ JSON_HEALTH_PROBE_JS='
   const actual = JSON.parse(raw);
   if (actual === null || typeof actual !== "object" || Array.isArray(actual)) throw new Error("health response must be an object");
   for (const [key, value] of Object.entries(expected)) {
-    if (!Object.hasOwn(actual, key) || !Object.is(actual[key], value)) {
+    if (!Object.hasOwn(actual, key) || !isDeepStrictEqual(actual[key], value)) {
       throw new Error(`health field mismatch: ${key}`);
     }
   }
@@ -734,7 +735,7 @@ education_shell_health="$(jq -cn --arg platform "$platform_sha" \
 
 wait_container_json "$corporate_edition_id" "http://127.0.0.1:8080/health" "$corporate_shell_health" "Corporate product shell"
 wait_container_json "$corporate_edition_id" "http://agent-runner:8787/healthz" \
-  '{"status":"ok","edition_id":"corporate","runtime":"grok-build-acp","attribution":"Built by Shinrai"}' \
+  '{"status":"ok","edition_id":"corporate","runtime":"grok-build-acp","attribution":{"label":"Built by Shinrai","producer":"Shinrai"},"memory_fabric":"ready"}' \
   "Corporate Grok ACP host"
 wait_container_json "$corporate_edition_id" "http://model-proxy:8000/health" "$corporate_model_health" \
   "Corporate signed model proxy"
@@ -757,7 +758,7 @@ wait_container_json "$corporate_edition_id" "http://approval-executor:8080/healt
 
 wait_container_json "$education_edition_id" "http://127.0.0.1:8080/health" "$education_shell_health" "Education product shell"
 wait_container_json "$education_edition_id" "http://agent-runner:8787/healthz" \
-  '{"status":"ok","edition_id":"education","runtime":"grok-build-acp","attribution":"Built by Shinrai"}' \
+  '{"status":"ok","edition_id":"education","runtime":"grok-build-acp","attribution":{"label":"Built by Shinrai","producer":"Shinrai"},"memory_fabric":"ready"}' \
   "Education Grok ACP host"
 wait_container_json "$education_edition_id" "http://model-proxy:8000/health" "$education_model_health" \
   "Education signed model proxy"

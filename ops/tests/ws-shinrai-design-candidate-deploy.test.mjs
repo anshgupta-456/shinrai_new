@@ -118,6 +118,8 @@ test("candidate deploy gates every Compose service and the one-shot identity see
 });
 
 test("candidate readiness probes all product-critical native endpoints", () => {
+  assert.match(source, /isDeepStrictEqual/u);
+  assert.match(source, /"attribution":\{"label":"Built by Shinrai","producer":"Shinrai"\},"memory_fabric":"ready"/u);
   for (const endpoint of [
     "http://127.0.0.1:8080/health",
     "http://agent-runner:8787/healthz",
