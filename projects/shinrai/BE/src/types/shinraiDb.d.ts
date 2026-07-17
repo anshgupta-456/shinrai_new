@@ -174,6 +174,27 @@ export interface GoogleAccountUpsert {
 }
 
 /**
+ * GitHub account (A2 connector framework) — ns-gated, same guarantees as
+ * google_accounts: `encrypted_token` is AES-256-GCM at rest and is decrypted
+ * ONLY inside the GitHub connector. `login`/`scopes` are display labels.
+ */
+export interface GithubAccountRow {
+    tenant_id: string;
+    product: Product;
+    login: string;
+    encrypted_token: string;
+    scopes: string;
+    connected_at: string;
+}
+
+export interface GithubAccountUpsert {
+    login: string;
+    encrypted_token: string;
+    scopes?: string;
+    connected_at?: string;
+}
+
+/**
  * IMAP/SMTP account vault — the on-prem alternative to Google OAuth.
  * One connected mailbox per ns (a JP enterprise running its own mail server).
  * The SMTP password is stored AES-256-GCM encrypted (encrypted_password),
@@ -408,6 +429,12 @@ export interface ShinraiHandle {
 
     // ── google_accounts ──────────────────────────────────────────────────────
     /** Connected Google account in this ns, or null. */
+    getGithubAccount(): GithubAccountRow | null;
+
+    upsertGithubAccount(input: GithubAccountUpsert): GithubAccountRow;
+
+    deleteGithubAccount(): number;
+
     getGoogleAccount(): GoogleAccountRow | null;
     /** Insert-or-update Google OAuth credentials in this ns. */
     upsertGoogleAccount(input: GoogleAccountUpsert): GoogleAccountRow;

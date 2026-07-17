@@ -26,7 +26,8 @@
 | **E1** inbox triage buckets | ✅ shipped 2026-07-13 (`3c0389e`) — deterministic, no model call |
 | **E2** Gmail labels + filter | ✅ shipped 2026-07-13 (`3c0389e`) — deterministic, no AI |
 | E3 starred · E4 inbox search | ▶ next (small, same lane) |
-| A1 briefing · A2 connectors | ▶ recommended next slice (unlocks 3 surfaces) |
+| **A1** Today's Briefing | ✅ shipped 2026-07-13 — deterministic, grounded, cached, auditable |
+| **A2** connector framework (Gmail · Calendar · GitHub) | ✅ shipped 2026-07-13 — normalized layer + fail-safe registry + encrypted GitHub creds |
 | P1 approval metadata | ▶ then (P2–P4 follow) |
 | B1 brain source-type · B2 recent asks | ⏳ deeper (ingest change + backfill) |
 | C1 calendar suggestions | ⏳ needs moat wiring |
@@ -85,11 +86,18 @@ Sketch:
 ```
 
 ### 2.2 Assistant + Home
-| # | Service | Proposed endpoint | Feeds |
+| # | Service | Endpoint | Feeds |
 |---|---|---|---|
-| A1 | **Briefing** | `GET /agent/briefing` | "**Today's briefing**" card ("3 replies waiting, 1 approval overdue, focus window at 10:00"). Also powers the **Home** greeting/cockpit. An aggregator over inbox + calendar + approvals; the prose line should come from the fast lane (`lib/llm.ts`), not the 26B. |
-| A2 | **Connectors status + scope** | `GET /agent/connectors` | "**Grounded on**" panel (Gmail · inbox this week, Calendar · next 14 days, Meet · transcripts, Drive) **and** Brain's "**Connected sources**" (indexed counts + last-indexed). Fully static today. One service feeds two pages. |
-| A3 | **Morning routine** | agent action | The "Run morning routine" button. ⚠️ Any resulting sends/edits must mint moat drafts. |
+| A1 | ✅ **Today's Briefing** | `GET /agent/briefing` | The Assistant + Home "Today's briefing". **Shipped deterministic** — counted `NormalizedSignal`s → fixed bilingual templates, **no model call**, so it cannot fabricate; each line carries `sources` + `evidence`. Also fenced into the Assistant turn via `extraInstructions` (one reasoning pipeline). BE-cached per-ns (60s). |
+| A2 | ✅ **Connector framework** | `GET /agent/connectors` (+ github link/unlink) | The Assistant "Grounded on" rail **and** Brain's "Connected sources" (same `ConnectorRail` component). Connectors: Gmail · Google Calendar · GitHub. Normalized layer + fail-safe registry; GitHub PAT encrypted via the existing `tokenStore`. |
+| A3 | **Morning routine** | agent action | The "Run morning routine" button. ⚠️ Any resulting sends/edits must mint moat drafts. Not built — briefing lines instead deep-link into the Assistant, which answers grounded on the same facts. |
+
+!!! note "A1/A2 landed as a reuse, not a new subsystem (2026-07-13)"
+    Requirement was "no second AI pipeline, reuse existing orchestration". Delivered exactly that:
+    the briefing is **deterministic** (so grounded-over-generative is structural, not a prompt hope),
+    Gmail bucketing reuses E1's `triageBucket`, GitHub credentials reuse the Google `tokenStore`
+    encryption, and the Assistant grounds via the same `extraInstructions` path memory already uses.
+    Weather/policy/approval-AI were explicitly **not** built.
 
 ### 2.3 Calendar
 | # | Service | Proposed endpoint | Feeds |

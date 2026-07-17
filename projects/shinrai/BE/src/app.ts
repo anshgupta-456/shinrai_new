@@ -18,6 +18,7 @@ import { chatsRouter } from "./routes/chats.ts";
 import { filesRouter } from "./routes/files.ts";
 import { inboxRouter } from "./routes/inbox.ts";
 import { brainRouter } from "./routes/brain.ts";
+import { connectorsRouter } from "./routes/connectors.ts";
 import { ingestRouter } from "./routes/ingest.ts";
 import { internalReadRouter } from "./routes/internalRead.ts";
 import { meetingsRouter } from "./routes/meetings.ts";
@@ -100,6 +101,7 @@ export function buildApp(): express.Express {
     app.use("/agent", imapRouter());
     app.use("/agent", inboxRouter());
     app.use("/agent", brainRouter());
+    app.use("/agent", connectorsRouter());
     app.use("/agent", ingestRouter());
     app.use("/agent", meetingsRouter());
     app.use("/agent", transcribeRouter());

@@ -25,6 +25,12 @@ import {
 } from "@/lib/coreClient";
 import { reduceTurnEvent, uiControlOf } from "@/lib/turnReducer";
 import { NavIconAssistant } from "@/components/ui/NavIcons";
+import {
+    BriefingCard,
+    ConnectorRail,
+    briefingText,
+    useConnectorData,
+} from "@/components/connectors/ConnectorSurfaces";
 import { productPath } from "@/lib/product-routes";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -155,6 +161,12 @@ export default function AssistantPage() {
     const [hydrating, setHydrating] = useState(false);
 
     const opts = session ? { token: session.token, product, locale } : null;
+    // A1/A2 — the normalized connector abstraction (fail-soft; never throws here).
+    const {
+        briefing,
+        connectors,
+        loading: connectorsLoading,
+    } = useConnectorData(opts);
     const heroSuggestions = useMemo(
         () => starterSuggestions(product, messages),
         [product, messages],
@@ -605,29 +617,35 @@ export default function AssistantPage() {
                 </main>
 
                 <aside className="col-span-12 space-y-4 lg:col-span-4">
-                    <div className="relative overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50 via-white to-rose-50 p-5 shadow-sm">
-                        <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-indigo-500">
-                            <Sparkles className="h-3.5 w-3.5" /> Today&apos;s briefing
-                        </div>
-                        <p className="font-serif text-[15px] leading-relaxed text-slate-800">
-                            3 replies waiting, 1 approval overdue, and a focus window at 10:00. Say the word and I&apos;ll clear the morning.
-                        </p>
-                        <button
-                            type="button"
-                            className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-indigo-600"
-                            onClick={() => void dispatchMessage(heroSuggestions[0]?.prompt ?? messages.heroPrompt)}
-                        >
-                            Run morning routine <ArrowUpRight className="h-3.5 w-3.5" />
-                        </button>
-                    </div>
+                    {/* A1 — real deterministic briefing. Clicking a line asks the
+                        Assistant about it; the SAME facts are already in its
+                        context (chats.ts extraInstructions), so it answers grounded. */}
+                    <BriefingCard
+                        briefing={briefing}
+                        connectors={connectors}
+                        loading={connectorsLoading}
+                        locale={locale}
+                        title={locale === "ja" ? "本日のブリーフィング" : "Today's briefing"}
+                        emptyLabel={
+                            locale === "ja"
+                                ? "本日、対応が必要な項目はありません。"
+                                : "Nothing needs you right now."
+                        }
+                        onItemClick={(item) =>
+                            void dispatchMessage(
+                                locale === "ja"
+                                    ? `${briefingText(item, locale)} 詳しく教えてください。`
+                                    : `${briefingText(item, locale)} Tell me more.`,
+                            )
+                        }
+                    />
 
-                    <Panel title="Grounded on" icon={<Shield className="h-4 w-4 text-emerald-500" />}>
-                        <Ground icon={<SiGmail className="h-4 w-4 text-[#EA4335]" />} name="Gmail" stat="Inbox · this week" />
-                        <Ground icon={<SiGooglecalendar className="h-4 w-4 text-[#4285F4]" />} name="Calendar" stat="Next 14 days" />
-                        <Ground icon={<SiGooglemeet className="h-4 w-4 text-[#00897B]" />} name="Meet" stat="Recent transcripts" />
-                        <Ground icon={<SiGoogledrive className="h-4 w-4 text-[#0F9D58]" />} name="Drive" stat="Starred + shared" />
-                        <Ground icon={<SiNotion className="h-4 w-4 text-slate-800" />} name="Notion" stat="Cabinet workspace" />
-                    </Panel>
+                    {/* A2 — real connector health (same component Brain uses). */}
+                    <ConnectorRail
+                        connectors={connectors}
+                        locale={locale}
+                        title={locale === "ja" ? "接続元" : "Grounded on"}
+                    />
 
                     <Panel
                         title="Recent conversations"

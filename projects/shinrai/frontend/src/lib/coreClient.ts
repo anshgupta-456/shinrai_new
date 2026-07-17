@@ -1331,6 +1331,85 @@ export async function listInboxThreads(
     return data.threads;
 }
 
+/* ── A1/A2 connectors + Today's Briefing ─────────────────────────────────────
+   The ONE abstraction Assistant / Home / Brain consume. None of them talk to
+   Gmail/Calendar/GitHub directly — connector-specific logic stays in the BE
+   connector layer, so a new connector needs no change here. */
+export type ConnectorId = "gmail" | "google_calendar" | "github";
+export type SyncState = "never" | "idle" | "syncing" | "error";
+
+/** Credential-free by construction: an account LABEL + scope names only. */
+export interface ConnectorStatus {
+    id: ConnectorId;
+    name: string;
+    connected: boolean;
+    account: string | null;
+    permissions: string[];
+    capabilities: string[];
+    sync: { state: SyncState; last_sync: string | null; detail?: string };
+}
+
+export type BriefingSignalKind =
+    | "email_needs_reply"
+    | "email_waiting_on"
+    | "meeting_today"
+    | "pr_review_requested"
+    | "issue_assigned";
+
+/** A deterministic briefing line + the evidence that backs it. */
+export interface BriefingItem {
+    id: string;
+    kind: BriefingSignalKind;
+    text: { en: string; ja: string };
+    sources: ConnectorId[];
+    count: number;
+    at?: string;
+    evidence: { id: string; title: string; url?: string }[];
+}
+
+export interface Briefing {
+    items: BriefingItem[];
+    connectors: ConnectorStatus[];
+    generated_at: string;
+}
+
+/** A2 — connector health. Fail-soft: [] never breaks a page. */
+export async function listConnectors(opts: ApiOptions): Promise<ConnectorStatus[]> {
+    const res = await apiFetch("/agent/connectors", { headers: headers(opts), cache: "no-store" });
+    if (!res.ok) return [];
+    const data = (await res.json().catch(() => ({}))) as { connectors?: ConnectorStatus[] };
+    return data.connectors ?? [];
+}
+
+/** A1 — Today's Briefing (deterministic, BE-cached). Fail-soft: null. */
+export async function getBriefing(opts: ApiOptions): Promise<Briefing | null> {
+    const res = await apiFetch("/agent/briefing", { headers: headers(opts), cache: "no-store" });
+    if (!res.ok) return null;
+    const data = (await res.json().catch(() => null)) as Briefing | null;
+    return data && Array.isArray(data.items) ? data : null;
+}
+
+/** Link a GitHub PAT. The token is sent once over the authed channel and is
+ *  never returned by any GET — the BE encrypts it at rest. */
+export async function connectGithub(
+    opts: ApiOptions,
+    token: string,
+    scopes?: string,
+): Promise<{ connected: boolean; account: string }> {
+    const res = await apiFetch("/agent/connectors/github", {
+        method: "POST",
+        headers: { ...headers(opts), "Content-Type": "application/json" },
+        body: JSON.stringify({ token, ...(scopes ? { scopes } : {}) }),
+    });
+    const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (!res.ok) throw new Error((data.error as string) || `connectGithub ${res.status}`);
+    return data as { connected: boolean; account: string };
+}
+
+export async function disconnectGithub(opts: ApiOptions): Promise<void> {
+    await apiFetch("/agent/connectors/github", { method: "DELETE", headers: headers(opts) });
+}
+
 /** E1 — deterministic inbox triage buckets. Only computable buckets are returned. */
 export type TriageBucket = "needs_reply" | "waiting_on" | "fyi";
 export interface InboxTriage {

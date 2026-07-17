@@ -24,6 +24,7 @@ import {
     runtimeFor,
 } from "../lib/agentRuntime.ts";
 import { groundInBrain } from "../lib/brainClient.ts";
+import { briefingBlock, getBriefingCached } from "../lib/connectors/briefing.ts";
 import { episodicBlock, handoverBlock, workspaceBlock, maybeSummarize, recallSemantic } from "../lib/memory.ts";
 import { llmComplete } from "../lib/llm.ts";
 import { planTurn } from "../lib/conductor.ts";
@@ -308,13 +309,18 @@ export function chatsRouter(): Router {
         // BEFORE the SSE stream opens because all three shape instructions.
         // They share no mutable state and are fail-soft, so run them together
         // to keep pre-stream latency bounded.
-        const [grounding, semantic, workspace] = await Promise.all([
+        // A1/A2: connector facts join the SAME pre-stream block fetch. It is
+        // cached per-ns (60s) so a turn costs no upstream call, and the registry
+        // isolates every connector — a dead Gmail token cannot break a turn.
+        const [grounding, semantic, workspace, briefing] = await Promise.all([
             plan.ground
                 ? groundInBrain(tenantOf(res), product, message)
                 : Promise.resolve(null),
             recallSemantic(tenantOf(res), product, message),
             workspaceBlock(tenantOf(res), product),
+            getBriefingCached({ tenant: tenantOf(res), product }).catch(() => null),
         ]);
+        const connectorCtx = briefing ? briefingBlock(briefing.items) : null;
 
         // P8·8 episodic + P9 team (handovers + workspace facts M2 foundation).
         // All UNTRUSTED. The god-mode assistant benefits most from the cross-page workspace view.
@@ -366,7 +372,10 @@ export function chatsRouter(): Router {
                 grounding,
                 // webGate + localeGate LAST so they're the most recent instructions
                 // the model reads (recency strengthens hard policy over earlier context).
-                extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block, webGate(webEnabled), localeGate(turnLocale)].filter(Boolean).join("\n\n") || null,
+                // connectorCtx (A1/A2) travels the identical path as the other
+                // deterministic context blocks — one reasoning pipeline, and it
+                // inherits the same scanForThreats pass inside runChatTurn.
+                extraInstructions: [semantic?.block, episodic?.block, handovers?.block, workspace?.block, connectorCtx?.block, webGate(webEnabled), localeGate(turnLocale)].filter(Boolean).join("\n\n") || null,
                 // The IRONCLAD half of the gate: ride web_enabled into the run body
                 // so the runtime overlay refuses web tools fail-closed when off
                 // (the instruction gate above is probabilistic; this is the wall).

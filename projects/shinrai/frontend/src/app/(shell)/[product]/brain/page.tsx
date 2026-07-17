@@ -27,6 +27,7 @@
  */
 import { CitationDocPanel } from "@/components/sources/CitationDocPanel";
 import { useApp } from "@/lib/app-context";
+import { ConnectorRail, useConnectorData } from "@/components/connectors/ConnectorSurfaces";
 import { listMemoryFacts, type BrainSearchResult, type MemoryFact } from "@/lib/coreClient";
 import { productPath } from "@/lib/product-routes";
 import { PageHeader } from "@/components/shell/PageHeader";
@@ -62,7 +63,10 @@ export default function BrainPage() {
 }
 
 function BrainPageInner() {
-    const { session, product } = useApp();
+    const { session, product, locale } = useApp();
+    const opts = session ? { token: session.token, product, locale } : null;
+    // A2 — real connector health for "Connected sources" (fail-soft).
+    const { connectors } = useConnectorData(opts);
     const router = useRouter();
     const params = useSearchParams();
     const deepLinkQ = params.get("q") ?? undefined;
@@ -456,13 +460,23 @@ function BrainPageInner() {
                         </button>
                     </Panel>
 
-                    <Panel title="Connected sources" icon={<Link2 className="h-4 w-4 text-slate-500" />}>
-                        <Source icon={<SiGmail className="h-4 w-4 text-[#EA4335]" />} name="Gmail" stat="12,480 msgs · indexed 2m ago" />
-                        <Source icon={<SiGooglecalendar className="h-4 w-4 text-[#4285F4]" />} name="Calendar" stat="420 events · indexed 5m ago" />
-                        <Source icon={<SiGooglemeet className="h-4 w-4 text-[#00897B]" />} name="Meet" stat="86 transcripts" />
-                        <Source icon={<SiNotion className="h-4 w-4 text-slate-800" />} name="Notion" stat="1,204 pages" />
-                        <Source icon={<SiGoogledrive className="h-4 w-4 text-[#0F9D58]" />} name="Drive" stat="3,910 files" />
-                    </Panel>
+                    {/* A2 — REAL connector health (same component as the Assistant rail).
+                        In preview (no session) the mock sources render instead. */}
+                    {opts ? (
+                        <ConnectorRail
+                            connectors={connectors}
+                            locale={locale}
+                            title="Connected sources"
+                        />
+                    ) : (
+                        <Panel title="Connected sources" icon={<Link2 className="h-4 w-4 text-slate-500" />}>
+                            <Source icon={<SiGmail className="h-4 w-4 text-[#EA4335]" />} name="Gmail" stat="12,480 msgs · indexed 2m ago" />
+                            <Source icon={<SiGooglecalendar className="h-4 w-4 text-[#4285F4]" />} name="Calendar" stat="420 events · indexed 5m ago" />
+                            <Source icon={<SiGooglemeet className="h-4 w-4 text-[#00897B]" />} name="Meet" stat="86 transcripts" />
+                            <Source icon={<SiNotion className="h-4 w-4 text-slate-800" />} name="Notion" stat="1,204 pages" />
+                            <Source icon={<SiGoogledrive className="h-4 w-4 text-[#0F9D58]" />} name="Drive" stat="3,910 files" />
+                        </Panel>
+                    )}
 
                     <Panel title="Recent asks" icon={<Clock className="h-4 w-4 text-slate-500" />}>
                         {recent.length === 0 ? (

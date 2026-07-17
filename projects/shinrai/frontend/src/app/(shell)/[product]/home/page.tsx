@@ -13,6 +13,7 @@
  * self-care tiles (Ritual, Mood, task check-offs) persist in localStorage.
  */
 import { useApp } from "@/lib/app-context";
+import { BriefingCard, briefingText, useConnectorData } from "@/components/connectors/ConnectorSurfaces";
 import {
     listApprovals, listCalendarEvents, listChats, listFiles, listInboxThreads,
     type ApiOptions, type ApprovalRow, type CalendarEventSummary, type ChatRow,
@@ -115,6 +116,13 @@ function fromName(from: string): string {
 
 export default function HomeOverview() {
     const { session, product, locale } = useApp();
+    const connectorOpts = session ? { token: session.token, product, locale } : null;
+    // A1 — the normalized briefing/connector abstraction (fail-soft).
+    const {
+        briefing,
+        connectors,
+        loading: connectorsLoading,
+    } = useConnectorData(connectorOpts);
     const router = useRouter();
     const cancelled = useRef(false);
 
@@ -333,6 +341,22 @@ export default function HomeOverview() {
                     {/* Right sidebar */}
                     <aside className="col-span-12 space-y-4 lg:col-span-4">
                         <AskAssistant value={ask} onChange={setAsk} onSubmit={() => goAssistant()} onChip={(c) => goAssistant(c)} />
+
+                        {/* A1 — real Today's Briefing (same component as the Assistant).
+                            Clicking a line opens the Assistant already grounded on it. */}
+                        <BriefingCard
+                            briefing={briefing}
+                            connectors={connectors}
+                            loading={connectorsLoading}
+                            locale={locale}
+                            title={locale === "ja" ? "本日のブリーフィング" : "Today's briefing"}
+                            emptyLabel={
+                                locale === "ja"
+                                    ? "本日、対応が必要な項目はありません。"
+                                    : "Nothing needs you right now."
+                            }
+                            onItemClick={(item) => goAssistant(briefingText(item, locale))}
+                        />
 
                         <Panel title="Daily Ritual" icon={<Wind className="h-4 w-4 text-slate-500" />}>
                             {RITUAL.map((r) => (
