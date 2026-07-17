@@ -262,7 +262,7 @@ run_corporate() {
     '{id:$id,title:$title,started_at:"2026-08-01T10:00:00.000Z",ended_at:"2026-08-01T10:15:00.000Z",recording_consent:false,audio_present:false,transcript:[{speaker:"S1",start:0,end:6,text:"We approved the Shinrai corporate demo scope and need a concise client-ready summary."},{speaker:"S2",start:6,end:14,text:"Action item: Aki will prepare the Factory evidence packet by Friday. The owner for calendar follow-up is to be confirmed."}]}')"
   status="$(request POST /api/corporate/meetings/sync "" "$meeting_payload" 60 "Authorization: Bearer $device_assertion")"
   expect_http "$status" "200" "Corporate meeting sync" || return
-  if ! jq -e --arg id "$meeting_id" '.id == $id and (.transcript | length == 2)' "$body" >/dev/null; then
+  if ! jq -e --arg id "$meeting_id" '.id == $id and .synced == true and .audio_retention_days == 0' "$body" >/dev/null; then
     record_failure "Corporate meeting sync response contract failed; body=$(body_excerpt)"
     return
   fi
