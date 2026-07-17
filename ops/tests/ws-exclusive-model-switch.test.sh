@@ -10,6 +10,7 @@ trap 'rm -rf "$TMP"' EXIT
 
 fail() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 assert_contains() { grep -F -- "$2" "$1" >/dev/null || fail "missing $2"; }
+assert_not_contains() { ! grep -F -- "$2" "$1" >/dev/null || fail "unexpected $2"; }
 
 MODEL_ROOT="$TMP/models"
 FAKE_BIN="$TMP/fake-bin"
@@ -64,7 +65,11 @@ case "${1:-}" in
     printf '%s\n' "$FAKE_IMAGE_ID"
     ;;
   inspect)
-    if [[ "$last" == "old-a" || "$last" == "exclusive-slot" ]]; then printf 'true\n'; else printf 'false\n'; fi
+    if [[ "$*" == *".Config.Image"* ]]; then
+      if [[ "$last" == "shinrai-factory-llm" ]]; then printf 'caddy:2-alpine\n'; else printf 'shinrai/llama.cpp-turboquant:f272689\n'; fi
+      exit 0
+    fi
+    if [[ "$last" == "old-a" || "$last" == "exclusive-slot" || "$last" == "shinrai-factory-llm" ]]; then printf 'true\n'; else printf 'false\n'; fi
     ;;
   network|stop|rm|ps|logs) ;;
   run) printf 'fake-container-id\n' ;;
@@ -115,7 +120,7 @@ run_switch() {
   SHINRAI_GPU_SLOT_NETWORK="exclusive-network" \
   SHINRAI_GPU_MODEL_DRAIN_SECONDS=7 \
   SHINRAI_GPU_MODEL_HEALTH_ATTEMPTS=1 \
-  SHINRAI_MANAGED_GPU_CONTAINERS="old-a old-b" \
+  SHINRAI_MANAGED_GPU_CONTAINERS="${MANAGED_CONTAINERS:-old-a old-b}" \
   bash "$SCRIPT" "$@"
 }
 
@@ -126,6 +131,13 @@ assert_contains "$DOCKER_LOG" "stop --time 7 exclusive-slot"
 assert_contains "$DOCKER_LOG" "--gpus all"
 assert_contains "$DOCKER_LOG" "--alias shinrai-gemma-4-e4b"
 assert_contains "$DOCKER_LOG" "--network-alias llm-genius"
+
+rm -f "$DOCKER_LOG"
+rm -f "$STATE"
+MANAGED_CONTAINERS="old-a shinrai-factory-llm old-b" run_switch activate e4b >/dev/null
+assert_contains "$DOCKER_LOG" "inspect --format {{.Config.Image}} shinrai-factory-llm"
+assert_not_contains "$DOCKER_LOG" "stop --time 7 shinrai-factory-llm"
+assert_contains "$DOCKER_LOG" "stop --time 7 old-a"
 
 rm -f "$DOCKER_LOG"
 rm -f "$STATE"

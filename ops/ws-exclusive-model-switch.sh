@@ -92,9 +92,18 @@ verify_artifact() {
 }
 
 stop_if_running() {
-  local container="$1"
+  local container="$1" image
   [[ "$container" == "$SLOT_CONTAINER" ]] && return 0
   if [[ "$(docker inspect --format '{{.State.Running}}' "$container" 2>/dev/null || true)" == "true" ]]; then
+    case "$container" in
+      shinrai-factory-llm|shinrai-factory-embed|shinrai-factory-rerank)
+        image="$(docker inspect --format '{{.Config.Image}}' "$container" 2>/dev/null || true)"
+        if [[ "$image" == "caddy:2-alpine" ]]; then
+          log "preserving Factory umbrella model bridge: $container"
+          return 0
+        fi
+        ;;
+    esac
     log "draining managed GPU model container: $container"
     docker stop --time "$DRAIN_SECONDS" "$container" >/dev/null
   fi

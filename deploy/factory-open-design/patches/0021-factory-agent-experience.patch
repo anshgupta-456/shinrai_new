@@ -152,6 +152,19 @@ index 5d69a3ce..80307649 100644
    it('renders user turns with the chat bubble styling hook', () => {
      const messages: ChatMessage[] = [
        {
+diff --git a/apps/web/src/components/FactoryHomeView.tsx b/apps/web/src/components/FactoryHomeView.tsx
+index 9f5ac366..02dfb316 100644
+--- a/apps/web/src/components/FactoryHomeView.tsx
++++ b/apps/web/src/components/FactoryHomeView.tsx
+@@ -278,7 +278,7 @@ export function FactoryHomeView({
+           </Button>
+           <Button
+             variant="primary"
+-            disabled={(!prompt.trim() && files.length === 0) || submitting}
++            disabled={(!selectedCorpusId && !prompt.trim() && files.length === 0) || submitting}
+             onClick={() => void submit()}
+           >
+             <Icon name={submitting ? 'spinner' : 'send'} size={15} />
 diff --git a/apps/web/tests/components/FactoryHomeView.test.tsx b/apps/web/tests/components/FactoryHomeView.test.tsx
 index 591ebeb2..bc39304c 100644
 --- a/apps/web/tests/components/FactoryHomeView.test.tsx
