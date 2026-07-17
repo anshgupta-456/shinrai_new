@@ -21,6 +21,30 @@ const { executeBoundedReview, loadProductAgentProfiles } = await import(
   pathToFileURL(resolve(root, "ops", "agentic-chat-profiles.mjs")).href,
 );
 const image = process.env.SHINRAI_GROK_E2E_IMAGE;
+const EXPECTED_ROUTE_INVENTORY = Object.freeze({
+  corporate: Object.freeze([
+    "compose-workspace",
+    "draft-communications",
+    "ground-knowledge",
+    "memory-consolidate",
+    "prepare-meetings",
+  ]),
+  education: Object.freeze([
+    "author-exams",
+    "compose-workspace",
+    "ground-knowledge",
+    "memory-consolidate",
+    "review-grading",
+  ]),
+  factory: Object.freeze([
+    "author-cad-request",
+    "compose-workspace",
+    "coordinate-work",
+    "memory-consolidate",
+    "reconstruct-drawing",
+    "review-engineering",
+  ]),
+});
 
 const MOCK_MODEL_SERVER = String.raw`const http=require("node:http");
 http.createServer((req,res)=>{let body="";req.on("data",c=>body+=c);req.on("end",()=>{
@@ -208,7 +232,11 @@ test("real Grok ACP sessions execute every Shinrai Design edition mesh over an i
 
     const profiles = loadProductAgentProfiles(root);
     let taskCount = 0;
+    const routeInventory = {};
     for (const { product, profile } of profiles) {
+      routeInventory[product] = profile.skills.task_routes
+        .map((route) => route.task)
+        .sort();
       for (const route of profile.skills.task_routes) {
         taskCount += 1;
         const calls = [];
@@ -257,7 +285,11 @@ test("real Grok ACP sessions execute every Shinrai Design edition mesh over an i
       .split("\n")
       .filter(Boolean)
       .map((line) => JSON.parse(line));
-    assert.equal(taskCount, 13);
+    assert.deepEqual(routeInventory, EXPECTED_ROUTE_INVENTORY);
+    assert.equal(
+      taskCount,
+      Object.values(EXPECTED_ROUTE_INVENTORY).reduce((sum, routes) => sum + routes.length, 0),
+    );
     assert.ok(requests.length >= taskCount * 3);
     assert.ok(requests.every((request) => request.method === "POST" && request.url === "/v1/chat/completions"));
     assert.ok(

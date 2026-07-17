@@ -1,8 +1,35 @@
 diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/components/AssistantMessage.tsx
-index 966a6b0f..1591ec2e 100644
+index 966a6b0..4fba08a 100644
 --- a/apps/web/src/components/AssistantMessage.tsx
 +++ b/apps/web/src/components/AssistantMessage.tsx
-@@ -818,6 +818,7 @@ function AssistantMessageImpl({
+@@ -696,6 +696,18 @@ function AssistantMessageImpl({
+       (!message.runStatus && !!message.endedAt) ||
+       isBrandBrowserAssistMessage
+     );
++  const shinraiWorkTrace = useMemo(
++    () =>
++      SHINRAI_FACTORY_EDITION && (streaming || !!isLast || !runSucceeded)
++        ? buildShinraiWorkTrace(displayEvents, {
++            streaming,
++            runStatus: message.runStatus,
++            runSucceeded,
++            runTerminal,
++          })
++        : [],
++    [displayEvents, isLast, message.runStatus, runSucceeded, runTerminal, streaming],
++  );
+   const canContinueTodos =
+     !streaming &&
+     !!isLast &&
+@@ -787,6 +799,7 @@ function AssistantMessageImpl({
+         <span className="role-name">{roleName}</span>
+       </div>
+       <div className="assistant-flow">
++        <ShinraiWorkTrace items={shinraiWorkTrace} />
+         {blocks.map((b, i) => {
+           if (b.kind === "text")
+             return (
+@@ -818,6 +831,7 @@ function AssistantMessageImpl({
                  key={i}
                  text={b.text}
                  streaming={streaming && i === blocks.length - 1}
@@ -10,7 +37,7 @@ index 966a6b0f..1591ec2e 100644
                />
              );
            if (b.kind === "tool-group") {
-@@ -2619,7 +2620,7 @@ function SystemReminderBlock({
+@@ -2619,7 +2633,7 @@ function SystemReminderBlock({
    );
  }
  
@@ -19,7 +46,7 @@ index 966a6b0f..1591ec2e 100644
    const t = useT();
    const [open, setOpen] = useState(false);
    const isThinking = streaming === true;
-@@ -2645,7 +2646,7 @@ function ThinkingBlock({ text, streaming }: { text: string; streaming?: boolean
+@@ -2645,7 +2659,7 @@ function ThinkingBlock({ text, streaming }: { text: string; streaming?: boolean
        : t("assistant.thought");
    return (
      <div className="thinking-block">
@@ -28,7 +55,7 @@ index 966a6b0f..1591ec2e 100644
          <span className={`thinking-status${isThinking ? ' op-status-running' : open ? ' thinking-status-active' : ''}`} aria-hidden>
            {isThinking
              ? <Icon name="spinner" size={14} />
-@@ -2655,15 +2656,19 @@ function ThinkingBlock({ text, streaming }: { text: string; streaming?: boolean
+@@ -2655,15 +2669,52 @@ function ThinkingBlock({ text, streaming }: { text: string; streaming?: boolean
          <span className={`thinking-label${isThinking ? ' shimmer-text' : ''}`}>
            {label}
          </span>
@@ -52,10 +79,108 @@ index 966a6b0f..1591ec2e 100644
          </div>
 -      </div>
 +      ) : null}
++    </div>
++  );
++}
++
++type ShinraiTraceState = "done" | "running" | "pending" | "blocked";
++
++type ShinraiTraceItem = {
++  phase: "Research" | "Plan" | "Act" | "Verify";
++  detail: string;
++  state: ShinraiTraceState;
++};
++
++function ShinraiWorkTrace({ items }: { items: ShinraiTraceItem[] }) {
++  if (items.length === 0) return null;
++  return (
++    <div className="shinrai-work-trace" aria-label="Shinrai Build work trace">
++      {items.map((item) => (
++        <div key={item.phase} className={`shinrai-work-trace-row is-${item.state}`}>
++          <span className="shinrai-work-trace-icon" aria-hidden>
++            {item.state === "running" ? (
++              <Icon name="spinner" size={13} />
++            ) : item.state === "blocked" ? (
++              <Icon name="alert-triangle" size={13} />
++            ) : item.state === "done" ? (
++              <Icon name="check" size={13} />
++            ) : (
++              <span className="shinrai-work-trace-dot" />
++            )}
++          </span>
++          <span className="shinrai-work-trace-phase">{item.phase}</span>
++          <span className="shinrai-work-trace-detail">{item.detail}</span>
++        </div>
++      ))}
      </div>
    );
  }
-@@ -3215,6 +3220,7 @@ function buildBlocks(events: AgentEvent[]): Block[] {
+@@ -3164,6 +3215,64 @@ function suppressDuplicateQuestionForms(blocks: Block[]): Block[] {
+   });
+ }
+ 
++function buildShinraiWorkTrace(
++  events: AgentEvent[],
++  options: {
++    streaming: boolean;
++    runStatus: ChatMessage['runStatus'];
++    runSucceeded: boolean;
++    runTerminal: boolean;
++  },
++): ShinraiTraceItem[] {
++  const hasEvent = events.length > 0;
++  const hasThinking = events.some((event) => event.kind === "thinking");
++  const hasText = events.some((event) => event.kind === "text" && event.text.trim().length > 0);
++  const toolUseCount = events.filter((event) => event.kind === "tool_use").length;
++  const toolResultCount = events.filter((event) => event.kind === "tool_result").length;
++  const failed =
++    options.runStatus === "failed" ||
++    events.some((event) => event.kind === "status" && event.label === "error");
++  const canceled = options.runStatus === "canceled";
++  const terminalBlocked = failed || canceled;
++  const acted = toolUseCount > 0;
++  const verified = toolResultCount > 0 || options.runSucceeded || terminalBlocked;
++  const inPlanning = options.streaming && !acted && (hasThinking || hasEvent);
++  const inAct = options.streaming && acted && toolResultCount < toolUseCount;
++  const inVerify = options.streaming && acted && toolResultCount >= toolUseCount;
++
++  const toolDetail =
++    toolUseCount === 0
++      ? "No external write authority granted"
++      : `Ran ${toolUseCount} bounded Shinrai tool${toolUseCount === 1 ? "" : "s"}`;
++
++  return [
++    {
++      phase: "Research",
++      detail: "Read task context and product boundaries",
++      state: hasEvent ? "done" : "running",
++    },
++    {
++      phase: "Plan",
++      detail: "Selected the declared Factory skill and safety path",
++      state: inPlanning ? "running" : hasThinking || acted || hasText || options.runTerminal ? "done" : "pending",
++    },
++    {
++      phase: "Act",
++      detail: toolDetail,
++      state: inAct ? "running" : acted ? "done" : options.streaming ? "pending" : "done",
++    },
++    {
++      phase: "Verify",
++      detail: terminalBlocked
++        ? "Stopped safely; retry is available"
++        : verified
++          ? "Checked result envelope and Shinrai attribution"
++          : "Waiting for tool result",
++      state: terminalBlocked ? "blocked" : inVerify ? "running" : verified ? "done" : "pending",
++    },
++  ];
++}
++
+ function buildBlocks(events: AgentEvent[]): Block[] {
+   const out: Block[] = [];
+   const resultByToolId = new Map<
+@@ -3215,6 +3324,7 @@ function buildBlocks(events: AgentEvent[]): Block[] {
        continue;
      }
      if (ev.kind === "status") {
@@ -64,10 +189,10 @@ index 966a6b0f..1591ec2e 100644
          ev.label === "streaming" ||
          ev.label === "starting" ||
 diff --git a/apps/web/src/components/ChatPane.tsx b/apps/web/src/components/ChatPane.tsx
-index 65b10dad..0e7eab4e 100644
+index 65b10da..e65c3b5 100644
 --- a/apps/web/src/components/ChatPane.tsx
 +++ b/apps/web/src/components/ChatPane.tsx
-@@ -1264,9 +1264,12 @@ function ChatPane({
+@@ -1264,9 +1264,12 @@ export function ChatPane({
    const failedAgentLabel =
      agentDisplayName(retryAssistant?.agentId, retryAssistant?.agentName) ??
      t('chat.runError.agentFallback');
@@ -127,11 +252,90 @@ index 65b10dad..0e7eab4e 100644
    );
  
    return lines.join('\n');
+diff --git a/apps/web/src/components/FactoryHomeView.tsx b/apps/web/src/components/FactoryHomeView.tsx
+index 35c6120..2f562e0 100644
+--- a/apps/web/src/components/FactoryHomeView.tsx
++++ b/apps/web/src/components/FactoryHomeView.tsx
+@@ -347,7 +347,7 @@ export function FactoryHomeView({
+           </Button>
+           <Button
+             variant="primary"
+-            disabled={(!prompt.trim() && files.length === 0) || submitting}
++            disabled={(!selectedCorpusId && !prompt.trim() && files.length === 0) || submitting}
+             onClick={() => void submit()}
+           >
+             <Icon name={submitting ? 'spinner' : 'send'} size={15} />
+diff --git a/apps/web/src/styles/viewer/code.css b/apps/web/src/styles/viewer/code.css
+index 5960b89..77d7743 100644
+--- a/apps/web/src/styles/viewer/code.css
++++ b/apps/web/src/styles/viewer/code.css
+@@ -1442,6 +1442,61 @@
+   line-height: 1.5;
+ }
+ 
++/* Shinrai Build work trace: compact Codex-like activity timeline without
++   exposing hidden reasoning, prompt contents, or raw tool output. */
++.shinrai-work-trace {
++  display: grid;
++  gap: 5px;
++  margin: 2px 0 8px;
++  color: var(--text-muted);
++  font-size: 12px;
++}
++.shinrai-work-trace-row {
++  display: grid;
++  grid-template-columns: 24px minmax(78px, max-content) minmax(0, 1fr);
++  align-items: center;
++  column-gap: 8px;
++  min-height: 24px;
++}
++.shinrai-work-trace-icon {
++  width: 24px;
++  height: 24px;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  border-radius: var(--radius);
++  border: 1px solid var(--border-soft);
++  background: var(--bg-panel);
++  color: var(--text-muted);
++}
++.shinrai-work-trace-row.is-running .shinrai-work-trace-icon {
++  color: var(--purple);
++  border-color: color-mix(in srgb, var(--purple) 55%, var(--border-soft));
++  background: transparent;
++}
++.shinrai-work-trace-row.is-done .shinrai-work-trace-icon {
++  color: var(--green);
++}
++.shinrai-work-trace-row.is-blocked .shinrai-work-trace-icon {
++  color: var(--red);
++}
++.shinrai-work-trace-dot {
++  width: 6px;
++  height: 6px;
++  border-radius: var(--radius-pill);
++  background: var(--text-faint);
++}
++.shinrai-work-trace-phase {
++  font-weight: 650;
++  color: var(--text);
++}
++.shinrai-work-trace-detail {
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++
+ /* Shimmer animation — running state text effect */
+ @keyframes shimmer {
+   from { background-position: 100% center; }
 diff --git a/apps/web/tests/components/ChatPane.streaming.test.tsx b/apps/web/tests/components/ChatPane.streaming.test.tsx
-index 5d69a3ce..80307649 100644
+index 5d69a3c..b23a4f6 100644
 --- a/apps/web/tests/components/ChatPane.streaming.test.tsx
 +++ b/apps/web/tests/components/ChatPane.streaming.test.tsx
-@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react
+@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
  import { forwardRef, useImperativeHandle } from 'react';
  import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
  
@@ -199,21 +403,8 @@ index 5d69a3ce..80307649 100644
    it('renders user turns with the chat bubble styling hook', () => {
      const messages: ChatMessage[] = [
        {
-diff --git a/apps/web/src/components/FactoryHomeView.tsx b/apps/web/src/components/FactoryHomeView.tsx
-index 9f5ac366..02dfb316 100644
---- a/apps/web/src/components/FactoryHomeView.tsx
-+++ b/apps/web/src/components/FactoryHomeView.tsx
-@@ -278,7 +278,7 @@ export function FactoryHomeView({
-           </Button>
-           <Button
-             variant="primary"
--            disabled={(!prompt.trim() && files.length === 0) || submitting}
-+            disabled={(!selectedCorpusId && !prompt.trim() && files.length === 0) || submitting}
-             onClick={() => void submit()}
-           >
-             <Icon name={submitting ? 'spinner' : 'send'} size={15} />
 diff --git a/apps/web/tests/components/FactoryHomeView.test.tsx b/apps/web/tests/components/FactoryHomeView.test.tsx
-index 591ebeb2..bc39304c 100644
+index 591ebeb..bc39304 100644
 --- a/apps/web/tests/components/FactoryHomeView.test.tsx
 +++ b/apps/web/tests/components/FactoryHomeView.test.tsx
 @@ -57,10 +57,13 @@ describe('FactoryHomeView', () => {
