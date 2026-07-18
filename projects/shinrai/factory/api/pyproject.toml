@@ -14,6 +14,11 @@ dependencies = [
   "fastapi==0.115.12",
   "httpx==0.28.1",
   "numpy>=1.26,<2",
+  # Deterministic circle/arc detection backstop for VLM under-enumeration on
+  # complex drawings (engineering_parser/circles.py). Headless = no GUI/X11
+  # deps; Apache-2.0; on-prem-clean, no runtime egress. The detector degrades
+  # gracefully if this is ever absent (falls back to the VLM count).
+  "opencv-python-headless>=4.8,<5",
   "pillow>=10.0.0",
   "python-multipart==0.0.20",
   "uvicorn[standard]==0.34.0",

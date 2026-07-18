@@ -84,6 +84,40 @@ def _extraction_backend(resolved_worker: str) -> str:
     return resolved_worker
 
 
+def _stamp_cv_circles(payload: dict[str, Any], image_path: Path) -> None:
+    """Deterministic circle detection → payload metadata (feature-flagged).
+
+    The single-shot VLM UNDER-enumerates circular features on complex drawings
+    (measured 32% recall on real drawings). This runs the deterministic Hough
+    detector once and stashes the count + positions into the ingest payload
+    metadata, so ``merge_sketch_ir`` carries it onto the IR and ``verify`` can
+    cross-check the model's hole count against it — and (injection step) place
+    holes the VLM missed.
+
+    TRUST: CV owns COUNT and POSITION (topology, vision's domain) ONLY — never a
+    diameter or any number, which remain OCR's authority. Additive and
+    fail-open: any error or a missing OpenCV leaves the payload untouched and
+    the pipeline falls back to the VLM count. Flag ``FACTORY_CV_DETECT`` (default
+    on; ``0`` disables).
+    """
+    if os.environ.get("FACTORY_CV_DETECT", "1") != "1":
+        return
+    try:
+        from engineering_parser.circles import detect_circles
+
+        res = detect_circles(image_path)
+    except Exception:  # noqa: BLE001 — detector is advisory; never block the pipeline
+        return
+    if not res.available:
+        return
+    meta = payload.setdefault("metadata", {})
+    if isinstance(meta, dict):
+        meta["cv_circle_count"] = res.count
+        meta["cv_circles"] = [
+            {"cx": c.cx, "cy": c.cy, "radius": c.radius} for c in res.circles
+        ]
+
+
 def _source_pages_stub(source_pages: dict[str, Any]) -> ValidationResult:
     return parse_sketch_ir(
         {
@@ -475,6 +509,9 @@ async def run_factory_fugu_pipeline(
     payload.setdefault("metadata", {})
     if isinstance(payload["metadata"], dict):
         payload["metadata"]["source_pages"] = source_pages
+    # Deterministic circle detection → payload metadata (topology backstop for the
+    # VLM's under-enumeration). Runs once here, flows into every downstream merge.
+    _stamp_cv_circles(payload, image_path)
     if page_count > 1 and not source_pages["complete"]:
         return _source_pages_stub(source_pages)
 

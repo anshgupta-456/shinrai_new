@@ -162,6 +162,33 @@ uv --project api run python eval/eud_accuracy.py --live
 |---|---|---|---|---|---|
 | **86.1 %** (62/72) | **97.4 %** | 97.2 % | 97.2 % | **83.3 %** | 0.957 |
 
+**Robustness** (same parts, degraded scans — rotation/blur/noise/fade; report §21.2):
+`geometry_ok` **79.2 %**, facet **96.6 %**, topology untouched. The pipeline is robust to poor scans.
+
+**Off-default paths / external data** (report §21):
+
+| Test | Result | Note |
+|---|---|---|
+| `FACTORY_EUD=1` (understand-first) | **rejected** — `geometry_ok` 18.3 % | 30 % of outputs empty; keep `FACTORY_EUD=0` |
+| **ParaCAD** (100 real drawings, Apache-2.0) | **32 % circle detection** | real topology gap; `geometry_ok` uncomputable (2D, no thickness) |
+| ParaCAD honesty | **84/100 clarify, 73 hard-block** | the clarify TRUST layer works on unseen real drawings |
+| ParaCAD confident claims | **15 → 2** after the Phase 3 guard | fabrication defect fixed — see below |
+
+!!! success "Phase 3 fabrication guard — FIXED (report §22)"
+    On real drawings ~15 % used to produce a complete "ready" part with **no clarify**, and **15/15
+    carried a dimension with no OCR backing** (a fabricated thickness — 2D drawings have none). The
+    clarify gates caught *missing/zero/inconsistent* values but not a *confident self-consistent
+    fabrication*, because `verify.py`'s guard read `metadata["fabricated_dimensions"]`, populated only
+    by the off-by-default constraint path.
+
+    **Fix:** `merge.flag_fabricated_extrude` tags a flat-plate thickness that is backed by *neither* a
+    harvested gauge *nor* an OCR number token, so `verify.py`'s existing `synthetic_dimension` gate
+    fires on the production path → operator clarify. No IR-schema change; feature-flagged
+    `FACTORY_FABRICATION_GUARD` (default on, `0` = rollback). **Measured:** ParaCAD confident
+    fabrications **15 → 2**; **zero `geometry_ok` cost** on the clean corpus (the guard changes the
+    ready verdict, not the extracted geometry); 8 % false-alarm clarifies on clean decimal gauges OCR
+    garbled (`3.2`→`32`). Kernel **117** + vision **53** tests green.
+
 !!! danger "Every number measured before 2026-07-17 is an artifact — do not compare across that line"
     The corpus rendered its text at [8 px instead of 22 px](datasets.md) and the scorer
     [punished the pipeline for reading a dimension correctly](metrics.md#dims-double-counting).
