@@ -111,6 +111,7 @@ class FactoryAuthGatewayTests(unittest.TestCase):
         with self.request("/login") as response:
             self.assertEqual(response.status, HTTPStatus.OK)
             self.assertIn("connect-src 'self'", response.headers["Content-Security-Policy"])
+            self.assertIn(b"Built by Shinrai", response.read())
         with self.request("/health") as response:
             self.assertEqual(response.status, HTTPStatus.OK)
         self.assertEqual(self.request("/auth").code, HTTPStatus.UNAUTHORIZED)
