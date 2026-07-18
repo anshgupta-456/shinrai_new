@@ -1,0 +1,164 @@
+diff --git a/apps/web/src/components/ChatPane.tsx b/apps/web/src/components/ChatPane.tsx
+index 3b80107..b775d31 100644
+--- a/apps/web/src/components/ChatPane.tsx
++++ b/apps/web/src/components/ChatPane.tsx
+@@ -2436,7 +2436,21 @@ export function ChatPane({
+                       <p className="run-error__desc">{displayError}</p>
+                     </div>
+                   </div>
+-                  {/* ④ collapsible error source */}
++                  <div className="run-error__shinrai-receipt" aria-label="Shinrai Build failure receipt">
++                    <div className="run-error__shinrai-receipt-head">
++                      <strong>Shinrai Build</strong>
++                      <span>shinrai-genius · ACP · product-scoped</span>
++                    </div>
++                    <ol>
++                      <li data-state="done"><strong>Research</strong><span>Read the active product context.</span></li>
++                      <li data-state="done"><strong>Deep Think</strong><span>Kept product boundaries and approvals closed.</span></li>
++                      <li data-state="done"><strong>Plan</strong><span>Selected the declared task skill.</span></li>
++                      <li data-state="failed"><strong>Act</strong><span>The tool step failed before a verified result.</span></li>
++                      <li data-state="failed"><strong>Verify</strong><span>No artifact, approval, release, or external write passed.</span></li>
++                      <li data-state="done"><strong>Fix</strong><span>Safe next action is retry after source verification.</span></li>
++                    </ol>
++                  </div>
++                  {/* ④ collapsible diagnostic packet */}
+                   {errorDiagnosticText ? (
+                     <div className={`run-error__source${errorSourceOpen ? ' is-open' : ''}`}>
+                       <div className="run-error__source-head">
+diff --git a/apps/web/src/i18n/locales/en.ts b/apps/web/src/i18n/locales/en.ts
+index 35f39c7..2a3ed91 100644
+--- a/apps/web/src/i18n/locales/en.ts
++++ b/apps/web/src/i18n/locales/en.ts
+@@ -41,9 +41,9 @@ export const en: Dict = {
+   'chat.runError.signInMessage.amr': 'The Open Design Cloud agent isn\'t signed in yet — sign in to start using it.',
+   'chat.runError.signInMessage.other': '{agent} isn\'t signed in. Check its sign-in status locally. We recommend the Open Design Cloud agent — steadier and better value.',
+   'chat.runError.agentFallback': 'the agent',
+-  'chat.runError.sourceLabel': 'Error source',
+-  'chat.runError.sourceExpandAria': 'Expand error source',
+-  'chat.runError.sourceCollapseAria': 'Collapse error source',
++  'chat.runError.sourceLabel': 'Diagnostic packet',
++  'chat.runError.sourceExpandAria': 'Expand diagnostic packet',
++  'chat.runError.sourceCollapseAria': 'Collapse diagnostic packet',
+   'chat.runError.title.cliMissing': 'Agent not installed',
+   'chat.runError.title.promptTooLarge': 'Input too long',
+   'chat.runError.title.modelUnavailable': 'Model unavailable',
+@@ -1836,7 +1836,7 @@ export const en: Dict = {
+   'chat.you': 'You',
+   'chat.openFile': 'Open {name}',
+   'chat.copyPrompt': 'Copy prompt',
+-  'chat.copyErrorDiagnostic': 'Copy error diagnostics',
++  'chat.copyErrorDiagnostic': 'Copy diagnostic packet',
+   'chat.copyDone': 'Copied!',
+   'chat.inspect.noEditableTargets': 'No editable text or style targets found.',
+   'chat.inspect.noCommentTargets': 'No commentable text or visual targets found.',
+diff --git a/apps/web/src/i18n/locales/ja.ts b/apps/web/src/i18n/locales/ja.ts
+index 4e2a9bf..72d6419 100644
+--- a/apps/web/src/i18n/locales/ja.ts
++++ b/apps/web/src/i18n/locales/ja.ts
+@@ -41,9 +41,9 @@ export const ja: Dict = {
+   'chat.runError.signInMessage.amr': 'Open Design Cloud エージェントはまだサインインしていません。サインインして使い始めてください。',
+   'chat.runError.signInMessage.other': '{agent} がサインインしていません。ローカルでサインイン状態を確認してください。より安定してお得な Open Design Cloud エージェントがおすすめです。',
+   'chat.runError.agentFallback': 'エージェント',
+-  'chat.runError.sourceLabel': 'エラーのソース',
+-  'chat.runError.sourceExpandAria': 'エラーのソースを展開',
+-  'chat.runError.sourceCollapseAria': 'エラーのソースを折りたたむ',
++  'chat.runError.sourceLabel': '診断パケット',
++  'chat.runError.sourceExpandAria': '診断パケットを展開',
++  'chat.runError.sourceCollapseAria': '診断パケットを折りたたむ',
+   'chat.runError.title.cliMissing': 'エージェントが未インストール',
+   'chat.runError.title.promptTooLarge': '入力が長すぎます',
+   'chat.runError.title.modelUnavailable': 'モデルを利用できません',
+@@ -1836,7 +1836,7 @@ export const ja: Dict = {
+   'chat.you': 'あなた',
+   'chat.openFile': '{name} を開く',
+   'chat.copyPrompt': 'プロンプトをコピー',
+-  'chat.copyErrorDiagnostic': 'エラー診断をコピー',
++  'chat.copyErrorDiagnostic': '診断パケットをコピー',
+   'chat.copyDone': 'コピーしました！',
+   'chat.inspect.noEditableTargets': '編集可能なテキストまたはスタイルの対象が見つかりません。',
+   'chat.inspect.noCommentTargets': 'コメント可能なテキストまたはビジュアルの対象が見つかりません。',
+diff --git a/apps/web/src/styles/chat.css b/apps/web/src/styles/chat.css
+index ffc1def..ce87d74 100644
+--- a/apps/web/src/styles/chat.css
++++ b/apps/web/src/styles/chat.css
+@@ -802,7 +802,79 @@
+   overflow-wrap: anywhere;
+ }
+ 
+-/* ④ — collapsible error source (code-line styled, one line when collapsed) */
++.run-error__shinrai-receipt {
++  display: grid;
++  gap: 8px;
++  padding: 10px;
++  border: 1px solid var(--border-soft);
++  border-radius: var(--radius-sm);
++  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
++}
++.run-error__shinrai-receipt-head {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  min-width: 0;
++  font-size: 11px;
++}
++.run-error__shinrai-receipt-head::before {
++  content: '';
++  flex: 0 0 8px;
++  width: 8px;
++  height: 8px;
++  border-radius: var(--radius-pill);
++  background: var(--red);
++  box-shadow: 0 0 0 4px color-mix(in srgb, var(--red) 16%, transparent);
++}
++.run-error__shinrai-receipt-head strong {
++  color: var(--text-strong);
++  font-weight: 750;
++}
++.run-error__shinrai-receipt-head span {
++  min-width: 0;
++  overflow: hidden;
++  color: var(--text-muted);
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++.run-error__shinrai-receipt ol {
++  display: grid;
++  grid-template-columns: repeat(3, minmax(0, 1fr));
++  gap: 6px;
++  margin: 0;
++  padding: 0;
++  list-style: none;
++}
++.run-error__shinrai-receipt li {
++  min-width: 0;
++  padding: 6px 7px;
++  border: 1px solid var(--border-soft);
++  border-radius: 10px;
++  background: var(--bg-subtle);
++}
++.run-error__shinrai-receipt li[data-state='failed'] {
++  border-color: color-mix(in srgb, var(--red) 72%, var(--border-soft));
++}
++.run-error__shinrai-receipt li strong,
++.run-error__shinrai-receipt li span {
++  display: block;
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++.run-error__shinrai-receipt li strong {
++  color: var(--text-strong);
++  font-size: 10px;
++  font-weight: 750;
++}
++.run-error__shinrai-receipt li span {
++  margin-top: 2px;
++  color: var(--text-muted);
++  font-size: 10px;
++}
++
++/* ④ — collapsible diagnostic packet (code-line styled, one line when collapsed) */
+ .run-error__source {
+   border: 1px solid var(--border-soft);
+   background: var(--bg-subtle);

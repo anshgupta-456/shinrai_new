@@ -42,6 +42,7 @@ const editionPatches = [
   "0022-factory-shinrai-error-sanitizer.patch",
   "0023-factory-home-agent-rail.patch",
   "0024-factory-codex-grade-agent-ui.patch",
+  "0025-factory-codex-grade-run-card.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -363,6 +364,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0022-factory-shinrai-error-sanitizer\.patch/u);
   assert.match(deployScript, /0023-factory-home-agent-rail\.patch/u);
   assert.match(deployScript, /0024-factory-codex-grade-agent-ui\.patch/u);
+  assert.match(deployScript, /0025-factory-codex-grade-run-card\.patch/u);
   assert.doesNotMatch(deployScript, /qwen35-9b-vision/u);
   assert.match(editionPatch, /model\.id === 'shinrai\/shinrai-genius'/u);
   assert.match(editionPatch, /model: 'shinrai\/shinrai-genius'/u);
@@ -655,8 +657,24 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
       join(reconstruction, "apps", "web", "src", "components", "AssistantMessage.tsx"),
       "utf8",
     );
+    const chatPane = readFileSync(
+      join(reconstruction, "apps", "web", "src", "components", "ChatPane.tsx"),
+      "utf8",
+    );
     const runErrors = readFileSync(
       join(reconstruction, "apps", "web", "src", "lib", "shinrai-run-errors.ts"),
+      "utf8",
+    );
+    const chatCss = readFileSync(
+      join(reconstruction, "apps", "web", "src", "styles", "chat.css"),
+      "utf8",
+    );
+    const english = readFileSync(
+      join(reconstruction, "apps", "web", "src", "i18n", "locales", "en.ts"),
+      "utf8",
+    );
+    const japanese = readFileSync(
+      join(reconstruction, "apps", "web", "src", "i18n", "locales", "ja.ts"),
       "utf8",
     );
     const fileWorkspace = readFileSync(
@@ -690,6 +708,9 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
     assert.match(assistantMessage, /<ShinraiBuiltBy surface="assistant-response" \/>/u);
     assert.match(assistantMessage, /sanitizeAssistantRunFailureContent\(message\.content\)/u);
     assert.match(assistantMessage, /message\.events!\.map\(sanitizeAgentEventForDisplay\)/u);
+    assert.match(chatPane, /run-error__shinrai-receipt/u);
+    assert.match(chatPane, /Shinrai Build failure receipt/u);
+    assert.match(chatPane, /collapsible diagnostic packet/u);
     assert.match(runErrors, /Shinrai Build run diagnostics/u);
     assert.match(runErrors, /Shinrai Build tool output failed/u);
     assert.match(runErrors, /SUPPRESSED_AGENT_TEXT_LINES/u);
@@ -697,6 +718,9 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
     assert.match(runErrors, /return `Task failed\\n\\n\$\{diagnostic\}`;\s*\}\s*$/u);
     assert.doesNotMatch(runErrors, /Shinrai Design run diagnostics/u);
     assert.doesNotMatch(runErrors, /Open Design run error diagnostics/u);
+    assert.match(chatCss, /\.run-error__shinrai-receipt/u);
+    assert.match(english, /'chat\.runError\.sourceLabel': 'Diagnostic packet'/u);
+    assert.match(japanese, /'chat\.runError\.sourceLabel': '診断パケット'/u);
     assert.match(fileWorkspace, /fetchProjectFileVersions\(projectId, fileName\)/u);
     assert.match(fileWorkspace, /result\?\.versions \?\? null/u);
     assert.match(fileWorkspace, /lookupKey === activeFileProvenanceKey/u);
