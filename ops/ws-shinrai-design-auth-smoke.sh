@@ -19,9 +19,11 @@ assert_shinrai_shell_chrome() {
     die "$product route is missing Shinrai Build work-loop chrome"
   fi
   grep -q 'Research' "$body" || die "$product route is missing Research work-loop phase"
+  grep -q 'Deep Think' "$body" || die "$product route is missing Deep Think work-loop phase"
   grep -q 'Plan' "$body" || die "$product route is missing Plan work-loop phase"
   grep -q 'Act' "$body" || die "$product route is missing Act work-loop phase"
   grep -q 'Verify' "$body" || die "$product route is missing Verify work-loop phase"
+  grep -q 'Fix' "$body" || die "$product route is missing Fix work-loop phase"
   if grep -qi 'Open Design' "$body"; then
     die "$product route exposes legacy Open Design branding"
   fi
