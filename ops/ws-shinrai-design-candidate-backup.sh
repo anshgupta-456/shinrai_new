@@ -401,8 +401,10 @@ for index in "${!protected_roles[@]}"; do
   destination="$payload/protected/$role"
   mkdir -p "$destination"
   [[ -f "$source_path" && ! -L "$source_path" ]] || die "protected file became unsafe while capturing role $role"
-  [[ "$(file_uid "$source_path")" == "$operator_uid" && "$(file_mode "$source_path")" == "${protected_modes[$index]}" ]] || \
-    die "protected file metadata changed while capturing role $role"
+  actual_uid="$(file_uid "$source_path")"
+  actual_mode="$(file_mode "$source_path")"
+  protected_file_owner_is_allowed "$role" "$source_path" "$actual_uid" "${protected_owner_policies[$index]}"
+  [[ "$actual_mode" == "${protected_modes[$index]}" ]] || die "protected file metadata changed while capturing role $role"
   source_identity_before="$(file_identity "$source_path")"
   before_hash="$(sha256sum "$source_path" | awk '{print $1}')"
   cp --no-dereference --preserve=mode,timestamps -- "$source_path" "$destination/value"
