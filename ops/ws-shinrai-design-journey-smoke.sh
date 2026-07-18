@@ -268,7 +268,7 @@ run_corporate() {
   fi
   status="$(request POST "/api/corporate/meetings/$meeting_id/summarize" "${cookies[corporate]}" "{}" 240)"
   expect_http "$status" "200" "Corporate meeting summarize" || return
-  if ! jq -e --arg digest "$EXPECTED_MODEL_DIGEST" '.model_alias == "shinrai-genius" and .model_artifact_digest == $digest and (.source_refs | length > 0) and (.summary.summary | type == "string")' "$body" >/dev/null; then
+  if ! jq -e --arg digest "$EXPECTED_MODEL_DIGEST" '.artifact.type == "meeting_summary" and .provenance.model_alias == "shinrai-genius" and .provenance.model_artifact_digest == $digest and (.artifact.source_refs | length > 0) and (.artifact.payload.summary | type == "string")' "$body" >/dev/null; then
     record_failure "Corporate meeting summarize response contract failed; body=$(body_excerpt)"
     return
   fi
