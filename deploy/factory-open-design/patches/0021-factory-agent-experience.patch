@@ -87,7 +87,7 @@ index 966a6b0..4fba08a 100644
 +type ShinraiTraceState = "done" | "running" | "pending" | "blocked";
 +
 +type ShinraiTraceItem = {
-+  phase: "Research" | "Plan" | "Act" | "Verify";
++  phase: "Research" | "Deep Think" | "Plan" | "Act" | "Verify" | "Fix";
 +  detail: string;
 +  state: ShinraiTraceState;
 +};
@@ -116,7 +116,7 @@ index 966a6b0..4fba08a 100644
      </div>
    );
  }
-@@ -3164,6 +3215,64 @@ function suppressDuplicateQuestionForms(blocks: Block[]): Block[] {
+@@ -3164,6 +3215,85 @@ function suppressDuplicateQuestionForms(blocks: Block[]): Block[] {
    });
  }
  
@@ -132,29 +132,41 @@ index 966a6b0..4fba08a 100644
 +  const hasEvent = events.length > 0;
 +  const hasThinking = events.some((event) => event.kind === "thinking");
 +  const hasText = events.some((event) => event.kind === "text" && event.text.trim().length > 0);
-+  const toolUseCount = events.filter((event) => event.kind === "tool_use").length;
-+  const toolResultCount = events.filter((event) => event.kind === "tool_result").length;
++  const toolUses = events.filter((event): event is Extract<AgentEvent, { kind: "tool_use" }> => event.kind === "tool_use");
++  const toolResults = events.filter((event): event is Extract<AgentEvent, { kind: "tool_result" }> => event.kind === "tool_result");
++  const toolUseCount = toolUses.length;
++  const toolResultCount = toolResults.length;
++  const toolError = toolResults.some((event) => event.isError || /"status"\s*:\s*"blocked"|FACTORY_[A-Z_]+|SHINRAI_GENIUS_[A-Z_]+/u.test(event.content));
 +  const failed =
 +    options.runStatus === "failed" ||
 +    events.some((event) => event.kind === "status" && event.label === "error");
 +  const canceled = options.runStatus === "canceled";
-+  const terminalBlocked = failed || canceled;
++  const terminalBlocked = failed || canceled || toolError;
 +  const acted = toolUseCount > 0;
 +  const verified = toolResultCount > 0 || options.runSucceeded || terminalBlocked;
 +  const inPlanning = options.streaming && !acted && (hasThinking || hasEvent);
 +  const inAct = options.streaming && acted && toolResultCount < toolUseCount;
 +  const inVerify = options.streaming && acted && toolResultCount >= toolUseCount;
++  const finishedWithoutFix = options.runSucceeded && !terminalBlocked;
++  const actionName = toolUses.some((event) => /reconstruct_drawing_review/u.test(event.name))
++    ? "drawing review MCP"
++    : "bounded Shinrai tool";
 +
 +  const toolDetail =
 +    toolUseCount === 0
 +      ? "No external write authority granted"
-+      : `Ran ${toolUseCount} bounded Shinrai tool${toolUseCount === 1 ? "" : "s"}`;
++      : `Ran ${toolUseCount} ${actionName}${toolUseCount === 1 ? "" : "s"}`;
 +
 +  return [
 +    {
 +      phase: "Research",
-+      detail: "Read task context and product boundaries",
++      detail: "Read task context, files, and product boundaries",
 +      state: hasEvent ? "done" : "running",
++    },
++    {
++      phase: "Deep Think",
++      detail: "Checked risk, evidence, and approval boundaries",
++      state: hasThinking || acted || hasText || options.runTerminal ? "done" : options.streaming ? "running" : "pending",
 +    },
 +    {
 +      phase: "Plan",
@@ -169,11 +181,20 @@ index 966a6b0..4fba08a 100644
 +    {
 +      phase: "Verify",
 +      detail: terminalBlocked
-+        ? "Stopped safely; retry is available"
++        ? "Stopped before trusting an incomplete result"
 +        : verified
 +          ? "Checked result envelope and Shinrai attribution"
 +          : "Waiting for tool result",
 +      state: terminalBlocked ? "blocked" : inVerify ? "running" : verified ? "done" : "pending",
++    },
++    {
++      phase: "Fix",
++      detail: terminalBlocked
++        ? "Retry once or change the source before rerun"
++        : finishedWithoutFix
++          ? "No fix loop needed"
++          : "Held until verification completes",
++      state: terminalBlocked ? "blocked" : finishedWithoutFix ? "done" : "pending",
 +    },
 +  ];
 +}
@@ -181,7 +202,7 @@ index 966a6b0..4fba08a 100644
  function buildBlocks(events: AgentEvent[]): Block[] {
    const out: Block[] = [];
    const resultByToolId = new Map<
-@@ -3215,6 +3324,7 @@ function buildBlocks(events: AgentEvent[]): Block[] {
+@@ -3215,6 +3345,7 @@ function buildBlocks(events: AgentEvent[]): Block[] {
        continue;
      }
      if (ev.kind === "status") {
@@ -285,7 +306,7 @@ index 5960b89..77d7743 100644
 +}
 +.shinrai-work-trace-row {
 +  display: grid;
-+  grid-template-columns: 24px minmax(78px, max-content) minmax(0, 1fr);
++  grid-template-columns: 24px minmax(92px, max-content) minmax(0, 1fr);
 +  align-items: center;
 +  column-gap: 8px;
 +  min-height: 24px;

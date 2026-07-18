@@ -120,7 +120,7 @@ test("Factory presents bounded Shinrai Build progress and safe diagnostics", () 
   assert.match(agentExperiencePatch, /showDetails=\{!SHINRAI_FACTORY_EDITION\}/u);
   assert.match(agentExperiencePatch, /Shinrai Build work trace/u);
   assert.match(agentExperiencePatch, /buildShinraiWorkTrace/u);
-  assert.match(agentExperiencePatch, /Research.+Plan.+Act.+Verify/su);
+  assert.match(agentExperiencePatch, /Research.+Deep Think.+Plan.+Act.+Verify.+Fix/su);
   assert.match(agentExperiencePatch, /No external write authority granted/u);
   assert.match(agentExperiencePatch, /available_commands_update/u);
   assert.match(agentExperiencePatch, /^\+\s+'Shinrai Design run diagnostics'/mu);
@@ -526,7 +526,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(
