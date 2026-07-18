@@ -191,7 +191,7 @@ new file mode 100644
 index 0000000..a20d256
 --- /dev/null
 +++ b/apps/web/src/lib/shinrai-run-errors.ts
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,144 @@
 +export interface RunErrorDiagnosticInput {
 +  message: string;
 +  rawMessage?: string | null;
