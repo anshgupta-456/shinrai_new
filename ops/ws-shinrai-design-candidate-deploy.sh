@@ -437,7 +437,7 @@ wait_container_model_alias() {
 seed_corporate_demo_calendar() {
   local container="$1"
   log "seeding candidate-only Corporate demo calendar"
-  docker exec \
+  docker exec -i \
     -e SHINRAI_DEMO_TENANT=demo-corporate \
     -e SHINRAI_DEMO_CALENDAR_ACCOUNT_ID=shinrai-demo-calendar \
     -e SHINRAI_DEMO_CALENDAR_ID=calendar-shinrai-demo-work \

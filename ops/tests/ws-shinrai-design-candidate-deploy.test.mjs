@@ -160,6 +160,7 @@ test("candidate seeds only a Corporate demo calendar without relaxing connector 
   assert.match(source, /seed_corporate_demo_calendar\(\)/u);
   assert.match(source, /compose_container_id "Corporate" corporate communications/u);
   assert.match(source, /seed_corporate_demo_calendar "\$corporate_communications_id"/u);
+  assert.match(source, /docker exec -i[\s\S]{0,240}node --input-type=module - <<'SEED_JS'/u);
   assert.match(source, /SHINRAI_DEMO_TENANT=demo-corporate/u);
   assert.match(source, /demo calendar seed is restricted to Corporate demo tenant/u);
   assert.match(source, /\/opt\/shinrai-communications\/src\/store\.mjs/u);
