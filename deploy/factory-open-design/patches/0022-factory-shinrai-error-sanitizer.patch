@@ -1,0 +1,471 @@
+diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/components/AssistantMessage.tsx
+index 0249149..21cc511 100644
+--- a/apps/web/src/components/AssistantMessage.tsx
++++ b/apps/web/src/components/AssistantMessage.tsx
+@@ -53,6 +53,10 @@ import { Icon } from "./Icon";
+ import { NextStepActions, type NextStepActionsVariant } from "./NextStepActions";
+ import type { DesignToolboxActionId } from "../runtime/design-toolbox";
+ import { copyToClipboard } from "../lib/copy-to-clipboard";
++import {
++  sanitizeAssistantRunFailureContent,
++  summarizeRunErrorForDisplay,
++} from "../lib/shinrai-run-errors";
+ import { useT } from "../i18n";
+ import { deriveFileOps, type FileOpEntry } from "../runtime/file-ops";
+ import { dedupeToolUsesById } from "../runtime/tool-events";
+@@ -107,6 +111,18 @@ function buildActionNotice(message: string, url?: string): ActionNotice {
+   return { message: normalizedMessage.trim() || trimmedUrl, url: trimmedUrl };
+ }
+ 
++function sanitizeAgentEventForDisplay(event: AgentEvent): AgentEvent {
++  if (event.kind === "text") {
++    const text = sanitizeAssistantRunFailureContent(event.text);
++    return text === event.text ? event : { ...event, text };
++  }
++  if (event.kind === "status" && typeof event.detail === "string") {
++    const detail = summarizeRunErrorForDisplay(event.detail) ?? event.detail;
++    return detail === event.detail ? event : { ...event, detail };
++  }
++  return event;
++}
++
+ function escapeRegExp(value: string): string {
+   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+ }
+@@ -512,11 +528,15 @@ function AssistantMessageImpl({
+   nextStepVariant = 'default',
+ }: Props) {
+   const t = useT();
++  const displayContent = useMemo(
++    () => sanitizeAssistantRunFailureContent(message.content),
++    [message.content],
++  );
+   const events =
+     (message.events?.length ?? 0) > 0
+-      ? message.events!
+-      : message.content.trim()
+-        ? ([{ kind: "text", text: message.content }] satisfies AgentEvent[])
++      ? message.events!.map(sanitizeAgentEventForDisplay)
++      : displayContent.trim()
++        ? ([{ kind: "text", text: displayContent }] satisfies AgentEvent[])
+         : [];
+   const displayEvents = useMemo(() => dedupeToolUsesById(events), [events]);
+   // ChatPane renders the canonical TodoWrite card as a standalone chat row, so
+@@ -668,18 +688,18 @@ function AssistantMessageImpl({
+   );
+   const isBrandBrowserAssistMessage =
+     isBrandExtractionNextStepVariant(nextStepVariant) &&
+-    (message.content.includes('<od-card type="brand-browser-assist"') ||
+-      textNeedsBrandBrowserAssistFallback(message.content));
++    (displayContent.includes('<od-card type="brand-browser-assist"') ||
++      textNeedsBrandBrowserAssistFallback(displayContent));
+   const brandBrowserAssistFallbackCard = useMemo(
+     () =>
+       streaming
+         ? null
+         : buildBrandBrowserAssistFallbackCard({
+-            content: message.content,
++            content: displayContent,
+             metadata: projectMetadata,
+             nextStepVariant,
+           }),
+-    [message.content, nextStepVariant, projectMetadata, streaming],
++    [displayContent, nextStepVariant, projectMetadata, streaming],
+   );
+   const unfinishedTodos = streaming ? [] : unfinishedTodosFromEvents(events);
+   const runSucceeded =
+@@ -714,7 +734,7 @@ function AssistantMessageImpl({
+     unfinishedTodos.length > 0 &&
+     !!onContinueRemainingTasks;
+   const canFork = !streaming && !!onForkFromMessage;
+-  const copyMarkdown = message.content.trim().length > 0 ? message.content : undefined;
++  const copyMarkdown = displayContent.trim().length > 0 ? displayContent : undefined;
+   const showFeedback =
+     !!onFeedback &&
+     isFeedbackEligible({
+@@ -829,7 +849,7 @@ function AssistantMessageImpl({
+             return (
+               <ThinkingBlock
+                 key={i}
+-                text={SHINRAI_FACTORY_EDITION && /tool_error|tool_output_error|effective_tool_name|session_id=|AGENT_EXECUTION_FAILED|run error diagnostics|\bERROR\b/iu.test(b.text.replace(/\u001b\[[0-?]*[ -\/]*[@-~]/gu, '').replace(/\[[0-9;]*m/gu, '')) ? "Task failed.\n\nShinrai Build could not complete the selected tool step. No approval, release, or external write was executed.\n\nNext action: verify the source file, then retry once." : b.text}
++                text={SHINRAI_FACTORY_EDITION ? sanitizeAssistantRunFailureContent(b.text) : b.text}
+                 streaming={streaming && i === blocks.length - 1}
+                 showDetails={!SHINRAI_FACTORY_EDITION}
+               />
+diff --git a/apps/web/src/components/ChatPane.tsx b/apps/web/src/components/ChatPane.tsx
+index e65c3b5..3b80107 100644
+--- a/apps/web/src/components/ChatPane.tsx
++++ b/apps/web/src/components/ChatPane.tsx
+@@ -48,6 +48,10 @@ import type { AppConfig, ChatAttachment, ChatCommentAttachment, ChatMessage, Cha
+ import { agentDisplayName } from '../utils/agentLabels';
+ import { commentTargetDisplayName, commentsToAttachments, simplePositionLabel } from '../comments';
+ import { AssistantMessage, type QuestionFormOpenRequest } from './AssistantMessage';
++import {
++  buildRunErrorDisplayText,
++  buildRunErrorDiagnosticText,
++} from '../lib/shinrai-run-errors';
+ import type { BrandBrowserAssistConfirm } from './OdCard';
+ import {
+   DESIGN_SYSTEM_NEXT_STEP_ACTIONS,
+@@ -84,6 +88,12 @@ import type { SettingsSection } from './SettingsDialog';
+ 
+ type TranslateFn = (key: keyof Dict, vars?: Record<string, string | number>) => string;
+ 
++export {
++  buildRunErrorDisplayText,
++  buildRunErrorDiagnosticText,
++  summarizeRunErrorForDisplay,
++} from '../lib/shinrai-run-errors';
++
+ // Featured starter prompts shown on the empty chat. Clicking one fills
+ // the composer (does not auto-send) so users can tweak before sending.
+ // Each prompt is intentionally dense — it should showcase ambitious
+@@ -714,17 +724,6 @@ const CONVERSATION_ROW_HEIGHT_PX = 34;
+ const CONVERSATION_VIRTUALIZE_THRESHOLD = 36;
+ const CONVERSATION_OVERSCAN_ROWS = 8;
+ 
+-interface RunErrorDiagnosticInput {
+-  message: string;
+-  rawMessage?: string | null;
+-  errorCode?: string;
+-  traceId?: string;
+-  projectId?: string | null;
+-  conversationId?: string | null;
+-  assistantMessageId?: string;
+-  agentId?: string;
+-}
+-
+ interface QueuedSendItem {
+   id: string;
+   prompt: string;
+@@ -3760,47 +3759,6 @@ export function isAssistantMessageStreaming(
+   return true;
+ }
+ 
+-function stripRunErrorControlText(text: string): string {
+-  return text
+-    .replace(/\u001b\[[0-?]*[ -\/]*[@-~]/gu, '')
+-    .replace(/\[[0-9;]*m/gu, '')
+-    .trim();
+-}
+-
+-function isTechnicalRunError(text: string): boolean {
+-  return /tool_error|tool_output_error|effective_tool_name|session_id=|json-rpc|\bERROR\b/iu.test(text);
+-}
+-
+-export function buildRunErrorDisplayText(input: Pick<RunErrorDiagnosticInput, 'message' | 'rawMessage' | 'agentId'>): string {
+-  const candidate = stripRunErrorControlText(input.rawMessage?.trim() || input.message.trim());
+-  if (!candidate) return input.message.trim();
+-  if (isTechnicalRunError(candidate)) {
+-    return 'Shinrai Build stopped safely before completing this task. No approval, release, or external write was executed. Check the source file, then retry once.';
+-  }
+-  return candidate.slice(0, 2_000);
+-}
+-
+-export function buildRunErrorDiagnosticText(input: RunErrorDiagnosticInput): string {
+-  const lines: string[] = [];
+-  const sourceText = buildRunErrorDisplayText(input);
+-  if (sourceText) {
+-    lines.push(sourceText, '');
+-  }
+-
+-  lines.push(
+-    'Shinrai Design run diagnostics',
+-    `trace_id: ${input.traceId ?? 'n/a'}`,
+-    `run_id: ${input.traceId ?? 'n/a'}`,
+-    `error_code: ${input.errorCode ?? 'n/a'}`,
+-    `project_id: ${input.projectId ?? 'n/a'}`,
+-    `conversation_id: ${input.conversationId ?? 'n/a'}`,
+-    `assistant_message_id: ${input.assistantMessageId ?? 'n/a'}`,
+-    `agent: ${input.agentId === 'grok-build' ? 'Shinrai Build' : input.agentId ?? 'n/a'}`,
+-  );
+-
+-  return lines.join('\n');
+-}
+-
+ function filterConversations(
+   conversations: Conversation[],
+   query: string,
+diff --git a/apps/web/src/lib/shinrai-run-errors.ts b/apps/web/src/lib/shinrai-run-errors.ts
+new file mode 100644
+index 0000000..a20d256
+--- /dev/null
++++ b/apps/web/src/lib/shinrai-run-errors.ts
+@@ -0,0 +1,141 @@
++export interface RunErrorDiagnosticInput {
++  message: string;
++  rawMessage?: string | null;
++  errorCode?: string;
++  traceId?: string;
++  projectId?: string | null;
++  conversationId?: string | null;
++  assistantMessageId?: string;
++  agentId?: string;
++}
++
++const ANSI_ESCAPE_PATTERN = /\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/gu;
++const DIAGNOSTIC_FIELD_PATTERN = /^\s*([a-z_]+):\s*(.+?)\s*$/u;
++const DIAGNOSTIC_FIELDS = new Set([
++  'trace_id',
++  'run_id',
++  'error_code',
++  'project_id',
++  'conversation_id',
++  'assistant_message_id',
++  'agent_id',
++]);
++
++export function cleanRunErrorText(value: string | null | undefined): string {
++  return String(value ?? '')
++    .replace(ANSI_ESCAPE_PATTERN, '')
++    .replaceAll('Open Design run error diagnostics', 'Shinrai Build run diagnostics')
++    .replaceAll('Open Design', 'Shinrai Design')
++    .replace(/[ \t]+\n/gu, '\n')
++    .replace(/\n{3,}/gu, '\n\n')
++    .trim();
++}
++
++function extractToolOutputFailureName(value: string): string | null {
++  if (!/\btool_output_error\b/u.test(value)) return null;
++  const match = value.match(/\beffective_tool_name\s*=\s*"([^"]+)"/u)
++    ?? value.match(/\btool_name\s*=\s*"([^"]+)"/u);
++  const tool = match?.[1]?.trim();
++  return tool && /^[a-z0-9_:-]{3,160}$/iu.test(tool) ? tool : null;
++}
++
++export function summarizeRunErrorForDisplay(value: string | null | undefined): string | null {
++  const cleaned = cleanRunErrorText(value);
++  if (!cleaned) return null;
++  const failedTool = extractToolOutputFailureName(cleaned);
++  if (failedTool) {
++    return `Shinrai Build tool output failed (${failedTool}). The run stopped before a verified result could be produced.`;
++  }
++  if (/\bAGENT_EXECUTION_FAILED\b/u.test(cleaned)) {
++    return 'Shinrai Build execution failed before a verified result could be produced.';
++  }
++  return cleaned;
++}
++
++export function buildRunErrorDisplayText(input: Pick<RunErrorDiagnosticInput, 'message' | 'rawMessage' | 'agentId'>): string {
++  return summarizeRunErrorForDisplay(input.rawMessage?.trim() || input.message.trim())
++    ?? input.message.trim();
++}
++
++function summarizeRunErrorSourceForDiagnostics(rawMessage: string | null | undefined, displayMessage: string): string {
++  const raw = cleanRunErrorText(rawMessage);
++  const display = cleanRunErrorText(displayMessage);
++  const source = raw || display;
++  const failedTool = extractToolOutputFailureName(source);
++  if (failedTool) {
++    return `Shinrai Build tool output failed (${failedTool}). The run stopped before a verified result could be produced.`;
++  }
++  if (/\bAGENT_EXECUTION_FAILED\b/u.test(source)) {
++    return 'Shinrai Build execution failed before a verified result could be produced.';
++  }
++  return source;
++}
++
++export function buildRunErrorDiagnosticText(input: RunErrorDiagnosticInput): string {
++  const lines: string[] = [];
++  const sourceText = summarizeRunErrorSourceForDiagnostics(input.rawMessage, input.message);
++  if (sourceText) {
++    lines.push(sourceText, '');
++  }
++
++  lines.push(
++    'Shinrai Build run diagnostics',
++    `trace_id: ${input.traceId ?? 'n/a'}`,
++    `run_id: ${input.traceId ?? 'n/a'}`,
++    `error_code: ${input.errorCode ?? 'n/a'}`,
++    `project_id: ${input.projectId ?? 'n/a'}`,
++    `conversation_id: ${input.conversationId ?? 'n/a'}`,
++    `assistant_message_id: ${input.assistantMessageId ?? 'n/a'}`,
++    `agent_id: ${input.agentId ?? 'n/a'}`,
++  );
++
++  return lines.join('\n');
++}
++
++function looksLikeRunFailureContent(value: string): boolean {
++  return (
++    /\btool_output_error\b/u.test(value) ||
++    /\bAGENT_EXECUTION_FAILED\b/u.test(value) ||
++    /\bShinrai Build run diagnostics\b/u.test(value) ||
++    /\bOpen Design run error diagnostics\b/u.test(value)
++  );
++}
++
++function diagnosticFieldsFromText(value: string): Partial<RunErrorDiagnosticInput> {
++  const fields: Partial<RunErrorDiagnosticInput> = {};
++  for (const line of value.split(/\r?\n/u)) {
++    const match = line.match(DIAGNOSTIC_FIELD_PATTERN);
++    if (!match) continue;
++    const key = match[1];
++    const raw = match[2]?.trim();
++    if (!key || !raw || !DIAGNOSTIC_FIELDS.has(key)) continue;
++    if (key === 'trace_id' || key === 'run_id') fields.traceId ??= raw;
++    else if (key === 'error_code') fields.errorCode = raw;
++    else if (key === 'project_id') fields.projectId = raw;
++    else if (key === 'conversation_id') fields.conversationId = raw;
++    else if (key === 'assistant_message_id') fields.assistantMessageId = raw;
++    else if (key === 'agent_id') fields.agentId = raw;
++  }
++  return fields;
++}
++
++export function sanitizeAssistantRunFailureContent(value: string | null | undefined): string {
++  const cleaned = cleanRunErrorText(value);
++  if (!cleaned || !looksLikeRunFailureContent(cleaned)) return cleaned;
++  if (
++    cleaned.startsWith('Task failed') &&
++    /\bShinrai Build run diagnostics\b/u.test(cleaned) &&
++    !/\btool_output_error\b/u.test(cleaned)
++  ) {
++    return cleaned;
++  }
++  const summary = summarizeRunErrorForDisplay(cleaned)
++    ?? 'Shinrai Build execution failed before a verified result could be produced.';
++  const fields = diagnosticFieldsFromText(cleaned);
++  const diagnostic = buildRunErrorDiagnosticText({
++    message: summary,
++    rawMessage: cleaned,
++    ...fields,
++  });
++  return `Task failed\n\n${diagnostic}`;
++}
+diff --git a/apps/web/tests/components/AssistantMessage.test.tsx b/apps/web/tests/components/AssistantMessage.test.tsx
+index fd57225..d97f144 100644
+--- a/apps/web/tests/components/AssistantMessage.test.tsx
++++ b/apps/web/tests/components/AssistantMessage.test.tsx
+@@ -101,6 +101,62 @@ describe('AssistantMessage feedback gate', () => {
+     }
+   });
+ 
++  it('sanitizes persisted Shinrai Build failure content in the message body and copied markdown', async () => {
++    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
++    const writeText = vi.fn().mockResolvedValue(undefined);
++    Object.defineProperty(navigator, 'clipboard', {
++      configurable: true,
++      value: {
++        writeText,
++      },
++    });
++    try {
++      const raw =
++        'Task failed\n\n' +
++        '\u001b[2m2026-07-17T16:02:14Z\u001b[0m \u001b[31mERROR\u001b[0m tool_error: tool_output_error effective_tool_name="shinrai_factory_review__reconstruct_drawing_review" model_id="shinrai-genius" error_kind="tool_output_error"\n\n' +
++        'Open Design run error diagnostics\n' +
++        'trace_id: run-abc\n' +
++        'project_id: project-1\n' +
++        'conversation_id: conv-1\n' +
++        'assistant_message_id: assistant-1\n' +
++        'agent_id: grok-build';
++      const message = baseMessage({
++        content: raw,
++        runStatus: 'failed',
++        events: [],
++      });
++      render(
++        <AssistantMessage
++          message={message}
++          streaming={false}
++          projectId="proj-1"
++        />,
++      );
++
++      expect(screen.getAllByText(/Shinrai Build tool output failed/u).length).toBeGreaterThan(0);
++      expect(screen.queryByText(/Open Design/u)).toBeNull();
++      expect(screen.queryByText(/tool_error:/u)).toBeNull();
++
++      fireEvent.click(screen.getByRole('button', { name: 'Copy response markdown' }));
++
++      await waitFor(() => {
++        expect(writeText).toHaveBeenCalledTimes(1);
++      });
++      const copied = writeText.mock.calls[0]?.[0] ?? '';
++      expect(copied).toContain('Shinrai Build run diagnostics');
++      expect(copied).toContain('trace_id: run-abc');
++      expect(copied).not.toContain('Open Design');
++      expect(copied).not.toContain('tool_error:');
++      expect(copied).not.toContain('\u001b[');
++    } finally {
++      if (originalClipboard) {
++        Object.defineProperty(navigator, 'clipboard', originalClipboard);
++      } else {
++        delete (navigator as { clipboard?: Clipboard }).clipboard;
++      }
++    }
++  });
++
+   it('calls the fork handler from completed assistant turns', () => {
+     const onForkFromMessage = vi.fn();
+     render(
+diff --git a/apps/web/tests/components/ChatPane.streaming.test.tsx b/apps/web/tests/components/ChatPane.streaming.test.tsx
+index b23a4f6..936a0e2 100644
+--- a/apps/web/tests/components/ChatPane.streaming.test.tsx
++++ b/apps/web/tests/components/ChatPane.streaming.test.tsx
+@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
+ import { forwardRef, useImperativeHandle } from 'react';
+ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+ 
+-import { ChatPane, buildRunErrorDiagnosticText, buildRunErrorDisplayText, retryableAssistantMessage } from '../../src/components/ChatPane';
++import { ChatPane, buildRunErrorDiagnosticText, buildRunErrorDisplayText, retryableAssistantMessage, summarizeRunErrorForDisplay } from '../../src/components/ChatPane';
+ import { DESIGN_SYSTEM_WORKSPACE_PROMPT_PREFIX } from '../../src/design-system-auto-prompt';
+ import { readExpandedIndexCss } from '../helpers/read-expanded-css';
+ import type { ChatMessage, Conversation, ProjectMetadata } from '../../src/types';
+@@ -364,9 +364,9 @@ describe('ChatPane streaming state', () => {
+     expect(copied).toContain('error_code: AGENT_EXECUTION_FAILED');
+     expect(copied).toContain('project_id: project-1');
+     expect(copied).toContain('conversation_id: conv-1');
+-    expect(copied).toMatch(/^Shinrai Build stopped safely before completing this task\./);
+-    expect(copied).toContain('Shinrai Design run diagnostics');
+-    expect(copied).not.toContain('json-rpc');
++    expect(copied).toMatch(/^Shinrai Build tool output failed/);
++    expect(copied).toContain('Shinrai Build run diagnostics');
++    expect(copied).not.toContain('tool_error:');
+     expect(copied).not.toContain('raw_error:');
+     expect(copied).not.toContain('\nerror:\n');
+   });
+@@ -383,9 +383,9 @@ describe('ChatPane streaming state', () => {
+       agentId: 'amr',
+     });
+ 
+-    expect(text).toMatch(/^Shinrai Build stopped safely before completing this task\./);
+-    expect(text).toContain('Shinrai Design run diagnostics');
+-    expect(text).not.toContain('json-rpc');
++    expect(text).toMatch(/^Shinrai Build tool output failed/);
++    expect(text).toContain('Shinrai Build run diagnostics');
++    expect(text).not.toContain('tool_error:');
+     expect(text).not.toContain('raw_error:');
+     expect(text).toContain('error_code: UPSTREAM_UNAVAILABLE');
+     expect(text).not.toContain('\nerror:\n');
+@@ -409,7 +409,13 @@ describe('ChatPane streaming state', () => {
+     expect(text).not.toContain('\nerror:\n');
+   });
+ 
+-  it('removes terminal control codes and vendor agent ids from Factory diagnostics', () => {
++  it('summarizes Shinrai Build tool-output failures consistently', () => {
++    expect(summarizeRunErrorForDisplay('ERROR tool_error: tool_output_error effective_tool_name="shinrai_factory_review__reconstruct_drawing_review"')).toBe(
++      'Shinrai Build tool output failed (shinrai_factory_review__reconstruct_drawing_review). The run stopped before a verified result could be produced.',
++    );
++  });
++
++  it('removes terminal control codes and raw tool logs from Factory diagnostics', () => {
+     const display = buildRunErrorDisplayText({
+       message: 'Task failed',
+       rawMessage: '\u001b[31mERROR\u001b[0m tool_error: tool_output_error session_id=private',
+@@ -426,10 +432,10 @@ describe('ChatPane streaming state', () => {
+       agentId: 'grok-build',
+     });
+ 
+-    expect(display).toMatch(/^Shinrai Build stopped safely before completing this task\./);
+-    expect(display).not.toMatch(/\u001b|\[31m|tool_output_error|session_id|grok-build|Open Design/u);
+-    expect(text).toContain('agent: Shinrai Build');
+-    expect(text).not.toMatch(/\u001b|tool_output_error|session_id|grok-build|Open Design/u);
++    expect(display).toMatch(/^Shinrai Build tool output failed/);
++    expect(display).not.toMatch(/\u001b|\[31m|tool_error:|session_id|Open Design/u);
++    expect(text).toContain('agent_id: grok-build');
++    expect(text).not.toMatch(/\u001b|tool_error:|session_id|Open Design/u);
+   });
+ 
+   it('renders user turns with the chat bubble styling hook', () => {

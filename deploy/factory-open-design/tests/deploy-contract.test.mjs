@@ -39,6 +39,7 @@ const editionPatches = [
   "0019-factory-shinrai-provenance.patch",
   "0020-factory-grok-build-only.patch",
   "0021-factory-agent-experience.patch",
+  "0022-factory-shinrai-error-sanitizer.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -117,12 +118,19 @@ test("Factory presents bounded Shinrai Build progress and safe diagnostics", () 
     join(repoRoot, "deploy", "factory-open-design", "patches", "0021-factory-agent-experience.patch"),
     "utf8",
   );
+  const errorSanitizerPatch = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "patches", "0022-factory-shinrai-error-sanitizer.patch"),
+    "utf8",
+  );
   assert.match(agentExperiencePatch, /showDetails=\{!SHINRAI_FACTORY_EDITION\}/u);
   assert.match(agentExperiencePatch, /Shinrai Build work trace/u);
   assert.match(agentExperiencePatch, /buildShinraiWorkTrace/u);
   assert.match(agentExperiencePatch, /Research.+Deep Think.+Plan.+Act.+Verify.+Fix/su);
   assert.match(agentExperiencePatch, /No external write authority granted/u);
   assert.match(agentExperiencePatch, /available_commands_update/u);
+  assert.match(errorSanitizerPatch, /sanitizeAssistantRunFailureContent/u);
+  assert.match(errorSanitizerPatch, /Shinrai Build run diagnostics/u);
+  assert.match(errorSanitizerPatch, /Shinrai Build tool output failed/u);
   assert.match(agentExperiencePatch, /^\+\s+'Shinrai Design run diagnostics'/mu);
   assert.match(agentExperiencePatch, /^\+\s+`agent: \$\{input\.agentId === 'grok-build' \? 'Shinrai Build'/mu);
   assert.match(agentExperiencePatch, /No approval, release, or external write was executed/u);
@@ -333,6 +341,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0017-factory-direct-artifact-url-routing\.patch/u);
   assert.match(deployScript, /0020-factory-grok-build-only\.patch/u);
   assert.match(deployScript, /0021-factory-agent-experience\.patch/u);
+  assert.match(deployScript, /0022-factory-shinrai-error-sanitizer\.patch/u);
   assert.doesNotMatch(deployScript, /qwen35-9b-vision/u);
   assert.match(editionPatch, /model\.id === 'shinrai\/shinrai-genius'/u);
   assert.match(editionPatch, /model: 'shinrai\/shinrai-genius'/u);
@@ -526,7 +535,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(
@@ -625,6 +634,10 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
       join(reconstruction, "apps", "web", "src", "components", "AssistantMessage.tsx"),
       "utf8",
     );
+    const runErrors = readFileSync(
+      join(reconstruction, "apps", "web", "src", "lib", "shinrai-run-errors.ts"),
+      "utf8",
+    );
     const fileWorkspace = readFileSync(
       join(reconstruction, "apps", "web", "src", "components", "FileWorkspace.tsx"),
       "utf8",
@@ -654,6 +667,11 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
     assert.match(app, /model: 'shinrai-genius'/u);
     assert.doesNotMatch(app, /FACTORY_FALLBACK_AGENT_ID|agentModels\?\.opencode/u);
     assert.match(assistantMessage, /<ShinraiBuiltBy surface="assistant-response" \/>/u);
+    assert.match(assistantMessage, /sanitizeAssistantRunFailureContent\(message\.content\)/u);
+    assert.match(assistantMessage, /message\.events!\.map\(sanitizeAgentEventForDisplay\)/u);
+    assert.match(runErrors, /Shinrai Build run diagnostics/u);
+    assert.match(runErrors, /Shinrai Build tool output failed/u);
+    assert.doesNotMatch(runErrors, /Shinrai Design run diagnostics/u);
     assert.match(fileWorkspace, /fetchProjectFileVersions\(projectId, fileName\)/u);
     assert.match(fileWorkspace, /result\?\.versions \?\? null/u);
     assert.match(fileWorkspace, /lookupKey === activeFileProvenanceKey/u);
