@@ -364,6 +364,20 @@ test("filesystem inventory rejects symlinks and non-file credential surfaces", a
   await assert.rejects(snapshotFilesystemResource("credentials", { product: "corporate", role: "credential", path: credentialDirectory }), /one regular file/u);
 });
 
+test("filesystem inventory supports internal symlinks only for legacy application-source trees", async (t) => {
+  const root = await temporaryRoot("shinrai-retirement-source-symlink-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = join(root, "legacy", "core", "source", "hermes-venv");
+  await mkdir(join(source, "bin"), { recursive: true });
+  await writeFile(join(source, "bin", "python-real"), "PYTHON BYTES", "utf8");
+  await symlink("python-real", join(source, "bin", "python"));
+  const snapshot = await snapshotFilesystemResource("paths", { product: "shared", role: "application_source", path: source });
+  assert.equal(snapshot.file_count, 2);
+  assert.equal(snapshot.byte_count, Buffer.byteLength("PYTHON BYTESpython-real"));
+  assert.match(snapshot.inventory_hash, /^sha256:[a-f0-9]{64}$/u);
+  assert.doesNotMatch(JSON.stringify(snapshot), /python-real|PYTHON BYTES|bin\/python/u);
+});
+
 test("inventory contains only resource identities, aggregate counts, and cryptographic hashes", async (t) => {
   const value = await scenario(t);
   assert.deepEqual(Object.keys(value.inventory).sort(), [

@@ -1,7 +1,7 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { execFile as execFileCallback } from "node:child_process";
 import { constants, createReadStream } from "node:fs";
-import { lstat, mkdir, open, readdir } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readlink } from "node:fs/promises";
 import { promisify } from "node:util";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -238,7 +238,16 @@ async function assertNoSymlinkComponents(path) {
   }
 }
 
-async function walkFiles(root) {
+async function symlinkDigest(path) {
+  const target = await readlink(path);
+  const bytes = Buffer.byteLength(target, "utf8");
+  return {
+    bytes,
+    sha256: sha256(`symlink:${target}`),
+  };
+}
+
+async function walkFiles(root, { allowSymlinks = false } = {}) {
   await assertNoSymlinkComponents(root);
   let metadata;
   try { metadata = await lstat(root); } catch (error) {
@@ -249,7 +258,12 @@ async function walkFiles(root) {
   const entries = [];
   const visit = async (path, relativePath) => {
     const current = await lstat(path);
-    invariant(!current.isSymbolicLink(), `inventory path contains a symlink: ${path}`);
+    if (current.isSymbolicLink()) {
+      invariant(allowSymlinks, `inventory path contains a symlink: ${path}`);
+      const digest = await symlinkDigest(path);
+      entries.push({ path: relativePath || ".", ...digest });
+      return;
+    }
     if (current.isDirectory()) {
       const children = await readdir(path, { withFileTypes: true });
       children.sort((left, right) => left.name.localeCompare(right.name, "en"));
@@ -303,7 +317,8 @@ function sqliteRowCount(path) {
 export async function snapshotFilesystemResource(category, target) {
   invariant(FILE_CATEGORIES.has(category), "filesystem snapshot category is invalid");
   if (category !== "databases") {
-    const walked = await walkFiles(target.path);
+    const allowSymlinks = category === "paths" && target.role === "application_source";
+    const walked = await walkFiles(target.path, { allowSymlinks });
     if (category === "credentials" && walked.present) {
       invariant(walked.entries.length === 1 && walked.entries[0].path === ".", "credential inventory entry must be one regular file");
     }
