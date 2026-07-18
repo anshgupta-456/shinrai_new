@@ -1,0 +1,232 @@
+diff --git a/apps/web/src/components/FactoryHomeView.module.css b/apps/web/src/components/FactoryHomeView.module.css
+index a5829e0..0f924f0 100644
+--- a/apps/web/src/components/FactoryHomeView.module.css
++++ b/apps/web/src/components/FactoryHomeView.module.css
+@@ -67,6 +67,90 @@
+   box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 14%, transparent);
+ }
+ 
++.agentRail {
++  margin-top: 18px;
++  border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
++  border-radius: 12px;
++  background:
++    radial-gradient(circle at top left, color-mix(in srgb, var(--accent) 13%, transparent), transparent 38%),
++    color-mix(in srgb, var(--bg-panel) 94%, var(--bg));
++  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.16);
++  overflow: hidden;
++}
++
++.agentRailHeader {
++  min-height: 58px;
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 16px;
++  padding: 14px 18px;
++  border-bottom: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border));
++}
++
++.agentRailHeader strong {
++  display: block;
++  margin-top: 3px;
++  color: var(--text-strong);
++  font-size: 14px;
++  font-weight: 700;
++}
++
++.agentRailEyebrow,
++.agentProvenance {
++  color: var(--accent);
++  font-size: 11px;
++  font-weight: 800;
++  letter-spacing: 0;
++}
++
++.agentProvenance {
++  color: var(--text-muted);
++  white-space: nowrap;
++}
++
++.agentPhaseGrid {
++  display: grid;
++  grid-template-columns: repeat(6, minmax(0, 1fr));
++}
++
++.agentPhase {
++  min-width: 0;
++  display: grid;
++  grid-template-columns: auto 1fr;
++  gap: 3px 8px;
++  padding: 12px 14px;
++  border-right: 1px solid color-mix(in srgb, var(--accent) 14%, var(--border));
++}
++
++.agentPhase:last-child {
++  border-right: 0;
++}
++
++.agentPhaseDot {
++  width: 8px;
++  height: 8px;
++  margin-top: 5px;
++  border-radius: 999px;
++  background: var(--accent);
++  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent);
++}
++
++.agentPhaseName {
++  min-width: 0;
++  color: var(--text-strong);
++  font-size: 12px;
++  font-weight: 800;
++}
++
++.agentPhaseDetail {
++  grid-column: 2;
++  min-width: 0;
++  color: var(--text-muted);
++  font-size: 11px;
++  line-height: 1.35;
++}
++
+ .workbench {
+   margin: 28px 0 34px;
+   border: 1px solid var(--border);
+@@ -262,6 +346,28 @@
+     justify-content: space-between;
+   }
+ 
++  .agentRailHeader {
++    align-items: flex-start;
++    flex-direction: column;
++  }
++
++  .agentPhaseGrid {
++    grid-template-columns: repeat(2, minmax(0, 1fr));
++  }
++
++  .agentPhase {
++    border-right: 1px solid color-mix(in srgb, var(--accent) 14%, var(--border));
++    border-bottom: 1px solid color-mix(in srgb, var(--accent) 14%, var(--border));
++  }
++
++  .agentPhase:nth-child(2n) {
++    border-right: 0;
++  }
++
++  .agentPhase:nth-last-child(-n + 2) {
++    border-bottom: 0;
++  }
++
+   .workflowTabs {
+     grid-template-columns: repeat(2, minmax(0, 1fr));
+   }
+@@ -283,6 +389,21 @@
+ }
+ 
+ @media (max-width: 520px) {
++  .agentPhaseGrid {
++    grid-template-columns: 1fr;
++  }
++
++  .agentPhase,
++  .agentPhase:nth-child(2n),
++  .agentPhase:nth-last-child(-n + 2) {
++    border-right: 0;
++    border-bottom: 1px solid color-mix(in srgb, var(--accent) 14%, var(--border));
++  }
++
++  .agentPhase:last-child {
++    border-bottom: 0;
++  }
++
+   .workflowTabs {
+     grid-template-columns: 1fr;
+   }
+diff --git a/apps/web/src/components/FactoryHomeView.tsx b/apps/web/src/components/FactoryHomeView.tsx
+index 2f562e0..cb41f02 100644
+--- a/apps/web/src/components/FactoryHomeView.tsx
++++ b/apps/web/src/components/FactoryHomeView.tsx
+@@ -75,6 +75,33 @@ export const FACTORY_WORKFLOWS: readonly FactoryWorkflow[] = [
+   },
+ ];
+ 
++const FACTORY_AGENT_PHASES = [
++  {
++    phase: { en: 'Research', ja: '調査' },
++    detail: { en: 'Read drawings, files, memory, and boundaries', ja: '図面・ファイル・記憶・境界を確認' },
++  },
++  {
++    phase: { en: 'Deep Think', ja: '深考' },
++    detail: { en: 'Check evidence, risk, and approval scope', ja: '根拠・リスク・承認範囲を検証' },
++  },
++  {
++    phase: { en: 'Plan', ja: '計画' },
++    detail: { en: 'Select one declared Factory skill', ja: '宣言済みFactoryスキルを1つ選択' },
++  },
++  {
++    phase: { en: 'Act', ja: '実行' },
++    detail: { en: 'Use bounded Shinrai tools only', ja: '制限済みShinraiツールのみ使用' },
++  },
++  {
++    phase: { en: 'Verify', ja: '検証' },
++    detail: { en: 'Prove result, citation, and model contract', ja: '結果・引用・モデル契約を証明' },
++  },
++  {
++    phase: { en: 'Fix', ja: '修正' },
++    detail: { en: 'Repair safely before trusting output', ja: '信頼前に安全に修正' },
++  },
++] as const;
++
+ interface Props {
+   projects: Project[];
+   projectsLoading?: boolean;
+@@ -258,6 +285,25 @@ export function FactoryHomeView({
+         </div>
+       </header>
+ 
++      <section className={styles.agentRail} aria-label={language === 'ja' ? 'Shinrai Build エージェントプロファイル' : 'Shinrai Build agent profile'}>
++        <div className={styles.agentRailHeader}>
++          <div>
++            <span className={styles.agentRailEyebrow}>Shinrai Build</span>
++            <strong>shinrai-genius · Shinrai Build ACP</strong>
++          </div>
++          <span className={styles.agentProvenance} data-shinrai-provenance="product-chrome">Built by Shinrai</span>
++        </div>
++        <div className={styles.agentPhaseGrid} aria-label={language === 'ja' ? '実行ループ' : 'Execution loop'}>
++          {FACTORY_AGENT_PHASES.map((item) => (
++            <div className={styles.agentPhase} key={item.phase.en}>
++              <span className={styles.agentPhaseDot} aria-hidden />
++              <span className={styles.agentPhaseName}>{item.phase[language]}</span>
++              <span className={styles.agentPhaseDetail}>{item.detail[language]}</span>
++            </div>
++          ))}
++        </div>
++      </section>
++
+       <section className={styles.workbench} aria-label={language === 'ja' ? '設計ジョブ作成' : 'Create design job'}>
+         <div className={styles.workflowTabs} role="tablist" aria-label={language === 'ja' ? 'ワークフロー' : 'Workflow'}>
+           {FACTORY_WORKFLOWS.map((item) => (
+diff --git a/apps/web/tests/components/FactoryHomeView.test.tsx b/apps/web/tests/components/FactoryHomeView.test.tsx
+index bc39304..ddf3ddc 100644
+--- a/apps/web/tests/components/FactoryHomeView.test.tsx
++++ b/apps/web/tests/components/FactoryHomeView.test.tsx
+@@ -43,6 +43,17 @@ describe('FactoryHomeView', () => {
+     expect(screen.queryByText('Slide deck')).not.toBeInTheDocument();
+   });
+ 
++  it('shows the shared Shinrai Build work-loop identity on the Factory home surface', () => {
++    renderHome();
++
++    expect(screen.getByLabelText('Shinrai Build agent profile')).toBeVisible();
++    expect(screen.getByText('shinrai-genius · Shinrai Build ACP')).toBeVisible();
++    expect(screen.getByText('Built by Shinrai')).toBeVisible();
++    for (const phase of ['Research', 'Deep Think', 'Plan', 'Act', 'Verify', 'Fix']) {
++      expect(screen.getByText(phase)).toBeVisible();
++    }
++  });
++
+   it('imports a configured corpus PDF into a prepared Factory project', async () => {
+     const fetchMock = vi.fn()
+       .mockResolvedValueOnce(Response.json({ files: [{

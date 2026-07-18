@@ -40,6 +40,7 @@ const editionPatches = [
   "0020-factory-grok-build-only.patch",
   "0021-factory-agent-experience.patch",
   "0022-factory-shinrai-error-sanitizer.patch",
+  "0023-factory-home-agent-rail.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -122,6 +123,10 @@ test("Factory presents bounded Shinrai Build progress and safe diagnostics", () 
     join(repoRoot, "deploy", "factory-open-design", "patches", "0022-factory-shinrai-error-sanitizer.patch"),
     "utf8",
   );
+  const homeAgentRailPatch = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "patches", "0023-factory-home-agent-rail.patch"),
+    "utf8",
+  );
   assert.match(agentExperiencePatch, /showDetails=\{!SHINRAI_FACTORY_EDITION\}/u);
   assert.match(agentExperiencePatch, /Shinrai Build work trace/u);
   assert.match(agentExperiencePatch, /buildShinraiWorkTrace/u);
@@ -137,6 +142,11 @@ test("Factory presents bounded Shinrai Build progress and safe diagnostics", () 
   assert.match(agentExperiencePatch, /selected tool step/u);
   assert.match(agentExperiencePatch, /text=\{SHINRAI_FACTORY_EDITION/u);
   assert.match(agentExperiencePatch, /AGENT_EXECUTION_FAILED/u);
+  assert.match(homeAgentRailPatch, /Shinrai Build agent profile/u);
+  assert.match(homeAgentRailPatch, /shinrai-genius · Shinrai Build ACP/u);
+  assert.match(homeAgentRailPatch, /Built by Shinrai/u);
+  assert.match(homeAgentRailPatch, /Research.+Deep Think.+Plan.+Act.+Verify.+Fix/su);
+  assert.match(homeAgentRailPatch, /Use bounded Shinrai tools only/u);
   assert.doesNotMatch(agentExperiencePatch, /^\+.*Open Design run error diagnostics/mu);
   assert.doesNotMatch(agentExperiencePatch, /^\+.*agent_id:/mu);
 });
@@ -342,6 +352,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0020-factory-grok-build-only\.patch/u);
   assert.match(deployScript, /0021-factory-agent-experience\.patch/u);
   assert.match(deployScript, /0022-factory-shinrai-error-sanitizer\.patch/u);
+  assert.match(deployScript, /0023-factory-home-agent-rail\.patch/u);
   assert.doesNotMatch(deployScript, /qwen35-9b-vision/u);
   assert.match(editionPatch, /model\.id === 'shinrai\/shinrai-genius'/u);
   assert.match(editionPatch, /model: 'shinrai\/shinrai-genius'/u);
@@ -535,7 +546,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(
