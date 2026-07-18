@@ -434,6 +434,79 @@ wait_container_model_alias() {
   die "$label did not expose approved model alias $alias"
 }
 
+seed_corporate_demo_calendar() {
+  local container="$1"
+  log "seeding candidate-only Corporate demo calendar"
+  docker exec \
+    -e SHINRAI_DEMO_TENANT=demo-corporate \
+    -e SHINRAI_DEMO_CALENDAR_ACCOUNT_ID=shinrai-demo-calendar \
+    -e SHINRAI_DEMO_CALENDAR_ID=calendar-shinrai-demo-work \
+    "$container" node --input-type=module - <<'SEED_JS' >/dev/null
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { CommunicationStore } from "/opt/shinrai-communications/src/store.mjs";
+import { CredentialVault } from "/opt/shinrai-communications/src/security.mjs";
+
+const tenant = process.env.SHINRAI_DEMO_TENANT;
+const accountId = process.env.SHINRAI_DEMO_CALENDAR_ACCOUNT_ID;
+const calendarId = process.env.SHINRAI_DEMO_CALENDAR_ID;
+if (tenant !== "demo-corporate") throw new Error("demo calendar seed is restricted to Corporate demo tenant");
+if (!/^[A-Za-z0-9_-]{1,128}$/u.test(accountId ?? "")) throw new Error("invalid demo calendar account id");
+if (!/^[A-Za-z0-9_.:@-]{1,256}$/u.test(calendarId ?? "")) throw new Error("invalid demo calendar id");
+
+const dbPath = process.env.SHINRAI_COMMUNICATION_DB ?? "/var/lib/shinrai-communications/communications.db";
+const keyPath = process.env.SHINRAI_CONNECTOR_CREDENTIAL_KEY_FILE ?? "/run/secrets/connector_credential_key";
+const encodedCredentialKey = readFileSync(keyPath);
+const credentialKey = encodedCredentialKey.length === 32 ? encodedCredentialKey : Buffer.from(encodedCredentialKey.toString("utf8").trim(), "base64");
+const vault = new CredentialVault(credentialKey);
+const store = new CommunicationStore(dbPath);
+
+const baseUrl = "https://shinrai.shristyverse.com/caldav-demo/";
+const collectionUrl = new URL("calendars/demo/work/", baseUrl).toString();
+const encrypted = vault.encrypt({
+  url: baseUrl,
+  username: "shinrai-demo-calendar",
+  password: `candidate-demo-${randomUUID()}`
+}, { tenant, account_id: accountId });
+
+store.saveAccount("calendar", tenant, {
+  id: accountId,
+  label: "Shinrai Demo Calendar",
+  encrypted_credentials: encrypted
+});
+store.saveCalendarSnapshot(tenant, accountId, {
+  calendars: [{
+    id: calendarId,
+    account_id: accountId,
+    label: "Shinrai Demo Calendar",
+    remote_url: collectionUrl
+  }],
+  events: [{
+    id: "event-shinrai-demo-kickoff",
+    calendar_id: calendarId,
+    uid: "event-shinrai-demo-kickoff@shinrai.local",
+    title: "Shinrai Design acceptance kickoff",
+    description: "Candidate-only seeded event for Corporate Calendar UI, draft, conflict, and approval verification.",
+    location: "Shinrai WS",
+    starts_at: "2026-08-01T08:00:00.000Z",
+    ends_at: "2026-08-01T08:30:00.000Z",
+    timezone: "UTC",
+    all_day: false,
+    attendees: ["acceptance@example.com"],
+    remote_url: new URL("event-shinrai-demo-kickoff.ics", collectionUrl).toString(),
+    etag: "\"shinrai-demo-seed-1\""
+  }]
+});
+
+const calendars = store.listCalendars(tenant);
+const events = store.listEvents(tenant);
+if (!calendars.some((calendar) => calendar.id === calendarId) || !events.some((event) => event.calendar_id === calendarId)) {
+  throw new Error("Corporate demo calendar seed did not persist");
+}
+SEED_JS
+  log "candidate-only Corporate demo calendar is ready"
+}
+
 wait_host_json() {
   local url="$1" expected_json="$2" label="$3"
   for _ in $(seq 1 120); do
@@ -717,11 +790,14 @@ verify_compose_runtime_matrix "Education" education
 verify_compose_runtime_matrix "Platform" portal identity-seed
 
 corporate_edition_id="$(compose_container_id "Corporate" corporate edition)"
+corporate_communications_id="$(compose_container_id "Corporate" corporate communications)"
 corporate_meeting_id="$(compose_container_id "Corporate" corporate meeting)"
 education_edition_id="$(compose_container_id "Education" education edition)"
 portal_id="$(compose_container_id "Platform" portal portal)"
 identity_broker_id="$(compose_container_id "Platform" portal identity-device-broker)"
 factory_platform_edge_id="$(compose_container_id "Platform" portal factory-platform-edge-candidate)"
+
+seed_corporate_demo_calendar "$corporate_communications_id"
 
 model_alias="$(jq -er '.production.alias | select(. == "shinrai-genius")' "$MODEL_REGISTRY")"
 model_artifact_digest="$(jq -er '.production.artifact_digest | select(test("^sha256:[a-f0-9]{64}$"))' "$MODEL_REGISTRY")"

@@ -156,6 +156,21 @@ test("candidate readiness probes all product-critical native endpoints", () => {
   assert.match(source, /Education GBrain/u);
 });
 
+test("candidate seeds only a Corporate demo calendar without relaxing connector security", () => {
+  assert.match(source, /seed_corporate_demo_calendar\(\)/u);
+  assert.match(source, /compose_container_id "Corporate" corporate communications/u);
+  assert.match(source, /seed_corporate_demo_calendar "\$corporate_communications_id"/u);
+  assert.match(source, /SHINRAI_DEMO_TENANT=demo-corporate/u);
+  assert.match(source, /demo calendar seed is restricted to Corporate demo tenant/u);
+  assert.match(source, /\/opt\/shinrai-communications\/src\/store\.mjs/u);
+  assert.match(source, /\/opt\/shinrai-communications\/src\/security\.mjs/u);
+  assert.match(source, /store\.saveAccount\("calendar", tenant/u);
+  assert.match(source, /store\.saveCalendarSnapshot\(tenant, accountId/u);
+  assert.match(source, /candidate-only Corporate demo calendar is ready/u);
+  assert.doesNotMatch(source, /ODYSSEUS_ALLOW_PRIVATE_CALDAV|ALLOW_PRIVATE_CALDAV|allowPrivateCalDav|validateCalDavUrl.*127\.0\.0\.1|connector.*forbidden network.*true/iu);
+  assert.doesNotMatch(source, /calendar_event_create[\s\S]{0,160}execute|CalDAV write execution/u);
+});
+
 test("accepted Factory matrix fails closed on a wrong Compose project or service label", () => {
   const wrongProject = bashFixture(String.raw`
 docker() {
