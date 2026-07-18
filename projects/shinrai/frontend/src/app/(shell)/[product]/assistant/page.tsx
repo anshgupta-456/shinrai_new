@@ -2,6 +2,7 @@
 
 import { AgentThread, type TraceTurn } from "@/components/trace/AgentThread";
 import { ChatComposer } from "@/components/chat/ChatComposer";
+import { FACTORY_SAMPLE_SKETCHES, type FactorySampleSketch } from "@/lib/factorySampleSketches";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { toast } from "@/components/shell/Toast";
 import { SkeletonChatTurns } from "@/components/ui/Skeleton";
@@ -37,7 +38,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import {
-    Sparkles, ArrowUpRight, Zap, Wand2, Quote, History, Shield, Plus,
+    Sparkles, ArrowUpRight, Zap, Wand2, Quote, History, Shield, Plus, Paperclip,
 } from "lucide-react";
 import {
     SiGmail, SiGooglecalendar, SiGooglemeet, SiNotion, SiGoogledrive,
@@ -465,6 +466,44 @@ export default function AssistantPage() {
         <Wand2 key="i3" className="h-4 w-4 text-indigo-500" />,
     ];
 
+    /**
+     * Factory-only: attach one of the bundled example sketches (the verified
+     * handwritten-sketch corpus) exactly as if the user uploaded it — same
+     * ingest path as a manual attachment. Fail-soft: with no backend (prototype
+     * preview) it still drops a labelled reference into the composer so the
+     * sample is visibly "attached".
+     */
+    const attachSampleSketch = useCallback(
+        async (s: FactorySampleSketch) => {
+            const label = locale === "ja" ? s.title_ja : s.title_en;
+            try {
+                const res = await fetch(s.image);
+                if (!res.ok) throw new Error(`sample fetch ${res.status}`);
+                const blob = await res.blob();
+                const file = new File([blob], `${s.id}.png`, { type: "image/png" });
+                if (session) {
+                    const r = await ingestFileWithProgress(
+                        session.token,
+                        product,
+                        file,
+                        () => undefined,
+                    );
+                    setInput(
+                        (prev) =>
+                            `${prev}${prev ? " " : ""}[${messages.attached}: ${label} — ${r.chunks_indexed} ${messages.chunks}] `,
+                    );
+                    return;
+                }
+                throw new Error("no session");
+            } catch {
+                // Preview / no-backend fallback: reference the sample + its real OCR dims.
+                const dims = s.ocr_labels.length ? ` (${s.ocr_labels.join(", ")})` : "";
+                setInput((prev) => `${prev}${prev ? " " : ""}[${label}${dims}] `);
+            }
+        },
+        [locale, session, product, messages],
+    );
+
     return (
         // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
         <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
@@ -556,6 +595,44 @@ export default function AssistantPage() {
                                             {s.label}
                                         </button>
                                     ))}
+                                </div>
+                            )}
+                            {/* Factory only: attachable example sketches (the verified corpus). */}
+                            {product === "factory" && (
+                                <div className="mb-2">
+                                    <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                                        <Paperclip className="h-3 w-3" />
+                                        {locale === "ja" ? "サンプル図面を添付" : "Attach a sample sketch"}
+                                    </div>
+                                    <div className="flex gap-2 overflow-x-auto pb-1">
+                                        {FACTORY_SAMPLE_SKETCHES.map((s) => (
+                                            <button
+                                                key={s.id}
+                                                type="button"
+                                                disabled={busy}
+                                                onClick={() => void attachSampleSketch(s)}
+                                                title={s.ocr_labels.join(" · ")}
+                                                className="group flex shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-left shadow-sm transition hover:border-indigo-200 hover:shadow-md disabled:opacity-50"
+                                            >
+                                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                                <img
+                                                    src={s.image}
+                                                    alt=""
+                                                    className="h-9 w-9 shrink-0 rounded-lg border border-slate-100 object-cover"
+                                                />
+                                                <span className="min-w-0">
+                                                    <span className="block truncate text-xs font-medium text-slate-700">
+                                                        {locale === "ja" ? s.title_ja : s.title_en}
+                                                    </span>
+                                                    {s.ocr_labels[0] && (
+                                                        <span className="block truncate text-[10px] text-slate-400">
+                                                            {s.ocr_labels.slice(0, 2).join(" · ")}
+                                                        </span>
+                                                    )}
+                                                </span>
+                                            </button>
+                                        ))}
+                                    </div>
                                 </div>
                             )}
                             <ChatComposer
