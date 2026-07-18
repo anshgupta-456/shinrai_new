@@ -78,6 +78,7 @@ class FactoryAuthGatewayTests(unittest.TestCase):
             "FACTORY_AUTH_SESSION_SECONDS": "900",
         })
         gateway.AUTH = gateway.FactoryAuth()
+        self.password_file = password
         self.gateway = GatewayFixture()
         self.gateway.__enter__()
 
@@ -147,6 +148,36 @@ class FactoryAuthGatewayTests(unittest.TestCase):
                 gateway.FactoryAuth()
         finally:
             os.environ["FACTORY_AUTH_SIGNING_KEY_FILE"] = previous
+
+    def test_operator_password_file_rotation_revokes_old_sessions(self) -> None:
+        logged_in = self.request(
+            "/session", method="POST", origin="https://factory.example.test",
+            body={"email": "operator@example.test", "password": "correct horse battery staple"},
+        )
+        self.assertEqual(logged_in.status, HTTPStatus.OK)
+        old_cookie = logged_in.headers["Set-Cookie"].split(";", 1)[0]
+
+        self.password_file.write_text("new correct horse battery staple\n", encoding="utf-8")
+        gateway.AUTH = gateway.FactoryAuth()
+
+        self.assertEqual(self.request("/auth", cookie=old_cookie).code, HTTPStatus.UNAUTHORIZED)
+        self.assertEqual(
+            self.request(
+                "/session", method="POST", origin="https://factory.example.test",
+                body={"email": "operator@example.test", "password": "correct horse battery staple"},
+            ).code,
+            HTTPStatus.UNAUTHORIZED,
+        )
+        rotated = self.request(
+            "/session", method="POST", origin="https://factory.example.test",
+            body={"email": "operator@example.test", "password": "new correct horse battery staple"},
+        )
+        self.assertEqual(rotated.status, HTTPStatus.OK)
+        row = gateway.AUTH.db.execute(
+            "SELECT auth_version FROM principals WHERE email = ?",
+            ("operator@example.test",),
+        ).fetchone()
+        self.assertEqual(row["auth_version"], 2)
 
     def test_cad_approval_is_password_reconfirmed_hash_bound_and_immutable(self) -> None:
         login = self.request(

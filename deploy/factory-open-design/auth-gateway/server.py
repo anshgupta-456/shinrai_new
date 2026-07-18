@@ -117,6 +117,7 @@ class FactoryAuth:
         self._attempts: dict[str, list[float]] = {}
         database = self.data_dir / "factory-auth.sqlite3"
         self.db = sqlite3.connect(database, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
         self.db.execute("PRAGMA busy_timeout=5000")
@@ -178,7 +179,9 @@ class FactoryAuth:
                           SELECT RAISE(ABORT, '{table} records are immutable');
                         END"""
                 )
-            existing = self.db.execute("SELECT id FROM principals WHERE enabled = 1").fetchall()
+            existing = self.db.execute(
+                "SELECT id, email, password_salt, password_hash FROM principals WHERE enabled = 1",
+            ).fetchall()
             if not existing:
                 salt = secrets.token_bytes(32)
                 self.db.execute(
@@ -187,6 +190,21 @@ class FactoryAuth:
                 )
             elif len(existing) != 1:
                 raise RuntimeError("Factory auth requires exactly one active operator")
+            else:
+                principal = existing[0]
+                if _normalize_email(principal["email"]) != self.operator_email:
+                    raise RuntimeError("Factory auth active operator email differs from configured operator")
+                if not hmac.compare_digest(
+                    _password_hash(bootstrap_password, principal["password_salt"]),
+                    principal["password_hash"],
+                ):
+                    salt = secrets.token_bytes(32)
+                    self.db.execute(
+                        """UPDATE principals
+                           SET password_salt = ?, password_hash = ?, auth_version = auth_version + 1
+                           WHERE id = ?""",
+                        (salt, _password_hash(bootstrap_password, salt), principal["id"]),
+                    )
 
     def _rate_allowed(self, address: str) -> bool:
         now = time.monotonic()
