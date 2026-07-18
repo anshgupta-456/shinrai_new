@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { access, chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -11,6 +12,8 @@ const backup = join(root, "ops", "ws-shinrai-design-candidate-backup.sh");
 const restore = join(root, "ops", "ws-shinrai-design-candidate-restore-drill.sh");
 const contract = join(root, "ops", "lib", "shinrai-design-candidate-backup-contract.sh");
 const bootstrap = join(root, "ops", "ws-bootstrap.sh");
+const backupTmpRoot = existsSync("/private/tmp") ? "/private/tmp" : "/tmp";
+const restoreGenerationTmpRoot = resolve(tmpdir()) === "/tmp" ? "/var/tmp" : tmpdir();
 const rows = execFileSync("bash", [backup, "--print-contract"], {
   encoding: "utf8",
   env: { ...process.env, SHINRAI_WS_ROOT: root },
@@ -29,7 +32,11 @@ const protectedRows = execFileSync("bash", [backup, "--print-protected-contract"
 async function counters(directory) {
   const output = execFileSync("bash", [
     "-lc",
-    `find "$1" -type f -exec stat -f '%z' {} + | awk '{bytes += $1; files += 1} END {print files + 0, bytes + 0}'`,
+    `if stat -c %s "$1" >/dev/null 2>&1; then
+      find "$1" -type f -exec stat -c '%s' {} + | awk '{bytes += $1; files += 1} END {print files + 0, bytes + 0}'
+    else
+      find "$1" -type f -exec stat -f '%z' {} + | awk '{bytes += $1; files += 1} END {print files + 0, bytes + 0}'
+    fi`,
     "counter",
     directory,
   ], { encoding: "utf8" }).trim();
@@ -38,7 +45,8 @@ async function counters(directory) {
 }
 
 async function createGeneration({ corruptSqlite = false, omitRole = "", omitProtectedRole = "", unsafeLink = false } = {}) {
-  const temporary = await mkdtemp(join(tmpdir(), "shinrai-design-backup-test-"));
+  await mkdir(restoreGenerationTmpRoot, { recursive: true });
+  const temporary = await mkdtemp(join(restoreGenerationTmpRoot, "shinrai-design-backup-test-"));
   const stage = join(temporary, "stage");
   const generationId = "20260717T000000Z-4242";
   const generation = join(stage, "generations", generationId);
@@ -113,14 +121,15 @@ function runRestore(stage, extra = []) {
 }
 
 async function createProtectedFixture() {
-  const temporary = await mkdtemp("/private/tmp/shinrai-protected-paths-");
+  const temporary = await mkdtemp(join(backupTmpRoot, "shinrai-protected-paths-"));
   const approved = join(temporary, "approved");
   const bin = join(temporary, "bin");
   const candidateEnv = join(approved, "candidate.env");
+  const poisonPath = join(temporary, "shinrai-backup-must-not-source");
   await mkdir(approved);
   await mkdir(bin);
   await writeFile(join(bin, "docker"), "#!/bin/sh\n[ \"$1\" = volume ] && [ \"$2\" = ls ]\n", { mode: 0o755 });
-  const envLines = ["UNUSED_SHELL_PAYLOAD=$(touch /private/tmp/shinrai-backup-must-not-source)"];
+  const envLines = [`UNUSED_SHELL_PAYLOAD=$(touch ${poisonPath})`];
   const expected = [candidateEnv];
   for (const row of protectedRows.slice(1)) {
     const directory = row.ownerPolicy === "factory-service" ? join(approved, "factory-auth-secrets") : approved;
@@ -136,7 +145,7 @@ async function createProtectedFixture() {
   }
   await writeFile(candidateEnv, `${envLines.join("\n")}\n`);
   await chmod(candidateEnv, 0o600);
-  return { temporary, approved, bin, candidateEnv, expected };
+  return { temporary, approved, bin, candidateEnv, expected, poisonPath };
 }
 
 function runProtectedPaths(fixture) {
@@ -178,7 +187,7 @@ test("contract enumerates the exact 18-file recovery inventory", () => {
 });
 
 test("boundary helper fails closed on any partial 1-of-18 candidate state", async (t) => {
-  const temporary = await mkdtemp("/private/tmp/shinrai-boundary-partial-");
+  const temporary = await mkdtemp(join(backupTmpRoot, "shinrai-boundary-partial-"));
   t.after(() => rm(temporary, { recursive: true, force: true }));
   const docker = join(temporary, "docker");
   await writeFile(
@@ -195,7 +204,7 @@ test("boundary helper fails closed on any partial 1-of-18 candidate state", asyn
 });
 
 test("boundary helper never mistakes Docker access failure for an absent candidate", async (t) => {
-  const temporary = await mkdtemp("/private/tmp/shinrai-boundary-error-");
+  const temporary = await mkdtemp(join(backupTmpRoot, "shinrai-boundary-error-"));
   t.after(() => rm(temporary, { recursive: true, force: true }));
   await writeFile(join(temporary, "docker"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const result = spawnSync("bash", [backup, "--check-boundary"], {
@@ -211,13 +220,13 @@ test("protected-path inventory accepts exact custom paths without sourcing or pr
   const fixture = await createProtectedFixture();
   t.after(async () => {
     await rm(fixture.temporary, { recursive: true, force: true });
-    await rm("/private/tmp/shinrai-backup-must-not-source", { force: true });
+    await rm(fixture.poisonPath, { force: true });
   });
   const result = runProtectedPaths(fixture);
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.deepEqual(result.stdout.trim().split("\n"), fixture.expected);
   assert.doesNotMatch(result.stdout + result.stderr, /super-secret/u);
-  await assert.rejects(access("/private/tmp/shinrai-backup-must-not-source"));
+  await assert.rejects(access(fixture.poisonPath));
 });
 
 test("protected-path inventory rejects a custom credential outside approved roots", async (t) => {
@@ -298,7 +307,7 @@ test("campus backup fail-closes before restic and covers protected candidate pat
 });
 
 test("all-absent no-op never creates or chmods the shared lock parent", async (t) => {
-  const temporary = await mkdtemp("/private/tmp/shinrai-backup-noop-");
+  const temporary = await mkdtemp(join(backupTmpRoot, "shinrai-backup-noop-"));
   t.after(() => rm(temporary, { recursive: true, force: true }));
   const bin = join(temporary, "bin");
   const lockParent = join(temporary, "shared-lock");
@@ -325,7 +334,7 @@ test("all-absent no-op never creates or chmods the shared lock parent", async (t
 });
 
 test("backup rejects a symlinked stage before reading candidate secrets or volumes", async (t) => {
-  const temporary = await mkdtemp("/private/tmp/shinrai-backup-link-");
+  const temporary = await mkdtemp(join(backupTmpRoot, "shinrai-backup-link-"));
   t.after(() => rm(temporary, { recursive: true, force: true }));
   const bin = join(temporary, "bin");
   const target = join(temporary, "target");
