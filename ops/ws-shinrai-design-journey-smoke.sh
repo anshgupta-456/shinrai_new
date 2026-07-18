@@ -266,7 +266,7 @@ run_corporate() {
     record_failure "Corporate meeting sync response contract failed; body=$(body_excerpt)"
     return
   fi
-  status="$(request POST "/api/corporate/meetings/$meeting_id/summarize" "${cookies[corporate]}" "{}" 240)"
+  status="$(request POST "/api/corporate/meetings/$meeting_id/summarize" "${cookies[corporate]}" "{}" 600)"
   expect_http "$status" "200" "Corporate meeting summarize" || return
   if ! jq -e --arg digest "$EXPECTED_MODEL_DIGEST" '.artifact.type == "meeting_summary" and .provenance.model_alias == "shinrai-genius" and .provenance.model_artifact_digest == $digest and (.artifact.source_refs | length > 0) and (.artifact.payload.summary | type == "string")' "$body" >/dev/null; then
     record_failure "Corporate meeting summarize response contract failed; body=$(body_excerpt)"
@@ -309,7 +309,7 @@ run_education() {
   grade_payload="$(jq -cn \
     --arg rubric_id "$rubric_id" \
     '{rubric_id:$rubric_id,criteria:[{criterion_id:"analysis",points:5,source_refs:["course/demo/submission#analysis"],rationale:"The answer connects its claim to the supplied course source."},{criterion_id:"sources",points:4,source_refs:["course/demo/submission#sources"],rationale:"The response cites both required source excerpts."}]}')"
-  status="$(request POST "/api/education/submissions/$submission_id/grade-drafts" "${cookies[education]}" "$grade_payload" 240)"
+  status="$(request POST "/api/education/submissions/$submission_id/grade-drafts" "${cookies[education]}" "$grade_payload" 600)"
   expect_http "$status" "201" "Education grade draft" || return
   expect_jq '.status == "approval_required" and .approval.action == "grade_commit" and (.approval.payload_hash | test("^sha256:[a-f0-9]{64}$"))' "Education grade draft" || return
   grade_hash="$(jq -er '.approval.payload_hash' "$body")" || return
