@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { MINIMUM_SOAK_SECONDS } from "../lib/legacy-core-retirement.mjs";
+import { analyzeLegacyRetirementPreflight } from "../ws-legacy-core-retirement-preflight.mjs";
+
+const required = ["shinrai-core-fe", "shinrai-core-be", "shinrai-gbrain"];
+const factoryContainers = [
+  "shinrai-factory-public-edge",
+  "shinrai-factory-open-design-proxy",
+  "shinrai-factory-open-design",
+  "shinrai-factory-cad-executor",
+  "shinrai-factory-evidence-indexer",
+  "shinrai-factory-auth-gateway",
+  "shinrai-factory-mail-intake",
+  "shinrai-factory-gbrain",
+  "shinrai-factory-llm-proxy",
+];
+const factoryVolumes = [
+  "shinrai-factory-open-design_factory-auth-data",
+  "shinrai-factory-open-design_factory-edge-config",
+  "shinrai-factory-open-design_factory-edge-data",
+  "shinrai-factory-open-design_factory-gbrain-data",
+  "shinrai-factory-open-design_factory-mail-data",
+  "shinrai-factory-open-design_factory-open-design-data",
+];
+const factoryNetworks = [
+  "shinrai-factory-edge",
+  "shinrai-factory-open-design_factory-ai-net",
+  "shinrai-factory-open-design_factory-auth-edge-net",
+  "shinrai-factory-open-design_factory-mail-egress",
+  "shinrai-factory-open-design_factory-open-design-net",
+];
+
+function dockerFixture({ stoppedAt = 2_000_000_000, runningLegacy = "", missingFactory = "" } = {}) {
+  const containers = {};
+  for (const name of required) containers[name] = {
+    present: true,
+    running: name === runningLegacy,
+    status: name === runningLegacy ? "running" : "exited",
+    finished_at: name === runningLegacy ? null : stoppedAt,
+    started_at: stoppedAt - 3600,
+  };
+  for (const name of factoryContainers) containers[name] = {
+    present: missingFactory === `container:${name}` ? false : true,
+    running: missingFactory === `container:${name}` ? false : true,
+  };
+  const volumes = {};
+  for (const name of factoryVolumes) volumes[name] = {
+    present: missingFactory === `volume:${name}` ? false : true,
+    mountpoint: `/var/lib/docker/volumes/${name}/_data`,
+  };
+  const networks = {};
+  for (const name of factoryNetworks) networks[name] = { present: missingFactory === `network:${name}` ? false : true };
+  return { containers, volumes, networks };
+}
+
+test("preflight is ready only after soak, Factory guard, and legacy-boundary quarantine are complete", () => {
+  const directLegacyPaths = [
+    { product: "corporate", role: "hermes_home", path: "/home/dev/.shinrai/legacy/corporate/hermes_home/corporate" },
+    { product: "education", role: "hermes_home", path: "/home/dev/.shinrai/legacy/education/hermes_home/education" },
+  ];
+  const pathState = Object.fromEntries(directLegacyPaths.map((entry) => [entry.path, { present: true, type: "directory" }]));
+  const report = analyzeLegacyRetirementPreflight({
+    now: 2_000_000_000 + MINIMUM_SOAK_SECONDS,
+    docker: dockerFixture(),
+    pathState,
+    directLegacyPaths,
+  });
+  assert.equal(report.status, "ready_for_retirement_inventory");
+  assert.equal(report.deletion_performed, false);
+  assert.deepEqual(report.blockers, []);
+});
+
+test("preflight blocks running old Core containers and missing stop evidence", () => {
+  const directLegacyPaths = [];
+  const running = analyzeLegacyRetirementPreflight({
+    now: 2_000_000_000 + MINIMUM_SOAK_SECONDS,
+    docker: dockerFixture({ runningLegacy: "shinrai-core-be" }),
+    pathState: {},
+    directLegacyPaths,
+  });
+  assert.equal(running.status, "blocked");
+  assert.match(running.blockers.join("\n"), /legacy container is still running: shinrai-core-be/u);
+  assert.match(running.blockers.join("\n"), /soak cannot start until every required legacy container has stop evidence/u);
+});
+
+test("preflight blocks before the 24-hour soak completes", () => {
+  const report = analyzeLegacyRetirementPreflight({
+    now: 2_000_000_000 + MINIMUM_SOAK_SECONDS - 1,
+    docker: dockerFixture(),
+    pathState: {},
+    directLegacyPaths: [],
+  });
+  assert.equal(report.status, "blocked");
+  assert.equal(report.soak.remaining_seconds, 1);
+  assert.match(report.blockers.join("\n"), /soak is still in progress/u);
+});
+
+test("preflight blocks old Hermes/Core paths outside the explicit legacy boundary", () => {
+  const directLegacyPaths = [
+    { product: "corporate", role: "hermes_home", path: "/home/dev/.shinrai/corporate" },
+  ];
+  const report = analyzeLegacyRetirementPreflight({
+    now: 2_000_000_000 + MINIMUM_SOAK_SECONDS,
+    docker: dockerFixture(),
+    pathState: { "/home/dev/.shinrai/corporate": { present: true, type: "directory" } },
+    directLegacyPaths,
+  });
+  assert.equal(report.status, "blocked");
+  assert.match(report.blockers.join("\n"), /outside explicit legacy boundary/u);
+  assert.equal(report.legacy_paths_requiring_quarantine[0].suggested_quarantine_path, "/home/dev/.shinrai/legacy/corporate/hermes_home/corporate");
+});
+
+test("preflight blocks if any Factory guard resource is absent", () => {
+  const missing = "volume:shinrai-factory-open-design_factory-gbrain-data";
+  const report = analyzeLegacyRetirementPreflight({
+    now: 2_000_000_000 + MINIMUM_SOAK_SECONDS,
+    docker: dockerFixture({ missingFactory: missing }),
+    pathState: {},
+    directLegacyPaths: [],
+  });
+  assert.equal(report.status, "blocked");
+  assert.match(report.blockers.join("\n"), /Factory guard resources are missing/u);
+  assert.match(report.blockers.join("\n"), /shinrai-factory-open-design_factory-gbrain-data/u);
+});

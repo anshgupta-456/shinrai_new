@@ -1,0 +1,275 @@
+#!/usr/bin/env node
+import { execFile as execFileCallback } from "node:child_process";
+import { lstat } from "node:fs/promises";
+import { promisify } from "node:util";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { MINIMUM_SOAK_SECONDS, writeExclusiveJson } from "./lib/legacy-core-retirement.mjs";
+
+const execFile = promisify(execFileCallback);
+
+const DEFAULT_LEGACY_BOUNDARY_ROOT = "/home/dev/.shinrai/legacy";
+const DEFAULT_REQUIRED_STOPPED_CONTAINERS = Object.freeze([
+  "shinrai-core-fe",
+  "shinrai-core-be",
+  "shinrai-gbrain",
+]);
+const DEFAULT_OPTIONAL_RETIRED_CONTAINERS = Object.freeze([
+  "shinrai-asr",
+  "shinrai-ovis-ocr",
+]);
+const DEFAULT_FACTORY_GUARD_CONTAINERS = Object.freeze([
+  "shinrai-factory-public-edge",
+  "shinrai-factory-open-design-proxy",
+  "shinrai-factory-open-design",
+  "shinrai-factory-cad-executor",
+  "shinrai-factory-evidence-indexer",
+  "shinrai-factory-auth-gateway",
+  "shinrai-factory-mail-intake",
+  "shinrai-factory-gbrain",
+  "shinrai-factory-llm-proxy",
+]);
+const DEFAULT_FACTORY_GUARD_VOLUMES = Object.freeze([
+  "shinrai-factory-open-design_factory-auth-data",
+  "shinrai-factory-open-design_factory-edge-config",
+  "shinrai-factory-open-design_factory-edge-data",
+  "shinrai-factory-open-design_factory-gbrain-data",
+  "shinrai-factory-open-design_factory-mail-data",
+  "shinrai-factory-open-design_factory-open-design-data",
+]);
+const DEFAULT_FACTORY_GUARD_NETWORKS = Object.freeze([
+  "shinrai-factory-edge",
+  "shinrai-factory-open-design_factory-ai-net",
+  "shinrai-factory-open-design_factory-auth-edge-net",
+  "shinrai-factory-open-design_factory-mail-egress",
+  "shinrai-factory-open-design_factory-open-design-net",
+]);
+const DEFAULT_DIRECT_LEGACY_PATHS = Object.freeze([
+  { product: "corporate", role: "hermes_home", path: "/home/dev/.shinrai/corporate" },
+  { product: "corporate", role: "hermes_home", path: "/home/dev/.shinrai/corporate-fast" },
+  { product: "corporate", role: "hermes_home", path: "/home/dev/.shinrai/runtime/corporate" },
+  { product: "corporate", role: "hermes_home", path: "/home/dev/.shinrai/runtime/corporate-fast" },
+  { product: "corporate", role: "credential", path: "/home/dev/.shinrai/corporate.pid" },
+  { product: "corporate", role: "credential", path: "/home/dev/.shinrai/corporate-fast.pid" },
+  { product: "corporate", role: "deploy_surface", path: "/home/dev/.shinrai/runtime/corporate.pid" },
+  { product: "corporate", role: "deploy_surface", path: "/home/dev/.shinrai/runtime/corporate-fast.pid" },
+  { product: "corporate", role: "deploy_surface", path: "/home/dev/.shinrai/logs/corporate.log" },
+  { product: "corporate", role: "deploy_surface", path: "/home/dev/.shinrai/logs/corporate-fast.log" },
+  { product: "corporate", role: "deploy_surface", path: "/home/dev/.shinrai/runtime/logs/corporate.log" },
+  { product: "corporate", role: "deploy_surface", path: "/home/dev/.shinrai/runtime/logs/corporate-fast.log" },
+  { product: "education", role: "hermes_home", path: "/home/dev/.shinrai/education" },
+  { product: "education", role: "hermes_home", path: "/home/dev/.shinrai/education-fast" },
+  { product: "education", role: "hermes_home", path: "/home/dev/.shinrai/runtime/education" },
+  { product: "education", role: "hermes_home", path: "/home/dev/.shinrai/runtime/education-fast" },
+  { product: "education", role: "credential", path: "/home/dev/.shinrai/education.pid" },
+  { product: "education", role: "credential", path: "/home/dev/.shinrai/education-fast.pid" },
+  { product: "education", role: "deploy_surface", path: "/home/dev/.shinrai/runtime/education.pid" },
+  { product: "education", role: "deploy_surface", path: "/home/dev/.shinrai/runtime/education-fast.pid" },
+  { product: "education", role: "deploy_surface", path: "/home/dev/.shinrai/logs/education.log" },
+  { product: "education", role: "deploy_surface", path: "/home/dev/.shinrai/logs/education-fast.log" },
+  { product: "education", role: "deploy_surface", path: "/home/dev/.shinrai/runtime/logs/education.log" },
+  { product: "education", role: "deploy_surface", path: "/home/dev/.shinrai/runtime/logs/education-fast.log" },
+  { product: "shared", role: "application_source", path: "/home/dev/.shinrai/hermes-src" },
+  { product: "shared", role: "application_source", path: "/home/dev/.shinrai/hermes-venv" },
+  { product: "shared", role: "credential", path: "/home/dev/.shinrai/product.env" },
+  { product: "shared", role: "credential", path: "/home/dev/.shinrai/product.env.bak" },
+]);
+
+function invariant(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function parseArgs(tokens) {
+  invariant(tokens.length === 0 || tokens.length === 2, "usage: ws-legacy-core-retirement-preflight.mjs [--output PATH]");
+  if (tokens.length === 0) return {};
+  invariant(tokens[0] === "--output" && typeof tokens[1] === "string" && tokens[1].startsWith("/"), "usage: ws-legacy-core-retirement-preflight.mjs [--output PATH]");
+  return { output: tokens[1] };
+}
+
+function parseDockerTime(value) {
+  if (typeof value !== "string" || value === "" || value.startsWith("0001-")) return null;
+  const seconds = Math.floor(Date.parse(value) / 1000);
+  return Number.isSafeInteger(seconds) ? seconds : null;
+}
+
+function iso(seconds) {
+  return Number.isSafeInteger(seconds) ? new Date(seconds * 1000).toISOString().replace(".000Z", "Z") : null;
+}
+
+function pathIsInside(parent, child) {
+  const parentPath = resolve(parent);
+  const childPath = resolve(child);
+  return childPath === parentPath || childPath.startsWith(`${parentPath}/`);
+}
+
+function quarantineTargetFor(entry, legacyBoundaryRoot = DEFAULT_LEGACY_BOUNDARY_ROOT) {
+  const parsed = resolve(entry.path).split("/").filter(Boolean);
+  const name = parsed.at(-1);
+  const bucket = entry.product === "shared" ? "core" : entry.product;
+  return `${legacyBoundaryRoot}/${bucket}/${entry.role}/${name}`;
+}
+
+async function inspectDocker(category, name) {
+  const command = category === "containers" ? "container" : category === "volumes" ? "volume" : "network";
+  try {
+    const { stdout } = await execFile("docker", [command, "inspect", name], { encoding: "utf8", maxBuffer: 4 * 1024 * 1024 });
+    const parsed = JSON.parse(stdout);
+    return Array.isArray(parsed) ? parsed[0] : undefined;
+  } catch (error) {
+    const message = `${error?.stderr ?? ""}\n${error?.message ?? ""}`;
+    if (/no such (?:container|volume|network|object)/iu.test(message)) return undefined;
+    throw error;
+  }
+}
+
+async function defaultDockerState() {
+  const containers = {};
+  for (const name of [...DEFAULT_REQUIRED_STOPPED_CONTAINERS, ...DEFAULT_OPTIONAL_RETIRED_CONTAINERS, ...DEFAULT_FACTORY_GUARD_CONTAINERS]) {
+    const inspected = await inspectDocker("containers", name);
+    containers[name] = inspected ? {
+      present: true,
+      running: inspected.State?.Running === true,
+      status: inspected.State?.Status ?? "unknown",
+      finished_at: parseDockerTime(inspected.State?.FinishedAt),
+      started_at: parseDockerTime(inspected.State?.StartedAt),
+    } : { present: false, running: false, status: "absent", finished_at: null, started_at: null };
+  }
+  const volumes = {};
+  for (const name of DEFAULT_FACTORY_GUARD_VOLUMES) {
+    const inspected = await inspectDocker("volumes", name);
+    volumes[name] = inspected ? { present: true, mountpoint: inspected.Mountpoint } : { present: false, mountpoint: null };
+  }
+  const networks = {};
+  for (const name of DEFAULT_FACTORY_GUARD_NETWORKS) {
+    const inspected = await inspectDocker("networks", name);
+    networks[name] = inspected ? { present: true } : { present: false };
+  }
+  return { containers, volumes, networks };
+}
+
+async function defaultPathState(paths = DEFAULT_DIRECT_LEGACY_PATHS) {
+  const entries = {};
+  for (const entry of paths) {
+    try {
+      const metadata = await lstat(entry.path);
+      entries[entry.path] = {
+        present: true,
+        type: metadata.isDirectory() ? "directory" : metadata.isFile() ? "file" : metadata.isSymbolicLink() ? "symlink" : "other",
+        mode: (metadata.mode & 0o777).toString(8),
+        uid: metadata.uid,
+        gid: metadata.gid,
+      };
+    } catch (error) {
+      if (error?.code === "ENOENT") entries[entry.path] = { present: false };
+      else throw error;
+    }
+  }
+  return entries;
+}
+
+function analyzeLegacyRetirementPreflight({
+  now = Math.floor(Date.now() / 1000),
+  docker,
+  pathState,
+  legacyBoundaryRoot = DEFAULT_LEGACY_BOUNDARY_ROOT,
+  directLegacyPaths = DEFAULT_DIRECT_LEGACY_PATHS,
+  requiredStoppedContainers = DEFAULT_REQUIRED_STOPPED_CONTAINERS,
+  factoryGuardContainers = DEFAULT_FACTORY_GUARD_CONTAINERS,
+  factoryGuardVolumes = DEFAULT_FACTORY_GUARD_VOLUMES,
+  factoryGuardNetworks = DEFAULT_FACTORY_GUARD_NETWORKS,
+} = {}) {
+  invariant(docker?.containers && docker?.volumes && docker?.networks, "docker inspection state is required");
+  invariant(pathState && typeof pathState === "object", "path inspection state is required");
+  const blockers = [];
+  const stopped = [];
+  const running = [];
+  const missingStopEvidence = [];
+  for (const name of requiredStoppedContainers) {
+    const state = docker.containers[name] ?? { present: false, running: false, finished_at: null };
+    if (state.running) {
+      running.push(name);
+      blockers.push(`legacy container is still running: ${name}`);
+    } else {
+      stopped.push(name);
+      if (state.present && !Number.isSafeInteger(state.finished_at)) missingStopEvidence.push(name);
+    }
+  }
+  if (missingStopEvidence.length > 0) blockers.push(`legacy stop timestamp is missing for: ${missingStopEvidence.join(",")}`);
+  const stopTimes = requiredStoppedContainers
+    .map((name) => docker.containers[name]?.finished_at)
+    .filter((value) => Number.isSafeInteger(value));
+  const soakStartedAt = stopTimes.length === requiredStoppedContainers.length ? Math.max(...stopTimes) : null;
+  const soakCompletesAt = Number.isSafeInteger(soakStartedAt) ? soakStartedAt + MINIMUM_SOAK_SECONDS : null;
+  const soakRemainingSeconds = Number.isSafeInteger(soakCompletesAt) ? Math.max(0, soakCompletesAt - now) : null;
+  if (!Number.isSafeInteger(soakStartedAt)) blockers.push("24-hour soak cannot start until every required legacy container has stop evidence");
+  else if (soakRemainingSeconds > 0) blockers.push(`24-hour soak is still in progress: ${soakRemainingSeconds} seconds remaining`);
+
+  const legacyPathFindings = [];
+  for (const entry of directLegacyPaths) {
+    const state = pathState[entry.path] ?? { present: false };
+    if (!state.present) continue;
+    const alreadyQuarantined = pathIsInside(legacyBoundaryRoot, entry.path);
+    const finding = {
+      ...entry,
+      type: state.type ?? "unknown",
+      quarantined: alreadyQuarantined,
+      suggested_quarantine_path: alreadyQuarantined ? null : quarantineTargetFor(entry, legacyBoundaryRoot),
+    };
+    legacyPathFindings.push(finding);
+    if (!alreadyQuarantined) blockers.push(`legacy file path is outside explicit legacy boundary: ${entry.path}`);
+  }
+
+  const missingFactory = [];
+  for (const name of factoryGuardContainers) if (docker.containers[name]?.present !== true) missingFactory.push(`container:${name}`);
+  for (const name of factoryGuardVolumes) if (docker.volumes[name]?.present !== true) missingFactory.push(`volume:${name}`);
+  for (const name of factoryGuardNetworks) if (docker.networks[name]?.present !== true) missingFactory.push(`network:${name}`);
+  if (missingFactory.length > 0) blockers.push(`Factory guard resources are missing: ${missingFactory.join(",")}`);
+
+  const status = blockers.length === 0 ? "ready_for_retirement_inventory" : "blocked";
+  return Object.freeze({
+    schema: "shinrai.legacy-retirement-preflight.v1",
+    generated_at: now,
+    generated_at_iso: iso(now),
+    status,
+    deletion_performed: false,
+    minimum_soak_seconds: MINIMUM_SOAK_SECONDS,
+    legacy_boundary_root: legacyBoundaryRoot,
+    soak: {
+      started_at: soakStartedAt,
+      started_at_iso: iso(soakStartedAt),
+      completes_at: soakCompletesAt,
+      completes_at_iso: iso(soakCompletesAt),
+      remaining_seconds: soakRemainingSeconds,
+    },
+    legacy_containers: {
+      required_stopped: requiredStoppedContainers.map((name) => ({ name, ...(docker.containers[name] ?? { present: false }) })),
+      stopped,
+      running,
+    },
+    legacy_paths_requiring_quarantine: legacyPathFindings,
+    factory_guard: {
+      containers: factoryGuardContainers.map((name) => ({ name, present: docker.containers[name]?.present === true, running: docker.containers[name]?.running === true })),
+      volumes: factoryGuardVolumes.map((name) => ({ name, present: docker.volumes[name]?.present === true, mountpoint: docker.volumes[name]?.mountpoint ?? null })),
+      networks: factoryGuardNetworks.map((name) => ({ name, present: docker.networks[name]?.present === true })),
+    },
+    blockers,
+  });
+}
+
+export { analyzeLegacyRetirementPreflight, DEFAULT_DIRECT_LEGACY_PATHS };
+
+export async function main(argv = process.argv.slice(2)) {
+  const options = parseArgs(argv);
+  const [docker, pathState] = await Promise.all([defaultDockerState(), defaultPathState()]);
+  const report = analyzeLegacyRetirementPreflight({ docker, pathState });
+  if (options.output) await writeExclusiveJson(options.output, report);
+  process.stdout.write(`${JSON.stringify(report)}\n`);
+  return report;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    process.stderr.write(`[shinrai-legacy-retirement-preflight] ERROR: ${error instanceof Error ? error.message : String(error)}\n`);
+    process.exitCode = 1;
+  });
+}
