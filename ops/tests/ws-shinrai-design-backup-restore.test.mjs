@@ -22,8 +22,8 @@ const protectedRows = execFileSync("bash", [backup, "--print-protected-contract"
   encoding: "utf8",
   env: { ...process.env, SHINRAI_WS_ROOT: root },
 }).trim().split("\n").map((line) => {
-  const [role, envKey, mode] = line.split("|");
-  return { role, envKey, mode };
+  const [role, envKey, mode, ownerPolicy = "operator"] = line.split("|");
+  return { role, envKey, mode, ownerPolicy };
 });
 
 async function counters(directory) {
@@ -123,7 +123,12 @@ async function createProtectedFixture() {
   const envLines = ["UNUSED_SHELL_PAYLOAD=$(touch /private/tmp/shinrai-backup-must-not-source)"];
   const expected = [candidateEnv];
   for (const row of protectedRows.slice(1)) {
-    const path = join(approved, `${row.role}.value`);
+    const directory = row.ownerPolicy === "factory-service" ? join(approved, "factory-auth-secrets") : approved;
+    if (row.ownerPolicy === "factory-service") {
+      await mkdir(directory);
+      await chmod(directory, 0o700);
+    }
+    const path = join(directory, `${row.role}.value`);
     await writeFile(path, `super-secret-${row.role}\n`);
     await chmod(path, Number.parseInt(row.mode, 8));
     envLines.push(`${row.envKey}=${path}`);
@@ -168,6 +173,8 @@ test("contract enumerates the exact 18-file recovery inventory", () => {
   assert.equal(protectedRows.at(-1).role, "factory-environment");
   assert.equal(new Set(protectedRows.map(({ role }) => role)).size, protectedRows.length);
   assert.ok(protectedRows.every(({ mode }) => mode === "600" || mode === "644"));
+  assert.equal(protectedRows.find(({ role }) => role === "factory-cad-bridge-token")?.ownerPolicy, "factory-service");
+  assert.ok(protectedRows.filter(({ ownerPolicy }) => ownerPolicy === "factory-service").every(({ role }) => role === "factory-cad-bridge-token"));
 });
 
 test("boundary helper fails closed on any partial 1-of-18 candidate state", async (t) => {

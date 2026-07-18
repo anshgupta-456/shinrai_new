@@ -86,7 +86,7 @@ for row in "${SHINRAI_DESIGN_BACKUP_VOLUMES[@]}"; do
   [[ "$files" =~ ^[0-9]+$ && "$bytes" =~ ^[0-9]+$ ]] || die "invalid inventory counters for $role"
 done
 for row in "${SHINRAI_DESIGN_BACKUP_PROTECTED_FILES[@]}"; do
-  IFS='|' read -r role env_key mode <<<"$row"
+  IFS='|' read -r role env_key mode _owner_policy <<<"$row"
   [[ "$(manifest_value "protected\.${role}\.env_key")" == "$env_key" ]] || \
     die "manifest protected-file contract mismatch for $role"
   path_sha256="$(manifest_value "protected\.${role}\.path_sha256")"
@@ -191,7 +191,7 @@ restored_protected_count="$(find "$scratch/protected" -mindepth 1 -maxdepth 1 -t
 [[ "$(find "$scratch/protected" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" -eq "$restored_protected_count" ]] || \
   die "restored protected-file root contains undeclared non-directory entries"
 for row in "${SHINRAI_DESIGN_BACKUP_PROTECTED_FILES[@]}"; do
-  IFS='|' read -r role _env_key _mode <<<"$row"
+  IFS='|' read -r role _env_key _mode _owner_policy <<<"$row"
   restored="$scratch/protected/$role"
   value="$restored/value"
   [[ -d "$restored" && ! -L "$restored" && -f "$value" && ! -L "$value" ]] || \

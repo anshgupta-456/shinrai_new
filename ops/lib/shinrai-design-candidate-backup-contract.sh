@@ -29,28 +29,31 @@ SHINRAI_DESIGN_BACKUP_VOLUMES=(
 
 # Every credential or recovery-critical configuration path accepted from the
 # candidate environment is archived with the same generation as the quiesced
-# volumes. Rows are: stable role | candidate-env key | required file mode.
+# volumes. Rows are:
+# stable role | candidate-env key | required file mode | owner policy.
+# Owner policy defaults to deployment-operator for backward-compatible tests.
+# `factory-service` is allowed only for the Factory-owned CAD bridge secret.
 # `candidate-env` is the environment file itself; its path is supplied by the
 # backup process rather than recursively read from its own contents.
 SHINRAI_DESIGN_BACKUP_PROTECTED_FILES=(
-  "candidate-env|__candidate_env__|600"
-  "operator-password|SHINRAI_OPERATOR_PASSWORD_FILE|600"
-  "identity-signing-private|SHINRAI_IDENTITY_SIGNING_PRIVATE_KEY_FILE|600"
-  "identity-assertion-public|SHINRAI_GATEWAY_ASSERTION_PUBLIC_KEY_FILE|644"
-  "factory-cad-bridge-token|SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE|600"
-  "corporate-model-proxy-token|SHINRAI_CORPORATE_MODEL_PROXY_TOKEN_FILE|600"
-  "education-model-proxy-token|SHINRAI_EDUCATION_MODEL_PROXY_TOKEN_FILE|600"
-  "corporate-genius-upstream-token|SHINRAI_CORPORATE_GENIUS_UPSTREAM_TOKEN_FILE|600"
-  "education-genius-upstream-token|SHINRAI_EDUCATION_GENIUS_UPSTREAM_TOKEN_FILE|600"
-  "connector-credential-key|SHINRAI_CONNECTOR_CREDENTIAL_KEY_FILE|600"
-  "corporate-approval-key|SHINRAI_CORPORATE_APPROVAL_KEY_FILE|600"
-  "meeting-draft-signing-private|SHINRAI_MEETING_DRAFT_SIGNING_PRIVATE_KEY_FILE|600"
-  "meeting-draft-signing-public|SHINRAI_MEETING_DRAFT_SIGNING_PUBLIC_KEY_FILE|644"
-  "approval-execution-private|SHINRAI_APPROVAL_EXECUTION_PRIVATE_KEY_FILE|600"
-  "approval-execution-public|SHINRAI_APPROVAL_EXECUTION_PUBLIC_KEY_FILE|644"
-  "education-approval-key|SHINRAI_EDUCATION_APPROVAL_KEY_FILE|600"
-  "education-approval-execution-token|SHINRAI_EDUCATION_APPROVAL_EXECUTION_TOKEN_FILE|600"
-  "factory-environment|FACTORY_OPEN_DESIGN_ENV|600"
+  "candidate-env|__candidate_env__|600|operator"
+  "operator-password|SHINRAI_OPERATOR_PASSWORD_FILE|600|operator"
+  "identity-signing-private|SHINRAI_IDENTITY_SIGNING_PRIVATE_KEY_FILE|600|operator"
+  "identity-assertion-public|SHINRAI_GATEWAY_ASSERTION_PUBLIC_KEY_FILE|644|operator"
+  "factory-cad-bridge-token|SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE|600|factory-service"
+  "corporate-model-proxy-token|SHINRAI_CORPORATE_MODEL_PROXY_TOKEN_FILE|600|operator"
+  "education-model-proxy-token|SHINRAI_EDUCATION_MODEL_PROXY_TOKEN_FILE|600|operator"
+  "corporate-genius-upstream-token|SHINRAI_CORPORATE_GENIUS_UPSTREAM_TOKEN_FILE|600|operator"
+  "education-genius-upstream-token|SHINRAI_EDUCATION_GENIUS_UPSTREAM_TOKEN_FILE|600|operator"
+  "connector-credential-key|SHINRAI_CONNECTOR_CREDENTIAL_KEY_FILE|600|operator"
+  "corporate-approval-key|SHINRAI_CORPORATE_APPROVAL_KEY_FILE|600|operator"
+  "meeting-draft-signing-private|SHINRAI_MEETING_DRAFT_SIGNING_PRIVATE_KEY_FILE|600|operator"
+  "meeting-draft-signing-public|SHINRAI_MEETING_DRAFT_SIGNING_PUBLIC_KEY_FILE|644|operator"
+  "approval-execution-private|SHINRAI_APPROVAL_EXECUTION_PRIVATE_KEY_FILE|600|operator"
+  "approval-execution-public|SHINRAI_APPROVAL_EXECUTION_PUBLIC_KEY_FILE|644|operator"
+  "education-approval-key|SHINRAI_EDUCATION_APPROVAL_KEY_FILE|600|operator"
+  "education-approval-execution-token|SHINRAI_EDUCATION_APPROVAL_EXECUTION_TOKEN_FILE|600|operator"
+  "factory-environment|FACTORY_OPEN_DESIGN_ENV|600|operator"
 )
 
 # Production credential files may be customized, but only within these two

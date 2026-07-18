@@ -166,12 +166,39 @@ env_value_without_sourcing() {
 declare -a protected_roles=()
 declare -a protected_keys=()
 declare -a protected_modes=()
+declare -a protected_owner_policies=()
 declare -a protected_paths=()
 declare -a protected_path_hashes=()
 candidate_env_inventory_hash=""
 
+protected_file_owner_is_allowed() {
+  local role="$1" real="$2" actual_uid="$3" owner_policy="$4" parent parent_uid parent_mode
+  case "$owner_policy" in
+    operator)
+      [[ "$actual_uid" == "$operator_uid" ]] || die "protected file for $role is not owned by the deployment operator"
+      ;;
+    factory-service)
+      [[ "$role" == "factory-cad-bridge-token" ]] || die "factory-service owner policy is allowed only for the Factory CAD bridge token"
+      if [[ "$TEST_MODE" == "1" ]]; then
+        [[ "$actual_uid" == "$(id -u)" ]] || die "protected file for $role is not owned by the test Factory service"
+      else
+        [[ "$actual_uid" == "1001" ]] || die "protected file for $role is not owned by the Factory service uid"
+      fi
+      parent="$(dirname "$real")"
+      [[ -d "$parent" && ! -L "$parent" ]] || die "protected file parent for $role is unsafe"
+      parent_uid="$(file_uid "$parent")"
+      parent_mode="$(file_mode "$parent")"
+      [[ "$parent_uid" == "$actual_uid" ]] || die "protected file parent for $role is not Factory-service owned"
+      [[ "$parent_mode" == "700" ]] || die "protected file parent for $role has mode $parent_mode, expected 700"
+      ;;
+    *)
+      die "unknown protected-file owner policy for $role"
+      ;;
+  esac
+}
+
 load_protected_inventory() {
-  local candidate_real env_hash_before env_hash_after row role key mode requested real actual_uid actual_mode prior
+  local candidate_real env_hash_before env_hash_after row role key mode owner_policy requested real actual_uid actual_mode prior
   [[ -f "$CANDIDATE_ENV" && ! -L "$CANDIDATE_ENV" ]] || die "candidate environment is missing or unsafe"
   candidate_real="$(realpath "$CANDIDATE_ENV")"
   path_is_within_approved_root "$candidate_real" || die "candidate environment resolves outside approved recovery roots"
@@ -180,8 +207,9 @@ load_protected_inventory() {
   env_hash_before="$(sha256sum "$candidate_real" | awk '{print $1}')"
 
   for row in "${SHINRAI_DESIGN_BACKUP_PROTECTED_FILES[@]}"; do
-    IFS='|' read -r role key mode <<<"$row"
-    [[ "$role" =~ ^[a-z0-9][a-z0-9-]*$ && "$key" =~ ^(__[a-z_]+__|[A-Z][A-Z0-9_]*)$ && "$mode" =~ ^[0-7]{3,4}$ ]] || \
+    IFS='|' read -r role key mode owner_policy <<<"$row"
+    owner_policy="${owner_policy:-operator}"
+    [[ "$role" =~ ^[a-z0-9][a-z0-9-]*$ && "$key" =~ ^(__[a-z_]+__|[A-Z][A-Z0-9_]*)$ && "$mode" =~ ^[0-7]{3,4}$ && "$owner_policy" =~ ^[a-z][a-z-]*$ ]] || \
       die "invalid protected-file contract row"
     if [[ "$key" == "__candidate_env__" ]]; then requested="$candidate_real"; else requested="$(env_value_without_sourcing "$key")"; fi
     [[ -f "$requested" && ! -L "$requested" ]] || die "protected file for $role is missing or unsafe"
@@ -189,7 +217,7 @@ load_protected_inventory() {
     path_is_within_approved_root "$real" || die "protected file for $role resolves outside approved recovery roots"
     actual_uid="$(file_uid "$real")"
     actual_mode="$(file_mode "$real")"
-    [[ "$actual_uid" == "$operator_uid" ]] || die "protected file for $role is not owned by the deployment operator"
+    protected_file_owner_is_allowed "$role" "$real" "$actual_uid" "$owner_policy"
     [[ "$actual_mode" == "${mode#0}" ]] || die "protected file for $role has mode $actual_mode, expected $mode"
     if [[ "${#protected_paths[@]}" -gt 0 ]]; then
       for prior in "${protected_paths[@]}"; do
@@ -199,6 +227,7 @@ load_protected_inventory() {
     protected_roles+=("$role")
     protected_keys+=("$key")
     protected_modes+=("${mode#0}")
+    protected_owner_policies+=("$owner_policy")
     protected_paths+=("$real")
     protected_path_hashes+=("$(printf '%s' "$real" | sha256sum | awk '{print $1}')")
   done
