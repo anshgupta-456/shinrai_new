@@ -24,6 +24,7 @@ test("failed re-attestation removes the previously published attestation and env
   await writeFile(join(fakeOps, "ws-model-registry-verify.sh"), "#!/bin/sh\nexit 9\n", { mode: 0o755 });
   await writeFile(join(fakeBin, "node"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   await writeFile(join(fakeBin, "docker"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  await writeFile(join(fakeBin, "flock"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   await writeFile(attestation, "stale-attestation\n", { mode: 0o444 });
   await writeFile(runtimeEnv, "STALE=1\n", { mode: 0o600 });
 

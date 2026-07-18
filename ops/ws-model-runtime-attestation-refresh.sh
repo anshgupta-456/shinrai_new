@@ -17,6 +17,6 @@ install -d -m 0700 "$ATTESTATION_ROOT"
 exec 9>"$LOCK_FILE"
 flock -n 9 || { log "another refresh owns the lease"; exit 0; }
 
-"$ATTESTER" refresh
-"$ATTESTER" verify
+SHINRAI_MODEL_ATTESTATION_LOCK_HELD=1 "$ATTESTER" refresh
+SHINRAI_MODEL_ATTESTATION_LOCK_HELD=1 "$ATTESTER" verify
 log "fresh signed lease is atomically published; proxies reload it on every request"

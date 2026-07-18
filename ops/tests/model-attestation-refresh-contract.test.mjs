@@ -51,6 +51,10 @@ test("root-owned timer runs the bounded refresh as dev from the canonical checko
 
 test("automatic refresh can inspect and sign but cannot mutate Docker runtime state", () => {
   assert.match(refresh, /"\$ATTESTER" refresh[\s\S]*"\$ATTESTER" verify/u);
+  assert.match(refresh, /SHINRAI_MODEL_ATTESTATION_LOCK_HELD=1 "\$ATTESTER" refresh/u);
+  assert.match(refresh, /SHINRAI_MODEL_ATTESTATION_LOCK_HELD=1 "\$ATTESTER" verify/u);
+  assert.match(attester, /LOCK_FILE="\$\{SHINRAI_MODEL_ATTESTATION_REFRESH_LOCK:-\$ATTESTATION_ROOT\/refresh\.lock\}"/u);
+  assert.match(attester, /flock -w 120 8/u);
   assert.match(attester, /docker inspect llm-genius/u);
   assert.doesNotMatch(`${refresh}\n${attester}`, /docker\s+(?:compose|restart|start|stop|kill|rm|exec|run|update|pull|push)\b/u);
   assert.match(attester, /PRIVATE_ROOT=.*\/private/u);

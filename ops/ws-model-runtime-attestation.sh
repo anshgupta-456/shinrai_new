@@ -9,6 +9,8 @@ PRIVATE_KEY="${SHINRAI_MODEL_ATTESTATION_PRIVATE_KEY_FILE:-$PRIVATE_ROOT/ed25519
 PUBLIC_KEY="${SHINRAI_MODEL_ATTESTATION_PUBLIC_KEY_FILE:-$PUBLIC_ROOT/ed25519-public.pem}"
 ATTESTATION="${SHINRAI_MODEL_RUNTIME_ATTESTATION_FILE:-$PUBLIC_ROOT/runtime-attestation.json}"
 RUNTIME_ENV="${SHINRAI_MODEL_RUNTIME_ENV_FILE:-$ATTESTATION_ROOT/runtime.env}"
+LOCK_FILE="${SHINRAI_MODEL_ATTESTATION_REFRESH_LOCK:-$ATTESTATION_ROOT/refresh.lock}"
+LOCK_HELD="${SHINRAI_MODEL_ATTESTATION_LOCK_HELD:-0}"
 REGISTRY="${SHINRAI_MODEL_REGISTRY:-$REPO/deploy/llm-stack/model-registry.json}"
 GENERATOR="$REPO/ops/model-runtime-attestation.mjs"
 VERIFY="$REPO/ops/ws-model-registry-verify.sh"
@@ -20,6 +22,7 @@ log() { printf '[ws-model-attestation] %s\n' "$*"; }
 
 command -v node >/dev/null || die "Node.js is required"
 command -v docker >/dev/null || die "Docker is required"
+command -v flock >/dev/null || die "flock is required"
 [[ "$MODE" == "refresh" || "$MODE" == "verify" ]] || die "usage: $0 {refresh|verify}"
 [[ -f "$GENERATOR" && ! -L "$GENERATOR" ]] || die "missing attestation generator"
 [[ -x "$VERIFY" ]] || die "missing model registry verifier"
@@ -31,6 +34,10 @@ command -v docker >/dev/null || die "Docker is required"
 
 install -d -m 0700 "$ATTESTATION_ROOT" "$PRIVATE_ROOT"
 install -d -m 0755 "$PUBLIC_ROOT"
+if [[ "$LOCK_HELD" != "1" ]]; then
+  exec 8>"$LOCK_FILE"
+  flock -w 120 8 || die "another model-attestation refresh owns the lease"
+fi
 inspect_file=""
 published=0
 invalidate_outputs() { rm -f -- "$ATTESTATION" "$RUNTIME_ENV"; }
