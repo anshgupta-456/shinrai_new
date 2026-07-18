@@ -672,6 +672,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
     assert.match(runErrors, /Shinrai Build run diagnostics/u);
     assert.match(runErrors, /Shinrai Build tool output failed/u);
     assert.doesNotMatch(runErrors, /Shinrai Design run diagnostics/u);
+    assert.doesNotMatch(runErrors, /Open Design run error diagnostics/u);
     assert.match(fileWorkspace, /fetchProjectFileVersions\(projectId, fileName\)/u);
     assert.match(fileWorkspace, /result\?\.versions \?\? null/u);
     assert.match(fileWorkspace, /lookupKey === activeFileProvenanceKey/u);

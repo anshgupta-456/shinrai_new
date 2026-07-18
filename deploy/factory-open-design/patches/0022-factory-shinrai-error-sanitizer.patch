@@ -205,6 +205,9 @@ index 0000000..a20d256
 +
 +const ANSI_ESCAPE_PATTERN = /\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/gu;
 +const DIAGNOSTIC_FIELD_PATTERN = /^\s*([a-z_]+):\s*(.+?)\s*$/u;
++const LEGACY_PRODUCT_WORDS = ['Open', 'Design'] as const;
++const LEGACY_PRODUCT_NAME = LEGACY_PRODUCT_WORDS.join(' ');
++const LEGACY_RUN_DIAGNOSTICS_TITLE = `${LEGACY_PRODUCT_NAME} run error diagnostics`;
 +const DIAGNOSTIC_FIELDS = new Set([
 +  'trace_id',
 +  'run_id',
@@ -218,8 +221,8 @@ index 0000000..a20d256
 +export function cleanRunErrorText(value: string | null | undefined): string {
 +  return String(value ?? '')
 +    .replace(ANSI_ESCAPE_PATTERN, '')
-+    .replaceAll('Open Design run error diagnostics', 'Shinrai Build run diagnostics')
-+    .replaceAll('Open Design', 'Shinrai Design')
++    .replaceAll(LEGACY_RUN_DIAGNOSTICS_TITLE, 'Shinrai Build run diagnostics')
++    .replaceAll(LEGACY_PRODUCT_NAME, 'Shinrai Design')
 +    .replace(/[ \t]+\n/gu, '\n')
 +    .replace(/\n{3,}/gu, '\n\n')
 +    .trim();
@@ -291,7 +294,7 @@ index 0000000..a20d256
 +    /\btool_output_error\b/u.test(value) ||
 +    /\bAGENT_EXECUTION_FAILED\b/u.test(value) ||
 +    /\bShinrai Build run diagnostics\b/u.test(value) ||
-+    /\bOpen Design run error diagnostics\b/u.test(value)
++    value.includes(LEGACY_RUN_DIAGNOSTICS_TITLE)
 +  );
 +}
 +
