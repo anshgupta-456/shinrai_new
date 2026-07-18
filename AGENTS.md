@@ -15,6 +15,25 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-18 SHINRAI BUILD MODEL-PROXY ATTESTATION FAULT FIXED; PUBLIC THREE-PRODUCT JOURNEYS PASS.**
+> Corporate/Education Shinrai Build ACP turns were timing out because Grok retried sampler calls after the product
+> model proxies returned retryable `503 model_runtime_attestation_expired`. Root cause was not Grok, UI, or
+> `shinrai-genius`: the signed runtime lease was fresh on disk only after refresh, but the running proxies still expected
+> stale serving config digest `sha256:173336646a59407c621cc825ef531804c771347e74da1faeabe62b4239c93a86`; the current
+> attested serving digest is `sha256:6efab57b7f3cfb5cc3e598d71e9d4c4c7ee6c4dd434db963dd8d4ebaffd277e0`. Refreshed and
+> verified the 26B runtime lease, recreated only Corporate/Education model-proxy containers, then patched
+> `SHINRAI-DESIGN` so `/health` stays fail-closed with 503 while `/v1/chat/completions` returns non-retryable HTTP 424
+> for unavailable/expired attestation, preventing future four-minute Grok retry hangs. Commits: `SHINRAI-DESIGN`
+> `c19a89917c766b495daba0f40662dc9236a4ad2f`, superproject
+> `54a6cdc0e4779c932cbdc0d2970029fed6884b02`; both pushed to GitHub and bundle-synced to WS. WS rebuilt
+> `shinrai-model-proxy:823769e48f2a` from the patched source and recreated only
+> `shinrai-corporate-model-proxy-1` / `shinrai-education-model-proxy-1`. Verification passed: model-proxy + native
+> workspace tests **22/22**, public auth/agent smoke PASS (`corporate-agent=200`, `education-agent=200`,
+> `runtime=shinrai-build-acp`, artifacts persisted), and public journey smoke PASS for Corporate Mail/Calendar/Meeting
+> approvals, Education grade/exam approvals, and Factory launcher/browser-origin boundary. Authenticated in-app browser
+> chat-surface visual proof remains gated by a signed-in controllable tab; the controllable fresh Factory tab correctly
+> lands on `/factory/login` and shows `Shinrai Design`, `SHINRAI Factory`, and `Built by Shinrai`.
+
 > 🟢 **2026-07-18 SHINRAI AGENT UI HARDENED TOWARD CODEX-GRADE PRESENTATION; FACTORY LIVE DEPLOYED.**
 > Shinrai Design native agent responses now strip ACP/control labels (`available_commands_update`, completion/model events),
 > ANSI/control noise, and raw tool-output diagnostics before they reach assistant prose. Tool-output failures are presented
