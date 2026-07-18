@@ -15,6 +15,24 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-18 SHINRAI AGENT UI HARDENED TOWARD CODEX-GRADE PRESENTATION; FACTORY LIVE DEPLOYED.**
+> Shinrai Design native agent responses now strip ACP/control labels (`available_commands_update`, completion/model events),
+> ANSI/control noise, and raw tool-output diagnostics before they reach assistant prose. Tool-output failures are presented
+> as a bounded Shinrai Build failure packet with failed tool, trace/error metadata, explicit no-write/no-approval/no-CAD-export
+> authority status, and one safe retry action. Factory patch stack added `0024-factory-codex-grade-agent-ui.patch`; immutable
+> runtime attestation now binds root `9cca5df5e66fbe505fa727c470caaa9ae480fce3`, patch stack
+> `sha256:7602b8b404b3bffee825a3d0795d1e0a488c5cae469dcd7a642db4d6f0f1888a`, Grok Build source
+> `8adf9013a0929e5c7f1d4e849492d2387837a28d`, and `shinrai-genius`
+> `sha256:ed5614461538200943b0a5cf02e0890dcc22aea1de1eb3df1fe421d16ffd0a70`.
+> Mac/GitHub commits: `SHINRAI-DESIGN` `7ae9cdc143128df18410f3f39b099992ba1c31c1`,
+> `SHINRAI-FACTORY` `c717d1f58711f04aebb1172187e4841f5dbc9aec`, superproject
+> `9cca5df5e66fbe505fa727c470caaa9ae480fce3`; WS was synced by bundles and the superproject was pushed to WS Forgejo.
+> Verification: Mac and WS source checks passed (`native-workspace` 14/14, Factory deploy/attestation 29/29, shell/diff checks);
+> live deploy passed Factory Python 205/205, image daemon 30/30, web 22/22, model registry all-contract PASS, healthy
+> container restart, public `__candidate/health`, and login-page `Built by Shinrai`. Fresh browser tabs correctly require
+> Factory login, so authenticated chat-surface visual acceptance still requires a signed-in tab reload. No legacy retirement,
+> quarantine apply, or destructive deletion was run.
+
 > 🟠 **2026-07-18 SHINRAI DESIGN PUBLIC CANDIDATE VERIFIED; LEGACY CORE SOAK STARTED, WIPE BLOCKED BY CODED GATES.**
 > Public `shinrai.shristyverse.com` is served by the Shinrai Design candidate edge for Corporate, Education, and Factory.
 > Browser and public smoke acceptance proved shared Shinrai UI/agent surfaces (`Built by Shinrai`, Shinrai Build,
