@@ -15,6 +15,21 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-18 SHINRAI AGENT RUN CARDS MOVED CLOSER TO CODEX PRESENTATION; SOURCE VERIFIED, DEPLOY NEXT.**
+> Founder compared Codex and the live Factory Shinrai agent side-by-side and asked to make Shinrai Agent closer to Codex.
+> The remaining gap was the persisted failed-run card: even after response sanitization, `ChatPane` could still show a raw
+> log-style error source for old/new failed runs. Fixed in both surfaces. Shared Shinrai Design overlay now sanitizes the
+> run card through the same Shinrai Build presenter, shows a compact R-D-P-A-V-F receipt, and renames the raw source area
+> to a bounded diagnostic packet. Factory standalone patch stack added `0025-factory-codex-grade-run-card.patch`, with an
+> exact 0001-0025 attestation inventory; the run card now shows `Shinrai Build · shinrai-genius · ACP · product-scoped`,
+> six Codex-like work phases, and no visible terminal control text, session IDs, `tool_error`, or legacy product-name
+> diagnostics. Platform commit `e0e1793e59313c005243312f75ea4a31207189f6`; edition contract bumps:
+> Corporate `f60c6ff1717a14d1fc6f678e7946303131a8e753`, Education
+> `fc2859832e7d76be7fbb649cf0dd5197726457d2`, Factory `e9527a8dd2ff0b7c9cc54fd4e08382726358a3f4`;
+> superproject source candidate `cb1ebc89f404452520e1d032fb29647a23a101e1` before this AGENTS state note. Verification:
+> Factory deploy/attestation contract **29/29**, Shinrai Design native workspace **15/15**, route-theme/legacy retirement
+> guard tests **31/31**, Bash syntax and diff checks pass. WS deploy and public Browser proof are the next gate.
+
 > 🟢 **2026-07-18 NATIVE MODULE CHROME PARITY FIXED; PUBLIC ROUTE/THEME + ACP + JOURNEY SMOKES PASS.**
 > Founder screenshot compared Codex on the left with Shinrai Agent on the right; gap was not only Factory chat prose.
 > The new public route-theme gate initially caught real parity defects: Corporate Mail/Calendar/Meeting/Approvals and
