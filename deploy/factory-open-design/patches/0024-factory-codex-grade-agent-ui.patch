@@ -1,0 +1,124 @@
+diff --git a/apps/web/src/lib/shinrai-run-errors.ts b/apps/web/src/lib/shinrai-run-errors.ts
+index b9593e0..a9f39fa 100644
+--- a/apps/web/src/lib/shinrai-run-errors.ts
++++ b/apps/web/src/lib/shinrai-run-errors.ts
+@@ -23,12 +23,25 @@ const DIAGNOSTIC_FIELDS = new Set([
+   'assistant_message_id',
+   'agent_id',
+ ]);
++const SUPPRESSED_AGENT_TEXT_LINES = new Set([
++  'available_commands_update',
++  'agent_message_chunk',
++  'agent_thought_chunk',
++  'model_changed',
++  'session_summary_generated',
++  'turn_completed',
++  'user_message_chunk',
++]);
+ 
+ export function cleanRunErrorText(value: string | null | undefined): string {
+   return String(value ?? '')
+     .replace(ANSI_ESCAPE_PATTERN, '')
++    .replace(/\[[0-9;]*m/gu, '')
+     .replaceAll(LEGACY_RUN_DIAGNOSTICS_TITLE, 'Shinrai Build run diagnostics')
+     .replaceAll(LEGACY_PRODUCT_NAME, 'Shinrai Design')
++    .split(/\r?\n/u)
++    .filter((line) => !SUPPRESSED_AGENT_TEXT_LINES.has(line.trim()))
++    .join('\n')
+     .replace(/[ \t]+\n/gu, '\n')
+     .replace(/\n{3,}/gu, '\n\n')
+     .trim();
+@@ -47,10 +60,19 @@ export function summarizeRunErrorForDisplay(value: string | null | undefined): s
+   if (!cleaned) return null;
+   const failedTool = extractToolOutputFailureName(cleaned);
+   if (failedTool) {
+-    return `Shinrai Build tool output failed (${failedTool}). The run stopped before a verified result could be produced.`;
++    return [
++      'Shinrai Build tool output failed.',
++      `Failed tool: ${failedTool}.`,
++      'Checked: no approval, release, CAD export, or external write was executed.',
++      'Next action: verify the source file is attached/indexed, then retry once.',
++    ].join('\n');
+   }
+   if (/\bAGENT_EXECUTION_FAILED\b/u.test(cleaned)) {
+-    return 'Shinrai Build execution failed before a verified result could be produced.';
++    return [
++      'Shinrai Build execution failed before a verified result could be produced.',
++      'Checked: no approval, release, CAD export, or external write was executed.',
++      'Next action: retry once; if it repeats, inspect the trace ID in the server log.',
++    ].join('\n');
+   }
+   return cleaned;
+ }
+@@ -66,10 +88,19 @@ function summarizeRunErrorSourceForDiagnostics(rawMessage: string | null | undef
+   const source = raw || display;
+   const failedTool = extractToolOutputFailureName(source);
+   if (failedTool) {
+-    return `Shinrai Build tool output failed (${failedTool}). The run stopped before a verified result could be produced.`;
++    return [
++      'Shinrai Build tool output failed.',
++      `Failed tool: ${failedTool}.`,
++      'Checked: no approval, release, CAD export, or external write was executed.',
++      'Next action: verify the source file is attached/indexed, then retry once.',
++    ].join('\n');
+   }
+   if (/\bAGENT_EXECUTION_FAILED\b/u.test(source)) {
+-    return 'Shinrai Build execution failed before a verified result could be produced.';
++    return [
++      'Shinrai Build execution failed before a verified result could be produced.',
++      'Checked: no approval, release, CAD export, or external write was executed.',
++      'Next action: retry once; if it repeats, inspect the trace ID in the server log.',
++    ].join('\n');
+   }
+   return source;
+ }
+@@ -97,6 +128,7 @@ export function buildRunErrorDiagnosticText(input: RunErrorDiagnosticInput): str
+ 
+ function looksLikeRunFailureContent(value: string): boolean {
+   return (
++    /\btool_error:/u.test(value) ||
+     /\btool_output_error\b/u.test(value) ||
+     /\bAGENT_EXECUTION_FAILED\b/u.test(value) ||
+     /\bShinrai Build run diagnostics\b/u.test(value) ||
+diff --git a/apps/web/tests/components/ChatPane.streaming.test.tsx b/apps/web/tests/components/ChatPane.streaming.test.tsx
+index 936a0e2..d50c2cb 100644
+--- a/apps/web/tests/components/ChatPane.streaming.test.tsx
++++ b/apps/web/tests/components/ChatPane.streaming.test.tsx
+@@ -410,9 +410,11 @@ describe('ChatPane streaming state', () => {
+   });
+ 
+   it('summarizes Shinrai Build tool-output failures consistently', () => {
+-    expect(summarizeRunErrorForDisplay('ERROR tool_error: tool_output_error effective_tool_name="shinrai_factory_review__reconstruct_drawing_review"')).toBe(
+-      'Shinrai Build tool output failed (shinrai_factory_review__reconstruct_drawing_review). The run stopped before a verified result could be produced.',
+-    );
++    const summary = summarizeRunErrorForDisplay('ERROR tool_error: tool_output_error effective_tool_name="shinrai_factory_review__reconstruct_drawing_review"');
++    expect(summary).toContain('Shinrai Build tool output failed.');
++    expect(summary).toContain('Failed tool: shinrai_factory_review__reconstruct_drawing_review.');
++    expect(summary).toContain('Checked: no approval, release, CAD export, or external write was executed.');
++    expect(summary).toContain('Next action: verify the source file is attached/indexed, then retry once.');
+   });
+ 
+   it('removes terminal control codes and raw tool logs from Factory diagnostics', () => {
+@@ -438,6 +440,22 @@ describe('ChatPane streaming state', () => {
+     expect(text).not.toMatch(/\u001b|tool_error:|session_id|Open Design/u);
+   });
+ 
++  it('drops raw ACP control event labels from sanitized Shinrai failure text', () => {
++    const display = buildRunErrorDisplayText({
++      message: 'Task failed',
++      rawMessage: [
++        'available_commands_update',
++        'ERROR tool_error: tool_output_error effective_tool_name="shinrai_factory_review__reconstruct_drawing_review"',
++        'turn_completed',
++      ].join('\n'),
++      agentId: 'grok-build',
++    });
++
++    expect(display).toContain('Shinrai Build tool output failed.');
++    expect(display).not.toContain('available_commands_update');
++    expect(display).not.toContain('turn_completed');
++  });
++
+   it('renders user turns with the chat bubble styling hook', () => {
+     const messages: ChatMessage[] = [
+       {
