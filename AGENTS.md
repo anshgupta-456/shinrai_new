@@ -15,7 +15,7 @@
 
 ## 0. RESUME — where things stand
 
-> 🟢 **2026-07-18 SHINRAI AGENT RUN CARDS MOVED CLOSER TO CODEX PRESENTATION; SOURCE VERIFIED, DEPLOY NEXT.**
+> 🟢 **2026-07-18 SHINRAI AGENT RUN CARDS MOVED CLOSER TO CODEX PRESENTATION; LIVE VERIFIED.**
 > Founder compared Codex and the live Factory Shinrai agent side-by-side and asked to make Shinrai Agent closer to Codex.
 > The remaining gap was the persisted failed-run card: even after response sanitization, `ChatPane` could still show a raw
 > log-style error source for old/new failed runs. Fixed in both surfaces. Shared Shinrai Design overlay now sanitizes the
@@ -24,11 +24,22 @@
 > exact 0001-0025 attestation inventory; the run card now shows `Shinrai Build · shinrai-genius · ACP · product-scoped`,
 > six Codex-like work phases, and no visible terminal control text, session IDs, `tool_error`, or legacy product-name
 > diagnostics. Platform commit `e0e1793e59313c005243312f75ea4a31207189f6`; edition contract bumps:
-> Corporate `f60c6ff1717a14d1fc6f678e7946303131a8e753`, Education
-> `fc2859832e7d76be7fbb649cf0dd5197726457d2`, Factory `e9527a8dd2ff0b7c9cc54fd4e08382726358a3f4`;
-> superproject source candidate `cb1ebc89f404452520e1d032fb29647a23a101e1` before this AGENTS state note. Verification:
+> Corporate `23fed4171c94dedfb06cfb07a397a2c573ddeb54`, Education
+> `fb1f368b3e2a1bb8c2d3b829ed3fa9f3287512ce`, Factory `f52d0a6199582be81c6b5b342cd05a53d363042d`;
+> superproject source/deploy candidate `e4d6ce60da2730ec5bf2dd84a3c9b27f9ac552f8`. Verification:
 > Factory deploy/attestation contract **29/29**, Shinrai Design native workspace **15/15**, route-theme/legacy retirement
-> guard tests **31/31**, Bash syntax and diff checks pass. WS deploy and public Browser proof are the next gate.
+> guard tests **31/31**, edition suites Corporate **103/103**, Education **24/24**, Factory Node/platform/auth **8+5+7**,
+> repository lock verifier PASS, project-layout PASS, Bash syntax and diff checks pass. WS Factory redeploy attests root
+> `e4d6ce60da2730ec5bf2dd84a3c9b27f9ac552f8`, patch stack digest
+> `sha256:ec2f1605b557e9560f57e477e26930690a4815203f15d25f29dda791e757c3e4`, Grok Build source
+> `8adf9013a0929e5c7f1d4e849492d2387837a28d`, and `shinrai-genius`
+> `sha256:ed5614461538200943b0a5cf02e0890dcc22aea1de1eb3df1fe421d16ffd0a70`. Shared candidate deploy is ready on
+> `http://127.0.0.1:3210`; Cloudflare remained unchanged and old Corporate/Education data was untouched. Public live
+> verification passed: route/theme, auth+agent probe (`corporate-agent=200`, `education-agent=200`,
+> `runtime=shinrai-build-acp`), and full product journey smoke across Corporate Mail/Calendar/Meeting approvals,
+> Education grade/exam approvals, and Factory launcher/browser-origin boundary. In-app Browser unauthenticated Factory
+> login DOM verifies `Shinrai Design`, `SHINRAI Factory`, `Built by Shinrai`, and no `Open Design`; authenticated
+> Corporate/Education browser visual proof still requires operator sign-in in that browser.
 
 > 🟢 **2026-07-18 NATIVE MODULE CHROME PARITY FIXED; PUBLIC ROUTE/THEME + ACP + JOURNEY SMOKES PASS.**
 > Founder screenshot compared Codex on the left with Shinrai Agent on the right; gap was not only Factory chat prose.
