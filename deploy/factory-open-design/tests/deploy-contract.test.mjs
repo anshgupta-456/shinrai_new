@@ -120,7 +120,7 @@ test("Factory presents bounded Shinrai Build progress and safe diagnostics", () 
   assert.match(agentExperiencePatch, /showDetails=\{!SHINRAI_FACTORY_EDITION\}/u);
   assert.match(agentExperiencePatch, /Shinrai Build work trace/u);
   assert.match(agentExperiencePatch, /buildShinraiWorkTrace/u);
-  assert.match(agentExperiencePatch, /Research.+Plan.+Act.+Verify/su);
+  assert.match(agentExperiencePatch, /Research.+Deep Think.+Plan.+Act.+Verify.+Fix/su);
   assert.match(agentExperiencePatch, /No external write authority granted/u);
   assert.match(agentExperiencePatch, /available_commands_update/u);
   assert.match(agentExperiencePatch, /^\+\s+'Shinrai Design run diagnostics'/mu);
