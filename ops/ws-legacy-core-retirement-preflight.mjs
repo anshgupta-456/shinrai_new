@@ -71,8 +71,18 @@ const DEFAULT_DIRECT_LEGACY_PATHS = Object.freeze([
   { product: "education", role: "deploy_surface", path: "/home/dev/.shinrai/runtime/logs/education-fast.log" },
   { product: "shared", role: "application_source", path: "/home/dev/.shinrai/hermes-src" },
   { product: "shared", role: "application_source", path: "/home/dev/.shinrai/hermes-venv" },
-  { product: "shared", role: "credential", path: "/home/dev/.shinrai/product.env" },
-  { product: "shared", role: "credential", path: "/home/dev/.shinrai/product.env.bak" },
+]);
+const DEFAULT_RETAINED_OPERATIONAL_PATHS = Object.freeze([
+  {
+    role: "operator_env",
+    path: "/home/dev/.shinrai/product.env",
+    reason: "retained until old Core deploy/restart tooling is retired or rewritten to Shinrai Design candidate envs",
+  },
+  {
+    role: "operator_env_backup",
+    path: "/home/dev/.shinrai/product.env.bak",
+    reason: "retained as non-candidate operator environment history; not part of product data deletion until reviewed separately",
+  },
 ]);
 
 function invariant(condition, message) {
@@ -103,10 +113,13 @@ function pathIsInside(parent, child) {
 }
 
 function quarantineTargetFor(entry, legacyBoundaryRoot = DEFAULT_LEGACY_BOUNDARY_ROOT) {
-  const parsed = resolve(entry.path).split("/").filter(Boolean);
-  const name = parsed.at(-1);
   const bucket = entry.product === "shared" ? "core" : entry.product;
-  return `${legacyBoundaryRoot}/${bucket}/${entry.role}/${name}`;
+  const shinraiRoot = "/home/dev/.shinrai";
+  const source = resolve(entry.path);
+  const relativePath = pathIsInside(shinraiRoot, source)
+    ? source.slice(`${shinraiRoot}/`.length)
+    : source.split("/").filter(Boolean).join("/");
+  return `${legacyBoundaryRoot}/${bucket}/${entry.role}/${relativePath}`;
 }
 
 async function inspectDocker(category, name) {
@@ -147,7 +160,7 @@ async function defaultDockerState() {
   return { containers, volumes, networks };
 }
 
-async function defaultPathState(paths = DEFAULT_DIRECT_LEGACY_PATHS) {
+async function defaultPathState(paths = [...DEFAULT_DIRECT_LEGACY_PATHS, ...DEFAULT_RETAINED_OPERATIONAL_PATHS]) {
   const entries = {};
   for (const entry of paths) {
     try {
@@ -173,6 +186,7 @@ function analyzeLegacyRetirementPreflight({
   pathState,
   legacyBoundaryRoot = DEFAULT_LEGACY_BOUNDARY_ROOT,
   directLegacyPaths = DEFAULT_DIRECT_LEGACY_PATHS,
+  retainedOperationalPaths = DEFAULT_RETAINED_OPERATIONAL_PATHS,
   requiredStoppedContainers = DEFAULT_REQUIRED_STOPPED_CONTAINERS,
   factoryGuardContainers = DEFAULT_FACTORY_GUARD_CONTAINERS,
   factoryGuardVolumes = DEFAULT_FACTORY_GUARD_VOLUMES,
@@ -205,18 +219,34 @@ function analyzeLegacyRetirementPreflight({
   else if (soakRemainingSeconds > 0) blockers.push(`24-hour soak is still in progress: ${soakRemainingSeconds} seconds remaining`);
 
   const legacyPathFindings = [];
+  const quarantineDestinations = new Set();
   for (const entry of directLegacyPaths) {
     const state = pathState[entry.path] ?? { present: false };
     if (!state.present) continue;
     const alreadyQuarantined = pathIsInside(legacyBoundaryRoot, entry.path);
+    const suggested = alreadyQuarantined ? null : quarantineTargetFor(entry, legacyBoundaryRoot);
+    if (suggested) {
+      invariant(!quarantineDestinations.has(suggested), `quarantine destination collision: ${suggested}`);
+      quarantineDestinations.add(suggested);
+    }
     const finding = {
       ...entry,
       type: state.type ?? "unknown",
       quarantined: alreadyQuarantined,
-      suggested_quarantine_path: alreadyQuarantined ? null : quarantineTargetFor(entry, legacyBoundaryRoot),
+      suggested_quarantine_path: suggested,
     };
     legacyPathFindings.push(finding);
     if (!alreadyQuarantined) blockers.push(`legacy file path is outside explicit legacy boundary: ${entry.path}`);
+  }
+
+  const retainedOperationalFindings = [];
+  for (const entry of retainedOperationalPaths) {
+    const state = pathState[entry.path] ?? { present: false };
+    if (!state.present) continue;
+    retainedOperationalFindings.push({
+      ...entry,
+      type: state.type ?? "unknown",
+    });
   }
 
   const missingFactory = [];
@@ -247,6 +277,7 @@ function analyzeLegacyRetirementPreflight({
       running,
     },
     legacy_paths_requiring_quarantine: legacyPathFindings,
+    retained_shared_operational_paths: retainedOperationalFindings,
     factory_guard: {
       containers: factoryGuardContainers.map((name) => ({ name, present: docker.containers[name]?.present === true, running: docker.containers[name]?.running === true })),
       volumes: factoryGuardVolumes.map((name) => ({ name, present: docker.volumes[name]?.present === true, mountpoint: docker.volumes[name]?.mountpoint ?? null })),
@@ -256,7 +287,7 @@ function analyzeLegacyRetirementPreflight({
   });
 }
 
-export { analyzeLegacyRetirementPreflight, DEFAULT_DIRECT_LEGACY_PATHS };
+export { analyzeLegacyRetirementPreflight, DEFAULT_DIRECT_LEGACY_PATHS, DEFAULT_RETAINED_OPERATIONAL_PATHS };
 
 export async function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);

@@ -99,16 +99,24 @@ test("preflight blocks before the 24-hour soak completes", () => {
 test("preflight blocks old Hermes/Core paths outside the explicit legacy boundary", () => {
   const directLegacyPaths = [
     { product: "corporate", role: "hermes_home", path: "/home/dev/.shinrai/corporate" },
+    { product: "corporate", role: "deploy_surface", path: "/home/dev/.shinrai/runtime/logs/corporate.log" },
+    { product: "corporate", role: "deploy_surface", path: "/home/dev/.shinrai/logs/corporate.log" },
   ];
   const report = analyzeLegacyRetirementPreflight({
     now: 2_000_000_000 + MINIMUM_SOAK_SECONDS,
     docker: dockerFixture(),
-    pathState: { "/home/dev/.shinrai/corporate": { present: true, type: "directory" } },
+    pathState: {
+      "/home/dev/.shinrai/corporate": { present: true, type: "directory" },
+      "/home/dev/.shinrai/runtime/logs/corporate.log": { present: true, type: "file" },
+      "/home/dev/.shinrai/logs/corporate.log": { present: true, type: "file" },
+    },
     directLegacyPaths,
   });
   assert.equal(report.status, "blocked");
   assert.match(report.blockers.join("\n"), /outside explicit legacy boundary/u);
   assert.equal(report.legacy_paths_requiring_quarantine[0].suggested_quarantine_path, "/home/dev/.shinrai/legacy/corporate/hermes_home/corporate");
+  assert.equal(report.legacy_paths_requiring_quarantine[1].suggested_quarantine_path, "/home/dev/.shinrai/legacy/corporate/deploy_surface/runtime/logs/corporate.log");
+  assert.equal(report.legacy_paths_requiring_quarantine[2].suggested_quarantine_path, "/home/dev/.shinrai/legacy/corporate/deploy_surface/logs/corporate.log");
 });
 
 test("preflight blocks if any Factory guard resource is absent", () => {
@@ -122,4 +130,21 @@ test("preflight blocks if any Factory guard resource is absent", () => {
   assert.equal(report.status, "blocked");
   assert.match(report.blockers.join("\n"), /Factory guard resources are missing/u);
   assert.match(report.blockers.join("\n"), /shinrai-factory-open-design_factory-gbrain-data/u);
+});
+
+test("preflight reports retained shared operator env files without blocking quarantine", () => {
+  const retainedOperationalPaths = [
+    { role: "operator_env", path: "/home/dev/.shinrai/product.env", reason: "still used by operator tooling" },
+  ];
+  const report = analyzeLegacyRetirementPreflight({
+    now: 2_000_000_000 + MINIMUM_SOAK_SECONDS,
+    docker: dockerFixture(),
+    pathState: { "/home/dev/.shinrai/product.env": { present: true, type: "file" } },
+    directLegacyPaths: [],
+    retainedOperationalPaths,
+  });
+  assert.equal(report.status, "ready_for_retirement_inventory");
+  assert.deepEqual(report.legacy_paths_requiring_quarantine, []);
+  assert.equal(report.retained_shared_operational_paths.length, 1);
+  assert.equal(report.retained_shared_operational_paths[0].path, "/home/dev/.shinrai/product.env");
 });
