@@ -15,6 +15,20 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-18 MODEL-ATTESTATION REFRESH RACE CLOSED; POST-TIMER PUBLIC SMOKES GREEN.**
+> The root-owned model lease timer was active, but manual/direct `ops/ws-model-runtime-attestation.sh refresh` could
+> interleave with the timer wrapper and remove `runtime-attestation.json` during the wrapper's verify phase. Fixed by
+> adding the same `refresh.lock` acquisition to the direct attester and having `ops/ws-model-runtime-attestation-refresh.sh`
+> hold the lock across both refresh and verify via `SHINRAI_MODEL_ATTESTATION_LOCK_HELD=1`. Commit
+> `9ffa7c874695413f4e414c5337528d14a8068266` is pushed to GitHub and WS Forgejo and bundle-synced to WS. Verification:
+> Mac and WS attestation tests **8/8**, bash syntax OK, the actual systemd timer cycle at **2026-07-18T11:48:16Z**
+> minted a new lease expiring **2026-07-18T12:03:16Z**, then completed live Docker inspect verification and logged
+> `fresh signed lease is atomically published; proxies reload it on every request`. Corporate/Education model proxies
+> reloaded the lease and returned health 200 with serving digest
+> `sha256:6efab57b7f3cfb5cc3e598d71e9d4c4c7ee6c4dd434db963dd8d4ebaffd277e0`. Post-timer public smokes passed:
+> `ops/ws-shinrai-design-auth-smoke.sh` with `SHINRAI_DESIGN_AGENT_PROBE=1` and
+> `ops/ws-shinrai-design-journey-smoke.sh` across Corporate, Education, and Factory.
+
 > 🟢 **2026-07-18 SHINRAI BUILD MODEL-PROXY ATTESTATION FAULT FIXED; PUBLIC THREE-PRODUCT JOURNEYS PASS.**
 > Corporate/Education Shinrai Build ACP turns were timing out because Grok retried sampler calls after the product
 > model proxies returned retryable `503 model_runtime_attestation_expired`. Root cause was not Grok, UI, or
