@@ -15,6 +15,26 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-18 NATIVE MODULE CHROME PARITY FIXED; PUBLIC ROUTE/THEME + ACP + JOURNEY SMOKES PASS.**
+> Founder screenshot compared Codex on the left with Shinrai Agent on the right; gap was not only Factory chat prose.
+> The new public route-theme gate initially caught real parity defects: Corporate Mail/Calendar/Meeting/Approvals and
+> Education Grading/Exams/Approvals loaded native pages without consistent Shinrai Design provenance, Shinrai Build
+> identity, or R-D-P-A-V-F work-loop markers. Fixed in `SHINRAI-DESIGN` by injecting bounded same-origin Shinrai chrome
+> into proxied native module HTML while leaving APIs/assets untouched, and by updating the self-contained Approvals
+> surface. Platform commit `22773fe7a48791ca9b3de6f5851b02372dd90a4e`; edition contract bumps:
+> Corporate `02a59bd9e842fab76fc28a247f7080d8ede07cf0`, Education
+> `0ec7ef907559ffaf536623dba5acdce7d8a9b8f5`, Factory `2413af765755168acbe6221cde0199c403df72ec`;
+> superproject `ebdd1d340c3f22ddcb5e2d4d7547e5f2f2b4864b`. GitHub and WS Forgejo are aligned. WS deployment required
+> refreshing the accepted Factory runtime first; Factory now attests root `ebdd1d340c3f22ddcb5e2d4d7547e5f2f2b4864b`
+> with Grok Build source `8adf9013a0929e5c7f1d4e849492d2387837a28d` and `shinrai-genius`
+> `sha256:ed5614461538200943b0a5cf02e0890dcc22aea1de1eb3df1fe421d16ffd0a70`. Public live verification passed:
+> new `ops/ws-shinrai-design-route-theme-smoke.sh` across every Corporate/Education manifest route and Factory route,
+> `ops/ws-shinrai-design-auth-smoke.sh` with `SHINRAI_DESIGN_AGENT_PROBE=1` (`corporate-agent=200`,
+> `education-agent=200`, `runtime=shinrai-build-acp`), and `ops/ws-shinrai-design-journey-smoke.sh` across Corporate
+> Mail/Calendar/Meeting approvals, Education grade/exam approvals, and Factory launcher/browser-origin boundary.
+> In-app browser is currently at `/factory/login` and visibly shows `Shinrai Design`, `SHINRAI Factory`, and
+> `Built by Shinrai`; authenticated Factory chat visual proof still requires user sign-in in that in-app browser.
+
 > 🟢 **2026-07-18 MODEL-ATTESTATION REFRESH RACE CLOSED; POST-TIMER PUBLIC SMOKES GREEN.**
 > The root-owned model lease timer was active, but manual/direct `ops/ws-model-runtime-attestation.sh refresh` could
 > interleave with the timer wrapper and remove `runtime-attestation.json` during the wrapper's verify phase. Fixed by
