@@ -15,6 +15,20 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-07-18 SHINRAI DESIGN PUBLIC CANDIDATE VERIFIED; LEGACY CORE SOAK STARTED, WIPE BLOCKED BY CODED GATES.**
+> Public `shinrai.shristyverse.com` is served by the Shinrai Design candidate edge for Corporate, Education, and Factory.
+> Browser and public smoke acceptance proved shared Shinrai UI/agent surfaces (`Built by Shinrai`, Shinrai Build,
+> `shinrai-genius`, R-D-P-A-V-F), product isolation, Education communication-route 404s, Corporate approval-gated
+> Mail/Calendar/Meeting journeys, Education grading/exam approval journeys, and Factory launcher/browser-origin routing.
+> Candidate backup `20260718T100528Z-1523311` verified **18 volumes, 18 protected files, and 16 SQLite DBs**; scratch
+> restore drill passed against that generation. Old Core containers `shinrai-core-fe`, `shinrai-core-be`, and
+> `shinrai-gbrain` were stopped at **2026-07-18T10:10:04Z–10:10:16Z UTC** and public smokes still passed after shutdown.
+> New retirement preflight `ops/ws-legacy-core-retirement-preflight.mjs` is committed and synced to Mac/GitHub/Forgejo/WS;
+> WS tests pass and live evidence at `/home/dev/.shinrai/retirement-evidence/preflight-20260718T101907Z.json` reports
+> deletion **blocked** until the 24-hour soak completes at **2026-07-19T10:10:04Z UTC** and 28 old Hermes/Core paths are
+> quarantined under an explicit `/home/dev/.shinrai/legacy/...` boundary. Do not delete old Corporate/Education/Core
+> resources before signed retirement readiness verifies exact inventory hash and unchanged Factory guard resources.
+
 > 🟢 **2026-07-17 MAC + WS PROJECT/STORAGE CONSOLIDATION COMPLETE; LIVE DATA UNMOVED.**
 > The Mac now has one Shinrai workspace, `~/Desktop/SHINRAI-WS`; the five clean standalone Shinrai
 > repository copies were preserved as ten verified legacy/candidate Git bundles under the ignored
