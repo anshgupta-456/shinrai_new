@@ -25,8 +25,10 @@
 > `shinrai-gbrain` were stopped at **2026-07-18T10:10:04Z–10:10:16Z UTC** and public smokes still passed after shutdown.
 > New retirement preflight `ops/ws-legacy-core-retirement-preflight.mjs` is committed and synced to Mac/GitHub/Forgejo/WS;
 > WS tests pass and live evidence at `/home/dev/.shinrai/retirement-evidence/preflight-20260718T101907Z.json` reports
-> deletion **blocked** until the 24-hour soak completes at **2026-07-19T10:10:04Z UTC** and 28 old Hermes/Core paths are
-> quarantined under an explicit `/home/dev/.shinrai/legacy/...` boundary. Do not delete old Corporate/Education/Core
+> deletion **blocked** until the 24-hour soak completes at **2026-07-19T10:10:04Z UTC** and 26 old Hermes/Core paths are
+> quarantined under an explicit `/home/dev/.shinrai/legacy/...` boundary. Refined preflight evidence
+> `/home/dev/.shinrai/retirement-evidence/preflight-refined-20260718T102428Z.json` keeps `product.env` and
+> `product.env.bak` as retained shared operator-env paths rather than product-data deletion blockers. Do not delete old Corporate/Education/Core
 > resources before signed retirement readiness verifies exact inventory hash and unchanged Factory guard resources.
 
 > 🟢 **2026-07-17 MAC + WS PROJECT/STORAGE CONSOLIDATION COMPLETE; LIVE DATA UNMOVED.**
