@@ -511,7 +511,13 @@ async def run_factory_fugu_pipeline(
         payload["metadata"]["source_pages"] = source_pages
     # Deterministic circle detection → payload metadata (topology backstop for the
     # VLM's under-enumeration). Runs once here, flows into every downstream merge.
-    _stamp_cv_circles(payload, image_path)
+    # CV needs a RASTER page: on a PDF upload image_path is the .pdf and cv2.imread
+    # returns None on it — leaving the detector silently inert on the primary
+    # real-world input. The rendered PNG pages live in vision_images, so detect on
+    # the first rendered page when we have one (falls back to image_path for a
+    # direct raster upload).
+    cv_image = vision_images[0] if vision_images else image_path
+    _stamp_cv_circles(payload, cv_image)
     if page_count > 1 and not source_pages["complete"]:
         return _source_pages_stub(source_pages)
 

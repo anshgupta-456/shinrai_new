@@ -30,6 +30,15 @@ Everything is on-prem; no tenant drawing ever leaves the box.
 | Compile sidecar | `:8422` | CadQuery → STEP (AP242) + DXF + geometry metrics (volume, bounds) |
 | bge-m3 embed | — | RAG reference lane (retrieve similar *past* jobs — reference only, never measurements) |
 
+> **`:8003` vs `:8090` — same model, two front doors.** `:8003` is the Gemma genius llama-server
+> itself (host-published; `llm-genius:8080` inside the docker network). The on-prem appliance also
+> fronts it with an OpenAI-compatible **gateway on `:8090`** — that is the *documented code default* of
+> `FACTORY_GENIUS_URL` / `SHINRAI_GENIUS_URL`. The SHINRAI **product deploy bypasses the gateway** and
+> addresses the genius directly (`llm-genius:8080` / `:8003`), because the shared `:8090` gateway hangs
+> on OpenAI `tool_calls`. So the code default (`:8090`, gateway) and the running product value (`:8003`,
+> direct) point at the **same model** via different front doors — see `docs/deployment/gpu.md`
+> ("`:8003` (gateway alias via `:8090`)").
+
 Factory is its own **product data plane**: separate DB (`SHINRAI_FACTORY_DB_PATH`), separate blob
 store, `gbrain-factory` service, factory-scoped OAuth, and a factory-scoped agent runtime. Every job
 is tenant-scoped (an IDOR wall: owner 200 / foreign 404).
@@ -165,9 +174,10 @@ through to the model when the deterministic evidence is insufficient. `FACTORY_P
 ### Layer 2.5 / 3.5 — CV circle detection (`vision/engineering_parser/circles.py`, `FACTORY_CV_DETECT=1`)
 
 A **deterministic topology backstop** for the one primitive the VLM misses most — circular features
-(bolt patterns). `_stamp_cv_circles` runs once after ingest and stamps
-`metadata.cv_circle_count` + `cv_circles[]` into the payload, which `merge` carries onto the IR and
-`verify` cross-checks. It owns **count + position only — never a diameter** (numbers stay OCR's).
+(bolt patterns). `_stamp_cv_circles` runs once after ingest — on a
+**rendered raster page** (`vision_images[0]`), because a PDF's drawing lives in its rendered pages, not
+the `.pdf` itself (`cv2.imread` returns `None` on a PDF) — and stamps `metadata.cv_circle_count` +
+`cv_circles[]` into the payload, which `merge` carries onto the IR and `verify` cross-checks. It owns **count + position only — never a diameter** (numbers stay OCR's).
 
 The detector: grayscale → `medianBlur` → `HoughCircles` → **candidate verification** → **concentric
 dedup**. Design invariants:

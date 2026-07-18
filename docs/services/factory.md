@@ -130,6 +130,17 @@ See [architecture/authentication](../architecture/authentication.md) for how the
 | VLM genius | `FACTORY_GENIUS_URL` | `http://127.0.0.1:8090/v1` (fallback `SHINRAI_GENIUS_URL`) | Gemma 4 vision extraction | skipped entirely when Pipeline A is confident |
 | Mesh (TRELLIS.2) | `FACTORY_MESH_URL` | unset (disabled) | GLB reference mesh | never blocks (fail-soft) |
 
+!!! info "Genius endpoint — gateway (`:8090`) vs direct genius (`:8003`)"
+    `FACTORY_GENIUS_URL` **defaults to the on-prem AI gateway on `:8090`** — the appliance's
+    OpenAI-compatible front door, the same default `SHINRAI_GENIUS_URL` and `agents/runtime/mk-home.sh`
+    use. The **shipped container and the product deploy override it to the *direct* genius**: the
+    Dockerfile bakes `FACTORY_GENIUS_URL=http://host.docker.internal:8003/v1`, and
+    `deploy/product/docker-compose.yml` sets `http://llm-genius:8080/v1` — because the shared `:8090`
+    gateway hangs on OpenAI `tool_calls`. `:8003` (host-published) and `llm-genius:8080` (in-network) are
+    the **same genius**; `:8090` is a gateway alias in front of it (see [deployment/gpu](../deployment/gpu.md),
+    "`:8003` (gateway alias via `:8090`)"). Both port values in the tables above are therefore correct —
+    `:8090` is the code default, `:8003` is what the running product actually uses.
+
 ## Configuration
 
 | Env var | Default | Meaning |

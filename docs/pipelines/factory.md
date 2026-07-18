@@ -118,7 +118,9 @@ circles found). A deterministic Hough detector (`engineering_parser/circles.py`)
 number. When it detects more circles than the VLM modeled, verify's `feature_count_underfit` clarify
 fires and the drawing routes to operator review instead of shipping an under-counted part. Every
 threshold is a fraction of image size (resolution-independent, nothing hardcoded); OpenCV-absent
-degrades gracefully to the VLM. Full contract: `projects/shinrai/factory/docs/CV-DETECTION-PIPELINE.md`.
+degrades gracefully to the VLM. Detection runs on a **rendered raster page** (`vision_images[0]`) — a
+PDF's drawing lives in its per-page PNGs, not the `.pdf` itself (which `cv2.imread` can't read). Full
+contract: `projects/shinrai/factory/docs/CV-DETECTION-PIPELINE.md`.
 
 ## Failure & degrade behavior
 

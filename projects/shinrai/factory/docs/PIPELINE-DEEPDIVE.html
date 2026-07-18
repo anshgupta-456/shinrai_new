@@ -255,6 +255,13 @@
           <tr><td>bge-m3 embed</td><td class="num">—</td><td>RAG reference lane — retrieve similar <em>past</em> jobs (reference only, never measurements)</td></tr>
         </tbody>
       </table></div>
+      <div class="callout"><p><strong><code>:8003</code> vs <code>:8090</code> — same model, two front doors.</strong>
+        <code>:8003</code> is the Gemma genius llama-server itself (<code>llm-genius:8080</code> inside the docker
+        network). The on-prem appliance also fronts it with an OpenAI-compatible <strong>gateway on <code>:8090</code></strong>
+        — the <em>documented default</em> of <code>FACTORY_GENIUS_URL</code> / <code>SHINRAI_GENIUS_URL</code>. The SHINRAI
+        product <strong>bypasses the gateway</strong> and addresses the genius directly (<code>:8003</code> /
+        <code>llm-genius:8080</code>), because the shared <code>:8090</code> gateway hangs on OpenAI <code>tool_calls</code>.
+        Both refer to the same model via different front doors.</p></div>
     </section>
 
     <!-- SPINE -->

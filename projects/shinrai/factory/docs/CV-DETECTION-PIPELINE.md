@@ -123,7 +123,7 @@ hole has a full ring; a phantom Hough centre from crossing lines does not.
 | File | Role |
 |---|---|
 | `vision/engineering_parser/circles.py` | the detector — Hough + candidate verification + concentric dedup, fractions, graceful fallback |
-| `vision/factory_pipeline.py::_stamp_cv_circles` | run once after ingest, stash into payload metadata |
+| `vision/factory_pipeline.py::_stamp_cv_circles` | run once after ingest **on a rendered raster page** (`vision_images[0]` — a PDF's drawing lives in its rendered pages, not the `.pdf`, which `cv2.imread` can't read), stash into payload metadata |
 | `kernel/factory_kernel/merge.py::merge_sketch_ir` | copy `cv_*` from payload metadata onto the IR |
 | `kernel/factory_kernel/verify.py::_cv_circle_count` | fold CV count into the underfit gate |
 | `vision/tests/test_circles.py` (6) · `kernel/tests/test_verify.py` (2) | unit coverage |

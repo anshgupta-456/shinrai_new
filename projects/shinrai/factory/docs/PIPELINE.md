@@ -147,6 +147,12 @@ silent guess.
 Services: model `:8003` · OCR `:8829` · ingest `:8209` · render `:8421` · compile `:8422` · bge-m3 embed
 for the RAG reference lane. All on-prem; no tenant data leaves the box.
 
+> **Genius port note.** `:8003` is the genius llama-server itself (`llm-genius:8080` inside the docker
+> network). The on-prem appliance also fronts it with an OpenAI-compatible **gateway on `:8090`** — the
+> *documented default* of `FACTORY_GENIUS_URL` / `SHINRAI_GENIUS_URL`. The product **bypasses** that
+> gateway (it hangs on OpenAI `tool_calls`) and talks to the genius directly at `:8003` /
+> `llm-genius:8080`. Same model, two front doors; see `docs/deployment/gpu.md`.
+
 ---
 
 ## 5. Measured results
