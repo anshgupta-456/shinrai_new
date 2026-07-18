@@ -287,7 +287,15 @@ function analyzeLegacyRetirementPreflight({
   });
 }
 
-export { analyzeLegacyRetirementPreflight, DEFAULT_DIRECT_LEGACY_PATHS, DEFAULT_RETAINED_OPERATIONAL_PATHS };
+export {
+  analyzeLegacyRetirementPreflight,
+  defaultDockerState,
+  defaultPathState,
+  quarantineTargetFor,
+  DEFAULT_DIRECT_LEGACY_PATHS,
+  DEFAULT_LEGACY_BOUNDARY_ROOT,
+  DEFAULT_RETAINED_OPERATIONAL_PATHS,
+};
 
 export async function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
