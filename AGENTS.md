@@ -30,6 +30,10 @@
 > `/home/dev/.shinrai/retirement-evidence/preflight-refined-20260718T102428Z.json` keeps `product.env` and
 > `product.env.bak` as retained shared operator-env paths rather than product-data deletion blockers. Do not delete old Corporate/Education/Core
 > resources before signed retirement readiness verifies exact inventory hash and unchanged Factory guard resources.
+> Follow-up guardrail `ops/ws-legacy-core-quarantine.mjs` is synced. WS dry-run plan
+> `/home/dev/.shinrai/retirement-evidence/quarantine-plan-20260718T103145Z.json` is **blocked only by active soak**,
+> plans 26 legacy path moves into `/home/dev/.shinrai/legacy/...`, retains 2 shared env paths, and flags 1 symlink-aware
+> final-retirement move (`hermes-venv`). The apply command must not run before soak completion and a fresh public smoke.
 
 > 🟢 **2026-07-17 MAC + WS PROJECT/STORAGE CONSOLIDATION COMPLETE; LIVE DATA UNMOVED.**
 > The Mac now has one Shinrai workspace, `~/Desktop/SHINRAI-WS`; the five clean standalone Shinrai
