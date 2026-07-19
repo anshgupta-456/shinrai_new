@@ -5,6 +5,9 @@ import { analyzeLegacyRetirementPreflight } from "../ws-legacy-core-retirement-p
 
 const required = ["shinrai-core-fe", "shinrai-core-be", "shinrai-gbrain"];
 const factoryContainers = [
+  "shinrai-cloudflared",
+  "shinrai-design-candidate-edge-1",
+  "shinrai-design-candidate-factory-platform-edge-candidate-1",
   "shinrai-factory-public-edge",
   "shinrai-factory-open-design-proxy",
   "shinrai-factory-open-design",
@@ -12,8 +15,12 @@ const factoryContainers = [
   "shinrai-factory-evidence-indexer",
   "shinrai-factory-auth-gateway",
   "shinrai-factory-mail-intake",
+  "shinrai-factory-embed",
   "shinrai-factory-gbrain",
+  "shinrai-factory-llm",
   "shinrai-factory-llm-proxy",
+  "shinrai-factory-rerank",
+  "shinrai-ingress-origin-compat",
 ];
 const factoryVolumes = [
   "shinrai-factory-open-design_factory-auth-data",
@@ -24,11 +31,14 @@ const factoryVolumes = [
   "shinrai-factory-open-design_factory-open-design-data",
 ];
 const factoryNetworks = [
+  "llm-stack-net",
+  "shinrai-edge-candidate",
   "shinrai-factory-edge",
   "shinrai-factory-open-design_factory-ai-net",
   "shinrai-factory-open-design_factory-auth-edge-net",
   "shinrai-factory-open-design_factory-mail-egress",
   "shinrai-factory-open-design_factory-open-design-net",
+  "shinrai-platform-identity-net",
 ];
 
 function dockerFixture({ stoppedAt = 2_000_000_000, runningLegacy = "", missingFactory = "" } = {}) {

@@ -298,7 +298,7 @@ test("Factory guard admits only the exact shared Cloudflare ingress dependencies
 
   const wrongContainer = structuredClone(targets);
   wrongContainer.factory_guard.containers[0].name = "shinrai-cloudflared-copy";
-  assert.throws(() => validateTargetManifest(wrongContainer, { workspaceRoot }), /exact shared ingress guard/u);
+  assert.throws(() => validateTargetManifest(wrongContainer, { workspaceRoot }), /exact shared dependency guard/u);
   const wrongCredential = structuredClone(targets);
   wrongCredential.factory_guard.credentials[0].path = "/home/dev/.shinrai/cloudflared-credentials-copy.json";
   assert.throws(() => validateTargetManifest(wrongCredential, { workspaceRoot }), /exact shared-ingress guard/u);
@@ -645,6 +645,7 @@ test("the WS retirement manifest is exact, Factory-guarded, and accepted by the 
   const manifest = validateTargetManifest(targets);
   assert.deepEqual(manifest.products, ["corporate", "education"]);
   assert.equal(manifest.legacy.databases.length, 26);
-  assert.equal(manifest.factory_guard.containers.length, 10);
+  assert.equal(manifest.factory_guard.containers.length, 16);
+  assert.equal(manifest.factory_guard.networks.length, 8);
   assert.ok(manifest.legacy.containers.every((target) => !target.name.toLowerCase().includes("factory")));
 });

@@ -19,6 +19,9 @@ const DEFAULT_OPTIONAL_RETIRED_CONTAINERS = Object.freeze([
   "shinrai-ovis-ocr",
 ]);
 const DEFAULT_FACTORY_GUARD_CONTAINERS = Object.freeze([
+  "shinrai-cloudflared",
+  "shinrai-design-candidate-edge-1",
+  "shinrai-design-candidate-factory-platform-edge-candidate-1",
   "shinrai-factory-public-edge",
   "shinrai-factory-open-design-proxy",
   "shinrai-factory-open-design",
@@ -26,8 +29,12 @@ const DEFAULT_FACTORY_GUARD_CONTAINERS = Object.freeze([
   "shinrai-factory-evidence-indexer",
   "shinrai-factory-auth-gateway",
   "shinrai-factory-mail-intake",
+  "shinrai-factory-embed",
   "shinrai-factory-gbrain",
+  "shinrai-factory-llm",
   "shinrai-factory-llm-proxy",
+  "shinrai-factory-rerank",
+  "shinrai-ingress-origin-compat",
 ]);
 const DEFAULT_FACTORY_GUARD_VOLUMES = Object.freeze([
   "shinrai-factory-open-design_factory-auth-data",
@@ -38,11 +45,14 @@ const DEFAULT_FACTORY_GUARD_VOLUMES = Object.freeze([
   "shinrai-factory-open-design_factory-open-design-data",
 ]);
 const DEFAULT_FACTORY_GUARD_NETWORKS = Object.freeze([
+  "llm-stack-net",
+  "shinrai-edge-candidate",
   "shinrai-factory-edge",
   "shinrai-factory-open-design_factory-ai-net",
   "shinrai-factory-open-design_factory-auth-edge-net",
   "shinrai-factory-open-design_factory-mail-egress",
   "shinrai-factory-open-design_factory-open-design-net",
+  "shinrai-platform-identity-net",
 ]);
 const DEFAULT_DIRECT_LEGACY_PATHS = Object.freeze([
   { product: "corporate", role: "hermes_home", path: "/home/dev/.shinrai/corporate" },

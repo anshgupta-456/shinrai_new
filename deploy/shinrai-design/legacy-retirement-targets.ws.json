@@ -61,7 +61,10 @@
   },
   "factory_guard": {
     "paths": [
+      { "role": "deploy_surface", "path": "/home/dev/.shinrai/identity-ed25519-public.pem" },
+      { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/ingress/Caddyfile.origin-compat" },
       { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/ingress/cloudflared-config.yml" },
+      { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/shinrai-design/Caddyfile.candidate" },
       { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/factory-open-design/ClientCaddyfile" },
       { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/factory-open-design/Caddyfile" },
       { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/factory-open-design/LlmCaddyfile" },
@@ -83,6 +86,12 @@
     ],
     "containers": [
       { "role": "ingress", "name": "shinrai-cloudflared" },
+      { "role": "ingress", "name": "shinrai-design-candidate-edge-1" },
+      { "role": "application", "name": "shinrai-design-candidate-factory-platform-edge-candidate-1" },
+      { "role": "application", "name": "shinrai-factory-embed" },
+      { "role": "application", "name": "shinrai-factory-llm" },
+      { "role": "application", "name": "shinrai-factory-rerank" },
+      { "role": "ingress", "name": "shinrai-ingress-origin-compat" },
       { "role": "ingress", "name": "shinrai-factory-public-edge" },
       { "role": "ingress", "name": "shinrai-factory-open-design-proxy" },
       { "role": "application", "name": "shinrai-factory-open-design" },
@@ -102,11 +111,14 @@
       { "role": "application_data", "name": "shinrai-factory-open-design_factory-open-design-data", "mount_path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-open-design-data/_data" }
     ],
     "networks": [
+      { "role": "application_network", "name": "llm-stack-net" },
+      { "role": "application_network", "name": "shinrai-edge-candidate" },
       { "role": "application_network", "name": "shinrai-factory-edge" },
       { "role": "application_network", "name": "shinrai-factory-open-design_factory-ai-net" },
       { "role": "application_network", "name": "shinrai-factory-open-design_factory-auth-edge-net" },
       { "role": "application_network", "name": "shinrai-factory-open-design_factory-mail-egress" },
-      { "role": "application_network", "name": "shinrai-factory-open-design_factory-open-design-net" }
+      { "role": "application_network", "name": "shinrai-factory-open-design_factory-open-design-net" },
+      { "role": "application_network", "name": "shinrai-platform-identity-net" }
     ]
   }
 }
