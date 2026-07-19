@@ -1,0 +1,50 @@
+diff --git a/apps/web/src/runtime/markdown.tsx b/apps/web/src/runtime/markdown.tsx
+index b094ad0..805ba27 100644
+--- a/apps/web/src/runtime/markdown.tsx
++++ b/apps/web/src/runtime/markdown.tsx
+@@ -16,6 +16,18 @@ import { useT } from '../i18n';
+ import { copyToClipboard } from '../lib/copy-to-clipboard';
+ import { Icon } from '../components/Icon';
+ 
++const SHINRAI_MARKDOWN_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
++  ['shinrai_factory_review__reconstruct_drawing_review', 'Drawing reconstruction review'],
++];
++
++function normalizeShinraiMarkdownText(input: string): string {
++  let next = input;
++  for (const [raw, label] of SHINRAI_MARKDOWN_REPLACEMENTS) {
++    next = next.replaceAll(raw, label);
++  }
++  return next;
++}
++
+ export type MarkdownLinkClickHandler = (
+   href: string,
+   event: MouseEvent<HTMLAnchorElement>,
+@@ -34,7 +46,7 @@ export interface RenderMarkdownOptions {
+ }
+ 
+ export function renderMarkdown(input: string, options?: RenderMarkdownOptions): ReactNode {
+-  const blocks = parseBlocks(input);
++  const blocks = parseBlocks(normalizeShinraiMarkdownText(input));
+   return (
+     <>
+       {blocks.map((b, i) => renderBlock(b, i, options))}
+diff --git a/apps/web/tests/runtime/markdown.test.tsx b/apps/web/tests/runtime/markdown.test.tsx
+index d32cf16..3cd5d74 100644
+--- a/apps/web/tests/runtime/markdown.test.tsx
++++ b/apps/web/tests/runtime/markdown.test.tsx
+@@ -129,6 +129,13 @@ describe('renderMarkdown', () => {
+     expect(out).toContain('<code class="md-inline-code">https://example.com/x</code>');
+   });
+ 
++  it('renders Shinrai transport identifiers as product action labels', () => {
++    const out = html('Invoke `shinrai_factory_review__reconstruct_drawing_review` next.');
++
++    expect(out).toContain('<code class="md-inline-code">Drawing reconstruction review</code>');
++    expect(out).not.toContain('shinrai_factory_review__reconstruct_drawing_review');
++  });
++
+   it('renders color swatches for valid hex tokens inside inline code spans', () => {
+     const out = html('Palette: `#475569`, `#fff`, `#ffff`, `#11223344`, and `npm install`.');
+ 
