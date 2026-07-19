@@ -15,6 +15,20 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-19 PUBLIC HTTPS THREE-PRODUCT SMOKE PASSED; RETIREMENT STILL SOAK-BLOCKED.**
+> After the `fc15531a` candidate deployment and `dcd2323a` status-record commit, the actual public URL
+> `https://shinrai.shristyverse.com` passed route/theme, auth+agent, and product-journey smokes, not just loopback
+> Host-header checks. Verified through public HTTPS: every Corporate and Education manifest route returns Shinrai shell
+> chrome, Factory routes have no public legacy branding, Education communication routes/API return 404, cross-product
+> replay returns 401, Corporate/Education Shinrai Build probes return `runtime=shinrai-build-acp` with `Built by Shinrai`,
+> Corporate Mail/Calendar approval drafts and Meeting summary/minutes writeback work, Education grade/exam approval
+> journeys work, and Factory launcher/browser-origin boundary works. Fresh WS retirement evidence:
+> `/home/dev/.shinrai/retirement-evidence/preflight-postdeploy-20260719T025602Z.json` and
+> `/home/dev/.shinrai/retirement-evidence/quarantine-plan-postdeploy-20260719T025602Z.json`. The quarantine plan contains
+> 26 moves, 1 symlink-aware final-retirement item, and plan hash
+> `sha256:d0db07edb8146863e5ad7a5a20aa86475b30509ef08916a1a3794e832959fc12`; it is blocked only by the 24-hour soak,
+> which completes at **2026-07-19T10:10:04Z**. No quarantine apply or deletion was performed.
+
 > 🟢 **2026-07-19 SHINRAI BUILD / CODEX-GRADE AGENT PROVENANCE DEPLOYED + VERIFIED.**
 > Mac, WS, GitHub, and Forgejo are aligned on root branch `codex/factory-project-workflow-hardening` at
 > `fc15531a04bcfe5044294f3cb8ccf81f9d65e489`. Shinrai Design core is pinned at
