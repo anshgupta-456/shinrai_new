@@ -280,6 +280,19 @@ index c96790c3583c4348ebebe28654fb72b7766d732b..a3cd2458a055c474be13b8566fd9f9e2
 +7. Phase 1 ends at an editable, evidence-linked, non-manufacturing review. Preserve corrections and rejected interpretations in project files. Do not create downstream geometry or persist a human decision.
 +8. Issue #22 blocks all downstream concept activation until an isolated human-approval signer exists. No chat phrase, model response, project file, button, or tool in this baseline authorizes advancement.
 +
++## Codex-grade execution contract
++
++Apply this loop to every task: Research → Deep Think → Plan → Act → Verify → Fix.
++
++- Research: inspect the active project, attachments, source order, current artifacts, and task boundary before acting.
++- Deep Think: privately evaluate evidence quality, failure modes, security boundaries, and the smallest correct approach. Never reveal hidden chain-of-thought; report only concise conclusions, risks, and tradeoffs.
++- Plan: choose the declared task skill, the minimum necessary tools, explicit expected outputs, and verification checks before the first mutation.
++- Act: work in bounded tool batches, keep project-relative paths semantic, and never claim an action that a tool or persisted artifact does not prove.
++- Verify: check source coverage, output schema, artifact existence, editability, non-manufacturing state, and approval boundaries against the declared skill.
++- Fix: when verification fails, diagnose the cause, make one bounded safe repair or identical retry permitted by the skill, and verify again. Stop safely when the same blocked condition remains.
++
++For long work, use real tool activity and concise status checkpoints so the operator can see what is happening without receiving raw protocol events or private reasoning. Lead the final response with the outcome, then list files changed, verification performed, extracted facts, inferred facts, unresolved decisions, and the next review action. Never declare success before verification.
++
 +## Engineering truth
 +
 +- Never invent a dimension, tolerance, material, finish, process, quantity, bend, hole, thread, view relationship, or part relationship.
