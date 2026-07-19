@@ -3704,7 +3704,7 @@ body {
 
   /* Files workspace — upload → ingest → knowledge table */
   .files-upload-zone {
-    display: flex;
+    /* display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
@@ -3712,6 +3712,21 @@ body {
     border-radius: 0.875rem;
     border: 2px dashed var(--line);
     padding: 1.5rem 1rem;
+    text-align: center;
+    cursor: pointer; */
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.25rem;
+    height: 110px;
+    min-height: 110px;
+
+    border-radius: 0.875rem;
+    border: 2px dashed var(--line);
+
+    padding: 0.5rem 1rem;
+
     text-align: center;
     cursor: pointer;
     transition:
@@ -3739,23 +3754,29 @@ body {
     cursor: wait;
   }
 
+  /* .files-upload-icon {
+    display: flex;
+    color: var(--accent);
+    opacity: 0.85;
+  } */
   .files-upload-icon {
     display: flex;
     color: var(--accent);
     opacity: 0.85;
+    transform: scale(0.8);
   }
 
   .files-upload-title {
     margin: 0;
     max-width: 24rem;
-    font-size: 0.8125rem;
-    line-height: 1.5;
+    font-size: 0.75rem;
+    line-height: 1.35;
     color: var(--color-muted);
   }
 
   .files-upload-progress-wrap {
-    width: min(100%, 20rem);
-    margin-top: 0.25rem;
+    width: min(100%, 16rem);
+    margin-top: 0.15rem;
   }
 
   .files-upload-status {
@@ -3808,9 +3829,14 @@ body {
 
   .files-table-wrap {
     overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    max-height: 620px;
   }
 
   .files-file-list {
+    /* overflow-y: auto; */
+    flex: 1;
     margin: 0;
     padding: 0;
     list-style: none;

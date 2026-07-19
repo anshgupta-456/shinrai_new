@@ -766,7 +766,7 @@ export function FilesView({
                 aria-busy={upload !== null}
             >
                 <span className="files-upload-icon" aria-hidden="true">
-                    <NavIconFiles className="h-6 w-6" />
+                    <NavIconFiles className="h-5 w-5" />
                 </span>
                 <p className="files-upload-title">
                     {factoryMode ? messages.uploadFiles : messages.dropFilesHint}

@@ -778,7 +778,7 @@ export function CorporateFilesKB({
             </main>
 
             {/* ASIDE — knowledge insights · recent (fixed, own scroll if needed) */}
-            <aside className="col-span-12 flex min-h-0 flex-col gap-4 overflow-y-auto lg:col-span-4">
+            <aside className="col-span-12 flex flex-col gap-4 lg:col-span-4">
                 <div className="rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50 via-white to-rose-50 p-5 shadow-sm">
                     <div className="mb-3 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-indigo-500">
                         <Database className="h-3.5 w-3.5" /> {t("Knowledge Base", "ナレッジベース")}
