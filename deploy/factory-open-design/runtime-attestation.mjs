@@ -34,6 +34,7 @@ export const FACTORY_PATCH_FILES = Object.freeze([
   "0025-factory-codex-grade-run-card.patch",
   "0026-factory-codex-like-agent-surface.patch",
   "0027-factory-acp-control-event-redaction.patch",
+  "0028-factory-human-readable-mcp-cards.patch",
 ]);
 
 export const FACTORY_GROK_BUILD_SOURCE_REVISION = "8adf9013a0929e5c7f1d4e849492d2387837a28d";

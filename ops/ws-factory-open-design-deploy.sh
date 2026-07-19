@@ -35,6 +35,7 @@ CODEX_GRADE_AGENT_UI_PATCH="$REPO/deploy/factory-open-design/patches/0024-factor
 CODEX_GRADE_RUN_CARD_PATCH="$REPO/deploy/factory-open-design/patches/0025-factory-codex-grade-run-card.patch"
 CODEX_LIKE_AGENT_SURFACE_PATCH="$REPO/deploy/factory-open-design/patches/0026-factory-codex-like-agent-surface.patch"
 ACP_CONTROL_EVENT_REDACTION_PATCH="$REPO/deploy/factory-open-design/patches/0027-factory-acp-control-event-redaction.patch"
+HUMAN_READABLE_MCP_CARDS_PATCH="$REPO/deploy/factory-open-design/patches/0028-factory-human-readable-mcp-cards.patch"
 GROK_BUILD_SOURCE_REVISION="$REPO/deploy/factory-open-design/grok/SOURCE_REVISION"
 GROK_BUILD_CONFIG="$REPO/deploy/factory-open-design/grok/config.toml"
 FACTORY_RUNTIME_ATTESTATION_TOOL="$REPO/deploy/factory-open-design/runtime-attestation.mjs"
@@ -115,7 +116,9 @@ done
         "Shinrai Build stopped safely" \
         "run-error__shinrai-receipt" \
         "Diagnostic packet" \
-        "Shinrai Build tool output failed" || \
+        "Shinrai Build tool output failed" \
+        "Drawing reconstruction review" \
+        "op-shinrai-tool" || \
         die "Factory upstream web build is missing Codex-grade Shinrai agent UI markers"
       ;;
     container)
@@ -125,7 +128,9 @@ done
         "Shinrai Build stopped safely" \
         "run-error__shinrai-receipt" \
         "Diagnostic packet" \
-        "Shinrai Build tool output failed" || \
+        "Shinrai Build tool output failed" \
+        "Drawing reconstruction review" \
+        "op-shinrai-tool" || \
         die "Factory runtime is missing Codex-grade Shinrai agent UI markers"
       ;;
     *)
@@ -179,6 +184,7 @@ fi
 [[ -f "$CODEX_GRADE_RUN_CARD_PATCH" ]] || die "Factory Codex-grade run card patch missing: $CODEX_GRADE_RUN_CARD_PATCH"
 [[ -f "$CODEX_LIKE_AGENT_SURFACE_PATCH" ]] || die "Factory Codex-like agent surface patch missing: $CODEX_LIKE_AGENT_SURFACE_PATCH"
 [[ -f "$ACP_CONTROL_EVENT_REDACTION_PATCH" ]] || die "Factory ACP control-event redaction patch missing: $ACP_CONTROL_EVENT_REDACTION_PATCH"
+[[ -f "$HUMAN_READABLE_MCP_CARDS_PATCH" ]] || die "Factory human-readable MCP cards patch missing: $HUMAN_READABLE_MCP_CARDS_PATCH"
 [[ -f "$GROK_BUILD_SOURCE_REVISION" ]] || die "Factory Grok Build source revision missing: $GROK_BUILD_SOURCE_REVISION"
 [[ -f "$GROK_BUILD_CONFIG" ]] || die "Factory Grok Build config missing: $GROK_BUILD_CONFIG"
 [[ -f "$FACTORY_RUNTIME_ATTESTATION_TOOL" ]] || die "Factory runtime attestation tool missing: $FACTORY_RUNTIME_ATTESTATION_TOOL"
@@ -477,6 +483,8 @@ git -C "$build_context" apply --check "$CODEX_LIKE_AGENT_SURFACE_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$CODEX_LIKE_AGENT_SURFACE_PATCH"
 git -C "$build_context" apply --check "$ACP_CONTROL_EVENT_REDACTION_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$ACP_CONTROL_EVENT_REDACTION_PATCH"
+git -C "$build_context" apply --check "$HUMAN_READABLE_MCP_CARDS_PATCH"
+git -C "$build_context" apply --whitespace=error-all "$HUMAN_READABLE_MCP_CARDS_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 upstream_cache_args=(--no-cache)

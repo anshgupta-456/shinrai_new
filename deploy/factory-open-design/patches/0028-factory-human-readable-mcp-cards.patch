@@ -1,0 +1,133 @@
+diff --git a/apps/web/src/components/ToolCard.tsx b/apps/web/src/components/ToolCard.tsx
+index 6804102..2a30c61 100644
+--- a/apps/web/src/components/ToolCard.tsx
++++ b/apps/web/src/components/ToolCard.tsx
+@@ -73,6 +73,16 @@ export function ToolCard({
+   if (name === 'WebSearch' || name === 'web_search') return <WebSearchCard input={use.input} result={result} runStreaming={isStreaming} runSucceeded={isSucceeded} />;
+   if (isAskUserQuestionName(name))
+     return <LegacyAskUserQuestionCard input={use.input} result={result} runStreaming={isStreaming} runSucceeded={isSucceeded} />;
++  const shinraiPresentation = shinraiToolPresentation(name, use.input);
++  if (shinraiPresentation)
++    return (
++      <ShinraiToolCard
++        presentation={shinraiPresentation}
++        result={result}
++        runStreaming={isStreaming}
++        runSucceeded={isSucceeded}
++      />
++    );
+   return <GenericCard name={name} input={use.input} result={result} runStreaming={isStreaming} runSucceeded={isSucceeded} />;
+ }
+ 
+@@ -547,6 +557,78 @@ function GenericCard({
+   );
+ }
+ 
++type ShinraiToolPresentation = {
++  title: string;
++  meta: string;
++};
++
++function shinraiToolPresentation(name: string, input: unknown): ShinraiToolPresentation | null {
++  const source = describeShinraiSource(input);
++  if (name === 'shinrai_factory_review__reconstruct_drawing_review') {
++    return {
++      title: 'Drawing reconstruction review',
++      meta: source ? `${source} · Factory review MCP` : 'Factory review MCP',
++    };
++  }
++  if (name.startsWith('shinrai_factory_review__')) {
++    return {
++      title: humanizeShinraiToolName(name.slice('shinrai_factory_review__'.length)) || 'Factory review',
++      meta: source ? `${source} · Factory review MCP` : 'Factory review MCP',
++    };
++  }
++  if (name.startsWith('shinrai_') && name.includes('__')) {
++    return {
++      title: humanizeShinraiToolName(name.split('__').pop() ?? name) || 'Shinrai tool',
++      meta: source ? `${source} · product-local MCP` : 'product-local MCP',
++    };
++  }
++  return null;
++}
++
++function describeShinraiSource(input: unknown): string {
++  if (!input || typeof input !== 'object') return '';
++  const obj = input as Record<string, unknown>;
++  for (const key of ['source', 'file', 'file_path', 'path', 'drawing', 'document']) {
++    const value = obj[key];
++    if (typeof value !== 'string' || !value.trim()) continue;
++    return value.trim().split(/[\\/]/).filter(Boolean).pop() ?? value.trim();
++  }
++  return '';
++}
++
++function humanizeShinraiToolName(value: string): string {
++  return value
++    .replace(/^shinrai_/u, '')
++    .replace(/_/gu, ' ')
++    .replace(/\b\w/gu, (letter) => letter.toUpperCase())
++    .trim();
++}
++
++function ShinraiToolCard({
++  presentation,
++  result,
++  runStreaming,
++  runSucceeded,
++}: {
++  presentation: ShinraiToolPresentation;
++  result?: Props['result'];
++  runStreaming: boolean;
++  runSucceeded: boolean;
++}) {
++  const safeResult = result?.isError
++    ? { ...result, content: 'Shinrai Build stopped safely before trusting this tool result.' }
++    : result;
++  return (
++    <div className="op-card op-generic op-shinrai-tool" aria-label="Shinrai Build tool step">
++      <div className="op-card-head">
++        <ResultBadge result={safeResult} runStreaming={runStreaming} runSucceeded={runSucceeded} />
++        <span className="op-title">{presentation.title}</span>
++        <span className="op-meta">{presentation.meta}</span>
++      </div>
++    </div>
++  );
++}
++
+ function ResultBadge({ result, runStreaming, runSucceeded }: { result?: Props['result']; runStreaming: boolean; runSucceeded: boolean }) {
+   const t = useT();
+   if (!result && runStreaming) return <span className="op-status op-status-running" title={t('tool.running')}><Icon name="spinner" size={14} /></span>;
+diff --git a/apps/web/tests/runtime/tool-renderers.test.tsx b/apps/web/tests/runtime/tool-renderers.test.tsx
+index 458e541..00f23ad 100644
+--- a/apps/web/tests/runtime/tool-renderers.test.tsx
++++ b/apps/web/tests/runtime/tool-renderers.test.tsx
+@@ -126,6 +126,28 @@ describe('ToolCard dispatch', () => {
+     expect(markup).toContain('Q3 revenue');
+   });
+ 
++  it('renders Shinrai MCP tool names as product actions, not transport identifiers', () => {
++    const markup = renderToStaticMarkup(
++      <ToolCard
++        use={use(
++          { source: 'drawings/66390001_0001.pdf' },
++          'shinrai_factory_review__reconstruct_drawing_review',
++        )}
++        result={err('ERROR tool_error: tool_output_error session_id=secret')}
++        runStreaming={false}
++        runSucceeded={false}
++      />,
++    );
++
++    expect(markup).toContain('Drawing reconstruction review');
++    expect(markup).toContain('66390001_0001.pdf');
++    expect(markup).toContain('Factory review MCP');
++    expect(markup).toContain('Shinrai Build stopped safely before trusting this tool result.');
++    expect(markup).not.toContain('shinrai_factory_review__reconstruct_drawing_review');
++    expect(markup).not.toContain('tool_error');
++    expect(markup).not.toContain('session_id');
++  });
++
+   it('renders a persisted AskUserQuestion turn as a read-only summary with the answer, not raw JSON', () => {
+     // Legacy AUQ tool_use events survive in upgraded chat history. They must
+     // render the model-authored question text AND the persisted answer, not
