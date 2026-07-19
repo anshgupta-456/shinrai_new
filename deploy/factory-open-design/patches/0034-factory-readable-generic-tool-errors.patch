@@ -1,0 +1,41 @@
+diff --git a/apps/web/src/lib/shinrai-run-errors.ts b/apps/web/src/lib/shinrai-run-errors.ts
+index 56a374e..177f081 100644
+--- a/apps/web/src/lib/shinrai-run-errors.ts
++++ b/apps/web/src/lib/shinrai-run-errors.ts
+@@ -30,6 +30,9 @@ const DIAGNOSTIC_FIELDS = new Set([
+ const SHINRAI_TOOL_LABELS = new Map([
+   ['shinrai_factory_review__reconstruct_drawing_review', 'Drawing reconstruction review'],
+ ]);
++const GENERIC_TOOL_LABELS = new Map([
++  ['read_file', 'Read project file'],
++]);
+ const SUPPRESSED_AGENT_TEXT_LINES = new Set([
+   'available_commands_update',
+   'agent_message_chunk',
+@@ -63,7 +66,10 @@ function replaceRawShinraiToolNames(value: string): string {
+ }
+ 
+ function displayToolName(value: string): string {
+-  return SHINRAI_TOOL_LABELS.get(value) ?? replaceRawShinraiToolNames(value);
++  const normalized = value.trim().toLowerCase();
++  return SHINRAI_TOOL_LABELS.get(normalized)
++    ?? GENERIC_TOOL_LABELS.get(normalized)
++    ?? replaceRawShinraiToolNames(value);
+ }
+ 
+ export function cleanRunErrorText(value: string | null | undefined): string {
+diff --git a/apps/web/tests/components/ChatPane.streaming.test.tsx b/apps/web/tests/components/ChatPane.streaming.test.tsx
+index c7471d2..194353e 100644
+--- a/apps/web/tests/components/ChatPane.streaming.test.tsx
++++ b/apps/web/tests/components/ChatPane.streaming.test.tsx
+@@ -416,6 +416,10 @@ describe('ChatPane streaming state', () => {
+     expect(summary).not.toContain('shinrai_factory_review__reconstruct_drawing_review');
+     expect(summary).toContain('Checked: no approval, release, CAD export, or external write was executed.');
+     expect(summary).toContain('Next action: verify the source file is attached/indexed, then retry once.');
++
++    const fileReadSummary = summarizeRunErrorForDisplay('ERROR tool_error: tool_output_error tool_name=read_file');
++    expect(fileReadSummary).toContain('Failed tool: Read project file.');
++    expect(fileReadSummary).not.toContain('read_file');
+   });
+ 
+   it('removes terminal control codes and raw tool logs from Factory diagnostics', () => {
