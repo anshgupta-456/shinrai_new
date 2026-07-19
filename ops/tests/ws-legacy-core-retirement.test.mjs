@@ -299,6 +299,13 @@ test("Factory guard admits only exact shared runtime dependencies and roles", as
   const sharedModel = structuredClone(targets);
   sharedModel.factory_guard.containers[0] = { role: "application", name: "llm-genius" };
   validateTargetManifest(sharedModel, { workspaceRoot });
+  const sharedGbrain = structuredClone(targets);
+  sharedGbrain.factory_guard.volumes[0] = {
+    role: "gbrain_data",
+    name: "shinrai-corporate_corporate-gbrain",
+    mount_path: "/var/lib/docker/volumes/shinrai-corporate_corporate-gbrain/_data",
+  };
+  validateTargetManifest(sharedGbrain, { workspaceRoot });
 
   const wrongContainer = structuredClone(targets);
   wrongContainer.factory_guard.containers[0].name = "shinrai-cloudflared-copy";
@@ -306,6 +313,9 @@ test("Factory guard admits only exact shared runtime dependencies and roles", as
   const wrongRole = structuredClone(sharedModel);
   wrongRole.factory_guard.containers[0].role = "ingress";
   assert.throws(() => validateTargetManifest(wrongRole, { workspaceRoot }), /exact shared dependency guard/u);
+  const wrongMount = structuredClone(sharedGbrain);
+  wrongMount.factory_guard.volumes[0].mount_path += "-copy";
+  assert.throws(() => validateTargetManifest(wrongMount, { workspaceRoot }), /exact shared dependency guard/u);
   const wrongCredential = structuredClone(targets);
   wrongCredential.factory_guard.credentials[0].path = "/home/dev/.shinrai/cloudflared-credentials-copy.json";
   assert.throws(() => validateTargetManifest(wrongCredential, { workspaceRoot }), /exact shared-ingress guard/u);
@@ -680,6 +690,7 @@ test("the WS retirement manifest is exact, Factory-guarded, and accepted by the 
   assert.deepEqual(manifest.products, ["corporate", "education"]);
   assert.equal(manifest.legacy.databases.length, 26);
   assert.equal(manifest.factory_guard.containers.length, 23);
+  assert.equal(manifest.factory_guard.volumes.length, 8);
   assert.equal(manifest.factory_guard.networks.length, 8);
   assert.ok(manifest.legacy.containers.every((target) => !target.name.toLowerCase().includes("factory")));
 });

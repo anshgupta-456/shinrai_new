@@ -116,6 +116,8 @@
       { "role": "application", "name": "shinrai-factory-llm-proxy" }
     ],
     "volumes": [
+      { "role": "gbrain_data", "name": "shinrai-corporate_corporate-gbrain", "mount_path": "/var/lib/docker/volumes/shinrai-corporate_corporate-gbrain/_data" },
+      { "role": "gbrain_data", "name": "shinrai-education_education-gbrain", "mount_path": "/var/lib/docker/volumes/shinrai-education_education-gbrain/_data" },
       { "role": "session_data", "name": "shinrai-factory-open-design_factory-auth-data", "mount_path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-auth-data/_data" },
       { "role": "application_data", "name": "shinrai-factory-open-design_factory-edge-config", "mount_path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-edge-config/_data" },
       { "role": "application_data", "name": "shinrai-factory-open-design_factory-edge-data", "mount_path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-edge-data/_data" },

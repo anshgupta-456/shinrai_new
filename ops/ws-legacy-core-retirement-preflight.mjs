@@ -44,6 +44,8 @@ const DEFAULT_FACTORY_GUARD_CONTAINERS = Object.freeze([
   "shinrai-ingress-origin-compat",
 ]);
 const DEFAULT_FACTORY_GUARD_VOLUMES = Object.freeze([
+  "shinrai-corporate_corporate-gbrain",
+  "shinrai-education_education-gbrain",
   "shinrai-factory-open-design_factory-auth-data",
   "shinrai-factory-open-design_factory-edge-config",
   "shinrai-factory-open-design_factory-edge-data",

@@ -30,6 +30,8 @@ const factoryContainers = [
   "shinrai-ingress-origin-compat",
 ];
 const factoryVolumes = [
+  "shinrai-corporate_corporate-gbrain",
+  "shinrai-education_education-gbrain",
   "shinrai-factory-open-design_factory-auth-data",
   "shinrai-factory-open-design_factory-edge-config",
   "shinrai-factory-open-design_factory-edge-data",

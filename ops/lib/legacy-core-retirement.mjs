@@ -73,6 +73,10 @@ const SHARED_FACTORY_GUARD_NETWORKS = new Set([
   "shinrai-edge-candidate",
   "shinrai-platform-identity-net",
 ]);
+const SHARED_FACTORY_GUARD_VOLUMES = new Map([
+  ["shinrai-corporate_corporate-gbrain", Object.freeze({ role: "gbrain_data", mount_path: "/var/lib/docker/volumes/shinrai-corporate_corporate-gbrain/_data" })],
+  ["shinrai-education_education-gbrain", Object.freeze({ role: "gbrain_data", mount_path: "/var/lib/docker/volumes/shinrai-education_education-gbrain/_data" })],
+]);
 const FORBIDDEN_FILE_SEGMENTS = new Set(["factory", "models", "candidate", "exclusive-gpu-models"]);
 
 function invariant(condition, message) {
@@ -168,11 +172,14 @@ function normalizeDockerTarget(entry, category, { factory = false }) {
       && SHARED_FACTORY_GUARD_CONTAINERS.get(entry.name) === entry.role)
       || (category === "networks"
         && entry.role === "application_network"
-        && SHARED_FACTORY_GUARD_NETWORKS.has(entry.name));
+        && SHARED_FACTORY_GUARD_NETWORKS.has(entry.name))
+      || (category === "volumes"
+        && SHARED_FACTORY_GUARD_VOLUMES.get(entry.name)?.role === entry.role
+        && SHARED_FACTORY_GUARD_VOLUMES.get(entry.name)?.mount_path === entry.mount_path);
     invariant(sharedDependencyGuard || entry.name.toLowerCase().includes("factory"), `Factory ${category} name must contain Factory or be an exact shared dependency guard`);
     if (category === "volumes") {
       invariant(typeof entry.mount_path === "string" && isAbsolute(entry.mount_path) && resolve(entry.mount_path) === entry.mount_path, "Factory volume mount_path must be absolute and canonical");
-      invariant(pathSegments(entry.mount_path).some((segment) => segment.includes("factory")), "Factory volume mount_path must contain a Factory boundary");
+      invariant(sharedDependencyGuard || pathSegments(entry.mount_path).some((segment) => segment.includes("factory")), "Factory volume mount_path must contain a Factory boundary or exact shared dependency guard");
       return Object.freeze({ name: entry.name, role: entry.role, mount_path: entry.mount_path });
     }
     return Object.freeze({ name: entry.name, role: entry.role });
