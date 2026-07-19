@@ -477,6 +477,10 @@ const en = {
         "Locale and appearance are user preferences; they do not change tenant data.",
     settingsLanguageDetail: "Switches UI chrome between English and Japanese.",
     settingsThemeDetail: "Controls local display only.",
+    calendarDisplayLabel: "Date format",
+    calendarDisplayGregorian: "Gregorian",
+    calendarDisplayJapanese: "Japanese",
+    calendarDisplayDual: "Dual",
     settingsConnectedAs: "Connected as",
     settingsPrivacyNote:
         "Client data stays inside the on-prem deployment. External connectors are explicit, scoped, and can be disconnected here.",
@@ -1311,6 +1315,10 @@ const ja: Messages = {
         "言語と表示はユーザー設定であり、テナントデータは変更しません。",
     settingsLanguageDetail: "UI 表示を英語と日本語で切り替えます。",
     settingsThemeDetail: "ローカル表示のみを変更します。",
+    calendarDisplayLabel: "日付表示",
+    calendarDisplayGregorian: "西暦",
+    calendarDisplayJapanese: "和暦",
+    calendarDisplayDual: "併記",
     settingsConnectedAs: "連携アカウント",
     settingsPrivacyNote:
         "クライアントデータはオンプレミス環境内に留まります。外部連携は明示的・限定的で、ここから解除できます。",

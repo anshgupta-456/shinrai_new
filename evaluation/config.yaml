@@ -38,15 +38,15 @@ shinrai:
     top_k: 10                     # only honoured when via = gbrain_direct
 
   timeouts_s:
-    request: 120                  # ingest / search
-    chat_turn: 300                # one full agentic answer (SSE)
+    request: 900                  # ingest / search — big 10-K parse can take minutes (server cap 5min parse + 2min index)
+    chat_turn: 600                # one full agentic answer (SSE)
     login: 30
 
   ingest:
     async: false                  # false = synchronous 201 (simplest to gate on)
     concurrency: 2                # parallel uploads (be gentle with the sidecar)
     poll_interval_s: 3            # async status polling
-    max_wait_s: 600               # per-document ceiling before giving up
+    max_wait_s: 1800              # per-document ceiling before giving up (big 10-Ks)
 
   retries:
     max_attempts: 3
@@ -59,17 +59,13 @@ evaluation:
   mode: "full"
 
   datasets:                       # which to prepare/ingest/evaluate
-    - financebench
-    - beir_scifact
-    - beir_fiqa
-    - jaquad
-    - custom
+    - financebench                # CORPORATE big-PDF eval: real SEC filings + expert gold QA
 
   limits:
-    # Cap the work for a smoke run; null = everything. Documents are capped
-    # independently of questions so a BEIR corpus can be sub-sampled.
-    max_questions_per_dataset: 100
-    max_documents_per_dataset: 200
+    # Full benchmark: null = everything (all ~150 gold FinanceBench questions
+    # across all referenced filings).
+    max_questions_per_dataset: null
+    max_documents_per_dataset: null
 
   answer:
     # Exact Match normalization (SQuAD-style: lowercase, strip punctuation/articles).
@@ -142,7 +138,7 @@ datasets:
     language: "en"               # default tag for user docs; per-file override in questions.jsonl
 
 paths:
-  datasets_dir: "evaluation/datasets"
+  datasets_dir: "evaluation/datasets_fb"
   outputs_dir: "evaluation/outputs"
   reports_dir: "evaluation/reports"
   logs_dir: "evaluation/logs"

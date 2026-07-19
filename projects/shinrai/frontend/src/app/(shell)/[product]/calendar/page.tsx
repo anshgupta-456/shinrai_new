@@ -22,6 +22,7 @@ import { MonthGrid } from "@/components/calendar/MonthGrid";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { useApp } from "@/lib/app-context";
+import { useCalendarFormatter } from "@/lib/calendarDisplay";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import { startOfWeek, addDays } from "@/components/calendar/WeekGrid";
 import {
@@ -97,6 +98,7 @@ function CalendarPageInner() {
     const blocked = useProductSegmentGuard("corporate");
     const params = useSearchParams();
     const { messages, session, locale } = useApp();
+    const { formatter, mode: displayMode, setMode: setDisplayMode } = useCalendarFormatter();
     const [connected, setConnected] = useState(false);
     const [weekStart, setWeekStart] = useState(() => startOfWeek(new Date()));
     const [view, setView] = useState<CalendarView>("week");
@@ -215,17 +217,21 @@ function CalendarPageInner() {
     const gridEvents = usingSample ? SAMPLE_EVENTS : realGridEvents;
 
     // ── the 7 day-column headers, derived from the navigated week ──
-    const days = useMemo(
-        () =>
-            Array.from({ length: 7 }, (_, i) => {
-                const d = addDays(weekStart, i);
-                return `${d.toLocaleDateString("en-US", { weekday: "short" })} ${String(d.getDate()).padStart(2, "0")}`;
-            }),
-        [weekStart],
+    // All date presentation flows through the CalendarFormatter (the single place
+    // era conversion lives). Gregorian output is unchanged; japanese/dual add era.
+    const dayCols = useMemo(
+        () => Array.from({ length: 7 }, (_, i) => formatter.formatDayColumn(addDays(weekStart, i))),
+        [formatter, weekStart],
     );
-    const weekEnd = addDays(weekStart, 6);
-    const heroTitle = `Week of ${weekStart.toLocaleDateString("en-US", { month: "long", day: "numeric" })}`;
-    const rangeLabel = `${weekStart.toLocaleDateString("en-US", { month: "long", day: "numeric" })} — ${weekEnd.toLocaleDateString("en-US", { month: "long", day: "numeric" })}, ${weekEnd.getFullYear()}`;
+    const hero = formatter.formatHero(weekStart);
+    // The toolbar label tracks the active view (month → month header, day → day,
+    // week → range), so the era header matches what is on screen.
+    const navLabel =
+        view === "month"
+            ? formatter.formatMonth(monthAnchor)
+            : view === "day"
+              ? formatter.formatDay(focusDay)
+              : formatter.formatWeek(weekStart);
 
     // ── Up next (real upcoming events, else preset sample) ──
     const upNext = useMemo(() => {
@@ -278,8 +284,15 @@ function CalendarPageInner() {
         <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow="Calendar · 予定"
-                title={heroTitle}
+                title={hero.primary}
                 subtitle="A calmer week. Two focus blocks protected. One meeting suggested for a decline."
+                accent={
+                    hero.secondary ? (
+                        <div key={displayMode} className="cal-era-fade mt-1 text-sm font-medium text-slate-500">
+                            {hero.secondary}
+                        </div>
+                    ) : undefined
+                }
                 right={
                     <div className="hidden shrink-0 flex-col items-end gap-2 md:flex">
                         <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white/80 px-3 py-1.5 text-xs text-slate-600 shadow-sm">
@@ -319,23 +332,53 @@ function CalendarPageInner() {
                         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
                             <div className="flex items-center gap-2">
                                 <button onClick={navigatePrev} className="rounded-lg p-1 hover:bg-slate-100"><ChevronLeft className="h-4 w-4 text-slate-500" /></button>
-                                <button onClick={jumpToday} className="text-sm font-semibold text-slate-800 hover:text-indigo-700" title="Jump to today">{rangeLabel}</button>
+                                <button onClick={jumpToday} aria-label={navLabel.aria} className="text-sm font-semibold text-slate-800 hover:text-indigo-700" title="Jump to today"><span key={`${displayMode}-${view}`} className="cal-era-fade inline-block">{navLabel.primary}</span></button>
                                 <button onClick={navigateNext} className="rounded-lg p-1 hover:bg-slate-100"><ChevronRight className="h-4 w-4 text-slate-500" /></button>
                             </div>
-                            <div className="flex items-center gap-1 rounded-lg border border-slate-200 p-0.5 text-xs">
-                                {["Day", "Week", "Month"].map((v) => {
-                                    const key = v.toLowerCase() as CalendarView;
-                                    const active = view === key;
-                                    return (
-                                        <button
-                                            key={v}
-                                            onClick={() => setView(key)}
-                                            className={`rounded-md px-2.5 py-1 ${active ? "bg-indigo-600 text-white" : "text-slate-500 hover:bg-slate-50"}`}
-                                        >
-                                            {v}
-                                        </button>
-                                    );
-                                })}
+                            <div className="flex flex-wrap items-center justify-end gap-2">
+                                {/* Date-format switcher — Gregorian / Japanese Era / Dual.
+                                    Presentation only: stored dates stay ISO/Gregorian. */}
+                                <div
+                                    role="radiogroup"
+                                    aria-label={messages.calendarDisplayLabel}
+                                    title={messages.calendarDisplayLabel}
+                                    className="flex items-center gap-1 rounded-lg border border-slate-200 p-0.5 text-xs"
+                                >
+                                    {([
+                                        ["gregorian", messages.calendarDisplayGregorian],
+                                        ["japanese", messages.calendarDisplayJapanese],
+                                        ["dual", messages.calendarDisplayDual],
+                                    ] as const).map(([key, label]) => {
+                                        const active = displayMode === key;
+                                        return (
+                                            <button
+                                                key={key}
+                                                type="button"
+                                                role="radio"
+                                                aria-checked={active}
+                                                onClick={() => setDisplayMode(key)}
+                                                className={`rounded-md px-2.5 py-1 ${active ? "bg-indigo-600 text-white" : "text-slate-500 hover:bg-slate-50"}`}
+                                            >
+                                                {label}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                <div className="flex items-center gap-1 rounded-lg border border-slate-200 p-0.5 text-xs">
+                                    {["Day", "Week", "Month"].map((v) => {
+                                        const key = v.toLowerCase() as CalendarView;
+                                        const active = view === key;
+                                        return (
+                                            <button
+                                                key={v}
+                                                onClick={() => setView(key)}
+                                                className={`rounded-md px-2.5 py-1 ${active ? "bg-indigo-600 text-white" : "text-slate-500 hover:bg-slate-50"}`}
+                                            >
+                                                {v}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
                             </div>
                         </div>
 
@@ -346,16 +389,23 @@ function CalendarPageInner() {
                             <div className="overflow-x-auto">
                             <div className="grid min-w-[760px]" style={{ gridTemplateColumns: "56px repeat(7, minmax(0, 1fr))" }}>
                                 <div />
-                                {days.map((d) => (
-                                    <div key={d} className="border-b border-slate-100 px-2 py-2 text-center text-[11px] font-medium uppercase tracking-wider text-slate-500">
-                                        {d}
+                                {dayCols.map((col, di) => (
+                                    <div key={di} title={col.aria} className="border-b border-slate-100 px-2 py-2 text-center text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                                        {col.eraYear ? (
+                                            <span key={displayMode} className="cal-era-fade flex flex-col items-center leading-tight">
+                                                <span>{col.weekday} {col.day}</span>
+                                                <span className="cal-era-label" lang="ja">{col.eraYear}</span>
+                                            </span>
+                                        ) : (
+                                            <>{col.weekday} {col.day}</>
+                                        )}
                                     </div>
                                 ))}
 
                                 {hours.map((h, hi) => (
                                     <React.Fragment key={h}>
                                         <div className="border-t border-slate-100 pr-2 pt-1 text-right text-[10px] text-slate-400">{h}</div>
-                                        {days.map((_, di) => (
+                                        {dayCols.map((_, di) => (
                                             <div key={`c-${hi}-${di}`} className="relative min-h-14 border-l border-t border-slate-100">
                                                 {gridEvents
                                                     .filter((e) => e.day === di && e.start === hi)

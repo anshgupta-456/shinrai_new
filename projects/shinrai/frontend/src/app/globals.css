@@ -2905,6 +2905,41 @@ body {
     border-radius: 9999px;
     background: var(--accent);
   }
+
+  /* ── Japanese Era (元号) presentation layer ───────────────────────────────
+     Subtle, modern enterprise styling ONLY — a smaller, muted, medium-weight
+     secondary label. No calligraphy, gold, parchment, or historical styling. */
+  .cal-era-label {
+    font-size: 0.5625rem; /* 9px — smaller than the primary date */
+    line-height: 1.15;
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--color-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* A small fade when the display mode changes (re-keyed elements re-enter). */
+  .cal-era-fade {
+    animation: cal-era-fade var(--duration-base) var(--ease-out-soft) both;
+  }
+
+  @keyframes cal-era-fade {
+    from {
+      opacity: 0;
+      transform: translateY(1px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .cal-era-fade {
+      animation: none;
+    }
+  }
 }
 
 /* ── motion ───────────────────────────────────────────────────────────────── */

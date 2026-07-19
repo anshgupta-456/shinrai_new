@@ -29,3 +29,7 @@
 2026-07-12 12:27:21,392 [INFO] download_datasets: ✓ jaquad ready: {"validation": 3939}
 2026-07-12 12:27:21,393 [INFO] download_datasets: done: 4 ok, 0 failed 
 2026-07-12 12:27:21,393 [INFO] download_datasets: note: FinanceBench source PDFs are NOT on HuggingFace. Drop real PDFs into D:\Ansh Gupta\downloads\SHINRAI\evaluation\datasets\financebench\pdfs to ingest them; otherwise prepare_dataset uses the dataset's evidence text.
+2026-07-18 21:15:03,962 [INFO] download_datasets: ↓ downloading financebench …
+2026-07-18 21:15:10,619 [INFO] download_datasets:   load_dataset(PatronusAI/financebench)
+2026-07-18 21:15:12,302 [ERROR] download_datasets: ✗ financebench failed: Dataset 'PatronusAI/financebench' doesn't exist on the Hub or cannot be accessed.
+2026-07-18 21:15:12,303 [INFO] download_datasets: done: 0 ok, 1 failed ['financebench']

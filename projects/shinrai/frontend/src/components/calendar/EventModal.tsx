@@ -9,6 +9,7 @@
 import { Modal } from "@/components/ui/Modal";
 import { dockAsk } from "@/components/dock/AssistantDock";
 import { useApp } from "@/lib/app-context";
+import { useCalendarFormatter } from "@/lib/calendarDisplay";
 import { useState } from "react";
 
 interface EventModalProps {
@@ -22,8 +23,17 @@ function todayISO(): string {
     return d.toISOString().slice(0, 10);
 }
 
+/** Parse a `yyyy-mm-dd` field value as a LOCAL calendar date (no UTC shift). */
+function parseLocalDate(value: string): Date | null {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export function EventModal({ open, onClose }: EventModalProps) {
     const { messages } = useApp();
+    const { formatter, mode } = useCalendarFormatter();
     const [title, setTitle] = useState("");
     const [date, setDate] = useState(todayISO);
     const [start, setStart] = useState("10:00");
@@ -87,6 +97,17 @@ export function EventModal({ open, onClose }: EventModalProps) {
                             value={date}
                             onChange={(e) => setDate(e.target.value)}
                         />
+                        {mode !== "gregorian" &&
+                            (() => {
+                                const d = parseLocalDate(date);
+                                if (!d) return null;
+                                const f = formatter.formatEventDate(d);
+                                return (
+                                    <span className="mt-1 block text-xs font-medium text-[var(--color-muted)]" lang="ja">
+                                        {f.secondary ?? f.primary}
+                                    </span>
+                                );
+                            })()}
                     </label>
                     <label className="block text-sm">
                         <span className="mb-1.5 block font-medium">{messages.eventStart}</span>
