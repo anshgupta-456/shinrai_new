@@ -91,6 +91,43 @@ com.shristyverse.shinrai.factory.model-artifact-digest|model_artifact_digest
 ATTESTATION_LABELS
 }
 
+verify_factory_compiled_agent_ui() {
+  local mode="$1"
+  local target="$2"
+  local check_script='
+set -eu
+root="/app/apps/web/out"
+test -d "$root"
+for marker in "$@"; do
+  if ! grep -R -a -q -- "$marker" "$root"; then
+    printf "missing compiled Shinrai agent UI marker: %s\n" "$marker" >&2
+    exit 17
+  fi
+done
+'
+  case "$mode" in
+    image)
+      docker run --rm --entrypoint sh "$target" -lc "$check_script" marker-check \
+        "shinrai-work-trace" \
+        "run-error__shinrai-receipt" \
+        "Diagnostic packet" \
+        "Shinrai Build tool output failed" || \
+        die "Factory upstream web build is missing Codex-grade Shinrai agent UI markers"
+      ;;
+    container)
+      docker exec "$target" sh -lc "$check_script" marker-check \
+        "shinrai-work-trace" \
+        "run-error__shinrai-receipt" \
+        "Diagnostic packet" \
+        "Shinrai Build tool output failed" || \
+        die "Factory runtime is missing Codex-grade Shinrai agent UI markers"
+      ;;
+    *)
+      die "unknown compiled agent UI verification mode: $mode"
+      ;;
+  esac
+}
+
 git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "repository not found: $REPO"
 [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=all)" ]] || \
   die "workspace must be clean before minting an exact root-bound Factory runtime"
@@ -430,11 +467,17 @@ git -C "$build_context" apply --check "$CODEX_GRADE_RUN_CARD_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$CODEX_GRADE_RUN_CARD_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
+upstream_cache_args=(--no-cache)
+if [[ "${SHINRAI_FACTORY_ALLOW_UPSTREAM_CACHE:-0}" == "1" ]]; then
+  upstream_cache_args=()
+fi
 docker build \
+  "${upstream_cache_args[@]}" \
   --build-arg NEXT_PUBLIC_SHINRAI_FACTORY_EDITION=1 \
   --file "$build_context/deploy/Dockerfile" \
   --tag "$UPSTREAM_IMAGE" \
   "$build_context"
+verify_factory_compiled_agent_ui image "$UPSTREAM_IMAGE"
 
 log "building the reusable Shinrai GBrain service image"
 docker build --tag "$SHINRAI_GBRAIN_IMAGE" "$REPO/services/gbrain"
@@ -461,6 +504,7 @@ current_factory_runtime_attestation="$(node "$FACTORY_RUNTIME_ATTESTATION_TOOL" 
 [[ "$current_factory_runtime_attestation" == "$factory_runtime_attestation" ]] || \
   die "Factory release source changed while the runtime was being built"
 verify_factory_runtime_attestation
+verify_factory_compiled_agent_ui container shinrai-factory-open-design
 log "attested immutable Factory runtime: $factory_runtime_attestation"
 
 installed_grok="$(docker exec shinrai-factory-open-design grok --version)"

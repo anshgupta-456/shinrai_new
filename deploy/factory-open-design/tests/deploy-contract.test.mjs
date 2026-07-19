@@ -365,6 +365,15 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0023-factory-home-agent-rail\.patch/u);
   assert.match(deployScript, /0024-factory-codex-grade-agent-ui\.patch/u);
   assert.match(deployScript, /0025-factory-codex-grade-run-card\.patch/u);
+  assert.match(deployScript, /verify_factory_compiled_agent_ui\(\)/u);
+  assert.match(deployScript, /SHINRAI_FACTORY_ALLOW_UPSTREAM_CACHE:-0/u);
+  assert.match(deployScript, /upstream_cache_args=\(--no-cache\)/u);
+  assert.match(deployScript, /verify_factory_compiled_agent_ui image "\$UPSTREAM_IMAGE"/u);
+  assert.match(deployScript, /verify_factory_compiled_agent_ui container shinrai-factory-open-design/u);
+  assert.match(deployScript, /shinrai-work-trace/u);
+  assert.match(deployScript, /run-error__shinrai-receipt/u);
+  assert.match(deployScript, /Diagnostic packet/u);
+  assert.match(deployScript, /Shinrai Build tool output failed/u);
   assert.doesNotMatch(deployScript, /qwen35-9b-vision/u);
   assert.match(editionPatch, /model\.id === 'shinrai\/shinrai-genius'/u);
   assert.match(editionPatch, /model: 'shinrai\/shinrai-genius'/u);
