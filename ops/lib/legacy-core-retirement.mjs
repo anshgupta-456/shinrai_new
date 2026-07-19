@@ -559,13 +559,17 @@ function validateRelationships(relations, category) {
 
 async function assertLegacyStoppedAndSeparated(manifest, adapter) {
   const factory = factoryLocatorSets(manifest.factory_guard);
+  const legacyNetworks = new Set(manifest.legacy.networks.map((entry) => entry.name));
   for (const category of ["containers", "volumes", "networks"]) {
     for (const target of manifest.legacy[category]) {
       const relations = validateRelationships(await adapter.relationships(category, target), category);
       if (!relations.present) continue;
       if (category === "containers") invariant(relations.running === false, `legacy container must be stopped before inventory: ${target.name}`);
       for (const name of relations.containers ?? []) invariant(!factoryRelationship(name, factory.containers), `${category} resource is connected to a Factory container`);
-      for (const name of relations.networks ?? []) invariant(!factoryRelationship(name, factory.networks), `${category} resource is connected to a Factory network`);
+      for (const name of relations.networks ?? []) {
+        const sharedGuardReference = SHARED_FACTORY_GUARD_NETWORKS.has(name) && !legacyNetworks.has(name);
+        invariant(sharedGuardReference || !factoryRelationship(name, factory.networks), `${category} resource is connected to a Factory network`);
+      }
       for (const name of relations.volumes ?? []) invariant(!factoryRelationship(name, factory.volumes), `${category} resource is connected to a Factory volume`);
       for (const path of relations.paths ?? []) {
         invariant(!path.toLowerCase().includes("factory") && !factory.paths.some((factoryPath) => pathsOverlap(resolve(path), factoryPath)), `${category} resource is connected to a Factory path`);

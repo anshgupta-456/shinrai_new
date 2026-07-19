@@ -449,6 +449,18 @@ test("inventory fails closed on running legacy containers, Factory relationships
   running.setRelationships("containers", legacyContainer, { present: true, running: true, containers: [], networks: [], volumes: [], paths: [] });
   await assert.rejects(buildRetirementInventory({ targets, adapter: running }), /must be stopped/u);
 
+  const sharedModelNetwork = fakeAdapter(manifest);
+  sharedModelNetwork.setRelationships("containers", legacyContainer, {
+    present: true,
+    running: false,
+    containers: [],
+    networks: ["llm-stack-net"],
+    volumes: [],
+    paths: [],
+  });
+  const guardedSharedNetworkInventory = await buildRetirementInventory({ targets, adapter: sharedModelNetwork });
+  assert.match(guardedSharedNetworkInventory.inventory_hash, /^sha256:[a-f0-9]{64}$/u);
+
   const attachedNetwork = fakeAdapter(manifest);
   attachedNetwork.setRelationships("networks", legacyNetwork, { present: true, running: false, containers: ["shinrai-factory-app"], networks: [], volumes: [], paths: [] });
   await assert.rejects(buildRetirementInventory({ targets, adapter: attachedNetwork }), /Factory container/u);
