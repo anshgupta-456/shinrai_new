@@ -62,7 +62,8 @@ class FactoryAuthGatewayTests(unittest.TestCase):
         platform_bridge.chmod(0o600)
         self.old_env = {key: os.environ.get(key) for key in (
             "FACTORY_AUTH_DATA_DIR", "FACTORY_AUTH_OPERATOR_EMAIL", "FACTORY_AUTH_OPERATOR_PASSWORD_FILE",
-            "FACTORY_AUTH_SIGNING_KEY_FILE", "FACTORY_AUTH_ORIGIN", "FACTORY_AUTH_SESSION_SECONDS",
+            "FACTORY_AUTH_SIGNING_KEY_FILE", "FACTORY_AUTH_ORIGIN", "FACTORY_AUTH_ALLOWED_ORIGINS",
+            "OPEN_DESIGN_ALLOWED_ORIGINS", "FACTORY_AUTH_SESSION_SECONDS",
             "FACTORY_CAD_APPROVAL_SIGNING_KEY_FILE", "FACTORY_CAD_VERIFY_TOKEN",
             "FACTORY_PLATFORM_CAD_BRIDGE_TOKEN_FILE",
         )}
@@ -75,6 +76,7 @@ class FactoryAuthGatewayTests(unittest.TestCase):
             "FACTORY_CAD_VERIFY_TOKEN": "test-cad-verifier",
             "FACTORY_PLATFORM_CAD_BRIDGE_TOKEN_FILE": str(platform_bridge),
             "FACTORY_AUTH_ORIGIN": "https://factory.example.test",
+            "OPEN_DESIGN_ALLOWED_ORIGINS": "https://factory.example.test,https://shinrai.example.test",
             "FACTORY_AUTH_SESSION_SECONDS": "900",
         })
         gateway.AUTH = gateway.FactoryAuth()
@@ -129,6 +131,12 @@ class FactoryAuthGatewayTests(unittest.TestCase):
         with self.request("/auth", cookie=token) as response:
             self.assertEqual(response.status, HTTPStatus.OK)
             self.assertEqual(response.headers.get("X-Shinrai-Operator"), "operator@example.test")
+
+        umbrella_login = self.request(
+            "/session", method="POST", origin="https://shinrai.example.test",
+            body={"email": "operator@example.test", "password": "correct horse battery staple"},
+        )
+        self.assertEqual(umbrella_login.status, HTTPStatus.OK)
 
     def test_rejects_core_or_forged_tokens_and_bad_origin(self) -> None:
         self.assertEqual(self.request("/auth", cookie="__Secure-shinrai-factory-session=core-jwt").code, HTTPStatus.UNAUTHORIZED)

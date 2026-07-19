@@ -118,6 +118,7 @@ services:
       FACTORY_PLATFORM_CAD_BRIDGE_TOKEN_FILE: /run/secrets/factory/platform-cad-bridge-token
       FACTORY_CAD_VERIFY_TOKEN: ${FACTORY_CAD_VERIFY_TOKEN:?set FACTORY_CAD_VERIFY_TOKEN}
       FACTORY_AUTH_ORIGIN: ${FACTORY_AUTH_ORIGIN:?set FACTORY_AUTH_ORIGIN}
+      OPEN_DESIGN_ALLOWED_ORIGINS: ${OPEN_DESIGN_ALLOWED_ORIGINS:?set OPEN_DESIGN_ALLOWED_ORIGINS}
       # Engineering review and on-prem genius turns can exceed 15 minutes.
       # CAD still requires a separate password re-confirmation at generation.
       FACTORY_AUTH_SESSION_SECONDS: ${FACTORY_AUTH_SESSION_SECONDS:-14400}

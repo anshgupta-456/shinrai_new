@@ -93,6 +93,26 @@ def _password_hash(password: bytes, salt: bytes) -> bytes:
     return hashlib.pbkdf2_hmac("sha256", password, salt, PASSWORD_ITERATIONS)
 
 
+def _configured_origins() -> tuple[str, ...]:
+    values = [
+        os.environ.get("FACTORY_AUTH_ORIGIN", ""),
+        os.environ.get("FACTORY_AUTH_ALLOWED_ORIGINS", ""),
+        os.environ.get("OPEN_DESIGN_ALLOWED_ORIGINS", ""),
+    ]
+    origins: list[str] = []
+    for value in values:
+        for raw in value.split(","):
+            origin = raw.strip().rstrip("/")
+            if not origin or origin in origins:
+                continue
+            if not origin.startswith("https://"):
+                raise RuntimeError("Factory auth origins must be https origins")
+            origins.append(origin)
+    if not origins:
+        raise RuntimeError("FACTORY_AUTH_ORIGIN must be an https origin")
+    return tuple(origins)
+
+
 class FactoryAuth:
     def __init__(self) -> None:
         self.data_dir = Path(required_env("FACTORY_AUTH_DATA_DIR"))
@@ -110,9 +130,7 @@ class FactoryAuth:
         if not SESSION_SECONDS_MIN <= raw_seconds <= SESSION_SECONDS_MAX:
             raise RuntimeError("FACTORY_AUTH_SESSION_SECONDS must be 300..43200")
         self.session_seconds = raw_seconds
-        self.allowed_origin = os.environ.get("FACTORY_AUTH_ORIGIN", "").rstrip("/")
-        if not self.allowed_origin.startswith("https://"):
-            raise RuntimeError("FACTORY_AUTH_ORIGIN must be an https origin")
+        self.allowed_origins = _configured_origins()
         self._lock = threading.Lock()
         self._attempts: dict[str, list[float]] = {}
         database = self.data_dir / "factory-auth.sqlite3"
@@ -520,7 +538,8 @@ class FactoryAuthHandler(BaseHTTPRequestHandler):
         return value if isinstance(value, dict) else None
 
     def _origin_allowed(self) -> bool:
-        return hmac.compare_digest(self.headers.get("Origin", "").rstrip("/"), self.auth.allowed_origin)
+        supplied = self.headers.get("Origin", "").rstrip("/")
+        return any(hmac.compare_digest(supplied, origin) for origin in self.auth.allowed_origins)
 
     def _platform_bridge_allowed(self) -> bool:
         supplied = self.headers.get("X-Shinrai-Platform-CAD-Bridge", "")
