@@ -10,9 +10,11 @@ const PROJECT_ROOT = process.cwd();
 const IMAGE_MIME = new Map([[".png", "image/png"], [".jpg", "image/jpeg"], [".jpeg", "image/jpeg"], [".webp", "image/webp"]]);
 const MAX_PAGES = 20;
 const MAX_TOTAL_IMAGE_BYTES = 64 * 1024 * 1024;
-const DEFAULT_ANALYSIS_TOKENS = 16_384;
+const DEFAULT_ANALYSIS_TOKENS = 32_768;
 const MIN_ANALYSIS_TOKENS = 8_192;
 const MAX_ANALYSIS_TOKENS = 32_768;
+const DEFAULT_REASONING_TOKENS = 8_192;
+const MAX_REASONING_TOKENS = 16_384;
 
 function fail(message) { throw new Error(message); }
 function text(value, fallback = "Not stated") {
@@ -105,10 +107,14 @@ async function analyzeAllPages(sourceName, staged) {
   const maxTokens = Number.isSafeInteger(configuredTokens)
     ? Math.min(MAX_ANALYSIS_TOKENS, Math.max(MIN_ANALYSIS_TOKENS, configuredTokens))
     : DEFAULT_ANALYSIS_TOKENS;
+  const configuredReasoningTokens = Number(process.env.FACTORY_RECONSTRUCTION_REASONING_TOKENS || DEFAULT_REASONING_TOKENS);
+  const reasoningTokens = Number.isSafeInteger(configuredReasoningTokens)
+    ? Math.min(MAX_REASONING_TOKENS, Math.max(0, configuredReasoningTokens))
+    : DEFAULT_REASONING_TOKENS;
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "shinrai-genius", messages: [{ role: "user", content }], temperature: 0.1, max_tokens: maxTokens, response_format: { type: "json_object" }, cache_prompt: false }),
+    body: JSON.stringify({ model: "shinrai-genius", messages: [{ role: "user", content }], temperature: 0.1, max_tokens: maxTokens, thinking_budget_tokens: reasoningTokens, response_format: { type: "json_object" }, cache_prompt: false }),
     signal: AbortSignal.timeout(Number(process.env.FACTORY_RECONSTRUCTION_TIMEOUT_MS || 900_000)),
   });
   if (!response.ok) fail(`Factory genius analysis failed with HTTP ${response.status}`);
