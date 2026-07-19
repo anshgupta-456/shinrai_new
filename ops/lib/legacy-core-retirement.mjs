@@ -39,6 +39,10 @@ const SHARED_DOCKER_ALLOWLIST = Object.freeze({
   networks: new Set(["shinrai-net"]),
 });
 const SHARED_LEGACY_DATABASE_PATH = /^\/var\/lib\/docker\/volumes\/shinrai-product_(?:be-data\/_data\/shinrai\.db|gbrain-data\/_data\/ns-[a-f0-9]{32}\.db)$/u;
+const SHARED_FACTORY_GUARD_FILES = Object.freeze({
+  paths: new Set(["/home/dev/projects/shinrai-ws/deploy/ingress/cloudflared-config.yml"]),
+  credentials: new Set(["/home/dev/.shinrai/cloudflared-credentials.json"]),
+});
 const FORBIDDEN_FILE_SEGMENTS = new Set(["factory", "models", "candidate", "exclusive-gpu-models"]);
 
 function invariant(condition, message) {
@@ -99,7 +103,8 @@ function normalizeFileTarget(entry, category, { workspaceRoot, factory = false }
   invariant(LEGACY_FILE_ROLES[category].has(entry.role), `${category} role is not allowlisted`);
   const segments = pathSegments(entry.path);
   if (factory) {
-    invariant(segments.some((segment) => segment.includes("factory")), `Factory ${category} path must contain a Factory boundary`);
+    const sharedIngressGuard = SHARED_FACTORY_GUARD_FILES[category]?.has(entry.path) === true;
+    invariant(sharedIngressGuard || segments.some((segment) => segment.includes("factory")), `Factory ${category} path must contain a Factory boundary or exact shared-ingress guard`);
     return Object.freeze({ path: entry.path, role: entry.role });
   }
   invariant(["corporate", "education", "shared"].includes(entry.product), `${category} product is invalid`);
@@ -129,7 +134,8 @@ function normalizeDockerTarget(entry, category, { factory = false }) {
   invariant(typeof entry.name === "string" && SAFE_NAME.test(entry.name), `${category} name is invalid`);
   invariant(LEGACY_DOCKER_ROLES[category].has(entry.role), `${category} role is not allowlisted`);
   if (factory) {
-    invariant(entry.name.toLowerCase().includes("factory"), `Factory ${category} name must contain Factory`);
+    const sharedIngressGuard = category === "containers" && entry.name === "shinrai-cloudflared" && entry.role === "ingress";
+    invariant(sharedIngressGuard || entry.name.toLowerCase().includes("factory"), `Factory ${category} name must contain Factory or be the exact shared ingress guard`);
     if (category === "volumes") {
       invariant(typeof entry.mount_path === "string" && isAbsolute(entry.mount_path) && resolve(entry.mount_path) === entry.mount_path, "Factory volume mount_path must be absolute and canonical");
       invariant(pathSegments(entry.mount_path).some((segment) => segment.includes("factory")), "Factory volume mount_path must contain a Factory boundary");

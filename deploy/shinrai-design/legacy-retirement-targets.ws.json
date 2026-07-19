@@ -61,6 +61,7 @@
   },
   "factory_guard": {
     "paths": [
+      { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/ingress/cloudflared-config.yml" },
       { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/factory-open-design/ClientCaddyfile" },
       { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/factory-open-design/Caddyfile" },
       { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/factory-open-design/LlmCaddyfile" },
@@ -74,12 +75,14 @@
       { "role": "database", "path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-open-design-data/_data/app.sqlite" }
     ],
     "credentials": [
+      { "role": "credential", "path": "/home/dev/.shinrai/cloudflared-credentials.json" },
       { "role": "credential", "path": "/home/dev/.shinrai/factory-auth-secrets/cad-approval-signing-key" },
       { "role": "credential", "path": "/home/dev/.shinrai/factory-auth-secrets/operator-password" },
       { "role": "credential", "path": "/home/dev/.shinrai/factory-auth-secrets/platform-cad-bridge-token" },
       { "role": "credential", "path": "/home/dev/.shinrai/factory-auth-secrets/session-signing-key" }
     ],
     "containers": [
+      { "role": "ingress", "name": "shinrai-cloudflared" },
       { "role": "ingress", "name": "shinrai-factory-public-edge" },
       { "role": "ingress", "name": "shinrai-factory-open-design-proxy" },
       { "role": "application", "name": "shinrai-factory-open-design" },
