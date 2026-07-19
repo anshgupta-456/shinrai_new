@@ -1,13 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 const testDir = dirname(fileURLToPath(import.meta.url));
-const repoRoot = resolve(testDir, "../../..");
+const editionRoot = resolve(testDir, "../../..");
+const superprojectRoot = resolve(testDir, "../../../../..");
+const repoRoot = existsSync(join(editionRoot, "ops", "ws-factory-open-design-deploy.sh"))
+  ? editionRoot
+  : superprojectRoot;
 const deployScript = readFileSync(join(repoRoot, "ops", "ws-factory-open-design-deploy.sh"), "utf8");
 const runtimeDockerfile = readFileSync(join(repoRoot, "deploy", "factory-open-design", "Dockerfile.runtime"), "utf8");
 const runtimeAttestationTool = readFileSync(join(repoRoot, "deploy", "factory-open-design", "runtime-attestation.mjs"), "utf8");
