@@ -35,11 +35,33 @@ index 1eba053..2f389d2 100644
      .join('\n')
      .replace(/[ \t]+\n/gu, '\n')
      .replace(/\n{3,}/gu, '\n\n')
+diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/components/AssistantMessage.tsx
+--- a/apps/web/src/components/AssistantMessage.tsx
++++ b/apps/web/src/components/AssistantMessage.tsx
+@@ -56,6 +56,5 @@ import {
+ import {
+   sanitizeAssistantRunFailureContent,
+-  summarizeRunErrorForDisplay,
+ } from "../lib/shinrai-run-errors";
+ import { useT } from "../i18n";
+ import { deriveFileOps, type FileOpEntry } from "../runtime/file-ops";
+@@ -119,8 +118,9 @@ function sanitizeAgentEventForDisplay(event: AgentEvent): AgentEvent {
+     return text === event.text ? event : { ...event, text };
+   }
+   if (event.kind === "status" && typeof event.detail === "string") {
+-    const detail = summarizeRunErrorForDisplay(event.detail) ?? event.detail;
+-    return detail === event.detail ? event : { ...event, detail };
++    const detail = sanitizeAssistantRunFailureContent(event.detail);
++    if (!detail.trim()) return { ...event, detail: undefined };
++    return detail === event.detail ? event : { ...event, detail };
+   }
+   return event;
+ }
 diff --git a/apps/web/tests/components/AssistantMessage.test.tsx b/apps/web/tests/components/AssistantMessage.test.tsx
 index e94d77c..ecd0517 100644
 --- a/apps/web/tests/components/AssistantMessage.test.tsx
 +++ b/apps/web/tests/components/AssistantMessage.test.tsx
-@@ -160,6 +160,39 @@ describe('AssistantMessage feedback gate', () => {
+@@ -160,6 +160,44 @@ describe('AssistantMessage feedback gate', () => {
      }
    });
  
@@ -60,6 +82,11 @@ index e94d77c..ecd0517 100644
 +        {
 +          kind: 'text',
 +          text: raw,
++        } as ChatMessage['events'][number],
++        {
++          kind: 'status',
++          label: 'error',
++          detail: raw,
 +        } as ChatMessage['events'][number],
 +      ],
 +    });
