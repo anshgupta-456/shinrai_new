@@ -897,7 +897,13 @@ wait_host_json "http://127.0.0.1:${candidate_port}/__candidate/health" \
   '{"status":"ready","platform":"shinrai-design","mode":"blue-green-candidate"}' "candidate loopback edge"
 wait_http "http://127.0.0.1:${candidate_port}/login" "platform login"
 
-for route in corporate education factory; do
+for route in corporate education; do
+  status="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${candidate_port}/${route}")"
+  [[ "$status" == "303" ]] || \
+    die "$route unauthenticated browser route returned unexpected HTTP $status"
+done
+
+for route in factory; do
   status="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:${candidate_port}/${route}")"
   [[ "$status" == "200" || "$status" == "302" || "$status" == "401" ]] || \
     die "$route route returned unexpected HTTP $status"

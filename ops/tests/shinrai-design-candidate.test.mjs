@@ -8,6 +8,7 @@ const read = (path) => readFileSync(resolve(root, path), "utf8");
 const compose = read("deploy/shinrai-design/docker-compose.candidate.yml");
 const edge = read("deploy/shinrai-design/Caddyfile.candidate");
 const edgeImage = read("deploy/shinrai-design/Dockerfile.edge");
+const deployScript = read("ops/ws-shinrai-design-candidate-deploy.sh");
 
 test("candidate edge is loopback-only, digest-pinned, and preserves the legacy runtime", () => {
   assert.match(compose, /127\.0\.0\.1:\$\{SHINRAI_CANDIDATE_PORT:-3210\}:8080/u);
@@ -93,4 +94,12 @@ test("launcher and authentication routes take precedence over an active product"
     const position = edge.indexOf(route);
     assert.ok(position >= 0 && position < firstActiveMatcher, `${route} must precede active-product routing`);
   }
+});
+
+test("candidate deploy smoke treats unauthenticated product browser routes as portal redirects", () => {
+  assert.ok(deployScript.includes("for route in corporate education; do"));
+  assert.ok(deployScript.includes('[[ "$status" == "303" ]]'));
+  assert.ok(deployScript.includes("unauthenticated browser route returned unexpected HTTP"));
+  assert.ok(deployScript.includes("for route in factory; do"));
+  assert.ok(deployScript.includes('"$status" == "200" || "$status" == "302" || "$status" == "401"'));
 });
