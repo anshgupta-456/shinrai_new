@@ -21,6 +21,8 @@ node "$ROOT/ops/shinrai-design-editions.mjs" validate --root "$ROOT" >/dev/null 
   fail "Shinrai Design edition registry is invalid"
 node "$ROOT/ops/verify-shinrai-design-repositories.mjs" >/dev/null || \
   fail "Shinrai Design repository pins are invalid"
+node "$ROOT/ops/verify-shinrai-capability-packs.mjs" >/dev/null || \
+  fail "Shinrai capability pack registry is invalid"
 
 for product in "${CORE_PRODUCTS[@]}"; do
   root="$ROOT/projects/$product"

@@ -19,6 +19,7 @@ function bashFixture(body) {
 
 test("candidate deploy attests repositories, skills, models, and platform images", () => {
   assert.match(source, /verify-shinrai-design-repositories\.mjs/u);
+  assert.match(source, /verify-shinrai-capability-packs\.mjs/u);
   assert.match(source, /agentic-chat-profiles\.mjs" validate/u);
   assert.match(source, /verify-edition-repo\.mjs/u);
   assert.match(source, /ws-llm-switch\.sh" verify/u);

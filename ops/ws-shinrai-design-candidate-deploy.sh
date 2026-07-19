@@ -553,6 +553,7 @@ platform_sha="$(jq -er '.platform.commit | select(test("^[a-f0-9]{40}$"))' "$LOC
 root_sha="$(git -C "$REPO" rev-parse HEAD)"
 [[ -z "$(git -C "$REPO" status --porcelain --untracked-files=all)" ]] || die "WS source must be clean before candidate deployment"
 node "$REPO/ops/verify-shinrai-design-repositories.mjs"
+node "$REPO/ops/verify-shinrai-capability-packs.mjs"
 while IFS='|' read -r relative_path lock_selector required_file; do
   vendor_root="$REPO/projects/Shinrai-Corporate/$relative_path"
   expected_vendor_sha="$(jq -er "$lock_selector | select(test(\"^[a-f0-9]{40}$\"))" "$LOCK_FILE")"

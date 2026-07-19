@@ -1,0 +1,543 @@
+{
+  "schema": "shinrai.capability-pack.registry.v1",
+  "producer": "SHRISTYVERSE G.K. / Built by Shinrai",
+  "platform_contract": {
+    "design_repository": "SHINRAI-DESIGN",
+    "design_path": "projects/Shinrai-Design",
+    "build_runtime": "shinrai-build-acp",
+    "agent_engine": "Shinrai Build",
+    "agent_engine_source": "grok-build",
+    "model_alias": "shinrai-genius",
+    "model_artifact_digest": "sha256:ed5614461538200943b0a5cf02e0890dcc22aea1de1eb3df1fe421d16ffd0a70",
+    "theme_contract": "shinrai-design-theme-v1",
+    "attribution": "Built by Shinrai",
+    "normal_ui_forbidden_terms": ["Open Design"]
+  },
+  "core": {
+    "modules": ["projects", "assistant", "settings"],
+    "tasks": ["workspace_artifact"],
+    "ui_surface": "design-engine-native",
+    "mcp": {
+      "status": "restricted",
+      "server_id": "shinrai-workspace-mcp",
+      "credential_access": "none",
+      "remote_write_access": false,
+      "uncontrolled_web_fetch": false
+    }
+  },
+  "packs": [
+    {
+      "pack_id": "files",
+      "display_name": "Shinrai Files",
+      "pack_version": "0.1.0",
+      "source_boundary": "projects/Shinrai-Design/platform-core",
+      "allowed_products": ["corporate", "education", "factory"],
+      "modules": ["files"],
+      "tasks": [],
+      "ui": {
+        "surface": "design-engine-native",
+        "theme_contract": "shinrai-design-theme-v1",
+        "attribution": "Built by Shinrai",
+        "native_ui_reuse": true
+      },
+      "domain_api": {
+        "service": "shinrai-files",
+        "api_prefixes": ["/api/projects/:project_id/files", "/api/projects/:project_id/upload", "/api/projects/:project_id/raw"],
+        "same_origin_only": true
+      },
+      "mcp": {
+        "status": "restricted",
+        "server_id": "shinrai-files-mcp",
+        "credential_access": "none",
+        "remote_write_access": false,
+        "uncontrolled_web_fetch": false,
+        "tool_authority": ["list_files", "read_file", "prepare_upload_metadata"]
+      },
+      "storage": ["product_blob_root"],
+      "credential_classes": [],
+      "network_classes": ["product_internal"],
+      "approval_actions": ["file_delete", "regulated_export"],
+      "external_effects": [],
+      "health_checks": ["files_api_health"],
+      "acceptance_journeys": ["upload_file", "preview_file", "delete_confirmation"],
+      "legal_records": []
+    },
+    {
+      "pack_id": "knowledge",
+      "display_name": "Shinrai Knowledge",
+      "pack_version": "0.1.0",
+      "source_boundary": "projects/Shinrai-Design/platform-core",
+      "allowed_products": ["corporate", "education", "factory"],
+      "modules": ["knowledge"],
+      "tasks": ["knowledge_query"],
+      "ui": {
+        "surface": "design-engine-native",
+        "theme_contract": "shinrai-design-theme-v1",
+        "attribution": "Built by Shinrai",
+        "native_ui_reuse": true
+      },
+      "domain_api": {
+        "service": "shinrai-gbrain",
+        "api_prefixes": ["/api/agent/knowledge", "/api/projects/:project_id/sources"],
+        "same_origin_only": true
+      },
+      "mcp": {
+        "status": "restricted",
+        "server_id": "shinrai-knowledge-mcp",
+        "credential_access": "none",
+        "remote_write_access": false,
+        "uncontrolled_web_fetch": false,
+        "tool_authority": ["retrieve_sources", "inspect_citations", "ground_answer"]
+      },
+      "storage": ["product_gbrain_index", "product_blob_root"],
+      "credential_classes": [],
+      "network_classes": ["product_internal", "product_gbrain"],
+      "approval_actions": ["corpus_admin"],
+      "external_effects": [],
+      "health_checks": ["gbrain_health", "citation_verifier_health"],
+      "acceptance_journeys": ["ingest_source", "query_with_citations", "citation_verification"],
+      "legal_records": []
+    },
+    {
+      "pack_id": "memory",
+      "display_name": "Shinrai Memory",
+      "pack_version": "0.1.0",
+      "source_boundary": "projects/shinrai/BE/src/lib/memoryFabric.ts",
+      "allowed_products": ["corporate", "education", "factory"],
+      "modules": ["knowledge"],
+      "tasks": ["memory_consolidate"],
+      "ui": {
+        "surface": "design-engine-native",
+        "theme_contract": "shinrai-design-theme-v1",
+        "attribution": "Built by Shinrai",
+        "native_ui_reuse": true
+      },
+      "domain_api": {
+        "service": "shinrai-memory-fabric",
+        "api_prefixes": ["/api/agent/memory", "/api/agent/memory/inspect", "/api/agent/memory/consolidate", "/api/agent/memory/forget"],
+        "same_origin_only": true
+      },
+      "mcp": {
+        "status": "restricted",
+        "server_id": "shinrai-memory-mcp",
+        "credential_access": "none",
+        "remote_write_access": false,
+        "uncontrolled_web_fetch": false,
+        "tool_authority": ["recall_memory", "inspect_memory", "propose_consolidation"]
+      },
+      "storage": ["product_memory_ledger", "product_gbrain_index"],
+      "credential_classes": [],
+      "network_classes": ["product_internal", "product_gbrain"],
+      "approval_actions": ["memory_forget", "memory_policy_consolidation"],
+      "external_effects": [],
+      "health_checks": ["memory_maintenance_health", "gbrain_health"],
+      "acceptance_journeys": ["capture_memory", "inspect_memory", "forget_memory"],
+      "legal_records": []
+    },
+    {
+      "pack_id": "approvals",
+      "display_name": "Shinrai Approvals",
+      "pack_version": "0.1.0",
+      "source_boundary": "projects/Shinrai-Design/platform-core",
+      "allowed_products": ["corporate", "education", "factory"],
+      "modules": ["approvals"],
+      "tasks": [],
+      "ui": {
+        "surface": "shinrai-approvals-native",
+        "theme_contract": "shinrai-design-theme-v1",
+        "attribution": "Built by Shinrai",
+        "native_ui_reuse": true
+      },
+      "domain_api": {
+        "service": "shinrai-approvals",
+        "api_prefixes": ["/api/approvals", "/api/agent/approve", "/api/agent/reject"],
+        "same_origin_only": true
+      },
+      "mcp": {
+        "status": "restricted",
+        "server_id": "shinrai-approvals-mcp",
+        "credential_access": "none",
+        "remote_write_access": false,
+        "uncontrolled_web_fetch": false,
+        "tool_authority": ["create_approval_draft", "read_approval_status"],
+        "draft_only": true
+      },
+      "storage": ["product_approval_db", "product_audit_log"],
+      "credential_classes": ["product_approval_key"],
+      "network_classes": ["product_internal", "approval_executor_isolated"],
+      "approval_actions": ["approval_confirm", "approval_reject"],
+      "external_effects": ["execute_approved_effect"],
+      "health_checks": ["approval_executor_health"],
+      "acceptance_journeys": ["draft_approval", "confirm_consequence", "replay_blocked"],
+      "legal_records": []
+    },
+    {
+      "pack_id": "mail",
+      "display_name": "Shinrai Mail",
+      "pack_version": "0.1.0",
+      "source_boundary": "projects/Shinrai-Corporate/services/mail-calendar",
+      "allowed_products": ["corporate"],
+      "modules": ["mail"],
+      "tasks": ["mail_triage", "mail_draft"],
+      "ui": {
+        "surface": "shinrai-communications-native",
+        "theme_contract": "shinrai-design-theme-v1",
+        "attribution": "Built by Shinrai",
+        "native_ui_reuse": true
+      },
+      "domain_api": {
+        "service": "shinrai-mail-calendar",
+        "api_prefixes": ["/api/corporate/mail/accounts", "/api/corporate/mail/threads", "/api/corporate/mail/drafts"],
+        "same_origin_only": true
+      },
+      "mcp": {
+        "status": "restricted",
+        "server_id": "shinrai-mail-mcp",
+        "credential_access": "none",
+        "remote_write_access": false,
+        "uncontrolled_web_fetch": false,
+        "tool_authority": ["read_threads", "search_threads", "summarize_thread", "create_mail_draft"],
+        "draft_only": true
+      },
+      "storage": ["corporate_mail_db", "corporate_blob_root"],
+      "credential_classes": ["imap_smtp_connector_credentials"],
+      "network_classes": ["corporate_connector_net", "approval_executor_isolated"],
+      "approval_actions": ["mail_send"],
+      "external_effects": ["smtp_send"],
+      "health_checks": ["mail_sync_health", "html_sanitizer_health"],
+      "acceptance_journeys": ["sync_inbox", "summarize_thread", "draft_email", "approve_email_send"],
+      "legal_records": ["agpl_source_offer", "upstream_notices"]
+    },
+    {
+      "pack_id": "calendar",
+      "display_name": "Shinrai Calendar",
+      "pack_version": "0.1.0",
+      "source_boundary": "projects/Shinrai-Corporate/services/mail-calendar",
+      "allowed_products": ["corporate"],
+      "modules": ["calendar"],
+      "tasks": ["calendar_plan", "event_draft"],
+      "ui": {
+        "surface": "shinrai-communications-native",
+        "theme_contract": "shinrai-design-theme-v1",
+        "attribution": "Built by Shinrai",
+        "native_ui_reuse": true
+      },
+      "domain_api": {
+        "service": "shinrai-mail-calendar",
+        "api_prefixes": ["/api/corporate/calendars", "/api/corporate/events", "/api/corporate/event-drafts"],
+        "same_origin_only": true
+      },
+      "mcp": {
+        "status": "restricted",
+        "server_id": "shinrai-calendar-mcp",
+        "credential_access": "none",
+        "remote_write_access": false,
+        "uncontrolled_web_fetch": false,
+        "tool_authority": ["read_calendars", "detect_conflicts", "plan_event", "create_event_draft"],
+        "draft_only": true
+      },
+      "storage": ["corporate_calendar_db"],
+      "credential_classes": ["caldav_connector_credentials"],
+      "network_classes": ["corporate_connector_net", "approval_executor_isolated"],
+      "approval_actions": ["calendar_event_write"],
+      "external_effects": ["caldav_write"],
+      "health_checks": ["calendar_sync_health", "caldav_ssrf_guard"],
+      "acceptance_journeys": ["sync_calendar", "detect_conflict", "draft_event", "approve_event_write"],
+      "legal_records": ["agpl_source_offer", "upstream_notices"]
+    },
+    {
+      "pack_id": "meeting",
+      "display_name": "Shinrai Meeting",
+      "pack_version": "0.1.0",
+      "source_boundary": "projects/Shinrai-Corporate/meeting",
+      "allowed_products": ["corporate"],
+      "modules": ["meeting"],
+      "tasks": ["meeting_summary", "meeting_minutes_draft"],
+      "ui": {
+        "surface": "shinrai-meeting-native",
+        "theme_contract": "shinrai-design-theme-v1",
+        "attribution": "Built by Shinrai",
+        "native_ui_reuse": true
+      },
+      "domain_api": {
+        "service": "shinrai-meeting",
+        "api_prefixes": ["/api/corporate/meeting-devices/code", "/api/corporate/meetings", "/api/corporate/meetings/sync"],
+        "same_origin_only": true
+      },
+      "mcp": {
+        "status": "restricted",
+        "server_id": "shinrai-meeting-mcp",
+        "credential_access": "none",
+        "remote_write_access": false,
+        "uncontrolled_web_fetch": false,
+        "tool_authority": ["read_transcript", "summarize_meeting", "create_minutes_draft"],
+        "draft_only": true
+      },
+      "storage": ["corporate_meeting_db", "corporate_meeting_blob_root"],
+      "credential_classes": ["meeting_device_assertions"],
+      "network_classes": ["corporate_internal", "meeting_identity_net", "approval_executor_isolated"],
+      "approval_actions": ["recording_consent", "meeting_minutes_writeback"],
+      "external_effects": ["original_audio_upload", "meeting_minutes_writeback"],
+      "health_checks": ["meeting_sync_health", "device_code_health", "retention_health"],
+      "acceptance_journeys": ["pair_device", "sync_transcript", "summarize_meeting", "approve_minutes"],
+      "legal_records": ["mit_notice", "upstream_notices"]
+    },
+    {
+      "pack_id": "grading",
+      "display_name": "Shinrai Grading",
+      "pack_version": "0.1.0",
+      "source_boundary": "projects/Shinrai-Education/assessment",
+      "allowed_products": ["education"],
+      "modules": ["grading"],
+      "tasks": ["rubric_author", "submission_grade"],
+      "ui": {
+        "surface": "shinrai-education-native",
+        "theme_contract": "shinrai-design-theme-v1",
+        "attribution": "Built by Shinrai",
+        "native_ui_reuse": true
+      },
+      "domain_api": {
+        "service": "shinrai-assessment",
+        "api_prefixes": ["/api/education/rubric-drafts", "/api/education/grade-drafts"],
+        "same_origin_only": true
+      },
+      "mcp": {
+        "status": "restricted",
+        "server_id": "shinrai-grading-mcp",
+        "credential_access": "none",
+        "remote_write_access": false,
+        "uncontrolled_web_fetch": false,
+        "tool_authority": ["read_submission", "evaluate_rubric", "create_grade_draft"],
+        "draft_only": true
+      },
+      "storage": ["education_assessment_db", "education_blob_root"],
+      "credential_classes": ["education_approval_key"],
+      "network_classes": ["education_internal", "approval_executor_isolated"],
+      "approval_actions": ["grade_commit"],
+      "external_effects": ["grade_commit"],
+      "health_checks": ["assessment_health", "learner_data_guardian_health"],
+      "acceptance_journeys": ["author_rubric", "grade_submission", "approve_grade"],
+      "legal_records": []
+    },
+    {
+      "pack_id": "exams",
+      "display_name": "Shinrai Exams",
+      "pack_version": "0.1.0",
+      "source_boundary": "projects/Shinrai-Education/assessment",
+      "allowed_products": ["education"],
+      "modules": ["exams"],
+      "tasks": ["exam_author", "exam_publish_draft"],
+      "ui": {
+        "surface": "shinrai-education-native",
+        "theme_contract": "shinrai-design-theme-v1",
+        "attribution": "Built by Shinrai",
+        "native_ui_reuse": true
+      },
+      "domain_api": {
+        "service": "shinrai-assessment",
+        "api_prefixes": ["/api/education/exam-drafts", "/api/education/exams"],
+        "same_origin_only": true
+      },
+      "mcp": {
+        "status": "restricted",
+        "server_id": "shinrai-exams-mcp",
+        "credential_access": "none",
+        "remote_write_access": false,
+        "uncontrolled_web_fetch": false,
+        "tool_authority": ["author_exam", "validate_answer_key", "create_exam_publish_draft"],
+        "draft_only": true
+      },
+      "storage": ["education_assessment_db", "education_blob_root"],
+      "credential_classes": ["education_approval_key"],
+      "network_classes": ["education_internal", "approval_executor_isolated"],
+      "approval_actions": ["exam_publish"],
+      "external_effects": ["exam_publish"],
+      "health_checks": ["assessment_health", "exam_validation_health"],
+      "acceptance_journeys": ["author_exam", "validate_points", "approve_exam_publish"],
+      "legal_records": []
+    },
+    {
+      "pack_id": "factory-drawing-review",
+      "display_name": "Shinrai Drawing Review",
+      "pack_version": "0.1.0",
+      "source_boundary": "projects/Shinrai-Factory-Edition/runtime/factory",
+      "allowed_products": ["factory"],
+      "modules": ["drawing"],
+      "tasks": ["drawing_reconstruct"],
+      "ui": {
+        "surface": "shinrai-factory-native",
+        "theme_contract": "shinrai-design-theme-v1",
+        "attribution": "Built by Shinrai",
+        "native_ui_reuse": true
+      },
+      "domain_api": {
+        "service": "shinrai-factory-review",
+        "api_prefixes": ["/factory/projects/:project_id/conversations", "/api/factory/reviews"],
+        "same_origin_only": true
+      },
+      "mcp": {
+        "status": "restricted",
+        "server_id": "shinrai-factory-review-mcp",
+        "credential_access": "none",
+        "remote_write_access": false,
+        "uncontrolled_web_fetch": false,
+        "tool_authority": ["extract_pages", "reconcile_evidence", "create_editable_review"],
+        "draft_only": true
+      },
+      "storage": ["factory_data", "factory_evidence_index", "factory_blob_root"],
+      "credential_classes": [],
+      "network_classes": ["factory_internal", "factory_gbrain"],
+      "approval_actions": ["drawing_evidence_acceptance"],
+      "external_effects": [],
+      "health_checks": ["factory_review_mcp_health", "evidence_index_health"],
+      "acceptance_journeys": ["import_drawing", "review_evidence", "editable_checkpoint"],
+      "legal_records": ["apache_notice", "upstream_patch_records"]
+    },
+    {
+      "pack_id": "factory-engineering-review",
+      "display_name": "Shinrai Engineering Review",
+      "pack_version": "0.1.0",
+      "source_boundary": "projects/Shinrai-Factory-Edition/runtime/factory",
+      "allowed_products": ["factory"],
+      "modules": ["engineering_review"],
+      "tasks": ["engineering_review"],
+      "ui": {
+        "surface": "shinrai-factory-native",
+        "theme_contract": "shinrai-design-theme-v1",
+        "attribution": "Built by Shinrai",
+        "native_ui_reuse": true
+      },
+      "domain_api": {
+        "service": "shinrai-factory-review",
+        "api_prefixes": ["/api/factory/engineering-review"],
+        "same_origin_only": true
+      },
+      "mcp": {
+        "status": "restricted",
+        "server_id": "shinrai-factory-engineering-mcp",
+        "credential_access": "none",
+        "remote_write_access": false,
+        "uncontrolled_web_fetch": false,
+        "tool_authority": ["read_evidence", "review_geometry", "draft_engineering_disposition"],
+        "draft_only": true
+      },
+      "storage": ["factory_data", "factory_evidence_index"],
+      "credential_classes": [],
+      "network_classes": ["factory_internal", "factory_gbrain"],
+      "approval_actions": ["engineering_disposition"],
+      "external_effects": [],
+      "health_checks": ["factory_review_mcp_health"],
+      "acceptance_journeys": ["engineering_review", "reviewer_reconciliation"],
+      "legal_records": ["apache_notice", "upstream_patch_records"]
+    },
+    {
+      "pack_id": "factory-cad",
+      "display_name": "Shinrai CAD",
+      "pack_version": "0.1.0",
+      "source_boundary": "projects/Shinrai-Factory-Edition/runtime/factory",
+      "allowed_products": ["factory"],
+      "modules": ["cad"],
+      "tasks": ["cad_request"],
+      "ui": {
+        "surface": "shinrai-factory-native",
+        "theme_contract": "shinrai-design-theme-v1",
+        "attribution": "Built by Shinrai",
+        "native_ui_reuse": true
+      },
+      "domain_api": {
+        "service": "shinrai-factory-cad-executor",
+        "api_prefixes": ["/api/factory/cad-requests", "/api/factory/cad-executions"],
+        "same_origin_only": true
+      },
+      "mcp": {
+        "status": "restricted",
+        "server_id": "shinrai-factory-cad-mcp",
+        "credential_access": "none",
+        "remote_write_access": false,
+        "uncontrolled_web_fetch": false,
+        "tool_authority": ["prepare_cad_request"],
+        "draft_only": true
+      },
+      "storage": ["factory_data", "factory_cad_artifacts"],
+      "credential_classes": ["factory_approval_key"],
+      "network_classes": ["factory_internal", "factory_cad_executor_isolated"],
+      "approval_actions": ["factory_cad_single_use_execution"],
+      "external_effects": ["cad_generate_draft"],
+      "fresh_reauthentication": true,
+      "health_checks": ["cad_executor_health", "factory_signer_health"],
+      "acceptance_journeys": ["prepare_cad_request", "password_reconfirmation", "generate_non_manufacturing_draft"],
+      "legal_records": ["apache_notice", "upstream_patch_records"]
+    }
+  ],
+  "product_bundles": {
+    "corporate": {
+      "display_name": "SHINRAI Corporate",
+      "edition_manifest": "projects/Shinrai-Corporate/edition.json",
+      "agentic_chat_profile": "products/corporate/AI/agentic-chat.json",
+      "platform_sha_from_lock": true,
+      "build_runtime": "shinrai-build-acp",
+      "model_alias": "shinrai-genius",
+      "packs": ["files", "knowledge", "memory", "approvals", "mail", "calendar", "meeting"],
+      "forbidden_modules": ["grading", "exams", "drawing", "engineering_review", "cad"],
+      "isolation": {
+        "data_namespace": "corporate",
+        "data": "dedicated",
+        "blob": "dedicated",
+        "gbrain": "dedicated",
+        "memory": "dedicated",
+        "sessions": "dedicated",
+        "credentials": "dedicated",
+        "tools": "dedicated",
+        "approvals": "dedicated",
+        "network": "dedicated"
+      },
+      "acceptance_journeys": ["corporate_mail_calendar_meeting", "corporate_knowledge_memory", "corporate_approvals"]
+    },
+    "education": {
+      "display_name": "SHINRAI Education",
+      "edition_manifest": "projects/Shinrai-Education/edition.json",
+      "agentic_chat_profile": "products/education/AI/agentic-chat.json",
+      "platform_sha_from_lock": true,
+      "build_runtime": "shinrai-build-acp",
+      "model_alias": "shinrai-genius",
+      "packs": ["files", "knowledge", "memory", "approvals", "grading", "exams"],
+      "forbidden_modules": ["mail", "calendar", "meeting", "drawing", "engineering_review", "cad"],
+      "isolation": {
+        "data_namespace": "education",
+        "data": "dedicated",
+        "blob": "dedicated",
+        "gbrain": "dedicated",
+        "memory": "dedicated",
+        "sessions": "dedicated",
+        "credentials": "dedicated",
+        "tools": "dedicated",
+        "approvals": "dedicated",
+        "network": "dedicated"
+      },
+      "acceptance_journeys": ["education_grading", "education_exams", "education_disabled_communications"]
+    },
+    "factory": {
+      "display_name": "SHINRAI Factory",
+      "edition_manifest": "projects/Shinrai-Factory-Edition/edition.json",
+      "agentic_chat_profile": "products/factory/AI/agentic-chat.json",
+      "platform_sha_from_lock": true,
+      "build_runtime": "shinrai-build-acp",
+      "model_alias": "shinrai-genius",
+      "packs": ["files", "knowledge", "memory", "approvals", "factory-drawing-review", "factory-engineering-review", "factory-cad"],
+      "forbidden_modules": ["mail", "calendar", "meeting", "grading", "exams"],
+      "isolation": {
+        "data_namespace": "factory",
+        "data": "dedicated",
+        "blob": "dedicated",
+        "gbrain": "dedicated",
+        "memory": "dedicated",
+        "sessions": "dedicated",
+        "credentials": "dedicated",
+        "tools": "dedicated",
+        "approvals": "dedicated",
+        "network": "dedicated"
+      },
+      "acceptance_journeys": ["factory_drawing_review", "factory_engineering_review", "factory_cad_reauthentication"]
+    }
+  }
+}
