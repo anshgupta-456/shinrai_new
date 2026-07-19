@@ -1,0 +1,110 @@
+diff --git a/apps/web/src/lib/shinrai-run-errors.ts b/apps/web/src/lib/shinrai-run-errors.ts
+index ec9a28b..f582995 100644
+--- a/apps/web/src/lib/shinrai-run-errors.ts
++++ b/apps/web/src/lib/shinrai-run-errors.ts
+@@ -27,6 +27,9 @@ const DIAGNOSTIC_FIELDS = new Set([
+   'model_id',
+   'model',
+ ]);
++const SHINRAI_TOOL_LABELS = new Map([
++  ['shinrai_factory_review__reconstruct_drawing_review', 'Drawing reconstruction review'],
++]);
+ const SUPPRESSED_AGENT_TEXT_LINES = new Set([
+   'available_commands_update',
+   'agent_message_chunk',
+@@ -51,8 +54,20 @@ function isSuppressedAgentTextLine(value: string): boolean {
+   );
+ }
+ 
++function replaceRawShinraiToolNames(value: string): string {
++  let next = value;
++  for (const [raw, label] of SHINRAI_TOOL_LABELS) {
++    next = next.replaceAll(raw, label);
++  }
++  return next;
++}
++
++function displayToolName(value: string): string {
++  return SHINRAI_TOOL_LABELS.get(value) ?? replaceRawShinraiToolNames(value);
++}
++
+ export function cleanRunErrorText(value: string | null | undefined): string {
+-  return String(value ?? '')
++  return replaceRawShinraiToolNames(String(value ?? '')
+     .replace(ANSI_ESCAPE_PATTERN, '')
+     .replace(/\[[0-9;]*m/gu, '')
+     .replaceAll(LEGACY_RUN_DIAGNOSTICS_TITLE, 'Shinrai Build run diagnostics')
+@@ -62,7 +77,7 @@ export function cleanRunErrorText(value: string | null | undefined): string {
+     .join('\n')
+     .replace(/[ \t]+\n/gu, '\n')
+     .replace(/\n{3,}/gu, '\n\n')
+-    .trim();
++    .trim());
+ }
+ 
+ function extractToolOutputFailureName(value: string): string | null {
+@@ -72,7 +87,7 @@ function extractToolOutputFailureName(value: string): string | null {
+     ?? value.match(/\btool_name\s*=\s*([a-z0-9_:-]{3,160})/iu)
+     ?? value.match(/\btool_name\s*=\s*"([^"]+)"/u);
+   const tool = match?.[1]?.trim();
+-  return tool && /^[a-z0-9_:-]{3,160}$/iu.test(tool) ? tool : null;
++  return tool && /^[a-z0-9_ :.-]{3,160}$/iu.test(tool) ? displayToolName(tool) : null;
+ }
+ 
+ function extractModelId(value: string): string | null {
+diff --git a/apps/web/tests/components/AssistantMessage.test.tsx b/apps/web/tests/components/AssistantMessage.test.tsx
+index 01d3c62..f38cffc 100644
+--- a/apps/web/tests/components/AssistantMessage.test.tsx
++++ b/apps/web/tests/components/AssistantMessage.test.tsx
+@@ -145,9 +145,11 @@ describe('AssistantMessage feedback gate', () => {
+       const copied = writeText.mock.calls[0]?.[0] ?? '';
+       expect(copied).toContain('Shinrai Build run diagnostics');
+       expect(copied).toContain('trace_id: run-abc');
++      expect(copied).toContain('Failed tool: Drawing reconstruction review.');
+       expect(copied).toContain('agent: Shinrai Build');
+       expect(copied).toContain('model: shinrai-genius');
+       expect(copied).not.toContain('Open Design');
++      expect(copied).not.toContain('shinrai_factory_review__reconstruct_drawing_review');
+       expect(copied).not.toContain('tool_error:');
+       expect(copied).not.toContain('agent_id: grok-build');
+       expect(copied).not.toContain('\u001b[');
+@@ -160,6 +162,25 @@ describe('AssistantMessage feedback gate', () => {
+     }
+   });
+ 
++  it('renders Shinrai MCP identifiers in assistant prose as readable product actions', () => {
++    const message = baseMessage({
++      content: 'Invoke `shinrai_factory_review__reconstruct_drawing_review` for each attachment, then verify.',
++      runStatus: 'succeeded',
++      events: [],
++    });
++
++    render(
++      <AssistantMessage
++        message={message}
++        streaming={false}
++        projectId="proj-1"
++      />,
++    );
++
++    expect(screen.getByText(/Drawing reconstruction review/u)).toBeTruthy();
++    expect(screen.queryByText(/shinrai_factory_review__reconstruct_drawing_review/u)).toBeNull();
++  });
++
+   it('redacts raw ACP JSON-RPC control events from persisted Factory assistant text', () => {
+     const raw = [
+       'Shinrai Build stopped safely',
+diff --git a/apps/web/tests/components/ChatPane.streaming.test.tsx b/apps/web/tests/components/ChatPane.streaming.test.tsx
+index 4597f2e..38e49b1 100644
+--- a/apps/web/tests/components/ChatPane.streaming.test.tsx
++++ b/apps/web/tests/components/ChatPane.streaming.test.tsx
+@@ -412,7 +412,8 @@ describe('ChatPane streaming state', () => {
+   it('summarizes Shinrai Build tool-output failures consistently', () => {
+     const summary = summarizeRunErrorForDisplay('ERROR tool_error: tool_output_error effective_tool_name="shinrai_factory_review__reconstruct_drawing_review"');
+     expect(summary).toContain('Shinrai Build tool output failed.');
+-    expect(summary).toContain('Failed tool: shinrai_factory_review__reconstruct_drawing_review.');
++    expect(summary).toContain('Failed tool: Drawing reconstruction review.');
++    expect(summary).not.toContain('shinrai_factory_review__reconstruct_drawing_review');
+     expect(summary).toContain('Checked: no approval, release, CAD export, or external write was executed.');
+     expect(summary).toContain('Next action: verify the source file is attached/indexed, then retry once.');
+   });

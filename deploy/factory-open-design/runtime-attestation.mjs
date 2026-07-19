@@ -35,6 +35,7 @@ export const FACTORY_PATCH_FILES = Object.freeze([
   "0026-factory-codex-like-agent-surface.patch",
   "0027-factory-acp-control-event-redaction.patch",
   "0028-factory-human-readable-mcp-cards.patch",
+  "0029-factory-prose-mcp-name-redaction.patch",
 ]);
 
 export const FACTORY_GROK_BUILD_SOURCE_REVISION = "8adf9013a0929e5c7f1d4e849492d2387837a28d";
@@ -95,7 +96,7 @@ export function buildFactoryRuntimeAttestation(repoRoot = moduleRoot) {
   const actualPatchFiles = numberedPatchEntries.map((entry) => entry.name).sort();
   invariant(
     JSON.stringify(actualPatchFiles) === JSON.stringify(FACTORY_PATCH_FILES),
-    `Factory patch inventory must be exactly ordered 0001-0027: ${actualPatchFiles.join(",")}`,
+    `Factory patch inventory must be exactly ordered 0001-0029: ${actualPatchFiles.join(",")}`,
   );
 
   const patchRecords = FACTORY_PATCH_FILES.map((name) => {
