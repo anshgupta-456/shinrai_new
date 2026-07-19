@@ -15,6 +15,17 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-19 SHINRAI AGENT UX GATE ADDED; WS VERIFIED, NO RUNTIME REDEPLOY NEEDED.**
+> Factory’s live image already contains the Codex-style Shinrai Build markers (`shinrai-work-trace`,
+> `run-error__shinrai-receipt`, `Diagnostic packet`, and safe tool-failure copy), so the 2026-07-18 screenshot reflects an
+> old/browser-history view or pre-refresh authenticated state rather than the current compiled bundle. To prevent future
+> attestation/source drift, `ops/ws-factory-open-design-deploy.sh` now defaults the patched upstream web build to no-cache
+> and hard-fails unless both the built upstream image and running Factory container contain the Codex-grade agent UI
+> markers. Mac, WS, GitHub, and WS Forgejo are aligned at root `fe0a1645a2769c60a13161651bd26ddadc73300b`; Factory edition
+> pin/lock is `8f18c49c4de9b14d1cd82e4ce52575592b55334d`. Gates pass: Factory deploy contract 26/26, runtime attestation
+> 3/3, repository pins, capability packs, agentic chat profiles, and live Factory compiled-marker check. The in-app browser
+> was unauthenticated at `/corporate`, so authenticated visual proof still requires a signed-in browser refresh.
+
 > 🟢 **2026-07-19 PUBLIC HTTPS THREE-PRODUCT SMOKE PASSED; RETIREMENT STILL SOAK-BLOCKED.**
 > After the `fc15531a` candidate deployment and `dcd2323a` status-record commit, the actual public URL
 > `https://shinrai.shristyverse.com` passed route/theme, auth+agent, and product-journey smokes, not just loopback
