@@ -16,6 +16,7 @@
  * — nothing fabricated.
  */
 import { AssistantDock } from "@/components/dock/AssistantDock";
+import { CorporateFilesKB } from "@/components/files/CorporateFilesKB";
 import { FilesView, FILES_INTERNAL_KINDS } from "@/components/files/FilesView";
 import { FileViewer, displayName } from "@/components/files/FileViewer";
 import { PageHeader } from "@/components/shell/PageHeader";
@@ -185,6 +186,46 @@ function FilesPageInner() {
                         education
                             ? { label: messages.dockAskEducationFile, prompt: messages.dockAskEducationFilePrompt }
                             : { label: messages.dockAskFile, prompt: messages.dockAskFilePrompt },
+                    ]}
+                />
+            </div>
+        );
+    }
+
+    /* ── Corporate = the v2 Knowledge Base: fixed viewport, only the list scrolls ── */
+    if (product === "corporate") {
+        return (
+            <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#f6f8fc] text-slate-800">
+                <div className="shrink-0 px-4 pt-5 sm:px-6 lg:px-10">
+                    <PageHeader
+                        eyebrow={`${messages.files} · 書類`}
+                        title={t("Knowledge Base", "ナレッジベース")}
+                        subtitle={subtitle}
+                        right={
+                            <div className="hidden shrink-0 flex-col items-end gap-0.5 text-right md:flex">
+                                <div className="text-[11px] uppercase tracking-[0.18em] text-slate-500">
+                                    {t("Indexed", "索引済み")}
+                                </div>
+                                <div className="font-serif text-3xl text-slate-900 tabular-nums">
+                                    {loading ? "—" : fileCount.toLocaleString()}
+                                </div>
+                                <div className="text-xs text-slate-500">{t("files", "ファイル")}</div>
+                            </div>
+                        }
+                    />
+                </div>
+                <div className="flex min-h-0 flex-1 flex-col px-4 pb-5 sm:px-6 lg:px-10">
+                    <CorporateFilesKB onSelect={setSelected} initialFileId={fileParam} />
+                </div>
+                <AssistantDock
+                    page="files"
+                    context={
+                        fileCount > 0 ? `${fileCount} company files indexed and searchable.` : null
+                    }
+                    suggestions={[
+                        { label: messages.agentFilesCorporateBrief, prompt: messages.agentFilesCorporateBriefPrompt },
+                        { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
+                        { label: messages.dockAskFile, prompt: messages.dockAskFilePrompt },
                     ]}
                 />
             </div>
