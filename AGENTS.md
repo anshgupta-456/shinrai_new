@@ -15,6 +15,23 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-19 SHINRAI CAPABILITY PACK REGISTRY IS MACHINE-GATED; LEGACY WIPE STILL SOAK-BLOCKED.**
+> Added `deploy/shinrai-design/capability-packs.json` plus `ops/verify-shinrai-capability-packs.mjs`.
+> The registry defines 12 reusable Shinrai packs — Files, Knowledge, Memory, Approvals, Mail, Calendar, Meeting,
+> Grading, Exams, Drawing Review, Engineering Review, and CAD — with product admission, native UI surface,
+> restricted MCP facade, approval actions, storage/network isolation, source boundary, legal records, and acceptance
+> journeys. Product bundles now admit packs by immutable `pack_digest`, not by floating name. The verifier rejects
+> missing/escaping/symlinked source boundaries, Education communication-pack admission, MCP external effects that are
+> not draft-only and approval-gated, Factory CAD without fresh re-authentication and one-use approval, and normal UI
+> branding that allows `Open Design`. Mac and WS checks passed: capability-pack verifier, focused Node tests **24/24**,
+> repository lock, agentic-chat profile, project-layout, public route/theme smoke, public auth+agent smoke
+> (`corporate-agent=200`, `education-agent=200`, `runtime=shinrai-build-acp`), and public journey smoke across
+> Corporate Mail/Calendar/Meeting approvals, Education grade/exam approvals, and Factory launcher/browser-origin
+> boundary. WS source checkout is aligned through the capability-pack commits; no container deployment or data mutation
+> was required. Fresh retirement preflight remains blocked only by the active 24-hour soak until
+> **2026-07-19T10:10:04Z** plus the explicit quarantine/wipe gates; old Corporate/Education resources are still intact
+> and Factory guard resources are still running.
+
 > 🟢 **2026-07-18 SHINRAI AGENT RUN CARDS MOVED CLOSER TO CODEX PRESENTATION; LIVE VERIFIED.**
 > Founder compared Codex and the live Factory Shinrai agent side-by-side and asked to make Shinrai Agent closer to Codex.
 > The remaining gap was the persisted failed-run card: even after response sanitization, `ChatPane` could still show a raw
