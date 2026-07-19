@@ -88,7 +88,7 @@ const LABEL_ICON_TONES = [
     "text-amber-500",
     "text-rose-500",
     "text-indigo-500",
-    "text-slate-400",
+    "text-slate-500",
 ];
 function labelToneIndex(l: GmailLabel): number {
     let h = 0;
@@ -382,9 +382,9 @@ function EmailPageInner() {
                             Gmail · {connected ? "connected" : (messages.googleNotConnected ?? "not connected")}
                         </div>
                         {loading ? (
-                            <div className="text-[11px] text-slate-400">…</div>
+                            <div className="text-[11px] text-slate-500">…</div>
                         ) : (
-                            <div className="text-[11px] text-slate-400">
+                            <div className="text-[11px] text-slate-500">
                                 {connected ? "Synced" : "Preview"}
                             </div>
                         )}
@@ -425,7 +425,7 @@ function EmailPageInner() {
             <div className="grid grid-cols-12 gap-5">
                 {/* Folder rail */}
                 <aside className="col-span-12 lg:col-span-2">
-                    <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-3 shadow-sm backdrop-blur">
+                    <div className="rounded-2xl border border-slate-200/70 bg-white p-3 shadow-sm">
                         <button
                             onClick={() => openCompose()}
                             className="mb-3 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-2 text-sm font-medium text-white shadow-md hover:bg-indigo-700"
@@ -439,7 +439,7 @@ function EmailPageInner() {
                         <NavItem icon={<Trash2 className="h-4 w-4" />} label="Trash" active={folder === "trash"} onClick={() => handleFolderSelect("trash")} />
                         {/* E2 — the mailbox's REAL labels; sample list only in preview. */}
                         {(usingSample ? SAMPLE_LABELS : labels).length > 0 && (
-                            <div className="mt-4 mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                            <div className="mt-4 mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                                 Labels
                             </div>
                         )}
@@ -465,7 +465,7 @@ function EmailPageInner() {
 
                 {/* Inbox list */}
                 <section className="col-span-12 lg:col-span-5">
-                    <div className="rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
+                    <div className="rounded-2xl border border-slate-200/70 bg-white shadow-sm">
                         <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
                             <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
                                 <Inbox className="h-4 w-4" /> Inbox
@@ -496,7 +496,7 @@ function EmailPageInner() {
                                         <div className="min-w-0 flex-1">
                                             <div className="flex items-center justify-between">
                                                 <span className={`truncate text-sm ${t.unread ? "font-semibold text-slate-900" : "text-slate-600"}`}>{t.from}</span>
-                                                <span className="text-[11px] text-slate-400">{t.time}</span>
+                                                <span className="text-[11px] text-slate-500">{t.time}</span>
                                             </div>
                                             <div className={`truncate text-sm ${t.unread ? "text-slate-800" : "text-slate-600"}`}>{t.subject}</div>
                                             <div className="mt-0.5 flex items-center gap-2">
@@ -508,7 +508,7 @@ function EmailPageInner() {
                                 );
                             })}
                             {viewThreads.length === 0 && (
-                                <li className="px-4 py-10 text-center text-sm text-slate-400">
+                                <li className="px-4 py-10 text-center text-sm text-slate-500">
                                     {loading ? "…" : "Inbox zero."}
                                 </li>
                             )}
@@ -518,7 +518,7 @@ function EmailPageInner() {
 
                 {/* Reader */}
                 <section className="col-span-12 lg:col-span-5">
-                    <div className="rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
+                    <div className="rounded-2xl border border-slate-200/70 bg-white shadow-sm">
                         {showRealReader && readerMsg ? (
                             <>
                                 <div className="border-b border-slate-100 p-5">
@@ -569,13 +569,13 @@ function EmailPageInner() {
                                 <div className="border-b border-slate-100 p-5">
                                     <div className="mb-2 flex items-center gap-2 text-[11px] uppercase tracking-wider text-emerald-700">
                                         <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 font-medium">Finance</span>
-                                        <span className="text-slate-400">Priority · needs reply today</span>
+                                        <span className="text-slate-500">Priority · needs reply today</span>
                                     </div>
                                     <h2 className="font-serif text-xl text-slate-900">Re: Budget sign-off — final numbers</h2>
                                     <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
                                         <div className="grid h-7 w-7 place-items-center rounded-full bg-indigo-100 text-[11px] font-semibold text-indigo-900">AM</div>
                                         <div>
-                                            <div className="text-slate-700">Arjun Mehta <span className="text-slate-400">&lt;arjun@shinrai.co&gt;</span></div>
+                                            <div className="text-slate-700">Arjun Mehta <span className="text-slate-500">&lt;arjun@shinrai.co&gt;</span></div>
                                             <div className="text-[11px]">to you · Jul 12, 09:42</div>
                                         </div>
                                     </div>
@@ -641,7 +641,7 @@ function NavItem({ icon, label, count, active, onClick }: { icon: ReactNode; lab
             className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-sm ${active ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-600 hover:bg-slate-50"}`}
         >
             <span className="flex items-center gap-2">{icon}{label}</span>
-            {count && <span className="text-[11px] text-slate-400">{count}</span>}
+            {count && <span className="text-[11px] text-slate-500">{count}</span>}
         </button>
     );
 }

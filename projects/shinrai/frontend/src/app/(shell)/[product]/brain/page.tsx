@@ -222,7 +222,7 @@ function BrainPageInner() {
                             <Sparkles className="h-4 w-4 shrink-0 text-indigo-500" />
                             <input
                                 ref={searchRef}
-                                className="flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
+                                className="flex-1 bg-transparent text-sm outline-none placeholder:text-slate-500"
                                 placeholder="What did we decide about the Q3 budget for the platform team?"
                                 aria-label="Search your knowledge"
                                 value={query}
@@ -255,11 +255,11 @@ function BrainPageInner() {
                 <main className="col-span-12 space-y-4 lg:col-span-8">
                     {/* Synthesized answer */}
                     {error ? (
-                        <section className="rounded-2xl border border-rose-200/70 bg-rose-50/70 p-5 text-sm text-rose-700 shadow-sm backdrop-blur" role="alert">
+                        <section className="rounded-2xl border border-rose-200/70 bg-rose-50/70 p-5 text-sm text-rose-700 shadow-sm" role="alert">
                             {error}
                         </section>
                     ) : usingSample ? (
-                        <section className="rounded-2xl border border-slate-200/70 bg-white/85 p-6 shadow-sm backdrop-blur">
+                        <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
                             <div className="mb-3 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-indigo-500">
                                 <Sparkles className="h-3.5 w-3.5" /> Synthesized answer
                             </div>
@@ -276,7 +276,7 @@ function BrainPageInner() {
                             </div>
                         </section>
                     ) : top ? (
-                        <section className="rounded-2xl border border-slate-200/70 bg-white/85 p-6 shadow-sm backdrop-blur">
+                        <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
                             <div className="mb-3 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-indigo-500">
                                 <Sparkles className="h-3.5 w-3.5" /> Synthesized answer
                             </div>
@@ -304,7 +304,7 @@ function BrainPageInner() {
                     ) : null}
 
                     {/* Source evidence tabs */}
-                    <section className="rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
+                    <section className="rounded-2xl border border-slate-200/70 bg-white shadow-sm">
                         <div className="flex items-center justify-between border-b border-slate-100 px-5 pt-4">
                             <nav className="flex gap-6 text-sm">
                                 {tabs.map((t) => (
@@ -312,7 +312,7 @@ function BrainPageInner() {
                                         {t.label}{" "}
                                         {tab === t.id
                                             ? <span className="ml-1 rounded-full bg-indigo-50 px-1.5 text-[10px] text-indigo-600">{t.count}</span>
-                                            : <span className="ml-1 text-slate-400">{t.count}</span>}
+                                            : <span className="ml-1 text-slate-500">{t.count}</span>}
                                     </TabItem>
                                 ))}
                             </nav>
@@ -322,7 +322,7 @@ function BrainPageInner() {
                         </div>
 
                         {busy ? (
-                            <div className="px-5 py-10 text-center text-sm text-slate-400">Searching…</div>
+                            <div className="px-5 py-10 text-center text-sm text-slate-500">Searching…</div>
                         ) : usingSample ? (
                             <ul className="divide-y divide-slate-100">
                                 <Evidence
@@ -388,7 +388,7 @@ function BrainPageInner() {
                                                     {r.evidence_type === "table" ? <Table className="h-4 w-4" /> : <FileText className="h-4 w-4" />}
                                                 </span>
                                                 <div className="min-w-0 flex-1">
-                                                    <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                                                    <div className="flex items-center gap-2 text-[11px] text-slate-500">
                                                         <span className="font-medium uppercase tracking-wider">{r.evidence_type === "table" ? "Table" : "Document"}</span>
                                                         <span>·</span>
                                                         <span>{pageLabel}</span>
@@ -398,7 +398,7 @@ function BrainPageInner() {
                                                 </div>
                                                 <div className="flex shrink-0 flex-col items-end gap-1">
                                                     <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">{pct}% match</span>
-                                                    <span className="text-[10px] text-slate-400">#{index + 1}</span>
+                                                    <span className="text-[10px] text-slate-500">#{index + 1}</span>
                                                 </div>
                                             </div>
 
@@ -435,7 +435,7 @@ function BrainPageInner() {
                         ) : (
                             <div className="px-5 py-12 text-center">
                                 <p className="text-sm font-medium text-slate-600">No matching sources.</p>
-                                <p className="mt-1 text-sm text-slate-400">Try different wording, or ingest the document into Brain first.</p>
+                                <p className="mt-1 text-sm text-slate-500">Try different wording, or ingest the document into Brain first.</p>
                             </div>
                         )}
                     </section>
@@ -519,7 +519,7 @@ function Evidence({ icon, kind, title, snippet, meta, score }: { icon: ReactNode
         <li className="group flex gap-3 px-5 py-4 transition hover:bg-slate-50/60">
             <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-slate-50 ring-1 ring-slate-100">{icon}</span>
             <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-[11px] text-slate-400">
+                <div className="flex items-center gap-2 text-[11px] text-slate-500">
                     <span className="font-medium uppercase tracking-wider">{kind}</span>
                     <span>·</span>
                     <span>{meta}</span>
@@ -531,7 +531,7 @@ function Evidence({ icon, kind, title, snippet, meta, score }: { icon: ReactNode
                 <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700">
                     {Math.round(score * 100)}% match
                 </span>
-                <button className="text-slate-300 group-hover:text-amber-400"><Star className="h-4 w-4" /></button>
+                <button className="text-slate-400 group-hover:text-amber-400"><Star className="h-4 w-4" /></button>
             </div>
         </li>
     );
@@ -548,7 +548,7 @@ function TabItem({ children, active, onClick }: { children: ReactNode; active?: 
 
 function Panel({ title, icon, children }: { title: string; icon?: ReactNode; children: ReactNode }) {
     return (
-        <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
+        <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
             <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">{icon}{title}</div>
             <div className="space-y-2">{children}</div>
         </div>
@@ -568,7 +568,7 @@ function Source({ icon, name, stat }: { icon: ReactNode; name: string; stat: str
     return (
         <div className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-slate-50">
             <div className="flex items-center gap-2 text-sm text-slate-700">{icon}{name}</div>
-            <div className="text-[11px] text-slate-400">{stat}</div>
+            <div className="text-[11px] text-slate-500">{stat}</div>
         </div>
     );
 }
@@ -576,7 +576,7 @@ function Source({ icon, name, stat }: { icon: ReactNode; name: string; stat: str
 function RecentAsk({ q, onClick }: { q: string; onClick?: () => void }) {
     return (
         <button onClick={onClick} className="flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm text-slate-600 hover:bg-slate-50">
-            <Search className="mt-0.5 h-3.5 w-3.5 text-slate-400" />
+            <Search className="mt-0.5 h-3.5 w-3.5 text-slate-500" />
             <span className="line-clamp-1">{q}</span>
         </button>
     );

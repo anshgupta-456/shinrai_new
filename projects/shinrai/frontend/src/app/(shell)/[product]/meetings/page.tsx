@@ -6,7 +6,7 @@
  *
  * Visuals are ported from `Homepage Presets/src/routes/meetings.tsx` (the design
  * source of truth) — the shared serif `PageHeader` hero, real-count chips, and the
- * raw slate/indigo status cards (`rounded-2xl border border-slate-200/70 bg-white/85
+ * raw slate/indigo status cards (`rounded-2xl border border-slate-200/70 bg-white
  * shadow-sm backdrop-blur`). The heavy functional core is UNCHANGED: `MeetingsView`
  * still owns the calendar meeting list + workspace, audio upload → ASR transcript,
  * minutes generation → moat writeback, and playback; `AssistantDock` is the agent
@@ -188,7 +188,7 @@ export default function MeetingsPage() {
                 </div>
 
                 {/* Functional core — unchanged wiring (list · audio → ASR · minutes → moat). */}
-                <section className="relative mb-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
+                <section className="relative mb-4 flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/70 bg-white shadow-sm">
                     <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-5 py-3">
                         <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
                             <Video className="h-4 w-4" /> {messages.meetings}
@@ -256,7 +256,7 @@ function StatusCard({
               ? "bg-amber-400"
               : "bg-slate-300";
     return (
-        <div className="relative overflow-hidden rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
+        <div className="relative overflow-hidden rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
             <div className="mb-1 flex items-center gap-2 text-[11px] uppercase tracking-wider text-indigo-500">
                 {icon} {label}
                 <span className={`ml-auto h-2 w-2 rounded-full ${dot}`} />

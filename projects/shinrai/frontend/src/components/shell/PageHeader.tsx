@@ -32,7 +32,7 @@ export function PageHeader({
             <div className="relative flex items-start justify-between gap-6">
                 <div className="min-w-0">
                     {eyebrow && (
-                        <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.18em] text-slate-400">
+                        <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.18em] text-slate-500">
                             {eyebrow}
                         </div>
                     )}

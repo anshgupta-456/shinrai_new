@@ -528,7 +528,7 @@ export default function AssistantPage() {
             <div className="grid grid-cols-12 gap-5">
                 <main className="col-span-12 space-y-4 lg:col-span-8">
                     {/* Conversation */}
-                    <section className="rounded-2xl border border-slate-200/70 bg-white/85 p-6 shadow-sm backdrop-blur">
+                    <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
                         {hydrating && <SkeletonChatTurns />}
                         {!hydrating && turns.length === 0 && !busy && (
                             <div className="assistant-hero">
@@ -600,7 +600,7 @@ export default function AssistantPage() {
                             {/* Factory only: attachable example sketches (the verified corpus). */}
                             {product === "factory" && (
                                 <div className="mb-2">
-                                    <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                                    <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500">
                                         <Paperclip className="h-3 w-3" />
                                         {locale === "ja" ? "サンプル図面を添付" : "Attach a sample sketch"}
                                     </div>
@@ -625,7 +625,7 @@ export default function AssistantPage() {
                                                         {locale === "ja" ? s.title_ja : s.title_en}
                                                     </span>
                                                     {s.ocr_labels[0] && (
-                                                        <span className="block truncate text-[10px] text-slate-400">
+                                                        <span className="block truncate text-[10px] text-slate-500">
                                                             {s.ocr_labels.slice(0, 2).join(" · ")}
                                                         </span>
                                                     )}
@@ -674,7 +674,7 @@ export default function AssistantPage() {
                     </section>
 
                     {/* Skills grid */}
-                    <section className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
+                    <section className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
                         <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
                             <Zap className="h-4 w-4 text-amber-500" /> Try a skill
                         </div>
@@ -738,7 +738,7 @@ export default function AssistantPage() {
                         }
                     >
                         {chats.length === 0 && (
-                            <div className="px-2 py-3 text-xs text-slate-400">No conversations yet.</div>
+                            <div className="px-2 py-3 text-xs text-slate-500">No conversations yet.</div>
                         )}
                         {chats.map((c) => (
                             <Recent
@@ -753,13 +753,13 @@ export default function AssistantPage() {
 
                     <Link
                         href={productPath(product, "brain")}
-                        className="block rounded-2xl border border-slate-200 bg-white/85 p-4 text-sm text-slate-600 shadow-sm hover:border-indigo-200"
+                        className="block rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600 shadow-sm hover:border-indigo-200"
                     >
                         <div className="flex items-center gap-2 text-slate-800">
                             <Quote className="h-4 w-4 text-indigo-400" />
                             <span className="font-serif italic">&ldquo;An assistant that cites its sources earns trust.&rdquo;</span>
                         </div>
-                        <div className="mt-1 text-xs text-slate-400">Read grounded answers in the Brain →</div>
+                        <div className="mt-1 text-xs text-slate-500">Read grounded answers in the Brain →</div>
                     </Link>
                 </aside>
             </div>
@@ -810,7 +810,7 @@ function Skill({
                 <div className="text-sm font-semibold text-slate-800">{title}</div>
                 <div className="mt-0.5 line-clamp-2 text-xs text-slate-500">{body}</div>
             </div>
-            <ArrowUpRight className="ml-auto h-4 w-4 text-slate-300 group-hover:text-indigo-500" />
+            <ArrowUpRight className="ml-auto h-4 w-4 text-slate-400 group-hover:text-indigo-500" />
         </button>
     );
 }
@@ -827,7 +827,7 @@ function Panel({
     children: ReactNode;
 }) {
     return (
-        <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
+        <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
             <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
                 {icon}
                 {title}
@@ -842,7 +842,7 @@ function Ground({ icon, name, stat }: { icon: ReactNode; name: string; stat: str
     return (
         <div className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-slate-50">
             <div className="flex items-center gap-2 text-sm text-slate-700">{icon}{name}</div>
-            <div className="text-[11px] text-slate-400">{stat}</div>
+            <div className="text-[11px] text-slate-500">{stat}</div>
         </div>
     );
 }
@@ -864,9 +864,9 @@ function Recent({
             onClick={onClick}
             className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-slate-50 ${active ? "bg-indigo-50/60 text-indigo-700" : "text-slate-600"}`}
         >
-            <History className="mt-0.5 h-3.5 w-3.5 text-slate-400" />
+            <History className="mt-0.5 h-3.5 w-3.5 text-slate-500" />
             <span className="line-clamp-1 flex-1">{q}</span>
-            {when && <span className="text-[11px] text-slate-400">{when}</span>}
+            {when && <span className="text-[11px] text-slate-500">{when}</span>}
         </button>
     );
 }

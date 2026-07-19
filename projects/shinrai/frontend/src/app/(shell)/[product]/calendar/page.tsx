@@ -328,7 +328,7 @@ function CalendarPageInner() {
 
             <div className="grid grid-cols-12 gap-5">
                 <main className="col-span-12 lg:col-span-9">
-                    <div className="rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
+                    <div className="rounded-2xl border border-slate-200/70 bg-white shadow-sm">
                         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
                             <div className="flex items-center gap-2">
                                 <button onClick={navigatePrev} className="rounded-lg p-1 hover:bg-slate-100"><ChevronLeft className="h-4 w-4 text-slate-500" /></button>
@@ -404,7 +404,7 @@ function CalendarPageInner() {
 
                                 {hours.map((h, hi) => (
                                     <React.Fragment key={h}>
-                                        <div className="border-t border-slate-100 pr-2 pt-1 text-right text-[10px] text-slate-400">{h}</div>
+                                        <div className="border-t border-slate-100 pr-2 pt-1 text-right text-[10px] text-slate-500">{h}</div>
                                         {dayCols.map((_, di) => (
                                             <div key={`c-${hi}-${di}`} className="relative min-h-14 border-l border-t border-slate-100">
                                                 {gridEvents
@@ -510,7 +510,7 @@ function CalendarPageInner() {
 
 function Panel({ title, children }: { title: string; children: React.ReactNode }) {
     return (
-        <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
+        <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
             <div className="mb-3 text-sm font-semibold text-slate-700">{title}</div>
             <div className="space-y-2">{children}</div>
         </div>
@@ -521,7 +521,7 @@ function UpNext({ time, title, join }: { time: string; title: string; join?: boo
         <div className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-slate-50">
             <div>
                 <div className="text-sm text-slate-700">{title}</div>
-                <div className="text-[11px] text-slate-400">{time}</div>
+                <div className="text-[11px] text-slate-500">{time}</div>
             </div>
             {join && (
                 <button className="flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700">
