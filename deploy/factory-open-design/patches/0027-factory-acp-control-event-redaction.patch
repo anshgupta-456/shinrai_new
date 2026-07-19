@@ -45,9 +45,24 @@ diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/compone
  } from "../lib/shinrai-run-errors";
  import { useT } from "../i18n";
  import { deriveFileOps, type FileOpEntry } from "../runtime/file-ops";
-@@ -119,8 +118,9 @@ function sanitizeAgentEventForDisplay(event: AgentEvent): AgentEvent {
+@@ -119,8 +118,24 @@ function sanitizeAgentEventForDisplay(event: AgentEvent): AgentEvent {
      return text === event.text ? event : { ...event, text };
    }
++  if (
++    event.kind === "status" &&
++    [
++      "available_commands_update",
++      "prompt_complete",
++      "session_notification",
++      "session_update",
++      "tool_call",
++      "tool_call_update",
++      "tool_result",
++      "turn_completed",
++    ].includes(event.label.trim())
++  ) {
++    return { ...event, label: "running", detail: undefined };
++  }
    if (event.kind === "status" && typeof event.detail === "string") {
 -    const detail = summarizeRunErrorForDisplay(event.detail) ?? event.detail;
 -    return detail === event.detail ? event : { ...event, detail };
@@ -61,7 +76,7 @@ diff --git a/apps/web/tests/components/AssistantMessage.test.tsx b/apps/web/test
 index e94d77c..ecd0517 100644
 --- a/apps/web/tests/components/AssistantMessage.test.tsx
 +++ b/apps/web/tests/components/AssistantMessage.test.tsx
-@@ -160,6 +160,44 @@ describe('AssistantMessage feedback gate', () => {
+@@ -160,6 +160,48 @@ describe('AssistantMessage feedback gate', () => {
      }
    });
  
@@ -87,6 +102,10 @@ index e94d77c..ecd0517 100644
 +          kind: 'status',
 +          label: 'error',
 +          detail: raw,
++        } as ChatMessage['events'][number],
++        {
++          kind: 'status',
++          label: 'tool_call_update',
 +        } as ChatMessage['events'][number],
 +      ],
 +    });
