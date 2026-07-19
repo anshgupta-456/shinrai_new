@@ -689,7 +689,7 @@ test("the WS retirement manifest is exact, Factory-guarded, and accepted by the 
   const manifest = validateTargetManifest(targets);
   assert.deepEqual(manifest.products, ["corporate", "education"]);
   assert.equal(manifest.legacy.databases.length, 26);
-  assert.equal(manifest.factory_guard.containers.length, 36);
+  assert.equal(manifest.factory_guard.containers.length, 37);
   assert.equal(manifest.factory_guard.volumes.length, 24);
   assert.equal(manifest.factory_guard.networks.length, 14);
   assert.ok(manifest.legacy.containers.every((target) => !target.name.toLowerCase().includes("factory")));

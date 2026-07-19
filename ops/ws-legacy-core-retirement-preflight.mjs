@@ -34,6 +34,7 @@ const DEFAULT_FACTORY_GUARD_CONTAINERS = Object.freeze([
   "shinrai-design-candidate-edge-1",
   "shinrai-design-candidate-factory-platform-edge-candidate-1",
   "shinrai-design-candidate-identity-device-broker-1",
+  "shinrai-design-candidate-identity-seed-1",
   "shinrai-design-candidate-portal-1",
   "shinrai-education-agent-runner-1",
   "shinrai-education-approval-executor-1",

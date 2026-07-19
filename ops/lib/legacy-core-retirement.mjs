@@ -65,6 +65,7 @@ const SHARED_FACTORY_GUARD_FILES = Object.freeze({
     "/home/dev/.shinrai/shinrai-design-secrets/education/approval-key.base64",
     "/home/dev/.shinrai/shinrai-design-secrets/education/genius-upstream-token",
     "/home/dev/.shinrai/shinrai-design-secrets/education/model-proxy-token",
+    "/home/dev/.shinrai/shinrai-design-secrets/operator-password",
   ]),
 });
 const SHARED_FACTORY_GUARD_CONTAINERS = new Map([
@@ -82,6 +83,7 @@ const SHARED_FACTORY_GUARD_CONTAINERS = new Map([
   ["shinrai-corporate-model-proxy-1", "application"],
   ["shinrai-design-candidate-edge-1", "ingress"],
   ["shinrai-design-candidate-identity-device-broker-1", "application"],
+  ["shinrai-design-candidate-identity-seed-1", "application"],
   ["shinrai-design-candidate-portal-1", "application"],
   ["shinrai-education-agent-runner-1", "application"],
   ["shinrai-education-approval-executor-1", "application"],

@@ -99,7 +99,8 @@
       { "role": "credential", "path": "/home/dev/.shinrai/shinrai-design-secrets/education/approval-execution-token" },
       { "role": "credential", "path": "/home/dev/.shinrai/shinrai-design-secrets/education/approval-key.base64" },
       { "role": "credential", "path": "/home/dev/.shinrai/shinrai-design-secrets/education/genius-upstream-token" },
-      { "role": "credential", "path": "/home/dev/.shinrai/shinrai-design-secrets/education/model-proxy-token" }
+      { "role": "credential", "path": "/home/dev/.shinrai/shinrai-design-secrets/education/model-proxy-token" },
+      { "role": "credential", "path": "/home/dev/.shinrai/shinrai-design-secrets/operator-password" }
     ],
     "containers": [
       { "role": "application", "name": "llm-embed" },
@@ -117,6 +118,7 @@
       { "role": "ingress", "name": "shinrai-design-candidate-edge-1" },
       { "role": "application", "name": "shinrai-design-candidate-factory-platform-edge-candidate-1" },
       { "role": "application", "name": "shinrai-design-candidate-identity-device-broker-1" },
+      { "role": "application", "name": "shinrai-design-candidate-identity-seed-1" },
       { "role": "application", "name": "shinrai-design-candidate-portal-1" },
       { "role": "application", "name": "shinrai-education-agent-runner-1" },
       { "role": "application", "name": "shinrai-education-approval-executor-1" },
