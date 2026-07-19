@@ -64,6 +64,41 @@ cookie_from_headers() {
   ' "$headers"
 }
 
+agent_turn_status=""
+agent_turn_payload=""
+run_agent_turn_with_readiness_retry() {
+  local product="$1" cookies="$2" project_id="$3" prompt="$4"
+  local attempt status curl_rc
+  agent_turn_payload="$(jq -cn --arg prompt "$prompt" --arg project_id "$project_id" '{prompt:$prompt,project_id:$project_id}')"
+  for attempt in $(seq 1 24); do
+    curl_rc=0
+    status="$(curl -sS --max-time 240 -o "$body" -w '%{http_code}' \
+      -H "Host: $PUBLIC_HOST" -H "Cookie: $cookies" \
+      -H 'Content-Type: application/json' \
+      --data "$agent_turn_payload" \
+      "$BASE_URL/$product/__shinrai/agent/turn")" || curl_rc=$?
+    if [[ "$curl_rc" -eq 0 && "$status" == "200" ]]; then
+      agent_turn_status="$status"
+      return 0
+    fi
+    if [[ "$curl_rc" -ne 0 ]]; then
+      agent_turn_status="curl:$curl_rc"
+    else
+      agent_turn_status="$status"
+    fi
+    case "$agent_turn_status" in
+      424|502|503|curl:*)
+        log "$product-agent-wait attempt=$attempt status=$agent_turn_status"
+        sleep 5
+        ;;
+      *)
+        return 1
+        ;;
+    esac
+  done
+  return 1
+}
+
 status="$(curl -sS -D "$headers" -o /dev/null -w '%{http_code}' \
   -H "Host: $PUBLIC_HOST" \
   -H 'Content-Type: application/x-www-form-urlencoded' \
@@ -161,12 +196,8 @@ if [[ "$AGENT_PROBE" == "1" ]]; then
       project_id="$(jq -er '(.project.id // .id) | select(type == "string" and length > 0)' "$body")"
     fi
     prompt="Create a minimal accessible one-screen status page as index.html. Use only static HTML and CSS, include one heading and one short status card, and do not use external assets."
-    status="$(curl -sS --max-time 240 -o "$body" -w '%{http_code}' \
-      -H "Host: $PUBLIC_HOST" -H "Cookie: $cookies" \
-      -H 'Content-Type: application/json' \
-      --data "$(jq -cn --arg prompt "$prompt" --arg project_id "$project_id" '{prompt:$prompt,project_id:$project_id}')" \
-      "$BASE_URL/$product/__shinrai/agent/turn")"
-    [[ "$status" == "200" ]] || die "$product Shinrai Build turn returned HTTP $status"
+    run_agent_turn_with_readiness_retry "$product" "$cookies" "$project_id" "$prompt" \
+      || die "$product Shinrai Build turn returned HTTP $agent_turn_status"
     jq -e '
       .schema == "shinrai.agent-response.v1"
       and .attribution.label == "Built by Shinrai"
