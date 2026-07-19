@@ -39,14 +39,10 @@ if [[ "$LOCK_HELD" != "1" ]]; then
   flock -w 120 8 || die "another model-attestation refresh owns the lease"
 fi
 inspect_file=""
-staged_attestation=""
-staged_runtime_env=""
 published=0
 invalidate_outputs() { rm -f -- "$ATTESTATION" "$RUNTIME_ENV"; }
 cleanup() {
   [[ -z "$inspect_file" ]] || rm -f -- "$inspect_file"
-  [[ -z "$staged_attestation" ]] || rm -f -- "$staged_attestation"
-  [[ -z "$staged_runtime_env" ]] || rm -f -- "$staged_runtime_env"
   if [[ "$MODE" == "refresh" && "$published" != "1" ]]; then invalidate_outputs; fi
 }
 trap cleanup EXIT
@@ -75,30 +71,23 @@ if [[ "$MODE" == "verify" ]]; then
 fi
 
 node "$GENERATOR" keys --private-key "$PRIVATE_KEY" --public-key "$PUBLIC_KEY"
-staged_attestation="$(mktemp "$(dirname "$ATTESTATION")/.runtime-attestation.stage.XXXXXX")"
-staged_runtime_env="$(mktemp "$(dirname "$RUNTIME_ENV")/.runtime-env.stage.XXXXXX")"
+# The generator fsyncs temporary files and atomically renames each one over its
+# canonical target. All expensive registry and runtime checks have completed,
+# so no temporary publication path can leak into the deployment environment.
 node "$GENERATOR" attest \
   --registry "$REGISTRY" \
   --inspect "$inspect_file" \
   --private-key "$PRIVATE_KEY" \
   --public-key "$PUBLIC_KEY" \
   --endpoint "$ENDPOINT" \
-  --attestation "$staged_attestation" \
-  --env "$staged_runtime_env"
+  --attestation "$ATTESTATION" \
+  --env "$RUNTIME_ENV"
 node "$GENERATOR" verify \
   --registry "$REGISTRY" \
   --inspect "$inspect_file" \
   --public-key "$PUBLIC_KEY" \
   --endpoint "$ENDPOINT" \
-  --attestation "$staged_attestation" >/dev/null
-
-# The public attestation is the commit point for running proxies. Publish the
-# deployment-only environment first, then atomically rename the fully verified
-# signed document into the read-only publication directory.
-mv -f -- "$staged_runtime_env" "$RUNTIME_ENV"
-staged_runtime_env=""
-mv -f -- "$staged_attestation" "$ATTESTATION"
-staged_attestation=""
+  --attestation "$ATTESTATION" >/dev/null
 published=1
 log "signed healthy runtime contract: $ATTESTATION"
 log "edition environment: $RUNTIME_ENV"

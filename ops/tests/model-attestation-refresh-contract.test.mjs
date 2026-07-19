@@ -56,6 +56,9 @@ test("automatic refresh can inspect and sign but cannot mutate Docker runtime st
   assert.match(attester, /LOCK_FILE="\$\{SHINRAI_MODEL_ATTESTATION_REFRESH_LOCK:-\$ATTESTATION_ROOT\/refresh\.lock\}"/u);
   assert.match(attester, /flock -w 120 8/u);
   assert.match(attester, /docker inspect llm-genius/u);
+  assert.match(attester, /--attestation "\$ATTESTATION"/u);
+  assert.match(attester, /--env "\$RUNTIME_ENV"/u);
+  assert.doesNotMatch(attester, /runtime-attestation\.stage|runtime-env\.stage/u);
   assert.doesNotMatch(`${refresh}\n${attester}`, /docker\s+(?:compose|restart|start|stop|kill|rm|exec|run|update|pull|push)\b/u);
   assert.match(attester, /PRIVATE_ROOT=.*\/private/u);
   assert.match(attester, /PUBLIC_ROOT=.*\/public/u);
