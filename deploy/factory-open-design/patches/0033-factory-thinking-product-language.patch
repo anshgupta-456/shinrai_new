@@ -1,0 +1,96 @@
+diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/components/AssistantMessage.tsx
+index 5a0eb77..bbcf970 100644
+--- a/apps/web/src/components/AssistantMessage.tsx
++++ b/apps/web/src/components/AssistantMessage.tsx
+@@ -2668,6 +2668,47 @@ function SystemReminderBlock({
+   );
+ }
+ 
++const SHINRAI_THINKING_TOOL_LABELS: Readonly<Record<string, string>> = {
++  shinrai_factory_review__reconstruct_drawing_review: "Drawing reconstruction review",
++};
++const SHINRAI_THINKING_TOOL_IDENTIFIER_PATTERN = /\bshinrai_[a-z0-9_]+__[a-z0-9_]+\b/giu;
++const SHINRAI_THINKING_TOOL_WRAPPER_PATTERN = /\bMCPTool\((shinrai_[a-z0-9_]+__[a-z0-9_]+)\)/giu;
++const SHINRAI_THINKING_TERM_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
++  [/\bOpen Design\b/gu, "Shinrai Design"],
++  [/\bgrok-build\b/giu, "Shinrai Build"],
++  [/\bGrok Build\b/gu, "Shinrai Build"],
++  [/\bMCP operation\b/gu, "tool step"],
++  [/\bMCP tool\b/gu, "tool"],
++  [/\bMCP\b/gu, "service"],
++];
++
++function humanizeShinraiThinkingToolIdentifier(value: string): string {
++  const normalized = value.trim().toLowerCase();
++  const known = SHINRAI_THINKING_TOOL_LABELS[normalized];
++  if (known) return known;
++  const rawAction = normalized.split("__").pop() ?? normalized;
++  return rawAction
++    .replace(/^shinrai_/u, "")
++    .split(/[_-]+/u)
++    .filter(Boolean)
++    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
++    .join(" ")
++    .trim() || "Shinrai tool";
++}
++
++function normalizeShinraiThinkingText(input: string): string {
++  let next = input.replace(SHINRAI_THINKING_TOOL_WRAPPER_PATTERN, (_match, toolName: string) =>
++    humanizeShinraiThinkingToolIdentifier(toolName),
++  );
++  next = next.replace(SHINRAI_THINKING_TOOL_IDENTIFIER_PATTERN, (toolName) =>
++    humanizeShinraiThinkingToolIdentifier(toolName),
++  );
++  for (const [pattern, label] of SHINRAI_THINKING_TERM_REPLACEMENTS) {
++    next = next.replace(pattern, label);
++  }
++  return next;
++}
++
+ function ThinkingBlock({ text, streaming, showDetails = true }: { text: string; streaming?: boolean; showDetails?: boolean }) {
+   const t = useT();
+   const [open, setOpen] = useState(false);
+@@ -2713,7 +2754,7 @@ function ThinkingBlock({ text, streaming, showDetails = true }: { text: string;
+       {showDetails ? (
+         <div className={`accordion-collapsible${open ? ' open' : ''}`}>
+           <div className="accordion-collapsible-inner">
+-            <div className="thinking-body">{renderMarkdown(text)}</div>
++            <div className="thinking-body">{renderMarkdown(normalizeShinraiThinkingText(text))}</div>
+           </div>
+         </div>
+       ) : null}
+diff --git a/apps/web/tests/components/AssistantMessage.test.tsx b/apps/web/tests/components/AssistantMessage.test.tsx
+index f38cffc..1dfa4d1 100644
+--- a/apps/web/tests/components/AssistantMessage.test.tsx
++++ b/apps/web/tests/components/AssistantMessage.test.tsx
+@@ -476,6 +476,30 @@ describe('AssistantMessage thinking blocks', () => {
+     expect(container.querySelector('.thinking-block')).toBeTruthy();
+     expect(screen.getByText('Reading the directory listing.')).toBeTruthy();
+   });
++
++  it('renders persisted Shinrai thinking transport language as product-native text', () => {
++    render(
++      <AssistantMessage
++        message={baseMessage({
++          content: '',
++          events: [
++            {
++              kind: 'thinking',
++              text: 'Invoke `shinrai_factory_review__reconstruct_drawing_review` through the MCP operation. Then call MCPTool(shinrai_factory_review__read_status).',
++            } as ChatMessage['events'][number],
++          ],
++        })}
++        streaming={false}
++        projectId="proj-1"
++      />,
++    );
++
++    expect(screen.getByText(/Drawing reconstruction review/u)).toBeTruthy();
++    expect(screen.getByText(/tool step/u)).toBeTruthy();
++    expect(screen.getByText(/Read Status/u)).toBeTruthy();
++    expect(screen.queryByText(/shinrai_factory_review__reconstruct_drawing_review/u)).toBeNull();
++    expect(screen.queryByText(/\bMCP\b/u)).toBeNull();
++  });
+ });
+ 
+ describe('AssistantMessage question forms', () => {
