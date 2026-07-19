@@ -438,6 +438,21 @@ function makeProjectLayoutFixture(name) {
     execFileSync("git", ["clone", "--quiet", "--no-hardlinks", repo, root], {
         encoding: "utf8",
     });
+    for (const path of [
+        "projects/Shinrai-Design",
+        "projects/Shinrai-Corporate",
+        "projects/Shinrai-Education",
+        "projects/Shinrai-Factory-Edition",
+    ]) {
+        const gitlink = execFileSync("git", ["-C", root, "ls-files", "-s", path], { encoding: "utf8" })
+            .trim()
+            .split(/\s+/u)[1];
+        assert.match(gitlink, /^[a-f0-9]{40}$/u, `missing fixture gitlink for ${path}`);
+        const destination = join(root, path);
+        rmSync(destination, { recursive: true, force: true });
+        execFileSync("git", ["clone", "--quiet", "--shared", join(repo, path), destination], { encoding: "utf8" });
+        execFileSync("git", ["-C", destination, "checkout", "--quiet", "--detach", gitlink], { encoding: "utf8" });
+    }
     copyFileSync(projectLayoutScript, join(root, "ops/verify-project-layout.sh"));
     copyFileSync(join(repo, "ops/verify-shinrai-ownership.sh"), join(root, "ops/verify-shinrai-ownership.sh"));
     copyFileSync(join(repo, "ops/shinrai-code.sh"), join(root, "ops/shinrai-code.sh"));
