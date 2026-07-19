@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -34,6 +35,18 @@ function readJson(path) {
 
 function invariant(condition, message) {
   if (!condition) throw new Error(message);
+}
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function packDigest(pack) {
+  return `sha256:${createHash("sha256").update(canonicalJson(pack)).digest("hex")}`;
 }
 
 function assertExistingSourceBoundary(pack) {
@@ -145,7 +158,18 @@ function validateProductBundle({ product, bundle, registry, packsById, lock }) {
   invariant(bundle.display_name === `SHINRAI ${product[0].toUpperCase()}${product.slice(1)}`, `${product} display_name must use SHINRAI brand`);
   invariant(bundle.build_runtime === registry.platform_contract.build_runtime, `${product} build runtime mismatch`);
   invariant(bundle.model_alias === registry.platform_contract.model_alias, `${product} model alias mismatch`);
-  validateStringArray(bundle.packs, `${product}.packs`);
+  invariant(Array.isArray(bundle.packs) && bundle.packs.length > 0, `${product}.packs must be a non-empty array`);
+  const packRefs = [];
+  const seenPackRefs = new Set();
+  for (const ref of bundle.packs) {
+    invariant(ref && typeof ref === "object" && !Array.isArray(ref), `${product}.packs entries must be immutable pack refs`);
+    invariant(Object.keys(ref).sort().join(",") === "pack_digest,pack_id", `${product}.packs entries must contain only pack_id and pack_digest`);
+    invariant(SAFE_ID.test(ref.pack_id), `${product}.packs contains invalid pack_id`);
+    invariant(SHA256.test(ref.pack_digest), `${product}.packs ${ref.pack_id} has invalid pack_digest`);
+    invariant(!seenPackRefs.has(ref.pack_id), `${product}.packs contains duplicate ${ref.pack_id}`);
+    seenPackRefs.add(ref.pack_id);
+    packRefs.push(ref);
+  }
   validateStringArray(bundle.forbidden_modules, `${product}.forbidden_modules`, { nonEmpty: false, pattern: /^[a-z][a-z0-9_]*$/u });
   validateStringArray(bundle.acceptance_journeys, `${product}.acceptance_journeys`, { pattern: /^[a-z][a-z0-9_]*$/u });
 
@@ -167,9 +191,10 @@ function validateProductBundle({ product, bundle, registry, packsById, lock }) {
 
   const modulesFromPacks = new Set(bundle.core_modules ?? registry.core.modules);
   const admittedTasks = new Set(bundle.core_tasks ?? registry.core.tasks);
-  for (const packId of bundle.packs) {
+  for (const { pack_id: packId, pack_digest: lockedDigest } of packRefs) {
     const pack = packsById.get(packId);
     invariant(pack, `${product} references unknown pack ${packId}`);
+    invariant(packDigest(pack) === lockedDigest, `${product} pack ${packId} digest does not match registry`);
     invariant(pack.allowed_products.includes(product), `${product} is not admitted by ${packId}`);
     for (const moduleId of pack.modules) modulesFromPacks.add(moduleId);
     for (const task of pack.tasks) admittedTasks.add(task);

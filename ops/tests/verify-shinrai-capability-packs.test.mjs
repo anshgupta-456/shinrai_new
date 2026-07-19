@@ -39,9 +39,18 @@ test("capability pack registry validates the three Shinrai product bundles", () 
 
 test("Education cannot silently admit communication packs", () => {
   const registry = cloneRegistry();
-  registry.product_bundles.education.packs.push("mail");
+  const mail = registry.product_bundles.corporate.packs.find((pack) => pack.pack_id === "mail");
+  registry.product_bundles.education.packs.push(mail);
   withRegistry(registry, (path) => {
     assert.throws(() => validateCapabilityRegistry(path), /education is not admitted by mail/u);
+  });
+});
+
+test("product bundles admit packs by immutable digest", () => {
+  const registry = cloneRegistry();
+  registry.product_bundles.corporate.packs.find((pack) => pack.pack_id === "mail").pack_digest = `sha256:${"0".repeat(64)}`;
+  withRegistry(registry, (path) => {
+    assert.throws(() => validateCapabilityRegistry(path), /corporate pack mail digest does not match registry/u);
   });
 });
 

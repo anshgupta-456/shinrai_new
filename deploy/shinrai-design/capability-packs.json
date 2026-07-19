@@ -477,7 +477,15 @@
       "platform_sha_from_lock": true,
       "build_runtime": "shinrai-build-acp",
       "model_alias": "shinrai-genius",
-      "packs": ["files", "knowledge", "memory", "approvals", "mail", "calendar", "meeting"],
+      "packs": [
+        { "pack_id": "files", "pack_digest": "sha256:86142cd4e96331910b5845a7b844219cf76bd5460a8a10ff93513bebcb887aa7" },
+        { "pack_id": "knowledge", "pack_digest": "sha256:b5bf41142cafc3583b6e432a87750d061d3f9a6492ffedd3e5e0f656aac8d4e2" },
+        { "pack_id": "memory", "pack_digest": "sha256:553ab51741c9685b9922e55d5b9bbf355baf1e94ef76d234bcb7d0bcd756ce50" },
+        { "pack_id": "approvals", "pack_digest": "sha256:4ae5cbb061dd1399c505380309cb40d399a6d1499a5065446a0ab7176796c05a" },
+        { "pack_id": "mail", "pack_digest": "sha256:74653ebd82366f92f7d11c7148015dee0c0333237dff2be5e1ffe7aa986c5141" },
+        { "pack_id": "calendar", "pack_digest": "sha256:2675863a8c113509f6b449d08dcb7a4d19494a25dedf3768e75f639290467d82" },
+        { "pack_id": "meeting", "pack_digest": "sha256:ddb4e5e10af23e0a962bc4f504dc3ec32699fa131efc4560427129c3e975858b" }
+      ],
       "forbidden_modules": ["grading", "exams", "drawing", "engineering_review", "cad"],
       "isolation": {
         "data_namespace": "corporate",
@@ -500,7 +508,14 @@
       "platform_sha_from_lock": true,
       "build_runtime": "shinrai-build-acp",
       "model_alias": "shinrai-genius",
-      "packs": ["files", "knowledge", "memory", "approvals", "grading", "exams"],
+      "packs": [
+        { "pack_id": "files", "pack_digest": "sha256:86142cd4e96331910b5845a7b844219cf76bd5460a8a10ff93513bebcb887aa7" },
+        { "pack_id": "knowledge", "pack_digest": "sha256:b5bf41142cafc3583b6e432a87750d061d3f9a6492ffedd3e5e0f656aac8d4e2" },
+        { "pack_id": "memory", "pack_digest": "sha256:553ab51741c9685b9922e55d5b9bbf355baf1e94ef76d234bcb7d0bcd756ce50" },
+        { "pack_id": "approvals", "pack_digest": "sha256:4ae5cbb061dd1399c505380309cb40d399a6d1499a5065446a0ab7176796c05a" },
+        { "pack_id": "grading", "pack_digest": "sha256:0c27bbe6292e60f00b61e774f4e4414c5897328ddf52affbe5184353da6bdad6" },
+        { "pack_id": "exams", "pack_digest": "sha256:6c3b274e11b0c12e9b6969999089d1f90a651571aa04a8900852685c9daaf46f" }
+      ],
       "forbidden_modules": ["mail", "calendar", "meeting", "drawing", "engineering_review", "cad"],
       "isolation": {
         "data_namespace": "education",
@@ -523,7 +538,15 @@
       "platform_sha_from_lock": true,
       "build_runtime": "shinrai-build-acp",
       "model_alias": "shinrai-genius",
-      "packs": ["files", "knowledge", "memory", "approvals", "factory-drawing-review", "factory-engineering-review", "factory-cad"],
+      "packs": [
+        { "pack_id": "files", "pack_digest": "sha256:86142cd4e96331910b5845a7b844219cf76bd5460a8a10ff93513bebcb887aa7" },
+        { "pack_id": "knowledge", "pack_digest": "sha256:b5bf41142cafc3583b6e432a87750d061d3f9a6492ffedd3e5e0f656aac8d4e2" },
+        { "pack_id": "memory", "pack_digest": "sha256:553ab51741c9685b9922e55d5b9bbf355baf1e94ef76d234bcb7d0bcd756ce50" },
+        { "pack_id": "approvals", "pack_digest": "sha256:4ae5cbb061dd1399c505380309cb40d399a6d1499a5065446a0ab7176796c05a" },
+        { "pack_id": "factory-drawing-review", "pack_digest": "sha256:34a23c88ecc10838329ad02d87a512ce53a02406d9d825f723f7c0861ef9771c" },
+        { "pack_id": "factory-engineering-review", "pack_digest": "sha256:9bbcc07b3c880763ad543c2c65753f58b72069c037fc04ebe8ba462ed0b0a9a5" },
+        { "pack_id": "factory-cad", "pack_digest": "sha256:38f468bd27c8808776ef358465059514ab4843e6abddda9b513c1625e5ec024d" }
+      ],
       "forbidden_modules": ["mail", "calendar", "meeting", "grading", "exams"],
       "isolation": {
         "data_namespace": "factory",
