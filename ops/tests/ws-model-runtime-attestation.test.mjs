@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 const root = resolve(import.meta.dirname, "../..");
 const script = join(root, "ops/ws-model-runtime-attestation.sh");
 
-test("failed re-attestation removes the previously published attestation and environment", async (t) => {
+test("failed re-attestation keeps the prior lease during verification, then fails closed", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "shinrai-runtime-publish-"));
   t.after(async () => rm(directory, { recursive: true, force: true }));
   const fakeRepo = join(directory, "repo");
@@ -21,7 +21,13 @@ test("failed re-attestation removes the previously published attestation and env
   await mkdir(fakeBin);
   await mkdir(attestationRoot);
   await writeFile(join(fakeOps, "model-runtime-attestation.mjs"), "// fake generator\n");
-  await writeFile(join(fakeOps, "ws-model-registry-verify.sh"), "#!/bin/sh\nexit 9\n", { mode: 0o755 });
+  await writeFile(join(fakeOps, "ws-model-registry-verify.sh"), [
+    "#!/bin/sh",
+    "test -f \"$SHINRAI_MODEL_RUNTIME_ATTESTATION_FILE\" || exit 42",
+    "test -f \"$SHINRAI_MODEL_RUNTIME_ENV_FILE\" || exit 43",
+    "exit 9",
+    ""
+  ].join("\n"), { mode: 0o755 });
   await writeFile(join(fakeBin, "node"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   await writeFile(join(fakeBin, "docker"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   await writeFile(join(fakeBin, "flock"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
