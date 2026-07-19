@@ -1,0 +1,153 @@
+diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/components/AssistantMessage.tsx
+index bbcf97033..b844c14ef 100644
+--- a/apps/web/src/components/AssistantMessage.tsx
++++ b/apps/web/src/components/AssistantMessage.tsx
+@@ -54,6 +54,7 @@ import { NextStepActions, type NextStepActionsVariant } from "./NextStepActions"
+ import type { DesignToolboxActionId } from "../runtime/design-toolbox";
+ import { copyToClipboard } from "../lib/copy-to-clipboard";
+ import {
++  isSanitizedAssistantRunFailureContent,
+   sanitizeAssistantRunFailureContent,
+ } from "../lib/shinrai-run-errors";
+ import { useT } from "../i18n";
+@@ -583,6 +584,17 @@ function AssistantMessageImpl({
+       },
+     );
+   }, [displayEvents, liveCodeBlocks, showConversationTodoCard, conversationTodoInput]);
++  const suppressTopLevelFailureProse =
++    !streaming &&
++    message.id === errorCardOwnerId &&
++    isSanitizedAssistantRunFailureContent(displayContent);
++  const visibleBlocks = useMemo(
++    () =>
++      suppressTopLevelFailureProse
++        ? blocks.filter((block) => block.kind !== "text" || !isSanitizedAssistantRunFailureContent(block.text))
++        : blocks,
++    [blocks, suppressTopLevelFailureProse],
++  );
+   const fileOps = useMemo(() => deriveFileOps(displayEvents), [displayEvents]);
+   const produced = message.producedFiles ?? [];
+   const displayedProduced = useMemo(
+@@ -811,7 +823,7 @@ function AssistantMessageImpl({
+   // files) the footer shimmers "Preparing…"; the moment content lands it
+   // flips to "Working". The elapsed clock stays anchored to the persisted run
+   // start so switching project tabs or remounting the message cannot restart it.
+-  const hasContent = blocks.some((b) => b.kind !== "status") || turnFileOps.length > 0;
++  const hasContent = visibleBlocks.some((b) => b.kind !== "status") || turnFileOps.length > 0;
+   const preparing = streaming && !hasContent;
+   const preparingStatus = preparing && events.some((e) => e.kind === "status" && e.label === "thinking")
+     ? "thinking"
+@@ -820,8 +832,8 @@ function AssistantMessageImpl({
+   // Index of the trailing text block — the streaming caret rides the end of
+   // the last prose block so it tracks the final character as tokens arrive.
+   let lastTextBlockIndex = -1;
+-  for (let i = blocks.length - 1; i >= 0; i--) {
+-    if (blocks[i]?.kind === "text") {
++  for (let i = visibleBlocks.length - 1; i >= 0; i--) {
++    if (visibleBlocks[i]?.kind === "text") {
+       lastTextBlockIndex = i;
+       break;
+     }
+@@ -835,7 +847,7 @@ function AssistantMessageImpl({
+       </div>
+       <div className="assistant-flow">
+         <ShinraiWorkTrace items={shinraiWorkTrace} />
+-        {blocks.map((b, i) => {
++        {visibleBlocks.map((b, i) => {
+           if (b.kind === "text")
+             return (
+               <ProseBlock
+@@ -865,7 +877,7 @@ function AssistantMessageImpl({
+               <ThinkingBlock
+                 key={i}
+                 text={SHINRAI_FACTORY_EDITION ? sanitizeAssistantRunFailureContent(b.text) : b.text}
+-                streaming={streaming && i === blocks.length - 1}
++                streaming={streaming && i === visibleBlocks.length - 1}
+                 showDetails={!SHINRAI_FACTORY_EDITION}
+               />
+             );
+diff --git a/apps/web/src/lib/shinrai-run-errors.ts b/apps/web/src/lib/shinrai-run-errors.ts
+index 177f081d6..0382c68ba 100644
+--- a/apps/web/src/lib/shinrai-run-errors.ts
++++ b/apps/web/src/lib/shinrai-run-errors.ts
+@@ -251,3 +251,12 @@ export function sanitizeAssistantRunFailureContent(value: string | null | undefi
+   });
+   return `Task failed\n\n${diagnostic}`;
+ }
++
++export function isSanitizedAssistantRunFailureContent(value: string | null | undefined): boolean {
++  const cleaned = cleanRunErrorText(value);
++  return (
++    cleaned.startsWith('Task failed\n\n') &&
++    /\bShinrai Build (?:tool output|execution|connection) failed\b/u.test(cleaned) &&
++    /\bShinrai Build run diagnostics\b/u.test(cleaned)
++  );
++}
+diff --git a/apps/web/tests/components/AssistantMessage.test.tsx b/apps/web/tests/components/AssistantMessage.test.tsx
+index 1dfa4d14e..91bc1d61a 100644
+--- a/apps/web/tests/components/AssistantMessage.test.tsx
++++ b/apps/web/tests/components/AssistantMessage.test.tsx
+@@ -162,6 +162,63 @@ describe('AssistantMessage feedback gate', () => {
+     }
+   });
+ 
++  it('hides duplicated Shinrai failure prose when the top-level run-error card owns the failure', async () => {
++    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
++    const writeText = vi.fn().mockResolvedValue(undefined);
++    Object.defineProperty(navigator, 'clipboard', {
++      configurable: true,
++      value: {
++        writeText,
++      },
++    });
++    try {
++      const raw =
++        'Task failed\n\n' +
++        '\u001b[31mERROR\u001b[0m tool_error: tool_output_error effective_tool_name="shinrai_factory_review__reconstruct_drawing_review" model_id="shinrai-genius"\n\n' +
++        'Open Design run error diagnostics\n' +
++        'trace_id: run-owned\n' +
++        'project_id: project-1\n' +
++        'conversation_id: conv-1\n' +
++        'assistant_message_id: assistant-1\n' +
++        'agent_id: grok-build';
++      const message = baseMessage({
++        content: raw,
++        runStatus: 'failed',
++        events: [],
++      });
++
++      render(
++        <AssistantMessage
++          message={message}
++          streaming={false}
++          projectId="proj-1"
++          errorCardOwnerId="msg-1"
++        />,
++      );
++
++      expect(screen.queryByText(/Task failed/u)).toBeNull();
++      expect(screen.queryByText(/Shinrai Build run diagnostics/u)).toBeNull();
++      expect(screen.queryByText(/tool_error:|Open Design|shinrai_factory_review__reconstruct_drawing_review/u)).toBeNull();
++
++      fireEvent.click(screen.getByRole('button', { name: 'Copy response markdown' }));
++
++      await waitFor(() => {
++        expect(writeText).toHaveBeenCalledTimes(1);
++      });
++      const copied = writeText.mock.calls[0]?.[0] ?? '';
++      expect(copied).toContain('Shinrai Build run diagnostics');
++      expect(copied).toContain('Failed tool: Drawing reconstruction review.');
++      expect(copied).not.toContain('Open Design');
++      expect(copied).not.toContain('tool_error:');
++    } finally {
++      if (originalClipboard) {
++        Object.defineProperty(navigator, 'clipboard', originalClipboard);
++      } else {
++        delete (navigator as { clipboard?: Clipboard }).clipboard;
++      }
++    }
++  });
++
+   it('renders Shinrai MCP identifiers in assistant prose as readable product actions', () => {
+     const message = baseMessage({
+       content: 'Invoke `shinrai_factory_review__reconstruct_drawing_review` for each attachment, then verify.',

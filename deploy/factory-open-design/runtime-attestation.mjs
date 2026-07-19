@@ -42,6 +42,7 @@ export const FACTORY_PATCH_FILES = Object.freeze([
   "0033-factory-thinking-product-language.patch",
   "0034-factory-readable-generic-tool-errors.patch",
   "0035-factory-shinrai-build-icon-path.patch",
+  "0036-factory-suppress-duplicate-run-failure-prose.patch",
 ]);
 
 export const FACTORY_GROK_BUILD_SOURCE_REVISION = "8adf9013a0929e5c7f1d4e849492d2387837a28d";
@@ -102,7 +103,7 @@ export function buildFactoryRuntimeAttestation(repoRoot = moduleRoot) {
   const actualPatchFiles = numberedPatchEntries.map((entry) => entry.name).sort();
   invariant(
     JSON.stringify(actualPatchFiles) === JSON.stringify(FACTORY_PATCH_FILES),
-    `Factory patch inventory must be exactly ordered 0001-0035: ${actualPatchFiles.join(",")}`,
+    `Factory patch inventory must be exactly ordered 0001-0036: ${actualPatchFiles.join(",")}`,
   );
 
   const patchRecords = FACTORY_PATCH_FILES.map((name) => {

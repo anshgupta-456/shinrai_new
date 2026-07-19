@@ -57,6 +57,7 @@ const editionPatches = [
   "0033-factory-thinking-product-language.patch",
   "0034-factory-readable-generic-tool-errors.patch",
   "0035-factory-shinrai-build-icon-path.patch",
+  "0036-factory-suppress-duplicate-run-failure-prose.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -183,6 +184,10 @@ test("Factory presents bounded Shinrai Build progress and safe diagnostics", () 
     join(repoRoot, "deploy", "factory-open-design", "patches", "0035-factory-shinrai-build-icon-path.patch"),
     "utf8",
   );
+  const duplicateRunFailureProsePatch = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "patches", "0036-factory-suppress-duplicate-run-failure-prose.patch"),
+    "utf8",
+  );
   assert.match(agentExperiencePatch, /showDetails=\{!SHINRAI_FACTORY_EDITION\}/u);
   assert.match(agentExperiencePatch, /Shinrai Build work trace/u);
   assert.match(agentExperiencePatch, /buildShinraiWorkTrace/u);
@@ -241,6 +246,9 @@ test("Factory presents bounded Shinrai Build progress and safe diagnostics", () 
   assert.match(shinraiBuildIconPathPatch, /SHINRAI_ICON_ID_ALIASES/u);
   assert.match(shinraiBuildIconPathPatch, /'grok-build': 'shinrai-build'/u);
   assert.match(shinraiBuildIconPathPatch, /deleted file mode 100644/u);
+  assert.match(duplicateRunFailureProsePatch, /isSanitizedAssistantRunFailureContent/u);
+  assert.match(duplicateRunFailureProsePatch, /suppressTopLevelFailureProse/u);
+  assert.match(duplicateRunFailureProsePatch, /errorCardOwnerId/u);
   assert.doesNotMatch(agentExperiencePatch, /^\+.*Open Design run error diagnostics/mu);
   assert.doesNotMatch(agentExperiencePatch, /^\+.*agent_id:/mu);
 });
@@ -459,6 +467,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0033-factory-thinking-product-language\.patch/u);
   assert.match(deployScript, /0034-factory-readable-generic-tool-errors\.patch/u);
   assert.match(deployScript, /0035-factory-shinrai-build-icon-path\.patch/u);
+  assert.match(deployScript, /0036-factory-suppress-duplicate-run-failure-prose\.patch/u);
   assert.match(deployScript, /verify_factory_compiled_agent_ui\(\)/u);
   assert.match(deployScript, /SHINRAI_FACTORY_ALLOW_UPSTREAM_CACHE:-0/u);
   assert.match(deployScript, /upstream_cache_args=\(--no-cache\)/u);
@@ -666,7 +675,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch", "0028-factory-human-readable-mcp-cards.patch", "0029-factory-prose-mcp-name-redaction.patch", "0030-factory-markdown-mcp-name-redaction.patch", "0031-factory-product-tool-language.patch", "0032-factory-display-only-error-preservation.patch", "0033-factory-thinking-product-language.patch", "0034-factory-readable-generic-tool-errors.patch", "0035-factory-shinrai-build-icon-path.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch", "0028-factory-human-readable-mcp-cards.patch", "0029-factory-prose-mcp-name-redaction.patch", "0030-factory-markdown-mcp-name-redaction.patch", "0031-factory-product-tool-language.patch", "0032-factory-display-only-error-preservation.patch", "0033-factory-thinking-product-language.patch", "0034-factory-readable-generic-tool-errors.patch", "0035-factory-shinrai-build-icon-path.patch", "0036-factory-suppress-duplicate-run-failure-prose.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(
@@ -855,7 +864,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
     assert.match(markdownRuntime, /SHINRAI_TOOL_IDENTIFIER_PATTERN/u);
     assert.match(markdownRuntime, /normalizeShinraiMarkdownText\(input\)/u);
     assert.match(markdownRuntime, /Drawing reconstruction review/u);
-    assert.match(runErrors, /return `Task failed\\n\\n\$\{diagnostic\}`;\s*\}\s*$/u);
+    assert.match(runErrors, /return `Task failed\\n\\n\$\{diagnostic\}`;\s*\}\s*export function isSanitizedAssistantRunFailureContent/u);
     assert.doesNotMatch(runErrors, /Shinrai Design run diagnostics/u);
     assert.doesNotMatch(runErrors, /Open Design run error diagnostics/u);
     assert.match(toolCard, /Drawing reconstruction review/u);
