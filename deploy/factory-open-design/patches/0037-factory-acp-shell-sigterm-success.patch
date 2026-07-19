@@ -1,0 +1,49 @@
+diff --git a/apps/daemon/src/runtimes/chat-run-lifecycle.ts b/apps/daemon/src/runtimes/chat-run-lifecycle.ts
+index 8ef1f68..c867287 100644
+--- a/apps/daemon/src/runtimes/chat-run-lifecycle.ts
++++ b/apps/daemon/src/runtimes/chat-run-lifecycle.ts
+@@ -56,7 +56,10 @@ export function classifyChatRunCloseStatus(params: {
+     params.acpCleanCompletion &&
+     (
+       (params.code === null && params.signal === 'SIGTERM') ||
+-      (params.code === 130 && params.signal === null)
++      // Some launchers forward the signal while shell wrappers translate it
++      // into the conventional 128 + signal exit code. Accept those encoded
++      // exits only after the ACP prompt response has resolved cleanly.
++      ((params.code === 130 || params.code === 143) && params.signal === null)
+     );
+   if (acpForcedShutdown) return 'succeeded';
+   const artifactQuietShutdown =
+diff --git a/apps/daemon/tests/chat-run-artifact-quiet-period.test.ts b/apps/daemon/tests/chat-run-artifact-quiet-period.test.ts
+index e85de3f..85de178 100644
+--- a/apps/daemon/tests/chat-run-artifact-quiet-period.test.ts
++++ b/apps/daemon/tests/chat-run-artifact-quiet-period.test.ts
+@@ -285,6 +285,28 @@ describe('classifyChatRunCloseStatus (#1451 close-handler classification)', () =
+     ).toBe('succeeded');
+   });
+ 
++  it('returns succeeded on shell-encoded ACP SIGTERM code 143 after clean completion', () => {
++    expect(
++      classifyChatRunCloseStatus({
++        ...base,
++        code: 143,
++        signal: null,
++        acpCleanCompletion: true,
++      }),
++    ).toBe('succeeded');
++  });
++
++  it('returns failed on shell-encoded ACP SIGTERM code 143 before clean completion', () => {
++    expect(
++      classifyChatRunCloseStatus({
++        ...base,
++        code: 143,
++        signal: null,
++        acpCleanCompletion: false,
++      }),
++    ).toBe('failed');
++  });
++
+   it('returns failed on Vela ACP code 130 before clean ACP completion', () => {
+     expect(
+       classifyChatRunCloseStatus({
