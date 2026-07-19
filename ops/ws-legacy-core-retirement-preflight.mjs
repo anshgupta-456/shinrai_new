@@ -19,9 +19,16 @@ const DEFAULT_OPTIONAL_RETIRED_CONTAINERS = Object.freeze([
   "shinrai-ovis-ocr",
 ]);
 const DEFAULT_FACTORY_GUARD_CONTAINERS = Object.freeze([
+  "llm-embed",
+  "llm-genius",
+  "llm-rerank",
   "shinrai-cloudflared",
+  "shinrai-corporate-gbrain-1",
+  "shinrai-corporate-model-proxy-1",
   "shinrai-design-candidate-edge-1",
   "shinrai-design-candidate-factory-platform-edge-candidate-1",
+  "shinrai-education-gbrain-1",
+  "shinrai-education-model-proxy-1",
   "shinrai-factory-public-edge",
   "shinrai-factory-open-design-proxy",
   "shinrai-factory-open-design",

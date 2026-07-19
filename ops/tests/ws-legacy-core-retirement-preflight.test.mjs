@@ -5,9 +5,16 @@ import { analyzeLegacyRetirementPreflight } from "../ws-legacy-core-retirement-p
 
 const required = ["shinrai-core-fe", "shinrai-core-be", "shinrai-gbrain"];
 const factoryContainers = [
+  "llm-embed",
+  "llm-genius",
+  "llm-rerank",
   "shinrai-cloudflared",
+  "shinrai-corporate-gbrain-1",
+  "shinrai-corporate-model-proxy-1",
   "shinrai-design-candidate-edge-1",
   "shinrai-design-candidate-factory-platform-edge-candidate-1",
+  "shinrai-education-gbrain-1",
+  "shinrai-education-model-proxy-1",
   "shinrai-factory-public-edge",
   "shinrai-factory-open-design-proxy",
   "shinrai-factory-open-design",

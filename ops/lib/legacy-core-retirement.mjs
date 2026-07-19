@@ -48,10 +48,17 @@ const SHARED_FACTORY_GUARD_FILES = Object.freeze({
   ]),
   credentials: new Set(["/home/dev/.shinrai/cloudflared-credentials.json"]),
 });
-const SHARED_FACTORY_GUARD_CONTAINERS = new Set([
-  "shinrai-cloudflared",
-  "shinrai-design-candidate-edge-1",
-  "shinrai-ingress-origin-compat",
+const SHARED_FACTORY_GUARD_CONTAINERS = new Map([
+  ["llm-embed", "application"],
+  ["llm-genius", "application"],
+  ["llm-rerank", "application"],
+  ["shinrai-cloudflared", "ingress"],
+  ["shinrai-corporate-gbrain-1", "gbrain"],
+  ["shinrai-corporate-model-proxy-1", "application"],
+  ["shinrai-design-candidate-edge-1", "ingress"],
+  ["shinrai-education-gbrain-1", "gbrain"],
+  ["shinrai-education-model-proxy-1", "application"],
+  ["shinrai-ingress-origin-compat", "ingress"],
 ]);
 const SHARED_FACTORY_GUARD_NETWORKS = new Set([
   "llm-stack-net",
@@ -150,8 +157,7 @@ function normalizeDockerTarget(entry, category, { factory = false }) {
   invariant(LEGACY_DOCKER_ROLES[category].has(entry.role), `${category} role is not allowlisted`);
   if (factory) {
     const sharedDependencyGuard = (category === "containers"
-      && entry.role === "ingress"
-      && SHARED_FACTORY_GUARD_CONTAINERS.has(entry.name))
+      && SHARED_FACTORY_GUARD_CONTAINERS.get(entry.name) === entry.role)
       || (category === "networks"
         && entry.role === "application_network"
         && SHARED_FACTORY_GUARD_NETWORKS.has(entry.name));

@@ -85,9 +85,16 @@
       { "role": "credential", "path": "/home/dev/.shinrai/factory-auth-secrets/session-signing-key" }
     ],
     "containers": [
+      { "role": "application", "name": "llm-embed" },
+      { "role": "application", "name": "llm-genius" },
+      { "role": "application", "name": "llm-rerank" },
       { "role": "ingress", "name": "shinrai-cloudflared" },
+      { "role": "gbrain", "name": "shinrai-corporate-gbrain-1" },
+      { "role": "application", "name": "shinrai-corporate-model-proxy-1" },
       { "role": "ingress", "name": "shinrai-design-candidate-edge-1" },
       { "role": "application", "name": "shinrai-design-candidate-factory-platform-edge-candidate-1" },
+      { "role": "gbrain", "name": "shinrai-education-gbrain-1" },
+      { "role": "application", "name": "shinrai-education-model-proxy-1" },
       { "role": "application", "name": "shinrai-factory-embed" },
       { "role": "application", "name": "shinrai-factory-llm" },
       { "role": "application", "name": "shinrai-factory-rerank" },

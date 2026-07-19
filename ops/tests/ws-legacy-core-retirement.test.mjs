@@ -286,7 +286,7 @@ test("every Factory spelling is rejected from every deletion category", async (t
   }
 });
 
-test("Factory guard admits only the exact shared Cloudflare ingress dependencies", async (t) => {
+test("Factory guard admits only exact shared runtime dependencies and roles", async (t) => {
   const root = await temporaryRoot("shinrai-retirement-shared-ingress-guard-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const workspaceRoot = join(root, "workspace-protected");
@@ -296,9 +296,16 @@ test("Factory guard admits only the exact shared Cloudflare ingress dependencies
   targets.factory_guard.credentials[0] = { role: "credential", path: "/home/dev/.shinrai/cloudflared-credentials.json" };
   validateTargetManifest(targets, { workspaceRoot });
 
+  const sharedModel = structuredClone(targets);
+  sharedModel.factory_guard.containers[0] = { role: "application", name: "llm-genius" };
+  validateTargetManifest(sharedModel, { workspaceRoot });
+
   const wrongContainer = structuredClone(targets);
   wrongContainer.factory_guard.containers[0].name = "shinrai-cloudflared-copy";
   assert.throws(() => validateTargetManifest(wrongContainer, { workspaceRoot }), /exact shared dependency guard/u);
+  const wrongRole = structuredClone(sharedModel);
+  wrongRole.factory_guard.containers[0].role = "ingress";
+  assert.throws(() => validateTargetManifest(wrongRole, { workspaceRoot }), /exact shared dependency guard/u);
   const wrongCredential = structuredClone(targets);
   wrongCredential.factory_guard.credentials[0].path = "/home/dev/.shinrai/cloudflared-credentials-copy.json";
   assert.throws(() => validateTargetManifest(wrongCredential, { workspaceRoot }), /exact shared-ingress guard/u);
@@ -657,7 +664,7 @@ test("the WS retirement manifest is exact, Factory-guarded, and accepted by the 
   const manifest = validateTargetManifest(targets);
   assert.deepEqual(manifest.products, ["corporate", "education"]);
   assert.equal(manifest.legacy.databases.length, 26);
-  assert.equal(manifest.factory_guard.containers.length, 16);
+  assert.equal(manifest.factory_guard.containers.length, 23);
   assert.equal(manifest.factory_guard.networks.length, 8);
   assert.ok(manifest.legacy.containers.every((target) => !target.name.toLowerCase().includes("factory")));
 });
