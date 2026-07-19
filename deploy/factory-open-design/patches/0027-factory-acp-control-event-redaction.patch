@@ -2,12 +2,18 @@ diff --git a/apps/web/src/lib/shinrai-run-errors.ts b/apps/web/src/lib/shinrai-r
 index 1eba053..2f389d2 100644
 --- a/apps/web/src/lib/shinrai-run-errors.ts
 +++ b/apps/web/src/lib/shinrai-run-errors.ts
-@@ -37,6 +37,17 @@ const SUPPRESSED_AGENT_TEXT_LINES = new Set([
+@@ -33,9 +33,23 @@ const SUPPRESSED_AGENT_TEXT_LINES = new Set([
+   'model_changed',
+   'session_summary_generated',
+   'turn_completed',
++  'tool_call',
++  'tool_call_update',
++  'tool_result',
    'user_message_chunk',
  ]);
  
 +const RAW_ACP_CONTROL_EVENT_PATTERN =
-+  /(?:\\?"jsonrpc\\?"\s*:\s*\\?"2\.0\\?"|\\?"method\\?"\s*:\s*\\?"_x\.ai\/(?:session|sessions)|_x\.ai\/(?:session|sessions)(?:[_/][a-z_]+)?)/iu;
++  /(?:\\?"jsonrpc\\?"\s*:\s*\\?"2\.0\\?"|\\?"method\\?"\s*:\s*\\?"_x\.ai\/(?:session|sessions)|_x\.ai\/(?:session|sessions)(?:[_/][a-z_]+)?|\\?"(?:entries|sessionUpdate|toolCallId|toolUseId)\\?"\s*:|[a-f0-9-]{8,}\\?",\\?"entries\\?")/iu;
 +
 +function isSuppressedAgentTextLine(value: string): boolean {
 +  const trimmed = value.trim();
@@ -20,7 +26,7 @@ index 1eba053..2f389d2 100644
  export function cleanRunErrorText(value: string | null | undefined): string {
    return String(value ?? '')
      .replace(ANSI_ESCAPE_PATTERN, '')
-@@ -44,7 +55,7 @@ export function cleanRunErrorText(value: string | null | undefined): string {
+@@ -44,7 +58,7 @@ export function cleanRunErrorText(value: string | null | undefined): string {
      .replaceAll(LEGACY_RUN_DIAGNOSTICS_TITLE, 'Shinrai Build run diagnostics')
      .replaceAll(LEGACY_PRODUCT_NAME, 'Shinrai Design')
      .split(/\r?\n/u)
@@ -33,7 +39,7 @@ diff --git a/apps/web/tests/components/AssistantMessage.test.tsx b/apps/web/test
 index e94d77c..ecd0517 100644
 --- a/apps/web/tests/components/AssistantMessage.test.tsx
 +++ b/apps/web/tests/components/AssistantMessage.test.tsx
-@@ -160,6 +160,37 @@ describe('AssistantMessage feedback gate', () => {
+@@ -160,6 +160,39 @@ describe('AssistantMessage feedback gate', () => {
      }
    });
  
@@ -44,6 +50,8 @@ index e94d77c..ecd0517 100644
 +      '{"jsonrpc":"2.0","method":"_x.ai/session_notification","params":{"sessionUpdate":"turn_completed"}}',
 +      '{\\"jsonrpc\\":\\"2.0\\",\\"method\\":\\"_x.ai/session/prompt_complete\\"}',
 +      '{"jsonrpc":"2.0","method":"_x.ai/sessions/changed"}',
++      'tool_call_update',
++      'bd63633d16e\\",\\"entries\\":[]}}',
 +    ].join('\n');
 +    const message = baseMessage({
 +      content: raw,
@@ -65,7 +73,7 @@ index e94d77c..ecd0517 100644
 +    );
 +
 +    expect(screen.getAllByText(/Shinrai Build stopped safely/u).length).toBeGreaterThan(0);
-+    expect(screen.queryByText(/jsonrpc|_x\.ai|session_notification|prompt_complete|sessions\/changed/u)).toBeNull();
++    expect(screen.queryByText(/jsonrpc|_x\.ai|session_notification|prompt_complete|sessions\/changed|tool_call_update|entries/u)).toBeNull();
 +  });
 +
    it('calls the fork handler from completed assistant turns', () => {

@@ -743,7 +743,9 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
     assert.match(runErrors, /Shinrai Build run diagnostics/u);
     assert.match(runErrors, /Shinrai Build tool output failed/u);
     assert.match(runErrors, /SUPPRESSED_AGENT_TEXT_LINES/u);
+    assert.match(runErrors, /tool_call_update/u);
     assert.match(runErrors, /RAW_ACP_CONTROL_EVENT_PATTERN/u);
+    assert.match(runErrors, /entries/u);
     assert.match(runErrors, /isSuppressedAgentTextLine\(line\)/u);
     assert.match(runErrors, /Checked: no approval, release, CAD export, or external write was executed/u);
     assert.match(runErrors, /agent: \$\{displayAgentName\(input\.agentId\)\}/u);
