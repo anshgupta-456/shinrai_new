@@ -276,19 +276,19 @@ export function buildServingContract({ registry, inspect }) {
     },
     container: {
       command: tokens,
-      id: container.Id,
       image: container.Config.Image,
       image_id: container.Image,
       model_mount: { destination: mount.Destination, read_only: true, source: mount.Source },
       name: "llm-genius",
-      network: "llm-stack-net",
-      started_at: container.State.StartedAt
+      network: "llm-stack-net"
     },
     runtime: production.runtime,
     serving_runtime: serving
   };
   return Object.freeze({
     contract,
+    containerId: container.Id,
+    imageId: container.Image,
     identity,
     servingConfigDigest: sha256(canonicalJson(contract)),
     modelArtifactDigest: production.artifact_digest
@@ -306,9 +306,9 @@ export function signModelRuntimeAttestation({ registry, inspect, endpoint, priva
   const unsigned = {
     schema: MODEL_RUNTIME_ATTESTATION_SCHEMA,
     statement: {
-      container_id: serving.contract.container.id,
+      container_id: serving.containerId,
       expires_at: expiresAt,
-      image_id: serving.contract.container.image_id,
+      image_id: serving.imageId,
       issued_at: issuedAt,
       model_alias: "shinrai-genius",
       model_artifact_digest: serving.modelArtifactDigest,
@@ -361,8 +361,8 @@ async function run() {
       expectedUpstreamIdentity: serving.identity,
       expectedServingConfigDigest: serving.servingConfigDigest
     });
-    invariant(verified.container_id === serving.contract.container.id, "signed container ID differs from live Docker inspect");
-    invariant(verified.image_id === serving.contract.container.image_id, "signed image ID differs from live Docker inspect");
+    invariant(verified.container_id === serving.containerId, "signed container ID differs from live Docker inspect");
+    invariant(verified.image_id === serving.imageId, "signed image ID differs from live Docker inspect");
     process.stdout.write(`${JSON.stringify({
       container_id: verified.container_id,
       expires_at: verified.expires_at,

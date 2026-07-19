@@ -79,6 +79,12 @@ function inspect({ commandSuffix = "", id = containerId } = {}) {
   }];
 }
 
+function inspectWithStartedAt(startedAt) {
+  const value = inspect();
+  value[0].State.StartedAt = startedAt;
+  return value;
+}
+
 test("external attester creates and preserves a matching Ed25519 keypair", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "shinrai-attester-"));
   t.after(async () => rm(root, { recursive: true, force: true }));
@@ -96,9 +102,14 @@ test("external attester creates and preserves a matching Ed25519 keypair", async
 test("serving contract binds exact healthy image, command, mount, and network", () => {
   const first = buildServingContract({ registry: registry(), inspect: inspect() });
   const changed = buildServingContract({ registry: registry(), inspect: inspect({ id: "9".repeat(64) }) });
+  const restarted = buildServingContract({ registry: registry(), inspect: inspectWithStartedAt("2026-07-17T02:03:00.000000000Z") });
   assert.equal(first.identity, `llama.cpp@sha256:${imageDigest}`);
   assert.match(first.servingConfigDigest, /^sha256:[a-f0-9]{64}$/);
-  assert.notEqual(first.servingConfigDigest, changed.servingConfigDigest);
+  assert.equal(first.servingConfigDigest, changed.servingConfigDigest);
+  assert.equal(first.servingConfigDigest, restarted.servingConfigDigest);
+  assert.equal(first.containerId, containerId);
+  assert.equal(changed.containerId, "9".repeat(64));
+  assert.equal(first.imageId, imageId);
   assert.throws(() => buildServingContract({ registry: registry(), inspect: [{ ...inspect()[0], State: { Running: false } }] }), /running and healthy/);
   assert.throws(() => buildServingContract({ registry: registry(), inspect: [{ ...inspect()[0], Mounts: [{ Type: "bind", Source: "/tmp/models", Destination: "/models", RW: false }] }] }), /model mount/);
   for (const commandSuffix of ["--chat-template chatml", "--chat-template-file /tmp/override.jinja", "--no-jinja", "--swa-full", "--no-mmap"]) {
@@ -191,7 +202,7 @@ test("signed document verifies only for its exact runtime contract", async (t) =
     expectedModelArtifactDigest: `sha256:${modelDigest}`,
     expectedUpstream: "http://llm-genius:8080/v1",
     expectedUpstreamIdentity: result.identity,
-    expectedServingConfigDigest: buildServingContract({ registry: registry(), inspect: inspect({ id: "9".repeat(64) }) }).servingConfigDigest,
+    expectedServingConfigDigest: `sha256:${"0".repeat(64)}`,
     now
   }), /serving configuration mismatch/);
   assert.throws(() => verifyModelRuntimeAttestation({
