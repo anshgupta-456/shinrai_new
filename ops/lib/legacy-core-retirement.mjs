@@ -42,11 +42,19 @@ const SHARED_LEGACY_DATABASE_PATH = /^\/var\/lib\/docker\/volumes\/shinrai-produ
 const SHARED_FACTORY_GUARD_FILES = Object.freeze({
   paths: new Set([
     "/home/dev/.shinrai/identity-ed25519-public.pem",
+    "/home/dev/.shinrai/model-attestation/public",
     "/home/dev/projects/shinrai-ws/deploy/ingress/Caddyfile.origin-compat",
     "/home/dev/projects/shinrai-ws/deploy/ingress/cloudflared-config.yml",
     "/home/dev/projects/shinrai-ws/deploy/shinrai-design/Caddyfile.candidate",
+    "/mnt/d/models",
   ]),
-  credentials: new Set(["/home/dev/.shinrai/cloudflared-credentials.json"]),
+  credentials: new Set([
+    "/home/dev/.shinrai/cloudflared-credentials.json",
+    "/home/dev/.shinrai/shinrai-design-secrets/corporate/genius-upstream-token",
+    "/home/dev/.shinrai/shinrai-design-secrets/corporate/model-proxy-token",
+    "/home/dev/.shinrai/shinrai-design-secrets/education/genius-upstream-token",
+    "/home/dev/.shinrai/shinrai-design-secrets/education/model-proxy-token",
+  ]),
 });
 const SHARED_FACTORY_GUARD_CONTAINERS = new Map([
   ["llm-embed", "application"],

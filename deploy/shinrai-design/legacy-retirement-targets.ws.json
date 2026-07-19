@@ -62,6 +62,7 @@
   "factory_guard": {
     "paths": [
       { "role": "deploy_surface", "path": "/home/dev/.shinrai/identity-ed25519-public.pem" },
+      { "role": "deploy_surface", "path": "/home/dev/.shinrai/model-attestation/public" },
       { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/ingress/Caddyfile.origin-compat" },
       { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/ingress/cloudflared-config.yml" },
       { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/shinrai-design/Caddyfile.candidate" },
@@ -69,7 +70,8 @@
       { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/factory-open-design/Caddyfile" },
       { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/factory-open-design/LlmCaddyfile" },
       { "role": "blob_root", "path": "/mnt/e/ai/datasets/factory/ai-test-data" },
-      { "role": "deploy_surface", "path": "/home/dev/.shinrai/factory-auth-secrets" }
+      { "role": "deploy_surface", "path": "/home/dev/.shinrai/factory-auth-secrets" },
+      { "role": "blob_root", "path": "/mnt/d/models" }
     ],
     "databases": [
       { "role": "database", "path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-auth-data/_data/factory-auth.sqlite3" },
@@ -82,7 +84,11 @@
       { "role": "credential", "path": "/home/dev/.shinrai/factory-auth-secrets/cad-approval-signing-key" },
       { "role": "credential", "path": "/home/dev/.shinrai/factory-auth-secrets/operator-password" },
       { "role": "credential", "path": "/home/dev/.shinrai/factory-auth-secrets/platform-cad-bridge-token" },
-      { "role": "credential", "path": "/home/dev/.shinrai/factory-auth-secrets/session-signing-key" }
+      { "role": "credential", "path": "/home/dev/.shinrai/factory-auth-secrets/session-signing-key" },
+      { "role": "credential", "path": "/home/dev/.shinrai/shinrai-design-secrets/corporate/genius-upstream-token" },
+      { "role": "credential", "path": "/home/dev/.shinrai/shinrai-design-secrets/corporate/model-proxy-token" },
+      { "role": "credential", "path": "/home/dev/.shinrai/shinrai-design-secrets/education/genius-upstream-token" },
+      { "role": "credential", "path": "/home/dev/.shinrai/shinrai-design-secrets/education/model-proxy-token" }
     ],
     "containers": [
       { "role": "application", "name": "llm-embed" },
