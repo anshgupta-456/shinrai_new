@@ -17,7 +17,7 @@
       "path": "projects/Shinrai-Education",
       "github": "https://github.com/jaishy0x/SHINRAI-EDUCATION.git",
       "forgejo": "http://localhost:13000/shristyverse-ops/SHINRAI-EDUCATION.git",
-      "commit": "027c5e58ed45f0a519f440281838745a8219e7fb"
+      "commit": "a341aa1fd423f40e8e5cc20ddb9733435d070ec4"
     },
     "factory": {
       "path": "projects/Shinrai-Factory-Edition",
