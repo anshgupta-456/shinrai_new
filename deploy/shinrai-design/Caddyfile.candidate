@@ -48,17 +48,31 @@
 		# Canonical product and product-qualified API routes never depend on a
 		# client-supplied product header. Each upstream independently verifies the
 		# signed product assertion before serving data.
+		@corporate_asserted {
+			path /corporate /corporate/*
+			header_regexp Cookie `(?i)(?:^|;\s*)__Host-shinrai_corporate=[^;]+`
+		}
+		handle @corporate_asserted {
+			reverse_proxy shinrai-corporate-edition:8080
+		}
 		@corporate path /corporate /corporate/*
 		handle @corporate {
-			reverse_proxy shinrai-corporate-edition:8080
+			reverse_proxy shinrai-portal:8080
 		}
 		@corporate_api path /api/corporate /api/corporate/*
 		handle @corporate_api {
 			reverse_proxy shinrai-corporate-edition:8080
 		}
+		@education_asserted {
+			path /education /education/*
+			header_regexp Cookie `(?i)(?:^|;\s*)__Host-shinrai_education=[^;]+`
+		}
+		handle @education_asserted {
+			reverse_proxy shinrai-education-edition:8080
+		}
 		@education path /education /education/*
 		handle @education {
-			reverse_proxy shinrai-education-edition:8080
+			reverse_proxy shinrai-portal:8080
 		}
 		@education_api path /api/education /api/education/*
 		handle @education_api {

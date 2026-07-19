@@ -70,7 +70,9 @@ test("candidate edge reaches Factory only through the existing public Factory ed
 test("canonical routing is explicit and active-product routing never grants authority", () => {
   for (const product of ["corporate", "education"]) {
     const port = 8080;
-    assert.match(edge, new RegExp(`@${product} path /${product} /${product}/\\*[\\s\\S]*handle @${product} \\{[\\s\\S]*shinrai-${product}-edition:${port}`, "u"));
+    assert.match(edge, new RegExp(`@${product}_asserted \\{[\\s\\S]*path /${product} /${product}/\\*[\\s\\S]*__Host-shinrai_${product}=`, "u"));
+    assert.match(edge, new RegExp(`handle @${product}_asserted \\{[\\s\\S]*shinrai-${product}-edition:${port}`, "u"));
+    assert.match(edge, new RegExp(`@${product} path /${product} /${product}/\\*[\\s\\S]*handle @${product} \\{[\\s\\S]*shinrai-portal:8080`, "u"));
     assert.match(edge, new RegExp(`@${product}_api path /api/${product} /api/${product}/\\*[\\s\\S]*handle @${product}_api \\{[\\s\\S]*shinrai-${product}-edition:${port}`, "u"));
     assert.match(edge, new RegExp(`handle @${product}_active \\{[\\s\\S]*shinrai-${product}-edition:${port}`, "u"));
     assert.match(edge, new RegExp(`__Host-shinrai_active_product=${product}`, "u"));
