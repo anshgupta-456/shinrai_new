@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { lstatSync, readFileSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -36,6 +36,23 @@ function invariant(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+function assertExistingSourceBoundary(pack) {
+  const source = pack.source_boundary;
+  invariant(typeof source === "string" && source.length > 0, `${pack.pack_id} requires source_boundary`);
+  invariant(!isAbsolute(source), `${pack.pack_id} source_boundary must be repository-relative`);
+  const absolute = resolve(root, source);
+  const rel = relative(root, absolute);
+  invariant(rel && !rel.startsWith("..") && !isAbsolute(rel), `${pack.pack_id} source_boundary escapes repository`);
+  let stat;
+  try {
+    stat = lstatSync(absolute);
+  } catch {
+    throw new Error(`${pack.pack_id} source_boundary does not exist: ${source}`);
+  }
+  invariant(!stat.isSymbolicLink(), `${pack.pack_id} source_boundary must not be a symlink`);
+  invariant(stat.isDirectory() || stat.isFile(), `${pack.pack_id} source_boundary must be a file or directory`);
+}
+
 function unique(values, label) {
   const seen = new Set();
   for (const value of values) {
@@ -68,7 +85,7 @@ function validatePack(pack, platform) {
   invariant(SAFE_ID.test(pack.pack_id), `invalid pack_id ${pack.pack_id}`);
   invariant(typeof pack.display_name === "string" && /^Shinrai /u.test(pack.display_name), `${pack.pack_id} display_name must be Shinrai-branded`);
   invariant(SEMVER.test(pack.pack_version), `${pack.pack_id} pack_version must be semver`);
-  invariant(typeof pack.source_boundary === "string" && pack.source_boundary.length > 0, `${pack.pack_id} requires source_boundary`);
+  assertExistingSourceBoundary(pack);
   validateStringArray(pack.allowed_products, `${pack.pack_id}.allowed_products`, { pattern: /^[a-z][a-z0-9-]*$/u });
   for (const product of pack.allowed_products) invariant(PRODUCTS.has(product), `${pack.pack_id} allows unknown product ${product}`);
 

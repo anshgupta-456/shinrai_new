@@ -45,6 +45,14 @@ test("Education cannot silently admit communication packs", () => {
   });
 });
 
+test("pack source boundaries must point at real repository-owned source", () => {
+  const registry = cloneRegistry();
+  registry.packs.find((pack) => pack.pack_id === "files").source_boundary = "projects/Shinrai-Design/platform-core";
+  withRegistry(registry, (path) => {
+    assert.throws(() => validateCapabilityRegistry(path), /files source_boundary does not exist/u);
+  });
+});
+
 test("external-effect MCPs must stay draft-only and approval-gated", () => {
   const registry = cloneRegistry();
   const mail = registry.packs.find((pack) => pack.pack_id === "mail");
