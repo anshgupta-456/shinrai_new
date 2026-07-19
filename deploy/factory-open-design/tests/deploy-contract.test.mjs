@@ -48,6 +48,7 @@ const editionPatches = [
   "0024-factory-codex-grade-agent-ui.patch",
   "0025-factory-codex-grade-run-card.patch",
   "0026-factory-codex-like-agent-surface.patch",
+  "0027-factory-acp-control-event-redaction.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -379,6 +380,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0024-factory-codex-grade-agent-ui\.patch/u);
   assert.match(deployScript, /0025-factory-codex-grade-run-card\.patch/u);
   assert.match(deployScript, /0026-factory-codex-like-agent-surface\.patch/u);
+  assert.match(deployScript, /0027-factory-acp-control-event-redaction\.patch/u);
   assert.match(deployScript, /verify_factory_compiled_agent_ui\(\)/u);
   assert.match(deployScript, /SHINRAI_FACTORY_ALLOW_UPSTREAM_CACHE:-0/u);
   assert.match(deployScript, /upstream_cache_args=\(--no-cache\)/u);
@@ -582,7 +584,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(
@@ -741,6 +743,8 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
     assert.match(runErrors, /Shinrai Build run diagnostics/u);
     assert.match(runErrors, /Shinrai Build tool output failed/u);
     assert.match(runErrors, /SUPPRESSED_AGENT_TEXT_LINES/u);
+    assert.match(runErrors, /RAW_ACP_CONTROL_EVENT_PATTERN/u);
+    assert.match(runErrors, /isSuppressedAgentTextLine\(line\)/u);
     assert.match(runErrors, /Checked: no approval, release, CAD export, or external write was executed/u);
     assert.match(runErrors, /agent: \$\{displayAgentName\(input\.agentId\)\}/u);
     assert.match(runErrors, /model: \$\{modelId \?\? 'shinrai-genius'\}/u);
