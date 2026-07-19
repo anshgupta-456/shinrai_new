@@ -586,7 +586,15 @@ async function assertLegacyStoppedAndSeparated(manifest, adapter) {
       }
       for (const name of relations.volumes ?? []) invariant(!factoryRelationship(name, factory.volumes), `${category} resource is connected to a Factory volume`);
       for (const path of relations.paths ?? []) {
-        invariant(!path.toLowerCase().includes("factory") && !factory.paths.some((factoryPath) => pathsOverlap(resolve(path), factoryPath)), `${category} resource is connected to a Factory path`);
+        const resolvedPath = resolve(path);
+        const overlappingFactoryPath = factory.paths.find((factoryPath) => pathsOverlap(resolvedPath, factoryPath));
+        const sharedBindReference = category === "containers"
+          && overlappingFactoryPath !== undefined
+          && SHARED_FACTORY_GUARD_FILES.paths.has(overlappingFactoryPath);
+        invariant(
+          sharedBindReference || (!path.toLowerCase().includes("factory") && overlappingFactoryPath === undefined),
+          `${category} resource is connected to a Factory path`,
+        );
       }
     }
   }

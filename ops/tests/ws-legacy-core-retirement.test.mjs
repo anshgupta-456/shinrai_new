@@ -480,6 +480,21 @@ test("inventory fails closed on running legacy containers, Factory relationships
   boundPath.setRelationships("containers", legacyContainer, { present: true, running: false, containers: [], networks: [], volumes: [], paths: [manifest.factory_guard.paths[0].path] });
   await assert.rejects(buildRetirementInventory({ targets, adapter: boundPath }), /Factory path/u);
 
+  const sharedBindTargets = structuredClone(targets);
+  sharedBindTargets.factory_guard.paths.push({ role: "blob_root", path: "/mnt/d/models" });
+  const sharedBindManifest = validateTargetManifest(sharedBindTargets, { workspaceRoot: join(root, "workspace-protected") });
+  const sharedBind = fakeAdapter(sharedBindManifest);
+  sharedBind.setRelationships("containers", sharedBindManifest.legacy.containers[0], {
+    present: true,
+    running: false,
+    containers: [],
+    networks: [],
+    volumes: [],
+    paths: ["/mnt/d/models/asr"],
+  });
+  const sharedBindInventory = await buildRetirementInventory({ targets: sharedBindTargets, adapter: sharedBind });
+  assert.match(sharedBindInventory.inventory_hash, /^sha256:[a-f0-9]{64}$/u);
+
   const absentFactory = fakeAdapter(manifest);
   absentFactory.mutate("containers", manifest.factory_guard.containers[0], { present: false, object_count: 0 });
   await assert.rejects(buildRetirementInventory({ targets, adapter: absentFactory }), /Factory container dependency guard is absent/u);
