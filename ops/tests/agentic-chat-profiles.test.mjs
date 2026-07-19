@@ -48,6 +48,20 @@ test("every product declares one valid local-only agentic chat profile", () => {
   }
 });
 
+test("every declared agent definition carries Shinrai attribution", () => {
+  for (const entry of profiles) {
+    const definitions = [
+      entry.profile.runtime.agent_definition,
+      ...entry.profile.orchestration.reviewers.map((reviewer) => reviewer.definition),
+    ];
+    for (const definition of definitions) {
+      const body = readFileSync(join(root, definition), "utf8");
+      assert.match(body, /built by Shinrai|Built by Shinrai/u, `${entry.product}:${definition}`);
+      assert.doesNotMatch(body, /\bOpen Design\b/u, `${entry.product}:${definition}`);
+    }
+  }
+});
+
 test("Corporate and Education define product-specific bounded reviewers", () => {
   assert.ok(corporate);
   assert.ok(education);

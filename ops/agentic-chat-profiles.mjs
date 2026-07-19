@@ -31,6 +31,8 @@ export const SUPPORTED_REVIEW_TRIGGERS = new Set([
   "multi_page",
   "sensitive_data",
 ]);
+const SHINRAI_AGENT_ATTRIBUTION = /built by Shinrai|Built by Shinrai/u;
+const LEGACY_PUBLIC_BRANDING = /\bOpen Design\b/u;
 
 function isRecord(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -396,7 +398,13 @@ export function loadProductAgentProfiles(root, { product } = {}) {
         throw new Error(`${profilePath}: agent definition escapes the workspace root`);
       }
       try {
-        readFileSync(definitionPath, "utf8");
+        const definitionBody = readFileSync(definitionPath, "utf8");
+        if (!SHINRAI_AGENT_ATTRIBUTION.test(definitionBody)) {
+          throw new Error("agent definition must declare built-by-Shinrai attribution");
+        }
+        if (LEGACY_PUBLIC_BRANDING.test(definitionBody)) {
+          throw new Error("agent definition contains forbidden normal-UI branding");
+        }
       } catch (error) {
         throw new Error(`${profilePath}: cannot read agent definition ${definition}: ${error instanceof Error ? error.message : String(error)}`);
       }
