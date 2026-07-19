@@ -1,0 +1,25 @@
+diff --git a/apps/web/src/lib/shinrai-run-errors.ts b/apps/web/src/lib/shinrai-run-errors.ts
+index 7a98ea9..f1716ed 100644
+--- a/apps/web/src/lib/shinrai-run-errors.ts
++++ b/apps/web/src/lib/shinrai-run-errors.ts
+@@ -141,8 +141,9 @@ export function summarizeRunErrorForDisplay(value: string | null | undefined): s
+ }
+ 
+ export function buildRunErrorDisplayText(input: Pick<RunErrorDiagnosticInput, 'message' | 'rawMessage' | 'agentId'>): string {
+-  return summarizeRunErrorForDisplay(input.rawMessage?.trim() || input.message.trim())
+-    ?? input.message.trim();
++  const raw = input.rawMessage?.trim();
++  if (!raw) return input.message.trim();
++  return summarizeRunErrorForDisplay(raw) ?? input.message.trim();
+ }
+ 
+ function summarizeRunErrorSourceForDiagnostics(rawMessage: string | null | undefined, displayMessage: string, errorCode?: string): string {
+@@ -160,7 +162,7 @@ function summarizeRunErrorSourceForDiagnostics(rawMessage: string | null | undef
+       'Next action: retry once; if it repeats, inspect the trace ID in the server log.',
+     ].join('\n');
+   }
+-  if (errorCode === 'UPSTREAM_UNAVAILABLE' || /\b(?:json-rpc|Connection reset by server|Connection dropped)\b/iu.test(source)) {
++  if (errorCode === 'UPSTREAM_UNAVAILABLE' || (raw && /\b(?:json-rpc|Connection reset by server|Connection dropped)\b/iu.test(source))) {
+     return [
+       'Shinrai Build connection failed before a verified result could be produced.',
+       'Checked: no approval, release, CAD export, or external write was executed.',

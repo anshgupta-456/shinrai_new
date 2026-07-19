@@ -1,0 +1,242 @@
+diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/components/AssistantMessage.tsx
+index f6b91db..93b9e05 100644
+--- a/apps/web/src/components/AssistantMessage.tsx
++++ b/apps/web/src/components/AssistantMessage.tsx
+@@ -3281,7 +3281,7 @@ function buildShinraiWorkTrace(
+   const inVerify = options.streaming && acted && toolResultCount >= toolUseCount;
+   const finishedWithoutFix = options.runSucceeded && !terminalBlocked;
+   const actionName = toolUses.some((event) => /reconstruct_drawing_review/u.test(event.name))
+-    ? "Factory drawing-review MCP"
++    ? "Factory drawing-review tool"
+     : "bounded Shinrai tool";
+ 
+   const toolDetail =
+diff --git a/apps/web/src/components/ToolCard.tsx b/apps/web/src/components/ToolCard.tsx
+index 2a30c61..f80732f 100644
+--- a/apps/web/src/components/ToolCard.tsx
++++ b/apps/web/src/components/ToolCard.tsx
+@@ -567,19 +567,19 @@ function shinraiToolPresentation(name: string, input: unknown): ShinraiToolPrese
+   if (name === 'shinrai_factory_review__reconstruct_drawing_review') {
+     return {
+       title: 'Drawing reconstruction review',
+-      meta: source ? `${source} · Factory review MCP` : 'Factory review MCP',
++      meta: source ? `${source} · Factory review tool` : 'Factory review tool',
+     };
+   }
+   if (name.startsWith('shinrai_factory_review__')) {
+     return {
+       title: humanizeShinraiToolName(name.slice('shinrai_factory_review__'.length)) || 'Factory review',
+-      meta: source ? `${source} · Factory review MCP` : 'Factory review MCP',
++      meta: source ? `${source} · Factory review tool` : 'Factory review tool',
+     };
+   }
+   if (name.startsWith('shinrai_') && name.includes('__')) {
+     return {
+       title: humanizeShinraiToolName(name.split('__').pop() ?? name) || 'Shinrai tool',
+-      meta: source ? `${source} · product-local MCP` : 'product-local MCP',
++      meta: source ? `${source} · product-local tool` : 'product-local tool',
+     };
+   }
+   return null;
+diff --git a/apps/web/tests/runtime/tool-renderers.test.tsx b/apps/web/tests/runtime/tool-renderers.test.tsx
+index 00f23ad..59f1d1d 100644
+--- a/apps/web/tests/runtime/tool-renderers.test.tsx
++++ b/apps/web/tests/runtime/tool-renderers.test.tsx
+@@ -145,7 +145,7 @@ describe('ToolCard dispatch', () => {
+ 
+     expect(markup).toContain('Drawing reconstruction review');
+     expect(markup).toContain('66390001_0001.pdf');
+-    expect(markup).toContain('Factory review MCP');
++    expect(markup).toContain('Factory review tool');
+     expect(markup).toContain('Shinrai Build stopped safely before trusting this tool result.');
+     expect(markup).not.toContain('shinrai_factory_review__reconstruct_drawing_review');
+     expect(markup).not.toContain('tool_error');
+diff --git a/apps/web/src/runtime/markdown.tsx b/apps/web/src/runtime/markdown.tsx
+index 805ba27..a0c4c55 100644
+--- a/apps/web/src/runtime/markdown.tsx
++++ b/apps/web/src/runtime/markdown.tsx
+@@ -16,14 +16,43 @@ import { useT } from '../i18n';
+ import { copyToClipboard } from '../lib/copy-to-clipboard';
+ import { Icon } from '../components/Icon';
+ 
+-const SHINRAI_MARKDOWN_REPLACEMENTS: ReadonlyArray<readonly [string, string]> = [
+-  ['shinrai_factory_review__reconstruct_drawing_review', 'Drawing reconstruction review'],
++const SHINRAI_TOOL_LABELS: Readonly<Record<string, string>> = {
++  shinrai_factory_review__reconstruct_drawing_review: 'Drawing reconstruction review',
++};
++const SHINRAI_TOOL_IDENTIFIER_PATTERN = /\bshinrai_[a-z0-9_]+__[a-z0-9_]+\b/giu;
++const SHINRAI_TOOL_WRAPPER_PATTERN = /\bMCPTool\((shinrai_[a-z0-9_]+__[a-z0-9_]+)\)/giu;
++const SHINRAI_MARKDOWN_TERM_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
++  [/\bOpen Design\b/gu, 'Shinrai Design'],
++  [/\bgrok-build\b/giu, 'Shinrai Build'],
++  [/\bGrok Build\b/gu, 'Shinrai Build'],
++  [/\bMCP operation\b/gu, 'tool step'],
++  [/\bMCP tool\b/gu, 'tool'],
++  [/\bMCP\b/gu, 'service'],
+ ];
+ 
++function humanizeShinraiToolIdentifier(value: string): string {
++  const normalized = value.trim().toLowerCase();
++  const known = SHINRAI_TOOL_LABELS[normalized];
++  if (known) return known;
++  const rawAction = normalized.split('__').pop() ?? normalized;
++  return rawAction
++    .replace(/^shinrai_/u, '')
++    .split(/[_-]+/u)
++    .filter(Boolean)
++    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
++    .join(' ')
++    .trim() || 'Shinrai tool';
++}
++
+ function normalizeShinraiMarkdownText(input: string): string {
+-  let next = input;
+-  for (const [raw, label] of SHINRAI_MARKDOWN_REPLACEMENTS) {
+-    next = next.replaceAll(raw, label);
++  let next = input.replace(SHINRAI_TOOL_WRAPPER_PATTERN, (_match, toolName: string) =>
++    humanizeShinraiToolIdentifier(toolName),
++  );
++  next = next.replace(SHINRAI_TOOL_IDENTIFIER_PATTERN, (toolName) =>
++    humanizeShinraiToolIdentifier(toolName),
++  );
++  for (const [pattern, label] of SHINRAI_MARKDOWN_TERM_REPLACEMENTS) {
++    next = next.replace(pattern, label);
+   }
+   return next;
+ }
+diff --git a/apps/web/tests/runtime/markdown.test.tsx b/apps/web/tests/runtime/markdown.test.tsx
+index 3cd5d74..7db9de9 100644
+--- a/apps/web/tests/runtime/markdown.test.tsx
++++ b/apps/web/tests/runtime/markdown.test.tsx
+@@ -130,10 +130,13 @@ describe('renderMarkdown', () => {
+   });
+ 
+   it('renders Shinrai transport identifiers as product action labels', () => {
+-    const out = html('Invoke `shinrai_factory_review__reconstruct_drawing_review` next.');
++    const out = html('Invoke `shinrai_factory_review__reconstruct_drawing_review` through the MCP operation. Then call MCPTool(shinrai_factory_review__read_status).');
+ 
+     expect(out).toContain('<code class="md-inline-code">Drawing reconstruction review</code>');
++    expect(out).toContain('through the tool step');
++    expect(out).toContain('Read Status');
+     expect(out).not.toContain('shinrai_factory_review__reconstruct_drawing_review');
++    expect(out).not.toContain('MCP');
+   });
+ 
+   it('renders color swatches for valid hex tokens inside inline code spans', () => {
+diff --git a/apps/web/src/lib/shinrai-run-errors.ts b/apps/web/src/lib/shinrai-run-errors.ts
+index 1eba053..7a98ea9 100644
+--- a/apps/web/src/lib/shinrai-run-errors.ts
++++ b/apps/web/src/lib/shinrai-run-errors.ts
+@@ -104,24 +104,38 @@ function displayAgentName(value: string | null | undefined): string {
+   return normalized;
+ }
+ 
++function toolOutputFailureSummary(failedTool: string | null): string {
++  const lines = ['Shinrai Build tool output failed.'];
++  if (failedTool) {
++    lines.push(`Failed tool: ${failedTool}.`);
++  }
++  lines.push(
++    'Checked: no approval, release, CAD export, or external write was executed.',
++    'Next action: verify the source file is attached/indexed, then retry once.',
++  );
++  return lines.join('\n');
++}
++
+ export function summarizeRunErrorForDisplay(value: string | null | undefined): string | null {
+   const cleaned = cleanRunErrorText(value);
+   if (!cleaned) return null;
+   const failedTool = extractToolOutputFailureName(cleaned);
+-  if (failedTool) {
+-    return [
+-      'Shinrai Build tool output failed.',
+-      `Failed tool: ${failedTool}.`,
+-      'Checked: no approval, release, CAD export, or external write was executed.',
+-      'Next action: verify the source file is attached/indexed, then retry once.',
+-    ].join('\n');
++  if (failedTool || /\btool_output_error\b/u.test(cleaned)) {
++    return toolOutputFailureSummary(failedTool);
+   }
+   if (/\bAGENT_EXECUTION_FAILED\b/u.test(cleaned)) {
+     return [
+       'Shinrai Build execution failed before a verified result could be produced.',
+       'Checked: no approval, release, CAD export, or external write was executed.',
+       'Next action: retry once; if it repeats, inspect the trace ID in the server log.',
+     ].join('\n');
+   }
++  if (/\b(?:json-rpc|Connection reset by server|Connection dropped)\b/iu.test(cleaned)) {
++    return [
++      'Shinrai Build connection failed before a verified result could be produced.',
++      'Checked: no approval, release, CAD export, or external write was executed.',
++      'Next action: retry once; if it repeats, inspect the trace ID in the server log.',
++    ].join('\n');
++  }
+   return cleaned;
+ }
+@@ -130,20 +147,15 @@ export function buildRunErrorDisplayText(input: Pick<RunErrorDiagnosticInput, 'm
+     ?? input.message.trim();
+ }
+ 
+-function summarizeRunErrorSourceForDiagnostics(rawMessage: string | null | undefined, displayMessage: string): string {
++function summarizeRunErrorSourceForDiagnostics(rawMessage: string | null | undefined, displayMessage: string, errorCode?: string): string {
+   const raw = cleanRunErrorText(rawMessage);
+   const display = cleanRunErrorText(displayMessage);
+   const source = raw || display;
+   const failedTool = extractToolOutputFailureName(source);
+-  if (failedTool) {
+-    return [
+-      'Shinrai Build tool output failed.',
+-      `Failed tool: ${failedTool}.`,
+-      'Checked: no approval, release, CAD export, or external write was executed.',
+-      'Next action: verify the source file is attached/indexed, then retry once.',
+-    ].join('\n');
++  if (failedTool || /\btool_output_error\b/u.test(source)) {
++    return toolOutputFailureSummary(failedTool);
+   }
+-  if (/\bAGENT_EXECUTION_FAILED\b/u.test(source)) {
++  if (/\bAGENT_EXECUTION_FAILED\b/u.test(source) || errorCode === 'AGENT_EXECUTION_FAILED') {
+     return [
+       'Shinrai Build execution failed before a verified result could be produced.',
+       'Checked: no approval, release, CAD export, or external write was executed.',
+@@ -150,11 +161,18 @@ function summarizeRunErrorSourceForDiagnostics(rawMessage: string | null | undef
+     ].join('\n');
+   }
++  if (errorCode === 'UPSTREAM_UNAVAILABLE' || /\b(?:json-rpc|Connection reset by server|Connection dropped)\b/iu.test(source)) {
++    return [
++      'Shinrai Build connection failed before a verified result could be produced.',
++      'Checked: no approval, release, CAD export, or external write was executed.',
++      'Next action: retry once; if it repeats, inspect the trace ID in the server log.',
++    ].join('\n');
++  }
+   return source;
+ }
+ 
+ export function buildRunErrorDiagnosticText(input: RunErrorDiagnosticInput): string {
+   const lines: string[] = [];
+-  const sourceText = summarizeRunErrorSourceForDiagnostics(input.rawMessage, input.message);
++  const sourceText = summarizeRunErrorSourceForDiagnostics(input.rawMessage, input.message, input.errorCode);
+   const modelId = input.modelId ?? extractModelId(cleanRunErrorText(input.rawMessage));
+   if (sourceText) {
+     lines.push(sourceText, '');
+diff --git a/apps/web/tests/components/ChatPane.streaming.test.tsx b/apps/web/tests/components/ChatPane.streaming.test.tsx
+index 4597f2e..20f3ef4 100644
+--- a/apps/web/tests/components/ChatPane.streaming.test.tsx
++++ b/apps/web/tests/components/ChatPane.streaming.test.tsx
+@@ -364,7 +364,7 @@ describe('ChatPane streaming state', () => {
+     expect(copied).toContain('error_code: AGENT_EXECUTION_FAILED');
+     expect(copied).toContain('project_id: project-1');
+     expect(copied).toContain('conversation_id: conv-1');
+-    expect(copied).toMatch(/^Shinrai Build tool output failed/);
++    expect(copied).toMatch(/^Shinrai Build execution failed/);
+     expect(copied).toContain('Shinrai Build run diagnostics');
+     expect(copied).not.toContain('tool_error:');
+     expect(copied).not.toContain('raw_error:');
+@@ -383,7 +383,7 @@ describe('ChatPane streaming state', () => {
+       agentId: 'amr',
+     });
+ 
+-    expect(text).toMatch(/^Shinrai Build tool output failed/);
++    expect(text).toMatch(/^Shinrai Build connection failed/);
+     expect(text).toContain('Shinrai Build run diagnostics');
+     expect(text).not.toContain('tool_error:');
+     expect(text).not.toContain('raw_error:');
