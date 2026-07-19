@@ -1,0 +1,268 @@
+diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/components/AssistantMessage.tsx
+index 21cc511..f6b91db 100644
+--- a/apps/web/src/components/AssistantMessage.tsx
++++ b/apps/web/src/components/AssistantMessage.tsx
+@@ -2716,8 +2716,25 @@ type ShinraiTraceItem = {
+ 
+ function ShinraiWorkTrace({ items }: { items: ShinraiTraceItem[] }) {
+   if (items.length === 0) return null;
++  const blocked = items.some((item) => item.state === "blocked");
++  const running = items.some((item) => item.state === "running");
++  const title = blocked
++    ? "Shinrai Build stopped safely"
++    : running
++      ? "Shinrai Build is working"
++      : "Shinrai Build completed";
++  const detail = blocked
++    ? "No approval, release, CAD export, or external write was executed."
++    : running
++      ? "shinrai-genius · ACP · product-scoped"
++      : "Result verified inside the Factory boundary.";
+   return (
+     <div className="shinrai-work-trace" aria-label="Shinrai Build work trace">
++      <div className={`shinrai-work-trace-head${blocked ? " is-blocked" : running ? " is-running" : " is-done"}`}>
++        <span className="shinrai-work-trace-head-dot" aria-hidden />
++        <strong>{title}</strong>
++        <span>{detail}</span>
++      </div>
+       {items.map((item) => (
+         <div key={item.phase} className={`shinrai-work-trace-row is-${item.state}`}>
+           <span className="shinrai-work-trace-icon" aria-hidden>
+@@ -3264,28 +3281,28 @@ function buildShinraiWorkTrace(
+   const inVerify = options.streaming && acted && toolResultCount >= toolUseCount;
+   const finishedWithoutFix = options.runSucceeded && !terminalBlocked;
+   const actionName = toolUses.some((event) => /reconstruct_drawing_review/u.test(event.name))
+-    ? "drawing review MCP"
++    ? "Factory drawing-review MCP"
+     : "bounded Shinrai tool";
+ 
+   const toolDetail =
+     toolUseCount === 0
+       ? "No external write authority granted"
+-      : `Ran ${toolUseCount} ${actionName}${toolUseCount === 1 ? "" : "s"}`;
++      : `Used ${toolUseCount} ${actionName}${toolUseCount === 1 ? "" : "s"}`;
+ 
+   return [
+     {
+       phase: "Research",
+-      detail: "Read task context, files, and product boundaries",
++      detail: "Read task context, source refs, and boundaries",
+       state: hasEvent ? "done" : "running",
+     },
+     {
+       phase: "Deep Think",
+-      detail: "Checked risk, evidence, and approval boundaries",
++      detail: "Checked risk, evidence, and approval limits",
+       state: hasThinking || acted || hasText || options.runTerminal ? "done" : options.streaming ? "running" : "pending",
+     },
+     {
+       phase: "Plan",
+-      detail: "Selected the declared Factory skill and safety path",
++      detail: "Selected declared Factory skill and safe path",
+       state: inPlanning ? "running" : hasThinking || acted || hasText || options.runTerminal ? "done" : "pending",
+     },
+     {
+@@ -3296,7 +3313,7 @@ function buildShinraiWorkTrace(
+     {
+       phase: "Verify",
+       detail: terminalBlocked
+-        ? "Stopped before trusting an incomplete result"
++        ? "Stopped before trusting incomplete output"
+         : verified
+           ? "Checked result envelope and Shinrai attribution"
+           : "Waiting for tool result",
+@@ -3305,7 +3322,7 @@ function buildShinraiWorkTrace(
+     {
+       phase: "Fix",
+       detail: terminalBlocked
+-        ? "Retry once or change the source before rerun"
++        ? "Safe next action: verify source, then retry"
+         : finishedWithoutFix
+           ? "No fix loop needed"
+           : "Held until verification completes",
+diff --git a/apps/web/src/lib/shinrai-run-errors.ts b/apps/web/src/lib/shinrai-run-errors.ts
+index a9f39fa..1eba053 100644
+--- a/apps/web/src/lib/shinrai-run-errors.ts
++++ b/apps/web/src/lib/shinrai-run-errors.ts
+@@ -7,6 +7,7 @@ export interface RunErrorDiagnosticInput {
+   conversationId?: string | null;
+   assistantMessageId?: string;
+   agentId?: string;
++  modelId?: string;
+ }
+ 
+ const ANSI_ESCAPE_PATTERN = /\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/gu;
+@@ -22,6 +23,9 @@ const DIAGNOSTIC_FIELDS = new Set([
+   'conversation_id',
+   'assistant_message_id',
+   'agent_id',
++  'agent',
++  'model_id',
++  'model',
+ ]);
+ const SUPPRESSED_AGENT_TEXT_LINES = new Set([
+   'available_commands_update',
+@@ -50,11 +54,27 @@ export function cleanRunErrorText(value: string | null | undefined): string {
+ function extractToolOutputFailureName(value: string): string | null {
+   if (!/\btool_output_error\b/u.test(value)) return null;
+   const match = value.match(/\beffective_tool_name\s*=\s*"([^"]+)"/u)
++    ?? value.match(/\beffective_tool_name\s*=\s*([a-z0-9_:-]{3,160})/iu)
++    ?? value.match(/\btool_name\s*=\s*([a-z0-9_:-]{3,160})/iu)
+     ?? value.match(/\btool_name\s*=\s*"([^"]+)"/u);
+   const tool = match?.[1]?.trim();
+   return tool && /^[a-z0-9_:-]{3,160}$/iu.test(tool) ? tool : null;
+ }
+ 
++function extractModelId(value: string): string | null {
++  const match = value.match(/\bmodel_id\s*=\s*"([^"]+)"/u)
++    ?? value.match(/\bmodel_id\s*=\s*([a-z0-9_.:-]{2,80})/iu)
++    ?? value.match(/^\s*model(?:_id)?:\s*([a-z0-9_.:-]{2,80})\s*$/imu);
++  const model = match?.[1]?.trim();
++  return model && /^[a-z0-9_.:-]{2,80}$/iu.test(model) ? model : null;
++}
++
++function displayAgentName(value: string | null | undefined): string {
++  const normalized = String(value ?? '').trim();
++  if (!normalized || normalized === 'grok-build' || normalized === 'Shinrai Build') return 'Shinrai Build';
++  return normalized;
++}
++
+ export function summarizeRunErrorForDisplay(value: string | null | undefined): string | null {
+   const cleaned = cleanRunErrorText(value);
+   if (!cleaned) return null;
+@@ -108,6 +128,7 @@ function summarizeRunErrorSourceForDiagnostics(rawMessage: string | null | undef
+ export function buildRunErrorDiagnosticText(input: RunErrorDiagnosticInput): string {
+   const lines: string[] = [];
+   const sourceText = summarizeRunErrorSourceForDiagnostics(input.rawMessage, input.message);
++  const modelId = input.modelId ?? extractModelId(cleanRunErrorText(input.rawMessage));
+   if (sourceText) {
+     lines.push(sourceText, '');
+   }
+@@ -120,7 +141,8 @@ export function buildRunErrorDiagnosticText(input: RunErrorDiagnosticInput): str
+     `project_id: ${input.projectId ?? 'n/a'}`,
+     `conversation_id: ${input.conversationId ?? 'n/a'}`,
+     `assistant_message_id: ${input.assistantMessageId ?? 'n/a'}`,
+-    `agent_id: ${input.agentId ?? 'n/a'}`,
++    `agent: ${displayAgentName(input.agentId)}`,
++    `model: ${modelId ?? 'shinrai-genius'}`,
+   );
+ 
+   return lines.join('\n');
+@@ -150,7 +172,10 @@ function diagnosticFieldsFromText(value: string): Partial<RunErrorDiagnosticInpu
+     else if (key === 'conversation_id') fields.conversationId = raw;
+     else if (key === 'assistant_message_id') fields.assistantMessageId = raw;
+     else if (key === 'agent_id') fields.agentId = raw;
++    else if (key === 'agent') fields.agentId = raw;
++    else if (key === 'model_id' || key === 'model') fields.modelId = raw;
+   }
++  fields.modelId ??= extractModelId(value) ?? undefined;
+   return fields;
+ }
+ 
+diff --git a/apps/web/src/styles/chat.css b/apps/web/src/styles/chat.css
+index ce87d74..3d12998 100644
+--- a/apps/web/src/styles/chat.css
++++ b/apps/web/src/styles/chat.css
+@@ -799,6 +799,7 @@
+   line-height: 1.55;
+   color: var(--text-muted);
+   max-width: 64ch;
++  white-space: pre-line;
+   overflow-wrap: anywhere;
+ }
+ 
+diff --git a/apps/web/src/styles/viewer/code.css b/apps/web/src/styles/viewer/code.css
+index 0788976..bbbf625 100644
+--- a/apps/web/src/styles/viewer/code.css
++++ b/apps/web/src/styles/viewer/code.css
+@@ -1447,10 +1447,48 @@
+ .shinrai-work-trace {
+   display: grid;
+   gap: 5px;
+-  margin: 2px 0 8px;
++  margin: 2px 0 10px;
++  padding: 10px;
++  border: 1px solid var(--border-soft);
++  border-radius: var(--radius-sm);
++  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+   color: var(--text-muted);
+   font-size: 12px;
+ }
++.shinrai-work-trace-head {
++  display: grid;
++  grid-template-columns: 10px max-content minmax(0, 1fr);
++  align-items: center;
++  gap: 8px;
++  min-width: 0;
++  padding-bottom: 5px;
++}
++.shinrai-work-trace-head strong {
++  color: var(--text-strong);
++  font-size: 12px;
++  font-weight: 760;
++}
++.shinrai-work-trace-head span:last-child {
++  min-width: 0;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++}
++.shinrai-work-trace-head-dot {
++  width: 8px;
++  height: 8px;
++  border-radius: var(--radius-pill);
++  background: var(--green);
++  box-shadow: 0 0 0 4px color-mix(in srgb, var(--green) 14%, transparent);
++}
++.shinrai-work-trace-head.is-running .shinrai-work-trace-head-dot {
++  background: var(--purple);
++  box-shadow: 0 0 0 4px color-mix(in srgb, var(--purple) 14%, transparent);
++}
++.shinrai-work-trace-head.is-blocked .shinrai-work-trace-head-dot {
++  background: var(--red);
++  box-shadow: 0 0 0 4px color-mix(in srgb, var(--red) 14%, transparent);
++}
+ .shinrai-work-trace-row {
+   display: grid;
+   grid-template-columns: 24px minmax(92px, max-content) minmax(0, 1fr);
+diff --git a/apps/web/tests/components/AssistantMessage.test.tsx b/apps/web/tests/components/AssistantMessage.test.tsx
+index d97f144..e94d77c 100644
+--- a/apps/web/tests/components/AssistantMessage.test.tsx
++++ b/apps/web/tests/components/AssistantMessage.test.tsx
+@@ -145,8 +145,11 @@ describe('AssistantMessage feedback gate', () => {
+       const copied = writeText.mock.calls[0]?.[0] ?? '';
+       expect(copied).toContain('Shinrai Build run diagnostics');
+       expect(copied).toContain('trace_id: run-abc');
++      expect(copied).toContain('agent: Shinrai Build');
++      expect(copied).toContain('model: shinrai-genius');
+       expect(copied).not.toContain('Open Design');
+       expect(copied).not.toContain('tool_error:');
++      expect(copied).not.toContain('agent_id: grok-build');
+       expect(copied).not.toContain('\u001b[');
+     } finally {
+       if (originalClipboard) {
+diff --git a/apps/web/tests/components/ChatPane.streaming.test.tsx b/apps/web/tests/components/ChatPane.streaming.test.tsx
+index d50c2cb..4597f2e 100644
+--- a/apps/web/tests/components/ChatPane.streaming.test.tsx
++++ b/apps/web/tests/components/ChatPane.streaming.test.tsx
+@@ -403,7 +403,7 @@ describe('ChatPane streaming state', () => {
+       agentId: 'amr',
+     });
+ 
+-    expect(text).toMatch(/^Connection dropped\. Try again\.\n\nShinrai Design run diagnostics/);
++    expect(text).toMatch(/^Connection dropped\. Try again\.\n\nShinrai Build run diagnostics/);
+     expect(text).not.toContain('raw_error:');
+     expect(text).toContain('error_code: AGENT_CONNECTION_DROPPED');
+     expect(text).not.toContain('\nerror:\n');
+@@ -436,8 +436,9 @@ describe('ChatPane streaming state', () => {
+ 
+     expect(display).toMatch(/^Shinrai Build tool output failed/);
+     expect(display).not.toMatch(/\u001b|\[31m|tool_error:|session_id|Open Design/u);
+-    expect(text).toContain('agent_id: grok-build');
+-    expect(text).not.toMatch(/\u001b|tool_error:|session_id|Open Design/u);
++    expect(text).toContain('agent: Shinrai Build');
++    expect(text).toContain('model: shinrai-genius');
++    expect(text).not.toMatch(/\u001b|tool_error:|session_id|agent_id: grok-build|Open Design/u);
+   });
+ 
+   it('drops raw ACP control event labels from sanitized Shinrai failure text', () => {

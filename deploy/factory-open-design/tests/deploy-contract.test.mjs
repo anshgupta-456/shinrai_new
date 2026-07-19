@@ -43,6 +43,7 @@ const editionPatches = [
   "0023-factory-home-agent-rail.patch",
   "0024-factory-codex-grade-agent-ui.patch",
   "0025-factory-codex-grade-run-card.patch",
+  "0026-factory-codex-like-agent-surface.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -133,6 +134,10 @@ test("Factory presents bounded Shinrai Build progress and safe diagnostics", () 
     join(repoRoot, "deploy", "factory-open-design", "patches", "0024-factory-codex-grade-agent-ui.patch"),
     "utf8",
   );
+  const codexLikeAgentSurfacePatch = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "patches", "0026-factory-codex-like-agent-surface.patch"),
+    "utf8",
+  );
   assert.match(agentExperiencePatch, /showDetails=\{!SHINRAI_FACTORY_EDITION\}/u);
   assert.match(agentExperiencePatch, /Shinrai Build work trace/u);
   assert.match(agentExperiencePatch, /buildShinraiWorkTrace/u);
@@ -157,6 +162,10 @@ test("Factory presents bounded Shinrai Build progress and safe diagnostics", () 
   assert.match(codexGradeAgentUiPatch, /available_commands_update/u);
   assert.match(codexGradeAgentUiPatch, /Checked: no approval, release, CAD export, or external write was executed/u);
   assert.match(codexGradeAgentUiPatch, /Next action: verify the source file is attached\/indexed, then retry once/u);
+  assert.match(codexLikeAgentSurfacePatch, /Shinrai Build stopped safely/u);
+  assert.match(codexLikeAgentSurfacePatch, /shinrai-genius · ACP · product-scoped/u);
+  assert.match(codexLikeAgentSurfacePatch, /agent: \$\{displayAgentName\(input\.agentId\)\}/u);
+  assert.match(codexLikeAgentSurfacePatch, /model: \$\{modelId \?\? 'shinrai-genius'\}/u);
   assert.doesNotMatch(agentExperiencePatch, /^\+.*Open Design run error diagnostics/mu);
   assert.doesNotMatch(agentExperiencePatch, /^\+.*agent_id:/mu);
 });
@@ -365,12 +374,14 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0023-factory-home-agent-rail\.patch/u);
   assert.match(deployScript, /0024-factory-codex-grade-agent-ui\.patch/u);
   assert.match(deployScript, /0025-factory-codex-grade-run-card\.patch/u);
+  assert.match(deployScript, /0026-factory-codex-like-agent-surface\.patch/u);
   assert.match(deployScript, /verify_factory_compiled_agent_ui\(\)/u);
   assert.match(deployScript, /SHINRAI_FACTORY_ALLOW_UPSTREAM_CACHE:-0/u);
   assert.match(deployScript, /upstream_cache_args=\(--no-cache\)/u);
   assert.match(deployScript, /verify_factory_compiled_agent_ui image "\$UPSTREAM_IMAGE"/u);
   assert.match(deployScript, /verify_factory_compiled_agent_ui container shinrai-factory-open-design/u);
   assert.match(deployScript, /shinrai-work-trace/u);
+  assert.match(deployScript, /shinrai-work-trace-head/u);
   assert.match(deployScript, /run-error__shinrai-receipt/u);
   assert.match(deployScript, /Diagnostic packet/u);
   assert.match(deployScript, /Shinrai Build tool output failed/u);
@@ -567,7 +578,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(
@@ -715,6 +726,9 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
     assert.match(app, /model: 'shinrai-genius'/u);
     assert.doesNotMatch(app, /FACTORY_FALLBACK_AGENT_ID|agentModels\?\.opencode/u);
     assert.match(assistantMessage, /<ShinraiBuiltBy surface="assistant-response" \/>/u);
+    assert.match(assistantMessage, /Shinrai Build stopped safely/u);
+    assert.match(assistantMessage, /shinrai-genius · ACP · product-scoped/u);
+    assert.match(assistantMessage, /Safe next action: verify source, then retry/u);
     assert.match(assistantMessage, /sanitizeAssistantRunFailureContent\(message\.content\)/u);
     assert.match(assistantMessage, /message\.events!\.map\(sanitizeAgentEventForDisplay\)/u);
     assert.match(chatPane, /run-error__shinrai-receipt/u);
@@ -724,10 +738,14 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
     assert.match(runErrors, /Shinrai Build tool output failed/u);
     assert.match(runErrors, /SUPPRESSED_AGENT_TEXT_LINES/u);
     assert.match(runErrors, /Checked: no approval, release, CAD export, or external write was executed/u);
+    assert.match(runErrors, /agent: \$\{displayAgentName\(input\.agentId\)\}/u);
+    assert.match(runErrors, /model: \$\{modelId \?\? 'shinrai-genius'\}/u);
+    assert.doesNotMatch(runErrors, /agent_id: \$\{input\.agentId/u);
     assert.match(runErrors, /return `Task failed\\n\\n\$\{diagnostic\}`;\s*\}\s*$/u);
     assert.doesNotMatch(runErrors, /Shinrai Design run diagnostics/u);
     assert.doesNotMatch(runErrors, /Open Design run error diagnostics/u);
     assert.match(chatCss, /\.run-error__shinrai-receipt/u);
+    assert.match(chatCss, /white-space: pre-line/u);
     assert.match(english, /'chat\.runError\.sourceLabel': 'Diagnostic packet'/u);
     assert.match(japanese, /'chat\.runError\.sourceLabel': '診断パケット'/u);
     assert.match(fileWorkspace, /fetchProjectFileVersions\(projectId, fileName\)/u);

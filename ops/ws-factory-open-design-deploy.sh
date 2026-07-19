@@ -33,6 +33,7 @@ ERROR_SANITIZER_PATCH="$REPO/deploy/factory-open-design/patches/0022-factory-shi
 HOME_AGENT_RAIL_PATCH="$REPO/deploy/factory-open-design/patches/0023-factory-home-agent-rail.patch"
 CODEX_GRADE_AGENT_UI_PATCH="$REPO/deploy/factory-open-design/patches/0024-factory-codex-grade-agent-ui.patch"
 CODEX_GRADE_RUN_CARD_PATCH="$REPO/deploy/factory-open-design/patches/0025-factory-codex-grade-run-card.patch"
+CODEX_LIKE_AGENT_SURFACE_PATCH="$REPO/deploy/factory-open-design/patches/0026-factory-codex-like-agent-surface.patch"
 GROK_BUILD_SOURCE_REVISION="$REPO/deploy/factory-open-design/grok/SOURCE_REVISION"
 GROK_BUILD_CONFIG="$REPO/deploy/factory-open-design/grok/config.toml"
 FACTORY_RUNTIME_ATTESTATION_TOOL="$REPO/deploy/factory-open-design/runtime-attestation.mjs"
@@ -109,6 +110,8 @@ done
     image)
       docker run --rm --entrypoint sh "$target" -lc "$check_script" marker-check \
         "shinrai-work-trace" \
+        "shinrai-work-trace-head" \
+        "Shinrai Build stopped safely" \
         "run-error__shinrai-receipt" \
         "Diagnostic packet" \
         "Shinrai Build tool output failed" || \
@@ -117,6 +120,8 @@ done
     container)
       docker exec "$target" sh -lc "$check_script" marker-check \
         "shinrai-work-trace" \
+        "shinrai-work-trace-head" \
+        "Shinrai Build stopped safely" \
         "run-error__shinrai-receipt" \
         "Diagnostic packet" \
         "Shinrai Build tool output failed" || \
@@ -171,6 +176,7 @@ fi
 [[ -f "$HOME_AGENT_RAIL_PATCH" ]] || die "Factory home agent rail patch missing: $HOME_AGENT_RAIL_PATCH"
 [[ -f "$CODEX_GRADE_AGENT_UI_PATCH" ]] || die "Factory Codex-grade agent UI patch missing: $CODEX_GRADE_AGENT_UI_PATCH"
 [[ -f "$CODEX_GRADE_RUN_CARD_PATCH" ]] || die "Factory Codex-grade run card patch missing: $CODEX_GRADE_RUN_CARD_PATCH"
+[[ -f "$CODEX_LIKE_AGENT_SURFACE_PATCH" ]] || die "Factory Codex-like agent surface patch missing: $CODEX_LIKE_AGENT_SURFACE_PATCH"
 [[ -f "$GROK_BUILD_SOURCE_REVISION" ]] || die "Factory Grok Build source revision missing: $GROK_BUILD_SOURCE_REVISION"
 [[ -f "$GROK_BUILD_CONFIG" ]] || die "Factory Grok Build config missing: $GROK_BUILD_CONFIG"
 [[ -f "$FACTORY_RUNTIME_ATTESTATION_TOOL" ]] || die "Factory runtime attestation tool missing: $FACTORY_RUNTIME_ATTESTATION_TOOL"
@@ -465,6 +471,8 @@ git -C "$build_context" apply --check "$CODEX_GRADE_AGENT_UI_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$CODEX_GRADE_AGENT_UI_PATCH"
 git -C "$build_context" apply --check "$CODEX_GRADE_RUN_CARD_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$CODEX_GRADE_RUN_CARD_PATCH"
+git -C "$build_context" apply --check "$CODEX_LIKE_AGENT_SURFACE_PATCH"
+git -C "$build_context" apply --whitespace=error-all "$CODEX_LIKE_AGENT_SURFACE_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 upstream_cache_args=(--no-cache)
