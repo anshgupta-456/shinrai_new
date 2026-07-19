@@ -1,0 +1,109 @@
+{
+  "schema": "shinrai.legacy-retirement-targets.v1",
+  "products": ["corporate", "education"],
+  "legacy": {
+    "paths": [
+      { "product": "corporate", "role": "hermes_home", "path": "/home/dev/.shinrai/legacy/corporate/hermes_home" },
+      { "product": "corporate", "role": "deploy_surface", "path": "/home/dev/.shinrai/legacy/corporate/deploy_surface" },
+      { "product": "education", "role": "hermes_home", "path": "/home/dev/.shinrai/legacy/education/hermes_home" },
+      { "product": "education", "role": "deploy_surface", "path": "/home/dev/.shinrai/legacy/education/deploy_surface" },
+      { "product": "shared", "role": "application_source", "path": "/home/dev/.shinrai/legacy/core/application_source/hermes-src" },
+      { "product": "shared", "role": "application_source", "path": "/home/dev/.shinrai/legacy/core/application_source/hermes-venv" }
+    ],
+    "databases": [
+      { "product": "shared", "role": "database", "path": "/var/lib/docker/volumes/shinrai-product_be-data/_data/shinrai.db" },
+      { "product": "shared", "role": "database", "path": "/var/lib/docker/volumes/shinrai-product_gbrain-data/_data/ns-8045b5cabacb8eca67c75af2f5e5d120.db" },
+      { "product": "corporate", "role": "database", "path": "/home/dev/.shinrai/legacy/corporate/hermes_home/corporate-fast/kanban.db" },
+      { "product": "corporate", "role": "database", "path": "/home/dev/.shinrai/legacy/corporate/hermes_home/corporate-fast/response_store.db" },
+      { "product": "corporate", "role": "database", "path": "/home/dev/.shinrai/legacy/corporate/hermes_home/corporate-fast/state.db" },
+      { "product": "corporate", "role": "database", "path": "/home/dev/.shinrai/legacy/corporate/hermes_home/corporate/kanban.db" },
+      { "product": "corporate", "role": "database", "path": "/home/dev/.shinrai/legacy/corporate/hermes_home/corporate/response_store.db" },
+      { "product": "corporate", "role": "database", "path": "/home/dev/.shinrai/legacy/corporate/hermes_home/corporate/state.db" },
+      { "product": "corporate", "role": "database", "path": "/home/dev/.shinrai/legacy/corporate/hermes_home/runtime/corporate-fast/kanban.db" },
+      { "product": "corporate", "role": "database", "path": "/home/dev/.shinrai/legacy/corporate/hermes_home/runtime/corporate-fast/response_store.db" },
+      { "product": "corporate", "role": "database", "path": "/home/dev/.shinrai/legacy/corporate/hermes_home/runtime/corporate-fast/state.db" },
+      { "product": "corporate", "role": "database", "path": "/home/dev/.shinrai/legacy/corporate/hermes_home/runtime/corporate/kanban.db" },
+      { "product": "corporate", "role": "database", "path": "/home/dev/.shinrai/legacy/corporate/hermes_home/runtime/corporate/response_store.db" },
+      { "product": "corporate", "role": "database", "path": "/home/dev/.shinrai/legacy/corporate/hermes_home/runtime/corporate/state.db" },
+      { "product": "education", "role": "database", "path": "/home/dev/.shinrai/legacy/education/hermes_home/education-fast/kanban.db" },
+      { "product": "education", "role": "database", "path": "/home/dev/.shinrai/legacy/education/hermes_home/education-fast/response_store.db" },
+      { "product": "education", "role": "database", "path": "/home/dev/.shinrai/legacy/education/hermes_home/education-fast/state.db" },
+      { "product": "education", "role": "database", "path": "/home/dev/.shinrai/legacy/education/hermes_home/education/kanban.db" },
+      { "product": "education", "role": "database", "path": "/home/dev/.shinrai/legacy/education/hermes_home/education/response_store.db" },
+      { "product": "education", "role": "database", "path": "/home/dev/.shinrai/legacy/education/hermes_home/education/state.db" },
+      { "product": "education", "role": "database", "path": "/home/dev/.shinrai/legacy/education/hermes_home/runtime/education-fast/kanban.db" },
+      { "product": "education", "role": "database", "path": "/home/dev/.shinrai/legacy/education/hermes_home/runtime/education-fast/response_store.db" },
+      { "product": "education", "role": "database", "path": "/home/dev/.shinrai/legacy/education/hermes_home/runtime/education-fast/state.db" },
+      { "product": "education", "role": "database", "path": "/home/dev/.shinrai/legacy/education/hermes_home/runtime/education/kanban.db" },
+      { "product": "education", "role": "database", "path": "/home/dev/.shinrai/legacy/education/hermes_home/runtime/education/response_store.db" },
+      { "product": "education", "role": "database", "path": "/home/dev/.shinrai/legacy/education/hermes_home/runtime/education/state.db" }
+    ],
+    "credentials": [
+      { "product": "corporate", "role": "credential", "path": "/home/dev/.shinrai/legacy/corporate/credential/corporate-fast.pid" },
+      { "product": "corporate", "role": "credential", "path": "/home/dev/.shinrai/legacy/corporate/credential/corporate.pid" },
+      { "product": "education", "role": "credential", "path": "/home/dev/.shinrai/legacy/education/credential/education-fast.pid" },
+      { "product": "education", "role": "credential", "path": "/home/dev/.shinrai/legacy/education/credential/education.pid" }
+    ],
+    "containers": [
+      { "product": "shared", "role": "ingest", "name": "shinrai-asr" },
+      { "product": "shared", "role": "application", "name": "shinrai-core-be" },
+      { "product": "shared", "role": "application", "name": "shinrai-core-fe" },
+      { "product": "shared", "role": "gbrain", "name": "shinrai-gbrain" },
+      { "product": "shared", "role": "ingest", "name": "shinrai-ovis-ocr" }
+    ],
+    "volumes": [
+      { "product": "shared", "role": "application_data", "name": "shinrai-product_be-data" },
+      { "product": "shared", "role": "gbrain_data", "name": "shinrai-product_gbrain-data" }
+    ],
+    "networks": [
+      { "product": "shared", "role": "application_network", "name": "shinrai-net" }
+    ]
+  },
+  "factory_guard": {
+    "paths": [
+      { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/factory-open-design/ClientCaddyfile" },
+      { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/factory-open-design/Caddyfile" },
+      { "role": "deploy_surface", "path": "/home/dev/projects/shinrai-ws/deploy/factory-open-design/LlmCaddyfile" },
+      { "role": "blob_root", "path": "/mnt/e/ai/datasets/factory/ai-test-data" },
+      { "role": "deploy_surface", "path": "/home/dev/.shinrai/factory-auth-secrets" }
+    ],
+    "databases": [
+      { "role": "database", "path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-auth-data/_data/factory-auth.sqlite3" },
+      { "role": "database", "path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-gbrain-data/_data/ns-dbdd304e985a05d4bb471a0ef08b47a2.db" },
+      { "role": "database", "path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-mail-data/_data/mail.sqlite3" },
+      { "role": "database", "path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-open-design-data/_data/app.sqlite" }
+    ],
+    "credentials": [
+      { "role": "credential", "path": "/home/dev/.shinrai/factory-auth-secrets/cad-approval-signing-key" },
+      { "role": "credential", "path": "/home/dev/.shinrai/factory-auth-secrets/operator-password" },
+      { "role": "credential", "path": "/home/dev/.shinrai/factory-auth-secrets/platform-cad-bridge-token" },
+      { "role": "credential", "path": "/home/dev/.shinrai/factory-auth-secrets/session-signing-key" }
+    ],
+    "containers": [
+      { "role": "ingress", "name": "shinrai-factory-public-edge" },
+      { "role": "ingress", "name": "shinrai-factory-open-design-proxy" },
+      { "role": "application", "name": "shinrai-factory-open-design" },
+      { "role": "application", "name": "shinrai-factory-cad-executor" },
+      { "role": "ingest", "name": "shinrai-factory-evidence-indexer" },
+      { "role": "application", "name": "shinrai-factory-auth-gateway" },
+      { "role": "ingest", "name": "shinrai-factory-mail-intake" },
+      { "role": "gbrain", "name": "shinrai-factory-gbrain" },
+      { "role": "application", "name": "shinrai-factory-llm-proxy" }
+    ],
+    "volumes": [
+      { "role": "session_data", "name": "shinrai-factory-open-design_factory-auth-data", "mount_path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-auth-data/_data" },
+      { "role": "application_data", "name": "shinrai-factory-open-design_factory-edge-config", "mount_path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-edge-config/_data" },
+      { "role": "application_data", "name": "shinrai-factory-open-design_factory-edge-data", "mount_path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-edge-data/_data" },
+      { "role": "gbrain_data", "name": "shinrai-factory-open-design_factory-gbrain-data", "mount_path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-gbrain-data/_data" },
+      { "role": "application_data", "name": "shinrai-factory-open-design_factory-mail-data", "mount_path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-mail-data/_data" },
+      { "role": "application_data", "name": "shinrai-factory-open-design_factory-open-design-data", "mount_path": "/var/lib/docker/volumes/shinrai-factory-open-design_factory-open-design-data/_data" }
+    ],
+    "networks": [
+      { "role": "application_network", "name": "shinrai-factory-edge" },
+      { "role": "application_network", "name": "shinrai-factory-open-design_factory-ai-net" },
+      { "role": "application_network", "name": "shinrai-factory-open-design_factory-auth-edge-net" },
+      { "role": "application_network", "name": "shinrai-factory-open-design_factory-mail-egress" },
+      { "role": "application_network", "name": "shinrai-factory-open-design_factory-open-design-net" }
+    ]
+  }
+}

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
-import { rm, mkdtemp } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
@@ -18,6 +18,7 @@ import {
 } from "../lib/legacy-core-retirement.mjs";
 import {
   CONFIRMATION,
+  createRealExecutionAdapter,
   executeLegacyRetirement,
 } from "../ws-legacy-core-retirement-execute.mjs";
 
@@ -207,6 +208,20 @@ test("executor requires exact confirmation and does not delete on confirmation f
     confirm: "wrong",
   }), /requires confirmation/u);
   assert.deepEqual(value.adapter.removed, []);
+});
+
+test("real executor removes SQLite database WAL and shared-memory sidecars", async (t) => {
+  const root = await temporaryRoot("shinrai-retirement-database-sidecars-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(root, "legacy", "corporate", "database", "core.sqlite");
+  await mkdir(join(root, "legacy", "corporate", "database"), { recursive: true });
+  for (const candidate of [path, `${path}-wal`, `${path}-shm`]) await writeFile(candidate, candidate, "utf8");
+
+  const adapter = createRealExecutionAdapter();
+  await adapter.remove("databases", { product: "corporate", role: "database", path });
+  for (const candidate of [path, `${path}-wal`, `${path}-shm`]) {
+    await assert.rejects(lstat(candidate), (error) => error?.code === "ENOENT");
+  }
 });
 
 test("executor re-verifies readiness, deletes exact legacy resources, and leaves Factory guards present", async (t) => {

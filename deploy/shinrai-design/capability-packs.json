@@ -102,7 +102,7 @@
       "pack_id": "memory",
       "display_name": "Shinrai Memory",
       "pack_version": "0.1.0",
-      "source_boundary": "projects/shinrai/BE/src/lib/memoryFabric.ts",
+      "source_boundary": "projects/Shinrai-Design/src/memory-fabric.mjs",
       "allowed_products": ["corporate", "education", "factory"],
       "modules": ["knowledge"],
       "tasks": ["memory_consolidate"],
@@ -480,7 +480,7 @@
       "packs": [
         { "pack_id": "files", "pack_digest": "sha256:86142cd4e96331910b5845a7b844219cf76bd5460a8a10ff93513bebcb887aa7" },
         { "pack_id": "knowledge", "pack_digest": "sha256:b5bf41142cafc3583b6e432a87750d061d3f9a6492ffedd3e5e0f656aac8d4e2" },
-        { "pack_id": "memory", "pack_digest": "sha256:553ab51741c9685b9922e55d5b9bbf355baf1e94ef76d234bcb7d0bcd756ce50" },
+        { "pack_id": "memory", "pack_digest": "sha256:1e575412b13b1137d1fbc88d4187652f9a17ab2e11df8343bf6a5ad38c8e9f85" },
         { "pack_id": "approvals", "pack_digest": "sha256:4ae5cbb061dd1399c505380309cb40d399a6d1499a5065446a0ab7176796c05a" },
         { "pack_id": "mail", "pack_digest": "sha256:74653ebd82366f92f7d11c7148015dee0c0333237dff2be5e1ffe7aa986c5141" },
         { "pack_id": "calendar", "pack_digest": "sha256:2675863a8c113509f6b449d08dcb7a4d19494a25dedf3768e75f639290467d82" },
@@ -511,7 +511,7 @@
       "packs": [
         { "pack_id": "files", "pack_digest": "sha256:86142cd4e96331910b5845a7b844219cf76bd5460a8a10ff93513bebcb887aa7" },
         { "pack_id": "knowledge", "pack_digest": "sha256:b5bf41142cafc3583b6e432a87750d061d3f9a6492ffedd3e5e0f656aac8d4e2" },
-        { "pack_id": "memory", "pack_digest": "sha256:553ab51741c9685b9922e55d5b9bbf355baf1e94ef76d234bcb7d0bcd756ce50" },
+        { "pack_id": "memory", "pack_digest": "sha256:1e575412b13b1137d1fbc88d4187652f9a17ab2e11df8343bf6a5ad38c8e9f85" },
         { "pack_id": "approvals", "pack_digest": "sha256:4ae5cbb061dd1399c505380309cb40d399a6d1499a5065446a0ab7176796c05a" },
         { "pack_id": "grading", "pack_digest": "sha256:0c27bbe6292e60f00b61e774f4e4414c5897328ddf52affbe5184353da6bdad6" },
         { "pack_id": "exams", "pack_digest": "sha256:6c3b274e11b0c12e9b6969999089d1f90a651571aa04a8900852685c9daaf46f" }
@@ -541,7 +541,7 @@
       "packs": [
         { "pack_id": "files", "pack_digest": "sha256:86142cd4e96331910b5845a7b844219cf76bd5460a8a10ff93513bebcb887aa7" },
         { "pack_id": "knowledge", "pack_digest": "sha256:b5bf41142cafc3583b6e432a87750d061d3f9a6492ffedd3e5e0f656aac8d4e2" },
-        { "pack_id": "memory", "pack_digest": "sha256:553ab51741c9685b9922e55d5b9bbf355baf1e94ef76d234bcb7d0bcd756ce50" },
+        { "pack_id": "memory", "pack_digest": "sha256:1e575412b13b1137d1fbc88d4187652f9a17ab2e11df8343bf6a5ad38c8e9f85" },
         { "pack_id": "approvals", "pack_digest": "sha256:4ae5cbb061dd1399c505380309cb40d399a6d1499a5065446a0ab7176796c05a" },
         { "pack_id": "factory-drawing-review", "pack_digest": "sha256:34a23c88ecc10838329ad02d87a512ce53a02406d9d825f723f7c0861ef9771c" },
         { "pack_id": "factory-engineering-review", "pack_digest": "sha256:9bbcc07b3c880763ad543c2c65753f58b72069c037fc04ebe8ba462ed0b0a9a5" },

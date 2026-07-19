@@ -34,10 +34,11 @@ const LEGACY_DOCKER_ROLES = Object.freeze({
   networks: new Set(["application_network"]),
 });
 const SHARED_DOCKER_ALLOWLIST = Object.freeze({
-  containers: new Set(["shinrai-core-be", "shinrai-core-fe", "shinrai-gbrain", "shinrai-cloudflared", "shinrai-ovis-ocr"]),
+  containers: new Set(["shinrai-asr", "shinrai-core-be", "shinrai-core-fe", "shinrai-gbrain", "shinrai-cloudflared", "shinrai-ovis-ocr"]),
   volumes: new Set(["shinrai-product_be-data", "shinrai-product_gbrain-data"]),
   networks: new Set(["shinrai-net"]),
 });
+const SHARED_LEGACY_DATABASE_PATH = /^\/var\/lib\/docker\/volumes\/shinrai-product_(?:be-data\/_data\/shinrai\.db|gbrain-data\/_data\/ns-[a-f0-9]{32}\.db)$/u;
 const FORBIDDEN_FILE_SEGMENTS = new Set(["factory", "models", "candidate", "exclusive-gpu-models"]);
 
 function invariant(condition, message) {
@@ -102,8 +103,13 @@ function normalizeFileTarget(entry, category, { workspaceRoot, factory = false }
     return Object.freeze({ path: entry.path, role: entry.role });
   }
   invariant(["corporate", "education", "shared"].includes(entry.product), `${category} product is invalid`);
-  invariant(segments.includes("legacy"), `${category} path must be inside an explicit legacy boundary`);
-  invariant(entry.product === "shared" ? segments.includes("core") : segments.includes(entry.product), `${category} path does not match its product boundary`);
+  const sharedVolumeDatabase = category === "databases"
+    && entry.product === "shared"
+    && SHARED_LEGACY_DATABASE_PATH.test(entry.path);
+  if (!sharedVolumeDatabase) {
+    invariant(segments.includes("legacy"), `${category} path must be inside an explicit legacy boundary`);
+    invariant(entry.product === "shared" ? segments.includes("core") : segments.includes(entry.product), `${category} path does not match its product boundary`);
+  }
   invariant(!segments.some((segment) => FORBIDDEN_FILE_SEGMENTS.has(segment) || segment.includes("factory")), `${category} path enters a protected runtime boundary`);
   for (const root of protectedRoots(workspaceRoot)) invariant(!pathsOverlap(resolve(entry.path), root), `${category} path overlaps a protected workspace or model root`);
   return Object.freeze({ path: entry.path, product: entry.product, role: entry.role });
@@ -155,7 +161,11 @@ function assertNoDuplicatesOrOverlaps(legacy, factoryGuard) {
       invariant(!factoryValues.includes(value), `legacy ${category} overlaps Factory`);
     }
   }
-  const legacyFiles = [...legacy.paths, ...legacy.databases, ...legacy.credentials];
+  const legacyFiles = [
+    ...legacy.paths.map((entry) => ({ ...entry, category: "paths" })),
+    ...legacy.databases.map((entry) => ({ ...entry, category: "databases" })),
+    ...legacy.credentials.map((entry) => ({ ...entry, category: "credentials" })),
+  ];
   const factoryFiles = [
     ...factoryGuard.paths,
     ...factoryGuard.databases,
@@ -164,7 +174,19 @@ function assertNoDuplicatesOrOverlaps(legacy, factoryGuard) {
   ];
   for (let left = 0; left < legacyFiles.length; left += 1) {
     for (let right = left + 1; right < legacyFiles.length; right += 1) {
-      invariant(!pathsOverlap(legacyFiles[left].path, legacyFiles[right].path), "legacy file deletion targets overlap");
+      const leftTarget = legacyFiles[left];
+      const rightTarget = legacyFiles[right];
+      if (pathsOverlap(leftTarget.path, rightTarget.path)) {
+        const classifiedChild = (parent, child) => parent.category === "paths"
+          && child.category !== "paths"
+          && parent.product === child.product
+          && parent.path !== child.path
+          && pathContains(parent.path, child.path);
+        invariant(
+          classifiedChild(leftTarget, rightTarget) || classifiedChild(rightTarget, leftTarget),
+          "legacy file deletion targets overlap",
+        );
+      }
     }
     for (const factory of factoryFiles) invariant(!pathsOverlap(legacyFiles[left].path, factory.path), "legacy file deletion target overlaps Factory");
   }

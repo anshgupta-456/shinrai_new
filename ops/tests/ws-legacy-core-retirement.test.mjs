@@ -304,8 +304,27 @@ test("legacy paths cannot escape the explicit boundary or enter workspace, model
   const candidate = structuredClone(targets);
   candidate.legacy.paths[0].path = join(root, "host", "legacy", "corporate", "candidate", "blobs");
   assert.throws(() => validateTargetManifest(candidate, { workspaceRoot }), /protected runtime boundary/u);
+
+  const sharedVolumeDatabase = structuredClone(targets);
+  sharedVolumeDatabase.legacy.databases[0] = {
+    product: "shared",
+    role: "database",
+    path: "/var/lib/docker/volumes/shinrai-product_be-data/_data/shinrai.db",
+  };
+  assert.ok(validateTargetManifest(sharedVolumeDatabase, { workspaceRoot }).legacy.databases.some((entry) => (
+    entry.product === "shared" && entry.path.endsWith("/shinrai.db")
+  )));
+  const sharedVolumeDatabaseNearMiss = structuredClone(sharedVolumeDatabase);
+  sharedVolumeDatabaseNearMiss.legacy.databases[0].path = "/var/lib/docker/volumes/shinrai-product_be-data/_data/shinrai-copy.db";
+  assert.throws(() => validateTargetManifest(sharedVolumeDatabaseNearMiss, { workspaceRoot }), /legacy boundary/u);
+
+  const classifiedNested = structuredClone(targets);
+  classifiedNested.legacy.credentials[0].path = join(classifiedNested.legacy.paths[0].path, "credential.key");
+  const classifiedManifest = validateTargetManifest(classifiedNested, { workspaceRoot });
+  assert.equal(classifiedManifest.legacy.credentials[0].path, classifiedNested.legacy.credentials[0].path);
+
   const overlap = structuredClone(targets);
-  overlap.legacy.credentials[0].path = join(overlap.legacy.paths[0].path, "credential.key");
+  overlap.legacy.credentials[0].path = overlap.legacy.databases[0].path;
   assert.throws(() => validateTargetManifest(overlap, { workspaceRoot }), /deletion targets overlap/u);
 
   const protectedWorkspace = resolve(import.meta.dirname, "../..");
@@ -600,4 +619,14 @@ test("retirement gate contains no executable deletion capability and pins its tr
   assert.match(library, /deletion_performed: false/u);
   assert.equal(ACCEPTANCE_AUTHORITY_PATH, "/etc/shinrai/legacy-retirement-acceptance-authority.json");
   assert.match(cli, /metadata\.uid === 0 && \(metadata\.mode & 0o022\) === 0/u);
+});
+
+test("the WS retirement manifest is exact, Factory-guarded, and accepted by the production validator", async () => {
+  const root = resolve(import.meta.dirname, "../..");
+  const targets = JSON.parse(await readFile(join(root, "deploy", "shinrai-design", "legacy-retirement-targets.ws.json"), "utf8"));
+  const manifest = validateTargetManifest(targets);
+  assert.deepEqual(manifest.products, ["corporate", "education"]);
+  assert.equal(manifest.legacy.databases.length, 26);
+  assert.equal(manifest.factory_guard.containers.length, 9);
+  assert.ok(manifest.legacy.containers.every((target) => !target.name.toLowerCase().includes("factory")));
 });

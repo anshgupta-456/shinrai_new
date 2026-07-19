@@ -21,7 +21,7 @@ const execFile = promisify(execFileCallback);
 const RECEIPT_SCHEMA = "shinrai.legacy-core-retirement-delete-receipt.v1";
 const CONFIRMATION = "DELETE_LEGACY_CORPORATE_EDUCATION";
 const FILE_CATEGORIES = new Set(["paths", "databases", "credentials"]);
-const DELETE_ORDER = Object.freeze(["containers", "volumes", "networks", "credentials", "databases", "paths"]);
+const DELETE_ORDER = Object.freeze(["containers", "credentials", "databases", "paths", "volumes", "networks"]);
 
 function invariant(condition, message) {
   if (!condition) throw new Error(message);
@@ -113,6 +113,15 @@ async function removeTreeNoFollow(path) {
   return true;
 }
 
+async function removeFilesystemResource(category, path) {
+  if (category !== "databases") return removeTreeNoFollow(path);
+  let removed = false;
+  for (const candidate of [path, `${path}-wal`, `${path}-shm`]) {
+    removed = await removeTreeNoFollow(candidate) || removed;
+  }
+  return removed;
+}
+
 async function dockerRemove(category, name) {
   const command = category === "containers" ? "container" : category === "volumes" ? "volume" : "network";
   const args = [command, "rm", name];
@@ -132,7 +141,7 @@ function createRealExecutionAdapter() {
   return Object.freeze({
     ...base,
     async remove(category, target) {
-      if (FILE_CATEGORIES.has(category)) return removeTreeNoFollow(target.path);
+      if (FILE_CATEGORIES.has(category)) return removeFilesystemResource(category, target.path);
       return dockerRemove(category, target.name);
     },
   });
