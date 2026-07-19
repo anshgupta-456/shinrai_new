@@ -15,6 +15,24 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-19 SHINRAI BUILD / CODEX-GRADE AGENT PROVENANCE DEPLOYED + VERIFIED.**
+> Mac, WS, GitHub, and Forgejo are aligned on root branch `codex/factory-project-workflow-hardening` at
+> `fc15531a04bcfe5044294f3cb8ccf81f9d65e489`. Shinrai Design core is pinned at
+> `e14a8ffd6e551f5005c26df018cbda93f1eaa7f4`; Corporate `201f8afa...`, Education `c992827d...`, and Factory Edition
+> `a49fe610...` are pinned in `deploy/shinrai-design/repositories.lock.json`. Every declared platform/edition agent
+> definition now must carry Shinrai attribution and fail closed on public `Open Design` branding; the root agentic-chat
+> validator and Shinrai Design edition verifier enforce it. Factory accepted runtime was redeployed first, then the unified
+> Shinrai Design candidate was redeployed at `http://127.0.0.1:3210` with platform SHA `e14a8ffd...`; running Corporate and
+> Education agent-runner containers now use the new platform SHA. Verified: Shinrai Design **135/135**, Corporate
+> **103/103**, Education **24/24**, Factory Edition package/identity tests, root agentic-chat/profile/capability/repository/
+> layout gates, WS source gates, Factory deploy **205/205** + model contracts, route/theme smoke for all
+> Corporate/Education/Factory pages, auth+agent probe for Corporate/Education (`shinrai-build-acp`, `Built by Shinrai`),
+> and product journey smoke with connector writes disabled (Corporate mail/calendar approval drafts + meeting
+> summary/minutes writeback, Education grade/exam approvals, Factory launcher/browser-origin boundary). In-app browser
+> verified public Factory login shows Shinrai Design / SHINRAI Factory / Built by Shinrai and no public legacy branding.
+> Corporate/Education legacy deletion remains **blocked** until the full 24-hour soak completes and a fresh destructive
+> preflight passes; do not wipe early.
+
 > 🟢 **2026-07-19 SHINRAI CAPABILITY PACK REGISTRY IS MACHINE-GATED; LEGACY WIPE STILL SOAK-BLOCKED.**
 > Added `deploy/shinrai-design/capability-packs.json` plus `ops/verify-shinrai-capability-packs.mjs`.
 > The registry defines 12 reusable Shinrai packs — Files, Knowledge, Memory, Approvals, Mail, Calendar, Meeting,
