@@ -42,6 +42,7 @@ PRODUCT_TOOL_LANGUAGE_PATCH="$REPO/deploy/factory-open-design/patches/0031-facto
 DISPLAY_ONLY_ERROR_PRESERVATION_PATCH="$REPO/deploy/factory-open-design/patches/0032-factory-display-only-error-preservation.patch"
 THINKING_PRODUCT_LANGUAGE_PATCH="$REPO/deploy/factory-open-design/patches/0033-factory-thinking-product-language.patch"
 READABLE_GENERIC_TOOL_ERRORS_PATCH="$REPO/deploy/factory-open-design/patches/0034-factory-readable-generic-tool-errors.patch"
+SHINRAI_BUILD_ICON_PATH_PATCH="$REPO/deploy/factory-open-design/patches/0035-factory-shinrai-build-icon-path.patch"
 GROK_BUILD_SOURCE_REVISION="$REPO/deploy/factory-open-design/grok/SOURCE_REVISION"
 GROK_BUILD_CONFIG="$REPO/deploy/factory-open-design/grok/config.toml"
 FACTORY_RUNTIME_ATTESTATION_TOOL="$REPO/deploy/factory-open-design/runtime-attestation.mjs"
@@ -113,6 +114,12 @@ for marker in "$@"; do
     exit 17
   fi
 done
+test -f "$root/agent-icons/shinrai-build.svg"
+test ! -e "$root/agent-icons/grok-build.svg"
+if grep -R -a -q -- "/agent-icons/grok-build.svg" "$root"; then
+  printf "compiled Factory product UI still references /agent-icons/grok-build.svg\n" >&2
+  exit 18
+fi
 '
   case "$mode" in
     image)
@@ -197,6 +204,7 @@ fi
 [[ -f "$DISPLAY_ONLY_ERROR_PRESERVATION_PATCH" ]] || die "Factory display-only error preservation patch missing: $DISPLAY_ONLY_ERROR_PRESERVATION_PATCH"
 [[ -f "$THINKING_PRODUCT_LANGUAGE_PATCH" ]] || die "Factory thinking product-language patch missing: $THINKING_PRODUCT_LANGUAGE_PATCH"
 [[ -f "$READABLE_GENERIC_TOOL_ERRORS_PATCH" ]] || die "Factory readable generic tool-errors patch missing: $READABLE_GENERIC_TOOL_ERRORS_PATCH"
+[[ -f "$SHINRAI_BUILD_ICON_PATH_PATCH" ]] || die "Factory Shinrai Build icon-path patch missing: $SHINRAI_BUILD_ICON_PATH_PATCH"
 [[ -f "$GROK_BUILD_SOURCE_REVISION" ]] || die "Factory Grok Build source revision missing: $GROK_BUILD_SOURCE_REVISION"
 [[ -f "$GROK_BUILD_CONFIG" ]] || die "Factory Grok Build config missing: $GROK_BUILD_CONFIG"
 [[ -f "$FACTORY_RUNTIME_ATTESTATION_TOOL" ]] || die "Factory runtime attestation tool missing: $FACTORY_RUNTIME_ATTESTATION_TOOL"
@@ -509,6 +517,8 @@ git -C "$build_context" apply --check "$THINKING_PRODUCT_LANGUAGE_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$THINKING_PRODUCT_LANGUAGE_PATCH"
 git -C "$build_context" apply --check "$READABLE_GENERIC_TOOL_ERRORS_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$READABLE_GENERIC_TOOL_ERRORS_PATCH"
+git -C "$build_context" apply --check "$SHINRAI_BUILD_ICON_PATH_PATCH"
+git -C "$build_context" apply --whitespace=error-all "$SHINRAI_BUILD_ICON_PATH_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 upstream_cache_args=(--no-cache)

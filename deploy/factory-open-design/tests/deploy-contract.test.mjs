@@ -56,6 +56,7 @@ const editionPatches = [
   "0032-factory-display-only-error-preservation.patch",
   "0033-factory-thinking-product-language.patch",
   "0034-factory-readable-generic-tool-errors.patch",
+  "0035-factory-shinrai-build-icon-path.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -178,6 +179,10 @@ test("Factory presents bounded Shinrai Build progress and safe diagnostics", () 
     join(repoRoot, "deploy", "factory-open-design", "patches", "0034-factory-readable-generic-tool-errors.patch"),
     "utf8",
   );
+  const shinraiBuildIconPathPatch = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "patches", "0035-factory-shinrai-build-icon-path.patch"),
+    "utf8",
+  );
   assert.match(agentExperiencePatch, /showDetails=\{!SHINRAI_FACTORY_EDITION\}/u);
   assert.match(agentExperiencePatch, /Shinrai Build work trace/u);
   assert.match(agentExperiencePatch, /buildShinraiWorkTrace/u);
@@ -232,6 +237,10 @@ test("Factory presents bounded Shinrai Build progress and safe diagnostics", () 
   assert.match(readableGenericToolErrorsPatch, /\['read_file', 'Read project file'\]/u);
   assert.match(readableGenericToolErrorsPatch, /Failed tool: Read project file\./u);
   assert.match(readableGenericToolErrorsPatch, /not\.toContain\('read_file'\)/u);
+  assert.match(shinraiBuildIconPathPatch, /shinrai-build\.svg/u);
+  assert.match(shinraiBuildIconPathPatch, /SHINRAI_ICON_ID_ALIASES/u);
+  assert.match(shinraiBuildIconPathPatch, /'grok-build': 'shinrai-build'/u);
+  assert.match(shinraiBuildIconPathPatch, /deleted file mode 100644/u);
   assert.doesNotMatch(agentExperiencePatch, /^\+.*Open Design run error diagnostics/mu);
   assert.doesNotMatch(agentExperiencePatch, /^\+.*agent_id:/mu);
 });
@@ -449,6 +458,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0032-factory-display-only-error-preservation\.patch/u);
   assert.match(deployScript, /0033-factory-thinking-product-language\.patch/u);
   assert.match(deployScript, /0034-factory-readable-generic-tool-errors\.patch/u);
+  assert.match(deployScript, /0035-factory-shinrai-build-icon-path\.patch/u);
   assert.match(deployScript, /verify_factory_compiled_agent_ui\(\)/u);
   assert.match(deployScript, /SHINRAI_FACTORY_ALLOW_UPSTREAM_CACHE:-0/u);
   assert.match(deployScript, /upstream_cache_args=\(--no-cache\)/u);
@@ -461,6 +471,8 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /Shinrai Build tool output failed/u);
   assert.match(deployScript, /Drawing reconstruction review/u);
   assert.match(deployScript, /op-shinrai-tool/u);
+  assert.match(deployScript, /shinrai-build\.svg/u);
+  assert.match(deployScript, /test ! -e "\$root\/agent-icons\/grok-build\.svg"/u);
   assert.doesNotMatch(deployScript, /qwen35-9b-vision/u);
   assert.match(editionPatch, /model\.id === 'shinrai\/shinrai-genius'/u);
   assert.match(editionPatch, /model: 'shinrai\/shinrai-genius'/u);
@@ -654,7 +666,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch", "0028-factory-human-readable-mcp-cards.patch", "0029-factory-prose-mcp-name-redaction.patch", "0030-factory-markdown-mcp-name-redaction.patch", "0031-factory-product-tool-language.patch", "0032-factory-display-only-error-preservation.patch", "0033-factory-thinking-product-language.patch", "0034-factory-readable-generic-tool-errors.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch", "0028-factory-human-readable-mcp-cards.patch", "0029-factory-prose-mcp-name-redaction.patch", "0030-factory-markdown-mcp-name-redaction.patch", "0031-factory-product-tool-language.patch", "0032-factory-display-only-error-preservation.patch", "0033-factory-thinking-product-language.patch", "0034-factory-readable-generic-tool-errors.patch", "0035-factory-shinrai-build-icon-path.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(
@@ -773,6 +785,14 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
       join(reconstruction, "apps", "web", "src", "components", "ToolCard.tsx"),
       "utf8",
     );
+    const agentIcon = readFileSync(
+      join(reconstruction, "apps", "web", "src", "components", "AgentIcon.tsx"),
+      "utf8",
+    );
+    const shinraiBuildIcon = readFileSync(
+      join(reconstruction, "apps", "web", "public", "agent-icons", "shinrai-build.svg"),
+      "utf8",
+    );
     const english = readFileSync(
       join(reconstruction, "apps", "web", "src", "i18n", "locales", "en.ts"),
       "utf8",
@@ -842,6 +862,15 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
     assert.match(toolCard, /Factory review tool/u);
     assert.match(toolCard, /Shinrai Build stopped safely before trusting this tool result/u);
     assert.match(toolCard, /op-shinrai-tool/u);
+    assert.match(agentIcon, /SHINRAI_ICON_ID_ALIASES/u);
+    assert.match(agentIcon, /'grok-build': 'shinrai-build'/u);
+    assert.match(agentIcon, /`\/agent-icons\/\$\{iconId\}\.svg`/u);
+    assert.match(shinraiBuildIcon, /Shinrai Build mono mark/u);
+    assert.equal(
+      existsSync(join(reconstruction, "apps", "web", "public", "agent-icons", "grok-build.svg")),
+      false,
+      "Factory product build must not publish the upstream Grok Build icon path",
+    );
     assert.match(chatCss, /\.run-error__shinrai-receipt/u);
     assert.match(chatCss, /white-space: pre-line/u);
     assert.match(english, /'chat\.runError\.sourceLabel': 'Diagnostic packet'/u);

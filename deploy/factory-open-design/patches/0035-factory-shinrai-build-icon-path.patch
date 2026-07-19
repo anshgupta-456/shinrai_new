@@ -1,0 +1,118 @@
+diff --git a/apps/web/public/agent-icons/grok-build.svg b/apps/web/public/agent-icons/grok-build.svg
+deleted file mode 100644
+index f26b8d8..0000000
+--- a/apps/web/public/agent-icons/grok-build.svg
++++ /dev/null
+@@ -1,15 +0,0 @@
+-<!--
+-  Geometric "X" silhouette evoking xAI's mathematical-double-struck X
+-  brand mark (Unicode U+1D54F 𝕏). Drawn as simple straight strokes so
+-  AgentIcon's mono mask path can paint it in the active theme color
+-  alongside hermes / mimo / pi / kilo / cursor-agent. The fill is set
+-  to a baked dark color so any non-masked render path still produces
+-  a legible mark instead of black-on-black.
+--->
+-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="#1c1b1a">
+-  <path d="M 158 158 L 432 432 L 158 432 L 158 158 Z" />
+-  <path d="M 866 158 L 866 432 L 592 432 L 866 158 Z" />
+-  <path d="M 432 592 L 158 592 L 158 866 L 432 592 Z" />
+-  <path d="M 592 592 L 866 592 L 866 866 L 592 592 Z" />
+-  <path d="M 432 432 L 592 432 L 592 592 L 432 592 L 432 432 Z" />
+-</svg>
+diff --git a/apps/web/public/agent-icons/shinrai-build.svg b/apps/web/public/agent-icons/shinrai-build.svg
+new file mode 100644
+index 0000000..b5ec2e6
+--- /dev/null
++++ b/apps/web/public/agent-icons/shinrai-build.svg
+@@ -0,0 +1,9 @@
++<!--
++  Shinrai Build mono mark for product UI. This is intentionally named and
++  loaded as Shinrai Build so rendered product DOM never exposes upstream
++  engine branding. Legal/provenance records keep upstream attribution.
++-->
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="#1c1b1a">
++  <path d="M512 96 844 262v250c0 188-124 346-332 416C304 858 180 700 180 512V262L512 96Z" fill-rule="evenodd" clip-rule="evenodd"/>
++  <path d="M340 620c58 58 132 88 222 88 82 0 142-34 142-92 0-54-42-78-132-96l-70-14c-54-12-76-24-76-50 0-30 32-48 82-48 58 0 104 18 142 54l48-62c-48-46-108-68-190-68-88 0-152 48-152 120 0 64 44 94 136 112l68 14c50 10 72 22 72 46 0 28-30 42-74 42-70 0-126-24-170-70l-48 64Z" fill="#fff"/>
++</svg>
+diff --git a/apps/web/src/components/AgentIcon.tsx b/apps/web/src/components/AgentIcon.tsx
+index 6b80e0b..845c54e 100644
+--- a/apps/web/src/components/AgentIcon.tsx
++++ b/apps/web/src/components/AgentIcon.tsx
+@@ -26,6 +26,7 @@ const ICON_EXT: Record<string, 'svg' | 'png'> = {
+   mimo: 'svg',
+   hermes: 'svg',
+   'grok-build': 'svg',
++  'shinrai-build': 'svg',
+   kimi: 'svg',
+   pi: 'svg',
+   kiro: 'svg',
+@@ -45,6 +46,10 @@ const ICON_EXT: Record<string, 'svg' | 'png'> = {
+ // of `currentColor`, so if anything outside this component ever loads
+ // the asset through `<img>` it still renders as a legible dark mark
+ // rather than collapsing to the SVG document's default black-on-…-black.
++const SHINRAI_ICON_ID_ALIASES: Record<string, string> = {
++  'grok-build': 'shinrai-build',
++};
++
+ const MONO_ICONS = new Set([
+   'cursor-agent',
+   'opencode',
+@@ -52,14 +57,16 @@ const MONO_ICONS = new Set([
+   'mimo',
+   'kilo',
+   'grok-build',
++  'shinrai-build',
+ ]);
+ 
+ export function AgentIcon({ id, size = 36, className }: Props) {
+   const cls = 'agent-icon' + (className ? ' ' + className : '');
+-  const ext = ICON_EXT[id];
++  const iconId = SHINRAI_ICON_ID_ALIASES[id] ?? id;
++  const ext = ICON_EXT[iconId];
+   if (ext) {
+-    if (ext === 'svg' && MONO_ICONS.has(id)) {
+-      const src = `/agent-icons/${id}.svg`;
++    if (ext === 'svg' && MONO_ICONS.has(iconId)) {
++      const src = `/agent-icons/${iconId}.svg`;
+       const style: CSSProperties = {
+         width: size,
+         height: size,
+@@ -76,7 +83,7 @@ export function AgentIcon({ id, size = 36, className }: Props) {
+     }
+     return (
+       <img
+-        src={`/agent-icons/${id}.${ext}`}
++        src={`/agent-icons/${iconId}.${ext}`}
+         alt=""
+         width={size}
+         height={size}
+@@ -89,7 +96,7 @@ export function AgentIcon({ id, size = 36, className }: Props) {
+   // Fallback for brands we don't ship artwork for. A neutral rounded
+   // square with the initial letter — reads as "no official mark yet"
+   // without inventing brand artwork we can't license.
+-  const initial = (id.match(/[a-z]/i)?.[0] ?? '?').toUpperCase();
++  const initial = (iconId.match(/[a-z]/i)?.[0] ?? '?').toUpperCase();
+   return (
+     <span
+       className={cls + ' agent-icon-fallback'}
+diff --git a/apps/web/tests/components/AgentIcon.test.tsx b/apps/web/tests/components/AgentIcon.test.tsx
+index ce913b7..3648dde 100644
+--- a/apps/web/tests/components/AgentIcon.test.tsx
++++ b/apps/web/tests/components/AgentIcon.test.tsx
+@@ -97,8 +97,16 @@ describe('AgentIcon', () => {
+     // Crucially NOT an <img> — that's exactly the regression we're fixing.
+     expect(markup).not.toContain('<img src="/agent-icons/cursor-agent.svg"');
+   });
+ 
++  it('renders the Shinrai Build runtime with the Shinrai Build icon path', () => {
++    const markup = renderToStaticMarkup(<AgentIcon id="grok-build" size={24} />);
++
++    expect(markup).toContain('class="agent-icon agent-icon-mono"');
++    expect(markup).toContain('mask-image:url(&quot;/agent-icons/shinrai-build.svg&quot;)');
++    expect(markup).not.toContain('/agent-icons/grok-build.svg');
++  });
++
+   it('falls back to an initial-letter pill for unknown agents', () => {
+     const markup = renderToStaticMarkup(<AgentIcon id="unknown-agent" size={24} />);
+ 
+     expect(markup).toContain('agent-icon-fallback');
