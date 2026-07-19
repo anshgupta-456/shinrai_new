@@ -70,7 +70,9 @@ const SHARED_FACTORY_GUARD_CONTAINERS = new Map([
 ]);
 const SHARED_FACTORY_GUARD_NETWORKS = new Set([
   "llm-stack-net",
+  "shinrai-corporate_corporate-net",
   "shinrai-edge-candidate",
+  "shinrai-education_education-net",
   "shinrai-platform-identity-net",
 ]);
 const SHARED_FACTORY_GUARD_VOLUMES = new Map([

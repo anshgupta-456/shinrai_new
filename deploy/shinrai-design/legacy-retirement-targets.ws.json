@@ -127,7 +127,9 @@
     ],
     "networks": [
       { "role": "application_network", "name": "llm-stack-net" },
+      { "role": "application_network", "name": "shinrai-corporate_corporate-net" },
       { "role": "application_network", "name": "shinrai-edge-candidate" },
+      { "role": "application_network", "name": "shinrai-education_education-net" },
       { "role": "application_network", "name": "shinrai-factory-edge" },
       { "role": "application_network", "name": "shinrai-factory-open-design_factory-ai-net" },
       { "role": "application_network", "name": "shinrai-factory-open-design_factory-auth-edge-net" },

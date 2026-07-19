@@ -41,7 +41,9 @@ const factoryVolumes = [
 ];
 const factoryNetworks = [
   "llm-stack-net",
+  "shinrai-corporate_corporate-net",
   "shinrai-edge-candidate",
+  "shinrai-education_education-net",
   "shinrai-factory-edge",
   "shinrai-factory-open-design_factory-ai-net",
   "shinrai-factory-open-design_factory-auth-edge-net",
