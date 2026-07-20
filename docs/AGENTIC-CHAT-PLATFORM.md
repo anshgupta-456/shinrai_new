@@ -50,6 +50,12 @@ temporary rollback lane until live shell, history, retrieval, connector, and
 approval acceptance is complete. The rollback lane is stopped during the soak
 and is never mixed into the candidate editions.
 
+The retirement soak is release-bound rather than container-stop-bound. A
+validated `shinrai.design-soak.v1` record must identify the exact root,
+platform, model artifact, public acceptance digest, and legacy stop evidence.
+Retirement preflight fails closed when that record is missing, altered, or
+belongs to any earlier deployment.
+
 Factory's profile is checked against the Grok Build runtime configuration and
 the Factory deploy preflight. Its two reviewers are `evidence-auditor` and
 `geometry-skeptic`; the Factory orchestrator is the sole reconciliation/writer

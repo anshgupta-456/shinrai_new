@@ -4,7 +4,8 @@ import { lstat, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import test from "node:test";
-import { MINIMUM_SOAK_SECONDS } from "../lib/legacy-core-retirement.mjs";
+import { MINIMUM_SOAK_SECONDS, sha256 } from "../lib/legacy-core-retirement.mjs";
+import { buildSoakEvidence } from "../lib/shinrai-design-soak.mjs";
 import { analyzeLegacyRetirementPreflight } from "../ws-legacy-core-retirement-preflight.mjs";
 import {
   applyLegacyQuarantinePlan,
@@ -40,6 +41,31 @@ const factoryNetworks = [
   "shinrai-factory-open-design_factory-open-design-net",
 ];
 const safeTmpRoot = existsSync("/private/tmp") ? "/private/tmp" : tmpdir();
+const release = Object.freeze({
+  root_sha: "a".repeat(40),
+  platform_sha: "b".repeat(40),
+  model_alias: "shinrai-genius",
+  model_artifact_digest: `sha256:${"c".repeat(64)}`,
+});
+
+function soakEvidence() {
+  return buildSoakEvidence({
+    release,
+    acceptanceTestsHash: sha256("public acceptance passed"),
+    legacyStoppedAt: 2_000_000_000,
+    startedAt: 2_000_000_000,
+  });
+}
+
+function preflightOptions() {
+  return {
+    soakEvidence: soakEvidence(),
+    currentRelease: release,
+    factoryGuardContainers: factoryContainers,
+    factoryGuardVolumes: factoryVolumes,
+    factoryGuardNetworks: factoryNetworks,
+  };
+}
 
 async function temporaryRoot(prefix) {
   return resolve(await mkdtemp(join(safeTmpRoot, prefix)));
@@ -86,6 +112,7 @@ test("quarantine plan remains blocked while soak is still active", async (t) => 
     pathState: await pathStateFor([source]),
     directLegacyPaths,
     legacyBoundaryRoot: join(root, "legacy"),
+    ...preflightOptions(),
   });
   const plan = await createLegacyQuarantinePlan({ preflight });
   assert.equal(plan.status, "blocked");
@@ -112,6 +139,7 @@ test("quarantine plan marks internal symlinks as requiring symlink-aware final r
     pathState: await pathStateFor([source]),
     directLegacyPaths,
     legacyBoundaryRoot: join(root, "legacy"),
+    ...preflightOptions(),
   });
   const plan = await createLegacyQuarantinePlan({ preflight });
   assert.equal(plan.status, "ready_to_apply");
@@ -131,6 +159,7 @@ test("quarantine plan refuses any source or destination with Factory spelling", 
     pathState: await pathStateFor([source]),
     directLegacyPaths,
     legacyBoundaryRoot: join(root, "legacy"),
+    ...preflightOptions(),
   });
   const plan = await createLegacyQuarantinePlan({ preflight });
   assert.equal(plan.status, "blocked");
@@ -155,6 +184,7 @@ test("ready quarantine plan applies by moving exact sources and writing a non-de
     pathState: await pathStateFor([sourceDirectory, sourceFile]),
     directLegacyPaths,
     legacyBoundaryRoot: join(root, "legacy"),
+    ...preflightOptions(),
   });
   const plan = await createLegacyQuarantinePlan({ preflight });
   assert.equal(plan.status, "ready_to_apply");

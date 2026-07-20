@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MINIMUM_SOAK_SECONDS } from "../lib/legacy-core-retirement.mjs";
+import { MINIMUM_SOAK_SECONDS, sha256 } from "../lib/legacy-core-retirement.mjs";
+import { buildSoakEvidence } from "../lib/shinrai-design-soak.mjs";
 import { analyzeLegacyRetirementPreflight } from "../ws-legacy-core-retirement-preflight.mjs";
 
 const required = ["shinrai-core-fe", "shinrai-core-be", "shinrai-gbrain"];
@@ -86,6 +87,22 @@ const factoryNetworks = [
   "shinrai-platform-identity-net",
 ];
 
+const release = Object.freeze({
+  root_sha: "a".repeat(40),
+  platform_sha: "b".repeat(40),
+  model_alias: "shinrai-genius",
+  model_artifact_digest: `sha256:${"c".repeat(64)}`,
+});
+
+function soakFor({ startedAt = 2_000_000_000, legacyStoppedAt = 2_000_000_000, currentRelease = release } = {}) {
+  return buildSoakEvidence({
+    release: currentRelease,
+    acceptanceTestsHash: sha256("public acceptance passed"),
+    legacyStoppedAt,
+    startedAt,
+  });
+}
+
 function dockerFixture({ stoppedAt = 2_000_000_000, runningLegacy = "", missingFactory = "" } = {}) {
   const containers = {};
   for (const name of required) containers[name] = {
@@ -120,6 +137,8 @@ test("preflight is ready only after soak, Factory guard, and legacy-boundary qua
     docker: dockerFixture(),
     pathState,
     directLegacyPaths,
+    soakEvidence: soakFor(),
+    currentRelease: release,
   });
   assert.equal(report.status, "ready_for_retirement_inventory");
   assert.equal(report.deletion_performed, false);
@@ -133,6 +152,8 @@ test("preflight blocks running old Core containers and missing stop evidence", (
     docker: dockerFixture({ runningLegacy: "shinrai-core-be" }),
     pathState: {},
     directLegacyPaths,
+    soakEvidence: soakFor(),
+    currentRelease: release,
   });
   assert.equal(running.status, "blocked");
   assert.match(running.blockers.join("\n"), /legacy container is still running: shinrai-core-be/u);
@@ -145,6 +166,8 @@ test("preflight blocks before the 24-hour soak completes", () => {
     docker: dockerFixture(),
     pathState: {},
     directLegacyPaths: [],
+    soakEvidence: soakFor(),
+    currentRelease: release,
   });
   assert.equal(report.status, "blocked");
   assert.equal(report.soak.remaining_seconds, 1);
@@ -166,6 +189,8 @@ test("preflight blocks old Hermes/Core paths outside the explicit legacy boundar
       "/home/dev/.shinrai/logs/corporate.log": { present: true, type: "file" },
     },
     directLegacyPaths,
+    soakEvidence: soakFor(),
+    currentRelease: release,
   });
   assert.equal(report.status, "blocked");
   assert.match(report.blockers.join("\n"), /outside explicit legacy boundary/u);
@@ -181,6 +206,8 @@ test("preflight blocks if any Factory guard resource is absent", () => {
     docker: dockerFixture({ missingFactory: missing }),
     pathState: {},
     directLegacyPaths: [],
+    soakEvidence: soakFor(),
+    currentRelease: release,
   });
   assert.equal(report.status, "blocked");
   assert.match(report.blockers.join("\n"), /Factory guard resources are missing/u);
@@ -197,9 +224,37 @@ test("preflight reports retained shared operator env files without blocking quar
     pathState: { "/home/dev/.shinrai/product.env": { present: true, type: "file" } },
     directLegacyPaths: [],
     retainedOperationalPaths,
+    soakEvidence: soakFor(),
+    currentRelease: release,
   });
   assert.equal(report.status, "ready_for_retirement_inventory");
   assert.deepEqual(report.legacy_paths_requiring_quarantine, []);
   assert.equal(report.retained_shared_operational_paths.length, 1);
   assert.equal(report.retained_shared_operational_paths[0].path, "/home/dev/.shinrai/product.env");
+});
+
+test("preflight rejects missing, stale, or tampered exact-release soak evidence", () => {
+  const common = {
+    now: 2_000_000_000 + MINIMUM_SOAK_SECONDS,
+    docker: dockerFixture(),
+    pathState: {},
+    directLegacyPaths: [],
+    currentRelease: release,
+  };
+  const missing = analyzeLegacyRetirementPreflight(common);
+  assert.equal(missing.status, "blocked");
+  assert.match(missing.blockers.join("\n"), /exact release soak evidence is missing/u);
+
+  const stale = analyzeLegacyRetirementPreflight({
+    ...common,
+    soakEvidence: soakFor({ currentRelease: { ...release, root_sha: "d".repeat(40) } }),
+  });
+  assert.equal(stale.status, "blocked");
+  assert.match(stale.blockers.join("\n"), /does not bind the current release contract/u);
+
+  const tamperedEvidence = structuredClone(soakFor());
+  tamperedEvidence.acceptance_tests_hash = sha256("tampered acceptance");
+  const tampered = analyzeLegacyRetirementPreflight({ ...common, soakEvidence: tamperedEvidence });
+  assert.equal(tampered.status, "blocked");
+  assert.match(tampered.blockers.join("\n"), /soak evidence .*mismatch/u);
 });

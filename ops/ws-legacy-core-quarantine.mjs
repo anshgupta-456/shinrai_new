@@ -7,10 +7,12 @@ import {
   analyzeLegacyRetirementPreflight,
   defaultDockerState,
   defaultPathState,
+  defaultSoakEvidence,
   DEFAULT_DIRECT_LEGACY_PATHS,
   DEFAULT_LEGACY_BOUNDARY_ROOT,
 } from "./ws-legacy-core-retirement-preflight.mjs";
 import { canonicalJson, sha256, writeExclusiveJson } from "./lib/legacy-core-retirement.mjs";
+import { releaseContractFromWorkspace } from "./lib/shinrai-design-soak.mjs";
 
 const PLAN_SCHEMA = "shinrai.legacy-core-quarantine-plan.v1";
 const RECEIPT_SCHEMA = "shinrai.legacy-core-quarantine-receipt.v1";
@@ -256,8 +258,14 @@ export { createLegacyQuarantinePlan, applyLegacyQuarantinePlan, PLAN_SCHEMA, REC
 export async function main(argv = process.argv.slice(2)) {
   const { command, options } = parseArgs(argv);
   if (command === "plan") {
-    const [docker, pathState] = await Promise.all([defaultDockerState(), defaultPathState()]);
-    const preflight = analyzeLegacyRetirementPreflight({ docker, pathState });
+    const workspaceRoot = resolve(import.meta.dirname, "..");
+    const [docker, pathState, soakEvidence, currentRelease] = await Promise.all([
+      defaultDockerState(),
+      defaultPathState(),
+      defaultSoakEvidence(),
+      releaseContractFromWorkspace(workspaceRoot),
+    ]);
+    const preflight = analyzeLegacyRetirementPreflight({ docker, pathState, soakEvidence, currentRelease });
     const plan = await createLegacyQuarantinePlan({ preflight });
     await writeExclusiveJson(options["--output"], plan);
     process.stdout.write(`${JSON.stringify({

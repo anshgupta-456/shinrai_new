@@ -251,6 +251,13 @@ digest, device/browser class, journey result, and evidence timestamp.
 
 1. Start the 24-hour soak only after every automated and client-device journey
    passes.
+   Record that start with `ops/ws-shinrai-design-soak.mjs start` and the
+   cryptographic digest of the completed acceptance evidence. The immutable
+   soak record binds the exact root SHA, Shinrai Design platform SHA, approved
+   `shinrai-genius` artifact digest, public URL, and legacy-container stop
+   evidence. Any release drift, missing record, timestamp tampering, or model
+   change restarts the gate rather than inheriting elapsed time from an older
+   deployment.
 2. Observe health, queues, model latency, connector state, meeting sync,
    approval failures, memory maintenance, and boundary violations without
    logging prompt contents.

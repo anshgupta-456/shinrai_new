@@ -1,10 +1,15 @@
 #!/usr/bin/env node
 import { execFile as execFileCallback } from "node:child_process";
-import { lstat } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { MINIMUM_SOAK_SECONDS, writeExclusiveJson } from "./lib/legacy-core-retirement.mjs";
+import {
+  DEFAULT_SOAK_EVIDENCE_PATH,
+  releaseContractFromWorkspace,
+  validateSoakEvidence,
+} from "./lib/shinrai-design-soak.mjs";
 
 const execFile = promisify(execFileCallback);
 
@@ -161,6 +166,16 @@ function iso(seconds) {
   return Number.isSafeInteger(seconds) ? new Date(seconds * 1000).toISOString().replace(".000Z", "Z") : null;
 }
 
+export async function defaultSoakEvidence() {
+  try {
+    return JSON.parse(await readFile(DEFAULT_SOAK_EVIDENCE_PATH, "utf8"));
+  } catch (error) {
+    if (error?.code === "ENOENT") return undefined;
+    if (error instanceof SyntaxError) throw new Error(`soak evidence is not valid JSON: ${DEFAULT_SOAK_EVIDENCE_PATH}`);
+    throw error;
+  }
+}
+
 function pathIsInside(parent, child) {
   const parentPath = resolve(parent);
   const childPath = resolve(child);
@@ -246,6 +261,8 @@ function analyzeLegacyRetirementPreflight({
   factoryGuardContainers = DEFAULT_FACTORY_GUARD_CONTAINERS,
   factoryGuardVolumes = DEFAULT_FACTORY_GUARD_VOLUMES,
   factoryGuardNetworks = DEFAULT_FACTORY_GUARD_NETWORKS,
+  soakEvidence,
+  currentRelease,
 } = {}) {
   invariant(docker?.containers && docker?.volumes && docker?.networks, "docker inspection state is required");
   invariant(pathState && typeof pathState === "object", "path inspection state is required");
@@ -267,11 +284,28 @@ function analyzeLegacyRetirementPreflight({
   const stopTimes = requiredStoppedContainers
     .map((name) => docker.containers[name]?.finished_at)
     .filter((value) => Number.isSafeInteger(value));
-  const soakStartedAt = stopTimes.length === requiredStoppedContainers.length ? Math.max(...stopTimes) : null;
+  const legacyStoppedAt = stopTimes.length === requiredStoppedContainers.length ? Math.max(...stopTimes) : null;
+  let validatedSoak;
+  if (!Number.isSafeInteger(legacyStoppedAt)) blockers.push("24-hour soak cannot start until every required legacy container has stop evidence");
+  if (!soakEvidence) {
+    blockers.push("exact release soak evidence is missing");
+  } else if (!currentRelease) {
+    blockers.push("current release contract is unavailable");
+  } else if (Number.isSafeInteger(legacyStoppedAt)) {
+    try {
+      validatedSoak = validateSoakEvidence(soakEvidence, {
+        release: currentRelease,
+        legacyStoppedAt,
+        now,
+      });
+    } catch (error) {
+      blockers.push(`exact release soak evidence is invalid: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  const soakStartedAt = validatedSoak?.started_at ?? null;
   const soakCompletesAt = Number.isSafeInteger(soakStartedAt) ? soakStartedAt + MINIMUM_SOAK_SECONDS : null;
   const soakRemainingSeconds = Number.isSafeInteger(soakCompletesAt) ? Math.max(0, soakCompletesAt - now) : null;
-  if (!Number.isSafeInteger(soakStartedAt)) blockers.push("24-hour soak cannot start until every required legacy container has stop evidence");
-  else if (soakRemainingSeconds > 0) blockers.push(`24-hour soak is still in progress: ${soakRemainingSeconds} seconds remaining`);
+  if (Number.isSafeInteger(soakStartedAt) && soakRemainingSeconds > 0) blockers.push(`24-hour exact-release soak is still in progress: ${soakRemainingSeconds} seconds remaining`);
 
   const legacyPathFindings = [];
   const quarantineDestinations = new Set();
@@ -320,6 +354,13 @@ function analyzeLegacyRetirementPreflight({
     minimum_soak_seconds: MINIMUM_SOAK_SECONDS,
     legacy_boundary_root: legacyBoundaryRoot,
     soak: {
+      evidence_hash: validatedSoak?.evidence_hash ?? null,
+      root_sha: validatedSoak?.root_sha ?? null,
+      platform_sha: validatedSoak?.platform_sha ?? null,
+      model_artifact_digest: validatedSoak?.model_artifact_digest ?? null,
+      acceptance_tests_hash: validatedSoak?.acceptance_tests_hash ?? null,
+      legacy_stopped_at: legacyStoppedAt,
+      legacy_stopped_at_iso: iso(legacyStoppedAt),
       started_at: soakStartedAt,
       started_at_iso: iso(soakStartedAt),
       completes_at: soakCompletesAt,
@@ -354,8 +395,14 @@ export {
 
 export async function main(argv = process.argv.slice(2)) {
   const options = parseArgs(argv);
-  const [docker, pathState] = await Promise.all([defaultDockerState(), defaultPathState()]);
-  const report = analyzeLegacyRetirementPreflight({ docker, pathState });
+  const workspaceRoot = resolve(import.meta.dirname, "..");
+  const [docker, pathState, soakEvidence, currentRelease] = await Promise.all([
+    defaultDockerState(),
+    defaultPathState(),
+    defaultSoakEvidence(),
+    releaseContractFromWorkspace(workspaceRoot),
+  ]);
+  const report = analyzeLegacyRetirementPreflight({ docker, pathState, soakEvidence, currentRelease });
   if (options.output) await writeExclusiveJson(options.output, report);
   process.stdout.write(`${JSON.stringify(report)}\n`);
   return report;
