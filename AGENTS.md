@@ -15,6 +15,24 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-07-20 TWO-SLOT SHINRAI GENIUS CONTRACT SOURCE-VERIFIED; WS REDEPLOY PENDING.**
+> Final public acceptance exposed a real multi-product latency defect: a recovered long-running Factory turn occupied
+> the sole 256K llama.cpp slot, so a valid Corporate Shinrai Build ACP turn queued behind it and Cloudflare returned
+> 524. The model, skills, and ACP boundary were healthy; the shared physical inference plane lacked concurrent service
+> capacity. Restored the previously measured RTX 6000 Ada topology: `-c 524288 -np 2 --kv-unified`, providing two
+> concurrent full 256K contexts from the same immutable Gemma 4 weights while all product proxies, sessions, memory,
+> credentials, and data remain isolated. The serving configuration is now explicit as 524288 aggregate / 262144 per
+> slot / parallel 2, and the resulting exact model-artifact digest is
+> `sha256:f0aa6288cc3e20c0f25e50b0700a0aac90440def0f478071a43d6be714d1133f`. Platform commit
+> `18b8c6a7962253f74a90a636dad41b0e65ad463e`; edition commits: Corporate
+> `f8ed41113a627c7fb06c8260bdd01317edd74b75`, Education
+> `11e5531798836e6e36df3a77b365b07156153bdf`, Factory
+> `48b50120b4ea50c16a13dc5935f5cfdbc79c4c0c`. Source gates pass: Platform **139/139**, Corporate **103/103**,
+> Education **24/24**, Factory package/identity/runtime parity, root model/agent/soak gates **57/57**, Factory deploy
+> contract **26/26**, exclusive-model switch, repository lock, capability-pack registry, Bash syntax, and diff checks.
+> Next gate is WS model restart plus two simultaneous real-product turns, followed by full public route/theme, ACP,
+> journey, and exact-release soak proof. Legacy Corporate/Education state remains untouched.
+
 > 🟢 **2026-07-19 SHINRAI AGENT UX GATE ADDED; WS VERIFIED, NO RUNTIME REDEPLOY NEEDED.**
 > Factory’s live image already contains the Codex-style Shinrai Build markers (`shinrai-work-trace`,
 > `run-error__shinrai-receipt`, `Diagnostic packet`, and safe tool-failure copy), so the 2026-07-18 screenshot reflects an

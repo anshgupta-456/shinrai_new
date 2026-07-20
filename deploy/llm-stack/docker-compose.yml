@@ -52,7 +52,7 @@ services:
     # The 26B-A4B QAT is a MoE (≈4B active → fast) with an mmproj (multimodal,
     # VERIFIED loads on this build) and a 262144 (256K) trained context. We dropped
     # the separate 12B tier and gave its vRAM to the genius:
-    #   -c 262144 -np 1  → one full model-max context in the exclusive GPU slot.
+    #   -c 524288 -np 2  → two concurrent full model-max 256K contexts.
     #   --reasoning-budget -1  → UNLIMITED thinking (founder: "max thinking").
     #   --mmproj  → vision + chart/figure reading. 26B-A4B does not support audio.
     # TRUST LAW (G0-proven, non-negotiable): the VLM does NOT draw bounding boxes
@@ -62,7 +62,7 @@ services:
       -m /models/gemma-4/qualified/26b-a4b-compatible-2026-07-14/gemma-4-26B_q4_0-it.gguf
       --mmproj /models/gemma-4/qualified/26b-a4b-compatible-2026-07-14/gemma-4-26B-it-mmproj.gguf
       --alias shinrai-genius
-      -ngl 999 -fa on -c 262144 -np 1 --kv-unified
+      -ngl 999 -fa on -c 524288 -np 2 --kv-unified
       -ctk turbo4 -ctv turbo4
       -b 2048 -ub 2048 --cache-reuse 256 --reasoning-budget -1
       --temp 1.0 --top-p 0.95 --top-k 64

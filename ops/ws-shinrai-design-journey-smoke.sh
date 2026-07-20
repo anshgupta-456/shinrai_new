@@ -5,7 +5,7 @@ ENV_FILE="${SHINRAI_DESIGN_CANDIDATE_ENV:-/home/dev/.shinrai/shinrai-design-cand
 BASE_URL="${SHINRAI_DESIGN_SMOKE_URL:-http://127.0.0.1:3210}"
 PUBLIC_HOST="${SHINRAI_DESIGN_SMOKE_HOST:-shinrai.shristyverse.com}"
 REQUIRE_CONNECTORS="${SHINRAI_REQUIRE_CONNECTORS:-1}"
-EXPECTED_MODEL_DIGEST="${SHINRAI_EXPECTED_MODEL_DIGEST:-sha256:ed5614461538200943b0a5cf02e0890dcc22aea1de1eb3df1fe421d16ffd0a70}"
+EXPECTED_MODEL_DIGEST="${SHINRAI_EXPECTED_MODEL_DIGEST:-sha256:f0aa6288cc3e20c0f25e50b0700a0aac90440def0f478071a43d6be714d1133f}"
 
 log() { printf '[shinrai-journey] %s\n' "$*"; }
 die() { printf '[shinrai-journey] ERROR: %s\n' "$*" >&2; exit 1; }

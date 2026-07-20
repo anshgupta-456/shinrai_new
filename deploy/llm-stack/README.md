@@ -14,7 +14,7 @@ Meeting audio remains CPU ASR → transcript → `shinrai-genius` minutes.
    it will open and fails closed on any byte-size or SHA-256 drift.
 4. Run `ops/ws-llm-switch.sh product`; it delegates to the exclusive GPU
    controller and cannot start parallel model peers.
-5. Verify the boot command and logs: one 262144-token slot, Turbo4 K/V, the
+5. Verify the boot command and logs: two concurrent 262144-token slots, Turbo4 K/V, the
    digest-pinned official Jinja file, `--image-max-tokens 1120`, offline/no UI,
    normal sampling at temperature 1.0 / top-p 0.95 / top-k 64, and no
    `--swa-full`. RTX 6000 Ada uses llama.cpp flash attention; do not call
@@ -47,13 +47,13 @@ attestation root writable; it may inspect but never mutate Docker runtime state.
   `ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4`.
 - Runtime is the exact local TurboQuant image ID
   `sha256:b7d403de5a2ca19c2d760386f1def391bb24c98f729cfdc4f9e23419efe7b5a3`,
-  one 262144-token slot, and Turbo4 K/V cache on RTX 6000 Ada.
+  two concurrent 262144-token slots (`-c 524288 -np 2`), and Turbo4 K/V cache on RTX 6000 Ada.
 - Default visual budget remains 280 tokens; the server permits 1120 for
   high-detail OCR/drawings. Request policy chooses the lower budget when enough.
 - Normal product turns use the official temperature 1.0, top-p 0.95, and
   top-k 64 defaults; deterministic release probes override temperature only.
 - The attested Shinrai artifact digest is
-  `sha256:ed5614461538200943b0a5cf02e0890dcc22aea1de1eb3df1fe421d16ffd0a70`.
+  `sha256:f0aa6288cc3e20c0f25e50b0700a0aac90440def0f478071a43d6be714d1133f`.
 
 ## Historical bring-up record — 2026-06-10
 - Digest: `ghcr.io/ggml-org/llama.cpp@sha256:1c4ff61ab157cdaee20dcae39860394384e5e9703c8848a33d2e40d68b6df0fa`

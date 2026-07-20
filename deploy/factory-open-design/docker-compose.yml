@@ -307,7 +307,7 @@ services:
     volumes: ["${FACTORY_MODEL_ROOT:?set FACTORY_MODEL_ROOT}:/models:ro"]
     command: >-
       -m ${FACTORY_GENIUS_MODEL_PATH:?set FACTORY_GENIUS_MODEL_PATH} --mmproj ${FACTORY_GENIUS_MMPROJ_PATH:?set FACTORY_GENIUS_MMPROJ_PATH}
-      --alias shinrai-genius -ngl 999 -fa on -c 262144 -np 1 --kv-unified
+      --alias shinrai-genius -ngl 999 -fa on -c 524288 -np 2 --kv-unified
       -ctk turbo4 -ctv turbo4 -b 2048 -ub 2048 --cache-reuse 256
       --reasoning-budget -1 --jinja --temp 1.0 --top-p 0.95 --top-k 64
       --chat-template-file ${FACTORY_GENIUS_CHAT_TEMPLATE_PATH:?set FACTORY_GENIUS_CHAT_TEMPLATE_PATH}
