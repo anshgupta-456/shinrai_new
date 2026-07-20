@@ -1,0 +1,92 @@
+--- a/apps/web/src/lib/shinrai-run-errors.ts
++++ b/apps/web/src/lib/shinrai-run-errors.ts
+@@ -72,8 +72,11 @@
+     ?? replaceRawShinraiToolNames(value);
+ }
+ 
+-export function cleanRunErrorText(value: string | null | undefined): string {
+-  return replaceRawShinraiToolNames(String(value ?? '')
++function normalizeRunText(
++  value: string | null | undefined,
++  options: { trimBoundary: boolean },
++): string {
++  const normalized = replaceRawShinraiToolNames(String(value ?? '')
+     .replace(ANSI_ESCAPE_PATTERN, '')
+     .replace(/\[[0-9;]*m/gu, '')
+     .replaceAll(LEGACY_RUN_DIAGNOSTICS_TITLE, 'Shinrai Build run diagnostics')
+@@ -82,10 +85,14 @@
+     .filter((line) => !isSuppressedAgentTextLine(line))
+     .join('\n')
+     .replace(/[ \t]+\n/gu, '\n')
+-    .replace(/\n{3,}/gu, '\n\n')
+-    .trim());
++    .replace(/\n{3,}/gu, '\n\n'));
++  return options.trimBoundary ? normalized.trim() : normalized;
+ }
+ 
++export function cleanRunErrorText(value: string | null | undefined): string {
++  return normalizeRunText(value, { trimBoundary: true });
++}
++
+ function extractToolOutputFailureName(value: string): string | null {
+   if (!/\btool_output_error\b/u.test(value)) return null;
+   const match = value.match(/\beffective_tool_name\s*=\s*"([^"]+)"/u)
+@@ -233,7 +240,15 @@
+ 
+ export function sanitizeAssistantRunFailureContent(value: string | null | undefined): string {
+   const cleaned = cleanRunErrorText(value);
+-  if (!cleaned || !looksLikeRunFailureContent(cleaned)) return cleaned;
++  if (!looksLikeRunFailureContent(cleaned)) {
++    // Agent text arrives as token-sized events. Leading whitespace belongs to
++    // the token stream (for example `" drawing"`), so trimming each event
++    // collapses English words when the events are later concatenated. Keep
++    // normal prose boundary-lossless while retaining the control-event,
++    // branding, ANSI, and raw-tool-name filtering above. Japanese remains
++    // untouched because this path never synthesizes inter-token whitespace.
++    return normalizeRunText(value, { trimBoundary: false });
++  }
+   if (
+     cleaned.startsWith('Task failed') &&
+     /\bShinrai Build run diagnostics\b/u.test(cleaned) &&
+--- a/apps/web/tests/components/AssistantMessage.test.tsx
++++ b/apps/web/tests/components/AssistantMessage.test.tsx
+@@ -59,6 +59,39 @@
+ }
+ 
+ describe('AssistantMessage feedback gate', () => {
++  it('preserves English token spaces and natural Japanese in streamed prose', () => {
++    const chunks = [
++      'The',
++      ' drawing',
++      ' reconstruction',
++      ' is',
++      ' complete',
++      '. ',
++      '日本語',
++      'の',
++      '応答',
++      'も',
++      '自然',
++      'です',
++      '。',
++    ];
++    const content = chunks.join('');
++    const message = baseMessage({
++      content,
++      events: chunks.map((text) => ({ kind: 'text', text })) as ChatMessage['events'],
++    });
++
++    render(
++      <AssistantMessage
++        message={message}
++        streaming={false}
++        projectId="proj-1"
++      />,
++    );
++
++    expect(screen.getByText('The drawing reconstruction is complete. 日本語の応答も自然です。')).toBeTruthy();
++  });
++
+   it('shows and copies only the verified pass after a Factory auto-continuation', async () => {
+     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+     const writeText = vi.fn().mockResolvedValue(undefined);
