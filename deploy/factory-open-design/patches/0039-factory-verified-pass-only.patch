@@ -1,0 +1,255 @@
+diff --git a/apps/daemon/src/server.ts b/apps/daemon/src/server.ts
+index a27b8d25..3b54e509 100644
+--- a/apps/daemon/src/server.ts
++++ b/apps/daemon/src/server.ts
+@@ -7670,12 +7670,18 @@ export async function startServer({
+           message: appendContinuation(message),
+           currentPrompt: appendContinuation(currentPrompt),
+         };
++        const factoryAutoContinuationReason =
++          factoryExecutionSkillId === FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID
++            ? 'drawing_run_completed_without_required_review'
++            : 'attachment_run_completed_without_execution';
+         design.runs.emit(run, 'diagnostic', {
+           type: 'factory_auto_continuation',
+-          reason:
+-            factoryExecutionSkillId === FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID
+-              ? 'drawing_run_completed_without_required_review'
+-              : 'attachment_run_completed_without_execution',
++          reason: factoryAutoContinuationReason,
++        });
++        design.runs.emit(run, 'agent', {
++          type: 'diagnostic',
++          name: 'factory_auto_continuation',
++          reason: factoryAutoContinuationReason,
+         });
+         scheduleRetryRestart(0);
+         return;
+diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/components/AssistantMessage.tsx
+index 9a254397..843cbd87 100644
+--- a/apps/web/src/components/AssistantMessage.tsx
++++ b/apps/web/src/components/AssistantMessage.tsx
+@@ -550,11 +550,19 @@ function AssistantMessageImpl({
+   );
+   const events =
+     (message.events?.length ?? 0) > 0
+-      ? message.events!.map(sanitizeAgentEventForDisplay)
++      ? message.events!
+       : displayContent.trim()
+         ? ([{ kind: "text", text: displayContent }] satisfies AgentEvent[])
+         : [];
+-  const displayEvents = useMemo(() => dedupeToolUsesById(events), [events]);
++  const continuationEvents = useMemo(
++    () => eventsAfterFactoryAutoContinuation(events),
++    [events],
++  );
++  const displayEvents = useMemo(
++    () => dedupeToolUsesById(continuationEvents.map(sanitizeAgentEventForDisplay)),
++    [continuationEvents],
++  );
++  const hadFactoryAutoContinuation = continuationEvents.length < events.length;
+   // ChatPane renders the canonical TodoWrite card as a standalone chat row, so
+   // we strip TodoWrite tool-groups out of the per-message flow to avoid the
+   // same task list rendering twice.
+@@ -746,14 +754,14 @@ function AssistantMessageImpl({
+   const shinraiWorkTrace = useMemo(
+     () =>
+       SHINRAI_FACTORY_EDITION && (streaming || !!isLast || !runSucceeded)
+-        ? buildShinraiWorkTrace(displayEvents, {
++        ? buildShinraiWorkTrace(continuationEvents, {
+             streaming,
+             runStatus: message.runStatus,
+             runSucceeded,
+             runTerminal,
+           })
+         : [],
+-    [displayEvents, isLast, message.runStatus, runSucceeded, runTerminal, streaming],
++    [continuationEvents, isLast, message.runStatus, runSucceeded, runTerminal, streaming],
+   );
+   const canContinueTodos =
+     !streaming &&
+@@ -761,7 +769,17 @@ function AssistantMessageImpl({
+     unfinishedTodos.length > 0 &&
+     !!onContinueRemainingTasks;
+   const canFork = !streaming && !!onForkFromMessage;
+-  const copyMarkdown = displayContent.trim().length > 0 ? displayContent : undefined;
++  const continuationMarkdown = useMemo(
++    () =>
++      visibleBlocks
++        .filter((block): block is Extract<Block, { kind: "text" }> => block.kind === "text")
++        .map((block) => block.text.trim())
++        .filter(Boolean)
++        .join("\n\n"),
++    [visibleBlocks],
++  );
++  const copySource = hadFactoryAutoContinuation ? continuationMarkdown : displayContent;
++  const copyMarkdown = copySource.trim().length > 0 ? copySource : undefined;
+   const showFeedback =
+     !!onFeedback &&
+     isFeedbackEligible({
+@@ -3296,6 +3314,17 @@ function stripEmptyThinkingBlocks(blocks: Block[]): Block[] {
+   });
+ }
+ 
++function eventsAfterFactoryAutoContinuation(events: AgentEvent[]): AgentEvent[] {
++  let continuationIndex = -1;
++  for (let index = 0; index < events.length; index += 1) {
++    const event = events[index];
++    if (event?.kind === "diagnostic" && event.name === "factory_auto_continuation") {
++      continuationIndex = index;
++    }
++  }
++  return continuationIndex >= 0 ? events.slice(continuationIndex + 1) : events;
++}
++
+ // The prompt asks for one discovery form and then a stop, but LLMs can still
+ // emit a tailored discovery form followed by the default Quick brief in the
+ // same assistant turn. Keep the first form for each id and drop later repeats.
+@@ -3335,7 +3364,10 @@ function buildShinraiWorkTrace(
+   const hasText = events.some((event) => event.kind === "text" && event.text.trim().length > 0);
+   const toolUses = events.filter((event): event is Extract<AgentEvent, { kind: "tool_use" }> => event.kind === "tool_use");
+   const toolResults = events.filter((event): event is Extract<AgentEvent, { kind: "tool_result" }> => event.kind === "tool_result");
+-  const toolUseCount = toolUses.length;
++  const opaqueToolCallCount = events.filter(
++    (event) => event.kind === "status" && event.label === "tool_call",
++  ).length;
++  const toolUseCount = toolUses.length > 0 ? toolUses.length : opaqueToolCallCount;
+   const toolResultCount = toolResults.length;
+   const toolError = toolResults.some((event) => event.isError || /"status"\s*:\s*"blocked"|FACTORY_[A-Z_]+|SHINRAI_GENIUS_[A-Z_]+/u.test(event.content));
+   const failed =
+diff --git a/apps/web/tests/components/AssistantMessage.test.tsx b/apps/web/tests/components/AssistantMessage.test.tsx
+index 91bc1d61..773c7f79 100644
+--- a/apps/web/tests/components/AssistantMessage.test.tsx
++++ b/apps/web/tests/components/AssistantMessage.test.tsx
+@@ -59,6 +59,56 @@ function producedFile(name: string): ProjectFile {
+ }
+ 
+ describe('AssistantMessage feedback gate', () => {
++  it('shows and copies only the verified pass after a Factory auto-continuation', async () => {
++    const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
++    const writeText = vi.fn().mockResolvedValue(undefined);
++    Object.defineProperty(navigator, 'clipboard', {
++      configurable: true,
++      value: { writeText },
++    });
++    try {
++      const message = baseMessage({
++        content: 'Provisional completion.\n\nVerified completion.',
++        events: [
++          { kind: 'text', text: 'Provisional completion.' },
++          {
++            kind: 'diagnostic',
++            name: 'factory_auto_continuation',
++            reason: 'attachment_run_completed_without_execution',
++          },
++          { kind: 'status', label: 'tool_call' },
++          { kind: 'status', label: 'tool_call' },
++          { kind: 'text', text: 'Verified completion.' },
++        ] as ChatMessage['events'],
++      });
++
++      render(
++        <AssistantMessage
++          message={message}
++          streaming={false}
++          projectId="proj-1"
++          isLast
++        />,
++      );
++
++      expect(screen.queryByText(/Provisional completion/u)).toBeNull();
++      expect(screen.getByText(/Verified completion/u)).toBeTruthy();
++      fireEvent.click(screen.getByRole('button', { name: 'Copy response markdown' }));
++      await waitFor(() => {
++        expect(writeText).toHaveBeenCalledTimes(1);
++      });
++      const copied = writeText.mock.calls[0]?.[0] ?? '';
++      expect(copied).toBe('Verified completion.');
++      expect(copied).not.toContain('Provisional completion');
++    } finally {
++      if (originalClipboard) {
++        Object.defineProperty(navigator, 'clipboard', originalClipboard);
++      } else {
++        delete (navigator as { clipboard?: Clipboard }).clipboard;
++      }
++    }
++  });
++
+   it('copies the raw assistant markdown from the completion footer', async () => {
+     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+     const writeText = vi.fn().mockResolvedValue(undefined);
+diff --git a/apps/web/tests/components/AssistantMessage.factory-continuation.test.tsx b/apps/web/tests/components/AssistantMessage.factory-continuation.test.tsx
+new file mode 100644
+index 00000000..8031a3de
+--- /dev/null
++++ b/apps/web/tests/components/AssistantMessage.factory-continuation.test.tsx
+@@ -0,0 +1,69 @@
++// @vitest-environment jsdom
++
++import { cleanup, render, screen } from '@testing-library/react';
++import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
++
++vi.mock('../../src/factory-edition', () => ({
++  SHINRAI_FACTORY_EDITION: true,
++  factoryApiPath: (path: string) => path,
++}));
++
++import { AssistantMessage } from '../../src/components/AssistantMessage';
++import type { ChatMessage } from '../../src/types';
++
++beforeAll(() => {
++  const store = new Map<string, string>();
++  Object.defineProperty(window, 'localStorage', {
++    configurable: true,
++    value: {
++      clear: () => store.clear(),
++      getItem: (key: string) => store.get(key) ?? null,
++      removeItem: (key: string) => store.delete(key),
++      setItem: (key: string, value: string) => store.set(key, value),
++    },
++  });
++});
++
++afterEach(() => {
++  cleanup();
++  window.localStorage.clear();
++});
++
++describe('Shinrai Factory auto-continuation trace', () => {
++  it('counts only the verified pass bounded tool calls', () => {
++    const message = {
++      id: 'msg-factory-continuation',
++      role: 'assistant',
++      content: 'Provisional completion.\n\nVerified completion.',
++      runStatus: 'succeeded',
++      startedAt: 1700000000,
++      endedAt: 1700000005,
++      producedFiles: [],
++      events: [
++        { kind: 'status', label: 'tool_call' },
++        { kind: 'text', text: 'Provisional completion.' },
++        {
++          kind: 'diagnostic',
++          name: 'factory_auto_continuation',
++          reason: 'attachment_run_completed_without_execution',
++        },
++        { kind: 'status', label: 'tool_call' },
++        { kind: 'status', label: 'tool_call' },
++        { kind: 'text', text: 'Verified completion.' },
++      ],
++    } as ChatMessage;
++
++    render(
++      <AssistantMessage
++        message={message}
++        streaming={false}
++        projectId="proj-factory"
++        isLast
++      />,
++    );
++
++    expect(screen.queryByText(/Provisional completion/u)).toBeNull();
++    expect(screen.getByText(/Verified completion/u)).toBeTruthy();
++    expect(screen.getByText(/Used 2 bounded Shinrai tools/u)).toBeTruthy();
++  });
++});
