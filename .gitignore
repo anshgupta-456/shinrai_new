@@ -14,6 +14,8 @@ research/
 **/.env
 # local test cache
 .pytest-cache/
+__pycache__/
+*.py[cod]
 **/node_modules/
 reports/
 # WS-local secrets mirror (hf.token etc.) — never commit

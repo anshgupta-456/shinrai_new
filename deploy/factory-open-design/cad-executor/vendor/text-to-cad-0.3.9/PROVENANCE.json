@@ -1,0 +1,26 @@
+{
+  "name": "earthtojake/text-to-cad",
+  "version": "0.3.9",
+  "source_url": "https://github.com/earthtojake/text-to-cad",
+  "source_commit": "fdbb4b4fb62d95ae298cfe9a46fdc7092bdaf423",
+  "source_archive_sha256": "6c44727c1154ebb129a130e8e59605bcd467dc3ee9a142f8a64e10d5a02c264b",
+  "license": "MIT",
+  "product_identity": "Shinrai CAD",
+  "import_policy": "read-only STEP parsing and topology summary only",
+  "excluded": [
+    "model-authored Python execution",
+    "local viewer server and arbitrary filesystem roots",
+    "network and cloud integrations",
+    "fabrication, printer, G-code, and manufacturing handoffs"
+  ],
+  "files": {
+    "LICENSE": "sha256:c122f8e06704acaab9f2715b9940cdfdf1b35cf575088b4890970c6259027361",
+    "cadpy/__init__.py": "sha256:11766450b58e7a5c4f302d8b84358ece36efc18b019909b063a5a18d793c4a83",
+    "cadpy/glb_mesh_payload.py": "sha256:d443864fab858d2a46686eddcb4ac9c78790fc66a5e41bac0e074993f3c7e70d",
+    "cadpy/glb_topology.py": "sha256:b7c4abbfbff6867574a9033408e12fed7366af0039475e8a8dc45f70ee64a7ee",
+    "cadpy/metadata.py": "sha256:478e73ccf8c0ca4a5e7e673ba12beb7a8468b0501912dea40ae272241a730988",
+    "cadpy/selector_types.py": "sha256:6397931b98d9ab4e31d05a73351d7a722904fe0b1fa07125d4d277f6fb14e348",
+    "cadpy/step_hash.py": "sha256:d392a61382c5193bbb4ff032018b51d67928561209cc87d59539c5eb2d2f0763",
+    "cadpy/step_scene.py": "sha256:0e86b79094cb6c82ebfcbce5d1fffbd9d33a42d6559050b98378a19434b0b2aa"
+  }
+}

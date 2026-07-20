@@ -122,6 +122,39 @@ function circleInside(point, radius, polygon) {
   return polygon.every((current, index) => distanceToSegment(point, polygon[index - 1] || polygon.at(-1), current) > radius + 1e-6);
 }
 
+function orientation(a, b, c) {
+  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+}
+
+function onSegment(a, b, point) {
+  return point[0] >= Math.min(a[0], b[0]) - 1e-9
+    && point[0] <= Math.max(a[0], b[0]) + 1e-9
+    && point[1] >= Math.min(a[1], b[1]) - 1e-9
+    && point[1] <= Math.max(a[1], b[1]) + 1e-9;
+}
+
+function segmentsIntersect(a, b, c, d) {
+  const values = [orientation(a, b, c), orientation(a, b, d), orientation(c, d, a), orientation(c, d, b)];
+  if (values[0] * values[1] < -1e-12 && values[2] * values[3] < -1e-12) return true;
+  return (Math.abs(values[0]) <= 1e-9 && onSegment(a, b, c))
+    || (Math.abs(values[1]) <= 1e-9 && onSegment(a, b, d))
+    || (Math.abs(values[2]) <= 1e-9 && onSegment(c, d, a))
+    || (Math.abs(values[3]) <= 1e-9 && onSegment(c, d, b));
+}
+
+function simplePolygon(polygon) {
+  for (let left = 0; left < polygon.length; left += 1) {
+    const leftStart = polygon[left];
+    const leftEnd = polygon[(left + 1) % polygon.length];
+    if (Math.hypot(leftStart[0] - leftEnd[0], leftStart[1] - leftEnd[1]) <= 1e-9) return false;
+    for (let right = left + 1; right < polygon.length; right += 1) {
+      if (right === left || right === (left + 1) % polygon.length || left === (right + 1) % polygon.length) continue;
+      if (segmentsIntersect(leftStart, leftEnd, polygon[right], polygon[(right + 1) % polygon.length])) return false;
+    }
+  }
+  return true;
+}
+
 export function validateCadRequest(value) {
   if (!record(value)) fail("CAD request must be an object");
   exactKeys(value, CAD_REQUEST_KEYS, "CAD request");
@@ -166,12 +199,14 @@ export function validateCadRequest(value) {
       const next = polygon[(index + 1) % polygon.length];
       return sum + point[0] * next[1] - next[0] * point[1];
     }, 0)) / 2;
+    if (!simplePolygon(polygon)) fail("polygon must be simple and non-self-intersecting");
     if (area < 0.0001) fail("polygon area is zero");
   } else {
     fail("geometry.outer.kind is unsupported");
   }
 
   if (!Array.isArray(value.geometry.holes) || value.geometry.holes.length > 128) fail("geometry.holes must contain at most 128 holes");
+  const acceptedHoles = [];
   for (const [index, hole] of value.geometry.holes.entries()) {
     if (!record(hole)) fail(`geometry.holes[${index}] must be an object`);
     exactKeys(hole, ["x", "y", "diameter"], `geometry.holes[${index}]`);
@@ -179,6 +214,10 @@ export function validateCadRequest(value) {
     const y = finite(hole.y, `geometry.holes[${index}].y`);
     const diameter = finite(hole.diameter, `geometry.holes[${index}].diameter`, 0.01, 1_000);
     if (!circleInside([x, y], diameter / 2, polygon)) fail(`geometry.holes[${index}] does not fit inside the outer profile`);
+    if (acceptedHoles.some((previous) => Math.hypot(x - previous.x, y - previous.y) <= (diameter + previous.diameter) / 2 + 1e-6)) {
+      fail(`geometry.holes[${index}] overlaps another hole`);
+    }
+    acceptedHoles.push({ x, y, diameter });
   }
 
   const encoded = `${JSON.stringify(value, null, 2)}\n`;

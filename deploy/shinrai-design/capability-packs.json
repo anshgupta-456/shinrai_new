@@ -433,7 +433,7 @@
     {
       "pack_id": "factory-cad",
       "display_name": "Shinrai CAD",
-      "pack_version": "0.1.0",
+      "pack_version": "0.2.0",
       "source_boundary": "projects/Shinrai-Factory-Edition/runtime/factory",
       "allowed_products": ["factory"],
       "modules": ["cad"],
@@ -446,7 +446,7 @@
       },
       "domain_api": {
         "service": "shinrai-factory-cad-executor",
-        "api_prefixes": ["/api/factory/cad-requests", "/api/factory/cad-executions"],
+        "api_prefixes": ["/api/factory/cad/projects/:id"],
         "same_origin_only": true
       },
       "mcp": {
@@ -464,9 +464,9 @@
       "approval_actions": ["factory_cad_single_use_execution"],
       "external_effects": ["cad_generate_draft"],
       "fresh_reauthentication": true,
-      "health_checks": ["cad_executor_health", "factory_signer_health"],
-      "acceptance_journeys": ["prepare_cad_request", "password_reconfirmation", "generate_non_manufacturing_draft"],
-      "legal_records": ["apache_notice", "upstream_patch_records"]
+      "health_checks": ["cad_executor_health", "factory_signer_health", "cad_step_round_trip_validation"],
+      "acceptance_journeys": ["visible_cad_preparation", "prepare_cad_request", "password_reconfirmation", "generate_non_manufacturing_draft", "step_round_trip_validation"],
+      "legal_records": ["apache_notice", "upstream_patch_records", "text_to_cad_mit_notice", "text_to_cad_provenance"]
     }
   ],
   "product_bundles": {
@@ -545,7 +545,7 @@
         { "pack_id": "approvals", "pack_digest": "sha256:4ae5cbb061dd1399c505380309cb40d399a6d1499a5065446a0ab7176796c05a" },
         { "pack_id": "factory-drawing-review", "pack_digest": "sha256:34a23c88ecc10838329ad02d87a512ce53a02406d9d825f723f7c0861ef9771c" },
         { "pack_id": "factory-engineering-review", "pack_digest": "sha256:9bbcc07b3c880763ad543c2c65753f58b72069c037fc04ebe8ba462ed0b0a9a5" },
-        { "pack_id": "factory-cad", "pack_digest": "sha256:38f468bd27c8808776ef358465059514ab4843e6abddda9b513c1625e5ec024d" }
+        { "pack_id": "factory-cad", "pack_digest": "sha256:89e1e9739f7c78129e5687275ae6b7aacaef370b0f20f71a5dbcfc570d478115" }
       ],
       "forbidden_modules": ["mail", "calendar", "meeting", "grading", "exams"],
       "isolation": {
@@ -560,7 +560,7 @@
         "approvals": "dedicated",
         "network": "dedicated"
       },
-      "acceptance_journeys": ["factory_drawing_review", "factory_engineering_review", "factory_cad_reauthentication"]
+      "acceptance_journeys": ["factory_drawing_review", "factory_engineering_review", "factory_cad_reauthentication", "factory_visible_cad_preparation", "factory_step_round_trip_validation"]
     }
   }
 }

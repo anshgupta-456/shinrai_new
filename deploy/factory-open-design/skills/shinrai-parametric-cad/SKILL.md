@@ -7,6 +7,10 @@ description: Create a constrained, evidence-linked parametric CAD request for th
 
 Use this skill only inside a SHINRAI Factory project after the drawing review is complete.
 
+Read `references/step-first-quality-gate.md` before authoring the request. It
+defines the evidence brief, geometry-integrity checks, and the separate
+post-export STEP validation that the bounded executor will enforce.
+
 Read exactly these project artifacts before authoring the request:
 
 - `project-intake.json`
@@ -64,6 +68,11 @@ rejects it.
 
 `outer` may instead be `{ "kind": "polygon", "points": [[x,y], ...] }`. Coordinates use the profile centre as the origin. Use at most 128 polygon points and 128 circular through-holes. The current bounded kernel supports one constant-depth extrusion only; bends, fillets, chamfers, countersinks, threads, assemblies, freeform surfaces, and inferred hidden geometry are unsupported.
 
+The outer polygon must be simple and non-self-intersecting. Every hole must fit
+fully inside the profile and must not touch or overlap another hole. The
+executor requires exactly one valid, positive-volume solid. Never split one
+request into disconnected bodies or encode a decorative/illustrative mesh.
+
 Every dimension and every selected-part feature must trace to visible source
 evidence or an explicit derivation assumption. For a two-hole pattern, use
 coordinates `+/- pitch/2` around the profile centre only when the visible
@@ -80,4 +89,7 @@ invoke any other operation afterward. The MCP result confirms the fixed path,
 request SHA-256, non-manufacturing state, and Shinrai attribution. If the MCP
 rejects the request, correct the JSON and retry the same typed operation once.
 Stop only after the valid JSON exists. Tell the operator that direct password
-re-confirmation is required in the 3D CAD stage.
+re-confirmation is required in the visible 3D CAD workspace. The separately
+authorized executor treats STEP as the primary artifact, reopens it through the
+pinned read-only Shinrai CAD validator, and compares solid count, topology,
+bounds, volume, and artifact digests before it exposes the interactive draft.

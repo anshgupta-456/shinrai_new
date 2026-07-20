@@ -51,6 +51,7 @@ CONTINUATION_STATUS_BOUNDARY_PATCH="$REPO/deploy/factory-open-design/patches/004
 CAD_REQUEST_ARTIFACT_BINDING_PATCH="$REPO/deploy/factory-open-design/patches/0041-factory-cad-request-artifact-binding.patch"
 INTERACTIVE_CAD_VIEWER_PATCH="$REPO/deploy/factory-open-design/patches/0042-factory-interactive-cad-viewer.patch"
 BILINGUAL_AGENT_SPACING_PATCH="$REPO/deploy/factory-open-design/patches/0043-factory-bilingual-agent-spacing.patch"
+VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH="$REPO/deploy/factory-open-design/patches/0044-factory-visible-text-to-cad-workspace.patch"
 GROK_BUILD_SOURCE_REVISION="$REPO/deploy/factory-open-design/grok/SOURCE_REVISION"
 GROK_BUILD_CONFIG="$REPO/deploy/factory-open-design/grok/config.toml"
 FACTORY_RUNTIME_ATTESTATION_TOOL="$REPO/deploy/factory-open-design/runtime-attestation.mjs"
@@ -142,7 +143,9 @@ fi
         "op-shinrai-tool" \
         "factory_auto_continuation" \
         "Verified draft 3D CAD ready" \
-        "Interactive 3D CAD" || \
+        "Interactive 3D CAD" \
+        "Prepare 3D CAD request" \
+        "Create a verifiable 3D CAD draft" || \
         die "Factory upstream web build is missing Codex-grade Shinrai agent UI markers"
       ;;
     container)
@@ -156,7 +159,9 @@ fi
         "Drawing reconstruction review" \
         "op-shinrai-tool" \
         "factory_auto_continuation" \
-        "Interactive 3D CAD" || \
+        "Interactive 3D CAD" \
+        "Prepare 3D CAD request" \
+        "Create a verifiable 3D CAD draft" || \
         die "Factory runtime is missing Codex-grade Shinrai agent UI markers"
       ;;
     *)
@@ -226,6 +231,7 @@ fi
 [[ -f "$CAD_REQUEST_ARTIFACT_BINDING_PATCH" ]] || die "Factory CAD request-artifact binding patch missing: $CAD_REQUEST_ARTIFACT_BINDING_PATCH"
 [[ -f "$INTERACTIVE_CAD_VIEWER_PATCH" ]] || die "Factory interactive CAD viewer patch missing: $INTERACTIVE_CAD_VIEWER_PATCH"
 [[ -f "$BILINGUAL_AGENT_SPACING_PATCH" ]] || die "Factory bilingual agent-spacing patch missing: $BILINGUAL_AGENT_SPACING_PATCH"
+[[ -f "$VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH" ]] || die "Factory visible text-to-CAD workspace patch missing: $VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH"
 [[ -f "$GROK_BUILD_SOURCE_REVISION" ]] || die "Factory Grok Build source revision missing: $GROK_BUILD_SOURCE_REVISION"
 [[ -f "$GROK_BUILD_CONFIG" ]] || die "Factory Grok Build config missing: $GROK_BUILD_CONFIG"
 [[ -f "$FACTORY_RUNTIME_ATTESTATION_TOOL" ]] || die "Factory runtime attestation tool missing: $FACTORY_RUNTIME_ATTESTATION_TOOL"
@@ -556,6 +562,8 @@ git -C "$build_context" apply --check "$INTERACTIVE_CAD_VIEWER_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$INTERACTIVE_CAD_VIEWER_PATCH"
 git -C "$build_context" apply --check "$BILINGUAL_AGENT_SPACING_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$BILINGUAL_AGENT_SPACING_PATCH"
+git -C "$build_context" apply --check "$VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH"
+git -C "$build_context" apply --whitespace=error-all "$VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 upstream_cache_args=(--no-cache)
@@ -721,6 +729,88 @@ factory_cad_networks="$(docker inspect shinrai-factory-cad-executor --format '{{
   die "Factory CAD executor must be attached only to its internal network: $factory_cad_networks"
 cadquery_version="$(docker exec shinrai-factory-cad-executor python3 -c 'import cadquery; print(cadquery.__version__)')"
 [[ "$cadquery_version" == "2.8.0" ]] || die "unexpected CadQuery version: $cadquery_version"
+cad_executor_image="$(docker inspect shinrai-factory-cad-executor --format '{{.Config.Image}}')"
+cad_validation_probe="$(docker run --rm --network none --read-only \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m \
+  --entrypoint python3 "$cad_executor_image" -c '
+import hashlib
+import importlib.metadata
+import os
+import sys
+from pathlib import Path
+
+vendor_root = Path("/opt/shinrai/vendor/text-to-cad-0.3.9")
+expected_vendor = {
+    "LICENSE": "c122f8e06704acaab9f2715b9940cdfdf1b35cf575088b4890970c6259027361",
+    "PROVENANCE.json": "5fac4477477093107f0ea2bc5c5dd2410767a4a767e745b6c9ae7e0999604b25",
+    "README-SHINRAI.md": "ba1d30a1ad2185a3bf6f16bb2912ab6cdfb5784a00dcdc53423c566773937f08",
+    "cadpy/__init__.py": "11766450b58e7a5c4f302d8b84358ece36efc18b019909b063a5a18d793c4a83",
+    "cadpy/glb_mesh_payload.py": "d443864fab858d2a46686eddcb4ac9c78790fc66a5e41bac0e074993f3c7e70d",
+    "cadpy/glb_topology.py": "b7c4abbfbff6867574a9033408e12fed7366af0039475e8a8dc45f70ee64a7ee",
+    "cadpy/metadata.py": "478e73ccf8c0ca4a5e7e673ba12beb7a8468b0501912dea40ae272241a730988",
+    "cadpy/selector_types.py": "6397931b98d9ab4e31d05a73351d7a722904fe0b1fa07125d4d277f6fb14e348",
+    "cadpy/step_hash.py": "d392a61382c5193bbb4ff032018b51d67928561209cc87d59539c5eb2d2f0763",
+    "cadpy/step_scene.py": "0e86b79094cb6c82ebfcbce5d1fffbd9d33a42d6559050b98378a19434b0b2aa",
+}
+actual_paths = sorted(str(path.relative_to(vendor_root)) for path in vendor_root.rglob("*") if path.is_file())
+assert actual_paths == sorted(expected_vendor)
+assert not any(path.is_symlink() for path in vendor_root.rglob("*"))
+for relative_path, digest in expected_vendor.items():
+    assert hashlib.sha256((vendor_root / relative_path).read_bytes()).hexdigest() == digest
+capsule_digest_input = b"".join(
+    relative_path.encode("utf-8") + b"\0" + expected_vendor[relative_path].encode("ascii") + b"\n"
+    for relative_path in sorted(expected_vendor)
+)
+assert hashlib.sha256(capsule_digest_input).hexdigest() == "5dbb2fab5bc320d5e4cf3bf0057a5f74447122e412a90d1c8dcc14bec1a2c7cb"
+assert sys.version_info[:3] == (3, 12, 13)
+assert importlib.metadata.version("cadquery") == "2.8.0"
+assert importlib.metadata.version("cadquery-ocp") == "7.9.3.1.1"
+assert os.environ["SHINRAI_CAD_RUNTIME_LOCK_SHA256"] == "sha256:2bb0ae915c31a558bc9797a46ddbb291f78bb452042d1219a1e5be3467c338dc"
+
+import server
+
+request = {
+    "schemaVersion": 1,
+    "units": "mm",
+    "partName": "release-probe",
+    "assumptions": [],
+    "evidence": [{"source": "deploy", "claim": "isolated release probe dimensions and holes"}],
+    "unresolvedDecisions": [],
+    "geometry": {
+        "kind": "sketch_extrude_v1",
+        "depth": 3,
+        "outer": {"kind": "rectangle", "width": 40, "height": 20},
+        "holes": [
+            {"x": -12, "y": 0, "diameter": 4},
+            {"x": 9, "y": 0, "diameter": 6},
+            {"x": 0, "y": 6, "diameter": 2},
+        ],
+    },
+}
+step, stl, preview, verification = server.build_cad(server.validate_request(request))
+validation = verification["shinraiCadValidation"]
+assert validation["engine"] == "Shinrai CAD"
+assert validation["validatorVersion"] == "0.3.9"
+assert validation["validatorCapsuleSha256"] == "sha256:5dbb2fab5bc320d5e4cf3bf0057a5f74447122e412a90d1c8dcc14bec1a2c7cb"
+assert validation["runtimeLockSha256"] == "sha256:2bb0ae915c31a558bc9797a46ddbb291f78bb452042d1219a1e5be3467c338dc"
+assert validation["mode"] == "read_only_step_round_trip"
+assert validation["solidCount"] == 1
+assert validation["boundingBoxMm"] == {"x": 40.0, "y": 20.0, "z": 3.0}
+assert validation["holeFeatures"] == [
+    {"x": -12.0, "y": 0.0, "radius": 2.0},
+    {"x": 0.0, "y": 6.0, "radius": 1.0},
+    {"x": 9.0, "y": 0.0, "radius": 3.0},
+]
+assert validation["stl"]["watertight"] is True
+assert validation["stl"]["consistentWinding"] is True
+assert validation["stl"]["connectedComponents"] == 1
+assert verification["artifactSha256"]["step"] == server.sha256(step)
+assert verification["artifactSha256"]["stl"] == server.sha256(stl)
+assert verification["artifactSha256"]["staticPreview"] == server.sha256(preview)
+print("Shinrai CAD 0.3.9 isolated STEP round-trip: PASS")
+')"
+[[ "$cad_validation_probe" == "Shinrai CAD 0.3.9 isolated STEP round-trip: PASS" ]] || \
+  die "Factory CAD isolated STEP validation probe failed: $cad_validation_probe"
 
 if docker exec shinrai-factory-open-design node -e '
   const timeout = AbortSignal.timeout(3000);

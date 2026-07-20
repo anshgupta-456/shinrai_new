@@ -71,6 +71,32 @@ test("Factory CAD writer validates the exact bounded request contract", () => {
   })), /visible holes cannot be excluded/u);
 });
 
+test("Factory CAD writer rejects non-simple profiles, edge-clipping circles, and colliding holes", () => {
+  const baseGeometry = { ...cadRequest().geometry, outer: { kind: "rectangle", width: 100, height: 60 }, holes: [] };
+
+  assert.throws(() => validateCadRequest(cadRequest({
+    geometry: {
+      ...baseGeometry,
+      outer: { kind: "polygon", points: [[-10, -10], [10, 10], [-10, 10], [10, -10]] },
+    },
+  })), /simple and non-self-intersecting/u);
+  assert.throws(() => validateCadRequest(cadRequest({
+    geometry: {
+      ...baseGeometry,
+      outer: { kind: "polygon", points: [[-10, -10], [10, -10], [10, -10], [10, 10], [-10, 10]] },
+    },
+  })), /simple and non-self-intersecting/u);
+  assert.throws(() => validateCadRequest(cadRequest({
+    geometry: { ...baseGeometry, holes: [{ x: 48, y: 0, diameter: 8 }] },
+  })), /does not fit inside/u);
+  assert.throws(() => validateCadRequest(cadRequest({
+    geometry: { ...baseGeometry, holes: [{ x: 0, y: 0, diameter: 10 }, { x: 8, y: 0, diameter: 10 }] },
+  })), /overlaps another hole/u);
+  assert.throws(() => validateCadRequest(cadRequest({
+    geometry: { ...baseGeometry, holes: [{ x: -5, y: 0, diameter: 10 }, { x: 5, y: 0, diameter: 10 }] },
+  })), /overlaps another hole/u);
+});
+
 test("Factory CAD writer atomically writes only the fixed project-local path", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "shinrai-factory-cad-mcp-"));
   const projects = join(root, "projects");

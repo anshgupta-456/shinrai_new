@@ -181,7 +181,6 @@ services:
     build:
       context: ./cad-executor
       dockerfile: Dockerfile
-      args: {CADQUERY_VERSION: 2.8.0}
     image: shinrai-factory-cad-executor:cadquery2.8.0
     container_name: shinrai-factory-cad-executor
     restart: unless-stopped
@@ -192,7 +191,7 @@ services:
       FACTORY_CAD_VERIFY_TOKEN: ${FACTORY_CAD_VERIFY_TOKEN:?set FACTORY_CAD_VERIFY_TOKEN}
       FACTORY_CAD_AUTH_VERIFY_URL: http://factory-auth-gateway:7461/cad-approval/verify
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=128m"]
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     mem_limit: ${FACTORY_CAD_MEM_LIMIT:-2g}

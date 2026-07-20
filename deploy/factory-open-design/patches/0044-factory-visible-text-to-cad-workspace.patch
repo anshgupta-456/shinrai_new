@@ -1,0 +1,1899 @@
+diff --git a/apps/daemon/src/factory-cad-routes.ts b/apps/daemon/src/factory-cad-routes.ts
+index caf9194..fbf9ccd 100644
+--- a/apps/daemon/src/factory-cad-routes.ts
++++ b/apps/daemon/src/factory-cad-routes.ts
+@@ -5,6 +5,14 @@ const CAD_REQUEST_PATH = '.factory/cad-request.json';
+ const EVIDENCE_PATHS = ['project-intake.json', '.factory/review-data.json', '.factory/evidence-ledger.md'] as const;
+ const MAX_CAD_BYTES = 64 * 1024 * 1024;
+ const MAX_PREVIEW_BYTES = 2 * 1024 * 1024;
++const CAD_VERIFICATION_SCHEMA_VERSION = 2;
++const CADQUERY_VERSION = '2.8.0';
++const SHINRAI_CAD_VALIDATOR_VERSION = '0.3.9';
++const SHINRAI_CAD_VALIDATOR_CAPSULE_SHA256 = 'sha256:5dbb2fab5bc320d5e4cf3bf0057a5f74447122e412a90d1c8dcc14bec1a2c7cb';
++const SHINRAI_CAD_RUNTIME_LOCK_SHA256 = 'sha256:2bb0ae915c31a558bc9797a46ddbb291f78bb452042d1219a1e5be3467c338dc';
++const SHINRAI_CAD_LEGAL_RECORD_ID = 'shinrai-cad-validator-0.3.9';
++const SHINRAI_CAD_LEGAL_RECORD_SHA256 = 'sha256:5fac4477477093107f0ea2bc5c5dd2410767a4a767e745b6c9ae7e0999604b25';
++const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
+ 
+ type ProjectRecord = { metadata?: Record<string, unknown> | null };
+ type ProjectFile = { buffer: Buffer };
+@@ -62,13 +70,340 @@ function inside(point: readonly [number, number], polygon: readonly [number, num
+   return result;
+ }
+ 
++function distanceToSegment(point: readonly [number, number], start: readonly [number, number], end: readonly [number, number]): number {
++  const dx = end[0] - start[0]; const dy = end[1] - start[1];
++  const lengthSquared = dx * dx + dy * dy;
++  if (lengthSquared <= 1e-18) return Math.hypot(point[0] - start[0], point[1] - start[1]);
++  const position = Math.max(0, Math.min(1, ((point[0] - start[0]) * dx + (point[1] - start[1]) * dy) / lengthSquared));
++  return Math.hypot(point[0] - (start[0] + position * dx), point[1] - (start[1] + position * dy));
++}
++
++function circleInside(center: readonly [number, number], radius: number, polygon: readonly [number, number][]): boolean {
++  return inside(center, polygon) && polygon.every((point, index) => (
++    distanceToSegment(center, polygon[index - 1] ?? polygon[polygon.length - 1]!, point) > radius + 1e-6
++  ));
++}
++
++function orientation(a: readonly [number, number], b: readonly [number, number], c: readonly [number, number]): number {
++  return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
++}
++
++function onSegment(a: readonly [number, number], b: readonly [number, number], point: readonly [number, number]): boolean {
++  return point[0] >= Math.min(a[0], b[0]) - 1e-9 && point[0] <= Math.max(a[0], b[0]) + 1e-9
++    && point[1] >= Math.min(a[1], b[1]) - 1e-9 && point[1] <= Math.max(a[1], b[1]) + 1e-9;
++}
++
++function segmentsIntersect(a: readonly [number, number], b: readonly [number, number], c: readonly [number, number], d: readonly [number, number]): boolean {
++  const values = [orientation(a, b, c), orientation(a, b, d), orientation(c, d, a), orientation(c, d, b)];
++  if (values[0]! * values[1]! < -1e-12 && values[2]! * values[3]! < -1e-12) return true;
++  return (Math.abs(values[0]!) <= 1e-9 && onSegment(a, b, c))
++    || (Math.abs(values[1]!) <= 1e-9 && onSegment(a, b, d))
++    || (Math.abs(values[2]!) <= 1e-9 && onSegment(c, d, a))
++    || (Math.abs(values[3]!) <= 1e-9 && onSegment(c, d, b));
++}
++
++function simplePolygon(polygon: readonly [number, number][]): boolean {
++  for (let left = 0; left < polygon.length; left += 1) {
++    const leftStart = polygon[left]!; const leftEnd = polygon[(left + 1) % polygon.length]!;
++    if (Math.hypot(leftStart[0] - leftEnd[0], leftStart[1] - leftEnd[1]) <= 1e-9) return false;
++    for (let right = left + 1; right < polygon.length; right += 1) {
++      if (right === left || right === (left + 1) % polygon.length || left === (right + 1) % polygon.length) continue;
++      if (segmentsIntersect(leftStart, leftEnd, polygon[right]!, polygon[(right + 1) % polygon.length]!)) return false;
++    }
++  }
++  return true;
++}
++
++function supportedInteger(value: unknown, name: string, minimum: number, maximum: number): number {
++  if (!Number.isSafeInteger(value) || (value as number) < minimum || (value as number) > maximum) {
++    throw new Error(`${name} must be a supported integer`);
++  }
++  return value as number;
++}
++
++function supportedText(value: unknown, name: string, maximum = 512): string {
++  if (typeof value !== 'string' || !value || value.length > maximum || /[\u0000-\u001f\u007f]/u.test(value)) {
++    throw new Error(`${name} is invalid`);
++  }
++  return value;
++}
++
++function boundedRequestText(value: unknown, name: string, maximum: number): string {
++  if (typeof value !== 'string' || !value.trim() || value.length > maximum || value.includes('\0')) {
++    throw new Error(`${name} must be a bounded non-empty string`);
++  }
++  return value.trim();
++}
++
++function sha256Value(value: unknown, name: string): string {
++  if (typeof value !== 'string' || !SHA256_PATTERN.test(value)) throw new Error(`${name} is invalid`);
++  return value;
++}
++
++function boundingBox(value: unknown, name: string): { x: number; y: number; z: number } {
++  if (!record(value)) throw new Error(`${name} is invalid`);
++  exactKeys(value, ['x', 'y', 'z'], name);
++  return {
++    x: finite(value.x, `${name}.x`, 0.000001, 10_000),
++    y: finite(value.y, `${name}.y`, 0.000001, 10_000),
++    z: finite(value.z, `${name}.z`, 0.000001, 10_000),
++  };
++}
++
++function boundingBoxesClose(left: { x: number; y: number; z: number }, right: { x: number; y: number; z: number }): boolean {
++  const tolerance = Math.max(0.0001, Math.max(right.x, right.y, right.z) * 0.000001);
++  return Math.abs(left.x - right.x) <= tolerance
++    && Math.abs(left.y - right.y) <= tolerance
++    && Math.abs(left.z - right.z) <= tolerance;
++}
++
++type CadHoleFeature = { x: number; y: number; radius: number };
++
++function holeFeatures(value: unknown, name: string): CadHoleFeature[] {
++  if (!Array.isArray(value) || value.length > 128) throw new Error(`${name} are invalid`);
++  const features = value.map((item, index) => {
++    if (!record(item)) throw new Error(`${name}[${index}] is invalid`);
++    exactKeys(item, ['x', 'y', 'radius'], `${name}[${index}]`);
++    return {
++      x: finite(item.x, `${name}[${index}].x`),
++      y: finite(item.y, `${name}[${index}].y`),
++      radius: finite(item.radius, `${name}[${index}].radius`, 0.005, 500),
++    };
++  });
++  for (let index = 1; index < features.length; index += 1) {
++    const previous = features[index - 1]!;
++    const current = features[index]!;
++    if (previous.x > current.x
++      || (previous.x === current.x && previous.y > current.y)
++      || (previous.x === current.x && previous.y === current.y && previous.radius >= current.radius)) {
++      throw new Error(`${name} must be unique and canonically ordered`);
++    }
++  }
++  return features;
++}
++
++function sameHoleFeatures(left: CadHoleFeature[], right: CadHoleFeature[]): boolean {
++  return left.length === right.length && left.every((item, index) => {
++    const candidate = right[index];
++    return candidate?.x === item.x && candidate.y === item.y && candidate.radius === item.radius;
++  });
++}
++
++function requestInvariantValidation(value: unknown): Record<string, unknown> {
++  if (!record(value)) throw new Error('CAD request invariant validation is invalid');
++  exactKeys(value, ['profileAreaMm2', 'materialAreaMm2', 'expectedVolumeMm3', 'holeFeatures'], 'CAD request invariant validation');
++  const profileAreaMm2 = finite(value.profileAreaMm2, 'CAD profile area', 0.000001, 100_000_000);
++  const materialAreaMm2 = finite(value.materialAreaMm2, 'CAD material area', 0.000001, 100_000_000);
++  const expectedVolumeMm3 = finite(value.expectedVolumeMm3, 'CAD expected volume', 0.000001, 1_000_000_000_000);
++  const features = holeFeatures(value.holeFeatures, 'CAD request hole features');
++  const calculatedMaterialArea = profileAreaMm2 - features.reduce((sum, feature) => sum + Math.PI * feature.radius ** 2, 0);
++  if (materialAreaMm2 > profileAreaMm2
++    || Math.abs(calculatedMaterialArea - materialAreaMm2) > Math.max(0.00001, profileAreaMm2 * 0.000001)) {
++    throw new Error('CAD material area does not match the admitted hole features');
++  }
++  return { profileAreaMm2, materialAreaMm2, expectedVolumeMm3, holeFeatures: features };
++}
++
++function semanticStlValidation(value: unknown): Record<string, unknown> {
++  if (!record(value)) throw new Error('CAD STL validation is invalid');
++  exactKeys(value, [
++    'format', 'stlSha256', 'nodeCount', 'triangleCount', 'connectedComponents',
++    'watertight', 'consistentWinding', 'volumeMm3', 'boundingBoxMm',
++  ], 'CAD STL validation');
++  if (value.format !== 'binary_stl' || value.connectedComponents !== 1
++    || value.watertight !== true || value.consistentWinding !== true) {
++    throw new Error('CAD STL topology validation is invalid');
++  }
++  return {
++    format: 'binary_stl',
++    stlSha256: sha256Value(value.stlSha256, 'CAD STL digest'),
++    nodeCount: supportedInteger(value.nodeCount, 'CAD STL node count', 4, 250_000),
++    triangleCount: supportedInteger(value.triangleCount, 'CAD STL triangle count', 4, 200_000),
++    connectedComponents: 1,
++    watertight: true,
++    consistentWinding: true,
++    volumeMm3: finite(value.volumeMm3, 'CAD STL volume', 0.000001, 1_000_000_000_000),
++    boundingBoxMm: boundingBox(value.boundingBoxMm, 'CAD STL bounding box'),
++  };
++}
++
++function shinraiCadValidation(value: unknown): Record<string, unknown> {
++  if (!record(value)) throw new Error('CAD STEP validation is invalid');
++  exactKeys(value, [
++    'engine', 'validatorVersion', 'validatorCapsuleSha256', 'runtimeLockSha256', 'legalRecordId',
++    'legalRecordSha256', 'mode', 'stepSha256', 'solidCount',
++    'volumeMm3', 'shapeCount', 'faceCount', 'edgeCount', 'holeFeatures', 'boundingBoxMm', 'stl',
++  ], 'CAD STEP validation');
++  if (value.engine !== 'Shinrai CAD'
++    || value.validatorVersion !== SHINRAI_CAD_VALIDATOR_VERSION
++    || value.validatorCapsuleSha256 !== SHINRAI_CAD_VALIDATOR_CAPSULE_SHA256
++    || value.runtimeLockSha256 !== SHINRAI_CAD_RUNTIME_LOCK_SHA256
++    || value.legalRecordId !== SHINRAI_CAD_LEGAL_RECORD_ID
++    || value.legalRecordSha256 !== SHINRAI_CAD_LEGAL_RECORD_SHA256
++    || value.mode !== 'read_only_step_round_trip') {
++    throw new Error('CAD STEP validation identity is invalid');
++  }
++  return {
++    engine: 'Shinrai CAD',
++    validatorVersion: SHINRAI_CAD_VALIDATOR_VERSION,
++    validatorCapsuleSha256: SHINRAI_CAD_VALIDATOR_CAPSULE_SHA256,
++    runtimeLockSha256: SHINRAI_CAD_RUNTIME_LOCK_SHA256,
++    legalRecordId: SHINRAI_CAD_LEGAL_RECORD_ID,
++    legalRecordSha256: SHINRAI_CAD_LEGAL_RECORD_SHA256,
++    mode: 'read_only_step_round_trip',
++    stepSha256: sha256Value(value.stepSha256, 'CAD STEP validation digest'),
++    solidCount: supportedInteger(value.solidCount, 'CAD STEP solid count', 1, 1),
++    volumeMm3: finite(value.volumeMm3, 'CAD STEP volume', 0.000001, 1_000_000_000_000),
++    shapeCount: supportedInteger(value.shapeCount, 'CAD STEP shape count', 1, 1_000_000),
++    faceCount: supportedInteger(value.faceCount, 'CAD STEP face count', 4, 1_000_000),
++    edgeCount: supportedInteger(value.edgeCount, 'CAD STEP edge count', 4, 2_000_000),
++    holeFeatures: holeFeatures(value.holeFeatures, 'CAD STEP hole features'),
++    boundingBoxMm: boundingBox(value.boundingBoxMm, 'CAD STEP bounding box'),
++    stl: semanticStlValidation(value.stl),
++  };
++}
++
++function artifactHashes(value: unknown): { step: string; stl: string; staticPreview: string } {
++  if (!record(value)) throw new Error('CAD artifact digests are invalid');
++  exactKeys(value, ['step', 'stl', 'staticPreview'], 'CAD artifact digests');
++  return {
++    step: sha256Value(value.step, 'STEP artifact digest'),
++    stl: sha256Value(value.stl, 'STL artifact digest'),
++    staticPreview: sha256Value(value.staticPreview, 'CAD preview digest'),
++  };
++}
++
++function validateNormalizedExecutorVerification(value: unknown): Record<string, unknown> {
++  if (!record(value)) throw new Error('CAD executor verification receipt is invalid');
++  exactKeys(value, [
++    'cadqueryVersion', 'volumeMm3', 'boundingBoxMm', 'throughHoleCount',
++    'requestInvariantValidation', 'shinraiCadValidation', 'artifactSha256', 'approvalId', 'operator',
++  ], 'CAD executor verification receipt');
++  if (value.cadqueryVersion !== CADQUERY_VERSION) throw new Error('CAD kernel version is invalid');
++  const volumeMm3 = finite(value.volumeMm3, 'CAD volume', 0.000001, 1_000_000_000_000);
++  const bounds = boundingBox(value.boundingBoxMm, 'CAD bounding box');
++  const invariants = requestInvariantValidation(value.requestInvariantValidation);
++  const validation = shinraiCadValidation(value.shinraiCadValidation);
++  const digests = artifactHashes(value.artifactSha256);
++  const count = supportedInteger(value.throughHoleCount, 'CAD through-hole count', 0, 128);
++  const invariantHoles = invariants.holeFeatures as CadHoleFeature[];
++  const stepHoles = validation.holeFeatures as CadHoleFeature[];
++  const stl = validation.stl as Record<string, unknown>;
++  if (Math.abs((validation.volumeMm3 as number) - volumeMm3) > Math.max(0.00001, volumeMm3 * 0.000001)
++    || !boundingBoxesClose(validation.boundingBoxMm as { x: number; y: number; z: number }, bounds)
++    || validation.stepSha256 !== digests.step
++    || invariants.expectedVolumeMm3 !== volumeMm3
++    || Math.abs((invariants.materialAreaMm2 as number) * bounds.z - volumeMm3) > Math.max(0.00001, volumeMm3 * 0.000001)
++    || count !== invariantHoles.length || !sameHoleFeatures(invariantHoles, stepHoles)
++    || stl.stlSha256 !== digests.stl
++    || !boundingBoxesClose(stl.boundingBoxMm as { x: number; y: number; z: number }, bounds)
++    || Math.abs((stl.volumeMm3 as number) - volumeMm3) > Math.max(0.01, volumeMm3 * 0.01)) {
++    throw new Error('CAD validation does not bind the admitted request and generated artifacts');
++  }
++  return {
++    cadqueryVersion: CADQUERY_VERSION,
++    volumeMm3,
++    boundingBoxMm: bounds,
++    throughHoleCount: count,
++    requestInvariantValidation: invariants,
++    shinraiCadValidation: validation,
++    artifactSha256: digests,
++    approvalId: supportedText(value.approvalId, 'CAD approval ID'),
++    operator: supportedText(value.operator, 'CAD operator'),
++  };
++}
++
++export function validateFactoryCadExecutorVerification(value: unknown): Record<string, unknown> {
++  if (!record(value)) throw new Error('CAD executor verification receipt is invalid');
++  exactKeys(value, [
++    'cadqueryVersion', 'volumeMm3', 'boundingBoxMm', 'throughHoleCount',
++    'requestInvariantValidation', 'shinraiCadValidation', 'artifactSha256', 'approvalId', 'operator',
++  ], 'CAD executor verification receipt');
++  return validateNormalizedExecutorVerification(value);
++}
++
++function validateStepArtifact(step: Buffer): { sha256: string; byteLength: number } {
++  if (step.length <= 12 || step.length > MAX_CAD_BYTES || !step.subarray(0, 12).equals(Buffer.from('ISO-10303-21'))) {
++    throw new Error('STEP payload is invalid');
++  }
++  return { sha256: hash(step), byteLength: step.length };
++}
++
++function validateStlArtifact(stl: Buffer): { format: 'binary_stl'; triangleCount: number; byteLength: number; sha256: string } {
++  if (stl.length < 284 || stl.length > MAX_CAD_BYTES) throw new Error('STL payload is invalid');
++  const triangleCount = stl.readUInt32LE(80);
++  if (triangleCount < 4 || triangleCount > 200_000 || 84 + triangleCount * 50 !== stl.length) throw new Error('STL payload is invalid');
++  return { format: 'binary_stl', triangleCount, byteLength: stl.length, sha256: hash(stl) };
++}
++
++function validateCadPreviewArtifact(preview: Buffer): { sha256: string; byteLength: number } {
++  if (!preview.length || preview.length > MAX_PREVIEW_BYTES) throw new Error('CAD preview is oversized');
++  const source = preview.toString('utf8');
++  if (!source.startsWith('<svg ') || !source.includes('data-shinrai-cad-preview="1"')
++    || /<\/?(?:script|foreignObject)\b|\son\w+\s*=|\s(?:href|xlink:href)\s*=/iu.test(source)) {
++    throw new Error('CAD preview is invalid');
++  }
++  return { sha256: hash(preview), byteLength: preview.length };
++}
++
++function validateGeneratedAt(value: unknown): string {
++  if (typeof value !== 'string' || !value) throw new Error('CAD generation timestamp is invalid');
++  const timestamp = Date.parse(value);
++  if (!Number.isFinite(timestamp) || new Date(timestamp).toISOString() !== value) throw new Error('CAD generation timestamp is invalid');
++  return value;
++}
++
++function validateStoredFactoryCadVerification(value: unknown): Record<string, unknown> {
++  if (!record(value)) throw new Error('CAD verification receipt is invalid');
++  exactKeys(value, [
++    'cadqueryVersion', 'volumeMm3', 'boundingBoxMm', 'throughHoleCount', 'requestInvariantValidation',
++    'shinraiCadValidation', 'artifactSha256', 'approvalId', 'operator', 'schemaVersion', 'status',
++    'manufacturingExport', 'generatedAt', 'requestSha256', 'evidenceSha256',
++  ], 'CAD verification receipt');
++  if (value.schemaVersion !== CAD_VERIFICATION_SCHEMA_VERSION
++    || value.status !== 'draft_non_manufacturing'
++    || value.manufacturingExport !== 'blocked') {
++    throw new Error('CAD verification boundary is invalid');
++  }
++  return {
++    ...validateNormalizedExecutorVerification({
++      cadqueryVersion: value.cadqueryVersion,
++      volumeMm3: value.volumeMm3,
++      boundingBoxMm: value.boundingBoxMm,
++      throughHoleCount: value.throughHoleCount,
++      requestInvariantValidation: value.requestInvariantValidation,
++      shinraiCadValidation: value.shinraiCadValidation,
++      artifactSha256: value.artifactSha256,
++      approvalId: value.approvalId,
++      operator: value.operator,
++    }),
++    schemaVersion: CAD_VERIFICATION_SCHEMA_VERSION,
++    status: 'draft_non_manufacturing',
++    manufacturingExport: 'blocked',
++    generatedAt: validateGeneratedAt(value.generatedAt),
++    requestSha256: sha256Value(value.requestSha256, 'CAD request digest'),
++    evidenceSha256: sha256Value(value.evidenceSha256, 'CAD evidence digest'),
++  };
++}
++
+ export function validateFactoryCadRequest(value: unknown): Record<string, unknown> {
+   if (!record(value)) throw new Error('CAD request must be an object');
+   exactKeys(value, ['schemaVersion', 'units', 'partName', 'geometry', 'evidence', 'assumptions', 'unresolvedDecisions'], 'CAD request');
+   if (value.schemaVersion !== 1 || value.units !== 'mm') throw new Error('CAD request must use schemaVersion 1 and millimetres');
+-  if (typeof value.partName !== 'string' || !value.partName.trim() || value.partName.length > 120) throw new Error('CAD request partName is invalid');
+-  if (!Array.isArray(value.evidence) || !value.evidence.length || value.evidence.some((item) => !record(item) || typeof item.source !== 'string' || !item.source || typeof item.claim !== 'string' || !item.claim)) throw new Error('CAD request evidence is invalid');
+-  if (!Array.isArray(value.assumptions) || value.assumptions.some((item) => typeof item !== 'string' || !item)) throw new Error('CAD request assumptions are invalid');
++  value.partName = boundedRequestText(value.partName, 'CAD request partName', 120);
++  if (!Array.isArray(value.evidence) || !value.evidence.length || value.evidence.length > 32) throw new Error('CAD request evidence must contain 1..32 references');
++  for (const [index, item] of value.evidence.entries()) {
++    if (!record(item)) throw new Error(`CAD request evidence[${index}] must be an object`);
++    exactKeys(item, ['source', 'claim'], `CAD request evidence[${index}]`);
++    item.source = boundedRequestText(item.source, `CAD request evidence[${index}].source`, 512);
++    item.claim = boundedRequestText(item.claim, `CAD request evidence[${index}].claim`, 2_048);
++  }
++  if (!Array.isArray(value.assumptions) || value.assumptions.length > 32) throw new Error('CAD request assumptions must contain at most 32 strings');
++  const assumptions = value.assumptions.map((item, index) => boundedRequestText(item, `CAD request assumptions[${index}]`, 2_048));
++  value.assumptions = assumptions;
++  if (assumptions.some((item) => /(?:exclude|omit|ignore|除外)[^\n]{0,80}(?:holes?|穴|孔|キリ)|(?:holes?|穴|孔|キリ)[^\n]{0,80}(?:exclude|omit|ignore|除外)/iu.test(item))) {
++    throw new Error('visible holes cannot be excluded from an accepted CAD request');
++  }
+   if (!Array.isArray(value.unresolvedDecisions) || value.unresolvedDecisions.length) throw new Error('CAD request unresolvedDecisions must be empty');
+   if (!record(value.geometry)) throw new Error('CAD request geometry is invalid');
+   exactKeys(value.geometry, ['kind', 'depth', 'outer', 'holes'], 'CAD request geometry');
+@@ -90,16 +425,22 @@ export function validateFactoryCadRequest(value: unknown): Record<string, unknow
+       const next = polygon[(index + 1) % polygon.length]!;
+       return sum + point[0] * next[1] - next[0] * point[1];
+     }, 0)) / 2;
++    if (!simplePolygon(polygon)) throw new Error('CAD request polygon must be simple and non-self-intersecting');
+     if (area < 0.0001) throw new Error('CAD request polygon area is zero');
+   } else {
+     throw new Error('CAD request outer profile kind is unsupported');
+   }
+   if (!Array.isArray(value.geometry.holes) || value.geometry.holes.length > 128) throw new Error('CAD request holes are invalid');
++  const acceptedHoles: Array<{ x: number; y: number; diameter: number }> = [];
+   for (const hole of value.geometry.holes) {
+     if (!record(hole)) throw new Error('CAD request hole is invalid');
+     exactKeys(hole, ['x', 'y', 'diameter'], 'CAD request hole');
+-    const x = finite(hole.x, 'hole.x'); const y = finite(hole.y, 'hole.y'); finite(hole.diameter, 'hole.diameter', 0.01, 1000);
+-    if (!inside([x, y], polygon)) throw new Error('CAD request hole centre is outside the outer profile');
++    const x = finite(hole.x, 'hole.x'); const y = finite(hole.y, 'hole.y'); const diameter = finite(hole.diameter, 'hole.diameter', 0.01, 1000);
++    if (!circleInside([x, y], diameter / 2, polygon)) throw new Error('CAD request hole does not fit inside the outer profile');
++    if (acceptedHoles.some((previous) => Math.hypot(x - previous.x, y - previous.y) <= (diameter + previous.diameter) / 2 + 1e-6)) {
++      throw new Error('CAD request holes overlap');
++    }
++    acceptedHoles.push({ x, y, diameter });
+   }
+   return value;
+ }
+@@ -117,22 +458,51 @@ function decodeArtifact(value: unknown, name: string): Buffer {
+ 
+ function decodeCadPreview(value: unknown): Buffer {
+   const preview = decodeArtifact(value, 'CAD preview');
+-  if (preview.length > MAX_PREVIEW_BYTES) throw new Error('CAD preview is oversized');
+-  const source = preview.toString('utf8');
+-  if (!source.startsWith('<svg ') || !source.includes('data-shinrai-cad-preview="1"')
+-    || /<\/?(?:script|foreignObject)\b|\son\w+\s*=|\s(?:href|xlink:href)\s*=/iu.test(source)) {
+-    throw new Error('CAD preview is invalid');
+-  }
++  validateCadPreviewArtifact(preview);
+   return preview;
+ }
+ 
++export function buildFactoryCadVerification(
++  executorValue: unknown,
++  artifacts: { step: Buffer; stl: Buffer; preview: Buffer },
++  challenge: { requestSha256: string; evidenceSha256: string },
++  generatedAt: string,
++): Record<string, unknown> {
++  const executor = validateFactoryCadExecutorVerification(executorValue);
++  const step = validateStepArtifact(artifacts.step);
++  const stl = validateStlArtifact(artifacts.stl);
++  const preview = validateCadPreviewArtifact(artifacts.preview);
++  if (artifacts.step.length + artifacts.stl.length + artifacts.preview.length > MAX_CAD_BYTES) {
++    throw new Error('combined CAD artifacts are oversized');
++  }
++  const digests = executor.artifactSha256 as { step: string; stl: string; staticPreview: string };
++  const stepValidation = executor.shinraiCadValidation as Record<string, unknown>;
++  const semanticStl = stepValidation.stl as Record<string, unknown>;
++  if (digests.step !== step.sha256 || digests.stl !== stl.sha256 || digests.staticPreview !== preview.sha256
++    || stepValidation.stepSha256 !== step.sha256
++    || semanticStl.stlSha256 !== stl.sha256
++    || semanticStl.triangleCount !== stl.triangleCount) {
++    throw new Error('CAD executor artifact digests do not match the decoded artifacts');
++  }
++  return {
++    ...executor,
++    schemaVersion: CAD_VERIFICATION_SCHEMA_VERSION,
++    status: 'draft_non_manufacturing',
++    manufacturingExport: 'blocked',
++    generatedAt: validateGeneratedAt(generatedAt),
++    requestSha256: sha256Value(challenge.requestSha256, 'CAD request digest'),
++    evidenceSha256: sha256Value(challenge.evidenceSha256, 'CAD evidence digest'),
++  };
++}
++
+ export async function buildFactoryCadChallenge(projectId: string, options: FactoryCadRouteOptions) {
+   const project = options.getProject(projectId);
+   if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+   try {
+     const requestFile = await options.readFile(projectId, CAD_REQUEST_PATH, project.metadata);
+     const request = validateFactoryCadRequest(JSON.parse(requestFile.buffer.toString('utf8')));
+-    const requestSha256 = hash(canonical(request));
++    const requestCanonical = Buffer.from(canonical(request), 'utf8');
++    const requestSha256 = hash(requestCanonical);
+     const evidence = [];
+     for (const path of EVIDENCE_PATHS) {
+       const file = await options.readFile(projectId, path, project.metadata);
+@@ -142,6 +512,7 @@ export async function buildFactoryCadChallenge(projectId: string, options: Facto
+       projectId,
+       request,
+       requestSha256,
++      requestCanonicalBase64: requestCanonical.toString('base64'),
+       evidenceSha256: hash(canonical(evidence)),
+       evidence,
+     };
+@@ -151,6 +522,23 @@ export async function buildFactoryCadChallenge(projectId: string, options: Facto
+   }
+ }
+ 
++export function buildFactoryCadExecutorRequest(
++  challenge: Awaited<ReturnType<typeof buildFactoryCadChallenge>>,
++  approvalToken: string,
++): Record<string, unknown> {
++  const requestCanonical = decodeArtifact(challenge.requestCanonicalBase64, 'canonical CAD request');
++  if (hash(requestCanonical) !== challenge.requestSha256) throw new Error('canonical CAD request digest mismatch');
++  return { ...challenge, approvalToken };
++}
++
++export function publicFactoryCadChallenge(
++  challenge: Awaited<ReturnType<typeof buildFactoryCadChallenge>>,
++  verificationCurrent: boolean,
++): Record<string, unknown> {
++  const { requestCanonicalBase64: _executorOnly, ...publicChallenge } = challenge;
++  return { ...publicChallenge, verificationCurrent };
++}
++
+ export async function hasCurrentFactoryCadVerification(
+   projectId: string,
+   challenge: Awaited<ReturnType<typeof buildFactoryCadChallenge>>,
+@@ -160,13 +548,27 @@ export async function hasCurrentFactoryCadVerification(
+   if (!project) return false;
+   try {
+     const verificationFile = await options.readFile(projectId, '04-cad/verification.json', project.metadata);
+-    const verification = JSON.parse(verificationFile.buffer.toString('utf8')) as unknown;
+-    return record(verification)
+-      && verification.schemaVersion === 1
+-      && verification.status === 'draft_non_manufacturing'
+-      && verification.manufacturingExport === 'blocked'
+-      && verification.requestSha256 === challenge.requestSha256
+-      && verification.evidenceSha256 === challenge.evidenceSha256;
++    const verification = validateStoredFactoryCadVerification(JSON.parse(verificationFile.buffer.toString('utf8')));
++    if (verification.requestSha256 !== challenge.requestSha256 || verification.evidenceSha256 !== challenge.evidenceSha256) return false;
++    const [stepFile, stlFile, previewFile] = await Promise.all([
++      options.readFile(projectId, '04-cad/model.step', project.metadata),
++      options.readFile(projectId, '04-cad/model.stl', project.metadata),
++      options.readFile(projectId, '04-cad/model-preview.svg', project.metadata),
++    ]);
++    const step = validateStepArtifact(stepFile.buffer);
++    const stl = validateStlArtifact(stlFile.buffer);
++    const preview = validateCadPreviewArtifact(previewFile.buffer);
++    if (stepFile.buffer.length + stlFile.buffer.length + previewFile.buffer.length > MAX_CAD_BYTES) return false;
++    const digests = verification.artifactSha256 as { step: string; stl: string; staticPreview: string };
++    const recordedStep = verification.shinraiCadValidation as Record<string, unknown>;
++    const recordedStl = recordedStep.stl as Record<string, unknown>;
++    return digests.step === step.sha256
++      && digests.stl === stl.sha256
++      && digests.staticPreview === preview.sha256
++      && recordedStep.stepSha256 === step.sha256
++      && recordedStl.format === stl.format
++      && recordedStl.triangleCount === stl.triangleCount
++      && recordedStl.stlSha256 === stl.sha256;
+   } catch {
+     return false;
+   }
+@@ -176,10 +578,10 @@ export function registerFactoryCadRoutes(app: Express, options: FactoryCadRouteO
+   app.get('/api/factory/cad/projects/:id/challenge', async (req, res) => {
+     try {
+       const challenge = await buildFactoryCadChallenge(req.params.id, options);
+-      res.json({
+-        ...challenge,
+-        verificationCurrent: await hasCurrentFactoryCadVerification(req.params.id, challenge, options),
+-      });
++      res.json(publicFactoryCadChallenge(
++        challenge,
++        await hasCurrentFactoryCadVerification(req.params.id, challenge, options),
++      ));
+     } catch (error) {
+       res.status((error as { status?: number }).status ?? 500).json({ error: (error as Error).message });
+     }
+@@ -193,10 +595,11 @@ export function registerFactoryCadRoutes(app: Express, options: FactoryCadRouteO
+         throw Object.assign(new Error('approval token is required'), { status: 422 });
+       }
+       const challenge = await buildFactoryCadChallenge(req.params.id, options);
++      const executorRequest = buildFactoryCadExecutorRequest(challenge, approvalToken);
+       const response = await fetch(`${options.cadBaseUrl.replace(/\/$/u, '')}/v1/generate`, {
+         method: 'POST',
+         headers: { 'Content-Type': 'application/json', 'X-Shinrai-CAD-Executor': options.executorToken },
+-        body: JSON.stringify({ ...challenge, approvalToken }),
++        body: JSON.stringify(executorRequest),
+         signal: AbortSignal.timeout(120_000),
+       });
+       const payload = await response.json().catch(() => null) as Record<string, unknown> | null;
+@@ -206,19 +609,15 @@ export function registerFactoryCadRoutes(app: Express, options: FactoryCadRouteO
+       const step = decodeArtifact(payload.stepBase64, 'STEP');
+       const stl = decodeArtifact(payload.stlBase64, 'STL');
+       const preview = decodeCadPreview(payload.previewSvgBase64);
+-      if (!step.subarray(0, 12).equals(Buffer.from('ISO-10303-21'))) throw new Error('STEP payload is invalid');
+       const project = options.getProject(req.params.id);
+       if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+       const generatedAt = new Date().toISOString();
+-      const verification = {
+-        schemaVersion: 1,
+-        status: 'draft_non_manufacturing',
+-        manufacturingExport: 'blocked',
+-        generatedAt,
+-        requestSha256: challenge.requestSha256,
+-        evidenceSha256: challenge.evidenceSha256,
+-        ...(typeof payload.verification === 'object' && payload.verification ? payload.verification : {}),
+-      };
++      let verification: Record<string, unknown>;
++      try {
++        verification = buildFactoryCadVerification(payload.verification, { step, stl, preview }, challenge, generatedAt);
++      } catch {
++        throw Object.assign(new Error('CAD executor verification receipt is invalid'), { status: 502 });
++      }
+       await options.writeFile(req.params.id, '04-cad/model.step', step, project.metadata);
+       await options.writeFile(req.params.id, '04-cad/model.stl', stl, project.metadata);
+       await options.writeFile(req.params.id, '04-cad/model-preview.svg', preview, project.metadata);
+@@ -229,34 +628,4 @@ export function registerFactoryCadRoutes(app: Express, options: FactoryCadRouteO
+     }
+   });
+ 
+-  app.post('/api/factory/cad/projects/:id/preview', async (req, res) => {
+-    try {
+-      if (!options.executorToken) throw Object.assign(new Error('CAD executor is not configured'), { status: 503 });
+-      const challenge = await buildFactoryCadChallenge(req.params.id, options);
+-      const project = options.getProject(req.params.id);
+-      if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
+-      const verificationFile = await options.readFile(req.params.id, '04-cad/verification.json', project.metadata);
+-      const verification = JSON.parse(verificationFile.buffer.toString('utf8')) as Record<string, unknown>;
+-      if (verification.status !== 'draft_non_manufacturing'
+-        || verification.requestSha256 !== challenge.requestSha256
+-        || verification.evidenceSha256 !== challenge.evidenceSha256) {
+-        throw Object.assign(new Error('verified CAD preview is unavailable'), { status: 409 });
+-      }
+-      const response = await fetch(`${options.cadBaseUrl.replace(/\/$/u, '')}/v1/preview`, {
+-        method: 'POST',
+-        headers: { 'Content-Type': 'application/json', 'X-Shinrai-CAD-Executor': options.executorToken },
+-        body: JSON.stringify({ request: challenge.request, requestSha256: challenge.requestSha256 }),
+-        signal: AbortSignal.timeout(120_000),
+-      });
+-      const payload = await response.json().catch(() => null) as Record<string, unknown> | null;
+-      if (!response.ok || !payload) {
+-        throw Object.assign(new Error(typeof payload?.error === 'string' ? payload.error : 'CAD preview generation failed'), { status: response.status || 502 });
+-      }
+-      const preview = decodeCadPreview(payload.previewSvgBase64);
+-      await options.writeFile(req.params.id, '04-cad/model-preview.svg', preview, project.metadata);
+-      res.status(201).json({ ok: true, file: '04-cad/model-preview.svg' });
+-    } catch (error) {
+-      res.status((error as { status?: number }).status ?? 500).json({ error: (error as Error).message });
+-    }
+-  });
+ }
+diff --git a/apps/daemon/tests/factory-cad-routes.test.ts b/apps/daemon/tests/factory-cad-routes.test.ts
+index 6aa907f..596e44b 100644
+--- a/apps/daemon/tests/factory-cad-routes.test.ts
++++ b/apps/daemon/tests/factory-cad-routes.test.ts
+@@ -1,7 +1,122 @@
++import { createHash } from 'node:crypto';
++import express from 'express';
+ import { describe, expect, it } from 'vitest';
+-import { buildFactoryCadChallenge, hasCurrentFactoryCadVerification } from '../src/factory-cad-routes.js';
++import {
++  buildFactoryCadChallenge,
++  buildFactoryCadExecutorRequest,
++  buildFactoryCadVerification,
++  hasCurrentFactoryCadVerification,
++  publicFactoryCadChallenge,
++  registerFactoryCadRoutes,
++  validateFactoryCadExecutorVerification,
++  validateFactoryCadRequest,
++} from '../src/factory-cad-routes.js';
++
++function digest(value: Buffer): string {
++  return createHash('sha256').update(value).digest('hex');
++}
++
++function binaryStl(triangleCount = 4): Buffer {
++  const stl = Buffer.alloc(84 + triangleCount * 50);
++  stl.write('SHINRAI CAD', 0, 'ascii');
++  stl.writeUInt32LE(triangleCount, 80);
++  return stl;
++}
++
++function cadArtifacts() {
++  return {
++    step: Buffer.from('ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n'),
++    stl: binaryStl(),
++    preview: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" data-shinrai-cad-preview="1"></svg>'),
++  };
++}
++
++function executorVerification(artifacts: ReturnType<typeof cadArtifacts>) {
++  const bounds = { x: 100, y: 60, z: 3 };
++  const volumeMm3 = 17_698.407105;
++  const holeFeatureList = [{ x: -30, y: 0, radius: 4 }, { x: 30, y: 0, radius: 4 }];
++  const hashes = {
++    step: digest(artifacts.step),
++    stl: digest(artifacts.stl),
++    staticPreview: digest(artifacts.preview),
++  };
++  return {
++    cadqueryVersion: '2.8.0',
++    volumeMm3,
++    boundingBoxMm: bounds,
++    throughHoleCount: 2,
++    requestInvariantValidation: {
++      profileAreaMm2: 6000,
++      materialAreaMm2: 5899.469035,
++      expectedVolumeMm3: volumeMm3,
++      holeFeatures: holeFeatureList,
++    },
++    shinraiCadValidation: {
++      engine: 'Shinrai CAD', validatorVersion: '0.3.9',
++      validatorCapsuleSha256: 'sha256:5dbb2fab5bc320d5e4cf3bf0057a5f74447122e412a90d1c8dcc14bec1a2c7cb',
++      runtimeLockSha256: 'sha256:2bb0ae915c31a558bc9797a46ddbb291f78bb452042d1219a1e5be3467c338dc',
++      legalRecordId: 'shinrai-cad-validator-0.3.9',
++      legalRecordSha256: 'sha256:5fac4477477093107f0ea2bc5c5dd2410767a4a767e745b6c9ae7e0999604b25',
++      mode: 'read_only_step_round_trip', stepSha256: hashes.step, solidCount: 1, volumeMm3,
++      shapeCount: 1, faceCount: 8, edgeCount: 18, holeFeatures: holeFeatureList, boundingBoxMm: bounds,
++      stl: {
++        format: 'binary_stl', stlSha256: hashes.stl, nodeCount: 8,
++        triangleCount: artifacts.stl.readUInt32LE(80), connectedComponents: 1,
++        watertight: true, consistentWinding: true, volumeMm3, boundingBoxMm: bounds,
++      },
++    },
++    artifactSha256: hashes,
++    approvalId: 'approval-1',
++    operator: 'operator@example.test',
++  };
++}
++
++function persistedVerification(
++  artifacts: ReturnType<typeof cadArtifacts>,
++  requestSha256: string,
++  evidenceSha256: string,
++) {
++  return buildFactoryCadVerification(
++    executorVerification(artifacts),
++    artifacts,
++    { requestSha256, evidenceSha256 },
++    '2026-07-21T00:00:00.000Z',
++  );
++}
+ 
+ describe('Factory CAD challenge', () => {
++  it('rejects self-intersecting profiles, edge-clipping holes, and overlapping holes', () => {
++    const base = {
++      schemaVersion: 1, units: 'mm', partName: 'unsafe plate',
++      geometry: { kind: 'sketch_extrude_v1', depth: 3, outer: { kind: 'rectangle', width: 100, height: 60 }, holes: [] as Array<Record<string, number>> },
++      evidence: [{ source: 'Page 1', claim: 'bounded plate' }], assumptions: [], unresolvedDecisions: [],
++    };
++    expect(() => validateFactoryCadRequest({
++      ...base,
++      geometry: { ...base.geometry, outer: { kind: 'polygon', points: [[-10, -10], [10, 10], [-10, 10], [10, -10]] } },
++    })).toThrow(/non-self-intersecting/u);
++    expect(() => validateFactoryCadRequest({
++      ...base,
++      geometry: { ...base.geometry, holes: [{ x: 48, y: 0, diameter: 8 }] },
++    })).toThrow(/does not fit/u);
++    expect(() => validateFactoryCadRequest({
++      ...base,
++      geometry: { ...base.geometry, holes: [{ x: 0, y: 0, diameter: 10 }, { x: 8, y: 0, diameter: 10 }] },
++    })).toThrow(/overlap/u);
++    expect(() => validateFactoryCadRequest({
++      ...base,
++      assumptions: ['Exclude the two visible holes because their centres are unclear'],
++    })).toThrow(/visible holes cannot be excluded/u);
++    expect(() => validateFactoryCadRequest({
++      ...base,
++      evidence: [{ source: 'Page 1', claim: 'bounded plate', injected: true }],
++    })).toThrow(/unsupported fields/u);
++    expect(() => validateFactoryCadRequest({
++      ...base,
++      assumptions: Array.from({ length: 33 }, (_, index) => `assumption ${index}`),
++    })).toThrow(/at most 32/u);
++  });
++
+   it('binds the genius request and every required evidence artifact', async () => {
+     const files = new Map([
+       ['.factory/cad-request.json', Buffer.from(JSON.stringify({
+@@ -31,7 +146,42 @@ describe('Factory CAD challenge', () => {
+     expect(first.evidence).toHaveLength(3);
+   });
+ 
+-  it('fails closed when a required artifact is missing', async () => {
++  it('publishes exact canonical request bytes for cross-runtime hashing', async () => {
++    const requestJson = '{"schemaVersion":1,"units":"mm","partName":"軸受台 Δ","geometry":{"kind":"sketch_extrude_v1","depth":3,"outer":{"kind":"polygon","points":[[-0,-0],[100,1e-7],[100,50],[1e-6,50]]},"holes":[]},"evidence":[{"source":"ページ一","claim":"寸法 Δ"}],"assumptions":[],"unresolvedDecisions":[]}';
++    const files = new Map([
++      ['.factory/cad-request.json', Buffer.from(requestJson)],
++      ['project-intake.json', Buffer.from('intake')],
++      ['.factory/review-data.json', Buffer.from('review')],
++      ['.factory/evidence-ledger.md', Buffer.from('evidence')],
++    ]);
++    const challenge = await buildFactoryCadChallenge('project-canonical', {
++      cadBaseUrl: 'http://cad', executorToken: 'token', getProject: () => ({}),
++      readFile: async (_projectId: string, path: string) => ({ buffer: files.get(path)! }),
++      writeFile: async () => undefined,
++    });
++    expect(challenge.requestCanonicalBase64).toBe('eyJhc3N1bXB0aW9ucyI6W10sImV2aWRlbmNlIjpbeyJjbGFpbSI6IuWvuOazlSDOlCIsInNvdXJjZSI6IuODmuODvOOCuOS4gCJ9XSwiZ2VvbWV0cnkiOnsiZGVwdGgiOjMsImhvbGVzIjpbXSwia2luZCI6InNrZXRjaF9leHRydWRlX3YxIiwib3V0ZXIiOnsia2luZCI6InBvbHlnb24iLCJwb2ludHMiOltbMCwwXSxbMTAwLDFlLTddLFsxMDAsNTBdLFswLjAwMDAwMSw1MF1dfX0sInBhcnROYW1lIjoi6Lu45Y+X5Y+wIM6UIiwic2NoZW1hVmVyc2lvbiI6MSwidW5pdHMiOiJtbSIsInVucmVzb2x2ZWREZWNpc2lvbnMiOltdfQ==');
++    expect(challenge.requestSha256).toBe('204d96893d532fe5fc3a62a3e05e5c721907a78f3bc7afdda027110b8cef162f');
++    expect(digest(Buffer.from(challenge.requestCanonicalBase64, 'base64'))).toBe(challenge.requestSha256);
++    expect(buildFactoryCadExecutorRequest(challenge, 'approval-token')).toMatchObject({
++      requestCanonicalBase64: challenge.requestCanonicalBase64,
++      requestSha256: challenge.requestSha256,
++      approvalToken: 'approval-token',
++    });
++    expect(() => buildFactoryCadExecutorRequest({ ...challenge, requestSha256: '0'.repeat(64) }, 'approval-token'))
++      .toThrow(/canonical CAD request digest mismatch/u);
++    expect(publicFactoryCadChallenge(challenge, false)).not.toHaveProperty('requestCanonicalBase64');
++  });
++
++  it('fails closed when a required artifact is missing and retires the legacy preview route', async () => {
++    const app = express();
++    registerFactoryCadRoutes(app, {
++      cadBaseUrl: 'http://cad', executorToken: 'token', getProject: () => ({}),
++      readFile: async () => { throw new Error('missing'); }, writeFile: async () => undefined,
++    });
++    const paths = (app as unknown as { router: { stack: Array<{ route?: { path?: string } }> } })
++      .router.stack.map((layer) => layer.route?.path).filter(Boolean);
++    expect(paths).toContain('/api/factory/cad/projects/:id/generate');
++    expect(paths).not.toContain('/api/factory/cad/projects/:id/preview');
+     await expect(buildFactoryCadChallenge('project-1', {
+       cadBaseUrl: 'http://cad', executorToken: 'token', getProject: () => ({}),
+       readFile: async () => { throw new Error('missing'); }, writeFile: async () => undefined,
+@@ -52,7 +202,84 @@ describe('Factory CAD challenge', () => {
+     })).rejects.toMatchObject({ status: 409 });
+   });
+ 
+-  it('treats a prior CAD artifact as current only when both request and evidence hashes still match', async () => {
++  it('normalizes only the exact 0.3.9 executor receipt and pins immutable release fields last', () => {
++    const artifacts = cadArtifacts();
++    const requestSha256 = 'a'.repeat(64);
++    const evidenceSha256 = 'b'.repeat(64);
++    const verification = persistedVerification(artifacts, requestSha256, evidenceSha256);
++    expect(verification).toMatchObject({
++      schemaVersion: 2,
++      cadqueryVersion: '2.8.0',
++      status: 'draft_non_manufacturing',
++      manufacturingExport: 'blocked',
++      requestSha256,
++      evidenceSha256,
++      shinraiCadValidation: {
++        engine: 'Shinrai CAD', validatorVersion: '0.3.9',
++        validatorCapsuleSha256: 'sha256:5dbb2fab5bc320d5e4cf3bf0057a5f74447122e412a90d1c8dcc14bec1a2c7cb',
++        runtimeLockSha256: 'sha256:2bb0ae915c31a558bc9797a46ddbb291f78bb452042d1219a1e5be3467c338dc',
++        legalRecordId: 'shinrai-cad-validator-0.3.9',
++        legalRecordSha256: 'sha256:5fac4477477093107f0ea2bc5c5dd2410767a4a767e745b6c9ae7e0999604b25',
++        solidCount: 1,
++        holeFeatures: [{ x: -30, y: 0, radius: 4 }, { x: 30, y: 0, radius: 4 }],
++        stl: {
++          format: 'binary_stl', triangleCount: 4, connectedComponents: 1,
++          watertight: true, consistentWinding: true, stlSha256: digest(artifacts.stl),
++        },
++      },
++      requestInvariantValidation: {
++        profileAreaMm2: 6000, materialAreaMm2: 5899.469035,
++        expectedVolumeMm3: 17_698.407105,
++      },
++    });
++    expect(verification).not.toHaveProperty('stlValidation');
++    expect(verification).not.toHaveProperty('textToCadValidation');
++    expect(Object.keys(verification).slice(-6)).toEqual([
++      'schemaVersion', 'status', 'manufacturingExport', 'generatedAt', 'requestSha256', 'evidenceSha256',
++    ]);
++  });
++
++  it('rejects executor field injection, stale validator identity, and decoded artifact hash substitution', () => {
++    const artifacts = cadArtifacts();
++    const receipt = executorVerification(artifacts);
++    expect(() => validateFactoryCadExecutorVerification({ ...receipt, status: 'manufacturing_ready' }))
++      .toThrow(/unsupported fields/u);
++    expect(() => validateFactoryCadExecutorVerification({
++      ...receipt,
++      shinraiCadValidation: { ...receipt.shinraiCadValidation, validatorVersion: '0.3.8' },
++    })).toThrow(/identity/u);
++    expect(() => validateFactoryCadExecutorVerification({
++      ...receipt,
++      shinraiCadValidation: { ...receipt.shinraiCadValidation, validatorCapsuleSha256: `sha256:${'0'.repeat(64)}` },
++    })).toThrow(/identity/u);
++    expect(() => validateFactoryCadExecutorVerification({
++      ...receipt,
++      requestInvariantValidation: { ...receipt.requestInvariantValidation, expectedVolumeMm3: receipt.volumeMm3 + 1 },
++    })).toThrow(/does not bind/u);
++    expect(() => validateFactoryCadExecutorVerification({
++      ...receipt,
++      shinraiCadValidation: {
++        ...receipt.shinraiCadValidation,
++        holeFeatures: [{ x: -29, y: 0, radius: 4 }, { x: 30, y: 0, radius: 4 }],
++      },
++    })).toThrow(/does not bind/u);
++    expect(() => validateFactoryCadExecutorVerification({
++      ...receipt,
++      shinraiCadValidation: {
++        ...receipt.shinraiCadValidation,
++        stl: { ...receipt.shinraiCadValidation.stl, watertight: false },
++      },
++    })).toThrow(/topology/u);
++    const substituted = { ...artifacts, stl: binaryStl(5) };
++    expect(() => buildFactoryCadVerification(
++      receipt,
++      substituted,
++      { requestSha256: 'a'.repeat(64), evidenceSha256: 'b'.repeat(64) },
++      '2026-07-21T00:00:00.000Z',
++    )).toThrow(/digests do not match/u);
++  });
++
++  it('treats CAD as current only with the v2 receipt and every hash-bound STEP, STL, and preview artifact', async () => {
+     const request = {
+       schemaVersion: 1, units: 'mm', partName: 'plate',
+       geometry: { kind: 'sketch_extrude_v1', depth: 3, outer: { kind: 'rectangle', width: 147, height: 779 }, holes: [] },
+@@ -74,17 +301,67 @@ describe('Factory CAD challenge', () => {
+       writeFile: async () => undefined,
+     };
+     const challenge = await buildFactoryCadChallenge('project-1', options);
+-    files.set('04-cad/verification.json', Buffer.from(JSON.stringify({
+-      schemaVersion: 1,
+-      status: 'draft_non_manufacturing',
+-      manufacturingExport: 'blocked',
+-      requestSha256: challenge.requestSha256,
+-      evidenceSha256: challenge.evidenceSha256,
+-    })));
++    const artifacts = cadArtifacts();
++    files.set('04-cad/model.step', artifacts.step);
++    files.set('04-cad/model.stl', artifacts.stl);
++    files.set('04-cad/model-preview.svg', artifacts.preview);
++    files.set('04-cad/verification.json', Buffer.from(JSON.stringify(
++      persistedVerification(artifacts, challenge.requestSha256, challenge.evidenceSha256),
++    )));
+     await expect(hasCurrentFactoryCadVerification('project-1', challenge, options)).resolves.toBe(true);
+ 
+     files.set('.factory/cad-request.json', Buffer.from(JSON.stringify({ ...request, partName: 'changed plate' })));
+     const changedChallenge = await buildFactoryCadChallenge('project-1', options);
+     await expect(hasCurrentFactoryCadVerification('project-1', changedChallenge, options)).resolves.toBe(false);
+   });
++
++  it('rejects legacy receipts, missing artifacts, malformed STEP/STL, and hash drift as current CAD', async () => {
++    const request = {
++      schemaVersion: 1, units: 'mm', partName: 'plate',
++      geometry: { kind: 'sketch_extrude_v1', depth: 3, outer: { kind: 'rectangle', width: 100, height: 60 }, holes: [] },
++      evidence: [{ source: 'Page 1', claim: '100 x 60 x 3 mm' }], assumptions: [], unresolvedDecisions: [],
++    };
++    const files = new Map<string, Buffer>([
++      ['.factory/cad-request.json', Buffer.from(JSON.stringify(request))],
++      ['project-intake.json', Buffer.from('intake')],
++      ['.factory/review-data.json', Buffer.from('review')],
++      ['.factory/evidence-ledger.md', Buffer.from('evidence')],
++    ]);
++    const options = {
++      cadBaseUrl: 'http://cad', executorToken: 'token', getProject: () => ({}),
++      readFile: async (_projectId: string, path: string) => {
++        const buffer = files.get(path);
++        if (!buffer) throw Object.assign(new Error('missing'), { status: 404 });
++        return { buffer };
++      },
++      writeFile: async () => undefined,
++    };
++    const challenge = await buildFactoryCadChallenge('project-1', options);
++    const artifacts = cadArtifacts();
++    const current = persistedVerification(artifacts, challenge.requestSha256, challenge.evidenceSha256);
++    files.set('04-cad/model.step', artifacts.step);
++    files.set('04-cad/model.stl', artifacts.stl);
++    files.set('04-cad/model-preview.svg', artifacts.preview);
++
++    files.set('04-cad/verification.json', Buffer.from(JSON.stringify({
++      schemaVersion: 1, status: 'draft_non_manufacturing', manufacturingExport: 'blocked',
++      requestSha256: challenge.requestSha256, evidenceSha256: challenge.evidenceSha256,
++    })));
++    await expect(hasCurrentFactoryCadVerification('project-1', challenge, options)).resolves.toBe(false);
++
++    files.set('04-cad/verification.json', Buffer.from(JSON.stringify(current)));
++    files.delete('04-cad/model-preview.svg');
++    await expect(hasCurrentFactoryCadVerification('project-1', challenge, options)).resolves.toBe(false);
++
++    files.set('04-cad/model-preview.svg', artifacts.preview);
++    files.set('04-cad/model.step', Buffer.from('NOT-A-STEP'));
++    await expect(hasCurrentFactoryCadVerification('project-1', challenge, options)).resolves.toBe(false);
++
++    files.set('04-cad/model.step', artifacts.step);
++    files.set('04-cad/model.stl', Buffer.concat([artifacts.stl, Buffer.from([0])]));
++    await expect(hasCurrentFactoryCadVerification('project-1', challenge, options)).resolves.toBe(false);
++
++    files.set('04-cad/model.stl', binaryStl(5));
++    await expect(hasCurrentFactoryCadVerification('project-1', challenge, options)).resolves.toBe(false);
++  });
+ });
+diff --git a/apps/web/src/components/FactoryCadDraftCopy.ts b/apps/web/src/components/FactoryCadDraftCopy.ts
+new file mode 100644
+index 0000000..24fad58
+--- /dev/null
++++ b/apps/web/src/components/FactoryCadDraftCopy.ts
+@@ -0,0 +1,18 @@
++export function factoryCadDraftCopy(locale: string) {
++  const ja = locale === 'ja';
++  return ja ? {
++    title: 'CADドラフト — 製造承認なし',
++    geometry: 'レビュー用の操作可能なSTL形状',
++    downloadStl: 'ドラフトSTLをダウンロード',
++    downloadStep: 'ドラフトSTEPをダウンロード',
++    reviewBoundary: 'ドラフトファイルはレビュー用にダウンロードできますが、製造承認済みではありません。',
++    fallback: 'ドラフトSTLをダウンロードするか、静的投影を使用してください。',
++  } : {
++    title: 'Draft CAD — not manufacturing-approved',
++    geometry: 'Interactive STL geometry for review',
++    downloadStl: 'Download draft STL',
++    downloadStep: 'Download draft STEP',
++    reviewBoundary: 'Draft files are downloadable for review but are not approved for manufacturing.',
++    fallback: 'Use the draft STL download or the static fallback projection.',
++  };
++}
+diff --git a/apps/web/src/components/FactoryCadViewer.module.css b/apps/web/src/components/FactoryCadViewer.module.css
+index 26fee3b..ceeda39 100644
+--- a/apps/web/src/components/FactoryCadViewer.module.css
++++ b/apps/web/src/components/FactoryCadViewer.module.css
+@@ -29,13 +29,14 @@
+ }
+ 
+ .identity {
++  display: grid;
++  gap: 1px;
+   min-width: 0;
+ }
+ 
+ .identity strong {
+   color: var(--text-strong);
+   font-size: 12px;
+-  white-space: nowrap;
+ }
+ 
+ .identity span,
+diff --git a/apps/web/src/components/FactoryCadViewer.tsx b/apps/web/src/components/FactoryCadViewer.tsx
+index e2e8401..7af3ce9 100644
+--- a/apps/web/src/components/FactoryCadViewer.tsx
++++ b/apps/web/src/components/FactoryCadViewer.tsx
+@@ -5,6 +5,7 @@ import { STLLoader } from 'three/addons/loaders/STLLoader.js';
+ import type { ProjectFile } from '../types';
+ import { projectFileUrl, projectRawUrl } from '../providers/registry';
+ import { useI18n } from '../i18n';
++import { factoryCadDraftCopy } from './FactoryCadDraftCopy';
+ import styles from './FactoryCadViewer.module.css';
+ 
+ type CameraView = 'isometric' | 'top' | 'front';
+@@ -33,6 +34,7 @@ function setCameraView(runtime: ViewerRuntime, view: CameraView) {
+ export function FactoryCadViewer({ projectId, file }: { projectId: string; file: ProjectFile }) {
+   const { locale } = useI18n();
+   const ja = locale === 'ja';
++  const draftCopy = factoryCadDraftCopy(locale);
+   const hostRef = useRef<HTMLDivElement | null>(null);
+   const runtimeRef = useRef<ViewerRuntime | null>(null);
+   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
+@@ -150,12 +152,12 @@ export function FactoryCadViewer({ projectId, file }: { projectId: string; file:
+     <div className={styles.viewer} data-shinrai-cad-viewer="interactive" data-testid="factory-cad-viewer">
+       <div className={styles.toolbar}>
+         <div className={styles.identity}>
+-          <strong>{ja ? '操作可能な3D CAD' : 'Interactive 3D CAD'}</strong>
+-          <span>{ja ? 'STL実形状' : 'Live STL geometry'}</span>
++          <strong>{draftCopy.title}</strong>
++          <span>{draftCopy.geometry}</span>
+         </div>
+         <div className={styles.actions}>
+-          <a className={styles.link} href={fileUrl} download={file.name}>{ja ? 'STLをダウンロード' : 'Download STL'}</a>
+-          <a className={styles.link} href={projectFileUrl(projectId, '04-cad/model.step')} download="model.step">{ja ? 'STEPをダウンロード' : 'Download STEP'}</a>
++          <a className={styles.link} href={fileUrl} download={file.name}>{draftCopy.downloadStl}</a>
++          <a className={styles.link} href={projectFileUrl(projectId, '04-cad/model.step')} download="model.step">{draftCopy.downloadStep}</a>
+         </div>
+       </div>
+       <div className={styles.body}>
+@@ -169,7 +171,7 @@ export function FactoryCadViewer({ projectId, file }: { projectId: string; file:
+             </div>
+             <div className={styles.status}>
+               <span>{ja ? 'ドラッグで回転 · ホイール／ピンチで拡大縮小' : 'Drag to orbit · wheel or pinch to zoom'}</span>
+-              <span className={styles.blocked}>{ja ? '製造出力は無効' : 'Manufacturing export blocked'}</span>
++              <span className={styles.blocked}>{draftCopy.reviewBoundary}</span>
+             </div>
+           </>
+         ) : state === 'loading' ? (
+@@ -178,7 +180,7 @@ export function FactoryCadViewer({ projectId, file }: { projectId: string; file:
+           <div className={styles.message} role="alert">
+             <div>
+               <strong>{ja ? 'この端末では3D表示を開始できませんでした。' : 'Interactive 3D could not start on this device.'}</strong>
+-              <span>{ja ? 'STLまたは静的投影を使用してください。' : 'Use the STL download or the static fallback projection.'}</span>
++              <span>{draftCopy.fallback}</span>
+               <a className={styles.link} href={projectFileUrl(projectId, '04-cad/model-preview.svg')} target="_blank" rel="noreferrer noopener">
+                 {ja ? '静的投影を開く' : 'Open static projection'}
+               </a>
+diff --git a/apps/web/src/components/FactoryHomeView.tsx b/apps/web/src/components/FactoryHomeView.tsx
+index cb41f02..0c6daf3 100644
+--- a/apps/web/src/components/FactoryHomeView.tsx
++++ b/apps/web/src/components/FactoryHomeView.tsx
+@@ -399,7 +399,9 @@ export function FactoryHomeView({
+             <Icon name={submitting ? 'spinner' : 'send'} size={15} />
+             {submitting
+               ? language === 'ja' ? '開始中' : 'Starting'
+-              : language === 'ja' ? 'ジョブ開始' : 'Start job'}
++              : workflowId === 'cad'
++                ? language === 'ja' ? '3D CAD準備を開始' : 'Start 3D CAD preparation'
++                : language === 'ja' ? 'ジョブ開始' : 'Start job'}
+           </Button>
+         </div>
+         {error ? <div className={styles.error} role="alert">{error}</div> : null}
+diff --git a/apps/web/src/components/FactoryProjectStages.module.css b/apps/web/src/components/FactoryProjectStages.module.css
+index b143bcf..54a370f 100644
+--- a/apps/web/src/components/FactoryProjectStages.module.css
++++ b/apps/web/src/components/FactoryProjectStages.module.css
+@@ -53,8 +53,55 @@
+   white-space: nowrap;
+ }
+ 
++.cadAction {
++  display: flex;
++  align-items: center;
++  flex-wrap: wrap;
++  gap: 8px;
++  width: min(100%, 720px);
++  padding: 8px 9px;
++  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--border));
++  border-radius: 7px;
++  background: color-mix(in srgb, var(--accent) 5%, var(--bg-panel));
++}
++.cadActionCopy { display: flex; align-items: center; gap: 7px; flex: 1 1 270px; min-width: 0; }
++.cadActionCopy > span:last-child { display: grid; gap: 1px; min-width: 0; }
++.cadActionCopy strong { color: var(--text-strong); font-size: 12px; line-height: 1.25; }
++.cadActionCopy small { color: var(--text-muted); font-size: 10px; line-height: 1.3; }
++.cadActionIcon { display: inline-flex; color: var(--accent); }
+ .approval { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 11px; }
++.challengeSummary { display: grid; gap: 7px; flex: 1 0 100%; padding: 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); }
++.challengeSummary > strong { color: var(--text-strong); font-size: 12px; }
++.challengeGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 10px; margin: 0; }
++.challengeGrid > div { min-width: 0; }
++.challengeGrid dt { color: var(--text-muted); font-size: 9px; font-weight: 650; text-transform: uppercase; }
++.challengeGrid dd { overflow-wrap: anywhere; margin: 1px 0 0; color: var(--text-strong); font-size: 11px; }
++.challengeGrid code { font-family: var(--font-mono); font-size: 10px; }
++.challengeDetail { display: grid; gap: 4px; min-width: 0; }
++.challengeDetail > strong { color: var(--text-strong); font-size: 10px; }
++.challengeDetail ol {
++  display: grid;
++  max-height: 138px;
++  gap: 3px;
++  margin: 0;
++  padding: 0 0 0 20px;
++  overflow: auto;
++  color: var(--text-muted);
++}
++.challengeDetail li { padding-inline-start: 2px; font-size: 10px; line-height: 1.35; }
++.challengeDetail li > span { color: var(--text-strong); }
++.challengeDetail li > code { display: block; overflow-wrap: anywhere; color: var(--text-muted); font-family: var(--font-mono); font-size: 9px; }
++.emptyDetail { color: var(--text-muted); font-size: 10px; }
++.consequence { margin: 0; color: var(--text-strong); font-size: 11px; font-weight: 600; }
++.acknowledgement { display: flex; align-items: flex-start; gap: 6px; flex: 1 0 100%; color: var(--text-strong); line-height: 1.35; cursor: pointer; }
++.acknowledgement input { margin: 1px 0 0; accent-color: var(--accent); }
++.prepareButton,
+ .approveButton { display: inline-flex; align-items: center; gap: 5px; min-height: 30px; padding: 5px 9px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg-panel); color: var(--text-strong); font: inherit; font-weight: 650; cursor: pointer; }
++.prepareButton:hover,
++.approveButton:hover { border-color: var(--accent); }
++.prepareButton:focus-visible,
++.approveButton:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
++.prepareButton:disabled,
+ .approveButton:disabled { cursor: wait; opacity: .55; }
+ .passwordLabel { display: flex; align-items: center; gap: 6px; color: var(--text-muted); }
+ .passwordLabel input { width: 150px; min-height: 30px; border: 1px solid var(--border); border-radius: 5px; background: var(--bg); color: var(--text-strong); padding: 4px 7px; }
+@@ -112,6 +159,15 @@
+ 
+   .label { display: none; }
+ 
++  .cadAction { align-items: stretch; }
++  .cadActionCopy { flex-basis: 100%; }
++  .challengeGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
++  .prepareButton,
++  .approval,
++  .approveButton { width: 100%; justify-content: center; }
++  .passwordLabel { width: 100%; justify-content: space-between; }
++  .passwordLabel input { flex: 1 1 auto; min-width: 0; }
++
+   .completion { align-items: stretch; flex-direction: column; }
+   .completionActions { justify-content: stretch; }
+   .completionActions button { flex: 1 1 auto; }
+diff --git a/apps/web/src/components/FactoryProjectStages.tsx b/apps/web/src/components/FactoryProjectStages.tsx
+index 5150933..1f6fbb9 100644
+--- a/apps/web/src/components/FactoryProjectStages.tsx
++++ b/apps/web/src/components/FactoryProjectStages.tsx
+@@ -10,20 +10,165 @@ type Props = {
+   projectId: string;
+   onOpenFile: (name: string) => void;
+   onGenerated: () => Promise<unknown>;
++  onPrepareCadRequest: () => void;
+ };
+ 
++type CadReadiness = 'checking' | 'needs_request' | 'ready' | 'verified' | 'unavailable';
++type CadPoint = readonly [number, number];
++type CadHole = { x: number; y: number; diameter: number };
++type CadEvidence = { source: string; claim: string };
++type CadChallenge = {
++  projectId: string;
++  requestSha256: string;
++  evidenceSha256: string;
++  verificationCurrent: boolean;
++  request: {
++    schemaVersion: 1;
++    units: 'mm';
++    partName: string;
++    geometry: {
++      kind: 'sketch_extrude_v1';
++      depth: number;
++      outer: { kind: 'rectangle'; width: number; height: number } | { kind: 'polygon'; points: CadPoint[] };
++      holes: CadHole[];
++    };
++    evidence: CadEvidence[];
++    assumptions: string[];
++    unresolvedDecisions: [];
++  };
++};
++
++const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
++
++function record(value: unknown): value is Record<string, unknown> {
++  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
++}
++
++function exactKeys(value: Record<string, unknown>, expected: readonly string[]): boolean {
++  const actual = Object.keys(value).sort();
++  const wanted = [...expected].sort();
++  return actual.length === wanted.length && actual.every((key, index) => key === wanted[index]);
++}
++
++function boundedText(value: unknown, maximum: number): string | null {
++  if (typeof value !== 'string' || !value.trim() || value.length > maximum || value.includes('\0')) return null;
++  return value.trim();
++}
++
++function boundedNumber(value: unknown, minimum = -10_000, maximum = 10_000): number | null {
++  return typeof value === 'number' && Number.isFinite(value) && value >= minimum && value <= maximum ? value : null;
++}
++
++function parseCadChallenge(value: unknown): CadChallenge | null {
++  if (!record(value)) return null;
++  const candidate = value;
++  const request = candidate.request;
++  if (!record(request)
++    || !exactKeys(request, ['schemaVersion', 'units', 'partName', 'geometry', 'evidence', 'assumptions', 'unresolvedDecisions'])
++    || request.schemaVersion !== 1 || request.units !== 'mm') return null;
++  const requestRecord = request;
++  const geometry = requestRecord.geometry;
++  if (!record(geometry) || !exactKeys(geometry, ['kind', 'depth', 'outer', 'holes'])) return null;
++  const geometryRecord = geometry;
++  const outer = geometryRecord.outer;
++  if (!record(outer)) return null;
++  let parsedOuter: CadChallenge['request']['geometry']['outer'];
++  if (outer.kind === 'rectangle' && exactKeys(outer, ['kind', 'width', 'height'])) {
++    const width = boundedNumber(outer.width, 0.01);
++    const height = boundedNumber(outer.height, 0.01);
++    if (width === null || height === null) return null;
++    parsedOuter = { kind: 'rectangle', width, height };
++  } else if (outer.kind === 'polygon' && exactKeys(outer, ['kind', 'points'])
++    && Array.isArray(outer.points) && outer.points.length >= 3 && outer.points.length <= 128) {
++    const points: CadPoint[] = [];
++    for (const point of outer.points) {
++      if (!Array.isArray(point) || point.length !== 2) return null;
++      const x = boundedNumber(point[0]);
++      const y = boundedNumber(point[1]);
++      if (x === null || y === null) return null;
++      points.push([x, y]);
++    }
++    parsedOuter = { kind: 'polygon', points };
++  } else return null;
++
++  if (!Array.isArray(geometryRecord.holes) || geometryRecord.holes.length > 128) return null;
++  const holes: CadHole[] = [];
++  for (const hole of geometryRecord.holes) {
++    if (!record(hole) || !exactKeys(hole, ['x', 'y', 'diameter'])) return null;
++    const x = boundedNumber(hole.x);
++    const y = boundedNumber(hole.y);
++    const diameter = boundedNumber(hole.diameter, 0.01, 1_000);
++    if (x === null || y === null || diameter === null) return null;
++    holes.push({ x, y, diameter });
++  }
++
++  if (!Array.isArray(requestRecord.evidence) || requestRecord.evidence.length < 1 || requestRecord.evidence.length > 32) return null;
++  const evidence: CadEvidence[] = [];
++  for (const item of requestRecord.evidence) {
++    if (!record(item) || !exactKeys(item, ['source', 'claim'])) return null;
++    const source = boundedText(item.source, 512);
++    const claim = boundedText(item.claim, 2_048);
++    if (!source || !claim) return null;
++    evidence.push({ source, claim });
++  }
++
++  if (!Array.isArray(requestRecord.assumptions) || requestRecord.assumptions.length > 32) return null;
++  const assumptions: string[] = [];
++  for (const assumption of requestRecord.assumptions) {
++    const text = boundedText(assumption, 2_048);
++    if (!text) return null;
++    assumptions.push(text);
++  }
++
++  const partName = boundedText(requestRecord.partName, 120);
++  if (typeof candidate.projectId !== 'string' || !candidate.projectId
++    || typeof candidate.requestSha256 !== 'string' || !SHA256_PATTERN.test(candidate.requestSha256)
++    || typeof candidate.evidenceSha256 !== 'string' || !SHA256_PATTERN.test(candidate.evidenceSha256)
++    || !partName
++    || geometryRecord.kind !== 'sketch_extrude_v1'
++    || boundedNumber(geometryRecord.depth, 0.01, 1_000) === null
++    || !Array.isArray(requestRecord.unresolvedDecisions) || requestRecord.unresolvedDecisions.length !== 0) return null;
++  return {
++    projectId: candidate.projectId,
++    requestSha256: candidate.requestSha256,
++    evidenceSha256: candidate.evidenceSha256,
++    verificationCurrent: candidate.verificationCurrent === true,
++    request: {
++      schemaVersion: 1,
++      units: 'mm',
++      partName,
++      geometry: {
++        kind: 'sketch_extrude_v1',
++        depth: geometryRecord.depth as number,
++        outer: parsedOuter,
++        holes,
++      },
++      evidence,
++      assumptions,
++      unresolvedDecisions: [],
++    },
++  };
++}
++
++function cadProfile(challenge: CadChallenge, ja: boolean): string {
++  const outer = challenge.request.geometry.outer;
++  if (outer.kind === 'rectangle') return `${ja ? '長方形' : 'Rectangle'} ${outer.width} × ${outer.height} mm`;
++  return `${ja ? '多角形' : 'Polygon'} · ${outer.points.length} ${ja ? '点' : 'points'}`;
++}
++
+ function filePath(file: ProjectFile): string {
+   return file.path || file.name;
+ }
+ 
+-export function FactoryProjectStages({ files, activeFileName, locale, projectId, onOpenFile, onGenerated }: Props) {
++export function FactoryProjectStages({ files, activeFileName, locale, projectId, onOpenFile, onGenerated, onPrepareCadRequest }: Props) {
+   const ja = locale === 'ja';
+   const [password, setPassword] = useState('');
+   const [approving, setApproving] = useState(false);
+   const [approvalOpen, setApprovalOpen] = useState(false);
++  const [acknowledgedBinding, setAcknowledgedBinding] = useState<string | null>(null);
+   const [error, setError] = useState<string | null>(null);
+-  const [cadRequestReady, setCadRequestReady] = useState(false);
+-  const [cadVerificationCurrent, setCadVerificationCurrent] = useState(false);
++  const [cadReadiness, setCadReadiness] = useState<CadReadiness>('checking');
++  const [cadChallenge, setCadChallenge] = useState<CadChallenge | null>(null);
+   const paths = files.map(filePath);
+   const source = paths.find((path) => path === 'intake-summary.md')
+     ?? paths.find((path) => path.startsWith('01-source/'))
+@@ -39,6 +184,8 @@ export function FactoryProjectStages({ files, activeFileName, locale, projectId,
+     ?? cadPreview
+     ?? paths.find((path) => path.startsWith('04-cad/') && /\.(?:step|stp|glb|html)$/iu.test(path))
+     ?? cadVerification;
++  const cadVerificationCurrent = cadReadiness === 'verified';
++  const cadRequestReady = cadReadiness === 'ready';
+   const currentCadVerification = cadVerificationCurrent ? cadVerification : null;
+   const currentCadModel = cadVerificationCurrent ? cadModel : null;
+   const currentCadPreview = cadVerificationCurrent ? cadPreview : null;
+@@ -56,17 +203,20 @@ export function FactoryProjectStages({ files, activeFileName, locale, projectId,
+         const response = await fetch(`/api/factory/cad/projects/${encodeURIComponent(projectId)}/challenge`, {
+           cache: 'no-store', signal: controller.signal,
+         });
+-        const challenge = response.ok
+-          ? await response.json() as { verificationCurrent?: boolean }
+-          : null;
++        const challenge = response.ok ? parseCadChallenge(await response.json()) : null;
+         if (controller.signal.aborted) return;
+-        const current = Boolean(cadVerification && challenge?.verificationCurrent === true);
+-        setCadVerificationCurrent(current);
+-        setCadRequestReady(response.ok && !current);
++        if (response.ok && challenge) {
++          setCadChallenge(challenge);
++          const current = Boolean(cadVerification && challenge?.verificationCurrent === true);
++          setCadReadiness(current ? 'verified' : 'ready');
++        } else {
++          setCadChallenge(null);
++          setCadReadiness(response.status === 409 ? 'needs_request' : 'unavailable');
++        }
+       } catch {
+         if (controller.signal.aborted) return;
+-        setCadVerificationCurrent(false);
+-        setCadRequestReady(false);
++        setCadChallenge(null);
++        setCadReadiness('unavailable');
+       }
+     };
+     void check();
+@@ -76,26 +226,24 @@ export function FactoryProjectStages({ files, activeFileName, locale, projectId,
+       window.clearInterval(interval);
+     };
+   }, [cadVerification, projectId]);
+-  useEffect(() => {
+-    if (!currentCadVerification || currentCadModel || currentCadPreview) return undefined;
+-    const controller = new AbortController();
+-    void fetch(`/api/factory/cad/projects/${encodeURIComponent(projectId)}/preview`, {
+-      method: 'POST', cache: 'no-store', signal: controller.signal,
+-    }).then(async (response) => {
+-      if (!response.ok || controller.signal.aborted) return;
+-      await onGenerated();
+-      if (!controller.signal.aborted) onOpenFile('04-cad/model-preview.svg');
+-    }).catch(() => undefined);
+-    return () => controller.abort();
+-  }, [currentCadModel, currentCadPreview, currentCadVerification, onGenerated, onOpenFile, projectId]);
++  const challengeBinding = cadChallenge ? `${cadChallenge.requestSha256}:${cadChallenge.evidenceSha256}` : null;
++  const consequenceAcknowledged = Boolean(challengeBinding && acknowledgedBinding === challengeBinding);
+   const generateCad = async () => {
+-    if (!password || approving) return;
++    if (!password || approving || !cadChallenge || !consequenceAcknowledged) return;
+     setApproving(true);
+     setError(null);
+     try {
+       const challengeResponse = await fetch(`/api/factory/cad/projects/${encodeURIComponent(projectId)}/challenge`, { cache: 'no-store' });
+-      const challenge = await challengeResponse.json() as { projectId?: string; requestSha256?: string; evidenceSha256?: string; error?: string };
+-      if (!challengeResponse.ok) throw new Error(challenge.error || 'CAD challenge failed');
++      const challengePayload = await challengeResponse.json() as unknown;
++      const challenge = challengeResponse.ok ? parseCadChallenge(challengePayload) : null;
++      if (!challenge) throw new Error('CAD challenge failed');
++      if (challenge.projectId !== cadChallenge.projectId
++        || challenge.requestSha256 !== cadChallenge.requestSha256
++        || challenge.evidenceSha256 !== cadChallenge.evidenceSha256) {
++        setCadChallenge(challenge);
++        setAcknowledgedBinding(null);
++        throw new Error(ja ? 'CADリクエストが変更されました。内容を再確認してください。' : 'The CAD request changed. Review and acknowledge the updated challenge.');
++      }
+       const approvalResponse = await fetch('/factory/cad-approval', {
+         method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+         body: JSON.stringify({
+@@ -115,8 +263,8 @@ export function FactoryProjectStages({ files, activeFileName, locale, projectId,
+       if (!generationResponse.ok) throw new Error(generation.error || 'CAD generation failed');
+       setPassword('');
+       setApprovalOpen(false);
+-      setCadRequestReady(false);
+-      setCadVerificationCurrent(Boolean(generation.verification));
++      setAcknowledgedBinding(null);
++      setCadReadiness(generation.verification ? 'verified' : 'unavailable');
+       await onGenerated();
+       onOpenFile('04-cad/model.stl');
+     } catch (reason) {
+@@ -146,26 +294,114 @@ export function FactoryProjectStages({ files, activeFileName, locale, projectId,
+         </button>
+       ))}
+     </div>
+-    {cadRequestReady && !cadVerificationCurrent ? (
+-      <div className={styles.approval}>
+-        {!approvalOpen ? (
+-          <button type="button" className={styles.approveButton} onClick={() => setApprovalOpen(true)}>
+-            <Icon name="blocks" size={14} /> {ja ? '3D CADを承認・生成' : 'Approve & generate 3D CAD'}
+-          </button>
++    {!cadVerificationCurrent ? (
++      <section className={styles.cadAction} aria-label={ja ? '3D CADワークスペース' : '3D CAD workspace'} data-state={cadReadiness}>
++        <div className={styles.cadActionCopy}>
++          <span className={styles.cadActionIcon} aria-hidden><Icon name="blocks" size={15} /></span>
++          <span>
++            <strong>{ja ? '検証可能な3D CADドラフトを作成' : 'Create a verifiable 3D CAD draft'}</strong>
++            <small>
++              {cadReadiness === 'ready'
++                ? (ja ? 'CADリクエストの準備が完了しました。人の再認証後にSTEPを生成します。' : 'The CAD request is ready. STEP generation requires fresh human re-authentication.')
++                : cadReadiness === 'checking'
++                  ? (ja ? '図面レビューとCADの準備状況を確認中…' : 'Checking drawing review and CAD readiness…')
++                  : cadReadiness === 'unavailable'
++                    ? (ja ? '準備状況を確認できません。リクエストの準備は続行できます。' : 'Readiness could not be checked. You can still prepare the request.')
++                    : (ja ? 'Shinrai Buildで根拠付きCADリクエストを準備してください。' : 'Prepare an evidence-linked CAD request with Shinrai Build.')}
++            </small>
++          </span>
++        </div>
++        {cadRequestReady ? (
++          <div className={styles.approval}>
++            {!approvalOpen ? (
++              <button type="button" className={styles.approveButton} onClick={() => setApprovalOpen(true)}>
++                <Icon name="blocks" size={14} /> {ja ? '3D CADドラフトを確認・生成' : 'Review & generate 3D CAD draft'}
++              </button>
++            ) : (
++              <>
++                {cadChallenge ? (
++                  <section className={styles.challengeSummary} aria-label={ja ? '3D CAD生成内容の確認' : '3D CAD generation challenge'}>
++                    <strong>{ja ? '生成前の確認' : 'Review before generation'}</strong>
++                    <dl className={styles.challengeGrid}>
++                      <div><dt>{ja ? '部品名' : 'Part'}</dt><dd>{cadChallenge.request.partName}</dd></div>
++                      <div><dt>{ja ? '形状' : 'Profile'}</dt><dd>{cadProfile(cadChallenge, ja)}</dd></div>
++                      <div><dt>{ja ? '深さ' : 'Depth'}</dt><dd>{cadChallenge.request.geometry.depth} mm</dd></div>
++                      <div><dt>{ja ? 'リクエスト' : 'Request'}</dt><dd><code>{cadChallenge.requestSha256.slice(0, 12)}</code></dd></div>
++                      <div><dt>{ja ? '根拠' : 'Evidence'}</dt><dd><code>{cadChallenge.evidenceSha256.slice(0, 12)}</code></dd></div>
++                    </dl>
++                    {cadChallenge.request.geometry.outer.kind === 'polygon' ? (
++                      <div className={styles.challengeDetail}>
++                        <strong>{ja ? `輪郭点 (${cadChallenge.request.geometry.outer.points.length})` : `Profile points (${cadChallenge.request.geometry.outer.points.length})`}</strong>
++                        <ol>
++                          {cadChallenge.request.geometry.outer.points.map(([x, y], index) => (
++                            <li key={`${index}-${x}-${y}`}>
++                              <span>{ja ? `点 ${index + 1}` : `Point ${index + 1}`}</span>
++                              <code>x {x} mm · y {y} mm</code>
++                            </li>
++                          ))}
++                        </ol>
++                      </div>
++                    ) : null}
++                    <div className={styles.challengeDetail}>
++                      <strong>{ja ? `穴 (${cadChallenge.request.geometry.holes.length})` : `Holes (${cadChallenge.request.geometry.holes.length})`}</strong>
++                      {cadChallenge.request.geometry.holes.length ? (
++                        <ol>
++                          {cadChallenge.request.geometry.holes.map((hole, index) => (
++                            <li key={`${index}-${hole.x}-${hole.y}-${hole.diameter}`}>
++                              <span>{ja ? `穴 ${index + 1}` : `Hole ${index + 1}`}</span>
++                              <code>x {hole.x} mm · y {hole.y} mm · {ja ? '直径' : 'diameter'} {hole.diameter} mm</code>
++                            </li>
++                          ))}
++                        </ol>
++                      ) : <span className={styles.emptyDetail}>{ja ? '穴なし' : 'No holes'}</span>}
++                    </div>
++                    <div className={styles.challengeDetail}>
++                      <strong>{ja ? `前提条件 (${cadChallenge.request.assumptions.length})` : `Assumptions (${cadChallenge.request.assumptions.length})`}</strong>
++                      {cadChallenge.request.assumptions.length ? (
++                        <ol>{cadChallenge.request.assumptions.map((assumption, index) => <li key={`${index}-${assumption}`}><span>{assumption}</span></li>)}</ol>
++                      ) : <span className={styles.emptyDetail}>{ja ? '前提条件なし' : 'No assumptions'}</span>}
++                    </div>
++                    <div className={styles.challengeDetail}>
++                      <strong>{ja ? `根拠ソース (${cadChallenge.request.evidence.length})` : `Evidence sources (${cadChallenge.request.evidence.length})`}</strong>
++                      <ol>{cadChallenge.request.evidence.map((item, index) => <li key={`${index}-${item.source}`}><span>{item.source}</span></li>)}</ol>
++                    </div>
++                    <p className={styles.consequence}>
++                      {ja ? '結果: 製造未承認のドラフトを1件生成します。ドラフトのSTEP/STLはレビュー用にダウンロードできます。' : 'Consequence: one draft that is not manufacturing-approved. Draft STEP/STL files are downloadable for review.'}
++                    </p>
++                  </section>
++                ) : null}
++                <label className={styles.passwordLabel}>
++                  <span>{ja ? 'パスワード再入力' : 'Re-enter operator password'}</span>
++                  <input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={approving} />
++                </label>
++                <label className={styles.acknowledgement}>
++                  <input
++                    type="checkbox"
++                    checked={consequenceAcknowledged}
++                    onChange={(event) => setAcknowledgedBinding(event.target.checked ? challengeBinding : null)}
++                    disabled={approving || !challengeBinding}
++                  />
++                  <span>{ja ? '製造未承認のドラフトを1件のみ生成し、STEP/STLのダウンロードはレビュー用に限られることを確認しました。' : 'I understand this creates one draft that is not manufacturing-approved and its STEP/STL downloads are for review only.'}</span>
++                </label>
++                <button type="button" className={styles.approveButton} onClick={() => void generateCad()} disabled={!password || !consequenceAcknowledged || approving}>
++                  {approving ? (ja ? '生成中…' : 'Generating…') : (ja ? '承認して生成' : 'Approve and generate')}
++                </button>
++              </>
++            )}
++            {error ? <span role="alert" className={styles.error}>{error}</span> : null}
++          </div>
+         ) : (
+-          <>
+-            <label className={styles.passwordLabel}>
+-              <span>{ja ? 'パスワード再入力' : 'Re-enter operator password'}</span>
+-              <input type="password" autoComplete="current-password" value={password} onChange={(event) => setPassword(event.target.value)} disabled={approving} />
+-            </label>
+-            <button type="button" className={styles.approveButton} onClick={() => void generateCad()} disabled={!password || approving}>
+-              {approving ? (ja ? '生成中…' : 'Generating…') : (ja ? '承認して生成' : 'Approve and generate')}
+-            </button>
+-          </>
++          <button
++            type="button"
++            className={styles.prepareButton}
++            onClick={onPrepareCadRequest}
++            disabled={cadReadiness === 'checking'}
++          >
++            <Icon name="sparkles" size={14} /> {ja ? '3D CADリクエストを準備' : 'Prepare 3D CAD request'}
++          </button>
+         )}
+-        {error ? <span role="alert" className={styles.error}>{error}</span> : null}
+-        <span className={styles.boundary}>{ja ? 'ドラフトのみ・製造出力は無効' : 'Draft only · manufacturing export disabled'}</span>
+-      </div>
++        <span className={styles.boundary}>{ja ? 'STEP優先・レビュー用ドラフト・製造未承認' : 'STEP-first · review draft · not manufacturing-approved'}</span>
++      </section>
+     ) : null}
+     {currentCadVerification ? (
+       <section className={styles.completion} role="status" aria-label={ja ? '検証済み3D CADドラフト' : 'Verified draft 3D CAD ready'}>
+@@ -173,7 +409,7 @@ export function FactoryProjectStages({ files, activeFileName, locale, projectId,
+           <span className={styles.completionIcon} aria-hidden><Icon name="check" size={15} /></span>
+           <span>
+             <strong>{ja ? '検証済み3D CADドラフト' : 'Verified draft 3D CAD ready'}</strong>
+-            <small>{ja ? '人の承認済み・製造出力は無効' : 'Human-authorized · manufacturing export blocked'}</small>
++            <small>{ja ? '人が生成を承認・レビュー用ダウンロード可・製造未承認' : 'Human-authorized generation · downloadable for review · not manufacturing-approved'}</small>
+           </span>
+         </div>
+         <div className={styles.completionActions}>
+diff --git a/apps/web/src/components/ProjectView.tsx b/apps/web/src/components/ProjectView.tsx
+index efb4722..3e0a5ee 100644
+--- a/apps/web/src/components/ProjectView.tsx
++++ b/apps/web/src/components/ProjectView.tsx
+@@ -7459,6 +7459,16 @@ export function ProjectView({
+     });
+   }, []);
+ 
++  const handlePrepareCadRequest = useCallback(() => {
++    setWorkspaceFocused(false);
++    setComposerDraftSignal({
++      text: locale === 'ja'
++        ? 'このFactoryプロジェクトの根拠付きパラメトリック3D CADリクエストを準備してください。宣言済みのShinraiパラメトリックCADスキルでレビュー成果物だけを読み、型付きの .factory/cad-request.json だけを書いてください。見えている形状または必須寸法に未解決事項があれば停止してください。CAD生成やコード実行はせず、生成は私が別途確認して承認します。'
++        : 'Prepare the evidence-linked parametric 3D CAD request for this Factory project. Use the declared Shinrai parametric CAD skill, read only the review artifacts, and write only the typed .factory/cad-request.json. Stop if any visible feature or required dimension is unresolved. Do not generate CAD or execute code; I will review and authorize generation separately.',
++      nonce: Date.now(),
++    });
++  }, [locale]);
++
+   const isDeck = useMemo(
+     () =>
+       (skills.find((s) => s.id === project.skillId) ??
+@@ -8665,6 +8675,7 @@ export function ProjectView({
+                       projectId={project.id}
+                       onOpenFile={requestOpenFile}
+                       onGenerated={refreshProjectFiles}
++                      onPrepareCadRequest={handlePrepareCadRequest}
+                     />
+                   ) : null}
+                 </div>
+diff --git a/apps/web/tests/components/FactoryCadViewer.test.ts b/apps/web/tests/components/FactoryCadViewer.test.ts
+new file mode 100644
+index 0000000..195ad5d
+--- /dev/null
++++ b/apps/web/tests/components/FactoryCadViewer.test.ts
+@@ -0,0 +1,26 @@
++import { describe, expect, it } from 'vitest';
++import { factoryCadDraftCopy } from '../../src/components/FactoryCadDraftCopy';
++
++describe('factoryCadDraftCopy', () => {
++  it('states honest English draft-download and manufacturing-approval semantics', () => {
++    expect(factoryCadDraftCopy('en')).toEqual({
++      title: 'Draft CAD — not manufacturing-approved',
++      geometry: 'Interactive STL geometry for review',
++      downloadStl: 'Download draft STL',
++      downloadStep: 'Download draft STEP',
++      reviewBoundary: 'Draft files are downloadable for review but are not approved for manufacturing.',
++      fallback: 'Use the draft STL download or the static fallback projection.',
++    });
++  });
++
++  it('states the same boundary in Japanese', () => {
++    expect(factoryCadDraftCopy('ja')).toEqual({
++      title: 'CADドラフト — 製造承認なし',
++      geometry: 'レビュー用の操作可能なSTL形状',
++      downloadStl: 'ドラフトSTLをダウンロード',
++      downloadStep: 'ドラフトSTEPをダウンロード',
++      reviewBoundary: 'ドラフトファイルはレビュー用にダウンロードできますが、製造承認済みではありません。',
++      fallback: 'ドラフトSTLをダウンロードするか、静的投影を使用してください。',
++    });
++  });
++});
+diff --git a/apps/web/tests/components/FactoryHomeView.test.tsx b/apps/web/tests/components/FactoryHomeView.test.tsx
+index ddf3ddc..ff944a0 100644
+--- a/apps/web/tests/components/FactoryHomeView.test.tsx
++++ b/apps/web/tests/components/FactoryHomeView.test.tsx
+@@ -136,6 +136,13 @@ describe('FactoryHomeView', () => {
+     expect(payload.prompt).not.toContain('approved_for_next_stage');
+   });
+ 
++  it('names the CAD entry action as preparation rather than hidden generation', () => {
++    renderHome();
++    fireEvent.click(screen.getByRole('tab', { name: 'Parametric 3D CAD' }));
++    expect(screen.getByRole('button', { name: 'Start 3D CAD preparation' })).toBeVisible();
++    expect(screen.queryByRole('button', { name: 'Start job' })).not.toBeInTheDocument();
++  });
++
+   it('renders a Japanese-only Factory workflow when Japanese is selected', () => {
+     renderHome(undefined, 'ja');
+ 
+diff --git a/apps/web/tests/components/FactoryProjectStages.test.tsx b/apps/web/tests/components/FactoryProjectStages.test.tsx
+index da9e2de..e9d44d8 100644
+--- a/apps/web/tests/components/FactoryProjectStages.test.tsx
++++ b/apps/web/tests/components/FactoryProjectStages.test.tsx
+@@ -9,6 +9,32 @@ afterEach(() => {
+   vi.unstubAllGlobals();
+ });
+ 
++function cadChallenge(overrides: Record<string, unknown> = {}) {
++  return {
++    projectId: 'project-1',
++    requestSha256: 'a'.repeat(64),
++    evidenceSha256: 'b'.repeat(64),
++    verificationCurrent: false,
++    request: {
++      schemaVersion: 1,
++      units: 'mm',
++      partName: 'Bearing plate 軸受台',
++      geometry: {
++        kind: 'sketch_extrude_v1', depth: 3,
++        outer: { kind: 'rectangle', width: 100, height: 60 },
++        holes: [{ x: -30, y: 0, diameter: 6.5 }, { x: 30, y: 0, diameter: 6.5 }],
++      },
++      evidence: [
++        { source: 'drawing.pdf · Page 1', claim: '100 × 60 mm outer profile and two visible holes.' },
++        { source: '.factory/review-data.json', claim: 'Hole centres and diameter confirmed during drawing review.' },
++      ],
++      assumptions: ['All source dimensions are interpreted in millimetres.'],
++      unresolvedDecisions: [],
++    },
++    ...overrides,
++  };
++}
++
+ describe('FactoryProjectStages', () => {
+   it('keeps one staged workflow and blocks CAD until verification exists', () => {
+     const onOpenFile = vi.fn();
+@@ -18,6 +44,7 @@ describe('FactoryProjectStages', () => {
+       activeFileName="intake-summary.md"
+       onOpenFile={onOpenFile}
+       onGenerated={async () => undefined}
++      onPrepareCadRequest={() => undefined}
+       files={[
+         { name: 'intake-summary.md', path: 'intake-summary.md', size: 10, mtime: 1, kind: 'text', mime: 'text/markdown' },
+         { name: 'part-drawing-review.html', path: 'part-drawing-review.html', size: 10, mtime: 1, kind: 'html', mime: 'text/html' },
+@@ -36,7 +63,7 @@ describe('FactoryProjectStages', () => {
+     const onOpenFile = vi.fn();
+     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+       ok: true,
+-      json: async () => ({ verificationCurrent: true }),
++      json: async () => cadChallenge({ verificationCurrent: true }),
+     }));
+     render(<FactoryProjectStages
+       locale="ja"
+@@ -44,6 +71,7 @@ describe('FactoryProjectStages', () => {
+       activeFileName={null}
+       onOpenFile={onOpenFile}
+       onGenerated={async () => undefined}
++      onPrepareCadRequest={() => undefined}
+       files={[
+         { name: 'model.step', path: '04-cad/model.step', size: 10, mtime: 1, kind: 'binary', mime: 'application/step' },
+         { name: 'model.stl', path: '04-cad/model.stl', size: 10, mtime: 1, kind: 'binary', mime: 'model/stl' },
+@@ -52,7 +80,7 @@ describe('FactoryProjectStages', () => {
+       ]}
+     />);
+     await waitFor(() => expect(screen.getByRole('tab', { name: '3D CAD' })).toBeEnabled());
+-    expect(screen.getByRole('status', { name: '検証済み3D CADドラフト' })).toHaveTextContent('製造出力は無効');
++    expect(screen.getByRole('status', { name: '検証済み3D CADドラフト' })).toHaveTextContent('レビュー用ダウンロード可・製造未承認');
+     fireEvent.click(screen.getByRole('button', { name: '操作可能な3D' }));
+     expect(onOpenFile).toHaveBeenCalledWith('04-cad/model.stl');
+     fireEvent.click(screen.getByRole('button', { name: '検証記録' }));
+@@ -61,10 +89,11 @@ describe('FactoryProjectStages', () => {
+     expect(onOpenFile).toHaveBeenCalledWith('04-cad/model.step');
+   });
+ 
+-  it('backfills and opens the deterministic preview for verified CAD created before the preview artifact existed', async () => {
+-    const fetchMock = vi.fn().mockImplementation(async (input: string | URL | Request) => String(input).endsWith('/challenge')
+-      ? { ok: true, json: async () => ({ verificationCurrent: true }) }
+-      : { ok: true });
++  it('does not call the retired preview backfill for an incomplete legacy CAD receipt', async () => {
++    const fetchMock = vi.fn().mockResolvedValue({
++      ok: true,
++      json: async () => cadChallenge({ projectId: 'project-existing-cad', verificationCurrent: false }),
++    });
+     const onOpenFile = vi.fn();
+     const onGenerated = vi.fn(async () => undefined);
+     vi.stubGlobal('fetch', fetchMock);
+@@ -74,20 +103,27 @@ describe('FactoryProjectStages', () => {
+       activeFileName="verification.json"
+       onOpenFile={onOpenFile}
+       onGenerated={onGenerated}
++      onPrepareCadRequest={() => undefined}
+       files={[
+         { name: 'model.step', path: '04-cad/model.step', size: 10, mtime: 1, kind: 'binary', mime: 'application/step' },
+         { name: 'verification.json', path: '04-cad/verification.json', size: 10, mtime: 1, kind: 'text', mime: 'application/json' },
+       ]}
+     />);
+-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+-      '/api/factory/cad/projects/project-existing-cad/preview',
+-      expect.objectContaining({ method: 'POST', cache: 'no-store' }),
+-    ));
+-    await waitFor(() => expect(onOpenFile).toHaveBeenCalledWith('04-cad/model-preview.svg'));
++    await waitFor(() => expect(screen.getByRole('button', { name: 'Review & generate 3D CAD draft' })).toBeEnabled());
++    expect(fetchMock.mock.calls.some(([target]) => String(target).endsWith('/preview'))).toBe(false);
++    expect(onGenerated).not.toHaveBeenCalled();
++    expect(onOpenFile).not.toHaveBeenCalled();
+   });
+ 
+   it('offers approval when the protected challenge confirms a hidden CAD request', async () => {
+-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ verificationCurrent: false }) });
++    const exactChallenge = cadChallenge({ projectId: 'project-hidden-request' });
++    const fetchMock = vi.fn().mockImplementation(async (input: string | URL | Request) => {
++      const target = String(input);
++      if (target.endsWith('/challenge')) return { ok: true, json: async () => exactChallenge };
++      if (target === '/factory/cad-approval') return { ok: true, json: async () => ({ approvalToken: 'one-use-token' }) };
++      if (target.endsWith('/generate')) return { ok: true, json: async () => ({ verification: { schemaVersion: 2 } }) };
++      throw new Error(`unexpected request: ${target}`);
++    });
+     vi.stubGlobal('fetch', fetchMock);
+     render(<FactoryProjectStages
+       locale="en"
+@@ -95,19 +131,56 @@ describe('FactoryProjectStages', () => {
+       activeFileName={null}
+       onOpenFile={() => undefined}
+       onGenerated={async () => undefined}
++      onPrepareCadRequest={() => undefined}
+       files={[]}
+     />);
+-    await waitFor(() => expect(screen.getByRole('button', { name: 'Approve & generate 3D CAD' })).toBeEnabled());
++    await waitFor(() => expect(screen.getByRole('button', { name: 'Review & generate 3D CAD draft' })).toBeEnabled());
+     expect(fetchMock).toHaveBeenCalledWith(
+       '/api/factory/cad/projects/project-hidden-request/challenge',
+       expect.objectContaining({ cache: 'no-store' }),
+     );
++    fireEvent.click(screen.getByRole('button', { name: 'Review & generate 3D CAD draft' }));
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('Bearing plate 軸受台');
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('Rectangle 100 × 60 mm');
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('3 mm');
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('Holes (2)');
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('Hole 1x -30 mm · y 0 mm · diameter 6.5 mm');
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('Hole 2x 30 mm · y 0 mm · diameter 6.5 mm');
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('Assumptions (1)');
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('All source dimensions are interpreted in millimetres.');
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('Evidence sources (2)');
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('drawing.pdf · Page 1');
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('.factory/review-data.json');
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('aaaaaaaaaaaa');
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('bbbbbbbbbbbb');
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('one draft that is not manufacturing-approved');
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toHaveTextContent('Draft STEP/STL files are downloadable for review');
++    const approve = screen.getByRole('button', { name: 'Approve and generate' });
++    const password = screen.getByLabelText('Re-enter operator password');
++    const acknowledgement = screen.getByRole('checkbox', { name: /I understand this creates one draft that is not manufacturing-approved/u });
++    expect(approve).toBeDisabled();
++    fireEvent.change(password, { target: { value: 'password123' } });
++    expect(approve).toBeDisabled();
++    fireEvent.click(acknowledgement);
++    expect(approve).toBeEnabled();
++    fireEvent.click(approve);
++    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
++      '/factory/cad-approval',
++      expect.objectContaining({
++        body: JSON.stringify({
++          projectId: exactChallenge.projectId,
++          requestSha256: exactChallenge.requestSha256,
++          evidenceSha256: exactChallenge.evidenceSha256,
++          password: 'password123',
++        }),
++      }),
++    ));
+   });
+ 
+   it('hides stale CAD completion and requires fresh approval after the request hash changes', async () => {
+     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+       ok: true,
+-      json: async () => ({ verificationCurrent: false }),
++      json: async () => cadChallenge({ projectId: 'project-changed-request' }),
+     }));
+     render(<FactoryProjectStages
+       locale="en"
+@@ -115,14 +188,108 @@ describe('FactoryProjectStages', () => {
+       activeFileName="04-cad/model-preview.svg"
+       onOpenFile={() => undefined}
+       onGenerated={async () => undefined}
++      onPrepareCadRequest={() => undefined}
+       files={[
+         { name: 'model.step', path: '04-cad/model.step', size: 10, mtime: 1, kind: 'binary', mime: 'application/step' },
+         { name: 'model-preview.svg', path: '04-cad/model-preview.svg', size: 10, mtime: 1, kind: 'image', mime: 'image/svg+xml' },
+         { name: 'verification.json', path: '04-cad/verification.json', size: 10, mtime: 1, kind: 'text', mime: 'application/json' },
+       ]}
+     />);
+-    await waitFor(() => expect(screen.getByRole('button', { name: 'Approve & generate 3D CAD' })).toBeEnabled());
++    await waitFor(() => expect(screen.getByRole('button', { name: 'Review & generate 3D CAD draft' })).toBeEnabled());
+     expect(screen.queryByRole('status', { name: 'Verified draft 3D CAD ready' })).not.toBeInTheDocument();
+     expect(screen.getByRole('tab', { name: '3D CAD - locked pending confirmation' })).toBeDisabled();
+   });
++
++  it('invalidates acknowledgement when the exact challenge changes before signing', async () => {
++    let liveChallenge = cadChallenge({ projectId: 'project-raced-request' });
++    const fetchMock = vi.fn().mockImplementation(async (input: string | URL | Request) => {
++      const target = String(input);
++      if (target.endsWith('/challenge')) return { ok: true, json: async () => liveChallenge };
++      throw new Error(`unexpected request: ${target}`);
++    });
++    vi.stubGlobal('fetch', fetchMock);
++    render(<FactoryProjectStages
++      locale="en"
++      projectId="project-raced-request"
++      activeFileName={null}
++      onOpenFile={() => undefined}
++      onGenerated={async () => undefined}
++      onPrepareCadRequest={() => undefined}
++      files={[]}
++    />);
++    fireEvent.click(await screen.findByRole('button', { name: 'Review & generate 3D CAD draft' }));
++    fireEvent.change(screen.getByLabelText('Re-enter operator password'), { target: { value: 'password123' } });
++    fireEvent.click(screen.getByRole('checkbox', { name: /I understand this creates one draft that is not manufacturing-approved/u }));
++    liveChallenge = cadChallenge({ projectId: 'project-raced-request', requestSha256: 'c'.repeat(64) });
++    fireEvent.click(screen.getByRole('button', { name: 'Approve and generate' }));
++    expect(await screen.findByRole('alert')).toHaveTextContent('The CAD request changed');
++    expect(screen.getByRole('checkbox', { name: /I understand this creates one draft that is not manufacturing-approved/u })).not.toBeChecked();
++    expect(fetchMock.mock.calls.some(([target]) => String(target) === '/factory/cad-approval')).toBe(false);
++  });
++
++  it('renders every admitted polygon point and Japanese approval detail before password entry', async () => {
++    const polygonRequest = {
++      schemaVersion: 1,
++      units: 'mm',
++      partName: '支持板',
++      geometry: {
++        kind: 'sketch_extrude_v1', depth: 4,
++        outer: { kind: 'polygon', points: [[-20, -10], [20, -10], [25, 8], [0, 20], [-25, 8]] },
++        holes: [{ x: 0, y: 0, diameter: 5 }],
++      },
++      evidence: [{ source: '支持板図面.pdf · 1ページ', claim: '輪郭点と穴寸法を確認。' }],
++      assumptions: ['板厚は図面注記の4 mmを採用。'],
++      unresolvedDecisions: [],
++    };
++    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
++      ok: true,
++      json: async () => cadChallenge({ projectId: 'project-polygon', request: polygonRequest }),
++    }));
++    render(<FactoryProjectStages
++      locale="ja"
++      projectId="project-polygon"
++      activeFileName={null}
++      onOpenFile={() => undefined}
++      onGenerated={async () => undefined}
++      onPrepareCadRequest={() => undefined}
++      files={[]}
++    />);
++    fireEvent.click(await screen.findByRole('button', { name: '3D CADドラフトを確認・生成' }));
++    const summary = screen.getByRole('region', { name: '3D CAD生成内容の確認' });
++    expect(summary).toHaveTextContent('多角形 · 5 点');
++    expect(summary).toHaveTextContent('輪郭点 (5)');
++    expect(summary).toHaveTextContent('点 1x -20 mm · y -10 mm');
++    expect(summary).toHaveTextContent('点 5x -25 mm · y 8 mm');
++    expect(summary).toHaveTextContent('穴 (1)');
++    expect(summary).toHaveTextContent('穴 1x 0 mm · y 0 mm · 直径 5 mm');
++    expect(summary).toHaveTextContent('前提条件 (1)');
++    expect(summary).toHaveTextContent('板厚は図面注記の4 mmを採用。');
++    expect(summary).toHaveTextContent('根拠ソース (1)');
++    expect(summary).toHaveTextContent('支持板図面.pdf · 1ページ');
++    expect(summary.compareDocumentPosition(screen.getByLabelText('パスワード再入力')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
++  });
++
++  it('keeps CAD discoverable and prefills only the bounded request when prerequisites are missing', async () => {
++    const onPrepareCadRequest = vi.fn();
++    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
++      ok: false,
++      status: 409,
++      json: async () => ({ error: 'CAD request requires review artifacts' }),
++    }));
++    render(<FactoryProjectStages
++      locale="en"
++      projectId="project-needs-request"
++      activeFileName={null}
++      onOpenFile={() => undefined}
++      onGenerated={async () => undefined}
++      onPrepareCadRequest={onPrepareCadRequest}
++      files={[]}
++    />);
++
++    const prepare = await screen.findByRole('button', { name: 'Prepare 3D CAD request' });
++    expect(screen.getByLabelText('3D CAD workspace')).toHaveAttribute('data-state', 'needs_request');
++    fireEvent.click(prepare);
++    expect(onPrepareCadRequest).toHaveBeenCalledTimes(1);
++    expect(screen.queryByLabelText('Re-enter operator password')).not.toBeInTheDocument();
++  });
+ });

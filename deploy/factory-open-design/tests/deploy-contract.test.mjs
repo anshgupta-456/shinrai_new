@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -43,6 +44,53 @@ const bilingualAgentSpacingPatch = readFileSync(
   join(repoRoot, "deploy", "factory-open-design", "patches", "0043-factory-bilingual-agent-spacing.patch"),
   "utf8",
 );
+const visibleTextToCadWorkspacePatch = readFileSync(
+  join(repoRoot, "deploy", "factory-open-design", "patches", "0044-factory-visible-text-to-cad-workspace.patch"),
+  "utf8",
+);
+const textToCadProvenance = JSON.parse(readFileSync(
+  join(repoRoot, "deploy", "factory-open-design", "cad-executor", "vendor", "text-to-cad-0.3.9", "PROVENANCE.json"),
+  "utf8",
+));
+const cadExecutorDockerfile = readFileSync(
+  join(repoRoot, "deploy", "factory-open-design", "cad-executor", "Dockerfile"),
+  "utf8",
+);
+const cadRuntimeLock = readFileSync(
+  join(repoRoot, "deploy", "factory-open-design", "cad-executor", "requirements.lock"),
+);
+const TEXT_TO_CAD_CAPSULE_SHA256 = Object.freeze({
+  "LICENSE": "c122f8e06704acaab9f2715b9940cdfdf1b35cf575088b4890970c6259027361",
+  "PROVENANCE.json": "5fac4477477093107f0ea2bc5c5dd2410767a4a767e745b6c9ae7e0999604b25",
+  "README-SHINRAI.md": "ba1d30a1ad2185a3bf6f16bb2912ab6cdfb5784a00dcdc53423c566773937f08",
+  "cadpy/__init__.py": "11766450b58e7a5c4f302d8b84358ece36efc18b019909b063a5a18d793c4a83",
+  "cadpy/glb_mesh_payload.py": "d443864fab858d2a46686eddcb4ac9c78790fc66a5e41bac0e074993f3c7e70d",
+  "cadpy/glb_topology.py": "b7c4abbfbff6867574a9033408e12fed7366af0039475e8a8dc45f70ee64a7ee",
+  "cadpy/metadata.py": "478e73ccf8c0ca4a5e7e673ba12beb7a8468b0501912dea40ae272241a730988",
+  "cadpy/selector_types.py": "6397931b98d9ab4e31d05a73351d7a722904fe0b1fa07125d4d277f6fb14e348",
+  "cadpy/step_hash.py": "d392a61382c5193bbb4ff032018b51d67928561209cc87d59539c5eb2d2f0763",
+  "cadpy/step_scene.py": "0e86b79094cb6c82ebfcbce5d1fffbd9d33a42d6559050b98378a19434b0b2aa",
+});
+const TEXT_TO_CAD_UPSTREAM_SHA256 = Object.freeze(Object.fromEntries(
+  Object.entries(TEXT_TO_CAD_CAPSULE_SHA256)
+    .filter(([name]) => name === "LICENSE" || name.startsWith("cadpy/"))
+    .map(([name, digest]) => [name, `sha256:${digest}`]),
+));
+
+function regularFileInventory(root, directory = "") {
+  const result = [];
+  for (const name of readdirSync(join(root, directory)).sort()) {
+    const relativePath = directory ? `${directory}/${name}` : name;
+    const stat = lstatSync(join(root, relativePath));
+    assert.equal(stat.isSymbolicLink(), false, `vendored symlink is forbidden: ${relativePath}`);
+    if (stat.isDirectory()) result.push(...regularFileInventory(root, relativePath));
+    else {
+      assert.equal(stat.isFile(), true, `vendored special file is forbidden: ${relativePath}`);
+      result.push(relativePath);
+    }
+  }
+  return result;
+}
 const agenticProfileTool = join(repoRoot, "ops", "agentic-chat-profiles.mjs");
 const factoryPin = "4567a0d57557b29eb79ef1f7a40826f2b801d982";
 const editionPatches = [
@@ -89,6 +137,7 @@ const editionPatches = [
   "0041-factory-cad-request-artifact-binding.patch",
   "0042-factory-interactive-cad-viewer.patch",
   "0043-factory-bilingual-agent-spacing.patch",
+  "0044-factory-visible-text-to-cad-workspace.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -96,6 +145,40 @@ const supportedSkills = [
   "shinrai-factory-orchestrator",
   "shinrai-parametric-cad",
 ];
+
+test("Factory vendors an exact read-only text-to-CAD validation capsule", () => {
+  const vendorRoot = join(repoRoot, "deploy", "factory-open-design", "cad-executor", "vendor", "text-to-cad-0.3.9");
+  assert.deepEqual(regularFileInventory(vendorRoot), Object.keys(TEXT_TO_CAD_CAPSULE_SHA256).sort());
+  for (const [relativePath, expected] of Object.entries(TEXT_TO_CAD_CAPSULE_SHA256)) {
+    const actual = createHash("sha256").update(readFileSync(join(vendorRoot, relativePath))).digest("hex");
+    assert.equal(actual, expected, `vendored file drift: ${relativePath}`);
+  }
+  const capsuleDigestInput = Object.keys(TEXT_TO_CAD_CAPSULE_SHA256).sort()
+    .map((name) => `${name}\0${TEXT_TO_CAD_CAPSULE_SHA256[name]}\n`).join("");
+  assert.equal(
+    createHash("sha256").update(capsuleDigestInput).digest("hex"),
+    "5dbb2fab5bc320d5e4cf3bf0057a5f74447122e412a90d1c8dcc14bec1a2c7cb",
+  );
+  assert.deepEqual(Object.keys(textToCadProvenance).sort(), [
+    "excluded", "files", "import_policy", "license", "name", "product_identity", "source_archive_sha256", "source_commit", "source_url", "version",
+  ]);
+  assert.deepEqual(textToCadProvenance.files, TEXT_TO_CAD_UPSTREAM_SHA256);
+  assert.equal(textToCadProvenance.source_url, "https://github.com/earthtojake/text-to-cad");
+  assert.equal(textToCadProvenance.source_archive_sha256, "6c44727c1154ebb129a130e8e59605bcd467dc3ee9a142f8a64e10d5a02c264b");
+  assert.doesNotMatch(cadExecutorDockerfile, /COPY\s+vendor\/text-to-cad-0\.3\.9\s+/u);
+  for (const relativePath of Object.keys(TEXT_TO_CAD_CAPSULE_SHA256)) {
+    assert.match(cadExecutorDockerfile, new RegExp(relativePath.replaceAll(".", "\\."), "u"));
+  }
+  assert.match(cadExecutorDockerfile, /python:3\.12\.13-slim-trixie@sha256:57cd7c3a7a273101a6485ba99423ee568157882804b1124b4dd04266317710de/u);
+  assert.match(cadExecutorDockerfile, /s\|URIs: http:\/\/deb\.debian\.org\/debian\$\|URIs: http:\/\/snapshot\.debian\.org\/archive\/debian\/20260713T000000Z\|/u);
+  assert.equal((cadExecutorDockerfile.match(/snapshot\.debian\.org\/archive\/(?:debian|debian-security)\/20260713T000000Z/gu) || []).length, 2);
+  assert.match(cadExecutorDockerfile, /Acquire::Check-Valid-Until=false/u);
+  assert.match(cadExecutorDockerfile, /libgl1=1\.7\.0-1\+b2/u);
+  assert.match(cadExecutorDockerfile, /--only-binary=:all: --require-hashes/u);
+  assert.equal(createHash("sha256").update(cadRuntimeLock).digest("hex"), "2bb0ae915c31a558bc9797a46ddbb291f78bb452042d1219a1e5be3467c338dc");
+  assert.doesNotMatch(factoryCompose, /CADQUERY_VERSION/u);
+  assert.match(factoryCompose, /\n  factory-cad-executor:\n[\s\S]*?tmpfs: \["\/tmp:rw,noexec,nosuid,nodev,size=128m"\]/u);
+});
 
 test("Factory image carries immutable root, patch-stack, Grok, and model attestation", () => {
   assert.match(runtimeAttestationTool, /FACTORY_PATCH_FILES = Object\.freeze/u);
@@ -514,6 +597,12 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0041-factory-cad-request-artifact-binding\.patch/u);
   assert.match(deployScript, /0042-factory-interactive-cad-viewer\.patch/u);
   assert.match(deployScript, /0043-factory-bilingual-agent-spacing\.patch/u);
+  assert.match(deployScript, /0044-factory-visible-text-to-cad-workspace\.patch/u);
+  assert.match(deployScript, /Prepare 3D CAD request/u);
+  assert.match(deployScript, /Create a verifiable 3D CAD draft/u);
+  assert.match(deployScript, /docker run --rm --network none --read-only/u);
+  assert.match(deployScript, /validation\["mode"\] == "read_only_step_round_trip"/u);
+  assert.match(deployScript, /Shinrai CAD 0\.3\.9 isolated STEP round-trip: PASS/u);
   assert.match(deployScript, /Verified draft 3D CAD ready/u);
   assert.match(humanCadCompletionPatch, /Human-authorized · manufacturing export blocked/u);
   assert.match(humanCadCompletionPatch, /defaultExpanded=\{runSucceeded\}/u);
@@ -530,6 +619,14 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(interactiveCadViewerPatch, /04-cad\/model\.stl/u);
   assert.match(bilingualAgentSpacingPatch, /trimBoundary: false/u);
   assert.match(bilingualAgentSpacingPatch, /日本語の応答も自然です/u);
+  assert.match(visibleTextToCadWorkspacePatch, /Prepare 3D CAD request/u);
+  assert.match(visibleTextToCadWorkspacePatch, /Review & generate 3D CAD draft/u);
+  assert.match(visibleTextToCadWorkspacePatch, /CAD request polygon must be simple and non-self-intersecting/u);
+  assert.equal(textToCadProvenance.version, "0.3.9");
+  assert.equal(textToCadProvenance.source_commit, "fdbb4b4fb62d95ae298cfe9a46fdc7092bdaf423");
+  assert.equal(textToCadProvenance.license, "MIT");
+  assert.equal(textToCadProvenance.product_identity, "Shinrai CAD");
+  assert.ok(textToCadProvenance.excluded.includes("model-authored Python execution"));
   assert.match(cadRequestArtifactBindingPatch, /hides stale CAD completion and requires fresh approval/u);
   assert.match(deployScript, /verify_factory_compiled_agent_ui\(\)/u);
   assert.match(deployScript, /SHINRAI_FACTORY_ALLOW_UPSTREAM_CACHE:-0/u);
@@ -751,7 +848,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch", "0028-factory-human-readable-mcp-cards.patch", "0029-factory-prose-mcp-name-redaction.patch", "0030-factory-markdown-mcp-name-redaction.patch", "0031-factory-product-tool-language.patch", "0032-factory-display-only-error-preservation.patch", "0033-factory-thinking-product-language.patch", "0034-factory-readable-generic-tool-errors.patch", "0035-factory-shinrai-build-icon-path.patch", "0036-factory-suppress-duplicate-run-failure-prose.patch", "0037-factory-acp-shell-sigterm-success.patch", "0038-factory-human-cad-completion.patch", "0039-factory-verified-pass-only.patch", "0040-factory-continuation-status-boundary.patch", "0041-factory-cad-request-artifact-binding.patch", "0042-factory-interactive-cad-viewer.patch", "0043-factory-bilingual-agent-spacing.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch", "0028-factory-human-readable-mcp-cards.patch", "0029-factory-prose-mcp-name-redaction.patch", "0030-factory-markdown-mcp-name-redaction.patch", "0031-factory-product-tool-language.patch", "0032-factory-display-only-error-preservation.patch", "0033-factory-thinking-product-language.patch", "0034-factory-readable-generic-tool-errors.patch", "0035-factory-shinrai-build-icon-path.patch", "0036-factory-suppress-duplicate-run-failure-prose.patch", "0037-factory-acp-shell-sigterm-success.patch", "0038-factory-human-cad-completion.patch", "0039-factory-verified-pass-only.patch", "0040-factory-continuation-status-boundary.patch", "0041-factory-cad-request-artifact-binding.patch", "0042-factory-interactive-cad-viewer.patch", "0043-factory-bilingual-agent-spacing.patch", "0044-factory-visible-text-to-cad-workspace.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(
