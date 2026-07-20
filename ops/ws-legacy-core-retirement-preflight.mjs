@@ -400,7 +400,7 @@ export async function main(argv = process.argv.slice(2)) {
     defaultDockerState(),
     defaultPathState(),
     defaultSoakEvidence(),
-    releaseContractFromWorkspace(workspaceRoot),
+    releaseContractFromWorkspace(workspaceRoot, { requireClean: true }),
   ]);
   const report = analyzeLegacyRetirementPreflight({ docker, pathState, soakEvidence, currentRelease });
   if (options.output) await writeExclusiveJson(options.output, report);

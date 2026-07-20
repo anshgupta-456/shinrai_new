@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { constants } from "node:fs";
 import { lstat, open } from "node:fs/promises";
-import { dirname } from "node:path";
-import { pathToFileURL } from "node:url";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   ACCEPTANCE_AUTHORITY_PATH,
   REQUIRED_PRODUCTS,
@@ -11,6 +11,10 @@ import {
   verifyRetirementReadiness,
   writeExclusiveJson,
 } from "./lib/legacy-core-retirement.mjs";
+import { legacyStoppedAtFromDocker, releaseContractFromWorkspace } from "./lib/shinrai-design-soak.mjs";
+import { defaultDockerState } from "./ws-legacy-core-retirement-preflight.mjs";
+
+const WORKSPACE_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
 
 function invariant(condition, message) {
   if (!condition) throw new Error(message);
@@ -40,7 +44,7 @@ export function parseRetirementCli(argv) {
   const options = optionsFrom(tokens);
   if (command === "inventory") exactOptions(options, ["products", "targets", "output"], command);
   else exactOptions(options, [
-    "products", "targets", "inventory", "inventory-hash", "acceptance", "output",
+    "products", "targets", "inventory", "inventory-hash", "acceptance", "soak", "output",
   ], command);
   invariant(options["--products"] === REQUIRED_PRODUCTS.join(","), "--products must be exactly corporate,education");
   return Object.freeze({ command, options: Object.freeze(options) });
@@ -79,7 +83,7 @@ async function jsonFile(path, label) {
   return value;
 }
 
-async function trustedAcceptanceAuthority() {
+export async function trustedAcceptanceAuthority() {
   let current = dirname(ACCEPTANCE_AUTHORITY_PATH);
   while (true) {
     const metadata = await lstat(current);
@@ -112,17 +116,24 @@ export async function main(argv = process.argv.slice(2), { adapter = createRealR
     return inventory;
   }
 
-  const [inventory, acceptance, authority] = await Promise.all([
+  const [inventory, acceptance, soakEvidence, authority, currentRelease, docker] = await Promise.all([
     jsonFile(parsed.options["--inventory"], "retirement inventory"),
     jsonFile(parsed.options["--acceptance"], "retirement acceptance evidence"),
+    jsonFile(parsed.options["--soak"], "retirement soak evidence"),
     trustedAcceptanceAuthority(),
+    releaseContractFromWorkspace(WORKSPACE_ROOT, { requireClean: true }),
+    defaultDockerState(),
   ]);
+  const legacyStoppedAt = legacyStoppedAtFromDocker(docker);
   const readiness = await verifyRetirementReadiness({
     targets,
     inventory,
     inventoryHash: parsed.options["--inventory-hash"],
     acceptance,
     acceptanceAuthority: authority,
+    soakEvidence,
+    currentRelease,
+    legacyStoppedAt,
     adapter,
   });
   await writeExclusiveJson(parsed.options["--output"], readiness);

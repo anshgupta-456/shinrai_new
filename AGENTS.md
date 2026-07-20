@@ -15,6 +15,19 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-07-20 LEGACY RETIREMENT AUTHORITY v2 HARDENED; SOURCE-VERIFIED, WS REDEPLOY PENDING.**
+> The deletion audit found the v1 founder signature did not bind the exact root/platform/model release or the actual
+> soak artifact. The v2 acceptance and readiness contracts now bind the public URL, root SHA, platform SHA,
+> `shinrai-genius` artifact digest, exact public-acceptance report, exact soak evidence, fresh inventory, target allowlist,
+> and pinned Ed25519 authority. Operational retirement commands reject tracked/submodule drift. Founder authorization is
+> a detached-signature handoff: the WS prepares canonical signing bytes but never receives a private key. The destructive
+> executor re-verifies the live chain before removal, checks Factory byte/count/dependency invariants before and after
+> every individual deletion, proves all legacy targets absent, and writes a v2 receipt only if Factory is unchanged.
+> Adversarial release/soak/readiness swaps, forged signatures, live legacy drift, and mid-delete Factory drift fail closed.
+> Local focused retirement gates pass **41/41** and the complete operations suite passes **168/168**. This changes the root
+> release, so the accepted `dd44eb9b...` soak must be preserved as superseded; after this candidate is committed, synced,
+> deployed, and publicly re-accepted, a new exact-release 24-hour soak must begin. No legacy deletion was performed.
+
 > 🟠 **2026-07-20 TWO-SLOT SHINRAI GENIUS CONTRACT CORRECTED TO TRAINED CONTEXT; WS REDEPLOY PENDING.**
 > Final public acceptance exposed a real multi-product latency defect: a recovered long-running Factory turn occupied
 > the sole 256K llama.cpp slot, so a valid Corporate Shinrai Build ACP turn queued behind it and Cloudflare returned

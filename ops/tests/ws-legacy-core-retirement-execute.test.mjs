@@ -16,6 +16,7 @@ import {
   sha256,
   verifyRetirementReadiness,
 } from "../lib/legacy-core-retirement.mjs";
+import { buildSoakEvidence } from "../lib/shinrai-design-soak.mjs";
 import {
   CONFIRMATION,
   createRealExecutionAdapter,
@@ -25,6 +26,12 @@ import {
 const CATEGORIES = ["paths", "databases", "credentials", "containers", "volumes", "networks"];
 const FILE_CATEGORIES = new Set(["paths", "databases", "credentials"]);
 const CREATED_AT = 2_000_000_000;
+const RELEASE = Object.freeze({
+  root_sha: "a".repeat(40),
+  platform_sha: "b".repeat(40),
+  model_alias: "shinrai-genius",
+  model_artifact_digest: sha256("executor fixture model"),
+});
 
 async function temporaryRoot(prefix) {
   return resolve(await mkdtemp(join(tmpdir(), prefix)));
@@ -105,6 +112,7 @@ function fakeAdapter(targets) {
   const state = new Map();
   const removed = [];
   let mutation = 0;
+  let afterRemove;
   for (const scope of ["legacy", "factory_guard"]) {
     for (const category of CATEGORIES) {
       for (const target of targets[scope][category]) state.set(resourceKey(category, target), snapshot(category, target));
@@ -135,6 +143,7 @@ function fakeAdapter(targets) {
       assert.ok(current, `missing fake state for ${key}`);
       mutation += 1;
       state.set(key, snapshot(category, target, false, `removed-${mutation}`));
+      await afterRemove?.({ category, target, removed: removed.length });
     },
     mutate(category, target, changes) {
       const key = resourceKey(category, target);
@@ -142,6 +151,9 @@ function fakeAdapter(targets) {
       assert.ok(current, `missing fake state for ${key}`);
       mutation += 1;
       state.set(key, { ...current, ...changes, inventory_hash: sha256(canonicalJson({ current, changes, mutation })) });
+    },
+    setAfterRemove(callback) {
+      afterRemove = callback;
     },
   };
 }
@@ -153,20 +165,37 @@ function acceptanceFor(inventory, keyPair = generateKeyPairSync("ed25519")) {
     key_id: acceptancePublicKeyId(publicKey),
     public_key: publicKey,
   };
+  const acceptanceTestsHash = sha256("executor fixture acceptance passed");
+  const legacyStoppedAt = inventory.created_at - MINIMUM_SOAK_SECONDS - 60;
+  const soak = buildSoakEvidence({
+    release: RELEASE,
+    acceptanceTestsHash,
+    legacyStoppedAt,
+    startedAt: inventory.created_at - MINIMUM_SOAK_SECONDS,
+  });
   const statement = {
     products: ["corporate", "education"],
     inventory_hash: inventory.inventory_hash,
     targets_hash: inventory.targets_hash,
-    acceptance_tests_hash: sha256("executor fixture acceptance passed"),
+    soak_evidence_hash: soak.evidence_hash,
+    public_url: soak.public_url,
+    root_sha: soak.root_sha,
+    platform_sha: soak.platform_sha,
+    model_alias: soak.model_alias,
+    model_artifact_digest: soak.model_artifact_digest,
+    acceptance_tests_hash: acceptanceTestsHash,
     acceptance_key_id: authority.key_id,
-    legacy_stopped_at: inventory.created_at - MINIMUM_SOAK_SECONDS - 60,
-    soak_started_at: inventory.created_at - MINIMUM_SOAK_SECONDS,
+    legacy_stopped_at: legacyStoppedAt,
+    soak_started_at: soak.started_at,
     soak_completed_at: inventory.created_at,
     accepted_at: inventory.created_at + 10,
     accepted_by: "operator-acceptance-1",
   };
   return {
     authority,
+    soak,
+    currentRelease: RELEASE,
+    legacyStoppedAt,
     evidence: {
       schema: ACCEPTANCE_SCHEMA,
       statement,
@@ -189,24 +218,47 @@ async function scenario(t) {
     inventoryHash: inventory.inventory_hash,
     acceptance: signed.evidence,
     acceptanceAuthority: signed.authority,
+    soakEvidence: signed.soak,
+    currentRelease: signed.currentRelease,
+    legacyStoppedAt: signed.legacyStoppedAt,
     adapter,
     now: () => inventory.created_at + 20,
   });
-  return { root, targets, adapter, inventory, readiness, acceptance: signed.evidence, authority: signed.authority };
+  return {
+    root,
+    targets,
+    adapter,
+    inventory,
+    readiness,
+    acceptance: signed.evidence,
+    authority: signed.authority,
+    soak: signed.soak,
+    currentRelease: signed.currentRelease,
+    legacyStoppedAt: signed.legacyStoppedAt,
+  };
 }
 
-test("executor requires exact confirmation and does not delete on confirmation failure", async (t) => {
-  const value = await scenario(t);
-  await assert.rejects(executeLegacyRetirement({
+function executionArguments(value, overrides = {}) {
+  return {
     targets: value.targets,
     inventory: value.inventory,
     inventoryHash: value.inventory.inventory_hash,
     acceptance: value.acceptance,
     acceptanceAuthority: value.authority,
+    soakEvidence: value.soak,
+    currentRelease: value.currentRelease,
+    legacyStoppedAt: value.legacyStoppedAt,
     readiness: value.readiness,
     adapter: value.adapter,
-    confirm: "wrong",
-  }), /requires confirmation/u);
+    confirm: CONFIRMATION,
+    now: () => value.inventory.created_at + 30,
+    ...overrides,
+  };
+}
+
+test("executor requires exact confirmation and does not delete on confirmation failure", async (t) => {
+  const value = await scenario(t);
+  await assert.rejects(executeLegacyRetirement(executionArguments(value, { confirm: "wrong" })), /requires confirmation/u);
   assert.deepEqual(value.adapter.removed, []);
 });
 
@@ -226,17 +278,7 @@ test("real executor removes SQLite database WAL and shared-memory sidecars", asy
 
 test("executor re-verifies readiness, deletes exact legacy resources, and leaves Factory guards present", async (t) => {
   const value = await scenario(t);
-  const receipt = await executeLegacyRetirement({
-    targets: value.targets,
-    inventory: value.inventory,
-    inventoryHash: value.inventory.inventory_hash,
-    acceptance: value.acceptance,
-    acceptanceAuthority: value.authority,
-    readiness: value.readiness,
-    adapter: value.adapter,
-    confirm: CONFIRMATION,
-    now: () => value.inventory.created_at + 30,
-  });
+  const receipt = await executeLegacyRetirement(executionArguments(value));
   assert.equal(receipt.deletion_performed, true);
   assert.equal(receipt.removed.length, CATEGORIES.reduce((sum, category) => sum + value.targets.legacy[category].length, 0));
   assert.match(receipt.receipt_hash, /^sha256:[a-f0-9]{64}$/u);
@@ -249,45 +291,55 @@ test("executor re-verifies readiness, deletes exact legacy resources, and leaves
 
 test("executor rejects mismatched inventory/readiness before any deletion", async (t) => {
   const value = await scenario(t);
-  await assert.rejects(executeLegacyRetirement({
-    targets: value.targets,
-    inventory: value.inventory,
+  await assert.rejects(executeLegacyRetirement(executionArguments(value, {
     inventoryHash: sha256("wrong inventory"),
-    acceptance: value.acceptance,
-    acceptanceAuthority: value.authority,
-    readiness: value.readiness,
-    adapter: value.adapter,
-    confirm: CONFIRMATION,
-  }), /exact generated inventory hash/u);
+  })), /exact generated inventory hash/u);
   assert.deepEqual(value.adapter.removed, []);
 
   const badReadiness = { ...value.readiness, inventory_hash: sha256("wrong readiness") };
-  await assert.rejects(executeLegacyRetirement({
-    targets: value.targets,
-    inventory: value.inventory,
-    inventoryHash: value.inventory.inventory_hash,
-    acceptance: value.acceptance,
-    acceptanceAuthority: value.authority,
+  await assert.rejects(executeLegacyRetirement(executionArguments(value, {
     readiness: badReadiness,
-    adapter: value.adapter,
-    confirm: CONFIRMATION,
-  }), /readiness does not bind/u);
+  })), /readiness does not bind/u);
   assert.deepEqual(value.adapter.removed, []);
 });
 
 test("executor aborts on live drift during final readiness recheck", async (t) => {
   const value = await scenario(t);
   value.adapter.mutate("paths", value.targets.legacy.paths[0], { byte_count: 999 });
-  await assert.rejects(executeLegacyRetirement({
-    targets: value.targets,
-    inventory: value.inventory,
-    inventoryHash: value.inventory.inventory_hash,
-    acceptance: value.acceptance,
-    acceptanceAuthority: value.authority,
-    readiness: value.readiness,
-    adapter: value.adapter,
-    confirm: CONFIRMATION,
-    now: () => value.inventory.created_at + 30,
-  }), /legacy retirement set inventory changed/u);
+  await assert.rejects(executeLegacyRetirement(executionArguments(value)), /legacy retirement set inventory changed/u);
+  assert.deepEqual(value.adapter.removed, []);
+});
+
+test("executor rechecks Factory after every removal and stops before the next deletion on Factory drift", async (t) => {
+  const value = await scenario(t);
+  value.adapter.setAfterRemove(({ removed }) => {
+    if (removed === 1) value.adapter.mutate("databases", value.targets.factory_guard.databases[0], { row_count: 8 });
+  });
+  await assert.rejects(executeLegacyRetirement(executionArguments(value)), /Factory retirement guard inventory changed/u);
+  assert.equal(value.adapter.removed.length, 1);
+});
+
+test("executor rejects a different release, soak, or readiness chain before any deletion", async (t) => {
+  const value = await scenario(t);
+  await assert.rejects(executeLegacyRetirement(executionArguments(value, {
+    currentRelease: { ...value.currentRelease, root_sha: "c".repeat(40) },
+  })), /readiness does not bind the current release SHA/u);
+  assert.deepEqual(value.adapter.removed, []);
+
+  const differentSoak = buildSoakEvidence({
+    release: value.currentRelease,
+    acceptanceTestsHash: sha256("different accepted report"),
+    legacyStoppedAt: value.legacyStoppedAt,
+    startedAt: value.soak.started_at,
+  });
+  await assert.rejects(executeLegacyRetirement(executionArguments(value, {
+    soakEvidence: differentSoak,
+  })), /readiness does not bind the exact soak evidence/u);
+  assert.deepEqual(value.adapter.removed, []);
+
+  const staleReadiness = { ...value.readiness, soak_evidence_hash: sha256("stale soak") };
+  await assert.rejects(executeLegacyRetirement(executionArguments(value, {
+    readiness: staleReadiness,
+  })), /readiness does not bind the exact soak evidence/u);
   assert.deepEqual(value.adapter.removed, []);
 });

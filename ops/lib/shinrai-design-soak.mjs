@@ -11,6 +11,7 @@ import {
 export const SOAK_EVIDENCE_SCHEMA = "shinrai.design-soak.v1";
 export const DEFAULT_SOAK_EVIDENCE_PATH = "/home/dev/.shinrai/shinrai-design-soak.json";
 export const SHINRAI_PUBLIC_URL = "https://shinrai.shristyverse.com";
+export const REQUIRED_SOAK_STOPPED_CONTAINERS = Object.freeze(["shinrai-core-fe", "shinrai-core-be", "shinrai-gbrain"]);
 
 const execFile = promisify(execFileCallback);
 const SHA = /^[a-f0-9]{40}$/u;
@@ -41,6 +42,17 @@ function iso(seconds) {
   return new Date(seconds * 1000).toISOString().replace(".000Z", "Z");
 }
 
+export function legacyStoppedAtFromDocker(docker) {
+  const times = [];
+  for (const name of REQUIRED_SOAK_STOPPED_CONTAINERS) {
+    const state = docker?.containers?.[name];
+    invariant(state?.present === true && state.running === false, `legacy container is not stopped: ${name}`);
+    invariant(Number.isSafeInteger(state.finished_at), `legacy stop timestamp is missing: ${name}`);
+    times.push(state.finished_at);
+  }
+  return Math.max(...times);
+}
+
 export function validateReleaseContract(value) {
   exactKeys(value, ["root_sha", "platform_sha", "model_alias", "model_artifact_digest"], "release contract");
   invariant(SHA.test(value.root_sha), "release root SHA is invalid");
@@ -50,13 +62,17 @@ export function validateReleaseContract(value) {
   return Object.freeze(structuredClone(value));
 }
 
-export async function releaseContractFromWorkspace(workspaceRoot) {
+export async function releaseContractFromWorkspace(workspaceRoot, { requireClean = false } = {}) {
   const root = resolve(workspaceRoot);
-  const [rootShaResult, repositoriesLockBytes, modelRegistryBytes] = await Promise.all([
+  const [rootShaResult, repositoriesLockBytes, modelRegistryBytes, statusResult] = await Promise.all([
     execFile("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf8", maxBuffer: 1024 * 1024 }),
     readFile(resolve(root, "deploy/shinrai-design/repositories.lock.json"), "utf8"),
     readFile(resolve(root, "deploy/llm-stack/model-registry.json"), "utf8"),
+    requireClean
+      ? execFile("git", ["-C", root, "status", "--porcelain=v1", "--untracked-files=no"], { encoding: "utf8", maxBuffer: 1024 * 1024 })
+      : Promise.resolve({ stdout: "" }),
   ]);
+  invariant(statusResult.stdout.trim() === "", "release checkout has tracked or submodule drift");
   let repositoriesLock;
   let modelRegistry;
   try {

@@ -23,11 +23,23 @@ import {
   verifyRetirementReadiness,
   writeExclusiveJson,
 } from "../lib/legacy-core-retirement.mjs";
+import { buildSoakEvidence } from "../lib/shinrai-design-soak.mjs";
+import {
+  buildAcceptanceRequest,
+  finalizeAcceptanceRequest,
+  parseAcceptanceCli,
+} from "../ws-legacy-core-retirement-acceptance.mjs";
 import { parseRetirementCli } from "../ws-legacy-core-retirement.mjs";
 
 const FILE_CATEGORIES = new Set(["paths", "databases", "credentials"]);
 const CATEGORIES = ["paths", "databases", "credentials", "containers", "volumes", "networks"];
 const CREATED_AT = 2_000_000_000;
+const RELEASE = Object.freeze({
+  root_sha: "a".repeat(40),
+  platform_sha: "b".repeat(40),
+  model_alias: "shinrai-genius",
+  model_artifact_digest: sha256("fixture model artifact"),
+});
 
 async function temporaryRoot(prefix) {
   return realpath(await mkdtemp(join(tmpdir(), prefix)));
@@ -163,14 +175,28 @@ function acceptanceFor(inventory, { statement: overrides = {}, keyPair = generat
     key_id: acceptancePublicKeyId(publicKey),
     public_key: publicKey,
   };
+  const acceptanceTestsHash = sha256("fixture acceptance tests passed");
+  const legacyStoppedAt = inventory.created_at - MINIMUM_SOAK_SECONDS - 60;
+  const soak = buildSoakEvidence({
+    release: RELEASE,
+    acceptanceTestsHash,
+    legacyStoppedAt,
+    startedAt: inventory.created_at - MINIMUM_SOAK_SECONDS,
+  });
   const statement = {
     products: ["corporate", "education"],
     inventory_hash: inventory.inventory_hash,
     targets_hash: inventory.targets_hash,
-    acceptance_tests_hash: sha256("fixture acceptance tests passed"),
+    soak_evidence_hash: soak.evidence_hash,
+    public_url: soak.public_url,
+    root_sha: soak.root_sha,
+    platform_sha: soak.platform_sha,
+    model_alias: soak.model_alias,
+    model_artifact_digest: soak.model_artifact_digest,
+    acceptance_tests_hash: acceptanceTestsHash,
     acceptance_key_id: authority.key_id,
-    legacy_stopped_at: inventory.created_at - MINIMUM_SOAK_SECONDS - 60,
-    soak_started_at: inventory.created_at - MINIMUM_SOAK_SECONDS,
+    legacy_stopped_at: legacyStoppedAt,
+    soak_started_at: soak.started_at,
     soak_completed_at: inventory.created_at,
     accepted_at: inventory.created_at + 10,
     accepted_by: "operator-acceptance-1",
@@ -186,6 +212,10 @@ function acceptanceFor(inventory, { statement: overrides = {}, keyPair = generat
     evidence,
     authority,
     publicKey,
+    keyPair,
+    soak,
+    currentRelease: RELEASE,
+    legacyStoppedAt,
   };
 }
 
@@ -208,8 +238,24 @@ function readinessArguments(value, overrides = {}) {
     inventoryHash: value.inventory.inventory_hash,
     acceptance: value.evidence,
     acceptanceAuthority: value.authority,
+    soakEvidence: value.soak,
+    currentRelease: value.currentRelease,
+    legacyStoppedAt: value.legacyStoppedAt,
     adapter: value.adapter,
     now: () => value.inventory.created_at + 20,
+    ...overrides,
+  };
+}
+
+function acceptanceArguments(value, signed = value, overrides = {}) {
+  return {
+    authority: signed.authority,
+    inventory: value.inventory,
+    targetsHash: value.inventory.targets_hash,
+    soakEvidence: signed.soak,
+    currentRelease: signed.currentRelease,
+    legacyStoppedAt: signed.legacyStoppedAt,
+    now: value.inventory.created_at + 20,
     ...overrides,
   };
 }
@@ -226,6 +272,7 @@ test("CLI exposes inventory and non-destructive readiness verification only", ()
     "--inventory", "/tmp/inventory.json",
     "--inventory-hash", `sha256:${"a".repeat(64)}`,
     "--acceptance", "/tmp/acceptance.json",
+    "--soak", "/tmp/soak.json",
     "--output", "/tmp/readiness.json",
   ]);
   assert.equal(verify.command, "verify");
@@ -236,9 +283,79 @@ test("CLI exposes inventory and non-destructive readiness verification only", ()
   assert.throws(() => parseRetirementCli(["inventory", "--products", "corporate,education", "--targets", "x", "--targets", "y", "--output", "z"]), /duplicate/u);
   assert.throws(() => parseRetirementCli([
     "verify", "--products", "corporate,education", "--targets", "x", "--inventory", "i", "--inventory-hash", `sha256:${"a".repeat(64)}`,
-    "--acceptance", "a", "--output", "r", "--execute", "yes",
+    "--acceptance", "a", "--soak", "s", "--output", "r", "--execute", "yes",
   ]), /options must be exactly/u);
   assert.throws(() => parseRetirementCli(["execute", "--products", "corporate,education"]), /inventory\|verify/u);
+});
+
+test("founder acceptance handoff emits canonical detached-signature requests and never accepts a stale chain", async (t) => {
+  const value = await scenario(t);
+  const request = buildAcceptanceRequest({
+    targets: value.targets,
+    inventory: value.inventory,
+    inventoryHash: value.inventory.inventory_hash,
+    soakEvidence: value.soak,
+    currentRelease: value.currentRelease,
+    legacyStoppedAt: value.legacyStoppedAt,
+    acceptanceAuthority: value.authority,
+    acceptedBy: "founder-shivashish",
+    now: value.inventory.created_at + 20,
+  });
+  assert.equal(request.statement.root_sha, value.currentRelease.root_sha);
+  assert.equal(request.statement.soak_evidence_hash, value.soak.evidence_hash);
+  assert.equal(request.statement.inventory_hash, value.inventory.inventory_hash);
+  const signature = sign(null, acceptanceSigningBytes(request.statement), value.keyPair.privateKey).toString("base64url");
+  const evidence = finalizeAcceptanceRequest({
+    request,
+    signature,
+    targets: value.targets,
+    inventory: value.inventory,
+    inventoryHash: value.inventory.inventory_hash,
+    soakEvidence: value.soak,
+    currentRelease: value.currentRelease,
+    legacyStoppedAt: value.legacyStoppedAt,
+    acceptanceAuthority: value.authority,
+    now: value.inventory.created_at + 30,
+  });
+  assert.equal(evidence.statement.accepted_by, "founder-shivashish");
+
+  assert.throws(() => finalizeAcceptanceRequest({
+    request,
+    signature: `${signature[0] === "A" ? "B" : "A"}${signature.slice(1)}`,
+    targets: value.targets,
+    inventory: value.inventory,
+    inventoryHash: value.inventory.inventory_hash,
+    soakEvidence: value.soak,
+    currentRelease: value.currentRelease,
+    legacyStoppedAt: value.legacyStoppedAt,
+    acceptanceAuthority: value.authority,
+    now: value.inventory.created_at + 30,
+  }), /signature verification failed/u);
+
+  assert.throws(() => buildAcceptanceRequest({
+    targets: value.targets,
+    inventory: value.inventory,
+    inventoryHash: sha256("different inventory"),
+    soakEvidence: value.soak,
+    currentRelease: value.currentRelease,
+    legacyStoppedAt: value.legacyStoppedAt,
+    acceptanceAuthority: value.authority,
+    acceptedBy: "founder-shivashish",
+    now: value.inventory.created_at + 20,
+  }), /exact generated inventory hash/u);
+
+  const parsed = parseAcceptanceCli([
+    "prepare", "--products", "corporate,education", "--targets", "/tmp/targets.json",
+    "--inventory", "/tmp/inventory.json", "--inventory-hash", value.inventory.inventory_hash,
+    "--soak", "/tmp/soak.json", "--accepted-by", "founder-shivashish", "--output", "/tmp/request.json",
+  ]);
+  assert.equal(parsed.command, "prepare");
+  assert.throws(() => parseAcceptanceCli([
+    "prepare", "--products", "corporate,education", "--targets", "/tmp/targets.json",
+    "--inventory", "/tmp/inventory.json", "--inventory-hash", value.inventory.inventory_hash,
+    "--soak", "/tmp/soak.json", "--accepted-by", "founder", "--output", "/tmp/request.json",
+    "--private-key", "/tmp/founder.pem",
+  ]), /options must be exactly/u);
 });
 
 test("target manifest is exact, non-empty, product-complete, and allowlisted", async (t) => {
@@ -534,58 +651,46 @@ test("inventory fails closed on running legacy containers, Factory relationships
 
 test("acceptance evidence is Ed25519-signed, hash-bound, and requires a completed 24-hour soak", async (t) => {
   const value = await scenario(t);
-  const verified = verifyAcceptanceEvidence(value.evidence, {
-    authority: value.authority,
-    inventory: value.inventory,
-    targetsHash: value.inventory.targets_hash,
-    now: value.inventory.created_at + 20,
-  });
+  const verified = verifyAcceptanceEvidence(value.evidence, acceptanceArguments(value));
   assert.equal(verified.statement.inventory_hash, value.inventory.inventory_hash);
 
   const short = acceptanceFor(value.inventory, {
     statement: { soak_started_at: value.inventory.created_at - MINIMUM_SOAK_SECONDS + 1 },
   });
-  assert.throws(() => verifyAcceptanceEvidence(short.evidence, {
-    authority: short.authority,
-    inventory: value.inventory,
-    targetsHash: value.inventory.targets_hash,
-    now: value.inventory.created_at + 20,
-  }), /shorter than 24 hours/u);
+  assert.throws(() => verifyAcceptanceEvidence(short.evidence, acceptanceArguments(value, short)), /exact soak start/u);
 
   const beforeStop = acceptanceFor(value.inventory, {
     statement: { legacy_stopped_at: value.inventory.created_at - MINIMUM_SOAK_SECONDS + 1 },
   });
-  assert.throws(() => verifyAcceptanceEvidence(beforeStop.evidence, {
-    authority: beforeStop.authority,
-    inventory: value.inventory,
-    targetsHash: value.inventory.targets_hash,
-    now: value.inventory.created_at + 20,
-  }), /not stopped before the soak/u);
+  assert.throws(() => verifyAcceptanceEvidence(beforeStop.evidence, acceptanceArguments(value, beforeStop)), /exact legacy stop evidence/u);
 
   const wrongInventory = acceptanceFor(value.inventory, { statement: { inventory_hash: sha256("wrong inventory") } });
-  assert.throws(() => verifyAcceptanceEvidence(wrongInventory.evidence, {
-    authority: wrongInventory.authority,
-    inventory: value.inventory,
-    targetsHash: value.inventory.targets_hash,
-    now: value.inventory.created_at + 20,
-  }), /does not bind/u);
+  assert.throws(() => verifyAcceptanceEvidence(wrongInventory.evidence, acceptanceArguments(value, wrongInventory)), /does not bind/u);
+
+  const wrongRelease = acceptanceFor(value.inventory, { statement: { root_sha: "c".repeat(40) } });
+  assert.throws(() => verifyAcceptanceEvidence(wrongRelease.evidence, acceptanceArguments(value, wrongRelease)), /exact release SHA/u);
+
+  const wrongSoak = acceptanceFor(value.inventory, { statement: { soak_evidence_hash: sha256("wrong soak") } });
+  assert.throws(() => verifyAcceptanceEvidence(wrongSoak.evidence, acceptanceArguments(value, wrongSoak)), /exact soak evidence/u);
+
+  const wrongReport = acceptanceFor(value.inventory, { statement: { acceptance_tests_hash: sha256("wrong acceptance report") } });
+  assert.throws(() => verifyAcceptanceEvidence(wrongReport.evidence, acceptanceArguments(value, wrongReport)), /exact acceptance report/u);
+
+  const wrongCompletion = acceptanceFor(value.inventory, { statement: { soak_completed_at: value.inventory.created_at - 1 } });
+  assert.throws(() => verifyAcceptanceEvidence(wrongCompletion.evidence, acceptanceArguments(value, wrongCompletion)), /exact 24-hour gate/u);
+
+  assert.throws(() => verifyAcceptanceEvidence(value.evidence, acceptanceArguments(value, value, {
+    currentRelease: { ...value.currentRelease, platform_sha: "d".repeat(40) },
+  })), /does not bind the current release contract/u);
 
   const tampered = structuredClone(value.evidence);
   tampered.signature = `${tampered.signature[0] === "A" ? "B" : "A"}${tampered.signature.slice(1)}`;
-  assert.throws(() => verifyAcceptanceEvidence(tampered, {
-    authority: value.authority,
-    inventory: value.inventory,
-    targetsHash: value.inventory.targets_hash,
-    now: value.inventory.created_at + 20,
-  }), /signature verification failed/u);
+  assert.throws(() => verifyAcceptanceEvidence(tampered, acceptanceArguments(value)), /signature verification failed/u);
 
   const untrusted = acceptanceFor(value.inventory);
-  assert.throws(() => verifyAcceptanceEvidence(untrusted.evidence, {
+  assert.throws(() => verifyAcceptanceEvidence(untrusted.evidence, acceptanceArguments(value, value, {
     authority: value.authority,
-    inventory: value.inventory,
-    targetsHash: value.inventory.targets_hash,
-    now: value.inventory.created_at + 20,
-  }), /not signed by the pinned authority/u);
+  })), /not signed by the pinned authority/u);
 
   const privatePair = generateKeyPairSync("ed25519");
   assert.throws(() => validateAcceptanceAuthority({

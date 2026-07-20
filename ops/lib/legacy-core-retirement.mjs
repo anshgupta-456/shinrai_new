@@ -9,9 +9,9 @@ import { DatabaseSync } from "node:sqlite";
 
 export const TARGETS_SCHEMA = "shinrai.legacy-retirement-targets.v1";
 export const INVENTORY_SCHEMA = "shinrai.legacy-retirement-inventory.v1";
-export const ACCEPTANCE_SCHEMA = "shinrai.legacy-retirement-acceptance.v1";
+export const ACCEPTANCE_SCHEMA = "shinrai.legacy-retirement-acceptance.v2";
 export const ACCEPTANCE_AUTHORITY_SCHEMA = "shinrai.legacy-retirement-acceptance-authority.v1";
-export const READINESS_SCHEMA = "shinrai.legacy-retirement-readiness.v1";
+export const READINESS_SCHEMA = "shinrai.legacy-retirement-readiness.v2";
 export const ACCEPTANCE_AUTHORITY_PATH = "/etc/shinrai/legacy-retirement-acceptance-authority.json";
 export const REQUIRED_PRODUCTS = Object.freeze(["corporate", "education"]);
 export const MINIMUM_SOAK_SECONDS = 24 * 60 * 60;
@@ -21,6 +21,8 @@ const WORKSPACE_ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)))
 const CATEGORIES = Object.freeze(["paths", "databases", "credentials", "containers", "volumes", "networks"]);
 const FILE_CATEGORIES = new Set(["paths", "databases", "credentials"]);
 const DIGEST = /^sha256:[a-f0-9]{64}$/u;
+const GIT_SHA = /^[a-f0-9]{40}$/u;
+const SHINRAI_PUBLIC_URL = "https://shinrai.shristyverse.com";
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/u;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:@/+~-]{0,255}$/u;
 const LEGACY_FILE_ROLES = Object.freeze({
@@ -589,7 +591,7 @@ function validateSnapshot(snapshot, category, target) {
   return Object.freeze(structuredClone(snapshot));
 }
 
-async function snapshotResourceSet(specification, adapter) {
+export async function snapshotResourceSet(specification, adapter) {
   const result = {};
   for (const category of CATEGORIES) {
     result[category] = [];
@@ -599,7 +601,7 @@ async function snapshotResourceSet(specification, adapter) {
   return Object.freeze(result);
 }
 
-function snapshotDigest(snapshot) {
+export function snapshotDigest(snapshot) {
   return sha256(canonicalJson(snapshot));
 }
 
@@ -761,22 +763,83 @@ export function validateAcceptanceAuthority(value) {
   return Object.freeze({ key_id: value.key_id, public_key: value.public_key, key: publicKey });
 }
 
-export function verifyAcceptanceEvidence(value, { authority, inventory, targetsHash, now = Math.floor(Date.now() / 1000) }) {
+function validateRetirementRelease(value) {
+  exactKeys(value, ["root_sha", "platform_sha", "model_alias", "model_artifact_digest"], "retirement release contract");
+  invariant(GIT_SHA.test(value.root_sha), "retirement release root SHA is invalid");
+  invariant(GIT_SHA.test(value.platform_sha), "retirement release platform SHA is invalid");
+  invariant(value.model_alias === "shinrai-genius", "retirement release model alias is invalid");
+  invariant(DIGEST.test(value.model_artifact_digest), "retirement release model artifact digest is invalid");
+  return Object.freeze(structuredClone(value));
+}
+
+export function validateRetirementSoakEvidence(value, {
+  release,
+  legacyStoppedAt,
+  now = Math.floor(Date.now() / 1000),
+}) {
+  exactKeys(value, [
+    "schema", "products", "public_url", "root_sha", "platform_sha", "model_alias",
+    "model_artifact_digest", "acceptance_tests_hash", "legacy_stopped_at", "started_at",
+    "started_at_iso", "evidence_hash",
+  ], "retirement soak evidence");
+  invariant(value.schema === "shinrai.design-soak.v1", "retirement soak evidence schema is unsupported");
+  invariant(sameProducts(value.products), "retirement soak products must be exactly corporate,education");
+  invariant(value.public_url === SHINRAI_PUBLIC_URL, "retirement soak public URL is invalid");
+  const currentRelease = validateRetirementRelease(release);
+  const evidenceRelease = validateRetirementRelease({
+    root_sha: value.root_sha,
+    platform_sha: value.platform_sha,
+    model_alias: value.model_alias,
+    model_artifact_digest: value.model_artifact_digest,
+  });
+  invariant(canonicalJson(evidenceRelease) === canonicalJson(currentRelease), "retirement soak does not bind the current release contract");
+  invariant(DIGEST.test(value.acceptance_tests_hash), "retirement soak acceptance tests hash is invalid");
+  invariant(Number.isSafeInteger(legacyStoppedAt) && legacyStoppedAt > 0, "current legacy stop evidence is unavailable");
+  invariant(value.legacy_stopped_at === legacyStoppedAt, "retirement soak does not bind the current legacy stop evidence");
+  invariant(Number.isSafeInteger(value.started_at) && value.started_at >= legacyStoppedAt && value.started_at <= now, "retirement soak start time is invalid");
+  invariant(value.started_at_iso === new Date(value.started_at * 1000).toISOString().replace(".000Z", "Z"), "retirement soak start ISO time mismatch");
+  const { evidence_hash: supplied, ...body } = value;
+  invariant(DIGEST.test(supplied) && supplied === sha256(canonicalJson(body)), "retirement soak evidence hash mismatch");
+  return Object.freeze(structuredClone(value));
+}
+
+export function verifyAcceptanceEvidence(value, {
+  authority,
+  inventory,
+  targetsHash,
+  soakEvidence,
+  currentRelease,
+  legacyStoppedAt,
+  now = Math.floor(Date.now() / 1000),
+}) {
   const trusted = validateAcceptanceAuthority(authority);
+  const soak = validateRetirementSoakEvidence(soakEvidence, {
+    release: currentRelease,
+    legacyStoppedAt,
+    now,
+  });
   exactKeys(value, ["schema", "statement", "statement_hash", "signature"], "retirement acceptance evidence");
   invariant(value.schema === ACCEPTANCE_SCHEMA, "retirement acceptance schema is unsupported");
   exactKeys(value.statement, [
-    "products", "inventory_hash", "targets_hash", "acceptance_tests_hash", "acceptance_key_id", "legacy_stopped_at",
+    "products", "inventory_hash", "targets_hash", "soak_evidence_hash", "public_url", "root_sha", "platform_sha",
+    "model_alias", "model_artifact_digest", "acceptance_tests_hash", "acceptance_key_id", "legacy_stopped_at",
     "soak_started_at", "soak_completed_at", "accepted_at", "accepted_by",
   ], "retirement acceptance statement");
   const statement = value.statement;
   invariant(sameProducts(statement.products), "acceptance products must be exactly corporate,education");
-  for (const digest of [statement.inventory_hash, statement.targets_hash, statement.acceptance_tests_hash, statement.acceptance_key_id, value.statement_hash]) invariant(DIGEST.test(digest), "acceptance digest is invalid");
+  for (const digest of [statement.inventory_hash, statement.targets_hash, statement.soak_evidence_hash, statement.model_artifact_digest, statement.acceptance_tests_hash, statement.acceptance_key_id, value.statement_hash]) invariant(DIGEST.test(digest), "acceptance digest is invalid");
+  invariant(GIT_SHA.test(statement.root_sha) && GIT_SHA.test(statement.platform_sha), "acceptance release SHA is invalid");
   invariant(statement.acceptance_key_id === trusted.key_id, "acceptance evidence was not signed by the pinned authority");
   invariant(statement.inventory_hash === inventory.inventory_hash && statement.targets_hash === targetsHash, "acceptance evidence does not bind the exact inventory and targets");
+  invariant(statement.soak_evidence_hash === soak.evidence_hash, "acceptance evidence does not bind the exact soak evidence");
+  invariant(statement.public_url === soak.public_url, "acceptance evidence does not bind the accepted public URL");
+  invariant(statement.root_sha === soak.root_sha && statement.platform_sha === soak.platform_sha, "acceptance evidence does not bind the exact release SHA");
+  invariant(statement.model_alias === soak.model_alias && statement.model_artifact_digest === soak.model_artifact_digest, "acceptance evidence does not bind the exact model contract");
+  invariant(statement.acceptance_tests_hash === soak.acceptance_tests_hash, "acceptance evidence does not bind the exact acceptance report");
   for (const field of ["legacy_stopped_at", "soak_started_at", "soak_completed_at", "accepted_at"]) invariant(Number.isSafeInteger(statement[field]) && statement[field] > 0, `acceptance ${field} is invalid`);
-  invariant(statement.legacy_stopped_at <= statement.soak_started_at, "legacy runtime was not stopped before the soak");
-  invariant(statement.soak_completed_at - statement.soak_started_at >= MINIMUM_SOAK_SECONDS, "acceptance soak is shorter than 24 hours");
+  invariant(statement.legacy_stopped_at === soak.legacy_stopped_at, "acceptance evidence does not bind the exact legacy stop evidence");
+  invariant(statement.soak_started_at === soak.started_at, "acceptance evidence does not bind the exact soak start");
+  invariant(statement.soak_completed_at === soak.started_at + MINIMUM_SOAK_SECONDS, "acceptance soak completion does not match the exact 24-hour gate");
   invariant(statement.soak_completed_at <= inventory.created_at, "inventory was captured before the soak completed");
   invariant(statement.accepted_at >= inventory.created_at && statement.accepted_at <= now, "acceptance time is invalid");
   invariant(typeof statement.accepted_by === "string" && SAFE_ID.test(statement.accepted_by), "acceptance signer identity is invalid");
@@ -790,12 +853,43 @@ function exactSnapshot(left, right, label) {
   invariant(canonicalJson(left) === canonicalJson(right), `${label} inventory changed after approval`);
 }
 
+export async function verifyPostRetirementState({ targets, inventory: inventoryValue, adapter }) {
+  const manifest = validateTargetManifest(targets);
+  const inventory = validateInventory(inventoryValue);
+  invariant(adapter && typeof adapter.snapshot === "function" && typeof adapter.relationships === "function", "post-retirement adapter is invalid");
+  const [legacy, factoryGuard] = await Promise.all([
+    snapshotResourceSet(manifest.legacy, adapter),
+    verifyFactoryRetirementGuard({ targets: manifest, inventory, adapter }),
+  ]);
+  for (const category of CATEGORIES) {
+    for (const resource of legacy[category]) invariant(resource.present === false, `retired resource is still present: ${resource.path ?? resource.name}`);
+  }
+  return Object.freeze({
+    legacy_absent_hash: snapshotDigest(legacy),
+    factory_unchanged_hash: factoryGuard.factory_unchanged_hash,
+  });
+}
+
+export async function verifyFactoryRetirementGuard({ targets, inventory: inventoryValue, adapter }) {
+  const manifest = validateTargetManifest(targets);
+  const inventory = validateInventory(inventoryValue);
+  invariant(adapter && typeof adapter.snapshot === "function" && typeof adapter.relationships === "function", "Factory retirement guard adapter is invalid");
+  await assertFactoryDependenciesCovered(manifest, adapter);
+  const factory = await snapshotResourceSet(manifest.factory_guard, adapter);
+  assertFactoryPresent(factory);
+  exactSnapshot(factory, inventory.factory, "Factory retirement guard");
+  return Object.freeze({ factory_unchanged_hash: snapshotDigest(factory) });
+}
+
 export async function verifyRetirementReadiness({
   targets,
   inventory: inventoryValue,
   inventoryHash,
   acceptance,
   acceptanceAuthority,
+  soakEvidence,
+  currentRelease,
+  legacyStoppedAt,
   adapter,
   now = () => Math.floor(Date.now() / 1000),
 }) {
@@ -803,10 +897,13 @@ export async function verifyRetirementReadiness({
   const inventory = validateInventory(inventoryValue);
   invariant(inventoryHash === inventory.inventory_hash && DIGEST.test(inventoryHash), "exact generated inventory hash is required");
   invariant(inventory.targets_hash === sha256(canonicalJson(manifest)), "inventory targets differ from the deletion allowlist");
-  verifyAcceptanceEvidence(acceptance, {
+  const verifiedAcceptance = verifyAcceptanceEvidence(acceptance, {
     authority: acceptanceAuthority,
     inventory,
     targetsHash: inventory.targets_hash,
+    soakEvidence,
+    currentRelease,
+    legacyStoppedAt,
     now: now(),
   });
   invariant(adapter && typeof adapter.snapshot === "function" && typeof adapter.relationships === "function", "retirement readiness adapter is invalid");
@@ -836,7 +933,14 @@ export async function verifyRetirementReadiness({
     verified_at: verifiedAt,
     inventory_hash: inventory.inventory_hash,
     targets_hash: inventory.targets_hash,
-    acceptance_statement_hash: acceptance.statement_hash,
+    acceptance_statement_hash: verifiedAcceptance.statement_hash,
+    soak_evidence_hash: verifiedAcceptance.statement.soak_evidence_hash,
+    public_url: verifiedAcceptance.statement.public_url,
+    root_sha: verifiedAcceptance.statement.root_sha,
+    platform_sha: verifiedAcceptance.statement.platform_sha,
+    model_alias: verifiedAcceptance.statement.model_alias,
+    model_artifact_digest: verifiedAcceptance.statement.model_artifact_digest,
+    acceptance_tests_hash: verifiedAcceptance.statement.acceptance_tests_hash,
     legacy_verified_hash: snapshotDigest(legacyFinal),
     factory_verified_hash: snapshotDigest(factoryFinal),
   };

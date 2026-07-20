@@ -263,7 +263,7 @@ export async function main(argv = process.argv.slice(2)) {
       defaultDockerState(),
       defaultPathState(),
       defaultSoakEvidence(),
-      releaseContractFromWorkspace(workspaceRoot),
+      releaseContractFromWorkspace(workspaceRoot, { requireClean: true }),
     ]);
     const preflight = analyzeLegacyRetirementPreflight({ docker, pathState, soakEvidence, currentRelease });
     const plan = await createLegacyQuarantinePlan({ preflight });

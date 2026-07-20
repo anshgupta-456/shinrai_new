@@ -7,13 +7,13 @@ import { MINIMUM_SOAK_SECONDS, writeExclusiveJson } from "./lib/legacy-core-reti
 import {
   DEFAULT_SOAK_EVIDENCE_PATH,
   buildSoakEvidence,
+  legacyStoppedAtFromDocker,
   releaseContractFromWorkspace,
   validateSoakEvidence,
 } from "./lib/shinrai-design-soak.mjs";
 import { defaultDockerState } from "./ws-legacy-core-retirement-preflight.mjs";
 
 const WORKSPACE_ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)));
-const REQUIRED_STOPPED_CONTAINERS = Object.freeze(["shinrai-core-fe", "shinrai-core-be", "shinrai-gbrain"]);
 const DIGEST = /^sha256:[a-f0-9]{64}$/u;
 
 function invariant(condition, message) {
@@ -54,25 +54,14 @@ async function jsonFile(path) {
   }
 }
 
-function legacyStoppedAt(docker) {
-  const times = [];
-  for (const name of REQUIRED_STOPPED_CONTAINERS) {
-    const state = docker.containers[name];
-    invariant(state?.present === true && state.running === false, `legacy container is not stopped: ${name}`);
-    invariant(Number.isSafeInteger(state.finished_at), `legacy stop timestamp is missing: ${name}`);
-    times.push(state.finished_at);
-  }
-  return Math.max(...times);
-}
-
 export async function main(argv = process.argv.slice(2), {
   workspaceRoot = WORKSPACE_ROOT,
   now = () => Math.floor(Date.now() / 1000),
   dockerState = defaultDockerState,
 } = {}) {
   const parsed = parseArgs(argv);
-  const [release, docker] = await Promise.all([releaseContractFromWorkspace(workspaceRoot), dockerState()]);
-  const stoppedAt = legacyStoppedAt(docker);
+  const [release, docker] = await Promise.all([releaseContractFromWorkspace(workspaceRoot, { requireClean: true }), dockerState()]);
+  const stoppedAt = legacyStoppedAtFromDocker(docker);
   if (parsed.command === "start") {
     const output = parsed.options["--output"] ?? DEFAULT_SOAK_EVIDENCE_PATH;
     const evidence = buildSoakEvidence({
