@@ -105,6 +105,23 @@ function inside(point, polygon) {
   return result;
 }
 
+function distanceToSegment(point, start, end) {
+  const [px, py] = point;
+  const [sx, sy] = start;
+  const [ex, ey] = end;
+  const dx = ex - sx;
+  const dy = ey - sy;
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared <= 1e-18) return Math.hypot(px - sx, py - sy);
+  const position = Math.max(0, Math.min(1, ((px - sx) * dx + (py - sy) * dy) / lengthSquared));
+  return Math.hypot(px - (sx + position * dx), py - (sy + position * dy));
+}
+
+function circleInside(point, radius, polygon) {
+  if (!inside(point, polygon)) return false;
+  return polygon.every((current, index) => distanceToSegment(point, polygon[index - 1] || polygon.at(-1), current) > radius + 1e-6);
+}
+
 export function validateCadRequest(value) {
   if (!record(value)) fail("CAD request must be an object");
   exactKeys(value, CAD_REQUEST_KEYS, "CAD request");
@@ -120,6 +137,9 @@ export function validateCadRequest(value) {
   }
   if (!Array.isArray(value.assumptions) || value.assumptions.length > 32) fail("assumptions must contain at most 32 strings");
   value.assumptions = value.assumptions.map((item, index) => boundedString(item, `assumptions[${index}]`, 2_048));
+  if (value.assumptions.some((item) => /(?:exclude|omit|ignore|除外)[^\n]{0,80}(?:holes?|穴|孔|キリ)|(?:holes?|穴|孔|キリ)[^\n]{0,80}(?:exclude|omit|ignore|除外)/iu.test(item))) {
+    fail("visible holes cannot be excluded from an accepted CAD request; resolve their evidence-bound placement or keep the CAD stage blocked");
+  }
   if (!Array.isArray(value.unresolvedDecisions) || value.unresolvedDecisions.length) fail("unresolvedDecisions must be an empty array");
 
   if (!record(value.geometry)) fail("geometry must be an object");
@@ -157,8 +177,8 @@ export function validateCadRequest(value) {
     exactKeys(hole, ["x", "y", "diameter"], `geometry.holes[${index}]`);
     const x = finite(hole.x, `geometry.holes[${index}].x`);
     const y = finite(hole.y, `geometry.holes[${index}].y`);
-    finite(hole.diameter, `geometry.holes[${index}].diameter`, 0.01, 1_000);
-    if (!inside([x, y], polygon)) fail(`geometry.holes[${index}] centre lies outside the outer profile`);
+    const diameter = finite(hole.diameter, `geometry.holes[${index}].diameter`, 0.01, 1_000);
+    if (!circleInside([x, y], diameter / 2, polygon)) fail(`geometry.holes[${index}] does not fit inside the outer profile`);
   }
 
   const encoded = `${JSON.stringify(value, null, 2)}\n`;

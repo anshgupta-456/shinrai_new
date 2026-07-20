@@ -70,6 +70,28 @@ def _inside_polygon(point: tuple[float, float], polygon: list[tuple[float, float
     return inside
 
 
+def _distance_to_segment(point: tuple[float, float], start: tuple[float, float], end: tuple[float, float]) -> float:
+    px, py = point
+    sx, sy = start
+    ex, ey = end
+    dx, dy = ex - sx, ey - sy
+    length_squared = dx * dx + dy * dy
+    if length_squared <= 1e-18:
+        return math.hypot(px - sx, py - sy)
+    position = max(0.0, min(1.0, ((px - sx) * dx + (py - sy) * dy) / length_squared))
+    closest = (sx + position * dx, sy + position * dy)
+    return math.hypot(px - closest[0], py - closest[1])
+
+
+def _circle_inside_polygon(center: tuple[float, float], radius: float, polygon: list[tuple[float, float]]) -> bool:
+    if not _inside_polygon(center, polygon):
+        return False
+    return all(
+        _distance_to_segment(center, polygon[index - 1], polygon[index]) > radius + 1e-6
+        for index in range(len(polygon))
+    )
+
+
 def validate_request(value: object) -> dict[str, object]:
     if not isinstance(value, dict) or value.get("schemaVersion") != 1 or value.get("units") != "mm":
         raise ValueError("request must use schemaVersion 1 and millimetres")
@@ -120,8 +142,8 @@ def validate_request(value: object) -> dict[str, object]:
         x = _number(raw.get("x"), f"holes[{index}].x")
         y = _number(raw.get("y"), f"holes[{index}].y")
         diameter = _number(raw.get("diameter"), f"holes[{index}].diameter", minimum=0.01, maximum=1000)
-        if not _inside_polygon((x, y), polygon):
-            raise ValueError(f"holes[{index}] centre lies outside the outer profile")
+        if not _circle_inside_polygon((x, y), diameter / 2, polygon):
+            raise ValueError(f"holes[{index}] does not fit inside the outer profile")
         holes.append((x, y, diameter))
     return {"partName": part_name.strip(), "depth": depth, "polygon": polygon, "holes": holes}
 
@@ -189,10 +211,10 @@ def build_preview_svg(shape: object, verification: dict[str, object]) -> bytes:
     bounds = verification["boundingBoxMm"]
     label = f'{bounds["x"]} × {bounds["y"]} × {bounds["z"]} mm'
     svg = ''.join([
-        '<svg xmlns="http://www.w3.org/2000/svg" data-shinrai-cad-preview="1" viewBox="0 0 1000 1040" role="img" aria-label="Verified draft 3D CAD preview">',
-        '<rect width="1000" height="1040" fill="#0f172a"/><g stroke="#dbeafe" stroke-opacity=".55" stroke-width=".6">',
+        '<svg xmlns="http://www.w3.org/2000/svg" data-shinrai-cad-preview="1" data-preview-kind="static-projection" viewBox="0 0 1000 1040" role="img" aria-label="Static fallback projection of the verified draft CAD">',
+        '<rect width="1000" height="1040" fill="#0f172a"/><g stroke="none">',
         ''.join(faces), '</g>',
-        '<g fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif"><text x="80" y="965" font-size="28" font-weight="700">Verified draft 3D CAD preview</text>',
+        '<g fill="#e2e8f0" font-family="ui-sans-serif,system-ui,sans-serif"><text x="80" y="965" font-size="28" font-weight="700">Static fallback CAD projection</text>',
         f'<text x="80" y="1005" font-size="22">{html.escape(label)}</text><text x="920" y="1005" text-anchor="end" font-size="18" fill="#fbbf24">Manufacturing export blocked</text></g></svg>',
     ])
     encoded = svg.encode("utf-8")
@@ -215,6 +237,7 @@ def build_shape(normalized: dict[str, object]) -> tuple[object, dict[str, object
         "cadqueryVersion": getattr(cq, "__version__", "unknown"),
         "volumeMm3": round(float(shape.Volume()), 6),
         "boundingBoxMm": {"x": round(bounds.xlen, 6), "y": round(bounds.ylen, 6), "z": round(bounds.zlen, 6)},
+        "throughHoleCount": len(holes),
     }
     return shape, verification
 

@@ -37,8 +37,13 @@ class CadExecutorTests(unittest.TestCase):
             cad.validate_request(unresolved)
         outside = request()
         outside["geometry"]["holes"][0]["x"] = 500
-        with self.assertRaisesRegex(ValueError, "outside"):
+        with self.assertRaisesRegex(ValueError, "does not fit"):
             cad.validate_request(outside)
+
+        clips_edge = request()
+        clips_edge["geometry"]["holes"][0] = {"x": 47, "y": 0, "diameter": 8}
+        with self.assertRaisesRegex(ValueError, "does not fit"):
+            cad.validate_request(clips_edge)
 
     def test_canonical_hash_is_order_independent(self) -> None:
         first = cad.sha256(cad.canonical_bytes(request()))
@@ -60,6 +65,8 @@ class CadExecutorTests(unittest.TestCase):
             {"boundingBoxMm": {"x": 1, "y": 1, "z": 1}},
         ).decode("utf-8")
         self.assertEqual(len(re.findall(r"<polygon\b", preview)), 1)
+        self.assertIn('data-preview-kind="static-projection"', preview)
+        self.assertIn("Static fallback CAD projection", preview)
         self.assertIn("Manufacturing export blocked", preview)
 
 

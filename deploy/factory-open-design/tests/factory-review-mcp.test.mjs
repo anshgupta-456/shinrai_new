@@ -16,10 +16,10 @@ function cadRequest(overrides = {}) {
       kind: "sketch_extrude_v1",
       depth: 3,
       outer: { kind: "rectangle", width: 16, height: 72 },
-      holes: [],
+      holes: [{ x: 0, y: -29, diameter: 6.5 }, { x: 0, y: 29, diameter: 6.5 }],
     },
-    evidence: [{ source: "Page 1, visible dimension callouts", claim: "72 x 16 x 3.0 mm" }],
-    assumptions: ["Two 6.5 mm holes are intentionally excluded because their centre coordinates are unresolved."],
+    evidence: [{ source: "Page 1, visible dimension callouts", claim: "16 x 72 x 3.0 mm, 2 x dia 6.5 holes at 58 mm pitch" }],
+    assumptions: ["Visible symmetric pattern represented at y = +/- 58/2; derived end offset is 7 mm."],
     unresolvedDecisions: [],
     ...overrides,
   };
@@ -63,7 +63,12 @@ test("Factory CAD writer validates the exact bounded request contract", () => {
   assert.throws(() => validateCadRequest(cadRequest({ unresolvedDecisions: ["hole centres"] })), /empty array/u);
   assert.throws(() => validateCadRequest(cadRequest({ evidence: [] })), /1\.\.32/u);
   assert.throws(() => validateCadRequest(cadRequest({ geometry: { ...cadRequest().geometry, outer: { kind: "rectangle", width: 0, height: 72 } } })), /finite supported number/u);
-  assert.throws(() => validateCadRequest(cadRequest({ geometry: { ...cadRequest().geometry, holes: [{ x: 99, y: 0, diameter: 6.5 }] } })), /outside the outer profile/u);
+  assert.throws(() => validateCadRequest(cadRequest({ geometry: { ...cadRequest().geometry, holes: [{ x: 99, y: 0, diameter: 6.5 }] } })), /does not fit inside/u);
+  assert.throws(() => validateCadRequest(cadRequest({ geometry: { ...cadRequest().geometry, holes: [{ x: 6, y: 0, diameter: 6.5 }] } })), /does not fit inside/u);
+  assert.throws(() => validateCadRequest(cadRequest({
+    geometry: { ...cadRequest().geometry, holes: [] },
+    assumptions: ["The two visible 6.5 mm holes are intentionally excluded because their centres are unresolved."],
+  })), /visible holes cannot be excluded/u);
 });
 
 test("Factory CAD writer atomically writes only the fixed project-local path", async (t) => {

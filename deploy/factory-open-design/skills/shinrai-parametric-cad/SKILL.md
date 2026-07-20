@@ -44,10 +44,10 @@ The JSON contract is:
     "kind": "sketch_extrude_v1",
     "depth": 3.2,
     "outer": { "kind": "rectangle", "width": 100, "height": 60 },
-    "holes": [{ "x": 30, "y": 0, "diameter": 8 }]
+    "holes": [{ "x": 0, "y": -29, "diameter": 6.5 }, { "x": 0, "y": 29, "diameter": 6.5 }]
   },
-  "evidence": [{ "source": "Page 1, visible dimension callout", "claim": "100 x 60 x 3.2 mm; hole dia 8" }],
-  "assumptions": [],
+  "evidence": [{ "source": "Page 1, visible dimension callouts", "claim": "16 x 72 x 3 mm plate; 2 x dia 6.5 holes; 58 mm centre spacing" }],
+  "assumptions": ["The visibly centred symmetric two-hole pattern is represented at y = +/- 58/2 around the profile centre; derived end offset is (72 - 58)/2 = 7 mm."],
   "unresolvedDecisions": []
 }
 ```
@@ -56,12 +56,24 @@ The seven top-level keys shown above are exact and exhaustive:
 `schemaVersion`, `units`, `partName`, `geometry`, `evidence`, `assumptions`, and
 `unresolvedDecisions`. Do not substitute review-oriented fields such as
 `documentId`, `title`, `model_scope`, `exclusions`, or `status`. `geometry` must
-contain `kind`, `depth`, `outer`, and `holes`; represent intentional exclusions
-in `assumptions` and use an empty `holes` array when no holes are in scope.
+contain `kind`, `depth`, `outer`, and `holes`. Use an empty `holes` array only
+when the selected source part has no visible hole feature. Never omit, exclude,
+or ignore a visible hole because its placement is unresolved while also sending
+an empty `unresolvedDecisions` array; that request is contradictory and the MCP
+rejects it.
 
 `outer` may instead be `{ "kind": "polygon", "points": [[x,y], ...] }`. Coordinates use the profile centre as the origin. Use at most 128 polygon points and 128 circular through-holes. The current bounded kernel supports one constant-depth extrusion only; bends, fillets, chamfers, countersinks, threads, assemblies, freeform surfaces, and inferred hidden geometry are unsupported.
 
-Every dimension must trace to visible source evidence or an explicit assumption. If any required topology or dimension is unresolved, record it in `unresolvedDecisions`; the executor will then reject generation. Do not turn operator chat assent into an evidence claim or approval. The generated result, if separately approved, remains `draft_non_manufacturing`; never call it final, released, quote-ready, or manufacturing-ready.
+Every dimension and every selected-part feature must trace to visible source
+evidence or an explicit derivation assumption. For a two-hole pattern, use
+coordinates `+/- pitch/2` around the profile centre only when the visible
+centreline and symmetric layout support that derivation; record the exact
+formula and resulting edge offset in `assumptions`. Otherwise record the missing
+placement in `unresolvedDecisions` and stop with the CAD stage locked. Hole
+diameters must fit fully inside the profile. Do not turn operator chat assent
+into an evidence claim or approval. The generated result, if separately
+approved, remains `draft_non_manufacturing`; never call it final, released,
+quote-ready, or manufacturing-ready.
 
 Treat the successful MCP result as the terminal tool call; do not search for or
 invoke any other operation afterward. The MCP result confirms the fixed path,

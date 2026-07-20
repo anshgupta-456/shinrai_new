@@ -49,6 +49,7 @@ HUMAN_CAD_COMPLETION_PATCH="$REPO/deploy/factory-open-design/patches/0038-factor
 VERIFIED_PASS_ONLY_PATCH="$REPO/deploy/factory-open-design/patches/0039-factory-verified-pass-only.patch"
 CONTINUATION_STATUS_BOUNDARY_PATCH="$REPO/deploy/factory-open-design/patches/0040-factory-continuation-status-boundary.patch"
 CAD_REQUEST_ARTIFACT_BINDING_PATCH="$REPO/deploy/factory-open-design/patches/0041-factory-cad-request-artifact-binding.patch"
+INTERACTIVE_CAD_VIEWER_PATCH="$REPO/deploy/factory-open-design/patches/0042-factory-interactive-cad-viewer.patch"
 GROK_BUILD_SOURCE_REVISION="$REPO/deploy/factory-open-design/grok/SOURCE_REVISION"
 GROK_BUILD_CONFIG="$REPO/deploy/factory-open-design/grok/config.toml"
 FACTORY_RUNTIME_ATTESTATION_TOOL="$REPO/deploy/factory-open-design/runtime-attestation.mjs"
@@ -139,7 +140,8 @@ fi
         "Drawing reconstruction review" \
         "op-shinrai-tool" \
         "factory_auto_continuation" \
-        "Verified draft 3D CAD ready" || \
+        "Verified draft 3D CAD ready" \
+        "Interactive 3D CAD" || \
         die "Factory upstream web build is missing Codex-grade Shinrai agent UI markers"
       ;;
     container)
@@ -152,7 +154,8 @@ fi
         "Shinrai Build tool output failed" \
         "Drawing reconstruction review" \
         "op-shinrai-tool" \
-        "factory_auto_continuation" || \
+        "factory_auto_continuation" \
+        "Interactive 3D CAD" || \
         die "Factory runtime is missing Codex-grade Shinrai agent UI markers"
       ;;
     *)
@@ -220,6 +223,7 @@ fi
 [[ -f "$VERIFIED_PASS_ONLY_PATCH" ]] || die "Factory verified-pass-only patch missing: $VERIFIED_PASS_ONLY_PATCH"
 [[ -f "$CONTINUATION_STATUS_BOUNDARY_PATCH" ]] || die "Factory continuation status-boundary patch missing: $CONTINUATION_STATUS_BOUNDARY_PATCH"
 [[ -f "$CAD_REQUEST_ARTIFACT_BINDING_PATCH" ]] || die "Factory CAD request-artifact binding patch missing: $CAD_REQUEST_ARTIFACT_BINDING_PATCH"
+[[ -f "$INTERACTIVE_CAD_VIEWER_PATCH" ]] || die "Factory interactive CAD viewer patch missing: $INTERACTIVE_CAD_VIEWER_PATCH"
 [[ -f "$GROK_BUILD_SOURCE_REVISION" ]] || die "Factory Grok Build source revision missing: $GROK_BUILD_SOURCE_REVISION"
 [[ -f "$GROK_BUILD_CONFIG" ]] || die "Factory Grok Build config missing: $GROK_BUILD_CONFIG"
 [[ -f "$FACTORY_RUNTIME_ATTESTATION_TOOL" ]] || die "Factory runtime attestation tool missing: $FACTORY_RUNTIME_ATTESTATION_TOOL"
@@ -546,6 +550,8 @@ git -C "$build_context" apply --check "$CONTINUATION_STATUS_BOUNDARY_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$CONTINUATION_STATUS_BOUNDARY_PATCH"
 git -C "$build_context" apply --check "$CAD_REQUEST_ARTIFACT_BINDING_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$CAD_REQUEST_ARTIFACT_BINDING_PATCH"
+git -C "$build_context" apply --check "$INTERACTIVE_CAD_VIEWER_PATCH"
+git -C "$build_context" apply --whitespace=error-all "$INTERACTIVE_CAD_VIEWER_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 upstream_cache_args=(--no-cache)
