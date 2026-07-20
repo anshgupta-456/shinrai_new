@@ -1,0 +1,292 @@
+diff --git a/apps/daemon/src/factory-cad-routes.ts b/apps/daemon/src/factory-cad-routes.ts
+--- a/apps/daemon/src/factory-cad-routes.ts
++++ b/apps/daemon/src/factory-cad-routes.ts
+@@ -151,10 +151,35 @@
+   }
+ }
+ 
++export async function hasCurrentFactoryCadVerification(
++  projectId: string,
++  challenge: Awaited<ReturnType<typeof buildFactoryCadChallenge>>,
++  options: FactoryCadRouteOptions,
++): Promise<boolean> {
++  const project = options.getProject(projectId);
++  if (!project) return false;
++  try {
++    const verificationFile = await options.readFile(projectId, '04-cad/verification.json', project.metadata);
++    const verification = JSON.parse(verificationFile.buffer.toString('utf8')) as unknown;
++    return record(verification)
++      && verification.schemaVersion === 1
++      && verification.status === 'draft_non_manufacturing'
++      && verification.manufacturingExport === 'blocked'
++      && verification.requestSha256 === challenge.requestSha256
++      && verification.evidenceSha256 === challenge.evidenceSha256;
++  } catch {
++    return false;
++  }
++}
++
+ export function registerFactoryCadRoutes(app: Express, options: FactoryCadRouteOptions): void {
+   app.get('/api/factory/cad/projects/:id/challenge', async (req, res) => {
+     try {
+-      res.json(await buildFactoryCadChallenge(req.params.id, options));
++      const challenge = await buildFactoryCadChallenge(req.params.id, options);
++      res.json({
++        ...challenge,
++        verificationCurrent: await hasCurrentFactoryCadVerification(req.params.id, challenge, options),
++      });
+     } catch (error) {
+       res.status((error as { status?: number }).status ?? 500).json({ error: (error as Error).message });
+     }
+diff --git a/apps/daemon/tests/factory-cad-routes.test.ts b/apps/daemon/tests/factory-cad-routes.test.ts
+--- a/apps/daemon/tests/factory-cad-routes.test.ts
++++ b/apps/daemon/tests/factory-cad-routes.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from 'vitest';
+-import { buildFactoryCadChallenge } from '../src/factory-cad-routes.js';
++import { buildFactoryCadChallenge, hasCurrentFactoryCadVerification } from '../src/factory-cad-routes.js';
+ 
+ describe('Factory CAD challenge', () => {
+   it('binds the genius request and every required evidence artifact', async () => {
+@@ -51,4 +51,40 @@
+       writeFile: async () => undefined,
+     })).rejects.toMatchObject({ status: 409 });
+   });
++
++  it('treats a prior CAD artifact as current only when both request and evidence hashes still match', async () => {
++    const request = {
++      schemaVersion: 1, units: 'mm', partName: 'plate',
++      geometry: { kind: 'sketch_extrude_v1', depth: 3, outer: { kind: 'rectangle', width: 147, height: 779 }, holes: [] },
++      evidence: [{ source: 'Page 1', claim: '147 x 779 x 3 mm' }], assumptions: [], unresolvedDecisions: [],
++    };
++    const files = new Map([
++      ['.factory/cad-request.json', Buffer.from(JSON.stringify(request))],
++      ['project-intake.json', Buffer.from('intake')],
++      ['.factory/review-data.json', Buffer.from('review')],
++      ['.factory/evidence-ledger.md', Buffer.from('evidence')],
++    ]);
++    const options = {
++      cadBaseUrl: 'http://cad', executorToken: 'token', getProject: () => ({}),
++      readFile: async (_projectId: string, path: string) => {
++        const buffer = files.get(path);
++        if (!buffer) throw Object.assign(new Error('missing'), { status: 404 });
++        return { buffer };
++      },
++      writeFile: async () => undefined,
++    };
++    const challenge = await buildFactoryCadChallenge('project-1', options);
++    files.set('04-cad/verification.json', Buffer.from(JSON.stringify({
++      schemaVersion: 1,
++      status: 'draft_non_manufacturing',
++      manufacturingExport: 'blocked',
++      requestSha256: challenge.requestSha256,
++      evidenceSha256: challenge.evidenceSha256,
++    })));
++    await expect(hasCurrentFactoryCadVerification('project-1', challenge, options)).resolves.toBe(true);
++
++    files.set('.factory/cad-request.json', Buffer.from(JSON.stringify({ ...request, partName: 'changed plate' })));
++    const changedChallenge = await buildFactoryCadChallenge('project-1', options);
++    await expect(hasCurrentFactoryCadVerification('project-1', changedChallenge, options)).resolves.toBe(false);
++  });
+ });
+diff --git a/apps/web/src/components/FactoryProjectStages.tsx b/apps/web/src/components/FactoryProjectStages.tsx
+--- a/apps/web/src/components/FactoryProjectStages.tsx
++++ b/apps/web/src/components/FactoryProjectStages.tsx
+@@ -23,6 +23,7 @@
+   const [approvalOpen, setApprovalOpen] = useState(false);
+   const [error, setError] = useState<string | null>(null);
+   const [cadRequestReady, setCadRequestReady] = useState(false);
++  const [cadVerificationCurrent, setCadVerificationCurrent] = useState(false);
+   const paths = files.map(filePath);
+   const source = paths.find((path) => path === 'intake-summary.md')
+     ?? paths.find((path) => path.startsWith('01-source/'))
+@@ -36,25 +37,35 @@
+   const cad = cadPreview
+     ?? paths.find((path) => path.startsWith('04-cad/') && /\.(?:step|stp|glb|html)$/iu.test(path))
+     ?? cadVerification;
++  const currentCadVerification = cadVerificationCurrent ? cadVerification : null;
++  const currentCadPreview = cadVerificationCurrent ? cadPreview : null;
++  const currentCadStep = cadVerificationCurrent ? cadStep : null;
++  const currentCad = cadVerificationCurrent ? cad : null;
+   const stages = [
+     { key: 'source', label: ja ? '資料' : 'Sources', icon: 'file-text' as const, target: source },
+     { key: 'extract', label: ja ? '抽出・確認' : 'Extract & confirm', icon: 'check' as const, target: extraction },
+-    { key: 'cad', label: '3D CAD', icon: 'blocks' as const, target: cadVerification ? cad : null },
++    { key: 'cad', label: '3D CAD', icon: 'blocks' as const, target: currentCadVerification ? currentCad : null },
+   ];
+   useEffect(() => {
+-    if (cadVerification) {
+-      setCadRequestReady(false);
+-      return undefined;
+-    }
+     const controller = new AbortController();
+-    const check = () => fetch(`/api/factory/cad/projects/${encodeURIComponent(projectId)}/challenge`, {
+-      cache: 'no-store',
+-      signal: controller.signal,
+-    }).then((response) => {
+-      if (!controller.signal.aborted) setCadRequestReady(response.ok);
+-    }).catch(() => {
+-      if (!controller.signal.aborted) setCadRequestReady(false);
+-    });
++    const check = async () => {
++      try {
++        const response = await fetch(`/api/factory/cad/projects/${encodeURIComponent(projectId)}/challenge`, {
++          cache: 'no-store', signal: controller.signal,
++        });
++        const challenge = response.ok
++          ? await response.json() as { verificationCurrent?: boolean }
++          : null;
++        if (controller.signal.aborted) return;
++        const current = Boolean(cadVerification && challenge?.verificationCurrent === true);
++        setCadVerificationCurrent(current);
++        setCadRequestReady(response.ok && !current);
++      } catch {
++        if (controller.signal.aborted) return;
++        setCadVerificationCurrent(false);
++        setCadRequestReady(false);
++      }
++    };
+     void check();
+     const interval = window.setInterval(() => void check(), 3_000);
+     return () => {
+@@ -63,7 +74,7 @@
+     };
+   }, [cadVerification, projectId]);
+   useEffect(() => {
+-    if (!cadVerification || cadPreview) return undefined;
++    if (!currentCadVerification || currentCadPreview) return undefined;
+     const controller = new AbortController();
+     void fetch(`/api/factory/cad/projects/${encodeURIComponent(projectId)}/preview`, {
+       method: 'POST', cache: 'no-store', signal: controller.signal,
+@@ -73,7 +84,7 @@
+       if (!controller.signal.aborted) onOpenFile('04-cad/model-preview.svg');
+     }).catch(() => undefined);
+     return () => controller.abort();
+-  }, [cadPreview, cadVerification, onGenerated, onOpenFile, projectId]);
++  }, [currentCadPreview, currentCadVerification, onGenerated, onOpenFile, projectId]);
+   const generateCad = async () => {
+     if (!password || approving) return;
+     setApproving(true);
+@@ -97,10 +108,12 @@
+         method: 'POST', headers: { 'Content-Type': 'application/json' },
+         body: JSON.stringify({ approvalToken: approval.approvalToken }),
+       });
+-      const generation = await generationResponse.json() as { error?: string };
++      const generation = await generationResponse.json() as { error?: string; verification?: unknown };
+       if (!generationResponse.ok) throw new Error(generation.error || 'CAD generation failed');
+       setPassword('');
+       setApprovalOpen(false);
++      setCadRequestReady(false);
++      setCadVerificationCurrent(Boolean(generation.verification));
+       await onGenerated();
+       onOpenFile('04-cad/model-preview.svg');
+     } catch (reason) {
+@@ -130,7 +143,7 @@
+         </button>
+       ))}
+     </div>
+-    {cadRequestReady && !cadVerification ? (
++    {cadRequestReady && !cadVerificationCurrent ? (
+       <div className={styles.approval}>
+         {!approvalOpen ? (
+           <button type="button" className={styles.approveButton} onClick={() => setApprovalOpen(true)}>
+@@ -151,7 +164,7 @@
+         <span className={styles.boundary}>{ja ? 'ドラフトのみ・製造出力は無効' : 'Draft only · manufacturing export disabled'}</span>
+       </div>
+     ) : null}
+-    {cadVerification ? (
++    {currentCadVerification ? (
+       <section className={styles.completion} role="status" aria-label={ja ? '検証済み3D CADドラフト' : 'Verified draft 3D CAD ready'}>
+         <div className={styles.completionCopy}>
+           <span className={styles.completionIcon} aria-hidden><Icon name="check" size={15} /></span>
+@@ -161,12 +174,12 @@
+           </span>
+         </div>
+         <div className={styles.completionActions}>
+-          {cadPreview ? (
+-            <button type="button" onClick={() => onOpenFile(cadPreview)}>{ja ? '3Dプレビュー' : 'View 3D preview'}</button>
++          {currentCadPreview ? (
++            <button type="button" onClick={() => onOpenFile(currentCadPreview)}>{ja ? '3Dプレビュー' : 'View 3D preview'}</button>
+           ) : null}
+-          <button type="button" onClick={() => onOpenFile(cadVerification)}>{ja ? '検証記録' : 'Verification'}</button>
+-          {cadStep ? (
+-            <button type="button" onClick={() => onOpenFile(cadStep)}>{ja ? 'STEPファイル' : 'STEP file'}</button>
++          <button type="button" onClick={() => onOpenFile(currentCadVerification)}>{ja ? '検証記録' : 'Verification'}</button>
++          {currentCadStep ? (
++            <button type="button" onClick={() => onOpenFile(currentCadStep)}>{ja ? 'STEPファイル' : 'STEP file'}</button>
+           ) : null}
+         </div>
+       </section>
+diff --git a/apps/web/tests/components/FactoryProjectStages.test.tsx b/apps/web/tests/components/FactoryProjectStages.test.tsx
+--- a/apps/web/tests/components/FactoryProjectStages.test.tsx
++++ b/apps/web/tests/components/FactoryProjectStages.test.tsx
+@@ -32,8 +32,12 @@
+     expect(onOpenFile).toHaveBeenCalledWith('part-drawing-review.html');
+   });
+ 
+-  it('unlocks CAD only with a verification record', () => {
++  it('unlocks CAD only when the verification record matches the active request', async () => {
+     const onOpenFile = vi.fn();
++    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
++      ok: true,
++      json: async () => ({ verificationCurrent: true }),
++    }));
+     render(<FactoryProjectStages
+       locale="ja"
+       projectId="project-1"
+@@ -46,7 +50,7 @@
+         { name: 'verification.json', path: '04-cad/verification.json', size: 10, mtime: 1, kind: 'text', mime: 'application/json' },
+       ]}
+     />);
+-    expect(screen.getByRole('tab', { name: '3D CAD' })).toBeEnabled();
++    await waitFor(() => expect(screen.getByRole('tab', { name: '3D CAD' })).toBeEnabled());
+     expect(screen.getByRole('status', { name: '検証済み3D CADドラフト' })).toHaveTextContent('製造出力は無効');
+     fireEvent.click(screen.getByRole('button', { name: '3Dプレビュー' }));
+     expect(onOpenFile).toHaveBeenCalledWith('04-cad/model-preview.svg');
+@@ -57,7 +61,9 @@
+   });
+ 
+   it('backfills and opens the deterministic preview for verified CAD created before the preview artifact existed', async () => {
+-    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
++    const fetchMock = vi.fn().mockImplementation(async (input: string | URL | Request) => String(input).endsWith('/challenge')
++      ? { ok: true, json: async () => ({ verificationCurrent: true }) }
++      : { ok: true });
+     const onOpenFile = vi.fn();
+     const onGenerated = vi.fn(async () => undefined);
+     vi.stubGlobal('fetch', fetchMock);
+@@ -80,7 +86,7 @@
+   });
+ 
+   it('offers approval when the protected challenge confirms a hidden CAD request', async () => {
+-    const fetchMock = vi.fn().mockResolvedValue({ ok: true });
++    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ verificationCurrent: false }) });
+     vi.stubGlobal('fetch', fetchMock);
+     render(<FactoryProjectStages
+       locale="en"
+@@ -96,4 +102,26 @@
+       expect.objectContaining({ cache: 'no-store' }),
+     );
+   });
++
++  it('hides stale CAD completion and requires fresh approval after the request hash changes', async () => {
++    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
++      ok: true,
++      json: async () => ({ verificationCurrent: false }),
++    }));
++    render(<FactoryProjectStages
++      locale="en"
++      projectId="project-changed-request"
++      activeFileName="04-cad/model-preview.svg"
++      onOpenFile={() => undefined}
++      onGenerated={async () => undefined}
++      files={[
++        { name: 'model.step', path: '04-cad/model.step', size: 10, mtime: 1, kind: 'binary', mime: 'application/step' },
++        { name: 'model-preview.svg', path: '04-cad/model-preview.svg', size: 10, mtime: 1, kind: 'image', mime: 'image/svg+xml' },
++        { name: 'verification.json', path: '04-cad/verification.json', size: 10, mtime: 1, kind: 'text', mime: 'application/json' },
++      ]}
++    />);
++    await waitFor(() => expect(screen.getByRole('button', { name: 'Approve & generate 3D CAD' })).toBeEnabled());
++    expect(screen.queryByRole('status', { name: 'Verified draft 3D CAD ready' })).not.toBeInTheDocument();
++    expect(screen.getByRole('tab', { name: '3D CAD - locked pending confirmation' })).toBeDisabled();
++  });
+ });
