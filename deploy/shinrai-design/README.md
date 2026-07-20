@@ -10,6 +10,14 @@ edition's public gateway. Product databases, blobs, sessions, credentials,
 Grok homes, GBrain indexes, approval keys, connector networks, and model
 proxies remain on their edition-local networks.
 
+Credential parity is seeded from one protected password file into three
+separate named volumes: Corporate auth, Education auth, and Factory platform
+auth. Each database receives an independently salted hash and separate SQLite
+WAL. The platform identity volume stores launcher/session metadata only; it
+does not retain a usable copy of the product password. Factory's standalone
+local-operator database remains a fourth, separately owned boundary and is
+seeded from the same protected credential for direct deployments.
+
 The portal additionally joins the narrow `shinrai-platform-identity-net` as
 `shinrai-identity-gateway`; only the Factory platform edge may use that path
 for cookie-bound password re-confirmation. The candidate edge joins the
@@ -20,8 +28,9 @@ model, mail, GBrain, or CAD-executor network.
 Corporate Meeting device pairing uses a different internal network,
 `shinrai-meeting-identity-net`. A separate identity-authority broker container
 and the Corporate Meeting service are its only members. The public portal and
-Factory bridge do not join it. The broker shares the identity database and
-signing key but exposes only bounded create, exchange, revoke, and health
+Factory bridge do not join it. The broker mounts only platform identity
+metadata, Corporate auth, and the signing key; it exposes only bounded create,
+exchange, revoke, and health
 routes. The candidate portal selects explicit account-only login throttling;
 Caddy owns any per-client address throttling because the portal's direct peer
 is always Caddy and forwarded headers are not trusted.

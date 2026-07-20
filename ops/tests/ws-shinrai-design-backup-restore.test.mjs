@@ -165,15 +165,16 @@ function runProtectedPaths(fixture) {
   });
 }
 
-test("contract enumerates the complete exact 18-volume candidate boundary", () => {
-  assert.equal(rows.length, 18);
+test("contract enumerates the complete exact 21-volume candidate boundary", () => {
+  assert.equal(rows.length, 21);
   assert.deepEqual(rows.map(({ role }) => role), [
-    "identity", "corporate-data", "corporate-memory", "corporate-blobs", "corporate-sessions", "corporate-grok-home",
+    "identity", "corporate-auth", "education-auth", "factory-auth",
+    "corporate-data", "corporate-memory", "corporate-blobs", "corporate-sessions", "corporate-grok-home",
     "corporate-communications", "corporate-approvals", "corporate-meeting", "corporate-gbrain",
     "education-data", "education-memory", "education-blobs", "education-sessions", "education-grok-home",
     "education-assessment", "education-approvals", "education-gbrain",
   ]);
-  assert.equal(new Set(rows.map(({ volume }) => volume)).size, 18);
+  assert.equal(new Set(rows.map(({ volume }) => volume)).size, 21);
 });
 
 test("contract enumerates the exact 18-file recovery inventory", () => {
@@ -186,7 +187,7 @@ test("contract enumerates the exact 18-file recovery inventory", () => {
   assert.ok(protectedRows.filter(({ ownerPolicy }) => ownerPolicy === "factory-service").every(({ role }) => role === "factory-cad-bridge-token"));
 });
 
-test("boundary helper fails closed on any partial 1-of-18 candidate state", async (t) => {
+test("boundary helper fails closed on any partial 1-of-21 candidate state", async (t) => {
   const temporary = await mkdtemp(join(backupTmpRoot, "shinrai-boundary-partial-"));
   t.after(() => rm(temporary, { recursive: true, force: true }));
   const docker = join(temporary, "docker");
@@ -200,7 +201,7 @@ test("boundary helper fails closed on any partial 1-of-18 candidate state", asyn
     env: { ...process.env, PATH: `${temporary}:${process.env.PATH}`, SHINRAI_WS_ROOT: root },
   });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /found 1 of 18 exact volumes/u);
+  assert.match(result.stderr, /found 1 of 21 exact volumes/u);
 });
 
 test("boundary helper never mistakes Docker access failure for an absent candidate", async (t) => {

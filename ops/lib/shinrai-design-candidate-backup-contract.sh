@@ -8,6 +8,9 @@ SHINRAI_DESIGN_BACKUP_ARCHIVE_NAME=data.tar.gz
 
 SHINRAI_DESIGN_BACKUP_VOLUMES=(
   "identity|shinrai-design-candidate_shinrai-identity-candidate|shinrai-design-candidate|sqlite"
+  "corporate-auth|shinrai-design-candidate_shinrai-corporate-auth-candidate|shinrai-design-candidate|sqlite"
+  "education-auth|shinrai-design-candidate_shinrai-education-auth-candidate|shinrai-design-candidate|sqlite"
+  "factory-auth|shinrai-design-candidate_shinrai-factory-auth-candidate|shinrai-design-candidate|sqlite"
   "corporate-data|shinrai-corporate_corporate-data|shinrai-corporate|sqlite"
   "corporate-memory|shinrai-corporate_corporate-memory|shinrai-corporate|sqlite"
   "corporate-blobs|shinrai-corporate_corporate-blobs|shinrai-corporate|files"

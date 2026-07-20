@@ -17,6 +17,10 @@ test("candidate edge is loopback-only, digest-pinned, and preserves the legacy r
   assert.match(edgeImage, /setcap -r \/usr\/bin\/caddy/u);
   assert.doesNotMatch(compose, /cloudflared|legacy|down|remove|prune|volume rm|rm -rf/iu);
   assert.match(compose, /shinrai-identity-candidate:\/var\/lib\/shinrai-identity/u);
+  for (const product of ["corporate", "education", "factory"]) {
+    assert.match(compose, new RegExp(`shinrai-${product}-auth-candidate:/var/lib/shinrai-product-auth/${product}`, "u"));
+    assert.match(compose, new RegExp(`SHINRAI_${product.toUpperCase()}_AUTH_DB: /var/lib/shinrai-product-auth/${product}/identity\\.db`, "u"));
+  }
 });
 
 test("candidate Factory SSO is a stateless edge attached to existing auth only", () => {

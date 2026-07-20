@@ -2,13 +2,14 @@
 
 The Corporate and Education candidate is backed up as one crash-consistency
 boundary. The boundary is literal and fail-closed: one platform identity volume,
-eight Corporate volumes, and seven Education volumes. A partially present set is
-never treated as a smaller successful backup. The same exact `0/16` or `16/16`
-boundary helper is used by the snapshot and campus doctor; `1..15/16` always
+three product-auth volumes, nine Corporate volumes, and eight Education volumes.
+A partially present set is never treated as a smaller successful backup. The
+same exact `0/21` or `21/21` boundary helper is used by the snapshot and campus
+doctor; `1..20/21` always
 fails.
 
 `ops/ws-shinrai-design-candidate-backup.sh` discovers every container attached to
-the 16 named volumes, verifies its Compose ownership, pauses every running writer,
+the 21 named volumes, verifies its Compose ownership, pauses every running writer,
 copies the volume bytes and the exact credential/configuration files selected by
 the mode-0600 candidate environment, and resumes only the containers it paused. It rejects a
 restarting writer, an attachment race, a foreign container, a non-local volume,
@@ -60,7 +61,7 @@ bytes.
 
 Promotion gates:
 
-- the 16-volume snapshot succeeds;
+- the 21-volume snapshot succeeds;
 - both encrypted restic repositories accept the generation and protected paths;
 - the scratch restore drill passes against the resulting generation;
 - no live volume is created, replaced, deleted, or used as a restore target.

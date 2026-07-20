@@ -6,11 +6,17 @@ services:
     command: ["node", "runtime/portal/seed-operator.mjs"]
     environment:
       SHINRAI_IDENTITY_DB: /var/lib/shinrai-identity/identity.db
+      SHINRAI_CORPORATE_AUTH_DB: /var/lib/shinrai-product-auth/corporate/identity.db
+      SHINRAI_EDUCATION_AUTH_DB: /var/lib/shinrai-product-auth/education/identity.db
+      SHINRAI_FACTORY_AUTH_DB: /var/lib/shinrai-product-auth/factory/identity.db
       SHINRAI_IDENTITY_SIGNING_PRIVATE_KEY_FILE: /run/secrets/identity_signing_private_key
       SHINRAI_OPERATOR_PASSWORD_FILE: /run/secrets/operator_password
       SHINRAI_OPERATOR_EMAIL: ${SHINRAI_OPERATOR_EMAIL:?set the demonstration operator email}
     volumes:
       - shinrai-identity-candidate:/var/lib/shinrai-identity
+      - shinrai-corporate-auth-candidate:/var/lib/shinrai-product-auth/corporate
+      - shinrai-education-auth-candidate:/var/lib/shinrai-product-auth/education
+      - shinrai-factory-auth-candidate:/var/lib/shinrai-product-auth/factory
     secrets: [identity_signing_private_key, operator_password]
     networks: [shinrai-edge]
     read_only: true
@@ -24,10 +30,16 @@ services:
     image: ${SHINRAI_PORTAL_IMAGE:?pin the Shinrai Design portal image}
     environment:
       SHINRAI_IDENTITY_DB: /var/lib/shinrai-identity/identity.db
+      SHINRAI_CORPORATE_AUTH_DB: /var/lib/shinrai-product-auth/corporate/identity.db
+      SHINRAI_EDUCATION_AUTH_DB: /var/lib/shinrai-product-auth/education/identity.db
+      SHINRAI_FACTORY_AUTH_DB: /var/lib/shinrai-product-auth/factory/identity.db
       SHINRAI_IDENTITY_SIGNING_PRIVATE_KEY_FILE: /run/secrets/identity_signing_private_key
       SHINRAI_LOGIN_PEER_MODE: account-only
     volumes:
       - shinrai-identity-candidate:/var/lib/shinrai-identity
+      - shinrai-corporate-auth-candidate:/var/lib/shinrai-product-auth/corporate
+      - shinrai-education-auth-candidate:/var/lib/shinrai-product-auth/education
+      - shinrai-factory-auth-candidate:/var/lib/shinrai-product-auth/factory
     secrets: [identity_signing_private_key]
     networks:
       shinrai-edge:
@@ -55,9 +67,11 @@ services:
     environment:
       PORT: "8081"
       SHINRAI_IDENTITY_DB: /var/lib/shinrai-identity/identity.db
+      SHINRAI_CORPORATE_AUTH_DB: /var/lib/shinrai-product-auth/corporate/identity.db
       SHINRAI_IDENTITY_SIGNING_PRIVATE_KEY_FILE: /run/secrets/identity_signing_private_key
     volumes:
       - shinrai-identity-candidate:/var/lib/shinrai-identity
+      - shinrai-corporate-auth-candidate:/var/lib/shinrai-product-auth/corporate
     secrets: [identity_signing_private_key]
     networks:
       meeting-identity-net:
@@ -131,6 +145,9 @@ services:
 
 volumes:
   shinrai-identity-candidate:
+  shinrai-corporate-auth-candidate:
+  shinrai-education-auth-candidate:
+  shinrai-factory-auth-candidate:
 
 networks:
   shinrai-edge:

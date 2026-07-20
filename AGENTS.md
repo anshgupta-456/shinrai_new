@@ -15,6 +15,18 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-07-20 PRODUCT-SEPARATED DEMO AUTH BUILT; WS ACCEPTANCE IN PROGRESS.**
+> The common demo credential now uses parity without credential-store sharing. The platform gateway retains launcher
+> membership/session metadata only; usable, independently salted password hashes and synchronized revocation versions
+> live in separate Corporate, Education, and Factory SQLite databases and named volumes. The Corporate Meeting broker
+> mounts only platform metadata plus Corporate auth. Factory standalone local-operator auth remains a separate fourth
+> boundary and is seeded from the same protected operator secret. Rotation revokes prior platform/product sessions,
+> drift in any product store fails the shared login closed, and cross-product assertions remain non-replayable. Source
+> gates pass: Shinrai Design **142/142**, Corporate **103/103**, Education **24/24**, Factory package/identity/runtime
+> parity, candidate/backup/retirement operations **71/71**, Bash syntax, repository diff checks, and edition validation.
+> The WS must receive the exact committed platform/edition pins, protected credential files, identity-volume migration,
+> public three-product login proof, and a new exact-release soak before any legacy retirement action.
+
 > 🟠 **2026-07-20 LEGACY RETIREMENT AUTHORITY v2 HARDENED; SOURCE-VERIFIED, WS REDEPLOY PENDING.**
 > The deletion audit found the v1 founder signature did not bind the exact root/platform/model release or the actual
 > soak artifact. The v2 acceptance and readiness contracts now bind the public URL, root SHA, platform SHA,
