@@ -1,0 +1,199 @@
+diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/components/AssistantMessage.tsx
+index b844c14..9a25439 100644
+--- a/apps/web/src/components/AssistantMessage.tsx
++++ b/apps/web/src/components/AssistantMessage.tsx
+@@ -940,6 +940,7 @@ function AssistantMessageImpl({
+             streaming={streaming}
+             projectFileNames={projectFileNames}
+             onRequestOpenFile={onRequestOpenFile}
++            defaultExpanded={runSucceeded}
+           />
+         ) : null}
+         {!streaming && turnFileOps.length === 0 && displayedProduced.length > 0 && projectId ? (
+diff --git a/apps/web/src/components/FactoryProjectStages.module.css b/apps/web/src/components/FactoryProjectStages.module.css
+index 04f0bf9..b143bcf 100644
+--- a/apps/web/src/components/FactoryProjectStages.module.css
++++ b/apps/web/src/components/FactoryProjectStages.module.css
+@@ -61,6 +61,40 @@
+ .boundary { color: var(--text-muted); }
+ .error { color: var(--danger, #b42318); }
+ 
++.completion {
++  display: flex;
++  align-items: center;
++  justify-content: space-between;
++  gap: 10px;
++  width: min(100%, 620px);
++  padding: 9px 10px;
++  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
++  border-radius: 7px;
++  background: color-mix(in srgb, var(--accent) 8%, var(--bg-panel));
++}
++
++.completionCopy,
++.completionActions { display: flex; align-items: center; gap: 7px; }
++.completionCopy > span:last-child { display: grid; gap: 1px; }
++.completionCopy strong { color: var(--text-strong); font-size: 12px; line-height: 1.25; }
++.completionCopy small { color: var(--text-muted); font-size: 10px; line-height: 1.25; }
++.completionIcon { display: inline-flex; color: var(--accent); }
++.completionActions { flex-wrap: wrap; justify-content: flex-end; }
++.completionActions button {
++  min-height: 28px;
++  padding: 4px 8px;
++  border: 1px solid var(--border);
++  border-radius: 5px;
++  background: var(--bg);
++  color: var(--text-strong);
++  font: inherit;
++  font-size: 10px;
++  font-weight: 650;
++  cursor: pointer;
++}
++.completionActions button:hover { border-color: var(--accent); }
++.completionActions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
++
+ @media (max-width: 720px) {
+   .root {
+     grid-template-columns: repeat(3, 34px);
+@@ -77,5 +111,9 @@
+   }
+ 
+   .label { display: none; }
++
++  .completion { align-items: stretch; flex-direction: column; }
++  .completionActions { justify-content: stretch; }
++  .completionActions button { flex: 1 1 auto; }
+ }
+ .wrapper { display: flex; flex-direction: column; gap: 5px; }
+diff --git a/apps/web/src/components/FactoryProjectStages.tsx b/apps/web/src/components/FactoryProjectStages.tsx
+index e0c667a..a79c084 100644
+--- a/apps/web/src/components/FactoryProjectStages.tsx
++++ b/apps/web/src/components/FactoryProjectStages.tsx
+@@ -32,6 +32,7 @@ export function FactoryProjectStages({ files, activeFileName, locale, projectId,
+     ?? null;
+   const cadVerification = paths.find((path) => path === '04-cad/verification.json') ?? null;
+   const cadPreview = paths.find((path) => path === '04-cad/model-preview.svg') ?? null;
++  const cadStep = paths.find((path) => path === '04-cad/model.step') ?? null;
+   const cad = cadPreview
+     ?? paths.find((path) => path.startsWith('04-cad/') && /\.(?:step|stp|glb|html)$/iu.test(path))
+     ?? cadVerification;
+@@ -150,6 +151,26 @@ export function FactoryProjectStages({ files, activeFileName, locale, projectId,
+         <span className={styles.boundary}>{ja ? 'ドラフトのみ・製造出力は無効' : 'Draft only · manufacturing export disabled'}</span>
+       </div>
+     ) : null}
++    {cadVerification ? (
++      <section className={styles.completion} role="status" aria-label={ja ? '検証済み3D CADドラフト' : 'Verified draft 3D CAD ready'}>
++        <div className={styles.completionCopy}>
++          <span className={styles.completionIcon} aria-hidden><Icon name="check" size={15} /></span>
++          <span>
++            <strong>{ja ? '検証済み3D CADドラフト' : 'Verified draft 3D CAD ready'}</strong>
++            <small>{ja ? '人の承認済み・製造出力は無効' : 'Human-authorized · manufacturing export blocked'}</small>
++          </span>
++        </div>
++        <div className={styles.completionActions}>
++          {cadPreview ? (
++            <button type="button" onClick={() => onOpenFile(cadPreview)}>{ja ? '3Dプレビュー' : 'View 3D preview'}</button>
++          ) : null}
++          <button type="button" onClick={() => onOpenFile(cadVerification)}>{ja ? '検証記録' : 'Verification'}</button>
++          {cadStep ? (
++            <button type="button" onClick={() => onOpenFile(cadStep)}>{ja ? 'STEPファイル' : 'STEP file'}</button>
++          ) : null}
++        </div>
++      </section>
++    ) : null}
+     </div>
+   );
+ }
+diff --git a/apps/web/src/components/FileOpsSummary.tsx b/apps/web/src/components/FileOpsSummary.tsx
+index a737388..ab8fa0d 100644
+--- a/apps/web/src/components/FileOpsSummary.tsx
++++ b/apps/web/src/components/FileOpsSummary.tsx
+@@ -33,6 +33,9 @@ interface Props {
+    *  to opt out of the existence check (button always shown). */
+   projectFileNames?: Set<string> | undefined;
+   onRequestOpenFile?: ((name: string) => void) | undefined;
++  /** Failed and canceled turns should keep their forensic file list available
++   *  without presenting it as the current successful outcome. */
++  defaultExpanded?: boolean | undefined;
+ }
+ 
+ const OP_LABEL_KEY: Record<FileOpKind, keyof Dict> = {
+@@ -54,16 +57,17 @@ export function FileOpsSummary({
+   streaming,
+   projectFileNames,
+   onRequestOpenFile,
++  defaultExpanded = true,
+ }: Props) {
+   const t = useT();
+   // Collapsed while streaming so the running pill stays compact; once
+   // the run finishes we open it so the user lands on the full file list
+   // without an extra click. Manual toggles win after that.
+-  const [open, setOpen] = useState<boolean>(!streaming);
++  const [open, setOpen] = useState<boolean>(!streaming && defaultExpanded);
+   const [userToggled, setUserToggled] = useState(false);
+   useEffect(() => {
+-    if (!userToggled && !streaming) setOpen(true);
+-  }, [streaming, userToggled]);
++    if (!userToggled && !streaming) setOpen(defaultExpanded);
++  }, [defaultExpanded, streaming, userToggled]);
+ 
+   if (entries.length === 0) return null;
+ 
+diff --git a/apps/web/tests/components/FactoryProjectStages.test.tsx b/apps/web/tests/components/FactoryProjectStages.test.tsx
+index 6fd3359..4528638 100644
+--- a/apps/web/tests/components/FactoryProjectStages.test.tsx
++++ b/apps/web/tests/components/FactoryProjectStages.test.tsx
+@@ -33,18 +33,27 @@ describe('FactoryProjectStages', () => {
+   });
+ 
+   it('unlocks CAD only with a verification record', () => {
++    const onOpenFile = vi.fn();
+     render(<FactoryProjectStages
+       locale="ja"
+       projectId="project-1"
+       activeFileName={null}
+-      onOpenFile={() => undefined}
++      onOpenFile={onOpenFile}
+       onGenerated={async () => undefined}
+       files={[
+         { name: 'model.step', path: '04-cad/model.step', size: 10, mtime: 1, kind: 'binary', mime: 'application/step' },
++        { name: 'model-preview.svg', path: '04-cad/model-preview.svg', size: 10, mtime: 1, kind: 'image', mime: 'image/svg+xml' },
+         { name: 'verification.json', path: '04-cad/verification.json', size: 10, mtime: 1, kind: 'text', mime: 'application/json' },
+       ]}
+     />);
+     expect(screen.getByRole('tab', { name: '3D CAD' })).toBeEnabled();
++    expect(screen.getByRole('status', { name: '検証済み3D CADドラフト' })).toHaveTextContent('製造出力は無効');
++    fireEvent.click(screen.getByRole('button', { name: '3Dプレビュー' }));
++    expect(onOpenFile).toHaveBeenCalledWith('04-cad/model-preview.svg');
++    fireEvent.click(screen.getByRole('button', { name: '検証記録' }));
++    expect(onOpenFile).toHaveBeenCalledWith('04-cad/verification.json');
++    fireEvent.click(screen.getByRole('button', { name: 'STEPファイル' }));
++    expect(onOpenFile).toHaveBeenCalledWith('04-cad/model.step');
+   });
+ 
+   it('backfills and opens the deterministic preview for verified CAD created before the preview artifact existed', async () => {
+diff --git a/apps/web/tests/components/FileOpsSummary.test.tsx b/apps/web/tests/components/FileOpsSummary.test.tsx
+index f636987..e804fdc 100644
+--- a/apps/web/tests/components/FileOpsSummary.test.tsx
++++ b/apps/web/tests/components/FileOpsSummary.test.tsx
+@@ -66,6 +66,20 @@ describe('FileOpsSummary', () => {
+     expect(screen.getByTestId('file-ops-toggle').getAttribute('aria-expanded')).toBe('true');
+   });
+ 
++  it('keeps failed-turn details collapsed until the operator asks for them', () => {
++    render(
++      <FileOpsSummary
++        entries={[entry({ path: 'failed-output.txt', status: 'error' })]}
++        streaming={false}
++        defaultExpanded={false}
++      />,
++    );
++    expect(screen.getByTestId('file-ops-toggle')).toHaveAttribute('aria-expanded', 'false');
++    expect(screen.queryByTestId('file-ops-row-failed-output.txt')).toBeNull();
++    fireEvent.click(screen.getByTestId('file-ops-toggle'));
++    expect(screen.getByTestId('file-ops-row-failed-output.txt')).toBeTruthy();
++  });
++
+   it('reopens once streaming flips to false unless the user collapsed it manually', () => {
+     const { rerender } = render(
+       <FileOpsSummary

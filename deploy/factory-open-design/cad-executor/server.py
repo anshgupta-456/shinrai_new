@@ -166,12 +166,25 @@ def build_preview_svg(shape: object, verification: dict[str, object]) -> bytes:
     def depth(triangle: tuple[int, int, int]) -> float:
         return sum(float(vertices[index].x) + float(vertices[index].y) + float(vertices[index].z) for index in triangle) / 3
 
-    faces: list[str] = []
-    for triangle in sorted(triangles, key=depth):
+    visible_triangles: list[tuple[int, int, int]] = []
+    for triangle in triangles:
         if len(triangle) != 3 or any(not isinstance(index, int) or index < 0 or index >= len(vertices) for index in triangle):
             raise RuntimeError("CAD mesh triangle is invalid")
         a, b, c = (projected[index] for index in triangle)
-        shade = max(0.3, min(0.92, 0.58 + ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / max(span * span, 1)))
+        signed_area = ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+        # CadQuery emits consistently wound closed meshes. Cull rear-facing
+        # triangles before painter sorting; rendering both sides made hidden
+        # side walls appear as a false dark cut through otherwise solid parts.
+        if signed_area > 1e-9:
+            visible_triangles.append(triangle)
+    if not visible_triangles:
+        raise RuntimeError("CAD mesh has no visible faces")
+
+    faces: list[str] = []
+    for triangle in sorted(visible_triangles, key=depth):
+        a, b, c = (projected[index] for index in triangle)
+        signed_area = ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]))
+        shade = max(0.3, min(0.92, 0.58 + signed_area / max(span * span, 1)))
         faces.append(f'<polygon points="{point(triangle[0])} {point(triangle[1])} {point(triangle[2])}" fill="hsl(216 71% {shade * 52:.1f}%)"/>')
     bounds = verification["boundingBoxMm"]
     label = f'{bounds["x"]} × {bounds["y"]} × {bounds["z"]} mm'

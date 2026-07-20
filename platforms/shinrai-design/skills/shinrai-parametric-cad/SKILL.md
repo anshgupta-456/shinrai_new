@@ -22,7 +22,16 @@ verify the checkpoint by its filename, non-zero size, review-data markers, and
 source references. The structured review JSON and evidence ledger are the
 authoritative text inputs for CAD authoring.
 
-Write exactly one CAD input: `.factory/cad-request.json`. Never create or run Python, JavaScript, shell, OpenSCAD, CadQuery, FreeCAD, or another geometry program. Never write STEP, STL, DXF, GLB, or a manufacturing file. A separate browser-authenticated human signer and deterministic executor own those actions.
+Write exactly one CAD input: `.factory/cad-request.json`. Discover the exact
+preconfigured product-local
+`shinrai_factory_review__write_parametric_cad_request` MCP operation with
+`search_tool`, then call it once with the complete JSON contract below. The MCP
+validates the active project boundary, exact fields, bounded geometry, evidence,
+and assumptions, and atomically writes the fixed path. Do not use any generic
+write operation and do not pass a path or filename to the MCP. Never create or
+run Python, JavaScript, shell, OpenSCAD, CadQuery, FreeCAD, or another geometry
+program. Never write STEP, STL, DXF, GLB, or a manufacturing file. A separate
+browser-authenticated human signer and deterministic executor own those actions.
 
 The JSON contract is:
 
@@ -54,9 +63,9 @@ in `assumptions` and use an empty `holes` array when no holes are in scope.
 
 Every dimension must trace to visible source evidence or an explicit assumption. If any required topology or dimension is unresolved, record it in `unresolvedDecisions`; the executor will then reject generation. Do not turn operator chat assent into an evidence claim or approval. The generated result, if separately approved, remains `draft_non_manufacturing`; never call it final, released, quote-ready, or manufacturing-ready.
 
-After writing the JSON, read it back and validate the exact seven top-level
-keys, the exact geometry keys, the supported geometry kinds, finite number
-types, arrays, and evidence presence. If any check fails, overwrite the file
-with the corrected contract before claiming success. Stop only after the valid
-JSON exists. Tell the operator that direct password re-confirmation is required
-in the 3D CAD stage.
+Treat the successful MCP result as the terminal tool call; do not search for or
+invoke any other operation afterward. The MCP result confirms the fixed path,
+request SHA-256, non-manufacturing state, and Shinrai attribution. If the MCP
+rejects the request, correct the JSON and retry the same typed operation once.
+Stop only after the valid JSON exists. Tell the operator that direct password
+re-confirmation is required in the 3D CAD stage.

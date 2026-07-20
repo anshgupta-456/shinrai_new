@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import unittest
 from pathlib import Path
 
@@ -43,6 +44,23 @@ class CadExecutorTests(unittest.TestCase):
         first = cad.sha256(cad.canonical_bytes(request()))
         reversed_order = dict(reversed(list(request().items())))
         self.assertEqual(first, cad.sha256(cad.canonical_bytes(reversed_order)))
+
+    def test_preview_culls_hidden_faces_instead_of_drawing_false_cutouts(self) -> None:
+        class Vertex:
+            def __init__(self, x: float, y: float, z: float) -> None:
+                self.x, self.y, self.z = x, y, z
+
+        class Shape:
+            def tessellate(self, _tolerance: float) -> tuple[list[Vertex], list[tuple[int, int, int]]]:
+                vertices = [Vertex(0, 0, 0), Vertex(1, 0, 0), Vertex(0, 1, 0)]
+                return vertices, [(0, 2, 1), (0, 1, 2)]
+
+        preview = cad.build_preview_svg(
+            Shape(),
+            {"boundingBoxMm": {"x": 1, "y": 1, "z": 1}},
+        ).decode("utf-8")
+        self.assertEqual(len(re.findall(r"<polygon\b", preview)), 1)
+        self.assertIn("Manufacturing export blocked", preview)
 
 
 if __name__ == "__main__":

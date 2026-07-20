@@ -19,6 +19,10 @@ const grokConfig = readFileSync(join(repoRoot, "deploy", "factory-open-design", 
 const grokOrchestrator = readFileSync(join(repoRoot, "deploy", "factory-open-design", "grok", "factory-orchestrator.md"), "utf8");
 const factoryCompose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
 const umbrellaCompose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.umbrella.yml"), "utf8");
+const humanCadCompletionPatch = readFileSync(
+  join(repoRoot, "deploy", "factory-open-design", "patches", "0038-factory-human-cad-completion.patch"),
+  "utf8",
+);
 const agenticProfileTool = join(repoRoot, "ops", "agentic-chat-profiles.mjs");
 const factoryPin = "4567a0d57557b29eb79ef1f7a40826f2b801d982";
 const editionPatches = [
@@ -59,6 +63,7 @@ const editionPatches = [
   "0035-factory-shinrai-build-icon-path.patch",
   "0036-factory-suppress-duplicate-run-failure-prose.patch",
   "0037-factory-acp-shell-sigterm-success.patch",
+  "0038-factory-human-cad-completion.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -478,6 +483,10 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0035-factory-shinrai-build-icon-path\.patch/u);
   assert.match(deployScript, /0036-factory-suppress-duplicate-run-failure-prose\.patch/u);
   assert.match(deployScript, /0037-factory-acp-shell-sigterm-success\.patch/u);
+  assert.match(deployScript, /0038-factory-human-cad-completion\.patch/u);
+  assert.match(deployScript, /Verified draft 3D CAD ready/u);
+  assert.match(humanCadCompletionPatch, /Human-authorized · manufacturing export blocked/u);
+  assert.match(humanCadCompletionPatch, /defaultExpanded=\{runSucceeded\}/u);
   assert.match(deployScript, /verify_factory_compiled_agent_ui\(\)/u);
   assert.match(deployScript, /SHINRAI_FACTORY_ALLOW_UPSTREAM_CACHE:-0/u);
   assert.match(deployScript, /upstream_cache_args=\(--no-cache\)/u);
@@ -698,7 +707,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch", "0028-factory-human-readable-mcp-cards.patch", "0029-factory-prose-mcp-name-redaction.patch", "0030-factory-markdown-mcp-name-redaction.patch", "0031-factory-product-tool-language.patch", "0032-factory-display-only-error-preservation.patch", "0033-factory-thinking-product-language.patch", "0034-factory-readable-generic-tool-errors.patch", "0035-factory-shinrai-build-icon-path.patch", "0036-factory-suppress-duplicate-run-failure-prose.patch", "0037-factory-acp-shell-sigterm-success.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch", "0028-factory-human-readable-mcp-cards.patch", "0029-factory-prose-mcp-name-redaction.patch", "0030-factory-markdown-mcp-name-redaction.patch", "0031-factory-product-tool-language.patch", "0032-factory-display-only-error-preservation.patch", "0033-factory-thinking-product-language.patch", "0034-factory-readable-generic-tool-errors.patch", "0035-factory-shinrai-build-icon-path.patch", "0036-factory-suppress-duplicate-run-failure-prose.patch", "0037-factory-acp-shell-sigterm-success.patch", "0038-factory-human-cad-completion.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(
