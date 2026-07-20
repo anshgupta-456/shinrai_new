@@ -112,8 +112,17 @@ class FactoryAuthGatewayTests(unittest.TestCase):
     def test_factory_local_login_cookie_and_auth(self) -> None:
         with self.request("/login") as response:
             self.assertEqual(response.status, HTTPStatus.OK)
-            self.assertIn("connect-src 'self'", response.headers["Content-Security-Policy"])
-            self.assertIn(b"Built by Shinrai", response.read())
+            policy = response.headers["Content-Security-Policy"]
+            self.assertIn("connect-src 'self'", policy)
+            self.assertIn(f"style-src 'sha256-{gateway._csp_hash(gateway.LOGIN_STYLE)}'", policy)
+            self.assertIn(f"script-src 'sha256-{gateway._csp_hash(gateway.LOGIN_SCRIPT)}'", policy)
+            body = response.read()
+            self.assertIn(b"Build with <span>certainty.</span>", body)
+            self.assertIn(b"Shinrai Genius ready", body)
+            self.assertIn(b"Shinrai Build \xc2\xb7 ACP", body)
+            self.assertIn(b'value="operator@example.test"', body)
+            self.assertIn(b"Built by Shinrai", body)
+            self.assertNotIn(b"correct horse battery staple", body)
         with self.request("/health") as response:
             self.assertEqual(response.status, HTTPStatus.OK)
         self.assertEqual(self.request("/auth").code, HTTPStatus.UNAUTHORIZED)

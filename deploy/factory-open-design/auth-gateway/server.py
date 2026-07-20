@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import html
 import json
 import os
 import re
@@ -36,6 +37,46 @@ CAD_APPROVAL_SECONDS = 300
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 PROJECT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 IDENTITY_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$")
+
+LOGIN_STYLE = r"""
+:root{color-scheme:dark;--bg:#0b0a09;--panel:#171512;--panel-2:#201d19;--line:#3a3329;--line-soft:#2a251f;--text:#f8f2e8;--muted:#b9ad9b;--quiet:#817767;--amber:#e8c36a;--amber-strong:#ffd987;--red:#b33b2e;--green:#79c99e;--shadow:0 34px 110px rgba(0,0,0,.52)}
+*{box-sizing:border-box}
+html{min-width:320px;background:var(--bg)}
+body{margin:0;min-height:100vh;overflow-x:hidden;background:radial-gradient(circle at 18% 8%,rgba(232,195,106,.12),transparent 34%),radial-gradient(circle at 86% 92%,rgba(179,59,46,.11),transparent 33%),var(--bg);color:var(--text);font:15px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+body::before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.28;background-image:linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px);background-size:42px 42px;mask-image:linear-gradient(to bottom,black,transparent 80%)}
+.page{position:relative;min-height:100vh;display:grid;grid-template-rows:auto 1fr auto;width:min(1180px,100%);margin:auto;padding:28px clamp(20px,4vw,56px) 22px}
+.topbar,.footer{display:flex;align-items:center;justify-content:space-between;gap:18px}
+.brand{display:flex;align-items:center;gap:12px;font-weight:760;letter-spacing:-.01em}
+.seal{width:38px;height:38px;display:grid;place-items:center;border:1px solid rgba(255,255,255,.16);border-radius:12px;background:linear-gradient(145deg,#c54a38,#7e1f1b);box-shadow:0 10px 30px rgba(179,59,46,.28);color:#fff;font:800 18px/1 Georgia,serif}
+.edition{color:var(--muted);font-size:13px}.edition strong{display:block;color:var(--text);font-size:14px}
+.secure-pill,.status-pill{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;background:rgba(23,21,18,.74);padding:7px 11px;color:var(--muted);font-size:12px;font-weight:700}
+.secure-pill::before,.status-pill::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px rgba(121,201,158,.1)}
+.layout{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(360px,.85fr);align-items:center;gap:clamp(40px,8vw,100px);padding:64px 0}
+.intro{max-width:620px}.kicker{margin:0 0 18px;color:var(--amber);font-size:12px;font-weight:800;letter-spacing:.18em;text-transform:uppercase}
+.intro h1{margin:0;font-size:clamp(44px,6vw,76px);line-height:.98;letter-spacing:-.06em;font-weight:760}.intro h1 span{display:block;color:var(--amber-strong)}
+.lede{max-width:540px;margin:25px 0 30px;color:var(--muted);font-size:clamp(16px,1.8vw,19px)}
+.capabilities{display:flex;flex-wrap:wrap;gap:9px}.status-pill{padding:8px 12px}.status-pill:nth-child(2)::before{background:var(--amber)}.status-pill:nth-child(3)::before{background:#9bb8ff}
+.card{position:relative;border:1px solid var(--line);border-radius:26px;background:linear-gradient(165deg,rgba(32,29,25,.98),rgba(18,17,15,.98));box-shadow:var(--shadow);padding:clamp(25px,4vw,38px);overflow:hidden}
+.card::before{content:"";position:absolute;inset:0 0 auto;height:1px;background:linear-gradient(90deg,transparent,var(--amber),transparent);opacity:.72}
+.card-header{margin-bottom:25px}.card-header p{margin:0 0 6px;color:var(--amber);font-size:11px;font-weight:800;letter-spacing:.16em;text-transform:uppercase}.card-header h2{margin:0;font-size:29px;letter-spacing:-.035em}.card-header span{display:block;margin-top:8px;color:var(--muted);font-size:13px}
+form{display:grid;gap:16px}label{display:grid;gap:8px;color:var(--muted);font-size:12px;font-weight:750;letter-spacing:.02em}
+.field{position:relative}.field input{width:100%;min-height:50px;border:1px solid var(--line);border-radius:14px;background:#11100e;color:var(--text);padding:13px 14px;font:inherit;transition:border-color .16s,box-shadow .16s,background .16s}.field input:hover{background:#14120f}.field input:focus{outline:0;border-color:var(--amber);box-shadow:0 0 0 4px rgba(232,195,106,.12)}
+.submit{min-height:50px;margin-top:4px;border:0;border-radius:14px;background:linear-gradient(135deg,#fff3cf,var(--amber));color:#1b160d;padding:13px 18px;font:inherit;font-size:14px;font-weight:800;cursor:pointer;box-shadow:0 12px 32px rgba(232,195,106,.14);transition:transform .16s,filter .16s}.submit:hover{filter:brightness(1.05);transform:translateY(-1px)}.submit:focus-visible{outline:3px solid rgba(232,195,106,.4);outline-offset:3px}.submit:disabled{cursor:wait;filter:saturate(.45);transform:none}
+#error{min-height:21px;margin:0;color:#ffaaa2;font-size:13px}.boundary{display:flex;gap:10px;align-items:flex-start;margin:2px 0 0;padding-top:17px;border-top:1px solid var(--line-soft);color:var(--quiet);font-size:11px}.boundary svg{flex:0 0 auto;color:var(--amber)}
+.footer{color:var(--quiet);font-size:11px}.footer strong{color:var(--muted)}
+@media(max-width:820px){.page{padding-top:20px}.layout{grid-template-columns:1fr;gap:36px;padding:44px 0}.intro{max-width:680px}.intro h1{font-size:clamp(42px,12vw,68px)}.lede{margin-bottom:22px}.card{width:100%;max-width:560px}.secure-pill{display:none}}
+@media(max-width:480px){.page{padding-inline:16px}.layout{padding-top:34px}.intro h1{font-size:44px}.card{border-radius:21px;padding:24px 20px}.capabilities{display:grid}.footer{align-items:flex-end}.footer span:last-child{text-align:right}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+""".strip()
+
+LOGIN_SCRIPT = r"""
+const form=document.getElementById("login"),button=document.getElementById("submit"),error=document.getElementById("error");
+form.addEventListener("submit",async(event)=>{event.preventDefault();error.textContent="";button.disabled=true;button.textContent="Signing in…";const fields=new FormData(form);try{const response=await fetch("/factory/session",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:fields.get("email"),password:fields.get("password")})});if(response.ok){location.assign("/factory/");return}error.textContent="Email or password was not accepted."}catch(_error){error.textContent="Factory identity service is temporarily unavailable."}button.disabled=false;button.textContent="Enter Factory"});
+""".strip()
+
+
+def _csp_hash(value: str) -> str:
+    return base64.b64encode(hashlib.sha256(value.encode("utf-8")).digest()).decode("ascii")
 
 
 def required_env(name: str) -> str:
@@ -557,9 +598,74 @@ class FactoryAuthHandler(BaseHTTPRequestHandler):
             self._empty(HTTPStatus.OK)
             return
         if path == "/login":
-            body = '''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SHINRAI Factory login</title><style>:root{color-scheme:dark;--bg:#11100e;--panel:#1b1916;--panel-2:#22201c;--line:#3a342b;--text:#f5efe4;--muted:#b6aa97;--accent:#e8c36a}*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(circle at top,#2a241b 0,#11100e 44%,#090807 100%);color:var(--text);font:16px/1.5 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}main{width:min(420px,calc(100vw - 32px));padding:32px;border:1px solid var(--line);border-radius:28px;background:linear-gradient(180deg,rgba(34,32,28,.96),rgba(20,19,17,.96));box-shadow:0 24px 80px rgba(0,0,0,.45)}.seal{width:44px;height:44px;display:grid;place-items:center;border-radius:16px;background:#7f1d1d;color:#fff;font-weight:800;margin-bottom:18px}.eyebrow{margin:0;color:var(--muted);font-size:12px;letter-spacing:.18em;text-transform:uppercase}.built{margin:20px 0 0;color:var(--muted);font-size:13px}h1{margin:4px 0 22px;font-size:30px;letter-spacing:-.03em}form{display:grid;gap:14px}label{display:grid;gap:7px;color:var(--muted);font-size:13px}input{width:100%;border:1px solid var(--line);border-radius:14px;background:var(--panel-2);color:var(--text);padding:13px 14px;font:inherit}input:focus{outline:2px solid rgba(232,195,106,.45);border-color:var(--accent)}button{border:0;border-radius:999px;background:var(--text);color:#16130f;padding:13px 18px;font-weight:800;cursor:pointer}#error{min-height:20px;margin:0;color:#fca5a5}</style></head><body><main><div class="seal">信</div><p class="eyebrow">Shinrai Design</p><h1>SHINRAI Factory</h1><form id="login"><label>Email <input name="email" type="email" autocomplete="username" required></label><label>Password <input name="password" type="password" autocomplete="current-password" required></label><button>Sign in</button><p id="error" role="alert"></p></form><p class="built">Built by Shinrai</p></main><script>document.getElementById("login").addEventListener("submit",async(e)=>{e.preventDefault();const f=new FormData(e.currentTarget),r=await fetch("/factory/session",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({email:f.get("email"),password:f.get("password")})});if(r.ok)location.assign("/factory/");else document.getElementById("error").textContent="Sign-in failed"})</script></body></html>'''.encode("utf-8")
+            operator_email = html.escape(self.auth.operator_email, quote=True)
+            body = f'''<!doctype html>
+<html lang="en" data-shinrai-product="factory">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0b0a09">
+  <title>Sign in · SHINRAI Factory</title>
+  <style>{LOGIN_STYLE}</style>
+</head>
+<body>
+  <main class="page">
+    <header class="topbar">
+      <div class="brand" aria-label="Shinrai Design, Factory edition">
+        <span class="seal" aria-hidden="true">信</span>
+        <span class="edition"><strong>Shinrai Design</strong>Factory edition</span>
+      </div>
+      <span class="secure-pill">Private on-prem workspace</span>
+    </header>
+
+    <section class="layout" aria-labelledby="factory-title">
+      <div class="intro">
+        <p class="kicker">Engineering intelligence, bounded by evidence</p>
+        <h1 id="factory-title">Build with <span>certainty.</span></h1>
+        <p class="lede">Turn source drawings into traceable reviews and approval-gated 3D CAD with Shinrai Genius and Shinrai Build.</p>
+        <div class="capabilities" aria-label="Factory capabilities">
+          <span class="status-pill">Shinrai Genius ready</span>
+          <span class="status-pill">Shinrai Build · ACP</span>
+          <span class="status-pill">Factory-isolated data</span>
+        </div>
+      </div>
+
+      <section class="card" aria-labelledby="sign-in-title">
+        <header class="card-header">
+          <p>Secure operator access</p>
+          <h2 id="sign-in-title">Enter SHINRAI Factory</h2>
+          <span>Continue to your private engineering workspace.</span>
+        </header>
+        <form id="login">
+          <label for="email">Operator email
+            <span class="field"><input id="email" name="email" type="email" value="{operator_email}" autocomplete="username" spellcheck="false" required></span>
+          </label>
+          <label for="password">Password
+            <span class="field"><input id="password" name="password" type="password" autocomplete="current-password" required autofocus></span>
+          </label>
+          <button class="submit" id="submit" type="submit">Enter Factory</button>
+          <p id="error" role="alert" aria-live="polite"></p>
+          <p class="boundary">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 10V8a5 5 0 0 1 10 0v2"/><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M12 14v2"/></svg>
+            <span>Your credential remains inside the Factory identity boundary. CAD generation requires a fresh, single-use confirmation.</span>
+          </p>
+        </form>
+      </section>
+    </section>
+
+    <footer class="footer"><span><strong>Built by Shinrai</strong> · Shristyverse G.K.</span><span>Private · Auditable · Product-scoped</span></footer>
+  </main>
+  <script>{LOGIN_SCRIPT}</script>
+</body>
+</html>'''.encode("utf-8")
             self._headers(HTTPStatus.OK, len(body), "text/html; charset=utf-8")
-            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'sha256-RSv/XAvqvAJ3MCZsvFyekQB6zEACv9qiyQPBG6Nm1js='; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+            self.send_header(
+                "Content-Security-Policy",
+                "default-src 'none'; "
+                f"style-src 'sha256-{_csp_hash(LOGIN_STYLE)}'; "
+                f"script-src 'sha256-{_csp_hash(LOGIN_SCRIPT)}'; "
+                "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+            )
             self.end_headers()
             self.wfile.write(body)
             return
