@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -22,6 +23,16 @@ function cadRequest(overrides = {}) {
     unresolvedDecisions: [],
     ...overrides,
   };
+}
+
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.entries(value)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
 }
 
 test("Factory Review MCP accepts only bounded drawing inputs", () => {
@@ -73,6 +84,7 @@ test("Factory CAD writer atomically writes only the fixed project-local path", a
   assert.equal(result.path, ".factory/cad-request.json");
   assert.equal(result.attribution, "Built by Shinrai");
   assert.deepEqual(persisted, cadRequest());
+  assert.equal(result.requestSha256, createHash("sha256").update(canonical(persisted)).digest("hex"));
   assert.equal(statSync(target).mode & 0o777, 0o600);
 });
 

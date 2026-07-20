@@ -61,6 +61,16 @@ function record(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
 }
 
+function canonical(value) {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (record(value)) {
+    return `{${Object.entries(value)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
 function exactKeys(value, expected, name) {
   const actual = Object.keys(value).sort();
   const wanted = [...expected].sort();
@@ -242,7 +252,7 @@ export async function writeCadRequest(input, options = {}) {
     status: "cad_request_ready",
     manufacturing: false,
     path: ".factory/cad-request.json",
-    requestSha256: createHash("sha256").update(encoded).digest("hex"),
+    requestSha256: createHash("sha256").update(canonical(value)).digest("hex"),
     partName: value.partName,
     attribution: "Built by Shinrai",
   };
