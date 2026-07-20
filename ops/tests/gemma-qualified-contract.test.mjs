@@ -26,7 +26,8 @@ test("qualified 26B source pins exact model, projector, template, and local imag
   assert.equal(source.llama_runtime.engine, "llama.cpp-turboquant");
   assert.equal(source.llama_runtime.image, "shinrai/llama.cpp-turboquant:f272689");
   assert.equal(source.llama_runtime.image_id, "sha256:b7d403de5a2ca19c2d760386f1def391bb24c98f729cfdc4f9e23419efe7b5a3");
-  assert.equal(source.llama_runtime.context_size, 524288);
+  assert.equal(source.llama_runtime.context_size, 262144);
+  assert.equal(source.llama_runtime.aggregate_context_capacity, 524288);
   assert.equal(source.llama_runtime.per_slot_context_size, 262144);
   assert.equal(source.llama_runtime.parallel, 2);
   assert.equal(source.llama_runtime.cache_type_k, "turbo4");

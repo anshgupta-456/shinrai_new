@@ -15,19 +15,20 @@
 
 ## 0. RESUME — where things stand
 
-> 🟠 **2026-07-20 TWO-SLOT SHINRAI GENIUS CONTRACT SOURCE-VERIFIED; WS REDEPLOY PENDING.**
+> 🟠 **2026-07-20 TWO-SLOT SHINRAI GENIUS CONTRACT CORRECTED TO TRAINED CONTEXT; WS REDEPLOY PENDING.**
 > Final public acceptance exposed a real multi-product latency defect: a recovered long-running Factory turn occupied
 > the sole 256K llama.cpp slot, so a valid Corporate Shinrai Build ACP turn queued behind it and Cloudflare returned
 > 524. The model, skills, and ACP boundary were healthy; the shared physical inference plane lacked concurrent service
-> capacity. Restored the previously measured RTX 6000 Ada topology: `-c 524288 -np 2 --kv-unified`, providing two
-> concurrent full 256K contexts from the same immutable Gemma 4 weights while all product proxies, sessions, memory,
-> credentials, and data remain isolated. The serving configuration is now explicit as 524288 aggregate / 262144 per
-> slot / parallel 2, and the resulting exact model-artifact digest is
-> `sha256:f0aa6288cc3e20c0f25e50b0700a0aac90440def0f478071a43d6be714d1133f`. Platform commit
-> `18b8c6a7962253f74a90a636dad41b0e65ad463e`; edition commits: Corporate
-> `f8ed41113a627c7fb06c8260bdd01317edd74b75`, Education
-> `11e5531798836e6e36df3a77b365b07156153bdf`, Factory
-> `48b50120b4ea50c16a13dc5935f5cfdbc79c4c0c`. Source gates pass: Platform **139/139**, Corporate **103/103**,
+> capacity. Live slot metadata from the upgraded llama runtime proved `-c 524288` was interpreted per slot and extended
+> each slot beyond Gemma's 262144-token training context. The contract is corrected to `-c 262144 -np 2 --kv-unified`,
+> providing two concurrent full 256K contexts (524288 aggregate) from the same immutable Gemma 4 weights while all
+> product proxies, sessions, memory, credentials, and data remain isolated. The serving configuration is explicit as
+> 262144 per slot / parallel 2, and the resulting exact model-artifact digest is
+> `sha256:51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b`. Platform commit
+> `70632585199f8e2b3edb5308689238f45197e70b`; edition commits: Corporate
+> `64eb745a4e4475b5c1b2c6e81806ad798d1c8126`, Education
+> `2275709b49de17e28963be27adb1550176b9dbf6`, Factory
+> `15e8b999c2f50790ec9be4572f909805956aae60`. Source gates pass: Platform **139/139**, Corporate **103/103**,
 > Education **24/24**, Factory package/identity/runtime parity, root model/agent/soak gates **57/57**, Factory deploy
 > contract **26/26**, exclusive-model switch, repository lock, capability-pack registry, Bash syntax, and diff checks.
 > Next gate is WS model restart plus two simultaneous real-product turns, followed by full public route/theme, ACP,

@@ -363,7 +363,7 @@ factory_chat_template_path="$(sed -n 's/^FACTORY_GENIUS_CHAT_TEMPLATE_PATH=//p' 
   die "Factory genius weights contract differs from Shinrai Design"
 [[ "$factory_mmproj_sha" == "d8e2de16e17515d9061b23c9a002715f996f9e0c87b93a9354264611bfab9239" ]] || \
   die "Factory genius projector contract differs from Shinrai Design"
-[[ "$factory_artifact_digest" == "f0aa6288cc3e20c0f25e50b0700a0aac90440def0f478071a43d6be714d1133f" ]] || \
+[[ "$factory_artifact_digest" == "51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b" ]] || \
   die "Factory genius artifact digest differs from Shinrai Design"
 SHINRAI_MODEL_ROOT="$factory_model_root" "$REPO/ops/ws-model-registry-verify.sh" all
 grep -qE '^FACTORY_CORPUS_HOST_ROOT=.+' "$ENV_FILE" || \

@@ -121,11 +121,13 @@ jq -n \
   --arg template_path "$relative/$template_name" --argjson template_size "$template_size" --arg template_sha "$template_sha" \
   --arg template_repository "$template_repository" --arg template_revision "$template_revision" \
   --argjson context_size "$(jq -er '.llama_runtime.context_size' "$SOURCE")" \
+  --argjson aggregate_context_capacity "$(jq -er '.llama_runtime.aggregate_context_capacity' "$SOURCE")" \
+  --argjson per_slot_context_size "$(jq -er '.llama_runtime.per_slot_context_size' "$SOURCE")" \
   --argjson parallel "$(jq -er '.llama_runtime.parallel' "$SOURCE")" \
   --arg cache_k "$(jq -er '.llama_runtime.cache_type_k' "$SOURCE")" \
   --arg cache_v "$(jq -er '.llama_runtime.cache_type_v' "$SOURCE")" \
   --argjson image_tokens "$(jq -er '.llama_runtime.image_max_tokens' "$SOURCE")" \
-  '{serving_runtime:({engine:$engine,image:$image,cuda_architecture:$cuda_architecture} + (if $image_id == "" then {} else {image_id:$image_id} end)),production:{weights:{path:$weights_path,size:$weights_size,sha256:$weights_sha},projector:{path:$projector_path,size:$projector_size,sha256:$projector_sha},chat_template:{path:$template_path,size:$template_size,sha256:$template_sha,source:{repository:$template_repository,revision:$template_revision}},runtime:{context_size:$context_size,parallel:$parallel,cache_type_k:$cache_k,cache_type_v:$cache_v,image_max_tokens:$image_tokens,chat_template_source:"pinned_file"}}}' >"$registry_tmp"
+  '{serving_runtime:({engine:$engine,image:$image,cuda_architecture:$cuda_architecture} + (if $image_id == "" then {} else {image_id:$image_id} end)),production:{weights:{path:$weights_path,size:$weights_size,sha256:$weights_sha},projector:{path:$projector_path,size:$projector_size,sha256:$projector_sha},chat_template:{path:$template_path,size:$template_size,sha256:$template_sha,source:{repository:$template_repository,revision:$template_revision}},runtime:{context_size:$context_size,aggregate_context_capacity:$aggregate_context_capacity,per_slot_context_size:$per_slot_context_size,parallel:$parallel,cache_type_k:$cache_k,cache_type_v:$cache_v,image_max_tokens:$image_tokens,chat_template_source:"pinned_file"}}}' >"$registry_tmp"
 chmod 0644 "$registry_tmp"
 mv -f "$registry_tmp" "$OUTPUT_REGISTRY"
 log "verified current 26B GGUF is ready at $target"

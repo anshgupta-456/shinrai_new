@@ -34,7 +34,7 @@
   },
   "model_contract": {
     "alias": "shinrai-genius",
-    "artifact_digest": "sha256:f0aa6288cc3e20c0f25e50b0700a0aac90440def0f478071a43d6be714d1133f",
+    "artifact_digest": "sha256:51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b",
     "weights_sha256": "4c856523d61d77922dbc0b26753a6bf6208e5d69d80db0c04dcd776832d054c5",
     "projector_sha256": "d8e2de16e17515d9061b23c9a002715f996f9e0c87b93a9354264611bfab9239",
     "chat_template_sha256": "ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4"

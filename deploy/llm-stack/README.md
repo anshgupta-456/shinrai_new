@@ -47,13 +47,13 @@ attestation root writable; it may inspect but never mutate Docker runtime state.
   `ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4`.
 - Runtime is the exact local TurboQuant image ID
   `sha256:b7d403de5a2ca19c2d760386f1def391bb24c98f729cfdc4f9e23419efe7b5a3`,
-  two concurrent 262144-token slots (`-c 524288 -np 2`), and Turbo4 K/V cache on RTX 6000 Ada.
+  two concurrent 262144-token slots (`-c 262144 -np 2`; 524288 aggregate), and Turbo4 K/V cache on RTX 6000 Ada.
 - Default visual budget remains 280 tokens; the server permits 1120 for
   high-detail OCR/drawings. Request policy chooses the lower budget when enough.
 - Normal product turns use the official temperature 1.0, top-p 0.95, and
   top-k 64 defaults; deterministic release probes override temperature only.
 - The attested Shinrai artifact digest is
-  `sha256:f0aa6288cc3e20c0f25e50b0700a0aac90440def0f478071a43d6be714d1133f`.
+  `sha256:51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b`.
 
 ## Historical bring-up record — 2026-06-10
 - Digest: `ghcr.io/ggml-org/llama.cpp@sha256:1c4ff61ab157cdaee20dcae39860394384e5e9703c8848a33d2e40d68b6df0fa`
@@ -67,7 +67,7 @@ attestation root writable; it may inspect but never mutate Docker runtime state.
 
 ## Historical single-Genius measurement — 2026-06-10
 - Doctrine: dropped the 12B tier; the 26B-A4B QAT + its mmproj is the SOLE multimodal brain.
-- Config: `-c 524288 -np 2 --kv-unified --reasoning-budget -1` → each conversation gets the FULL 256K
+- Config: `-c 262144 -np 2 --kv-unified --reasoning-budget -1` → each conversation gets the FULL 256K
   model-max context (n_ctx_train=262144 verified), 2 concurrent heavy sessions, UNLIMITED thinking.
 - **Measured full stack (genius 256K×2 + embed + rerank, ASR on CPU): 26.3 GB / 48 GB — 22 GB headroom.**
   (--kv-unified shares the iSWA KV across slots → far cheaper than the standalone 41.8 GB worst-case.)

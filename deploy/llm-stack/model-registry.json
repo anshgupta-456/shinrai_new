@@ -9,7 +9,7 @@
   },
   "production": {
     "alias": "shinrai-genius",
-    "artifact_digest": "sha256:f0aa6288cc3e20c0f25e50b0700a0aac90440def0f478071a43d6be714d1133f",
+    "artifact_digest": "sha256:51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b",
     "role": "primary-and-read-only-reviewers",
     "modalities": ["text", "image"],
     "weights": {
@@ -36,7 +36,8 @@
       }
     },
     "runtime": {
-      "context_size": 524288,
+      "context_size": 262144,
+      "aggregate_context_capacity": 524288,
       "per_slot_context_size": 262144,
       "parallel": 2,
       "kv_unified": true,

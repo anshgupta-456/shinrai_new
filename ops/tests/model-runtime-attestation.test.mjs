@@ -36,7 +36,9 @@ function registry() {
       weights: { path: "gemma-4/26b.gguf", sha256: weightsDigest },
       projector: { path: "gemma-4/mmproj.gguf", sha256: projectorDigest },
       runtime: {
-        context_size: 524288,
+        context_size: 262144,
+        aggregate_context_capacity: 524288,
+        per_slot_context_size: 262144,
         parallel: 2,
         kv_unified: true,
         cache_type_k: "q8_0",
@@ -72,7 +74,7 @@ function inspect({ commandSuffix = "", id = containerId } = {}) {
     State: { Running: true, StartedAt: "2026-07-17T01:59:00.000000000Z", Health: { Status: "healthy" } },
     Config: {
       Image: `ghcr.io/ggml-org/llama.cpp@sha256:${imageDigest}`,
-      Cmd: [`-m /models/gemma-4/26b.gguf --mmproj /models/gemma-4/mmproj.gguf --alias shinrai-genius -ngl 999 -fa on -c 524288 -np 2 --kv-unified -ctk q8_0 -ctv q4_0 -b 2048 -ub 2048 --cache-reuse 256 --reasoning-budget -1 --temp 1.0 --top-p 0.95 --top-k 64 --jinja --image-max-tokens 1120 --offline --no-ui --metrics --slots -t 6 -tb 6 --host 0.0.0.0 --port 8080 ${commandSuffix}`]
+      Cmd: [`-m /models/gemma-4/26b.gguf --mmproj /models/gemma-4/mmproj.gguf --alias shinrai-genius -ngl 999 -fa on -c 262144 -np 2 --kv-unified -ctk q8_0 -ctv q4_0 -b 2048 -ub 2048 --cache-reuse 256 --reasoning-budget -1 --temp 1.0 --top-p 0.95 --top-k 64 --jinja --image-max-tokens 1120 --offline --no-ui --metrics --slots -t 6 -tb 6 --host 0.0.0.0 --port 8080 ${commandSuffix}`]
     },
     Mounts: [{ Type: "bind", Source: "/mnt/d/models", Destination: "/models", RW: false }],
     NetworkSettings: { Networks: { "llm-stack-net": {} } }

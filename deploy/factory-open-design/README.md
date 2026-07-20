@@ -207,7 +207,7 @@ catalogues; startup replaces any mutable copy before the agent can run. Its
 524,288-token local Gemma 4 server context. Standalone serving pins the
 official normal sampling defaults (`temperature=1.0`, `top_p=0.95`,
 `top_k=64`); the signed model-runtime contract binds those settings into
-artifact digest `sha256:f0aa6288cc3e20c0f25e50b0700a0aac90440def0f478071a43d6be714d1133f`.
+artifact digest `sha256:51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b`.
 
 Every Factory release is minted only from a clean workspace. The deploy derives
 one canonical, immutable runtime attestation from the exact root commit, the

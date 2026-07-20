@@ -72,7 +72,7 @@ test("Factory image carries immutable root, patch-stack, Grok, and model attesta
   assert.match(runtimeAttestationTool, /canonicalPatchStackSha256/u);
   assert.match(runtimeAttestationTool, /name NUL content-sha256 LF/u);
   assert.match(runtimeAttestationTool, /8adf9013a0929e5c7f1d4e849492d2387837a28d/u);
-  assert.match(runtimeAttestationTool, /sha256:f0aa6288cc3e20c0f25e50b0700a0aac90440def0f478071a43d6be714d1133f/u);
+  assert.match(runtimeAttestationTool, /sha256:51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b/u);
   for (const argument of [
     "SHINRAI_FACTORY_ROOT_SHA",
     "SHINRAI_FACTORY_PATCH_STACK_SHA256",
@@ -509,7 +509,7 @@ test("Factory direct artifact URLs retain the Factory mount outside fetch", () =
 test("Factory keeps the attested iSWA runtime and exposes the private genius to the bounded runner", () => {
   const compose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
   const grokConfig = readFileSync(join(repoRoot, "deploy", "factory-open-design", "grok", "config.toml"), "utf8");
-  assert.match(compose, /-c 524288 -np 2 --kv-unified/u);
+  assert.match(compose, /-c 262144 -np 2 --kv-unified/u);
   assert.doesNotMatch(compose, /--swa-full/u);
   assert.match(compose, /-ctk turbo4 -ctv turbo4/u);
   assert.match(compose, /--chat-template-file \$\{FACTORY_GENIUS_CHAT_TEMPLATE_PATH/u);
@@ -608,7 +608,7 @@ test("Factory uses the same unlimited-reasoning artifact contract as every editi
   assert.match(compose, /--reasoning-budget -1/u);
   assert.doesNotMatch(envExample, /^FACTORY_GENIUS_REASONING_BUDGET=/mu);
   assert.doesNotMatch(deployScript, /factory_genius_reasoning_budget/u);
-  assert.match(envExample, /^FACTORY_GENIUS_ARTIFACT_DIGEST=f0aa6288cc3e20c0f25e50b0700a0aac90440def0f478071a43d6be714d1133f$/mu);
+  assert.match(envExample, /^FACTORY_GENIUS_ARTIFACT_DIGEST=51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b$/mu);
 });
 
 test("Drawing reconstruction keeps vision and skill reads inside trusted roots", () => {
