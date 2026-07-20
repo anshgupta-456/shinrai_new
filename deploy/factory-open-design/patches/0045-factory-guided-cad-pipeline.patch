@@ -1,0 +1,1444 @@
+--- a/apps/daemon/src/factory-mail-routes.ts
++++ b/apps/daemon/src/factory-mail-routes.ts
+@@ -4,12 +4,15 @@
+ import path from 'node:path';
+ import type { Express, Request, Response } from 'express';
+ import express from 'express';
++import multer from 'multer';
+ import type {
+   FactoryPreparedProject,
+   FactoryPromotedProjectInput,
+ } from './factory-project-preparation.js';
+ 
+ const MAX_MAIL_BYTES = 20 * 1024 * 1024;
++const MAX_DIRECT_INTAKE_BYTES = 40 * 1024 * 1024;
++const MAX_DIRECT_INTAKE_FILES = 8;
+ const MAX_CORPUS_FILES = 512;
+ const MAX_CORPUS_DEPTH = 4;
+ const MAIL_REQUEST_TIMEOUT_MS = 35_000;
+@@ -36,6 +39,41 @@
+   inode: number;
+ };
+ 
++type DirectIntakeFile = {
++  originalname: string;
++  mimetype: string;
++  size: number;
++  buffer: Buffer;
++};
++
++const directIntakeUpload = multer({
++  storage: multer.memoryStorage(),
++  limits: {
++    files: MAX_DIRECT_INTAKE_FILES,
++    fileSize: MAX_MAIL_BYTES,
++    fields: 4,
++    fieldSize: 4_096,
++  },
++});
++
++function boundedIntakeField(value: unknown, fallback: string, maximum: number): string {
++  if (typeof value !== 'string') return fallback;
++  const normalized = value.trim();
++  if (!normalized || normalized.length > maximum || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(normalized)) {
++    return fallback;
++  }
++  return normalized;
++}
++
++function directDrawingMime(name: string, bytes: Buffer): string | null {
++  const extension = path.extname(name).toLowerCase();
++  if (extension === '.pdf' && bytes.subarray(0, 5).equals(Buffer.from('%PDF-'))) return 'application/pdf';
++  if (extension === '.png' && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return 'image/png';
++  if ((extension === '.jpg' || extension === '.jpeg') && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9) return 'image/jpeg';
++  if (extension === '.webp' && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP') return 'image/webp';
++  return null;
++}
++
+ async function scanCorpus(configuredRoot: string): Promise<CorpusEntry[]> {
+   const rootStat = await lstat(configuredRoot);
+   if (!rootStat.isDirectory() || rootStat.isSymbolicLink()) throw new Error('Factory corpus root must be a regular directory');
+@@ -309,6 +347,70 @@
+       }
+     });
+   }
++
++  app.post(
++    '/api/factory/intake/workspace-project',
++    directIntakeUpload.array('files', MAX_DIRECT_INTAKE_FILES),
++    async (req, res) => {
++      try {
++        authenticatedActorPrincipal(req);
++        if (!options.prepareProject) return res.status(503).json({ error: 'Factory project preparation is unavailable' });
++        const files = (Array.isArray(req.files) ? req.files : []) as DirectIntakeFile[];
++        if (files.length === 0) return res.status(400).json({ error: 'At least one source drawing is required' });
++        const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
++        if (totalBytes > MAX_DIRECT_INTAKE_BYTES) return res.status(413).json({ error: 'Factory source package exceeds the 40 MB limit' });
++        const attachments = files.map((file, index) => {
++          const mimeType = directDrawingMime(file.originalname, file.buffer);
++          if (!mimeType) throw Object.assign(new Error(`Unsupported or invalid source drawing: ${file.originalname}`), { status: 422 });
++          const sha256 = createHash('sha256').update(file.buffer).digest('hex');
++          return {
++            id: `upload-${index + 1}-${sha256.slice(0, 16)}`,
++            name: file.originalname,
++            mimeType,
++            size: file.size,
++            sha256,
++            bytes: file.buffer,
++          };
++        });
++        const packageIdentity = createHash('sha256');
++        attachments.forEach((attachment, index) => {
++          packageIdentity.update(`${index}\0${attachment.name}\0${attachment.mimeType}\0${attachment.size}\0${attachment.sha256}\n`);
++        });
++        const packageSha256 = packageIdentity.digest('hex');
++        const projectName = boundedIntakeField(req.body?.projectName, path.basename(attachments[0]!.name, path.extname(attachments[0]!.name)), 160);
++        const operatorRequest = boundedIntakeField(
++          req.body?.request,
++          'Review every source page in order and prepare an editable, evidence-linked, non-manufacturing drawing review.',
++          2_000,
++        );
++        const prepared = await options.prepareProject({
++          messageId: `upload-${packageSha256.slice(0, 24)}`,
++          subject: `Factory file intake: ${projectName}`,
++          bodyText: operatorRequest,
++          from: [],
++          receivedAt: new Date().toISOString(),
++          rawSha256: packageSha256,
++          clientId: 'cli_shinrai_factory_file_intake',
++          clientName: 'SHINRAI Factory file intake',
++          catalogProjectId: `file_${packageSha256.slice(0, 24)}`,
++          projectName,
++          promotionId: `upload-${packageSha256}`,
++          promotionEvidenceSha256: createHash('sha256').update(`file-intake\0${packageSha256}`).digest('hex'),
++          canonicalPath: `file-intake/${packageSha256}`,
++          attachments,
++        });
++        res.setHeader('Cache-Control', 'no-store');
++        res.json({ workspaceProject: {
++          id: prepared.projectId,
++          conversationId: prepared.conversationId,
++          name: prepared.name,
++          path: `/factory/projects/${encodeURIComponent(prepared.projectId)}`,
++        } });
++      } catch (caught) {
++        sendRouteError(res, caught);
++      }
++    },
++  );
+ 
+   app.get('/api/factory/mail/status', proxyJson(() => '/v1/status'));
+   app.get('/api/factory/mail/messages', proxyJson((req) => {
+--- a/apps/daemon/tests/factory-mail-routes.test.ts
++++ b/apps/daemon/tests/factory-mail-routes.test.ts
+@@ -1,4 +1,5 @@
+ import type { Server } from 'node:http';
++import { createHash } from 'node:crypto';
+ import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+ import os from 'node:os';
+ import path from 'node:path';
+@@ -133,6 +134,74 @@
+     expect(response.status).toBe(403);
+   });
+ 
++  it('prepares direct drawing uploads through the same source-bound project builder', async () => {
++    const drawing = Buffer.from('%PDF-1.7\n100 x 60 x 3 mm; 2 x dia 8\n%%EOF\n');
++    const prepareProject = vi.fn(async (_input: FactoryPromotedProjectInput) => ({
++      projectId: 'factory-file-project',
++      conversationId: 'factory-file-conversation',
++      name: 'plate-100x60',
++      pendingPrompt: 'review',
++      metadata: {},
++      files: [],
++    }));
++    const fetchMock = vi.fn() as unknown as typeof fetch;
++    const base = await start(fetchMock, { prepareProject });
++    const form = new FormData();
++    form.append('projectName', 'Plate review');
++    form.append('request', 'Extract every dimension and visible hole before CAD.');
++    form.append('files', new Blob([drawing], { type: 'application/pdf' }), 'plate.pdf');
++    const response = await fetch(`${base}/api/factory/intake/workspace-project`, {
++      method: 'POST',
++      headers: { 'x-shinrai-operator': OPERATOR_ID },
++      body: form,
++    });
++
++    expect(response.status).toBe(200);
++    expect(response.headers.get('cache-control')).toBe('no-store');
++    expect(await response.json()).toEqual({ workspaceProject: {
++      id: 'factory-file-project',
++      conversationId: 'factory-file-conversation',
++      name: 'plate-100x60',
++      path: '/factory/projects/factory-file-project',
++    } });
++    expect(prepareProject).toHaveBeenCalledOnce();
++    const input = prepareProject.mock.calls[0]![0];
++    expect(input).toMatchObject({
++      bodyText: 'Extract every dimension and visible hole before CAD.',
++      clientId: 'cli_shinrai_factory_file_intake',
++      clientName: 'SHINRAI Factory file intake',
++      projectName: 'Plate review',
++    });
++    expect(input.messageId).toMatch(/^upload-[a-f0-9]{24}$/u);
++    expect(input.rawSha256).toMatch(/^[a-f0-9]{64}$/u);
++    expect(input.promotionEvidenceSha256).toMatch(/^[a-f0-9]{64}$/u);
++    expect(input.attachments).toHaveLength(1);
++    expect(input.attachments[0]).toMatchObject({
++      name: 'plate.pdf',
++      mimeType: 'application/pdf',
++      size: drawing.length,
++      sha256: createHash('sha256').update(drawing).digest('hex'),
++    });
++    expect(input.attachments[0]!.bytes).toEqual(drawing);
++    expect(fetchMock).not.toHaveBeenCalled();
++  });
++
++  it('rejects disguised direct-upload drawings before project preparation', async () => {
++    const prepareProject = vi.fn();
++    const base = await start(vi.fn() as unknown as typeof fetch, { prepareProject });
++    const form = new FormData();
++    form.append('files', new Blob(['not a pdf'], { type: 'application/pdf' }), 'drawing.pdf');
++    const response = await fetch(`${base}/api/factory/intake/workspace-project`, {
++      method: 'POST',
++      headers: { 'x-shinrai-operator': OPERATOR_ID },
++      body: form,
++    });
++
++    expect(response.status).toBe(422);
++    expect(await response.json()).toEqual({ error: 'Unsupported or invalid source drawing: drawing.pdf' });
++    expect(prepareProject).not.toHaveBeenCalled();
++  });
++
+   it('preserves a failed promotion response without attempting project preparation', async () => {
+     const prepareProject = vi.fn();
+     const fetchMock = vi.fn(async () => Response.json(
+--- a/apps/web/src/components/ChatPane.tsx
++++ b/apps/web/src/components/ChatPane.tsx
+@@ -706,6 +706,10 @@
+   onBack?: () => void;
+   backLabel?: string;
+   projectHeader?: ReactNode;
++  // Product-scoped workflow rail rendered below the fixed single-line title.
++  // Complex journeys must never be placed inside projectHeader because that
++  // slot deliberately clips to 38px on desktop and mobile.
++  workflowHeader?: ReactNode;
+   designSystemPicker?: ReactNode;
+   config?: AppConfig;
+ }
+@@ -913,6 +917,7 @@
+   onBack,
+   backLabel,
+   projectHeader,
++  workflowHeader,
+   designSystemPicker,
+   config,
+ }: Props) {
+@@ -2254,6 +2259,11 @@
+           ) : null}
+         </div>
+       </div>
++      {workflowHeader ? (
++        <div className="chat-workflow-header" data-testid="chat-workflow-header">
++          {workflowHeader}
++        </div>
++      ) : null}
+       {tab === 'chat' ? (
+         <>
+           <div className={`chat-log-wrap${chatLogTray ? ' has-chat-log-tray' : ''}`}>
+--- a/apps/web/src/components/EntryShell.tsx
++++ b/apps/web/src/components/EntryShell.tsx
+@@ -563,7 +563,7 @@
+     if (view !== routedView) navigate({ kind: 'home', view: 'home' }, { replace: true });
+   }, [routedView, view]);
+   const [newProjectOpen, setNewProjectOpen] = useState(false);
+-  const [factoryWorkflowId, setFactoryWorkflowId] = useState<FactoryWorkflowId>('drawing');
++  const [factoryWorkflowId, setFactoryWorkflowId] = useState<FactoryWorkflowId>('cad');
+   // Hard block from the pre-run balance gate on a home submit (empty wallet
+   // or signed out); non-null renders the AmrBalanceDialog on the home page —
+   // the project is never created, so the composer draft stays put. The dialog
+--- a/apps/web/src/components/FactoryHomeView.module.css
++++ b/apps/web/src/components/FactoryHomeView.module.css
+@@ -160,6 +160,61 @@
+   box-shadow: 0 12px 34px rgba(0, 0, 0, 0.12);
+ }
+ 
++.guidedJourney {
++  display: grid;
++  grid-template-columns: minmax(210px, .8fr) minmax(0, 1.6fr);
++  align-items: center;
++  gap: 18px;
++  padding: 16px 18px;
++  border-bottom: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));
++  background: color-mix(in srgb, var(--accent) 7%, var(--bg-panel));
++}
++
++.guidedJourney > div { display: grid; gap: 3px; }
++.guidedJourney > div > span { color: var(--accent); font-size: 10px; font-weight: 800; text-transform: uppercase; }
++.guidedJourney > div > strong { color: var(--text-strong); font-size: 14px; }
++.guidedJourney ol {
++  list-style: none;
++  display: grid;
++  grid-template-columns: repeat(5, minmax(0, 1fr));
++  gap: 5px;
++  margin: 0;
++  padding: 0;
++  counter-reset: guided-step;
++}
++.guidedJourney li {
++  min-width: 0;
++  display: grid;
++  gap: 3px;
++  color: var(--text-muted);
++  font-size: 10px;
++  line-height: 1.2;
++}
++.guidedJourney li::before {
++  counter-increment: guided-step;
++  content: counter(guided-step, decimal-leading-zero);
++  color: var(--accent);
++  font-size: 9px;
++  font-weight: 800;
++}
++
++.sourceRequirement {
++  display: flex;
++  align-items: center;
++  gap: 8px;
++  padding: 9px 18px;
++  border-bottom: 1px solid var(--border);
++  color: var(--text-muted);
++  background: color-mix(in srgb, var(--bg-panel) 96%, var(--accent));
++  font-size: 11px;
++  line-height: 1.4;
++}
++
++.sourceRequirement svg {
++  flex: 0 0 auto;
++  color: var(--accent);
++}
++
+ .workflowTabs {
+   display: grid;
+   grid-template-columns: repeat(4, minmax(0, 1fr));
+@@ -372,6 +427,8 @@
+     grid-template-columns: repeat(2, minmax(0, 1fr));
+   }
+ 
++  .guidedJourney { grid-template-columns: 1fr; }
++
+   .workflow,
+   .workflowActive {
+     border-bottom: 1px solid var(--border);
+@@ -408,6 +465,12 @@
+     grid-template-columns: 1fr;
+   }
+ 
++  .guidedJourney ol {
++    grid-template-columns: repeat(5, minmax(78px, 1fr));
++    overflow-x: auto;
++    padding-bottom: 4px;
++  }
++
+   .workflow,
+   .workflowActive {
+     justify-content: flex-start;
+--- a/apps/web/src/components/FactoryHomeView.tsx
++++ b/apps/web/src/components/FactoryHomeView.tsx
+@@ -50,14 +50,14 @@
+   {
+     id: 'cad',
+     icon: 'blocks',
+-    projectKind: 'prototype',
+-    skillId: 'shinrai-parametric-cad',
+-    label: { en: 'Parametric 3D CAD', ja: 'パラメトリック3D CAD' },
++    projectKind: 'other',
++    skillId: 'shinrai-drawing-reconstruction',
++    label: { en: 'Drawing → verified 3D CAD', ja: '図面 → 検証済み3D CAD' },
+     placeholder: {
+-      en: 'Create a bounded parametric CAD request from confirmed drawing evidence…',
+-      ja: '確認済みの図面根拠から制約付きCADリクエストを作成…',
++      en: 'Attach or select a drawing to start the guided evidence-to-CAD pipeline…',
++      ja: '図面を添付または選択し、根拠からCADまでのガイド付きフローを開始…',
+     },
+-    promptPrefix: 'Use the complete drawing review and evidence ledger to create a constrained .factory/cad-request.json. Never write executable geometry code. Leave unresolved engineering decisions explicit; only the separate operator signer may authorize deterministic STEP/STL generation.',
++    promptPrefix: 'Start the guided drawing-to-CAD journey by reviewing every source page and completing the evidence-linked, editable, non-manufacturing drawing review. Do not author the CAD request until the visible project pipeline confirms the review artifacts are complete.',
+     metadataIntent: 'document',
+   },
+   {
+@@ -139,7 +139,7 @@
+   onRenameProject,
+   onOpenPreparedProject = (path) => window.location.assign(path),
+   executionSwitcher,
+-  initialWorkflowId = 'drawing',
++  initialWorkflowId = 'cad',
+ }: Props) {
+   const { locale } = useI18n();
+   const language = locale === 'ja' ? 'ja' : 'en';
+@@ -153,6 +153,8 @@
+   const [importingCorpus, setImportingCorpus] = useState(false);
+   const inputRef = useRef<HTMLInputElement | null>(null);
+   const workflow = FACTORY_WORKFLOWS.find((item) => item.id === workflowId) ?? FACTORY_WORKFLOWS[0]!;
++  const requiresDrawingSource = workflowId === 'cad' || workflowId === 'drawing';
++  const hasDrawingSource = Boolean(selectedCorpusId) || files.length > 0;
+ 
+   useEffect(() => {
+     setWorkflowId(initialWorkflowId);
+@@ -201,6 +203,7 @@
+       if (!response.ok || !projectId || !conversationId) {
+         throw new Error(payload?.error || 'Factory corpus import failed');
+       }
++      window.sessionStorage.setItem(`od:auto-send-first:${projectId}`, '1');
+       onOpenPreparedProject(
+         `/factory/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(conversationId)}`,
+       );
+@@ -221,12 +224,54 @@
+       await importCorpusFile();
+       return;
+     }
++    if (requiresDrawingSource && files.length === 0) {
++      setError(language === 'ja'
++        ? '図面レビューを開始するには、PDFまたは画像を添付するか、Factoryコーパス資料を選択してください。'
++        : 'Attach a PDF or image, or select a Factory corpus drawing, before starting drawing review.');
++      return;
++    }
+     const request = prompt.trim() || (
+       language === 'ja'
+         ? '添付資料を全ページ順番に確認し、編集可能な非製造レビューとして要件を根拠付きで再構築してください。'
+         : 'Read every attached page in order and reconstruct the requirements as an editable, evidence-linked, non-manufacturing review.'
+     );
+     if ((!prompt.trim() && files.length === 0) || submitting) return;
++    if (files.length > 0) {
++      setSubmitting(true);
++      setError(null);
++      try {
++        const form = new FormData();
++        form.append('projectName', workflow.label[language]);
++        form.append('request', request);
++        files.forEach((file) => form.append('files', file));
++        const response = await fetch('/api/factory/intake/workspace-project', {
++          method: 'POST',
++          body: form,
++        });
++        const payload = await response.json().catch(() => null) as {
++          error?: string;
++          workspaceProject?: { id?: string; conversationId?: string };
++        } | null;
++        const projectId = payload?.workspaceProject?.id;
++        const conversationId = payload?.workspaceProject?.conversationId;
++        if (!response.ok || !projectId || !conversationId) {
++          throw new Error(payload?.error || 'Factory file intake failed');
++        }
++        window.sessionStorage.setItem(`od:auto-send-first:${projectId}`, '1');
++        setPrompt('');
++        setFiles([]);
++        onOpenPreparedProject(
++          `/factory/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(conversationId)}`,
++        );
++      } catch (caught) {
++        setError(caught instanceof Error && caught.message
++          ? caught.message
++          : language === 'ja' ? '図面資料を案件へ取り込めませんでした。' : 'Could not import the source drawings.');
++      } finally {
++        setSubmitting(false);
++      }
++      return;
++    }
+     setSubmitting(true);
+     setError(null);
+     try {
+@@ -305,6 +350,25 @@
+       </section>
+ 
+       <section className={styles.workbench} aria-label={language === 'ja' ? '設計ジョブ作成' : 'Create design job'}>
++        <div className={styles.guidedJourney} aria-label={language === 'ja' ? '図面から3D CADまでの流れ' : 'Drawing to 3D CAD journey'}>
++          <div>
++            <span>{language === 'ja' ? 'ガイド付きパイプライン' : 'Guided pipeline'}</span>
++            <strong>{language === 'ja' ? '資料受領から検証済み3D CADまで' : 'From source intake to verified 3D CAD'}</strong>
++          </div>
++          <ol>
++            {(language === 'ja'
++              ? ['資料受領', '図面レビュー', 'CADリクエスト', '人による承認', '検証済み3D']
++              : ['Source', 'Drawing review', 'CAD request', 'Human approval', 'Verified 3D']).map((step) => <li key={step}>{step}</li>)}
++          </ol>
++        </div>
++        {requiresDrawingSource ? (
++          <div className={styles.sourceRequirement} role="note">
++            <Icon name="file" size={14} />
++            <span>{language === 'ja'
++              ? '開始条件：PDF・PNG・JPEG・WebPを添付、Factoryコーパスから選択、または受信メールから案件化してください。'
++              : 'Start with a PDF, PNG, JPEG, or WebP; choose Factory corpus evidence; or promote a received email into a project.'}</span>
++          </div>
++        ) : null}
+         <div className={styles.workflowTabs} role="tablist" aria-label={language === 'ja' ? 'ワークフロー' : 'Workflow'}>
+           {FACTORY_WORKFLOWS.map((item) => (
+             <button
+@@ -358,7 +422,9 @@
+                 disabled={importingCorpus}
+                 onChange={(event) => setSelectedCorpusId(event.target.value)}
+               >
+-                <option value="">{language === 'ja' ? '空のプロジェクトを開始' : 'Start a blank project'}</option>
++                <option value="">{requiresDrawingSource
++                  ? language === 'ja' ? 'Factoryコーパス資料を選択…' : 'Select a Factory corpus drawing…'
++                  : language === 'ja' ? 'コーパス資料なし' : 'No corpus source'}</option>
+                 {corpusFiles.map((file) => (
+                   <option key={file.id} value={file.id}>{file.relativePath}</option>
+                 ))}
+@@ -371,7 +437,7 @@
+                 <Icon name={importingCorpus ? 'spinner' : 'folder'} size={15} />
+                 {importingCorpus
+                   ? language === 'ja' ? '読込中' : 'Importing'
+-                  : language === 'ja' ? 'コーパス読込' : 'Import corpus'}
++                  : language === 'ja' ? '読込んで図面レビュー開始' : 'Import & start review'}
+               </Button>
+             </div>
+           ) : null}
+@@ -380,7 +446,9 @@
+             type="file"
+             hidden
+             multiple
+-            accept=".pdf,.png,.jpg,.jpeg,.webp,.svg,.txt,.md,.csv,.dxf,.step,.stp,.iges,.igs,.zip"
++            accept={requiresDrawingSource
++              ? '.pdf,.png,.jpg,.jpeg,.webp'
++              : '.pdf,.png,.jpg,.jpeg,.webp,.svg,.txt,.md,.csv,.dxf,.step,.stp,.iges,.igs,.zip'}
+             onChange={(event) => {
+               const selected = Array.from(event.target.files ?? []);
+               setFiles((current) => [...current, ...selected]);
+@@ -393,14 +461,14 @@
+           </Button>
+           <Button
+             variant="primary"
+-            disabled={(!selectedCorpusId && !prompt.trim() && files.length === 0) || submitting}
++            disabled={(requiresDrawingSource ? !hasDrawingSource : !prompt.trim() && files.length === 0) || submitting}
+             onClick={() => void submit()}
+           >
+             <Icon name={submitting ? 'spinner' : 'send'} size={15} />
+             {submitting
+               ? language === 'ja' ? '開始中' : 'Starting'
+               : workflowId === 'cad'
+-                ? language === 'ja' ? '3D CAD準備を開始' : 'Start 3D CAD preparation'
++                ? language === 'ja' ? 'ガイド付きCADフロー開始' : 'Start guided CAD pipeline'
+                 : language === 'ja' ? 'ジョブ開始' : 'Start job'}
+           </Button>
+         </div>
+--- a/apps/web/src/components/FactoryProjectStages.module.css
++++ b/apps/web/src/components/FactoryProjectStages.module.css
+@@ -1,58 +1,135 @@
+-.root {
++.wrapper { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
++
++.pipeline {
+   display: grid;
+-  grid-template-columns: repeat(3, minmax(0, 1fr));
+-  gap: 2px;
+-  width: min(100%, 430px);
+-  margin-top: 7px;
+-  padding: 2px;
++  gap: 7px;
++  min-width: 0;
++}
++
++.pipelineHeader {
++  display: grid;
++  grid-template-columns: auto minmax(0, 1fr);
++  align-items: baseline;
++  gap: 1px 7px;
++}
++
++.pipelineHeader strong {
++  min-width: 0;
++  color: var(--text-strong);
++  font-size: 12px;
++  line-height: 1.25;
++}
++
++.pipelineHeader small {
++  grid-column: 2;
++  color: var(--text-muted);
++  font-size: 10px;
++  line-height: 1.3;
++}
++
++.pipelineEyebrow {
++  grid-row: 1 / span 2;
++  align-self: center;
++  padding: 3px 6px;
+   border: 1px solid var(--border);
+-  border-radius: 6px;
+-  background: var(--bg-panel);
++  border-radius: 999px;
++  color: var(--text-muted);
++  font-size: 8px;
++  font-weight: 750;
++  letter-spacing: .06em;
++  text-transform: uppercase;
+ }
+ 
++.root {
++  list-style: none;
++  display: grid;
++  grid-template-columns: repeat(5, minmax(82px, 1fr));
++  gap: 5px;
++  min-width: 0;
++  margin: 0;
++  padding: 0 0 2px;
++  overflow-x: auto;
++  scrollbar-width: thin;
++}
++
+ .stage {
++  min-width: 0;
++}
++
++.stage button {
+   display: grid;
+   grid-template-columns: auto minmax(0, 1fr);
+   align-items: center;
+-  gap: 6px;
++  gap: 5px;
++  width: 100%;
+   min-width: 0;
+-  min-height: 34px;
+-  padding: 5px 8px;
+-  border: 0;
++  min-height: 43px;
++  padding: 5px 6px;
++  border: 1px solid var(--border);
+   border-radius: 4px;
+-  background: transparent;
++  background: var(--bg);
+   color: var(--text-muted);
+   font: inherit;
+   text-align: left;
+   cursor: pointer;
+ }
+ 
+-.stage:hover:not(:disabled),
+-.stage[data-active='true'] {
+-  background: var(--bg);
++.stage[data-status='current'] button {
++  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
++  background: color-mix(in srgb, var(--accent) 7%, var(--bg));
++}
++
++.stage[data-status='complete'] button {
++  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
++}
++
++.stage button:hover:not(:disabled),
++.stage button[data-active='true'] {
++  border-color: var(--accent);
+   color: var(--text-strong);
+ }
+ 
+-.stage:disabled {
++.stage button:disabled {
+   cursor: not-allowed;
+-  opacity: .48;
++  opacity: .7;
+ }
+ 
+-.stage:focus-visible {
++.stage button:focus-visible {
+   outline: 2px solid var(--accent);
+-  outline-offset: -2px;
++  outline-offset: 1px;
+ }
+ 
+-.label {
++.stageIcon {
++  display: inline-flex;
++  color: var(--text-muted);
++}
++
++.stage[data-status='complete'] .stageIcon,
++.stage[data-status='current'] .stageIcon { color: var(--accent); }
++
++.stageCopy {
++  display: grid;
++  gap: 1px;
+   min-width: 0;
++}
++
++.stageCopy strong,
++.stageCopy small {
++  min-width: 0;
+   overflow: hidden;
+-  font-size: 11px;
+-  font-weight: 650;
+-  line-height: 1.15;
+   text-overflow: ellipsis;
+   white-space: nowrap;
+ }
+ 
++.stageCopy strong {
++  color: var(--text-strong);
++  font-size: 9px;
++  font-weight: 700;
++  line-height: 1.15;
++}
++
++.stageCopy small { color: var(--text-muted); font-size: 8px; line-height: 1.2; }
++
+ .cadAction {
+   display: flex;
+   align-items: center;
+@@ -144,21 +221,13 @@
+ 
+ @media (max-width: 720px) {
+   .root {
+-    grid-template-columns: repeat(3, 34px);
+-    width: auto;
+-    margin-top: 0;
+-    flex: 0 0 auto;
++    grid-template-columns: repeat(5, minmax(108px, 1fr));
+   }
+ 
+-  .stage {
+-    display: inline-flex;
+-    justify-content: center;
+-    width: 34px;
+-    padding: 5px;
+-  }
++  .pipelineHeader { grid-template-columns: 1fr; }
++  .pipelineEyebrow { display: none; }
++  .pipelineHeader small { grid-column: 1; }
+ 
+-  .label { display: none; }
+-
+   .cadAction { align-items: stretch; }
+   .cadActionCopy { flex-basis: 100%; }
+   .challengeGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@@ -172,4 +241,3 @@
+   .completionActions { justify-content: stretch; }
+   .completionActions button { flex: 1 1 auto; }
+ }
+-.wrapper { display: flex; flex-direction: column; gap: 5px; }
+--- a/apps/web/src/components/FactoryProjectStages.tsx
++++ b/apps/web/src/components/FactoryProjectStages.tsx
+@@ -8,8 +8,11 @@
+   activeFileName: string | null;
+   locale: string;
+   projectId: string;
++  sourceOrigin?: 'corpus' | 'email' | 'upload';
+   onOpenFile: (name: string) => void;
+   onGenerated: () => Promise<unknown>;
++  onStartIntake?: () => void;
++  onPrepareDrawingReview?: () => void;
+   onPrepareCadRequest: () => void;
+ };
+ 
+@@ -160,7 +163,18 @@
+   return file.path || file.name;
+ }
+ 
+-export function FactoryProjectStages({ files, activeFileName, locale, projectId, onOpenFile, onGenerated, onPrepareCadRequest }: Props) {
++export function FactoryProjectStages({
++  files,
++  activeFileName,
++  locale,
++  projectId,
++  sourceOrigin,
++  onOpenFile,
++  onGenerated,
++  onStartIntake = () => undefined,
++  onPrepareDrawingReview = () => undefined,
++  onPrepareCadRequest,
++}: Props) {
+   const ja = locale === 'ja';
+   const [password, setPassword] = useState('');
+   const [approving, setApproving] = useState(false);
+@@ -172,10 +186,14 @@
+   const paths = files.map(filePath);
+   const source = paths.find((path) => path === 'intake-summary.md')
+     ?? paths.find((path) => path.startsWith('01-source/'))
++    ?? paths.find((path) => !path.startsWith('04-cad/') && /\.(?:pdf|png|jpe?g|webp)$/iu.test(path))
+     ?? null;
+-  const extraction = paths.find((path) => path.endsWith('-drawing-review.html'))
+-    ?? paths.find((path) => path === '.factory/review-data.json')
+-    ?? null;
++  const intakeManifest = paths.find((path) => path === 'project-intake.json') ?? null;
++  const reviewHtml = paths.find((path) => path.endsWith('-drawing-review.html')) ?? null;
++  const reviewData = paths.find((path) => path === '.factory/review-data.json') ?? null;
++  const evidenceLedger = paths.find((path) => path === '.factory/evidence-ledger.md') ?? null;
++  const extraction = reviewHtml ?? reviewData ?? evidenceLedger;
++  const cadRequest = paths.find((path) => path === '.factory/cad-request.json') ?? null;
+   const cadVerification = paths.find((path) => path === '04-cad/verification.json') ?? null;
+   const cadModel = paths.find((path) => path === '04-cad/model.stl') ?? null;
+   const cadPreview = paths.find((path) => path === '04-cad/model-preview.svg') ?? null;
+@@ -191,11 +209,71 @@
+   const currentCadPreview = cadVerificationCurrent ? cadPreview : null;
+   const currentCadStep = cadVerificationCurrent ? cadStep : null;
+   const currentCad = cadVerificationCurrent ? cad : null;
++  const sourceReady = Boolean(source && intakeManifest);
++  const reviewReady = Boolean(sourceReady && reviewHtml && reviewData && evidenceLedger);
++  const cadRequestPresent = Boolean(cadRequest || cadChallenge || cadRequestReady || cadVerificationCurrent);
++  // A valid challenge is server-side proof that intake and review artifacts
++  // were read successfully even if a stale client file listing omitted them.
++  const sourceStageReady = sourceReady || cadRequestPresent;
++  const reviewStageReady = reviewReady || cadRequestPresent;
++  const originLabel = sourceOrigin === 'email'
++    ? (ja ? 'メール受信' : 'Email intake')
++    : sourceOrigin === 'corpus'
++      ? (ja ? '図面コーパス' : 'Drawing corpus')
++      : (ja ? 'ファイル入力' : 'File input');
+   const stages = [
+-    { key: 'source', label: ja ? '資料' : 'Sources', icon: 'file-text' as const, target: source },
+-    { key: 'extract', label: ja ? '抽出・確認' : 'Extract & confirm', icon: 'check' as const, target: extraction },
+-    { key: 'cad', label: '3D CAD', icon: 'blocks' as const, target: currentCadVerification ? currentCad : null },
++    {
++      key: 'source',
++      label: ja ? '1. 資料受領' : '1. Source received',
++      detail: sourceStageReady ? originLabel : (ja ? 'コーパス・ファイル・メール' : 'Corpus, file, or email'),
++      status: sourceStageReady ? 'complete' : 'current',
++      icon: 'file-text' as const,
++      target: source,
++    },
++    {
++      key: 'review',
++      label: ja ? '2. 図面レビュー' : '2. Drawing review',
++      detail: reviewReady ? (ja ? '根拠成果物が完了' : 'Evidence artifacts complete') : (ja ? '全ページを根拠化' : 'Evidence every page'),
++      status: reviewStageReady ? 'complete' : sourceStageReady ? 'current' : 'locked',
++      icon: 'check' as const,
++      target: extraction,
++    },
++    {
++      key: 'request',
++      label: ja ? '3. CADリクエスト' : '3. CAD request',
++      detail: cadRequestPresent ? (ja ? '根拠ハッシュに結合済み' : 'Bound to evidence hashes') : (ja ? '型付き・コード実行なし' : 'Typed, no code execution'),
++      status: cadRequestPresent ? 'complete' : reviewStageReady ? 'current' : 'locked',
++      icon: 'sparkles' as const,
++      target: cadRequest,
++    },
++    {
++      key: 'approval',
++      label: ja ? '4. 人による承認' : '4. Human approval',
++      detail: cadVerificationCurrent ? (ja ? '再認証済み' : 'Re-authenticated') : (ja ? '内容確認とパスワード' : 'Review + password'),
++      status: cadVerificationCurrent ? 'complete' : cadRequestReady ? 'current' : 'locked',
++      icon: 'lock' as const,
++      target: null,
++    },
++    {
++      key: 'model',
++      label: ja ? '5. 検証済み3D' : '5. Verified 3D',
++      detail: cadVerificationCurrent ? (ja ? 'STEP・STL・3D表示' : 'STEP, STL, and viewer') : (ja ? '製造未承認ドラフト' : 'Non-manufacturing draft'),
++      status: cadVerificationCurrent ? 'complete' : 'locked',
++      icon: 'blocks' as const,
++      target: currentCad,
++    },
+   ];
++  const nextAction = !sourceStageReady
++    ? 'intake'
++    : !reviewStageReady
++      ? 'review'
++      : cadReadiness === 'checking'
++        ? 'checking'
++        : cadRequestReady
++          ? 'approval'
++          : cadRequestPresent
++            ? 'unavailable'
++            : 'request';
+   useEffect(() => {
+     const controller = new AbortController();
+     const check = async () => {
+@@ -275,43 +353,70 @@
+   };
+   return (
+     <div className={styles.wrapper}>
+-    <div className={styles.root} role="tablist" aria-label={ja ? '案件ワークフロー' : 'Project workflow'}>
+-      {stages.map((stage) => (
+-        <button
+-          key={stage.key}
+-          type="button"
+-          role="tab"
+-          className={styles.stage}
+-          disabled={!stage.target}
+-          aria-selected={Boolean(stage.target && activeFileName === stage.target)}
+-          aria-label={stage.target ? stage.label : `${stage.label} - ${ja ? '確認待ち' : 'locked pending confirmation'}`}
+-          title={stage.target ? stage.label : `${stage.label} - ${ja ? '確認待ち' : 'locked pending confirmation'}`}
+-          data-active={stage.target && activeFileName === stage.target ? 'true' : undefined}
+-          onClick={() => stage.target && onOpenFile(stage.target)}
+-        >
+-          <Icon name={stage.target ? stage.icon : 'lock'} size={14} />
+-          <span className={styles.label}>{stage.label}</span>
+-        </button>
+-      ))}
+-    </div>
++    <section className={styles.pipeline} aria-labelledby="factory-cad-pipeline-title">
++      <header className={styles.pipelineHeader}>
++        <span className={styles.pipelineEyebrow}>{ja ? '現在の案件' : 'Current job'}</span>
++        <strong id="factory-cad-pipeline-title">{ja ? '図面から検証済み3D CADへ' : 'Drawing to verified 3D CAD'}</strong>
++        <small>{ja ? '根拠、承認、出力を1つの流れで確認できます。' : 'One guided path for evidence, approval, and outputs.'}</small>
++      </header>
++      <ol className={styles.root} aria-label={ja ? '案件ワークフロー' : 'Project workflow'}>
++        {stages.map((stage) => (
++          <li key={stage.key} className={styles.stage} data-status={stage.status}>
++            <button
++              type="button"
++              disabled={!stage.target}
++              aria-current={stage.status === 'current' ? 'step' : undefined}
++              aria-label={`${stage.label}: ${stage.detail}`}
++              title={`${stage.label}: ${stage.detail}`}
++              data-active={stage.target && activeFileName === stage.target ? 'true' : undefined}
++              onClick={() => stage.target && onOpenFile(stage.target)}
++            >
++              <span className={styles.stageIcon} aria-hidden>
++                <Icon name={stage.status === 'complete' ? 'check' : stage.status === 'locked' ? 'lock' : stage.icon} size={13} />
++              </span>
++              <span className={styles.stageCopy}>
++                <strong>{stage.label}</strong>
++                <small>{stage.detail}</small>
++              </span>
++            </button>
++          </li>
++        ))}
++      </ol>
++    </section>
+     {!cadVerificationCurrent ? (
+       <section className={styles.cadAction} aria-label={ja ? '3D CADワークスペース' : '3D CAD workspace'} data-state={cadReadiness}>
+         <div className={styles.cadActionCopy}>
+-          <span className={styles.cadActionIcon} aria-hidden><Icon name="blocks" size={15} /></span>
++          <span className={styles.cadActionIcon} aria-hidden><Icon name={nextAction === 'intake' ? 'file-text' : nextAction === 'review' ? 'check' : 'blocks'} size={15} /></span>
+           <span>
+-            <strong>{ja ? '検証可能な3D CADドラフトを作成' : 'Create a verifiable 3D CAD draft'}</strong>
++            <strong>
++              {nextAction === 'intake'
++                ? (ja ? '最初に図面資料を受け取ります' : 'Start with a source drawing')
++                : nextAction === 'review'
++                  ? (ja ? '図面を根拠付きでレビューします' : 'Reconstruct the drawing evidence')
++                  : nextAction === 'request'
++                    ? (ja ? '根拠付きCADリクエストを準備します' : 'Prepare the evidence-bound CAD request')
++                    : nextAction === 'approval'
++                      ? (ja ? '内容を確認して3D CAD生成を承認します' : 'Review and authorize 3D CAD generation')
++                      : nextAction === 'checking'
++                        ? (ja ? 'CADの準備状況を確認中です' : 'Checking CAD readiness')
++                        : (ja ? 'CAD準備サービスを待機中です' : 'Waiting for CAD readiness service')}
++            </strong>
+             <small>
+-              {cadReadiness === 'ready'
+-                ? (ja ? 'CADリクエストの準備が完了しました。人の再認証後にSTEPを生成します。' : 'The CAD request is ready. STEP generation requires fresh human re-authentication.')
+-                : cadReadiness === 'checking'
+-                  ? (ja ? '図面レビューとCADの準備状況を確認中…' : 'Checking drawing review and CAD readiness…')
+-                  : cadReadiness === 'unavailable'
+-                    ? (ja ? '準備状況を確認できません。リクエストの準備は続行できます。' : 'Readiness could not be checked. You can still prepare the request.')
+-                    : (ja ? 'Shinrai Buildで根拠付きCADリクエストを準備してください。' : 'Prepare an evidence-linked CAD request with Shinrai Build.')}
++              {nextAction === 'intake'
++                ? (ja ? '図面コーパス、ファイル入力、またはメール受信から案件を開始します。' : 'Begin from the drawing corpus, a file input, or a received email.')
++                : nextAction === 'review'
++                  ? (ja ? 'Shinrai Buildが全ページを読み、編集可能な非製造レビューを作成します。' : 'Shinrai Build reads every page and creates an editable, non-manufacturing review.')
++                  : nextAction === 'request'
++                    ? (ja ? '完成したレビュー成果物だけから型付きリクエストを作成します。' : 'Create one typed request from the completed review artifacts only.')
++                    : nextAction === 'approval'
++                      ? (ja ? 'リクエストと根拠ハッシュを確認し、パスワードを再入力します。' : 'Inspect the request and evidence hashes, then re-enter your password.')
++                      : nextAction === 'checking'
++                        ? (ja ? '図面レビューとCADリクエストを照合しています…' : 'Matching the drawing review to the CAD request…')
++                        : (ja ? '既存のCADリクエストは保持されています。サービス復旧後に続行できます。' : 'The existing CAD request is preserved. Continue after the service recovers.')}
+             </small>
+           </span>
+         </div>
+-        {cadRequestReady ? (
++        {nextAction === 'approval' ? (
+           <div className={styles.approval}>
+             {!approvalOpen ? (
+               <button type="button" className={styles.approveButton} onClick={() => setApprovalOpen(true)}>
+@@ -390,16 +495,23 @@
+             )}
+             {error ? <span role="alert" className={styles.error}>{error}</span> : null}
+           </div>
+-        ) : (
++        ) : nextAction === 'intake' ? (
++          <button type="button" className={styles.prepareButton} onClick={onStartIntake}>
++            <Icon name="file-text" size={14} /> {ja ? '資料の受け取り方法を選ぶ' : 'Choose a source'}
++          </button>
++        ) : nextAction === 'review' ? (
++          <button type="button" className={styles.prepareButton} onClick={onPrepareDrawingReview}>
++            <Icon name="sparkles" size={14} /> {ja ? 'Shinrai Buildで図面レビュー' : 'Review drawing with Shinrai Build'}
++          </button>
++        ) : nextAction === 'request' ? (
+           <button
+             type="button"
+             className={styles.prepareButton}
+             onClick={onPrepareCadRequest}
+-            disabled={cadReadiness === 'checking'}
+           >
+             <Icon name="sparkles" size={14} /> {ja ? '3D CADリクエストを準備' : 'Prepare 3D CAD request'}
+           </button>
+-        )}
++        ) : null}
+         <span className={styles.boundary}>{ja ? 'STEP優先・レビュー用ドラフト・製造未承認' : 'STEP-first · review draft · not manufacturing-approved'}</span>
+       </section>
+     ) : null}
+--- a/apps/web/src/components/ProjectView.tsx
++++ b/apps/web/src/components/ProjectView.tsx
+@@ -7461,13 +7461,33 @@
+ 
+   const handlePrepareCadRequest = useCallback(() => {
+     setWorkspaceFocused(false);
++    if (project.skillId !== 'shinrai-parametric-cad') {
++      onProjectChange({ ...project, skillId: 'shinrai-parametric-cad' });
++    }
+     setComposerDraftSignal({
+       text: locale === 'ja'
+         ? 'このFactoryプロジェクトの根拠付きパラメトリック3D CADリクエストを準備してください。宣言済みのShinraiパラメトリックCADスキルでレビュー成果物だけを読み、型付きの .factory/cad-request.json だけを書いてください。見えている形状または必須寸法に未解決事項があれば停止してください。CAD生成やコード実行はせず、生成は私が別途確認して承認します。'
+         : 'Prepare the evidence-linked parametric 3D CAD request for this Factory project. Use the declared Shinrai parametric CAD skill, read only the review artifacts, and write only the typed .factory/cad-request.json. Stop if any visible feature or required dimension is unresolved. Do not generate CAD or execute code; I will review and authorize generation separately.',
+       nonce: Date.now(),
+     });
+-  }, [locale]);
++  }, [locale, onProjectChange, project]);
++
++  const handlePrepareDrawingReview = useCallback(() => {
++    setWorkspaceFocused(false);
++    if (project.skillId !== 'shinrai-drawing-reconstruction') {
++      onProjectChange({ ...project, skillId: 'shinrai-drawing-reconstruction' });
++    }
++    setComposerDraftSignal({
++      text: locale === 'ja'
++        ? 'このFactoryプロジェクトの図面を全ページ順番に確認し、編集可能な非製造レビューとして再構築してください。宣言済みのShinrai図面再構築スキルを使い、project-intake.json と 01-source の資料だけを根拠に、.factory/evidence-ledger.md、.factory/review-data.json、*-drawing-review.html を完成させてください。見えない寸法や工学的判断は推測せず、未解決事項として明示してください。'
++        : 'Review every drawing page in order and reconstruct this Factory project as an editable, evidence-linked, non-manufacturing review. Use the declared Shinrai drawing reconstruction skill and only project-intake.json plus the 01-source material as evidence. Complete .factory/evidence-ledger.md, .factory/review-data.json, and *-drawing-review.html. Do not guess invisible dimensions or engineering decisions; record them as unresolved.',
++      nonce: Date.now(),
++    });
++  }, [locale, onProjectChange, project]);
++
++  const handleReturnToFactoryIntake = useCallback(() => {
++    navigate({ kind: 'home', view: 'home' });
++  }, []);
+ 
+   const isDeck = useMemo(
+     () =>
+@@ -8667,19 +8687,27 @@
+                     <span className="meta" data-testid="project-meta">{projectTypeLabel}</span>
+                   ) : null}
+                   </span>
+-                  {SHINRAI_FACTORY_EDITION ? (
+-                    <FactoryProjectStages
+-                      files={projectFiles}
+-                      activeFileName={activeProjectFileName}
+-                      locale={locale}
+-                      projectId={project.id}
+-                      onOpenFile={requestOpenFile}
+-                      onGenerated={refreshProjectFiles}
+-                      onPrepareCadRequest={handlePrepareCadRequest}
+-                    />
+-                  ) : null}
+                 </div>
+               )}
++              workflowHeader={SHINRAI_FACTORY_EDITION ? (
++                <FactoryProjectStages
++                  files={projectFiles}
++                  activeFileName={activeProjectFileName}
++                  locale={locale}
++                  projectId={project.id}
++                  sourceOrigin={(() => {
++                    const messageId = (project.metadata as Record<string, unknown> | undefined)?.mailMessageId;
++                    return typeof messageId === 'string'
++                      ? (messageId.startsWith('corpus-') ? 'corpus' : 'email')
++                      : 'upload';
++                  })()}
++                  onOpenFile={requestOpenFile}
++                  onGenerated={refreshProjectFiles}
++                  onStartIntake={handleReturnToFactoryIntake}
++                  onPrepareDrawingReview={handlePrepareDrawingReview}
++                  onPrepareCadRequest={handlePrepareCadRequest}
++                />
++              ) : undefined}
+               designSystemPicker={SHINRAI_FACTORY_EDITION ? undefined : (
+                 <DesignSystemPicker
+                   designSystems={designSystems}
+--- a/apps/web/src/styles/chat.css
++++ b/apps/web/src/styles/chat.css
+@@ -113,6 +113,21 @@
+   text-overflow: ellipsis;
+ }
+ 
++/* Dedicated product-workflow rail. The project title above intentionally
++   remains a one-line 38px control; journeys with state, actions, or approval
++   detail live here so they stay visible and keyboard reachable. */
++.chat-workflow-header {
++  flex: 0 0 auto;
++  max-height: min(46vh, 430px);
++  padding: 8px 12px;
++  overflow-x: hidden;
++  overflow-y: auto;
++  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
++  border-bottom: 1px solid var(--border);
++  background: var(--bg-panel);
++  scrollbar-width: thin;
++}
++
+ /* Right-aligned session-history trigger. Collapses the former
+    name + history + new-session controls into one icon button; clicking
+    it opens the history popover (which contains the "new session" entry
+--- a/apps/web/tests/components/ChatPane.conversation-title.test.tsx
++++ b/apps/web/tests/components/ChatPane.conversation-title.test.tsx
+@@ -1,7 +1,7 @@
+ // @vitest-environment jsdom
+ 
+ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+-import { forwardRef } from 'react';
++import { forwardRef, type ReactNode } from 'react';
+ import { afterEach, describe, expect, it, vi } from 'vitest';
+ 
+ import { ChatPane } from '../../src/components/ChatPane';
+@@ -45,6 +45,21 @@
+ // cover what the session switcher does keep: the icon-only history trigger
+ // opens a menu listing conversations, and selecting / deleting one calls back.
+ describe('ChatPane session switcher', () => {
++  it('renders product workflow content below and outside the clipped title row', () => {
++    const { container } = renderChatPane({
++      conversations: [conversation({ id: 'conv-1', title: 'Factory drawing' })],
++      activeConversationId: 'conv-1',
++      workflowHeader: <div data-testid="factory-pipeline">Factory pipeline</div>,
++    });
++
++    const title = container.querySelector('.chat-project-header');
++    const workflow = screen.getByTestId('chat-workflow-header');
++    expect(title).not.toBeNull();
++    expect(title!.contains(workflow)).toBe(false);
++    expect(title!.nextElementSibling).toBe(workflow);
++    expect(screen.getByTestId('factory-pipeline')).toBeVisible();
++  });
++
+   it('opens the conversation history menu from the icon trigger', () => {
+     renderChatPane({
+       conversations: [
+@@ -229,6 +244,7 @@
+   conversations: Conversation[];
+   activeConversationId: string | null;
+   onSelectConversation?: (id: string) => void;
++  workflowHeader?: ReactNode;
+ }) {
+   return render(chatPaneElement(props));
+ }
+@@ -237,10 +253,12 @@
+   conversations,
+   activeConversationId,
+   onSelectConversation,
++  workflowHeader,
+ }: {
+   conversations: Conversation[];
+   activeConversationId: string | null;
+   onSelectConversation?: (id: string) => void;
++  workflowHeader?: ReactNode;
+ }) {
+   return (
+     <ChatPane
+@@ -256,6 +274,7 @@
+       activeConversationId={activeConversationId}
+       onSelectConversation={onSelectConversation ?? vi.fn()}
+       onDeleteConversation={vi.fn()}
++      workflowHeader={workflowHeader}
+     />
+   );
+ }
+--- a/apps/web/tests/components/FactoryHomeView.test.tsx
++++ b/apps/web/tests/components/FactoryHomeView.test.tsx
+@@ -8,6 +8,7 @@
+ afterEach(() => {
+   cleanup();
+   vi.restoreAllMocks();
++  window.sessionStorage.clear();
+ });
+ 
+ function renderHome(
+@@ -37,7 +38,7 @@
+     expect(screen.getByRole('tab', { name: 'Drawing review' })).toBeVisible();
+     expect(screen.getByRole('tab', { name: 'Design workspace' })).toBeVisible();
+     expect(screen.getByRole('tab', { name: 'Engineering review' })).toBeVisible();
+-    expect(screen.getByRole('tab', { name: 'Parametric 3D CAD' })).toBeVisible();
++    expect(screen.getByRole('tab', { name: 'Drawing → verified 3D CAD' })).toBeVisible();
+     expect(screen.queryByRole('tab', { name: /3D concept/i })).not.toBeInTheDocument();
+     expect(screen.queryByText('Community')).not.toBeInTheDocument();
+     expect(screen.queryByText('Slide deck')).not.toBeInTheDocument();
+@@ -54,6 +55,17 @@
+     }
+   });
+ 
++  it('presents one visible source-to-3D journey before source selection', () => {
++    renderHome();
++
++    const journey = screen.getByLabelText('Drawing to 3D CAD journey');
++    expect(journey).toHaveTextContent('From source intake to verified 3D CAD');
++    for (const stage of ['Source', 'Drawing review', 'CAD request', 'Human approval', 'Verified 3D']) {
++      expect(journey).toHaveTextContent(stage);
++    }
++    expect(screen.getByRole('tab', { name: 'Drawing → verified 3D CAD' })).toHaveAttribute('aria-selected', 'true');
++  });
++
+   it('imports a configured corpus PDF into a prepared Factory project', async () => {
+     const fetchMock = vi.fn()
+       .mockResolvedValueOnce(Response.json({ files: [{
+@@ -72,9 +84,9 @@
+ 
+     const corpus = await screen.findByRole('combobox', { name: 'Factory corpus drawing' });
+     expect(corpus).toHaveValue('');
+-    expect(screen.getByRole('option', { name: 'Start a blank project' })).toBeVisible();
++    expect(screen.getByRole('option', { name: 'Select a Factory corpus drawing…' })).toBeVisible();
+     fireEvent.change(corpus, { target: { value: 'corpus-file-054' } });
+-    fireEvent.click(screen.getByRole('button', { name: 'Start job' }));
++    fireEvent.click(screen.getByRole('button', { name: 'Import & start review' }));
+     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+     expect(fetchMock).toHaveBeenLastCalledWith(
+       '/api/factory/corpus/files/corpus-file-054/workspace-project',
+@@ -83,44 +95,83 @@
+     expect(onOpenPreparedProject).toHaveBeenCalledWith(
+       '/factory/projects/factory-corpus-project/conversations/factory-corpus-conversation',
+     );
++    expect(window.sessionStorage.getItem('od:auto-send-first:factory-corpus-project')).toBe('1');
+     expect(onSubmit).not.toHaveBeenCalled();
+   });
+ 
+-  it('passes an attached PDF through the drawing workflow', async () => {
+-    const { container, onSubmit } = renderHome();
+-    const source = new File(['drawing'], 'part-a.pdf', { type: 'application/pdf' });
++  it('routes an attached PDF through canonical prepared-project intake', async () => {
++    const drawing = '%PDF-1.7\nSHINRAI\n%%EOF\n';
++    const fetchMock = vi.fn()
++      .mockResolvedValueOnce(Response.json({ files: [] }))
++      .mockResolvedValueOnce(Response.json({ workspaceProject: {
++        id: 'factory-upload-project',
++        conversationId: 'factory-upload-conversation',
++      } }));
++    vi.stubGlobal('fetch', fetchMock);
++    const { container, onSubmit, onOpenPreparedProject } = renderHome();
++    const source = new File([drawing], 'part-a.pdf', { type: 'application/pdf' });
+     const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+     expect(fileInput).not.toBeNull();
+     fireEvent.change(fileInput!, { target: { files: [source] } });
+     fireEvent.change(screen.getByRole('textbox', { name: 'Engineering request' }), {
+       target: { value: 'Extract every dimension and ask me about conflicts.' },
+     });
+-    fireEvent.click(screen.getByRole('button', { name: 'Start job' }));
++    fireEvent.click(screen.getByRole('button', { name: 'Start guided CAD pipeline' }));
+ 
+-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+-    const payload = onSubmit.mock.calls[0]?.[0];
+-    expect(payload.projectName).toBe('Drawing review');
+-    expect(payload.skillId).toBe('shinrai-drawing-reconstruction');
+-    expect(payload.attachments).toEqual([source]);
+-    expect(payload.prompt).toContain('page by page');
+-    expect(payload.prompt).toContain('Extract every dimension');
++    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
++    const [target, init] = fetchMock.mock.calls[1]!;
++    expect(target).toBe('/api/factory/intake/workspace-project');
++    expect(init).toMatchObject({ method: 'POST' });
++    const form = init?.body as FormData;
++    expect(form.get('request')).toBe('Extract every dimension and ask me about conflicts.');
++    expect(form.getAll('files')).toEqual([source]);
++    expect(onSubmit).not.toHaveBeenCalled();
++    expect(window.sessionStorage.getItem('od:auto-send-first:factory-upload-project')).toBe('1');
++    expect(onOpenPreparedProject).toHaveBeenCalledWith(
++      '/factory/projects/factory-upload-project/conversations/factory-upload-conversation',
++    );
+   });
+ 
+   it('starts a drawing review from an attached file without requiring filler text', async () => {
++    const fetchMock = vi.fn()
++      .mockResolvedValueOnce(Response.json({ files: [] }))
++      .mockResolvedValueOnce(Response.json({ workspaceProject: {
++        id: 'factory-upload-no-prompt',
++        conversationId: 'factory-upload-no-prompt-conversation',
++      } }));
++    vi.stubGlobal('fetch', fetchMock);
+     const { container, onSubmit } = renderHome();
+-    const source = new File(['drawing'], 'part-b.pdf', { type: 'application/pdf' });
++    const source = new File(['%PDF-1.7\n%%EOF\n'], 'part-b.pdf', { type: 'application/pdf' });
+     const fileInput = container.querySelector<HTMLInputElement>('input[type="file"]');
+     fireEvent.change(fileInput!, { target: { files: [source] } });
+ 
+-    const start = screen.getByRole('button', { name: 'Start job' });
++    const start = screen.getByRole('button', { name: 'Start guided CAD pipeline' });
+     expect(start).toBeEnabled();
+     fireEvent.click(start);
+ 
+-    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+-    expect(onSubmit.mock.calls[0]?.[0].attachments).toEqual([source]);
+-    expect(onSubmit.mock.calls[0]?.[0].prompt).toContain('Read every attached page in order');
++    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
++    const form = fetchMock.mock.calls[1]?.[1]?.body as FormData;
++    expect(form.getAll('files')).toEqual([source]);
++    expect(form.get('request')).toBe('Read every attached page in order and reconstruct the requirements as an editable, evidence-linked, non-manufacturing review.');
++    expect(onSubmit).not.toHaveBeenCalled();
+   });
+ 
++  it('does not create a source-less CAD or drawing-review project from prompt text', () => {
++    const { onSubmit } = renderHome();
++    const request = screen.getByRole('textbox', { name: 'Engineering request' });
++    fireEvent.change(request, { target: { value: 'Make a bracket.' } });
++
++    expect(screen.getByRole('button', { name: 'Start guided CAD pipeline' })).toBeDisabled();
++    expect(screen.getByRole('note')).toHaveTextContent('Start with a PDF, PNG, JPEG, or WebP');
++    expect(onSubmit).not.toHaveBeenCalled();
++
++    fireEvent.click(screen.getByRole('tab', { name: 'Drawing review' }));
++    expect(screen.getByRole('button', { name: 'Start job' })).toBeDisabled();
++
++    fireEvent.click(screen.getByRole('tab', { name: 'Design workspace' }));
++    expect(screen.getByRole('button', { name: 'Start job' })).toBeEnabled();
++  });
++
+   it('routes an independent audit to the engineering-review skill', async () => {
+     const { onSubmit } = renderHome();
+     fireEvent.click(screen.getByRole('tab', { name: 'Engineering review' }));
+@@ -136,10 +187,11 @@
+     expect(payload.prompt).not.toContain('approved_for_next_stage');
+   });
+ 
+-  it('names the CAD entry action as preparation rather than hidden generation', () => {
++  it('names the CAD entry as a guided source-first pipeline rather than direct generation', () => {
+     renderHome();
+-    fireEvent.click(screen.getByRole('tab', { name: 'Parametric 3D CAD' }));
+-    expect(screen.getByRole('button', { name: 'Start 3D CAD preparation' })).toBeVisible();
++    expect(screen.getByRole('tab', { name: 'Drawing → verified 3D CAD' })).toBeVisible();
++    expect(screen.getByRole('button', { name: 'Start guided CAD pipeline' })).toBeVisible();
++    expect(screen.queryByRole('button', { name: 'Start 3D CAD preparation' })).not.toBeInTheDocument();
+     expect(screen.queryByRole('button', { name: 'Start job' })).not.toBeInTheDocument();
+   });
+ 
+@@ -153,12 +205,13 @@
+ 
+   it('uses the selected Japanese workflow label as the stable job name', async () => {
+     const { onSubmit } = renderHome(undefined, 'ja');
++    fireEvent.click(screen.getByRole('tab', { name: '設計ワークスペース' }));
+     fireEvent.change(screen.getByRole('textbox', { name: '設計依頼' }), {
+       target: { value: '確認済み寸法から設計案を作成する。' },
+     });
+     fireEvent.click(screen.getByRole('button', { name: 'ジョブ開始' }));
+ 
+     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+-    expect(onSubmit.mock.calls[0]?.[0].projectName).toBe('図面レビュー');
++    expect(onSubmit.mock.calls[0]?.[0].projectName).toBe('設計ワークスペース');
+   });
+ });
+--- a/apps/web/tests/components/FactoryProjectStages.test.tsx
++++ b/apps/web/tests/components/FactoryProjectStages.test.tsx
+@@ -36,8 +36,13 @@
+ }
+ 
+ describe('FactoryProjectStages', () => {
+-  it('keeps one staged workflow and blocks CAD until verification exists', () => {
++  it('shows the ordered source-to-3D pipeline and opens completed evidence stages', async () => {
+     const onOpenFile = vi.fn();
++    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
++      ok: false,
++      status: 409,
++      json: async () => ({ error: 'CAD request is not prepared' }),
++    }));
+     render(<FactoryProjectStages
+       locale="en"
+       projectId="project-1"
+@@ -47,16 +52,21 @@
+       onPrepareCadRequest={() => undefined}
+       files={[
+         { name: 'intake-summary.md', path: 'intake-summary.md', size: 10, mtime: 1, kind: 'text', mime: 'text/markdown' },
++        { name: 'project-intake.json', path: 'project-intake.json', size: 10, mtime: 1, kind: 'text', mime: 'application/json' },
+         { name: 'part-drawing-review.html', path: 'part-drawing-review.html', size: 10, mtime: 1, kind: 'html', mime: 'text/html' },
++        { name: 'review-data.json', path: '.factory/review-data.json', size: 10, mtime: 1, kind: 'text', mime: 'application/json' },
++        { name: 'evidence-ledger.md', path: '.factory/evidence-ledger.md', size: 10, mtime: 1, kind: 'text', mime: 'text/markdown' },
+       ]}
+     />);
+ 
+-    expect(screen.getByRole('tab', { name: 'Sources' })).toHaveAttribute('aria-selected', 'true');
+-    expect(screen.getByRole('tab', { name: '3D CAD - locked pending confirmation' }))
+-      .toHaveAttribute('title', '3D CAD - locked pending confirmation');
+-    expect(screen.getByRole('tab', { name: '3D CAD - locked pending confirmation' })).toBeDisabled();
+-    fireEvent.click(screen.getByRole('tab', { name: 'Extract & confirm' }));
++    expect(screen.getByRole('list', { name: 'Project workflow' })).toBeVisible();
++    expect(screen.getByRole('button', { name: '1. Source received: File input' })).toBeEnabled();
++    expect(screen.getByRole('button', { name: '2. Drawing review: Evidence artifacts complete' })).toBeEnabled();
++    expect(screen.getByRole('button', { name: '3. CAD request: Typed, no code execution' })).toHaveAttribute('aria-current', 'step');
++    expect(screen.getByRole('button', { name: '5. Verified 3D: Non-manufacturing draft' })).toBeDisabled();
++    fireEvent.click(screen.getByRole('button', { name: '2. Drawing review: Evidence artifacts complete' }));
+     expect(onOpenFile).toHaveBeenCalledWith('part-drawing-review.html');
++    expect(await screen.findByRole('button', { name: 'Prepare 3D CAD request' })).toBeEnabled();
+   });
+ 
+   it('unlocks CAD only when the verification record matches the active request', async () => {
+@@ -79,7 +89,7 @@
+         { name: 'verification.json', path: '04-cad/verification.json', size: 10, mtime: 1, kind: 'text', mime: 'application/json' },
+       ]}
+     />);
+-    await waitFor(() => expect(screen.getByRole('tab', { name: '3D CAD' })).toBeEnabled());
++    await waitFor(() => expect(screen.getByRole('button', { name: '5. 検証済み3D: STEP・STL・3D表示' })).toBeEnabled());
+     expect(screen.getByRole('status', { name: '検証済み3D CADドラフト' })).toHaveTextContent('レビュー用ダウンロード可・製造未承認');
+     fireEvent.click(screen.getByRole('button', { name: '操作可能な3D' }));
+     expect(onOpenFile).toHaveBeenCalledWith('04-cad/model.stl');
+@@ -197,7 +207,7 @@
+     />);
+     await waitFor(() => expect(screen.getByRole('button', { name: 'Review & generate 3D CAD draft' })).toBeEnabled());
+     expect(screen.queryByRole('status', { name: 'Verified draft 3D CAD ready' })).not.toBeInTheDocument();
+-    expect(screen.getByRole('tab', { name: '3D CAD - locked pending confirmation' })).toBeDisabled();
++    expect(screen.getByRole('button', { name: '5. Verified 3D: Non-manufacturing draft' })).toBeDisabled();
+   });
+ 
+   it('invalidates acknowledgement when the exact challenge changes before signing', async () => {
+@@ -269,7 +279,8 @@
+     expect(summary.compareDocumentPosition(screen.getByLabelText('パスワード再入力')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+   });
+ 
+-  it('keeps CAD discoverable and prefills only the bounded request when prerequisites are missing', async () => {
++  it('blocks premature CAD preparation and offers exactly the missing source action', async () => {
++    const onStartIntake = vi.fn();
+     const onPrepareCadRequest = vi.fn();
+     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+       ok: false,
+@@ -282,14 +293,47 @@
+       activeFileName={null}
+       onOpenFile={() => undefined}
+       onGenerated={async () => undefined}
++      onStartIntake={onStartIntake}
+       onPrepareCadRequest={onPrepareCadRequest}
+       files={[]}
+     />);
+ 
+-    const prepare = await screen.findByRole('button', { name: 'Prepare 3D CAD request' });
++    const start = await screen.findByRole('button', { name: 'Choose a source' });
+     expect(screen.getByLabelText('3D CAD workspace')).toHaveAttribute('data-state', 'needs_request');
+-    fireEvent.click(prepare);
+-    expect(onPrepareCadRequest).toHaveBeenCalledTimes(1);
++    expect(screen.queryByRole('button', { name: 'Prepare 3D CAD request' })).not.toBeInTheDocument();
++    fireEvent.click(start);
++    expect(onStartIntake).toHaveBeenCalledTimes(1);
++    expect(onPrepareCadRequest).not.toHaveBeenCalled();
+     expect(screen.queryByLabelText('Re-enter operator password')).not.toBeInTheDocument();
+   });
++
++  it('offers drawing review before CAD when a prepared source has no review artifacts', async () => {
++    const onPrepareDrawingReview = vi.fn();
++    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
++      ok: false,
++      status: 409,
++      json: async () => ({ error: 'CAD request requires review artifacts' }),
++    }));
++    render(<FactoryProjectStages
++      locale="ja"
++      projectId="project-source-only"
++      sourceOrigin="email"
++      activeFileName={null}
++      onOpenFile={() => undefined}
++      onGenerated={async () => undefined}
++      onPrepareDrawingReview={onPrepareDrawingReview}
++      onPrepareCadRequest={() => undefined}
++      files={[
++        { name: 'intake-summary.md', path: 'intake-summary.md', size: 10, mtime: 1, kind: 'text', mime: 'text/markdown' },
++        { name: 'project-intake.json', path: 'project-intake.json', size: 10, mtime: 1, kind: 'text', mime: 'application/json' },
++      ]}
++    />);
++
++    const review = await screen.findByRole('button', { name: 'Shinrai Buildで図面レビュー' });
++    expect(screen.getByRole('button', { name: '1. 資料受領: メール受信' })).toBeEnabled();
++    expect(screen.getByRole('button', { name: '2. 図面レビュー: 全ページを根拠化' })).toHaveAttribute('aria-current', 'step');
++    expect(screen.queryByRole('button', { name: '3D CADリクエストを準備' })).not.toBeInTheDocument();
++    fireEvent.click(review);
++    expect(onPrepareDrawingReview).toHaveBeenCalledTimes(1);
++  });
+ });
+--- a/deploy/Dockerfile
++++ b/deploy/Dockerfile
+@@ -44,6 +44,8 @@
+       --maxWorkers=2 tests/components/FactoryMailView.test.tsx \
+       tests/components/FactoryHomeView.test.tsx \
+       tests/components/FactoryProjectStages.test.tsx \
++      tests/components/FactoryCadViewer.test.ts \
++      tests/components/ChatPane.conversation-title.test.tsx \
+       tests/components/FactoryUpstreamSurfaceIsolation.test.tsx \
+       tests/components/FactoryTerminalStatus.test.ts && \
+     pnpm --filter @open-design/daemon build && \

@@ -52,6 +52,7 @@ CAD_REQUEST_ARTIFACT_BINDING_PATCH="$REPO/deploy/factory-open-design/patches/004
 INTERACTIVE_CAD_VIEWER_PATCH="$REPO/deploy/factory-open-design/patches/0042-factory-interactive-cad-viewer.patch"
 BILINGUAL_AGENT_SPACING_PATCH="$REPO/deploy/factory-open-design/patches/0043-factory-bilingual-agent-spacing.patch"
 VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH="$REPO/deploy/factory-open-design/patches/0044-factory-visible-text-to-cad-workspace.patch"
+GUIDED_CAD_PIPELINE_PATCH="$REPO/deploy/factory-open-design/patches/0045-factory-guided-cad-pipeline.patch"
 GROK_BUILD_SOURCE_REVISION="$REPO/deploy/factory-open-design/grok/SOURCE_REVISION"
 GROK_BUILD_CONFIG="$REPO/deploy/factory-open-design/grok/config.toml"
 FACTORY_RUNTIME_ATTESTATION_TOOL="$REPO/deploy/factory-open-design/runtime-attestation.mjs"
@@ -145,7 +146,8 @@ fi
         "Verified draft 3D CAD ready" \
         "Interactive 3D CAD" \
         "Prepare 3D CAD request" \
-        "Create a verifiable 3D CAD draft" || \
+        "Drawing to verified 3D CAD" \
+        "Start guided CAD pipeline" || \
         die "Factory upstream web build is missing Codex-grade Shinrai agent UI markers"
       ;;
     container)
@@ -161,7 +163,8 @@ fi
         "factory_auto_continuation" \
         "Interactive 3D CAD" \
         "Prepare 3D CAD request" \
-        "Create a verifiable 3D CAD draft" || \
+        "Drawing to verified 3D CAD" \
+        "Start guided CAD pipeline" || \
         die "Factory runtime is missing Codex-grade Shinrai agent UI markers"
       ;;
     *)
@@ -232,6 +235,7 @@ fi
 [[ -f "$INTERACTIVE_CAD_VIEWER_PATCH" ]] || die "Factory interactive CAD viewer patch missing: $INTERACTIVE_CAD_VIEWER_PATCH"
 [[ -f "$BILINGUAL_AGENT_SPACING_PATCH" ]] || die "Factory bilingual agent-spacing patch missing: $BILINGUAL_AGENT_SPACING_PATCH"
 [[ -f "$VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH" ]] || die "Factory visible text-to-CAD workspace patch missing: $VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH"
+[[ -f "$GUIDED_CAD_PIPELINE_PATCH" ]] || die "Factory guided CAD pipeline patch missing: $GUIDED_CAD_PIPELINE_PATCH"
 [[ -f "$GROK_BUILD_SOURCE_REVISION" ]] || die "Factory Grok Build source revision missing: $GROK_BUILD_SOURCE_REVISION"
 [[ -f "$GROK_BUILD_CONFIG" ]] || die "Factory Grok Build config missing: $GROK_BUILD_CONFIG"
 [[ -f "$FACTORY_RUNTIME_ATTESTATION_TOOL" ]] || die "Factory runtime attestation tool missing: $FACTORY_RUNTIME_ATTESTATION_TOOL"
@@ -564,6 +568,8 @@ git -C "$build_context" apply --check "$BILINGUAL_AGENT_SPACING_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$BILINGUAL_AGENT_SPACING_PATCH"
 git -C "$build_context" apply --check "$VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH"
+git -C "$build_context" apply --check "$GUIDED_CAD_PIPELINE_PATCH"
+git -C "$build_context" apply --whitespace=error-all "$GUIDED_CAD_PIPELINE_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 upstream_cache_args=(--no-cache)

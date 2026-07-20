@@ -1,6 +1,6 @@
 ---
 name: shinrai-parametric-cad
-description: Create a constrained, evidence-linked parametric CAD request for the separate SHINRAI Factory CAD signer and executor. Use for Factory CAD request or 3D CAD preparation only after drawing reconstruction and engineering review are complete.
+description: Create a constrained, evidence-linked parametric CAD request for the separate SHINRAI Factory CAD signer and executor. Use for Factory CAD request or 3D CAD preparation only after drawing reconstruction is complete and its review artifacts contain no unresolved geometry decision.
 ---
 
 # SHINRAI Parametric CAD
