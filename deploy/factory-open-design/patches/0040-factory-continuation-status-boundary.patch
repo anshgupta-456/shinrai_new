@@ -1,0 +1,57 @@
+diff --git a/apps/daemon/src/server.ts b/apps/daemon/src/server.ts
+--- a/apps/daemon/src/server.ts
++++ b/apps/daemon/src/server.ts
+@@ -7679,9 +7679,8 @@
+           reason: factoryAutoContinuationReason,
+         });
+         design.runs.emit(run, 'agent', {
+-          type: 'diagnostic',
+-          name: 'factory_auto_continuation',
+-          reason: factoryAutoContinuationReason,
++          type: 'status',
++          label: 'factory_auto_continuation',
+         });
+         scheduleRetryRestart(0);
+         return;
+diff --git a/apps/web/src/components/AssistantMessage.tsx b/apps/web/src/components/AssistantMessage.tsx
+--- a/apps/web/src/components/AssistantMessage.tsx
++++ b/apps/web/src/components/AssistantMessage.tsx
+@@ -3318,7 +3318,7 @@
+   let continuationIndex = -1;
+   for (let index = 0; index < events.length; index += 1) {
+     const event = events[index];
+-    if (event?.kind === "diagnostic" && event.name === "factory_auto_continuation") {
++    if (event?.kind === "status" && event.label === "factory_auto_continuation") {
+       continuationIndex = index;
+     }
+   }
+diff --git a/apps/web/tests/components/AssistantMessage.test.tsx b/apps/web/tests/components/AssistantMessage.test.tsx
+--- a/apps/web/tests/components/AssistantMessage.test.tsx
++++ b/apps/web/tests/components/AssistantMessage.test.tsx
+@@ -72,9 +72,8 @@
+         events: [
+           { kind: 'text', text: 'Provisional completion.' },
+           {
+-            kind: 'diagnostic',
+-            name: 'factory_auto_continuation',
+-            reason: 'attachment_run_completed_without_execution',
++            kind: 'status',
++            label: 'factory_auto_continuation',
+           },
+           { kind: 'status', label: 'tool_call' },
+           { kind: 'status', label: 'tool_call' },
+diff --git a/apps/web/tests/components/AssistantMessage.factory-continuation.test.tsx b/apps/web/tests/components/AssistantMessage.factory-continuation.test.tsx
+--- a/apps/web/tests/components/AssistantMessage.factory-continuation.test.tsx
++++ b/apps/web/tests/components/AssistantMessage.factory-continuation.test.tsx
+@@ -43,9 +43,8 @@
+         { kind: 'status', label: 'tool_call' },
+         { kind: 'text', text: 'Provisional completion.' },
+         {
+-          kind: 'diagnostic',
+-          name: 'factory_auto_continuation',
+-          reason: 'attachment_run_completed_without_execution',
++          kind: 'status',
++          label: 'factory_auto_continuation',
+         },
+         { kind: 'status', label: 'tool_call' },
+         { kind: 'status', label: 'tool_call' },
