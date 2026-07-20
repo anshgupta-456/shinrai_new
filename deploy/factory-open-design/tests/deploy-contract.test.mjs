@@ -121,14 +121,16 @@ test("Factory deploy is bound to the reusable Factory agentic chat profile", () 
   assert.match(factoryProfile, /"primary_is_sole_writer": true/u);
 });
 
-test("Factory gives Shinrai Build one typed local reconstruction MCP and no generic shell", () => {
+test("Factory gives Shinrai Build two typed local write operations and no generic shell", () => {
   assert.match(grokConfig, /\[mcp_servers\.shinrai_factory_review\]/u);
   assert.match(grokConfig, /\/usr\/share\/shinrai-factory-mcp\/factory-review\.mjs/u);
   assert.match(grokConfig, /MCPTool\(shinrai_factory_review__reconstruct_drawing_review\)/u);
+  assert.match(grokConfig, /MCPTool\(shinrai_factory_review__write_parametric_cad_request\)/u);
   assert.match(grokConfig, /\[compat\.claude\][\s\S]*?mcps = false/u);
   assert.match(grokConfig, /\[compat\.cursor\][\s\S]*?mcps = false/u);
   assert.doesNotMatch(grokOrchestrator, /^\s*-\s*(?:bash|run_terminal_command)\s*$/mu);
   assert.match(grokOrchestrator, /shinrai_factory_review__reconstruct_drawing_review/u);
+  assert.match(grokOrchestrator, /shinrai_factory_review__write_parametric_cad_request/u);
   assert.match(runtimeDockerfile, /factory-review\.mjs/u);
 });
 
@@ -640,6 +642,17 @@ test("Drawing reconstruction keeps vision and skill reads inside trusted roots",
   assert.match(reconstructionRunner, /choice\?\.message\?\.content/u);
   assert.match(reconstructionRunner, /finish_reason === "length"/u);
   assert.doesNotMatch(reconstructionRunner, /reasoning_content/u);
+});
+
+test("Parametric CAD uses the exact bounded request-writer MCP", () => {
+  const cadSkill = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "skills", "shinrai-parametric-cad", "SKILL.md"),
+    "utf8",
+  );
+  assert.match(cadSkill, /shinrai_factory_review__write_parametric_cad_request/u);
+  assert.match(cadSkill, /do not pass a path or filename to the MCP/iu);
+  assert.match(cadSkill, /successful MCP result as the terminal tool call/iu);
+  assert.match(cadSkill, /Do not use any generic\s+write operation/u);
 });
 
 test("Factory deploy initializes and verifies the exact pin before reconstruction tests", () => {

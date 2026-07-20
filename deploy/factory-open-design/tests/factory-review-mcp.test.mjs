@@ -1,10 +1,28 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { handleRequest, runReconstruction, validateToolInput } from "../mcp/factory-review/server.mjs";
+import { handleRequest, runReconstruction, validateCadRequest, validateToolInput, writeCadRequest } from "../mcp/factory-review/server.mjs";
+
+function cadRequest(overrides = {}) {
+  return {
+    schemaVersion: 1,
+    units: "mm",
+    partName: "軸受ホルダーベース",
+    geometry: {
+      kind: "sketch_extrude_v1",
+      depth: 3,
+      outer: { kind: "rectangle", width: 16, height: 72 },
+      holes: [],
+    },
+    evidence: [{ source: "Page 1, visible dimension callouts", claim: "72 x 16 x 3.0 mm" }],
+    assumptions: ["Two 6.5 mm holes are intentionally excluded because their centre coordinates are unresolved."],
+    unresolvedDecisions: [],
+    ...overrides,
+  };
+}
 
 test("Factory Review MCP accepts only bounded drawing inputs", () => {
   assert.deepEqual(validateToolInput({ source: "01-source/drawings/sample.pdf", locale: "ja" }), { source: "01-source/drawings/sample.pdf", locale: "ja" });
@@ -14,11 +32,90 @@ test("Factory Review MCP accepts only bounded drawing inputs", () => {
   assert.throws(() => validateToolInput({ source: "drawing.pdf", locale: "fr" }), /locale/u);
 });
 
-test("Factory Review MCP advertises exactly one typed write operation", async () => {
+test("Factory Review MCP advertises exactly two typed write operations", async () => {
   const response = await handleRequest({ jsonrpc: "2.0", id: 1, method: "tools/list" });
-  assert.equal(response.result.tools.length, 1);
+  assert.equal(response.result.tools.length, 2);
   assert.equal(response.result.tools[0].name, "reconstruct_drawing_review");
   assert.deepEqual(response.result.tools[0].inputSchema.required, ["source", "locale"]);
+  assert.equal(response.result.tools[1].name, "write_parametric_cad_request");
+  assert.deepEqual(response.result.tools[1].inputSchema.required, [
+    "schemaVersion", "units", "partName", "geometry", "evidence", "assumptions", "unresolvedDecisions",
+  ]);
+});
+
+test("Factory CAD writer validates the exact bounded request contract", () => {
+  const result = validateCadRequest(cadRequest());
+  assert.equal(result.value.geometry.outer.width, 16);
+  assert.match(result.encoded, /軸受ホルダーベース/u);
+
+  assert.throws(() => validateCadRequest(cadRequest({ status: "ready" })), /unsupported fields/u);
+  assert.throws(() => validateCadRequest(cadRequest({ unresolvedDecisions: ["hole centres"] })), /empty array/u);
+  assert.throws(() => validateCadRequest(cadRequest({ evidence: [] })), /1\.\.32/u);
+  assert.throws(() => validateCadRequest(cadRequest({ geometry: { ...cadRequest().geometry, outer: { kind: "rectangle", width: 0, height: 72 } } })), /finite supported number/u);
+  assert.throws(() => validateCadRequest(cadRequest({ geometry: { ...cadRequest().geometry, holes: [{ x: 99, y: 0, diameter: 6.5 }] } })), /outside the outer profile/u);
+});
+
+test("Factory CAD writer atomically writes only the fixed project-local path", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "shinrai-factory-cad-mcp-"));
+  const projects = join(root, "projects");
+  const project = join(projects, "factory-test-project");
+  mkdirSync(join(project, ".factory"), { recursive: true });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const result = await writeCadRequest(cadRequest(), {
+    cwd: project,
+    env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects },
+  });
+  const target = join(project, ".factory", "cad-request.json");
+  const persisted = JSON.parse(readFileSync(target, "utf8"));
+  assert.equal(result.status, "cad_request_ready");
+  assert.equal(result.manufacturing, false);
+  assert.equal(result.path, ".factory/cad-request.json");
+  assert.equal(result.attribution, "Built by Shinrai");
+  assert.deepEqual(persisted, cadRequest());
+  assert.equal(statSync(target).mode & 0o777, 0o600);
+});
+
+test("Factory CAD writer rejects project escape and symlinked artifact directories", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "shinrai-factory-cad-boundary-"));
+  const projects = join(root, "projects");
+  const project = join(projects, "factory-test-project");
+  const outside = join(root, "outside");
+  mkdirSync(project, { recursive: true });
+  mkdirSync(join(outside, ".factory"), { recursive: true });
+  symlinkSync(join(outside, ".factory"), join(project, ".factory"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  await assert.rejects(
+    writeCadRequest(cadRequest(), { cwd: project, env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects } }),
+    /regular project-local directory/u,
+  );
+  await assert.rejects(
+    writeCadRequest(cadRequest(), { cwd: outside, env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects } }),
+    /product-local project/u,
+  );
+});
+
+test("Factory CAD MCP returns a bounded result and rejects invalid fields as a tool error", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "shinrai-factory-cad-call-"));
+  const projects = join(root, "projects");
+  const project = join(projects, "factory-test-project");
+  mkdirSync(join(project, ".factory"), { recursive: true });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const options = { cwd: project, env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects } };
+
+  const accepted = await handleRequest({
+    jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "write_parametric_cad_request", arguments: cadRequest() },
+  }, options);
+  assert.equal(accepted.result.isError, false);
+  assert.equal(accepted.result.structuredContent.status, "cad_request_ready");
+  assert.doesNotMatch(accepted.result.content[0].text, /absolute|temporary|prompt/iu);
+
+  const rejected = await handleRequest({
+    jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "write_parametric_cad_request", arguments: cadRequest({ status: "ready" }) },
+  }, options);
+  assert.equal(rejected.result.isError, true);
+  assert.match(rejected.result.content[0].text, /^Factory CAD request rejected:/u);
 });
 
 test("Factory Review MCP invokes only the immutable runner with fixed arguments", async (t) => {

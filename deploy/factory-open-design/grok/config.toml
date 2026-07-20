@@ -57,10 +57,10 @@ env = { SHINRAI_FACTORY_MCP_PROJECT_ROOTS = "/app/.od/projects", SHINRAI_FACTORY
 enabled = true
 startup_timeout_sec = 10
 tool_timeout_sec = 900
-tool_timeouts = { reconstruct_drawing_review = 900 }
+tool_timeouts = { reconstruct_drawing_review = 900, write_parametric_cad_request = 30 }
 
 [permission]
-allow = ["MCPTool(shinrai_factory_review__reconstruct_drawing_review)"]
+allow = ["MCPTool(shinrai_factory_review__reconstruct_drawing_review)", "MCPTool(shinrai_factory_review__write_parametric_cad_request)"]
 
 [session]
 load_envrc = false
