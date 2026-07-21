@@ -241,6 +241,13 @@ tree_hash() {
   tar --sort=name --mtime='UTC 1970-01-01' --numeric-owner -C "$1" -cf - . | sha256sum | awk '{print $1}'
 }
 
+mail_snapshot_image=""
+if [[ "$mail_exists" -eq 1 ]]; then
+  mail_snapshot_image="$(docker inspect -f '{{.Image}}' "$MAIL_CONTAINER")"
+  [[ "$mail_snapshot_image" =~ ^sha256:[a-f0-9]{64}$ ]] || \
+    die "mail container has no immutable image identity for snapshot inspection"
+fi
+
 stop_if_running "$CONTAINER"
 [[ "$mail_exists" -eq 0 ]] || stop_if_running "$MAIL_CONTAINER"
 [[ "$auth_exists" -eq 0 ]] || pause_if_running "$AUTH_CONTAINER"
@@ -308,7 +315,17 @@ IFS='|' read -r cad_projects cad_generations cad_bytes <<<"$cad_authentication"
 
 mail_orphan_report_sha256="not_created"
 if [[ "$mail_exists" -eq 1 && -f "$copy_dir/mail-intake/mail.sqlite3" ]]; then
-  PYTHONDONTWRITEBYTECODE=1 python3 "$ORPHAN_TOOL" inspect --data-dir "$copy_dir/mail-intake" --snapshot-copy > "$copy_dir/mail-orphans.json"
+  docker run --rm \
+    --user "$mail_uid:$mail_gid" \
+    --network none \
+    --read-only \
+    --cap-drop ALL \
+    --security-opt no-new-privileges:true \
+    --tmpfs /tmp \
+    --volume "$copy_dir/mail-intake:/data" \
+    --entrypoint python \
+    "$mail_snapshot_image" \
+    -B orphan_maintenance.py inspect --data-dir /data --snapshot-copy > "$copy_dir/mail-orphans.json"
   chmod 0600 "$copy_dir/mail-orphans.json"
   mail_orphan_report_sha256="$(sha256sum "$copy_dir/mail-orphans.json" | awk '{print $1}')"
 fi
