@@ -942,6 +942,10 @@ test("Factory CAD artifact integrity uses an independent root-only FD handoff", 
   assert.match(runtimeDockerfile, /verify-process-chain\.mjs/u);
   assert.match(runtimeDockerfile, /test -f \/app\/apps\/daemon\/dist\/factory-cad-integrity-bootstrap\.js/u);
   assert.match(deployScript, /PID 1 must remain the tini signal reaper/u);
+  assert.match(deployScript, /readFileSync\(`\/proc\/\$\{entry\.name\}\/cmdline`\)/u);
+  assert.match(deployScript, /argv\.length !== expected\.length/u);
+  assert.match(deployScript, /readlinkSync\(`\/proc\/\$\{entry\.name\}\/exe`\) !== process\.execPath/u);
+  assert.doesNotMatch(deployScript, /\/proc\/\[0-9\]\*\/comm/u);
   assert.match(deployScript, /Factory daemon did not permanently drop to uid\/gid 1001/u);
   assert.match(deployScript, /retained the CAD artifact-integrity key descriptor/u);
   assert.match(deployScript, /retained CAD artifact-integrity key configuration after preload consumption/u);

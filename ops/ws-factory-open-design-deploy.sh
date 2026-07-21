@@ -186,21 +186,39 @@ verify_factory_cad_artifact_key_runtime_custody() {
   done
   [[ "$(docker exec shinrai-factory-open-design cat /proc/1/comm)" == "tini" ]] || \
     die "Factory runtime PID 1 must remain the tini signal reaper"
-  daemon_pid="$(docker exec shinrai-factory-open-design sh -c '
-    found=""
-    for comm in /proc/[0-9]*/comm; do
-      [ "$(cat "$comm" 2>/dev/null || true)" = "node" ] || continue
-      cmdline="$(tr "\000" " " <"${comm%/comm}/cmdline" 2>/dev/null || true)"
-      case "$cmdline" in
-        *"node --max-old-space-size=768 --import /app/apps/daemon/dist/factory-cad-integrity-bootstrap.js apps/daemon/dist/cli.js --no-open"*)
-          [ -z "$found" ] || exit 71
-          found="${comm#/proc/}"; found="${found%/comm}"
-          ;;
-      esac
-    done
-    [ -n "$found" ] || exit 72
-    printf "%s" "$found"
-  ')" || die "Factory daemon process identity is ambiguous"
+  daemon_pid="$(docker exec -i shinrai-factory-open-design \
+    env -u NODE_OPTIONS \
+      -u FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE \
+      -u FACTORY_CAD_ARTIFACT_HMAC_KEY_FD \
+      -u FACTORY_CAD_ARTIFACT_HMAC_KEY \
+      node --input-type=module - <<'NODE'
+import { readFileSync, readdirSync, readlinkSync } from 'node:fs';
+
+const expected = [
+  'node',
+  '--max-old-space-size=768',
+  '--import',
+  '/app/apps/daemon/dist/factory-cad-integrity-bootstrap.js',
+  'apps/daemon/dist/cli.js',
+  '--no-open',
+];
+const matches = [];
+for (const entry of readdirSync('/proc', { withFileTypes: true })) {
+  if (!entry.isDirectory() || !/^[0-9]+$/u.test(entry.name)) continue;
+  try {
+    const argv = readFileSync(`/proc/${entry.name}/cmdline`).toString('utf8').split('\0');
+    if (argv.at(-1) === '') argv.pop();
+    if (argv.length !== expected.length || argv.some((value, index) => value !== expected[index])) continue;
+    if (readlinkSync(`/proc/${entry.name}/exe`) !== process.execPath) continue;
+    matches.push(entry.name);
+  } catch {
+    // A process can exit between enumeration and inspection.
+  }
+}
+if (matches.length !== 1) process.exit(matches.length === 0 ? 72 : 71);
+process.stdout.write(matches[0]);
+NODE
+  )" || die "Factory daemon process identity is ambiguous"
   [[ "$daemon_pid" =~ ^[0-9]+$ ]] || die "Factory daemon PID is invalid"
   daemon_uids="$(docker exec shinrai-factory-open-design awk '/^Uid:/{print $2 ":" $3 ":" $4 ":" $5}' "/proc/$daemon_pid/status")"
   daemon_gids="$(docker exec shinrai-factory-open-design awk '/^Gid:/{print $2 ":" $3 ":" $4 ":" $5}' "/proc/$daemon_pid/status")"
