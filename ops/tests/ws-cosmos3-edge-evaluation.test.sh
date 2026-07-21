@@ -188,13 +188,18 @@ case "${1:-}" in
   run)
     if [[ "${FAKE_EVAL_FAIL:-0}" == "1" ]]; then exit 42; fi
     result_mount=""
+    evaluation_mount=""
     previous=""
     for value in "$@"; do
       if [[ "$previous" == "-v" && "$value" == *':/results:rw' ]]; then result_mount="$value"; fi
+      if [[ "$previous" == "-v" && "$value" == *':/evaluation:ro' ]]; then evaluation_mount="$value"; fi
       previous="$value"
     done
     [[ -n "$result_mount" ]] || exit 2
+    [[ -n "$evaluation_mount" ]] || exit 2
     result_root="${result_mount%:/results:rw}"
+    evaluation_root="${evaluation_mount%:/evaluation:ro}"
+    [[ -d "$evaluation_root/sources/synthetic" && -d "$evaluation_root/sources/holdout" ]] || exit 2
     jq -n \
       --arg model_id "nvidia/Cosmos3-Edge" \
       --arg revision "6f58f6b4c91288838e60b6bcb2cc45d997e961de" \

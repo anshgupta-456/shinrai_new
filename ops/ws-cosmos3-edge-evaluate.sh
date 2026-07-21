@@ -125,13 +125,17 @@ container_name="shinrai-cosmos3-edge-eval-$run_id"
 evaluation_root="$run_root/evaluation"
 mkdir "$evaluation_root"
 cp "$EVALUATION_MANIFEST" "$evaluation_root/cases.json"
+# Docker cannot create a nested bind target below an already read-only parent
+# mount. Materialize the two fixed corpus mountpoints before the parent becomes
+# `/evaluation:ro`; the child binds still expose only their declared roots.
+mkdir "$evaluation_root/sources"
+mkdir "$evaluation_root/sources/synthetic" "$evaluation_root/sources/holdout"
 
 # Test mode proves the control flow with genuinely self-contained generated
 # sources. The production lane verifies the fixed WS corpora in place and
 # exposes them read-only; customer bytes never enter Git, the evaluator image,
 # or the result report.
 if [[ "${SHINRAI_COSMOS_TEST_MODE:-0}" == "1" ]]; then
-  mkdir "$evaluation_root/sources"
   python3 "$FIXTURE_GENERATOR" --output "$evaluation_root/sources"
 fi
 
