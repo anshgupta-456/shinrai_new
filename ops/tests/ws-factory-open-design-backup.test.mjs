@@ -217,6 +217,8 @@ test("standalone recovery contract captures authority and CAD store without muta
   assert.match(source, /agent-home\/\\\.local\/share\/opencode\/snapshot\/global\//u);
   assert.match(source, /\/00-mail\/\[a-f0-9\]\{8\}/u);
   assert.match(source, /\(original\\\.eml\|message\\\.json\|attachments\/\[\^\/\]\+\)/u);
+  assert.match(source, /\(client\\\.json\|projects\/\[\^\/\]\+\/project\\\.json\)/u);
+  assert.match(source, /raw\/\[a-f0-9\]\{8\}[\s\S]*attachments\/\[a-f0-9\]\{8\}/u);
   assert.equal((source.match(/contains an unsupported read-only directory/gu) || []).length, 2);
   assert.equal((source.match(/contains an unsupported read-only file/gu) || []).length, 2);
   assert.doesNotMatch(source, /python3 "\$ORPHAN_TOOL" inspect/u);

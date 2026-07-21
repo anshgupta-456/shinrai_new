@@ -418,6 +418,16 @@ assert_service_tree_writable() {
        && "$mode" == "400" ]]; then
       continue
     fi
+    if [[ "$role" == "mail" \
+       && "$relative_path" =~ ^workspace/clients/[^/]+/(client\.json|projects/[^/]+/project\.json)$ \
+       && "$mode" == "400" ]]; then
+      continue
+    fi
+    if [[ "$role" == "mail" \
+       && "$relative_path" =~ ^(raw/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.eml|attachments/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/[^/]+)$ \
+       && "$mode" == "400" ]]; then
+      continue
+    fi
     die "restored $role tree contains an unsupported read-only file"
   done < <(find "$tree" -xdev -type f ! -perm -u+w -print0)
 }
