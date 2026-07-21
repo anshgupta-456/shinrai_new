@@ -186,7 +186,7 @@ verify_factory_cad_artifact_key_runtime_custody() {
   done
   [[ "$(docker exec shinrai-factory-open-design cat /proc/1/comm)" == "tini" ]] || \
     die "Factory runtime PID 1 must remain the tini signal reaper"
-  daemon_pid="$(docker exec -i shinrai-factory-open-design \
+  daemon_pid="$(docker exec -i -u 1001:1001 shinrai-factory-open-design \
     env -u NODE_OPTIONS \
       -u FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE \
       -u FACTORY_CAD_ARTIFACT_HMAC_KEY_FD \

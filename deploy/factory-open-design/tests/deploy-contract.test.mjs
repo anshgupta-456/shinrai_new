@@ -943,6 +943,7 @@ test("Factory CAD artifact integrity uses an independent root-only FD handoff", 
   assert.match(runtimeDockerfile, /test -f \/app\/apps\/daemon\/dist\/factory-cad-integrity-bootstrap\.js/u);
   assert.match(deployScript, /PID 1 must remain the tini signal reaper/u);
   assert.match(deployScript, /readFileSync\(`\/proc\/\$\{entry\.name\}\/cmdline`\)/u);
+  assert.match(deployScript, /docker exec -i -u 1001:1001 shinrai-factory-open-design/u);
   assert.match(deployScript, /argv\.length !== expected\.length/u);
   assert.match(deployScript, /readlinkSync\(`\/proc\/\$\{entry\.name\}\/exe`\) !== process\.execPath/u);
   assert.doesNotMatch(deployScript, /\/proc\/\[0-9\]\*\/comm/u);
