@@ -1277,7 +1277,7 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
        shinraiCadValidation: value.shinraiCadValidation,
        artifactSha256: value.artifactSha256,
        approvalId: value.approvalId,
-@@ -381,70 +1243,811 @@ function validateStoredFactoryCadVerification(value: unknown): Record<string, un
+@@ -381,70 +1243,833 @@ function validateStoredFactoryCadVerification(value: unknown): Record<string, un
      status: 'draft_non_manufacturing',
      manufacturingExport: 'blocked',
      generatedAt: validateGeneratedAt(value.generatedAt),
@@ -1357,9 +1357,10 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
 +  boundedRequestText(value.documentId, 'drawing review documentId', 240);
 +  boundedRequestText(value.title, 'drawing review title', 240);
 +  if (value.locale !== 'en' && value.locale !== 'ja') throw new Error('drawing review locale is invalid');
-+  if (!record(value.analysisContract) || Object.keys(value.analysisContract).sort().join(',') !== 'modelAlias,modelArtifactDigest,runtime'
-+    || value.analysisContract.runtime !== 'shinrai-genius' || value.analysisContract.modelAlias !== 'shinrai-genius'
-+    || value.analysisContract.modelArtifactDigest !== SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST) {
++  const analysisContract = value.analysisContract;
++  if (!record(analysisContract) || Object.keys(analysisContract).sort().join(',') !== 'modelAlias,modelArtifactDigest,runtime'
++    || analysisContract.runtime !== 'shinrai-genius' || analysisContract.modelAlias !== 'shinrai-genius'
++    || analysisContract.modelArtifactDigest !== SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST) {
 +    throw new Error('drawing review analysis model contract is invalid');
    }
 -  if (!Array.isArray(value.unresolvedDecisions) || value.unresolvedDecisions.length) throw new Error('CAD request unresolvedDecisions must be empty');
@@ -1386,29 +1387,38 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
 -    if (!simplePolygon(polygon)) throw new Error('CAD request polygon must be simple and non-self-intersecting');
 -    if (area < 0.0001) throw new Error('CAD request polygon area is zero');
 -  } else {
-+  if (!record(value.sourceContract) || Object.keys(value.sourceContract).sort().join(',') !== 'projectPath,sha256,size'
-+    || typeof value.sourceContract.projectPath !== 'string' || value.sourceContract.projectPath.startsWith('/')
-+    || value.sourceContract.projectPath.split('/').some((segment) => !segment || segment === '.' || segment === '..')
-+    || !value.sourceContract.projectPath.startsWith('01-source/') || !/^sha256:[a-f0-9]{64}$/u.test(value.sourceContract.sha256)
-+    || !Number.isSafeInteger(value.sourceContract.size) || value.sourceContract.size < 1 || value.sourceContract.size > 100 * 1024 * 1024) {
++  const sourceContractValue = value.sourceContract;
++  if (!record(sourceContractValue) || Object.keys(sourceContractValue).sort().join(',') !== 'projectPath,sha256,size') {
 +    throw new Error('drawing review source contract is invalid');
 +  }
++  const sourceProjectPath = boundedRequestText(sourceContractValue.projectPath, 'drawing review source projectPath', 1_000);
++  const sourceSha256 = boundedRequestText(sourceContractValue.sha256, 'drawing review source sha256', 71);
++  const sourceSize = supportedInteger(sourceContractValue.size, 'drawing review source size', 1, 100 * 1024 * 1024);
++  if (sourceProjectPath.startsWith('/') || sourceProjectPath.split('/').some((segment) => !segment || segment === '.' || segment === '..')
++    || !sourceProjectPath.startsWith('01-source/') || !/^sha256:[a-f0-9]{64}$/u.test(sourceSha256)) {
++    throw new Error('drawing review source contract is invalid');
++  }
++  const sourceContract = { projectPath: sourceProjectPath, sha256: sourceSha256, size: sourceSize };
 +  textArray(value.metadata, 'drawing review metadata', 40);
 +  const conflicts = textArray(value.conflicts, 'drawing review conflicts', 100);
 +  const decisions = textArray(value.decisions, 'drawing review decisions', 100);
 +  if (!Array.isArray(value.pages) || value.pages.length < 1 || value.pages.length > 20) throw new Error('drawing review pages are invalid');
-+  for (const [index, page] of value.pages.entries()) {
++  const pages = value.pages.map((page, index) => {
 +    if (!record(page)) throw new Error(`drawing review pages[${index}] is invalid`);
-+    boundedRequestText(page.label, `drawing review pages[${index}].label`, 240);
-+    boundedRequestText(page.src, `drawing review pages[${index}].src`, 1_000);
-+    if (!record(page.raster) || Object.keys(page.raster).sort().join(',') !== 'height,sha256,width'
-+      || !/^sha256:[a-f0-9]{64}$/u.test(page.raster.sha256)
-+      || !Number.isSafeInteger(page.raster.width) || !Number.isSafeInteger(page.raster.height)
-+      || page.raster.width < 1 || page.raster.height < 1 || page.raster.width > 6000 || page.raster.height > 6000
-+      || page.raster.width * page.raster.height > 36_000_000) throw new Error(`drawing review pages[${index}].raster is invalid`);
-+    if (!/^\.factory\/pages\/[^/]+\/page-\d{3}\.(?:png|jpe?g|webp)$/iu.test(page.src)
-+      || page.src.split('/').some((segment) => !segment || segment === '.' || segment === '..')) throw new Error(`drawing review pages[${index}].src is invalid`);
-+  }
++    const label = boundedRequestText(page.label, `drawing review pages[${index}].label`, 240);
++    const src = boundedRequestText(page.src, `drawing review pages[${index}].src`, 1_000);
++    const rasterValue = page.raster;
++    if (!record(rasterValue) || Object.keys(rasterValue).sort().join(',') !== 'height,sha256,width') {
++      throw new Error(`drawing review pages[${index}].raster is invalid`);
++    }
++    const rasterSha256 = sha256Value(rasterValue.sha256, `drawing review pages[${index}].raster.sha256`);
++    const rasterWidth = supportedInteger(rasterValue.width, `drawing review pages[${index}].raster.width`, 1, 6_000);
++    const rasterHeight = supportedInteger(rasterValue.height, `drawing review pages[${index}].raster.height`, 1, 6_000);
++    if (rasterWidth * rasterHeight > 36_000_000) throw new Error(`drawing review pages[${index}].raster is invalid`);
++    if (!/^\.factory\/pages\/[^/]+\/page-\d{3}\.(?:png|jpe?g|webp)$/iu.test(src)
++      || src.split('/').some((segment) => !segment || segment === '.' || segment === '..')) throw new Error(`drawing review pages[${index}].src is invalid`);
++    return { ...page, label, src, raster: { sha256: rasterSha256, width: rasterWidth, height: rasterHeight } };
++  });
 +  if (!Array.isArray(value.requirements) || value.requirements.length < 1 || value.requirements.length > MAX_SOURCE_REQUIREMENTS) {
 +    throw new Error('drawing review requirements are invalid');
 +  }
@@ -1437,7 +1447,19 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
 +      state: item.state,
 +    } as FactoryReviewRequirement;
 +  });
-+  return { ...value, requirements, conflicts, decisions };
++  return {
++    ...value,
++    analysisContract: {
++      runtime: 'shinrai-genius',
++      modelAlias: 'shinrai-genius',
++      modelArtifactDigest: SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST,
++    },
++    sourceContract,
++    pages,
++    requirements,
++    conflicts,
++    decisions,
++  };
 +}
 +
 +function validateFactoryIntake(value: unknown): FactoryIntake {
