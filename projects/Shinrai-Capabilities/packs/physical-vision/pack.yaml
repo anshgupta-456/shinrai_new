@@ -50,11 +50,11 @@
       "entrypoint": ["/opt/shinrai/deploy/entrypoint.sh"],
       "evaluation_entrypoint": ["/opt/shinrai/deploy/evaluate.sh", "--manifest", "/evaluation/cases.json", "--output", "/results/report.json"],
       "source_digest_algorithm": "sha256 of compact sorted-key JSON {files:[{path,size,sha256}]} over service,mcp,eval,policy,legal,deploy regular files sorted by path, excluding __pycache__",
-      "source_build_digest": "sha256:23fe9c417abc70f21c702cede3dee90fb429bb50794bb20982f1a9098ede5d99",
-      "digest": "source-sha256:23fe9c417abc70f21c702cede3dee90fb429bb50794bb20982f1a9098ede5d99",
+      "source_build_digest": "sha256:9e544e0c3657bf2f2aed56e18d46dd15ffffa7651ab79629117846dbfbe70660",
+      "digest": "source-sha256:9e544e0c3657bf2f2aed56e18d46dd15ffffa7651ab79629117846dbfbe70660",
       "digest_kind": "source-build",
-      "deterministic_local_tag": "shinrai/physical-vision-evaluator:23fe9c417abc70f21c702cede3dee90fb429bb50794bb20982f1a9098ede5d99",
-      "required_label": "org.shinrai.source-build-digest=sha256:23fe9c417abc70f21c702cede3dee90fb429bb50794bb20982f1a9098ede5d99",
+      "deterministic_local_tag": "shinrai/physical-vision-evaluator:9e544e0c3657bf2f2aed56e18d46dd15ffffa7651ab79629117846dbfbe70660",
+      "required_label": "org.shinrai.source-build-digest=sha256:9e544e0c3657bf2f2aed56e18d46dd15ffffa7651ab79629117846dbfbe70660",
       "runtime_image_digest": null,
       "runtime_image_digest_required_for_promotion": true
     }

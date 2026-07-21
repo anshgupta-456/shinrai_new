@@ -2,4 +2,4 @@ fastapi==0.116.1
 uvicorn==0.35.0
 pillow==11.3.0
 accelerate==1.9.0
-git+https://github.com/huggingface/transformers.git@29985e67cccdddef7e336d7e53840500359d30a3
+transformers @ https://github.com/huggingface/transformers/archive/29985e67cccdddef7e336d7e53840500359d30a3.tar.gz#sha256=e35b75f953d3bf0730586cbe5cbdedf0b9a976ff7527ddc8cf5d7c548100e781
