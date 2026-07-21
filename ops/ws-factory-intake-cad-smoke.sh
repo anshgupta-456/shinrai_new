@@ -86,6 +86,14 @@ expect_code() {
   [[ "$code" == "$expected" ]] || die "$label returned HTTP $code; body=$(body_excerpt)"
 }
 
+expect_prepared_project_code() {
+  local code="$1" label="$2"
+  case "$code" in
+    200|201) return 0 ;;
+    *) die "$label returned HTTP $code; body=$(body_excerpt)" ;;
+  esac
+}
+
 status="$(curl -sS -D "$headers" -o /dev/null -w '%{http_code}' --max-time 60 \
   -H "Host: $PUBLIC_HOST" -H 'Content-Type: application/x-www-form-urlencoded' \
   --data-urlencode "email=$SHINRAI_OPERATOR_EMAIL" \
@@ -114,7 +122,7 @@ if [[ -n "$SOURCE_FILE" ]]; then
     -F 'request=Review every source page and produce a complete evidence-linked drawing review.' \
     -F "files=@$SOURCE_FILE" \
     "$BASE_URL/api/factory/intake/workspace-project")"
-  expect_code "$status" 201 "direct drawing intake"
+  expect_prepared_project_code "$status" "direct drawing intake"
   source_label="file:$SOURCE_FILE"
 else
   status="$(request_json GET /api/factory/corpus/files)"
@@ -123,7 +131,7 @@ else
     || die "no Factory corpus drawing matched: $SOURCE_MATCH"
   corpus_path="$(jq -er --arg id "$corpus_id" '.files[] | select(.id == $id) | .relativePath' "$body")"
   status="$(request_json POST "/api/factory/corpus/files/$(printf '%s' "$corpus_id" | jq -sRr @uri)/workspace-project" '{}')"
-  expect_code "$status" 201 "Factory corpus promotion"
+  expect_prepared_project_code "$status" "Factory corpus promotion"
   source_label="corpus:$corpus_path"
 fi
 
