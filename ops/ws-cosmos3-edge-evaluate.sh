@@ -183,6 +183,17 @@ while IFS=$'\t' read -r source_path source_sha; do
 done <"$source_inventory"
 rm -f -- "$source_inventory"
 
+# Keep the evaluation tree readable to the fixed non-root container without
+# granting it directory creation or replacement authority. The sole writable
+# object is a pre-created report file; its parent is non-writable to UID 65532,
+# so the container can truncate the file but cannot unlink or substitute it.
+: >"$report"
+chmod 0755 "$run_root"
+chmod 0555 "$evaluation_root" "$evaluation_root/sources" \
+  "$evaluation_root/sources/synthetic" "$evaluation_root/sources/holdout"
+chmod 0444 "$evaluation_root/cases.json"
+chmod 0666 "$report"
+
 LOCK_HELD=0
 PRODUCTION_MUTATED=0
 EVALUATOR_STARTED=0
@@ -264,6 +275,9 @@ restore_production() {
 on_exit() {
   local primary_status=$? restoration_status=0 final_status
   trap - EXIT INT TERM HUP
+  # Return the pre-created evaluator output to operator-only mode on every
+  # path, including import, model-load, scoring, or Docker failures.
+  if [[ -f "$report" && ! -L "$report" ]]; then chmod 0600 "$report" || true; fi
   if [[ "$PRODUCTION_MUTATED" == "1" ]]; then
     restore_production || restoration_status=$?
   else

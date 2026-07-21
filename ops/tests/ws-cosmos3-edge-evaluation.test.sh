@@ -132,7 +132,7 @@ EOF
 cat >"$FAKE_BIN/chmod" <<'EOF'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >>"$FAKE_CHMOD_LOG"
-exit 99
+exit 0
 EOF
 
 cat >"$FAKE_BIN/sleep" <<'EOF'
@@ -296,6 +296,9 @@ run_evaluator() {
 
 : >"$DOCKER_LOG"
 run_evaluator >/dev/null
+assert_contains "$CHMOD_LOG" "0444"
+assert_contains "$CHMOD_LOG" "0666"
+assert_contains "$CHMOD_LOG" "0600"
 assert_contains "$DOCKER_LOG" "stop --time 30 llm-genius"
 assert_not_contains "$DOCKER_LOG" "stop --time 30 llm-embed"
 assert_not_contains "$DOCKER_LOG" "stop --time 30 llm-rerank"
