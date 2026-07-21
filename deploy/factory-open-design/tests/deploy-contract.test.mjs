@@ -699,7 +699,8 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /docker run --rm --network none --read-only/u);
   assert.match(deployScript, /validation\["mode"\] == "read_only_step_round_trip"/u);
   assert.match(deployScript, /Shinrai CAD 0\.3\.9 isolated STEP round-trip: PASS/u);
-  assert.match(deployScript, /Verified draft 3D CAD ready/u);
+  assert.match(deployScript, /Source-verified and kernel-verified CAD draft/u);
+  assert.match(deployScript, /Drawing to source-verified 3D CAD/u);
   assert.match(humanCadCompletionPatch, /Human-authorized · manufacturing export blocked/u);
   assert.match(humanCadCompletionPatch, /defaultExpanded=\{runSucceeded\}/u);
   assert.match(verifiedPassOnlyPatch, /name: 'factory_auto_continuation'/u);

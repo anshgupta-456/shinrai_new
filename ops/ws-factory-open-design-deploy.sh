@@ -429,10 +429,10 @@ fi
         "Drawing reconstruction review" \
         "op-shinrai-tool" \
         "factory_auto_continuation" \
-        "Verified draft 3D CAD ready" \
+        "Source-verified and kernel-verified CAD draft" \
         "Interactive 3D CAD" \
         "Prepare 3D CAD request" \
-        "Drawing to verified 3D CAD" \
+        "Drawing to source-verified 3D CAD" \
         "Start guided CAD pipeline" \
         "Review and confirm source evidence" \
         "Source + kernel verified" \
