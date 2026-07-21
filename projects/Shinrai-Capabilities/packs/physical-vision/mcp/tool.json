@@ -1,0 +1,22 @@
+{
+  "name": "inspect_physical_vision",
+  "description": "Read-only evaluation of hash-bound Factory drawing and CAD-render images; Built by Shinrai.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["schema", "product", "tenant", "task_id", "skill_id", "skill_sha256", "model_alias", "model_artifact_digest", "sources", "question", "risk_flags"],
+    "properties": {
+      "schema": {"const": "shinrai.physical-vision.inspection.v1"},
+      "product": {"const": "factory"},
+      "tenant": {"type": "string"},
+      "task_id": {"const": "factory_physical_vision_review"},
+      "skill_id": {"const": "shinrai-factory-physical-vision-review"},
+      "skill_sha256": {"pattern": "^sha256:[0-9a-f]{64}$"},
+      "model_alias": {"const": "shinrai-physical-vision-eval"},
+      "model_artifact_digest": {"const": "sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f"},
+      "sources": {"type": "array", "minItems": 1, "maxItems": 8},
+      "question": {"type": "string", "minLength": 1, "maxLength": 4000},
+      "risk_flags": {"type": "array", "maxItems": 16}
+    }
+  }
+}

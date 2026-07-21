@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "shinrai.physical-vision.receipt.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "status", "attribution", "request_digest", "model", "source_receipts", "result", "authority", "evaluated_at"],
+  "properties": {
+    "schema": {"const": "shinrai.physical-vision.receipt.v1"},
+    "status": {"const": "evaluated_read_only"},
+    "attribution": {"const": "Built by Shinrai"},
+    "request_digest": {"pattern": "^sha256:[0-9a-f]{64}$"},
+    "model": {"type": "object"},
+    "source_receipts": {"type": "array", "minItems": 1, "maxItems": 8},
+    "result": {"type": "object"},
+    "authority": {"type": "object"},
+    "evaluated_at": {"type": "string"}
+  }
+}

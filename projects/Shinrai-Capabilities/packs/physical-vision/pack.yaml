@@ -1,0 +1,123 @@
+{
+  "schema": "shinrai.capability-pack.v1",
+  "pack_id": "physical-vision",
+  "display_name": "Shinrai Physical Vision",
+  "pack_version": "0.1.0-eval.1",
+  "producer": "SHRISTYVERSE G.K. / Built by Shinrai",
+  "candidate": {
+    "lifecycle": "evaluation-only",
+    "admitted": false,
+    "product_routes_enabled": false,
+    "agent_tool_admitted": false,
+    "promotion_requires_new_manifest_digest": true
+  },
+  "platform_contract": {
+    "theme_contract": "shinrai-design-theme-v1",
+    "agent_engine": "Shinrai Build",
+    "attribution": "Built by Shinrai",
+    "normal_ui_forbidden_terms": ["Open Design"]
+  },
+  "allowed_products": ["factory"],
+  "modules": [],
+  "tasks": ["factory_physical_vision_review"],
+  "model_contract": {
+    "alias": "shinrai-physical-vision-eval",
+    "repository": "nvidia/Cosmos3-Edge",
+    "revision": "6f58f6b4c91288838e60b6bcb2cc45d997e961de",
+    "path": "/mnt/d/models/cosmos3-edge/2026-07-20/6f58f6b4c91288838e60b6bcb2cc45d997e961de",
+    "container_path": "/models/nvidia/Cosmos3-Edge/6f58f6b4c91288838e60b6bcb2cc45d997e961de",
+    "digest": "sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+    "provenance": "legal/model-provenance.json",
+    "framework": {
+      "repository": "huggingface/transformers",
+      "revision": "29985e67cccdddef7e336d7e53840500359d30a3"
+    },
+    "local_files_only": true,
+    "trust_remote_code": false,
+    "input_media_types": ["image/png", "image/jpeg", "image/webp"],
+    "forbidden_input_types": ["url", "application/pdf", "model/step", "model/stl", "model/cad"],
+    "output_contract": "policy/output.schema.json"
+  },
+  "images": [
+    {
+      "id": "shinrai-physical-vision-evaluator",
+      "role": "offline-read-only-evaluator",
+      "base_ref": "vllm/vllm-openai",
+      "base_digest": "sha256:f0b9a0dc75a9fca3b6811e3279367b2d6a448055a000bfd13859587d74cef268",
+      "build_context": "projects/Shinrai-Capabilities/packs/physical-vision",
+      "dockerfile": "deploy/Dockerfile",
+      "entrypoint": ["/opt/shinrai/deploy/entrypoint.sh"],
+      "evaluation_entrypoint": ["/opt/shinrai/deploy/evaluate.sh", "--manifest", "/evaluation/cases.json", "--output", "/results/report.json"],
+      "source_digest_algorithm": "sha256 of compact sorted-key JSON {files:[{path,size,sha256}]} over service,mcp,eval,policy,legal,deploy regular files sorted by path, excluding __pycache__",
+      "source_build_digest": "sha256:23fe9c417abc70f21c702cede3dee90fb429bb50794bb20982f1a9098ede5d99",
+      "digest": "source-sha256:23fe9c417abc70f21c702cede3dee90fb429bb50794bb20982f1a9098ede5d99",
+      "digest_kind": "source-build",
+      "deterministic_local_tag": "shinrai/physical-vision-evaluator:23fe9c417abc70f21c702cede3dee90fb429bb50794bb20982f1a9098ede5d99",
+      "required_label": "org.shinrai.source-build-digest=sha256:23fe9c417abc70f21c702cede3dee90fb429bb50794bb20982f1a9098ede5d99",
+      "runtime_image_digest": null,
+      "runtime_image_digest_required_for_promotion": true
+    }
+  ],
+  "native_ui_module": {
+    "metadata": "ui/module.json",
+    "surface": "receipt-only",
+    "navigation": false,
+    "route": null
+  },
+  "mcp_server": {
+    "server_id": "shinrai-physical-vision-mcp",
+    "entrypoint": "mcp/server.py",
+    "status": "restricted-evaluation-only",
+    "tools": ["inspect_physical_vision"],
+    "credential_access": "none",
+    "remote_write_access": false,
+    "uncontrolled_web_fetch": false,
+    "draft_only": false,
+    "read_only": true
+  },
+  "scopes": ["factory:evaluation-source:read", "factory:physical-vision:analyze"],
+  "task_skills": [
+    {
+      "task_id": "factory_physical_vision_review",
+      "skill_id": "shinrai-factory-physical-vision-review",
+      "path": "skills/factory-physical-vision-review/SKILL.md",
+      "sha256": "sha256:d2509d843638fad4c5c51790cfdfd992cc93156367748b644c29da97e8ad13b8"
+    }
+  ],
+  "data_volumes": [
+    {"id": "factory_physical_vision_synthetic_sources", "access": "read_only"},
+    {"id": "factory_physical_vision_holdout_sources", "access": "read_only"}
+  ],
+  "credentials": [],
+  "credential_classes": [],
+  "network_classes": [],
+  "approval_actions": [],
+  "external_effects": [],
+  "runtime": {
+    "network_mode": "none",
+    "read_only_root": true,
+    "no_new_privileges": true,
+    "cap_drop": ["ALL"],
+    "gpu": "single-device-evaluation",
+    "persistent_service": false,
+    "telemetry": false,
+    "prompt_logging": false,
+    "source_content_logging": false
+  },
+  "health_checks": ["full_model_snapshot_sha256", "cuda_available", "structured_output_contract"],
+  "evaluation_contract": {
+    "smoke_manifest": "eval/cases.json",
+    "manifest": "eval/cases.ws.json",
+    "container_manifest": "/evaluation/cases.json",
+    "container_output": "/results/report.json",
+    "report_schema": "shinrai.physical-vision.evaluation-report.v1",
+    "input_mounts": [
+      {"host_path": "/mnt/e/ai/datasets/factory/handwritten-sketch", "container_path": "/evaluation/sources/synthetic", "access": "read_only"},
+      {"host_path": "/mnt/e/ai/datasets/factory/vlm-benchmark-20260703/gemma", "container_path": "/evaluation/sources/holdout", "access": "read_only"}
+    ],
+    "dimensions": ["english", "japanese", "printed_drawing", "handwriting", "hand_drawn", "spatial_3d", "abstention", "fabrication_guard", "false_ready_guard"],
+    "promotion_authorized_by_report": false
+  },
+  "acceptance_journeys": ["offline_synthetic_vision_eval", "offline_ws_holdout_vision_eval", "model_abstention_gate", "factory_public_health_unchanged"],
+  "legal_records": ["legal/model-provenance.json", "legal/NOTICE.md", "legal/LICENSES.md"]
+}

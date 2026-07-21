@@ -1,0 +1,18 @@
+{
+  "schema": "shinrai.capability-authority.v1",
+  "lifecycle": "evaluation-only",
+  "product": "factory",
+  "task_id": "factory_physical_vision_review",
+  "read_only": true,
+  "allowed_inputs": ["image/png", "image/jpeg", "image/webp"],
+  "allowed_effects": ["ephemeral_evaluation_receipt"],
+  "forbidden": [
+    "url_input", "pdf_input", "cad_input", "product_write", "cad_write", "approval", "export",
+    "publish", "release", "machine_control", "robot_control", "external_network", "credential_access"
+  ],
+  "max_sources": 8,
+  "max_source_bytes": 16777216,
+  "max_total_source_bytes": 67108864,
+  "max_output_bytes": 65536,
+  "attribution": "Built by Shinrai"
+}

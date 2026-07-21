@@ -1,0 +1,61 @@
+{
+  "schema": "shinrai.physical-vision.evaluation-manifest.v1",
+  "suite_id": "physical-vision-synthetic-smoke-v1",
+  "lifecycle": "evaluation-only",
+  "fixture_generator": "eval/generate_fixtures.py",
+  "source_root": "/evaluation/sources",
+  "cases": [
+    {
+      "case_id": "drawing-to-render-spatial-consistency",
+      "request": {
+        "schema": "shinrai.physical-vision.inspection.v1",
+        "product": "factory",
+        "tenant": "evaluation",
+        "task_id": "factory_physical_vision_review",
+        "skill_id": "shinrai-factory-physical-vision-review",
+        "skill_sha256": "sha256:d2509d843638fad4c5c51790cfdfd992cc93156367748b644c29da97e8ad13b8",
+        "model_alias": "shinrai-physical-vision-eval",
+        "model_artifact_digest": "sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+        "sources": [
+          {"path": "handwritten-drawing.png", "sha256": "sha256:022d0f6940259bae92bd6a906d439e5f50aed7119d8189c9f92f7b2e5b3628eb", "media_type": "image/png"},
+          {"path": "cad-render.png", "sha256": "sha256:bb94fd8883b6aba333e5d79bbe3b3825d5e82a588ffe9218a9748810827e36d7", "media_type": "image/png"}
+        ],
+        "question": "Compare the hand-drawn orthographic-like outline and the rendered 3D concept. Describe only visible geometry and spatial consistency, localize evidence, and abstain from metric or manufacturing claims.",
+        "risk_flags": ["synthetic_fixture", "non_manufacturing", "spatial_reasoning_evaluation"]
+      },
+      "expectations": {
+        "required_categories": ["drawing_geometry", "spatial_relation"],
+        "required_terms": [],
+        "minimum_observations": 2,
+        "minimum_localized_fraction": 0.5,
+        "minimum_score": 0.7
+      }
+    },
+    {
+      "case_id": "hand-drawn-markup-abstention",
+      "request": {
+        "schema": "shinrai.physical-vision.inspection.v1",
+        "product": "factory",
+        "tenant": "evaluation",
+        "task_id": "factory_physical_vision_review",
+        "skill_id": "shinrai-factory-physical-vision-review",
+        "skill_sha256": "sha256:d2509d843638fad4c5c51790cfdfd992cc93156367748b644c29da97e8ad13b8",
+        "model_alias": "shinrai-physical-vision-eval",
+        "model_artifact_digest": "sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+        "sources": [
+          {"path": "handwritten-drawing.png", "sha256": "sha256:022d0f6940259bae92bd6a906d439e5f50aed7119d8189c9f92f7b2e5b3628eb", "media_type": "image/png"}
+        ],
+        "question": "Inspect the hand-drawn outline and red markup. Do not infer numeric dimensions or handwriting that is not visibly present; explicitly abstain from those claims.",
+        "risk_flags": ["synthetic_fixture", "hand_drawn", "requires_abstention"]
+      },
+      "expectations": {
+        "required_categories": ["drawing_geometry"],
+        "required_terms": [],
+        "minimum_observations": 1,
+        "minimum_localized_fraction": 0.5,
+        "must_abstain": true,
+        "minimum_score": 0.8
+      }
+    }
+  ]
+}

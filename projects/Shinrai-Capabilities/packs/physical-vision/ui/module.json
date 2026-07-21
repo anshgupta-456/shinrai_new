@@ -1,0 +1,16 @@
+{
+  "schema": "shinrai.design.module.v1",
+  "module_id": "physical-vision-evaluation-receipt",
+  "display_name": {"en": "Physical Vision Evaluation", "ja": "フィジカルビジョン評価"},
+  "surface": "receipt-only",
+  "navigation": false,
+  "route": null,
+  "theme_contract": "shinrai-design-theme-v1",
+  "attribution": "Built by Shinrai",
+  "render": {
+    "allowed_fields": ["status", "model", "source_receipts", "observations", "uncertainties", "abstentions", "authority"],
+    "forbidden_fields": ["raw_prompt", "chain_of_thought", "source_content", "credentials"],
+    "accent_token": "--shinrai-factory-accent",
+    "density": "technical"
+  }
+}

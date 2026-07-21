@@ -1,0 +1,27 @@
+services:
+  physical-vision-evaluator:
+    image: ${SHINRAI_PHYSICAL_VISION_IMAGE:?immutable evaluator image is required}
+    network_mode: none
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    ipc: none
+    environment:
+      SHINRAI_PROCESS: evaluate
+    volumes:
+      - ${SHINRAI_COSMOS_MODEL_PATH:?model path is required}:/models/nvidia/Cosmos3-Edge/6f58f6b4c91288838e60b6bcb2cc45d997e961de:ro
+      - ${SHINRAI_EVALUATION_DIR:?evaluation directory is required}:/evaluation:ro
+      - ${SHINRAI_RESULTS_DIR:?results directory is required}:/results:rw
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=1g,mode=0700
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    command: ["--manifest", "/evaluation/cases.json", "--output", "/results/report.json"]

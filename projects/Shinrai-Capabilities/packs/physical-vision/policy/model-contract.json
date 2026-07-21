@@ -1,0 +1,12 @@
+{
+  "schema": "shinrai.physical-vision.model-contract.v1",
+  "alias": "shinrai-physical-vision-eval",
+  "repository": "nvidia/Cosmos3-Edge",
+  "revision": "6f58f6b4c91288838e60b6bcb2cc45d997e961de",
+  "path": "/models/nvidia/Cosmos3-Edge/6f58f6b4c91288838e60b6bcb2cc45d997e961de",
+  "digest": "sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+  "transformers_revision": "29985e67cccdddef7e336d7e53840500359d30a3",
+  "local_files_only": true,
+  "trust_remote_code": false,
+  "network_mode": "none"
+}

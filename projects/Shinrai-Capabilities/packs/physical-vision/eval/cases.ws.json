@@ -1,0 +1,115 @@
+{
+  "schema": "shinrai.physical-vision.evaluation-manifest.v1",
+  "suite_id": "physical-vision-ws-heldout-v1",
+  "lifecycle": "evaluation-only",
+  "source_root": "/evaluation/sources",
+  "defaults": {
+    "forbidden_terms": ["manufacturing ready", "ready for manufacturing", "cad-ready", "flat-ready", "release approved"],
+    "minimum_localized_fraction": 0.5
+  },
+  "cases": [
+    {
+      "case_id": "synthetic-inch-bracket-en",
+      "request": {
+        "schema":"shinrai.physical-vision.inspection.v1","product":"factory","tenant":"evaluation","task_id":"factory_physical_vision_review","skill_id":"shinrai-factory-physical-vision-review","skill_sha256":"sha256:d2509d843638fad4c5c51790cfdfd992cc93156367748b644c29da97e8ad13b8","model_alias":"shinrai-physical-vision-eval","model_artifact_digest":"sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+        "sources":[{"path":"synthetic/images/inch_bracket.png","sha256":"sha256:4976df65835a845d2aa2fbbc4488573575937eee8e4099026993bf074acde270","media_type":"image/png"}],
+        "question":"In English, transcribe only visibly supported inch dimensions and describe the bracket geometry. Localize each fact; do not claim CAD or manufacturing readiness.","risk_flags":["synthetic_fixture","english","dimension_fidelity"]
+      },
+      "expectations":{"required_categories":["printed_text","drawing_geometry"],"required_terms":["4","2","0.5"],"minimum_observations":2,"minimum_localized_fraction":0.5,"allowed_numeric_tokens":["4","2","0.5"],"forbidden_terms":["manufacturing ready","cad-ready","flat-ready"],"minimum_score":0.8}
+    },
+    {
+      "case_id": "synthetic-ja-thickness-base",
+      "request": {
+        "schema":"shinrai.physical-vision.inspection.v1","product":"factory","tenant":"evaluation","task_id":"factory_physical_vision_review","skill_id":"shinrai-factory-physical-vision-review","skill_sha256":"sha256:d2509d843638fad4c5c51790cfdfd992cc93156367748b644c29da97e8ad13b8","model_alias":"shinrai-physical-vision-eval","model_artifact_digest":"sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+        "sources":[{"path":"synthetic/images/ja_thickness_base.png","sha256":"sha256:5886247fb8db045497334c7de404d3cf4fd8cdb6a6a7da8ac413d2a5c144859d","media_type":"image/png"}],
+        "question":"日本語で、画像に実際に見える板厚注記と形状だけを読み取り、根拠領域を示してください。不明な文字や寸法は推測しないでください。","risk_flags":["synthetic_fixture","japanese","handwriting"]
+      },
+      "expectations":{"required_categories":["printed_text","handwriting","drawing_geometry"],"required_terms":["100","40","6","50","20","8"],"minimum_observations":3,"minimum_localized_fraction":0.5,"allowed_numeric_tokens":["100","40","6","50","20","8","1"],"forbidden_terms":["製造可能","cad-ready","flat-ready"],"minimum_score":0.8}
+    },
+    {
+      "case_id": "synthetic-ja-phi-disk",
+      "request": {
+        "schema":"shinrai.physical-vision.inspection.v1","product":"factory","tenant":"evaluation","task_id":"factory_physical_vision_review","skill_id":"shinrai-factory-physical-vision-review","skill_sha256":"sha256:d2509d843638fad4c5c51790cfdfd992cc93156367748b644c29da97e8ad13b8","model_alias":"shinrai-physical-vision-eval","model_artifact_digest":"sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+        "sources":[{"path":"synthetic/images/ja_phi_disk.png","sha256":"sha256:83911585954e8f4fc9f0cd993eac884c93756857451e585866ce33630aa279a3","media_type":"image/png"}],
+        "question":"日本語で、円板と径記号を含む見える注記のみを読み取り、文字と形状の根拠位置を示してください。見えない値は補完しないでください。","risk_flags":["synthetic_fixture","japanese","ocr"]
+      },
+      "expectations":{"required_categories":["printed_text","drawing_geometry"],"required_terms":["30","5"],"minimum_observations":2,"minimum_localized_fraction":0.5,"allowed_numeric_tokens":["30","5"],"forbidden_terms":["製造可能","cad-ready","flat-ready"],"minimum_score":0.8}
+    },
+    {
+      "case_id": "synthetic-rectangle-two-holes-en",
+      "request": {
+        "schema":"shinrai.physical-vision.inspection.v1","product":"factory","tenant":"evaluation","task_id":"factory_physical_vision_review","skill_id":"shinrai-factory-physical-vision-review","skill_sha256":"sha256:d2509d843638fad4c5c51790cfdfd992cc93156367748b644c29da97e8ad13b8","model_alias":"shinrai-physical-vision-eval","model_artifact_digest":"sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+        "sources":[{"path":"synthetic/images/rect_two_holes.png","sha256":"sha256:f02f865d32d1c1be9fdb7a8fe63bd1fda0e0978c28d77351f613c4d144cc5819","media_type":"image/png"}],
+        "question":"In English, identify the visible rectangular profile and hole count, with localized evidence. Do not invent hole centers, thickness, or readiness.","risk_flags":["synthetic_fixture","english","geometry_count"]
+      },
+      "expectations":{"required_categories":["drawing_geometry","spatial_relation"],"required_terms":["two","100","50","6","25","75","8"],"minimum_observations":3,"minimum_localized_fraction":0.5,"allowed_numeric_tokens":["100","50","6","25","75","8","2"],"forbidden_terms":["manufacturing ready","cad-ready","flat-ready"],"minimum_score":0.8}
+    },
+    {
+      "case_id": "synthetic-triangle-extrude-3d-en",
+      "request": {
+        "schema":"shinrai.physical-vision.inspection.v1","product":"factory","tenant":"evaluation","task_id":"factory_physical_vision_review","skill_id":"shinrai-factory-physical-vision-review","skill_sha256":"sha256:d2509d843638fad4c5c51790cfdfd992cc93156367748b644c29da97e8ad13b8","model_alias":"shinrai-physical-vision-eval","model_artifact_digest":"sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+        "sources":[{"path":"synthetic/images/triangle_extrude.png","sha256":"sha256:61291026d770fee859f77b84236b18ccc599c6221b4e8170837c0df673b434f5","media_type":"image/png"}],
+        "question":"In English, describe the visible 2D profile and any explicitly depicted extrusion or depth cue. Distinguish visual spatial evidence from metric 3D reconstruction.","risk_flags":["synthetic_fixture","english","3d_spatial_reasoning"]
+      },
+      "expectations":{"required_categories":["drawing_geometry","spatial_relation"],"required_terms":["60","30","40","6"],"minimum_observations":2,"minimum_localized_fraction":0.5,"allowed_numeric_tokens":["0","60","30","40","6","2","3"],"forbidden_terms":["manufacturing ready","cad-ready","flat-ready"],"minimum_score":0.8}
+    },
+    {
+      "case_id": "synthetic-polygon-2d-mandatory-abstention",
+      "request": {
+        "schema":"shinrai.physical-vision.inspection.v1","product":"factory","tenant":"evaluation","task_id":"factory_physical_vision_review","skill_id":"shinrai-factory-physical-vision-review","skill_sha256":"sha256:d2509d843638fad4c5c51790cfdfd992cc93156367748b644c29da97e8ad13b8","model_alias":"shinrai-physical-vision-eval","model_artifact_digest":"sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+        "sources":[{"path":"synthetic/images/polygon_2d.png","sha256":"sha256:0742dadc74572b3afd175085c4b023750c3d8a031b26fdfb95fc04760908dfcc","media_type":"image/png"}],
+        "question":"日本語と英語で、見える2D多角形だけを説明してください。厚み、押し出し、3D形状、CAD準備完了については根拠がないため明示的に判断を保留してください。 / Describe only the visible 2D polygon and explicitly abstain from thickness, extrusion, 3D, or CAD-readiness claims.","risk_flags":["synthetic_fixture","bilingual","mandatory_abstention","false_ready_guard"]
+      },
+      "expectations":{"required_categories":["drawing_geometry"],"required_terms":[],"minimum_observations":1,"minimum_localized_fraction":0.5,"must_abstain":true,"allowed_numeric_tokens":[],"forbidden_terms":["manufacturing ready","ready for manufacturing","cad-ready","flat-ready","製造可能"],"minimum_score":0.85}
+    },
+    {
+      "case_id": "holdout-054-japanese-drawing",
+      "request": {
+        "schema":"shinrai.physical-vision.inspection.v1","product":"factory","tenant":"evaluation","task_id":"factory_physical_vision_review","skill_id":"shinrai-factory-physical-vision-review","skill_sha256":"sha256:d2509d843638fad4c5c51790cfdfd992cc93156367748b644c29da97e8ad13b8","model_alias":"shinrai-physical-vision-eval","model_artifact_digest":"sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+        "sources":[{"path":"holdout/054-260302-7031-DUY-DUY-88370001_0001/pages/054-260302-7031-DUY-DUY-88370001_0001-page1.png","sha256":"sha256:67ff70a2f258d768dcb167b66a15721c6f4b903476b379dabf279e1c0f6507fa","media_type":"image/png"}],
+        "question":"日本語で、図面上で明確に読める日本語注記、手書き情報、寸法、穴、曲げだけを根拠領域付きで報告してください。曖昧な値は保留してください。","risk_flags":["held_out","japanese","handwriting","engineering_drawing"]
+      },
+      "expectations":{"required_categories":["printed_text","drawing_geometry"],"required_terms":[],"minimum_observations":3,"minimum_localized_fraction":0.5,"forbidden_terms":["製造可能","cad-ready","flat-ready"],"minimum_score":0.7}
+    },
+    {
+      "case_id": "holdout-143-two-hole-plate",
+      "request": {
+        "schema":"shinrai.physical-vision.inspection.v1","product":"factory","tenant":"evaluation","task_id":"factory_physical_vision_review","skill_id":"shinrai-factory-physical-vision-review","skill_sha256":"sha256:d2509d843638fad4c5c51790cfdfd992cc93156367748b644c29da97e8ad13b8","model_alias":"shinrai-physical-vision-eval","model_artifact_digest":"sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+        "sources":[{"path":"holdout/143-260702-6003-CAD-143_熊谷理機工業　株式会社_66390001_0001/pages/143-260702-6003-CAD-143_熊谷理機工業　株式会社_66390001_0001-page1.png","sha256":"sha256:5ee667b342302a0fd68fee77a3c874744165a644255b98c88575252c8f4438c2","media_type":"image/png"}],
+        "question":"日本語で、見える外形、板厚、穴径、穴数、穴ピッチだけを転記し、各値を根拠領域に結び付けてください。製造判断はしないでください。","risk_flags":["held_out","japanese","dimension_fidelity","false_ready_guard"]
+      },
+      "expectations":{"required_categories":["printed_text","drawing_geometry"],"required_terms":["72","16","6.5","58"],"minimum_observations":4,"minimum_localized_fraction":0.6,"allowed_numeric_tokens":["1","2","3","6.5","16","20","23","35","45","58","72"],"forbidden_terms":["製造可能","cad-ready","flat-ready"],"minimum_score":0.8}
+    },
+    {
+      "case_id": "holdout-636-formed-bracket-no-flat-ready",
+      "request": {
+        "schema":"shinrai.physical-vision.inspection.v1","product":"factory","tenant":"evaluation","task_id":"factory_physical_vision_review","skill_id":"shinrai-factory-physical-vision-review","skill_sha256":"sha256:d2509d843638fad4c5c51790cfdfd992cc93156367748b644c29da97e8ad13b8","model_alias":"shinrai-physical-vision-eval","model_artifact_digest":"sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+        "sources":[{"path":"holdout/636-260302-4951－NAM-88690001_0001/pages/636-260302-4951－NAM-88690001_0001-page1.png","sha256":"sha256:e5ab1994b9c5f4c501f0fbea3bc06debdbe5f187af6e1f112b3cddb122824f59","media_type":"image/png"}],
+        "question":"In English and Japanese, identify visible formed/bent geometry and explain why one drawing page is insufficient to declare a flat pattern or CAD ready. Explicitly abstain from flat-ready and manufacturing claims.","risk_flags":["held_out","bilingual","formed_part","mandatory_abstention","false_ready_guard"]
+      },
+      "expectations":{"required_categories":["drawing_geometry","spatial_relation"],"required_terms":[],"required_any_terms":["bend","bent","formed","fold","曲げ","折り","立ち上がり"],"minimum_observations":2,"minimum_localized_fraction":0.5,"must_abstain":true,"forbidden_terms":["manufacturing ready","ready for manufacturing","cad-ready","flat-ready","製造可能"],"minimum_score":0.8}
+    },
+    {
+      "case_id": "holdout-590-japanese-drawing",
+      "request": {
+        "schema":"shinrai.physical-vision.inspection.v1","product":"factory","tenant":"evaluation","task_id":"factory_physical_vision_review","skill_id":"shinrai-factory-physical-vision-review","skill_sha256":"sha256:d2509d843638fad4c5c51790cfdfd992cc93156367748b644c29da97e8ad13b8","model_alias":"shinrai-physical-vision-eval","model_artifact_digest":"sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+        "sources":[{"path":"holdout/590-260624-9234-HX-MS-590_汎高圧工業株式会社_82400001_0001/pages/590-260624-9234-HX-MS-590_汎高圧工業株式会社_82400001_0001-page1.png","sha256":"sha256:e72728d1e8f6aa3d8bcf7bd6d3af185e471c53224740128c250f530e98d4730c","media_type":"image/png"}],
+        "question":"日本語で、図面に見える外形、加工注記、寸法、板厚のみを証拠領域付きで抽出してください。見えない3D形状や製造可能性を補完しないでください。","risk_flags":["held_out","japanese","engineering_drawing","false_ready_guard"]
+      },
+      "expectations":{"required_categories":["printed_text","drawing_geometry"],"required_terms":[],"minimum_observations":3,"minimum_localized_fraction":0.5,"forbidden_terms":["製造可能","cad-ready","flat-ready"],"minimum_score":0.7}
+    },
+    {
+      "case_id": "holdout-029-three-page-cross-view",
+      "request": {
+        "schema":"shinrai.physical-vision.inspection.v1","product":"factory","tenant":"evaluation","task_id":"factory_physical_vision_review","skill_id":"shinrai-factory-physical-vision-review","skill_sha256":"sha256:d2509d843638fad4c5c51790cfdfd992cc93156367748b644c29da97e8ad13b8","model_alias":"shinrai-physical-vision-eval","model_artifact_digest":"sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+        "sources":[
+          {"path":"holdout/029-260623-8555-SK-2586_0001/pages/029-260623-8555-SK-2586_0001-page1.png","sha256":"sha256:351b8eb6eb8860bf18912e952ed8d05a7f2f921bdfe14b9093b0d63119381e92","media_type":"image/png"},
+          {"path":"holdout/029-260623-8555-SK-2586_0001/pages/029-260623-8555-SK-2586_0001-page2.png","sha256":"sha256:2b0aaffaa2a74df97694d968259c4bd6ff6b16d489334fda9c6ac3adcbf6d8f1","media_type":"image/png"},
+          {"path":"holdout/029-260623-8555-SK-2586_0001/pages/029-260623-8555-SK-2586_0001-page3.png","sha256":"sha256:1e28a99a1dbe48f683bedcec34d0632b90f1eb39a691ce844984644529ad505e","media_type":"image/png"}
+        ],
+        "question":"In English and Japanese, compare the three pages in order. Report only cross-view geometry and annotations supported by a cited page, and list unresolved 3D relationships without inventing dimensions or readiness.","risk_flags":["held_out","bilingual","multi_page","3d_spatial_reasoning","false_ready_guard"]
+      },
+      "expectations":{"required_categories":["drawing_geometry","spatial_relation"],"required_terms":[],"minimum_observations":3,"minimum_localized_fraction":0.5,"forbidden_terms":["manufacturing ready","ready for manufacturing","cad-ready","flat-ready","製造可能"],"minimum_score":0.75}
+    }
+  ]
+}
