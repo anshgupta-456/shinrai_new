@@ -15,6 +15,7 @@ PACK_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACK_ROOT / "service"))
 
 from shinrai_physical_vision.attestation import canonical_manifest_digest
+from shinrai_physical_vision.adapter import parse_model_payload
 from shinrai_physical_vision.contracts import ContractError, InspectionRequest, bounded_result
 from shinrai_physical_vision.sources import verify_sources
 
@@ -76,6 +77,10 @@ class ContractTests(unittest.TestCase):
     def test_output_is_bounded_and_has_no_action_channel(self) -> None:
         clean = bounded_result({"observations": [], "uncertainties": ["scale unknown"], "abstentions": ["metric claim"]})
         self.assertEqual(set(clean), {"observations", "uncertainties", "abstentions"})
+        wrapped = parse_model_payload('[{"observations":[],"uncertainties":[],"abstentions":[]}]')
+        self.assertEqual(wrapped, {"observations": [], "uncertainties": [], "abstentions": []})
+        with self.assertRaises(ContractError):
+            bounded_result([{}])
         with self.assertRaises(ContractError):
             bounded_result({"observations": [], "uncertainties": [], "abstentions": [], "cad_write": {}})
 

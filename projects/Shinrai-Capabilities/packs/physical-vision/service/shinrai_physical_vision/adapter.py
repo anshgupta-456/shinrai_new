@@ -14,6 +14,19 @@ approvals, exports, releases, machine/robot controls, manufacturing parameters, 
 use normalized x,y,width,height. State uncertainty and abstain when geometry, text, handwriting, or scale is ambiguous."""
 
 
+def parse_model_payload(text: str) -> dict[str, Any]:
+    """Canonicalize one harmless wrapper while keeping the tool schema strict."""
+    if text.startswith("```json") and text.endswith("```"):
+        text = text[7:-3].strip()
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise ContractError("model did not return the required JSON object") from exc
+    if isinstance(payload, list) and len(payload) == 1 and isinstance(payload[0], dict):
+        payload = payload[0]
+    return bounded_result(payload)
+
+
 class Cosmos3EdgeAdapter:
     def __init__(self, model_path: Path, max_new_tokens: int = 2048) -> None:
         self.model_path = model_path
@@ -65,10 +78,4 @@ class Cosmos3EdgeAdapter:
             skip_special_tokens=True,
             clean_up_tokenization_spaces=False,
         ).strip()
-        if text.startswith("```json") and text.endswith("```"):
-            text = text[7:-3].strip()
-        try:
-            payload = json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise ContractError("model did not return the required JSON object") from exc
-        return bounded_result(payload)
+        return parse_model_payload(text)

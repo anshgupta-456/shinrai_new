@@ -149,6 +149,8 @@ class InspectionRequest:
 
 
 def bounded_result(payload: Mapping[str, Any]) -> dict[str, Any]:
+    if not isinstance(payload, Mapping):
+        raise ContractError("model result must be an object")
     allowed = {"observations", "uncertainties", "abstentions"}
     if set(payload) - allowed:
         raise ContractError("model result contains undeclared fields")
