@@ -466,7 +466,7 @@ fi
         "factory_auto_continuation" \
         "Interactive 3D CAD" \
         "Prepare 3D CAD request" \
-        "Drawing to verified 3D CAD" \
+        "Drawing to source-verified 3D CAD" \
         "Start guided CAD pipeline" \
         "Review and confirm source evidence" \
         "Source + kernel verified" \
