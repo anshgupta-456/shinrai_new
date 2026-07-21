@@ -1029,9 +1029,9 @@
 +                  projectId={project.id}
 +                  sourceOrigin={(() => {
 +                    const messageId = (project.metadata as Record<string, unknown> | undefined)?.mailMessageId;
-+                    return typeof messageId === 'string'
-+                      ? (messageId.startsWith('corpus-') ? 'corpus' : 'email')
-+                      : 'upload';
++                    return typeof messageId !== 'string' || messageId.startsWith('upload-')
++                      ? 'upload'
++                      : (messageId.startsWith('corpus-') ? 'corpus' : 'email');
 +                  })()}
 +                  onOpenFile={requestOpenFile}
 +                  onGenerated={refreshProjectFiles}

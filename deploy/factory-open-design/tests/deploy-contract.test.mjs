@@ -649,6 +649,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(guidedCadPipelinePatch, /od:auto-send-first:/u);
   assert.match(guidedCadPipelinePatch, /Drawing to verified 3D CAD/u);
   assert.match(guidedCadPipelinePatch, /Review drawing with Shinrai Build/u);
+  assert.match(guidedCadPipelinePatch, /messageId\.startsWith\('upload-'\)[\s\S]*\? 'upload'/u);
   assert.match(guidedCadPipelinePatch, /FactoryCadViewer\.test\.ts/u);
   assert.match(guidedCadPipelinePatch, /ChatPane\.conversation-title\.test\.tsx/u);
   assert.equal(textToCadProvenance.version, "0.3.9");
