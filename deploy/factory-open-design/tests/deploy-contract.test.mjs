@@ -694,7 +694,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0045-factory-guided-cad-pipeline\.patch/u);
   assert.match(deployScript, /0046-factory-semantic-cad-gate\.patch/u);
   assert.match(deployScript, /Prepare 3D CAD request/u);
-  assert.match(deployScript, /Drawing to verified 3D CAD/u);
+  assert.match(deployScript, /Drawing to source-verified 3D CAD/u);
   assert.match(deployScript, /Start guided CAD pipeline/u);
   assert.match(deployScript, /docker run --rm --network none --read-only/u);
   assert.match(deployScript, /validation\["mode"\] == "read_only_step_round_trip"/u);
@@ -957,8 +957,14 @@ test("Factory CAD artifact integrity uses an independent root-only FD handoff", 
   assert.match(deployScript, /NODE_OPTIONS=--require=\/must-not-load-before-fd3\.cjs/u);
   assert.match(deployScript, /hostile NODE_OPTIONS executed before the Factory entrypoint rejected it/u);
   assert.match(deployScript, /verify_factory_cad_preload_in_disposable_container/u);
+  assert.match(deployScript, /consumed CAD authority remains reachable through an open descriptor/u);
+  assert.doesNotMatch(deployScript, /assert\.throws\(\(\) => fstatSync\(3\)\)/u);
+  assert.doesNotMatch(deployScript, /Drawing to verified 3D CAD/u);
+  assert.equal((deployScript.match(/Drawing to source-verified 3D CAD/gu) || []).length, 2);
+  assert.match(deployScript, /printf '%s\\n' "\$result" >&2[\s\S]*disposable Factory CAD preload did not consume/u);
   assert.match(deployScript, /--network none --read-only --tmpfs \/tmp --cap-drop ALL[\s\S]*--cap-add SETUID --cap-add SETGID/u);
   assert.match(deployScript, /for mode in raw hex base64/u);
+  assert.match(deployScript, /od -An -v -tx1/u);
   assert.match(deployScript, /must be distinct from executor authentication/u);
   assert.doesNotMatch(deployScript, /case "\$name" in su-exec\|/u);
   assert.doesNotMatch(
