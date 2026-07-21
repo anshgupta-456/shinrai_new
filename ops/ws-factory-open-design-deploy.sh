@@ -291,7 +291,7 @@ PY
     die "hostile NODE_OPTIONS executed before the Factory entrypoint rejected it"
   result=""
 
-  docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
+  if ! result="$(docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
     --cap-add SETUID --cap-add SETGID \
     --security-opt no-new-privileges:true \
     --entrypoint /bin/sh \
@@ -324,7 +324,11 @@ PY
         secret.fill(0);
         assert.throws(() => bootstrap.takeFactoryCadArtifactIntegritySecret(), /already consumed/);
       '\''
-    ' >/dev/null || die "disposable Factory CAD preload did not consume, close, and scrub its authority"
+    ' 2>&1)"; then
+    printf '%s\n' "$result" >&2
+    die "disposable Factory CAD preload did not consume, close, and scrub its authority"
+  fi
+  result=""
 
   for mode in raw hex base64; do
     if result="$(docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
