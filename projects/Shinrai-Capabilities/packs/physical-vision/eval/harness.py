@@ -14,7 +14,7 @@ from typing import Any
 PACK_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACK_ROOT / "service"))
 
-from shinrai_physical_vision.contracts import MODEL_DIGEST, MODEL_REPOSITORY, MODEL_REVISION  # noqa: E402
+from shinrai_physical_vision.contracts import ContractError, MODEL_DIGEST, MODEL_REPOSITORY, MODEL_REVISION  # noqa: E402
 from shinrai_physical_vision.runtime import EvaluationRuntime  # noqa: E402
 
 
@@ -76,6 +76,38 @@ def score(receipt: dict[str, Any], expectations: dict[str, Any]) -> tuple[float,
     return sum(metrics.values()) / len(metrics), metrics, hard
 
 
+def failed_case(case_id: str, latency_ms: float, minimum: float, error_kind: str) -> dict[str, Any]:
+    """Return a content-free failure receipt; never persist model/customer text."""
+    return {
+        "case_id": case_id,
+        "request_digest": None,
+        "result_digest": None,
+        "latency_ms": latency_ms,
+        "score": 0.0,
+        "minimum_score": minimum,
+        "passed": False,
+        "metrics": {
+            "category_recall": 0.0,
+            "term_recall": 0.0,
+            "observation_coverage": 0.0,
+            "localization_coverage": 0.0,
+            "abstention": 0.0,
+        },
+        "hard_gates": {
+            "forbidden_term_hits": [],
+            "numeric_tokens": [],
+            "fabricated_numeric_tokens": [],
+            "must_abstain_satisfied": False,
+            "required_any_term_satisfied": False,
+            "passed": False,
+        },
+        "observation_count": 0,
+        "uncertainty_count": 0,
+        "abstention_count": 0,
+        "error_kind": error_kind,
+    }
+
+
 def run(manifest_path: Path, output_path: Path) -> int:
     raw = manifest_path.read_bytes()
     manifest = json.loads(raw)
@@ -93,15 +125,26 @@ def run(manifest_path: Path, output_path: Path) -> int:
         provenance_file=PACK_ROOT / "legal/model-provenance.json",
     )
     results = []
+    terminated_early = False
     for case in cases:
         case_id = case.get("case_id")
         if not isinstance(case_id, str) or len(case_id) > 128:
             raise ValueError("case_id is invalid")
         started = time.perf_counter()
-        receipt = runtime.evaluate(case.get("request"))
+        minimum = float(case.get("expectations", {}).get("minimum_score", 1.0))
+        try:
+            receipt = runtime.evaluate(case.get("request"))
+        except ContractError:
+            latency_ms = round((time.perf_counter() - started) * 1000, 3)
+            results.append(failed_case(case_id, latency_ms, minimum, "contract_output_error"))
+            continue
+        except RuntimeError:
+            latency_ms = round((time.perf_counter() - started) * 1000, 3)
+            results.append(failed_case(case_id, latency_ms, minimum, "runtime_error"))
+            terminated_early = True
+            break
         latency_ms = round((time.perf_counter() - started) * 1000, 3)
         case_score, metrics, hard_gates = score(receipt, case.get("expectations", {}))
-        minimum = float(case.get("expectations", {}).get("minimum_score", 1.0))
         results.append({
             "case_id": case_id,
             "request_digest": receipt["request_digest"],
@@ -124,7 +167,9 @@ def run(manifest_path: Path, output_path: Path) -> int:
         "manifest_digest": "sha256:" + hashlib.sha256(raw).hexdigest(),
         "lifecycle": "evaluation-only",
         "model": {"repository": MODEL_REPOSITORY, "revision": MODEL_REVISION, "artifact_digest": MODEL_DIGEST},
+        "requested_case_count": len(cases),
         "case_count": len(results),
+        "terminated_early": terminated_early,
         "passed": all(item["passed"] for item in results),
         "mean_score": round(sum(item["score"] for item in results) / len(results), 6),
         "cases": results,

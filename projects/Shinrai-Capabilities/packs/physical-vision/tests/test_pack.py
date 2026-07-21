@@ -81,6 +81,17 @@ class ContractTests(unittest.TestCase):
 
 
 class ManifestTests(unittest.TestCase):
+    def test_evaluation_failures_are_content_free_and_fail_closed(self) -> None:
+        spec = importlib.util.spec_from_file_location("physical_vision_harness", PACK_ROOT / "eval/harness.py")
+        module = importlib.util.module_from_spec(spec)
+        assert spec and spec.loader
+        spec.loader.exec_module(module)
+        receipt = module.failed_case("case", 12.5, 0.8, "contract_output_error")
+        self.assertFalse(receipt["passed"])
+        self.assertFalse(receipt["hard_gates"]["passed"])
+        self.assertIsNone(receipt["request_digest"])
+        self.assertNotIn("message", receipt)
+
     def test_full_model_inventory_digest(self) -> None:
         provenance = json.loads((PACK_ROOT / "legal/model-provenance.json").read_text())
         self.assertEqual(len(provenance["snapshot"]["files"]), 54)
