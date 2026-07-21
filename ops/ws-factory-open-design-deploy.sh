@@ -578,8 +578,10 @@ NODE
 )"
 [[ -f "$MAIL_INTAKE_DIR/Dockerfile" ]] || die "Factory mail intake image is missing"
 [[ -f "$MAIL_INTAKE_TEST" ]] || die "Factory mail intake tests are missing"
-grep -q 'function applyAllState' "$DRAWING_REVIEW_TEMPLATE" || \
-  die "drawing review template is missing deterministic state transitions"
+grep -q 'function reviewIsResolved' "$DRAWING_REVIEW_TEMPLATE" && \
+  grep -q 'async function saveServerReview' "$DRAWING_REVIEW_TEMPLATE" && \
+  ! grep -q 'function applyAllState' "$DRAWING_REVIEW_TEMPLATE" || \
+  die "drawing review template is missing bounded per-row review transitions"
 grep -q 'SHINRAI_REVIEW_DATA_START' "$DRAWING_REVIEW_TEMPLATE" || \
   die "drawing review template is missing the renderer start marker"
 grep -q 'SHINRAI_REVIEW_DATA_END' "$DRAWING_REVIEW_TEMPLATE" || \
@@ -649,8 +651,10 @@ JSON
     --data .factory/review-data.json \
     --output renderer-self-test-drawing-review.html >/dev/null
 )
-grep -q 'function applyAllState' "$renderer_test_dir/renderer-self-test-drawing-review.html" || \
-  die "drawing review renderer removed deterministic state transitions"
+grep -q 'function reviewIsResolved' "$renderer_test_dir/renderer-self-test-drawing-review.html" && \
+  grep -q 'async function saveServerReview' "$renderer_test_dir/renderer-self-test-drawing-review.html" && \
+  ! grep -q 'function applyAllState' "$renderer_test_dir/renderer-self-test-drawing-review.html" || \
+  die "drawing review renderer removed bounded per-row review transitions"
 grep -q '\\u003c' "$renderer_test_dir/renderer-self-test-drawing-review.html" || \
   die "drawing review renderer did not escape inline source text"
 rm -rf "$renderer_test_dir"

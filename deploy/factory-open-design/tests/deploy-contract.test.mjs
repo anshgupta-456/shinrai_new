@@ -287,6 +287,26 @@ test("Factory deploy preflight accepts only the four isolated Factory skills", (
   assert.equal(sourceSkills, expectedSkills);
 });
 
+test("Factory deploy attests bounded per-row drawing-review transitions", () => {
+  const reviewTemplate = readFileSync(
+    join(
+      repoRoot,
+      "deploy",
+      "factory-open-design",
+      "skills",
+      "shinrai-drawing-reconstruction",
+      "assets",
+      "template.html",
+    ),
+    "utf8",
+  );
+  assert.match(reviewTemplate, /function reviewIsResolved/u);
+  assert.match(reviewTemplate, /async function saveServerReview/u);
+  assert.doesNotMatch(reviewTemplate, /function applyAllState/u);
+  assert.match(deployScript, /drawing review template is missing bounded per-row review transitions/u);
+  assert.match(deployScript, /drawing review renderer removed bounded per-row review transitions/u);
+});
+
 test("Factory deploy is bound to the reusable Factory agentic chat profile", () => {
   execFileSync(process.execPath, [agenticProfileTool, "validate", "--root", repoRoot, "--product", "factory"]);
   assert.match(deployScript, /AGENTIC_CHAT_PROFILE_TOOL/u);
