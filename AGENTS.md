@@ -15,6 +15,16 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-07-22 UNLIMITED-OCR 3B EVALUATION REJECTED; PRODUCTION RESTORED.** The isolated,
+> revision-pinned `baidu/Unlimited-OCR` snapshot (`2a06ebf2…`, artifact
+> `sha256:df50435345a968e4603a579aac9a1e2fd7a25d98f6c06f6b83a2c814597d308a`) was staged and run through the
+> sealed 3-repetition Factory-636 OCR suite in a networkless, read-only evaluator. All three runs completed with
+> `strict_output_contract_error` (0/14 fields, 0/3 exact runs), so it is not admitted to any product, route, skill,
+> tool, CAD, approval, or release path. The exact report is
+> `/home/dev/.shinrai/evaluations/document-ocr/unlimited-ocr/20260721T163342Z-311399/report.json`; its restoration
+> receipt confirms Genius, attestation refresh/verify, timer, route/theme, auth, and all journeys passed. The
+> evaluator remains quarantined/evaluation-only; production `shinrai-genius` is unchanged.
+
 > 🟠 **2026-07-21 COSMOS3-EDGE PHYSICAL-VISION EVALUATION REJECTED; PRODUCTION FULLY RESTORED.**
 > NVIDIA Cosmos3-Edge revision `6f58f6b4c91288838e60b6bcb2cc45d997e961de` was staged as a 54-file,
 > 9,198,075,487-byte, hash-attested evaluation artifact with digest
