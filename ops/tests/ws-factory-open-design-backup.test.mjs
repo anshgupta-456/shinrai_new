@@ -215,8 +215,10 @@ test("standalone recovery contract captures authority and CAD store without muta
   assert.match(source, /restored \$role tree contains a file the service cannot read/u);
   assert.match(source, /e2e-inbox\/\*\.pdf/u);
   assert.match(source, /agent-home\/\\\.local\/share\/opencode\/snapshot\/global\//u);
-  assert.match(source, /restored open-design tree contains an unsupported read-only file/u);
-  assert.equal((source.match(/restored open-design tree contains an unsupported read-only file/gu) || []).length, 2);
+  assert.match(source, /\/00-mail\/\[a-f0-9\]\{8\}/u);
+  assert.match(source, /\(original\\\.eml\|message\\\.json\|attachments\/\[\^\/\]\+\)/u);
+  assert.equal((source.match(/contains an unsupported read-only directory/gu) || []).length, 2);
+  assert.equal((source.match(/contains an unsupported read-only file/gu) || []).length, 2);
   assert.doesNotMatch(source, /python3 "\$ORPHAN_TOOL" inspect/u);
   assert.match(source, /mail_snapshot_image="\$\(docker inspect -f '\{\{\.Image\}\}' "\$MAIL_CONTAINER"\)"/u);
   assert.match(source, /docker run --rm[\s\S]*--user "\$mail_uid:\$mail_gid"[\s\S]*--network none[\s\S]*--read-only[\s\S]*--cap-drop ALL[\s\S]*--security-opt no-new-privileges:true[\s\S]*--volume "\$copy_dir\/mail-intake:\/data"[\s\S]*"\$mail_snapshot_image"[\s\S]*--snapshot-copy/u);

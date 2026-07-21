@@ -253,25 +253,38 @@ assert_service_tree_writable() {
     die "restored $role tree contains entries outside service uid $service_uid custody"
   [[ -z "$(find "$tree" -xdev \( -type d -o -type f \) ! -gid "$service_gid" -print -quit)" ]] || \
     die "restored $role tree contains entries outside service gid $service_gid custody"
-  [[ -z "$(find "$tree" -xdev -type d ! -perm -u+rwx -print -quit)" ]] || \
-    die "restored $role tree contains a directory the service cannot read, write, and traverse"
+  while IFS= read -r -d '' readonly_file; do
+    relative_path="${readonly_file#"$tree"/}"
+    mode="$(file_mode "$readonly_file")"
+    if [[ "$role" == "mail" \
+       && "$relative_path" =~ ^workspace/clients/[^/]+/projects/[^/]+/00-mail/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}(/attachments)?$ \
+       && "$mode" == "500" ]]; then
+      continue
+    fi
+    die "restored $role tree contains an unsupported read-only directory"
+  done < <(find "$tree" -xdev -type d ! -perm -u+rwx -print0)
   [[ -z "$(find "$tree" -xdev -type f ! -perm -u+r -print -quit)" ]] || \
     die "restored $role tree contains a file the service cannot read"
   while IFS= read -r -d '' readonly_file; do
-    [[ "$role" == "open-design" ]] || \
-      die "restored $role tree contains an unsupported read-only file"
     relative_path="${readonly_file#"$tree"/}"
     mode="$(file_mode "$readonly_file")"
-    if [[ "$relative_path" == e2e-inbox/*.pdf \
+    if [[ "$role" == "open-design" \
+       && "$relative_path" == e2e-inbox/*.pdf \
        && "${relative_path#e2e-inbox/}" != */* \
        && "$mode" == "400" ]]; then
       continue
     fi
-    if [[ "$relative_path" =~ ^agent-home/\.local/share/opencode/snapshot/global/[a-f0-9]{40}/objects/[a-f0-9]{2}/[a-f0-9]{38}$ \
+    if [[ "$role" == "open-design" \
+       && "$relative_path" =~ ^agent-home/\.local/share/opencode/snapshot/global/[a-f0-9]{40}/objects/[a-f0-9]{2}/[a-f0-9]{38}$ \
        && "$mode" == "444" ]]; then
       continue
     fi
-    die "restored open-design tree contains an unsupported read-only file"
+    if [[ "$role" == "mail" \
+       && "$relative_path" =~ ^workspace/clients/[^/]+/projects/[^/]+/00-mail/[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}/(original\.eml|message\.json|attachments/[^/]+)$ \
+       && "$mode" == "400" ]]; then
+      continue
+    fi
+    die "restored $role tree contains an unsupported read-only file"
   done < <(find "$tree" -xdev -type f ! -perm -u+w -print0)
 }
 
