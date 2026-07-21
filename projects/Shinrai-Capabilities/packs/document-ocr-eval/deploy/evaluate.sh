@@ -50,8 +50,6 @@ vllm serve "$MODEL_ROOT" \
   --no-enable-prefix-caching \
   --mm-processor-cache-gb 0 \
   --generation-config vllm \
-  --disable-log-requests \
-  --disable-log-stats \
   --host 127.0.0.1 \
   --port 8080 >"$SERVER_LOG" 2>&1 &
 server_pid=$!

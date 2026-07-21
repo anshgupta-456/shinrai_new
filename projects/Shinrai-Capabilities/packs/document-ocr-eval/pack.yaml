@@ -50,11 +50,11 @@
       "entrypoint": ["/opt/shinrai/deploy/entrypoint.sh"],
       "evaluation_entrypoint": ["/opt/shinrai/deploy/evaluate.sh", "--manifest", "/evaluation/cases.json", "--output", "/results/report.json"],
       "source_digest_algorithm": "sha256 of compact sorted-key JSON {files:[{path,size,sha256}]} over deploy,eval,legal,policy regular files sorted by path, excluding __pycache__",
-      "source_build_digest": "sha256:75bf2965606aa4c257a50daa4a0a382da06a4135e44696a7e63e75ac6394e67e",
-      "digest": "source-sha256:75bf2965606aa4c257a50daa4a0a382da06a4135e44696a7e63e75ac6394e67e",
+      "source_build_digest": "sha256:1d8f370eb1a571a763b75dd9c7e799037c96c25a5a6fa62bec14d8dd69430d6c",
+      "digest": "source-sha256:1d8f370eb1a571a763b75dd9c7e799037c96c25a5a6fa62bec14d8dd69430d6c",
       "digest_kind": "source-build",
-      "deterministic_local_tag": "shinrai/document-ocr-evaluator:75bf2965606aa4c257a50daa4a0a382da06a4135e44696a7e63e75ac6394e67e",
-      "required_label": "org.shinrai.source-build-digest=sha256:75bf2965606aa4c257a50daa4a0a382da06a4135e44696a7e63e75ac6394e67e",
+      "deterministic_local_tag": "shinrai/document-ocr-evaluator:1d8f370eb1a571a763b75dd9c7e799037c96c25a5a6fa62bec14d8dd69430d6c",
+      "required_label": "org.shinrai.source-build-digest=sha256:1d8f370eb1a571a763b75dd9c7e799037c96c25a5a6fa62bec14d8dd69430d6c",
       "runtime_image_digest": null,
       "runtime_image_digest_required_for_promotion": true
     }
