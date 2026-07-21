@@ -83,8 +83,10 @@ test("canonical routing is explicit and active-product routing never grants auth
     assert.match(edge, new RegExp(`__Host-shinrai_active_product=${product}`, "u"));
   }
   assert.match(edge, /@factory path \/factory \/factory\/\*[\s\S]*handle @factory \{[\s\S]*shinrai-factory-edition:7457/u);
-  assert.match(edge, /@factory_api_root path \/api\/factory[\s\S]*rewrite \* \/factory\/api\/[\s\S]*shinrai-factory-edition:7457/u);
-  assert.match(edge, /@factory_api path \/api\/factory\/\*[\s\S]*uri replace \/api\/factory \/factory\/api[\s\S]*shinrai-factory-edition:7457/u);
+  assert.match(edge, /@factory_approvals_api path \/api\/factory\/approvals \/api\/factory\/approvals\/\*[\s\S]*uri replace \/api\/factory \/factory\/api[\s\S]*shinrai-factory-edition:7457/u);
+  assert.match(edge, /@factory_api_root path \/api\/factory[\s\S]*rewrite \* \/factory\/api\/factory[\s\S]*shinrai-factory-edition:7457/u);
+  assert.match(edge, /@factory_api path \/api\/factory\/\*[\s\S]*uri replace \/api\/factory \/factory\/api\/factory[\s\S]*shinrai-factory-edition:7457/u);
+  assert.ok(edge.indexOf("handle @factory_approvals_api") < edge.indexOf("handle @factory_api"), "approval projection must precede the native Factory API wildcard");
   assert.match(edge, /handle @factory_active \{[\s\S]*shinrai-factory-edition:7457/u);
   assert.match(edge, /__Host-shinrai_active_product=factory/u);
   for (const product of ["corporate", "education", "factory"]) assert.doesNotMatch(edge, new RegExp(`/${product}\\*`, "u"));

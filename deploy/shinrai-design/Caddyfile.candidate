@@ -82,14 +82,25 @@
 		handle @factory {
 			reverse_proxy shinrai-factory-edition:7457
 		}
+		# Factory Approvals is the one /api/factory projection owned by the
+		# platform signer. Keep its established /factory/api/approvals path so
+		# the Factory edge can intercept it before the native application.
+		@factory_approvals_api path /api/factory/approvals /api/factory/approvals/*
+		handle @factory_approvals_api {
+			uri replace /api/factory /factory/api
+			reverse_proxy shinrai-factory-edition:7457
+		}
+		# Native Factory services register the canonical /api/factory namespace.
+		# Preserve that product segment across the umbrella and Factory edges;
+		# the latter strips only the outer /factory mount prefix.
 		@factory_api_root path /api/factory
 		handle @factory_api_root {
-			rewrite * /factory/api/
+			rewrite * /factory/api/factory
 			reverse_proxy shinrai-factory-edition:7457
 		}
 		@factory_api path /api/factory/*
 		handle @factory_api {
-			uri replace /api/factory /factory/api
+			uri replace /api/factory /factory/api/factory
 			reverse_proxy shinrai-factory-edition:7457
 		}
 
