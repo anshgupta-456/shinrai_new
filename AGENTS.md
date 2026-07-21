@@ -15,6 +15,22 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-07-21 COSMOS3-EDGE PHYSICAL-VISION EVALUATION REJECTED; PRODUCTION FULLY RESTORED.**
+> NVIDIA Cosmos3-Edge revision `6f58f6b4c91288838e60b6bcb2cc45d997e961de` was staged as a 54-file,
+> 9,198,075,487-byte, hash-attested evaluation artifact with digest
+> `sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f`. The pinned BF16
+> Transformers reasoner loaded and executed on the WS RTX 6000 Ada, but the sealed 11-case EN/JA, handwriting-style,
+> hand-drawn, multi-page, spatial-3D, and mandatory-abstention suite rejected every result at the source-linked reviewer
+> contract: **0/11 passed**, all with content-free `contract_output_error`. This does not establish that the upstream
+> model lacks native vision ability; it proves the exact release is not plug-and-play safe for Shinrai's auditable agent
+> boundary, so it remains an unadmitted, evaluation-only Physical Vision pack with no Factory route, skill, agent, tool,
+> CAD, approval, export, release, or machine-control authority. Canonical report:
+> `/home/dev/.shinrai/evaluations/physical-vision/cosmos3-edge/20260721T060623Z-2567464/report.json`, SHA-256
+> `f27439c94345675fa7a7812c7f08327f99c89b07523a322cb438cee720d797e4`. The evaluator wrapper now distinguishes a
+> completed promotion rejection from an interrupted run. Deterministic pack/operations gates pass; production
+> `shinrai-genius`, embedding, reranking, signed attestation timer, every public route/theme gate, real Corporate and
+> Education Shinrai Build ACP probes, and all three product journeys were restored and passed. Factory was unchanged.
+
 > 🟠 **2026-07-20 PRODUCT-SEPARATED DEMO AUTH BUILT; WS ACCEPTANCE IN PROGRESS.**
 > The common demo credential now uses parity without credential-store sharing. The platform gateway retains launcher
 > membership/session metadata only; usable, independently salted password hashes and synchronized revocation versions

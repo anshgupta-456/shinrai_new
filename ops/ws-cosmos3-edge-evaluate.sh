@@ -316,6 +316,7 @@ docker stop --time 30 llm-genius >/dev/null
 
 EVALUATOR_STARTED=1
 EVALUATION_STATE="running"
+evaluation_status=0
 docker run --rm --pull never \
   --name "$container_name" \
   --gpus all \
@@ -339,8 +340,15 @@ docker run --rm --pull never \
   --entrypoint /opt/shinrai/deploy/evaluate.sh \
   "$image_ref" \
   --manifest /evaluation/cases.json \
-  --output /results/report.json
+  --output /results/report.json || evaluation_status=$?
 EVALUATOR_STARTED=0
+
+# Exit 2 is the evaluator's deliberate, content-safe "promotion rejected"
+# result. It is a completed benchmark, not an infrastructure interruption.
+# Every other non-zero status remains an execution failure and must not be
+# reclassified merely because a partial report happens to exist.
+[[ "$evaluation_status" == "0" || "$evaluation_status" == "2" ]] \
+  || die "sealed evaluator failed before completing the benchmark (status $evaluation_status)"
 
 [[ -f "$report" && ! -L "$report" ]] || die "evaluator did not produce a regular report"
 jq -e \
@@ -354,4 +362,8 @@ jq -e \
     and (.cases | type == "array" and length > 0)
   ' "$report" >/dev/null || die "evaluation report does not bind the admitted model and cases"
 EVALUATION_STATE="completed"
-log "offline evaluation completed; restoring production before returning: $report"
+if [[ "$evaluation_status" == "2" ]]; then
+  log "offline evaluation completed with promotion rejected; restoring production before returning: $report"
+  exit 2
+fi
+log "offline evaluation completed with promotion gates passed; restoring production before returning: $report"

@@ -206,6 +206,7 @@ case "${1:-}" in
       --arg digest "$FAKE_ARTIFACT_DIGEST" '
         {schema:"shinrai.physical-vision.evaluation-report.v1",model:{repository:$model_id,revision:$revision,artifact_digest:$digest},cases:[{id:"fixture",passed:true}]}
       ' >"$result_root/report.json"
+    if [[ "${FAKE_EVAL_REJECT:-0}" == "1" ]]; then exit 2; fi
     ;;
   *) exit 2 ;;
 esac
@@ -315,6 +316,26 @@ for expected in switch-product attestation-refresh attestation-verify timer-star
 done
 [[ "$(cat "$DOCKER_STATE")" == "running" ]] || fail "production model was not restored"
 [[ "$(cat "$TIMER_STATE")" == "active" ]] || fail "attestation timer was not restored"
+successful_receipt="$(find "$RESULTS" -mindepth 2 -maxdepth 2 -name production-restoration.json -type f | sort | tail -n 1)"
+jq -e '.result == "restored" and .evaluation_state == "completed"' "$successful_receipt" >/dev/null \
+  || fail "successful benchmark was not recorded as completed and restored"
+
+# A well-formed report that fails promotion gates is still a completed
+# benchmark. The wrapper must return the evaluator's rejection status only
+# after validating the report and traversing the full restoration chain.
+: >"$ACTION_LOG"
+: >"$DOCKER_LOG"
+if FAKE_EVAL_REJECT=1 run_evaluator >/dev/null 2>&1; then
+  fail "promotion-rejected evaluator unexpectedly succeeded"
+fi
+for expected in switch-product attestation-refresh attestation-verify timer-start smoke-route-theme smoke-auth smoke-journey; do
+  assert_contains "$ACTION_LOG" "$expected"
+done
+rejected_receipt="$(find "$RESULTS" -mindepth 2 -maxdepth 2 -name production-restoration.json -type f | sort | tail -n 1)"
+jq -e '.result == "restored" and .evaluation_state == "completed"' "$rejected_receipt" >/dev/null \
+  || fail "promotion-rejected benchmark was not recorded as completed and restored"
+[[ "$(cat "$DOCKER_STATE")" == "running" ]] || fail "rejection path did not restore production"
+[[ "$(cat "$TIMER_STATE")" == "active" ]] || fail "rejection path did not restart timer"
 
 # Failure in the sealed evaluator must still traverse the same restoration
 # chain and leave production running.
