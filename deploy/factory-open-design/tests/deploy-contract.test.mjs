@@ -305,6 +305,10 @@ test("Factory deploy attests bounded per-row drawing-review transitions", () => 
   assert.doesNotMatch(reviewTemplate, /function applyAllState/u);
   assert.match(deployScript, /drawing review template is missing bounded per-row review transitions/u);
   assert.match(deployScript, /drawing review renderer removed bounded per-row review transitions/u);
+  assert.match(deployScript, /"analysisContract": \{/u);
+  assert.match(deployScript, /"sourceContract": \{/u);
+  assert.match(deployScript, /"raster": \{/u);
+  assert.match(deployScript, /sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460/u);
 });
 
 test("Factory deploy is bound to the reusable Factory agentic chat profile", () => {

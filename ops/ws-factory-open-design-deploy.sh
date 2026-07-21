@@ -624,14 +624,33 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover \
 
 renderer_test_dir="$(mktemp -d /tmp/shinrai-review-renderer.XXXXXX)"
 mkdir -p "$renderer_test_dir/.factory/pages/sample"
-printf 'png' > "$renderer_test_dir/.factory/pages/sample/page-001.png"
+printf '%s' 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=' | \
+  base64 --decode > "$renderer_test_dir/.factory/pages/sample/page-001.png"
 cat >"$renderer_test_dir/.factory/review-data.json" <<'JSON'
 {
   "documentId": "renderer-self-test",
   "title": "Renderer self-test",
   "locale": "en",
+  "analysisContract": {
+    "runtime": "shinrai-genius",
+    "modelAlias": "shinrai-genius",
+    "modelArtifactDigest": "sha256:51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b"
+  },
+  "sourceContract": {
+    "projectPath": "renderer-self-test.pdf",
+    "sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "size": 1
+  },
   "metadata": ["Page 1"],
-  "pages": [{"label": "Page 1", "src": ".factory/pages/sample/page-001.png"}],
+  "pages": [{
+    "label": "Page 1",
+    "src": ".factory/pages/sample/page-001.png",
+    "raster": {
+      "sha256": "sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460",
+      "width": 1,
+      "height": 1
+    }
+  }],
   "requirements": [{
     "id": "req-1",
     "label": "Width",
