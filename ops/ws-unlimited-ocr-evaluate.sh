@@ -311,8 +311,8 @@ docker run --rm --pull never \
   --read-only \
   --pids-limit 1024 \
   --shm-size 16g \
-  --tmpfs /tmp:rw,nosuid,nodev,size=8g,uid=65532,gid=65532,mode=0700 \
-  --tmpfs /run:rw,nosuid,nodev,size=64m,uid=65532,gid=65532,mode=0700 \
+  --tmpfs /tmp:rw,exec,nosuid,nodev,size=8g,uid=65532,gid=65532,mode=0700 \
+  --tmpfs /run:rw,exec,nosuid,nodev,size=64m,uid=65532,gid=65532,mode=0700 \
   -e HF_HUB_OFFLINE=1 \
   -e TRANSFORMERS_OFFLINE=1 \
   -e HF_DATASETS_OFFLINE=1 \
