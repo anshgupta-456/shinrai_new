@@ -1277,7 +1277,7 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
        shinraiCadValidation: value.shinraiCadValidation,
        artifactSha256: value.artifactSha256,
        approvalId: value.approvalId,
-@@ -381,70 +1243,833 @@ function validateStoredFactoryCadVerification(value: unknown): Record<string, un
+@@ -381,70 +1243,835 @@ function validateStoredFactoryCadVerification(value: unknown): Record<string, un
      status: 'draft_non_manufacturing',
      manufacturingExport: 'blocked',
      generatedAt: validateGeneratedAt(value.generatedAt),
@@ -1411,10 +1411,12 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
 +    if (!record(rasterValue) || Object.keys(rasterValue).sort().join(',') !== 'height,sha256,width') {
 +      throw new Error(`drawing review pages[${index}].raster is invalid`);
 +    }
-+    const rasterSha256 = sha256Value(rasterValue.sha256, `drawing review pages[${index}].raster.sha256`);
++    const rasterSha256 = boundedRequestText(rasterValue.sha256, `drawing review pages[${index}].raster.sha256`, 71);
 +    const rasterWidth = supportedInteger(rasterValue.width, `drawing review pages[${index}].raster.width`, 1, 6_000);
 +    const rasterHeight = supportedInteger(rasterValue.height, `drawing review pages[${index}].raster.height`, 1, 6_000);
-+    if (rasterWidth * rasterHeight > 36_000_000) throw new Error(`drawing review pages[${index}].raster is invalid`);
++    if (!/^sha256:[a-f0-9]{64}$/u.test(rasterSha256) || rasterWidth * rasterHeight > 36_000_000) {
++      throw new Error(`drawing review pages[${index}].raster is invalid`);
++    }
 +    if (!/^\.factory\/pages\/[^/]+\/page-\d{3}\.(?:png|jpe?g|webp)$/iu.test(src)
 +      || src.split('/').some((segment) => !segment || segment === '.' || segment === '..')) throw new Error(`drawing review pages[${index}].src is invalid`);
 +    return { ...page, label, src, raster: { sha256: rasterSha256, width: rasterWidth, height: rasterHeight } };
