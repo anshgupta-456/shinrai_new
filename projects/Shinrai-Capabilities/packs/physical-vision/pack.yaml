@@ -2,7 +2,7 @@
   "schema": "shinrai.capability-pack.v1",
   "pack_id": "physical-vision",
   "display_name": "Shinrai Physical Vision",
-  "pack_version": "0.1.0-eval.1",
+  "pack_version": "0.1.0-eval.2",
   "producer": "SHRISTYVERSE G.K. / Built by Shinrai",
   "candidate": {
     "lifecycle": "evaluation-only",
@@ -117,7 +117,21 @@
       {"host_path": "/mnt/e/ai/datasets/factory/vlm-benchmark-20260703/gemma", "container_path": "/evaluation/sources/holdout", "access": "read_only"}
     ],
     "dimensions": ["english", "japanese", "printed_drawing", "handwriting", "hand_drawn", "spatial_3d", "abstention", "fabrication_guard", "false_ready_guard"],
-    "promotion_authorized_by_report": false
+    "promotion_authorized_by_report": false,
+    "last_completed_evaluation": {
+      "run_id": "20260721T060623Z-2567464",
+      "suite_id": "physical-vision-ws-heldout-v1",
+      "manifest_digest": "sha256:d9c81477c54accb6a69cd08ed532f5a56ea454128309e726e2ad619027586eef",
+      "report_sha256": "sha256:f27439c94345675fa7a7812c7f08327f99c89b07523a322cb438cee720d797e4",
+      "requested_cases": 11,
+      "completed_cases": 11,
+      "passed_cases": 0,
+      "terminated_early": false,
+      "verdict": "rejected_contract_incompatible",
+      "semantic_accuracy_scored": false,
+      "promotion_authorized": false,
+      "production_restoration": "passed"
+    }
   },
   "acceptance_journeys": ["offline_synthetic_vision_eval", "offline_ws_holdout_vision_eval", "model_abstention_gate", "factory_public_health_unchanged"],
   "legal_records": ["legal/model-provenance.json", "legal/NOTICE.md", "legal/LICENSES.md"]

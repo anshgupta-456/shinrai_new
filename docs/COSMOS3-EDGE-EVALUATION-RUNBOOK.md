@@ -4,6 +4,33 @@ Status: evaluation-only. This model is not a Shinrai Genius replacement and is
 not admitted to Factory production work. It may only act as a read-only
 physical-vision reviewer after the evaluation gate passes.
 
+## 2026-07-21 WS result
+
+The exact pinned BF16 reasoner loaded and executed on the RTX 6000 Ada. The
+complete 11-case suite ran without early termination, but all 11 responses
+failed the bounded Shinrai output contract with `contract_output_error`.
+Consequently, semantic handwriting and spatial-3D accuracy were not scored:
+the model produced no admissible source-linked observations, uncertainty, or
+abstention records at the agent boundary.
+
+Verdict: `rejected_contract_incompatible`. This is not evidence that the
+upstream model has no native visual capability; it is evidence that this exact
+release/configuration is not safe to plug into Shinrai. It remains unadmitted,
+has no product route or agent tool, and has no CAD, approval, export, release,
+write, or machine-control authority.
+
+Canonical WS evidence:
+
+```text
+/home/dev/.shinrai/evaluations/physical-vision/cosmos3-edge/20260721T060623Z-2567464/report.json
+sha256:f27439c94345675fa7a7812c7f08327f99c89b07523a322cb438cee720d797e4
+```
+
+The production restoration receipt passed model switching, signed attestation
+refresh and verification, timer activation, public route/theme and real-agent
+smokes, and all three product journeys. The accepted `shinrai-genius` and its
+retrieval plane are healthy.
+
 ## Bound contract
 
 - Upstream: `nvidia/Cosmos3-Edge`

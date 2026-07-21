@@ -116,6 +116,12 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(manifest["approval_actions"], [])
         self.assertEqual(manifest["external_effects"], [])
         self.assertIsNone(manifest["images"][0]["runtime_image_digest"])
+        result = manifest["evaluation_contract"]["last_completed_evaluation"]
+        self.assertEqual(result["verdict"], "rejected_contract_incompatible")
+        self.assertEqual((result["completed_cases"], result["passed_cases"]), (11, 0))
+        self.assertFalse(result["semantic_accuracy_scored"])
+        self.assertFalse(result["promotion_authorized"])
+        self.assertEqual(result["production_restoration"], "passed")
 
     def test_skill_digest_is_bound(self) -> None:
         manifest = json.loads((PACK_ROOT / "pack.yaml").read_text())
