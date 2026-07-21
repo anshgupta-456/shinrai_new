@@ -377,7 +377,7 @@ restored_cad_authentication="$(node "$CAD_VERIFIER" "$verify_dir/open-design/fac
 [[ "$restored_cad_authentication" == "$cad_authentication" ]] || die "restored CAD inventory differs from captured inventory"
 
 assert_service_tree_writable() {
-  local role="$1" tree="$2" service_uid="$3" service_gid="$4" mode
+  local role="$1" tree="$2" service_uid="$3" service_gid="$4" mode readonly_file relative_path
   [[ -d "$tree" && ! -L "$tree" ]] || die "restored $role tree is missing or unsafe"
   [[ "$(stat -c %u "$tree")" == "$service_uid" && "$(stat -c %g "$tree")" == "$service_gid" ]] || \
     die "restored $role tree is outside its service ownership"
@@ -389,8 +389,24 @@ assert_service_tree_writable() {
     die "restored $role tree contains an entry outside service gid custody"
   [[ -z "$(find "$tree" -xdev -type d ! -perm -u+rwx -print -quit)" ]] || \
     die "restored $role tree contains a directory the service cannot traverse and mutate"
-  [[ -z "$(find "$tree" -xdev -type f \( ! -perm -u+r -o ! -perm -u+w \) -print -quit)" ]] || \
-    die "restored $role tree contains a file the service cannot read and write"
+  [[ -z "$(find "$tree" -xdev -type f ! -perm -u+r -print -quit)" ]] || \
+    die "restored $role tree contains a file the service cannot read"
+  while IFS= read -r -d '' readonly_file; do
+    [[ "$role" == "open-design" ]] || \
+      die "restored $role tree contains an unsupported read-only file"
+    relative_path="${readonly_file#"$tree"/}"
+    mode="$(stat -c %a "$readonly_file")"
+    if [[ "$relative_path" == e2e-inbox/*.pdf \
+       && "${relative_path#e2e-inbox/}" != */* \
+       && "$mode" == "400" ]]; then
+      continue
+    fi
+    if [[ "$relative_path" =~ ^agent-home/\.local/share/opencode/snapshot/global/[a-f0-9]{40}/objects/[a-f0-9]{2}/[a-f0-9]{38}$ \
+       && "$mode" == "444" ]]; then
+      continue
+    fi
+    die "restored open-design tree contains an unsupported read-only file"
+  done < <(find "$tree" -xdev -type f ! -perm -u+w -print0)
 }
 
 assert_service_tree_writable open-design "$verify_dir/open-design" "$open_design_uid" "$open_design_gid"

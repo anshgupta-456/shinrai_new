@@ -243,7 +243,7 @@ IFS='|' read -r cad_projects cad_generations cad_bytes <<<"$cad_inventory"
    && "$cad_bytes" == "$(manifest_value cad_artifact_bytes)" ]] || die "restored CAD inventory differs from its manifest"
 
 assert_service_tree_writable() {
-  local role="$1" tree="$2" service_uid="$3" service_gid="$4" mode
+  local role="$1" tree="$2" service_uid="$3" service_gid="$4" mode readonly_file relative_path
   [[ -d "$tree" && ! -L "$tree" ]] || die "restored $role tree is missing or unsafe"
   [[ "$(file_uid "$tree")" == "$service_uid" ]] || die "restored $role tree is not owned by service uid $service_uid"
   [[ "$(file_gid "$tree")" == "$service_gid" ]] || die "restored $role tree is not owned by service gid $service_gid"
@@ -255,8 +255,24 @@ assert_service_tree_writable() {
     die "restored $role tree contains entries outside service gid $service_gid custody"
   [[ -z "$(find "$tree" -xdev -type d ! -perm -u+rwx -print -quit)" ]] || \
     die "restored $role tree contains a directory the service cannot read, write, and traverse"
-  [[ -z "$(find "$tree" -xdev -type f \( ! -perm -u+r -o ! -perm -u+w \) -print -quit)" ]] || \
-    die "restored $role tree contains a file the service cannot read and write"
+  [[ -z "$(find "$tree" -xdev -type f ! -perm -u+r -print -quit)" ]] || \
+    die "restored $role tree contains a file the service cannot read"
+  while IFS= read -r -d '' readonly_file; do
+    [[ "$role" == "open-design" ]] || \
+      die "restored $role tree contains an unsupported read-only file"
+    relative_path="${readonly_file#"$tree"/}"
+    mode="$(file_mode "$readonly_file")"
+    if [[ "$relative_path" == e2e-inbox/*.pdf \
+       && "${relative_path#e2e-inbox/}" != */* \
+       && "$mode" == "400" ]]; then
+      continue
+    fi
+    if [[ "$relative_path" =~ ^agent-home/\.local/share/opencode/snapshot/global/[a-f0-9]{40}/objects/[a-f0-9]{2}/[a-f0-9]{38}$ \
+       && "$mode" == "444" ]]; then
+      continue
+    fi
+    die "restored open-design tree contains an unsupported read-only file"
+  done < <(find "$tree" -xdev -type f ! -perm -u+w -print0)
 }
 
 assert_service_tree_writable open-design "$scratch/open-design" "$expected_open_design_uid" "$expected_open_design_gid"
