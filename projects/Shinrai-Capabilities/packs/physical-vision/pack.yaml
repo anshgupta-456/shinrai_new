@@ -27,6 +27,7 @@
     "path": "/mnt/d/models/cosmos3-edge/2026-07-20/6f58f6b4c91288838e60b6bcb2cc45d997e961de",
     "container_path": "/models/nvidia/Cosmos3-Edge/6f58f6b4c91288838e60b6bcb2cc45d997e961de",
     "digest": "sha256:cb8eb86258b9c4bc43e6949dff514f64f4f25fc0d3d68ac83fa4d49310a70b7f",
+    "attestation_file": ".shinrai-artifact.json",
     "provenance": "legal/model-provenance.json",
     "framework": {
       "repository": "huggingface/transformers",

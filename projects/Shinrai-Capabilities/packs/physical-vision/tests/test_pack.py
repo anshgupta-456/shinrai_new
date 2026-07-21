@@ -92,6 +92,7 @@ class ManifestTests(unittest.TestCase):
         self.assertEqual(manifest["candidate"]["lifecycle"], "evaluation-only")
         self.assertFalse(manifest["candidate"]["admitted"])
         self.assertEqual(manifest["runtime"]["network_mode"], "none")
+        self.assertEqual(manifest["model_contract"]["attestation_file"], ".shinrai-artifact.json")
         self.assertEqual(manifest["credentials"], [])
         self.assertEqual(manifest["approval_actions"], [])
         self.assertEqual(manifest["external_effects"], [])
