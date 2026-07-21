@@ -306,12 +306,18 @@ PY
       exec 3</run/shinrai-disposable-cad-authority
       exec su-exec 1001:1001 node --max-old-space-size=768 --import /app/apps/daemon/dist/factory-cad-integrity-bootstrap.js --input-type=module --eval '\''
         import assert from "node:assert/strict";
-        import { fstatSync } from "node:fs";
+        import { fstatSync, readdirSync, statSync } from "node:fs";
         assert.equal(process.getuid(), 1001);
         assert.equal(process.getgid(), 1001);
         for (const name of ["FACTORY_CAD_ARTIFACT_HMAC_KEY_FD", "FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE", "FACTORY_CAD_ARTIFACT_HMAC_KEY"])
           assert.equal(process.env[name], undefined);
-        assert.throws(() => fstatSync(3));
+        const authority = statSync("/run/shinrai-disposable-cad-authority", { bigint: true });
+        for (const descriptor of readdirSync("/proc/self/fd")) {
+          let open;
+          try { open = fstatSync(Number(descriptor), { bigint: true }); } catch { continue; }
+          assert.notEqual(`${open.dev}:${open.ino}`, `${authority.dev}:${authority.ino}`,
+            "the consumed CAD authority remains reachable through an open descriptor");
+        }
         const bootstrap = await import("/app/apps/daemon/dist/factory-cad-integrity-bootstrap.js");
         const secret = bootstrap.takeFactoryCadArtifactIntegritySecret();
         assert.equal(secret.length, 32);
