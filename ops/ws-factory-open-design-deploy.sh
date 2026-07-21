@@ -343,7 +343,7 @@ PY
         set -eu
         case "$SHINRAI_PRELOAD_COLLISION_MODE" in
           raw) FACTORY_CAD_EXECUTOR_TOKEN="$(cat /run/shinrai-disposable-cad-authority)" ;;
-          hex) FACTORY_CAD_EXECUTOR_TOKEN="$(od -An -tx1 /run/shinrai-disposable-cad-authority | tr -d " \n")" ;;
+          hex) FACTORY_CAD_EXECUTOR_TOKEN="$(od -An -v -tx1 /run/shinrai-disposable-cad-authority | tr -d " \n")" ;;
           base64) FACTORY_CAD_EXECUTOR_TOKEN="$(base64 /run/shinrai-disposable-cad-authority | tr -d "\n")" ;;
           *) exit 70 ;;
         esac
