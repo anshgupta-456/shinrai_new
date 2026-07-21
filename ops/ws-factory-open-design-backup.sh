@@ -265,6 +265,20 @@ if docker cp "$CONTAINER:/app/.od/factory-cad-artifacts/." - 2>/dev/null | tar -
 fi
 docker cp "$CONTAINER:/app/.od/." - | tar -xp -C "$copy_dir/open-design"
 chown "$open_design_uid:$open_design_gid" "$copy_dir/open-design"
+legacy_review_backup_root="$copy_dir/open-design/review-repair-backups"
+if [[ -e "$legacy_review_backup_root" || -L "$legacy_review_backup_root" ]]; then
+  [[ -d "$legacy_review_backup_root" && ! -L "$legacy_review_backup_root" ]] || \
+    die "legacy review-backup root is not a safe directory"
+  unsafe_legacy_review_entry="$(find "$legacy_review_backup_root" -xdev \( -type d -o -type f \) \
+    \( ! -uid "$open_design_uid" -o ! -gid "$open_design_gid" \) \
+    ! \( -type d -uid 0 -gid 0 -perm 0755 \) -print -quit)"
+  [[ -z "$unsafe_legacy_review_entry" ]] || \
+    die "legacy review-backup tree contains unsupported custody drift"
+  while IFS= read -r -d '' legacy_review_directory; do
+    chown "$open_design_uid:$open_design_gid" "$legacy_review_directory"
+    chmod 0700 "$legacy_review_directory"
+  done < <(find "$legacy_review_backup_root" -xdev -type d -uid 0 -gid 0 -perm 0755 -print0)
+fi
 cad_store="$copy_dir/open-design/factory-cad-artifacts"
 if [[ "$cad_store_live" -eq 1 ]]; then
   [[ -d "$cad_store" && ! -L "$cad_store" ]] || die "snapshot lost the signed Factory CAD artifact store"

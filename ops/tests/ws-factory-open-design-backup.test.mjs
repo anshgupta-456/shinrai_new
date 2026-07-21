@@ -207,6 +207,11 @@ test("standalone recovery contract captures authority and CAD store without muta
   assert.match(source, /! -gid "\$service_gid"/u);
   assert.doesNotMatch(source, /cad_authority_(?:sha|digest)|key_sha/u);
   assert.doesNotMatch(source, /STAGE_READER_GROUP|chmod 0644/u);
+  assert.match(source, /legacy_review_backup_root="\$copy_dir\/open-design\/review-repair-backups"/u);
+  assert.ok(source.includes("! \\( -type d -uid 0 -gid 0 -perm 0755 \\)"));
+  assert.match(source, /legacy review-backup tree contains unsupported custody drift/u);
+  assert.match(source, /find "\$legacy_review_backup_root" -xdev -type d -uid 0 -gid 0 -perm 0755 -print0/u);
+  assert.match(source, /chmod 0700 "\$legacy_review_directory"/u);
   assert.doesNotMatch(source, /python3 "\$ORPHAN_TOOL" inspect/u);
   assert.match(source, /mail_snapshot_image="\$\(docker inspect -f '\{\{\.Image\}\}' "\$MAIL_CONTAINER"\)"/u);
   assert.match(source, /docker run --rm[\s\S]*--user "\$mail_uid:\$mail_gid"[\s\S]*--network none[\s\S]*--read-only[\s\S]*--cap-drop ALL[\s\S]*--security-opt no-new-privileges:true[\s\S]*--volume "\$copy_dir\/mail-intake:\/data"[\s\S]*"\$mail_snapshot_image"[\s\S]*--snapshot-copy/u);
