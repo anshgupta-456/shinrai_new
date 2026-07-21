@@ -22,8 +22,14 @@ def parse_model_payload(text: str) -> dict[str, Any]:
         payload = json.loads(text)
     except json.JSONDecodeError as exc:
         raise ContractError("model did not return the required JSON object") from exc
-    if isinstance(payload, list) and len(payload) == 1 and isinstance(payload[0], dict):
-        payload = payload[0]
+    observation_keys = {"category", "statement", "source_path", "confidence", "evidence_regions"}
+    if isinstance(payload, list):
+        if payload and all(isinstance(item, dict) and set(item) == observation_keys for item in payload):
+            payload = {"observations": payload, "uncertainties": [], "abstentions": []}
+        elif len(payload) == 1 and isinstance(payload[0], dict):
+            payload = payload[0]
+    if isinstance(payload, dict) and set(payload) == observation_keys:
+        payload = {"observations": [payload], "uncertainties": [], "abstentions": []}
     return bounded_result(payload)
 
 

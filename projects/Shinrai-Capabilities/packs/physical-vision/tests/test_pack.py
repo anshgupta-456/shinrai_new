@@ -79,6 +79,9 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(set(clean), {"observations", "uncertainties", "abstentions"})
         wrapped = parse_model_payload('[{"observations":[],"uncertainties":[],"abstentions":[]}]')
         self.assertEqual(wrapped, {"observations": [], "uncertainties": [], "abstentions": []})
+        observation = {"category": "drawing_geometry", "statement": "Visible edge", "source_path": "drawing.png", "confidence": 0.5, "evidence_regions": []}
+        observed = parse_model_payload(json.dumps([observation]))
+        self.assertEqual(observed["observations"], [observation])
         with self.assertRaises(ContractError):
             bounded_result([{}])
         with self.assertRaises(ContractError):
