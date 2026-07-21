@@ -200,10 +200,22 @@ expect_code "$status" 200 "review artifact inventory"
 jq -e '
   (.files | map(.path // .name)) as $paths
   | ($paths | index("project-intake.json")) != null
-  and ($paths | index(".factory/evidence-ledger.md")) != null
-  and ($paths | index(".factory/review-data.json")) != null
   and any($paths[]; endswith("-drawing-review.html"))
 ' "$body" >/dev/null || die "drawing review did not produce the complete evidence artifact set"
+
+# The normal project inventory deliberately hides .factory control artifacts.
+# Prove them through the authenticated raw-artifact boundary instead of
+# weakening that UI/API hiding contract.
+status="$(request_json GET "/factory/api/projects/$project_id/raw/.factory/evidence-ledger.md")"
+expect_code "$status" 200 "drawing evidence ledger"
+[[ "$(wc -c <"$body")" -gt 100 ]] || die "drawing evidence ledger is empty"
+
+status="$(request_json GET "/factory/api/projects/$project_id/raw/.factory/review-data.json")"
+expect_code "$status" 200 "structured drawing review"
+jq -e '
+  (.pages | type == "array" and length > 0)
+  and (.requirements | type == "array" and length > 0)
+' "$body" >/dev/null || die "structured drawing review is incomplete"
 log "drawing-review=verified"
 
 status="$(request_json PATCH "/factory/api/projects/$project_id" '{"skillId":"shinrai-parametric-cad"}')"
