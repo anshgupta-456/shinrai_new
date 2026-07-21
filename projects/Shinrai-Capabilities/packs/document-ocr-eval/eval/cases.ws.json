@@ -1,0 +1,49 @@
+{
+  "schema": "shinrai.document-ocr-eval.manifest.v1",
+  "suite_id": "factory-636-exact-document-ocr-v1",
+  "lifecycle": "evaluation-only",
+  "repetitions": 3,
+  "report_content": "digests-and-scores-only",
+  "cases": [
+    {
+      "case_id": "factory-636-page1-critical-ocr",
+      "source": {
+        "container_path": "/evaluation/source/page.png",
+        "sha256": "sha256:e5ab1994b9c5f4c501f0fbea3bc06debdbe5f187af6e1f112b3cddb122824f59",
+        "media_type": "image/png",
+        "raster_dpi": 220
+      },
+      "request": {
+        "prompt": "<image>document parsing.",
+        "temperature": 0,
+        "max_tokens": 8192,
+        "skip_special_tokens": false,
+        "ngram_size": 35,
+        "ngram_window": 128
+      },
+      "ground_truth_digest": "sha256:c130b79b1d363cb438742954776bffc711aeb386b8cc5a50d9e158a55932a643",
+      "critical_field_ids": [
+        "geometry_kind",
+        "material",
+        "overall_length",
+        "leg_a",
+        "leg_b",
+        "thickness",
+        "top_hole_quantity",
+        "top_hole_diameter",
+        "vertical_hole_quantity",
+        "vertical_hole_diameter",
+        "longitudinal_stations",
+        "top_bend_offset",
+        "vertical_bend_offset",
+        "total_hole_count"
+      ],
+      "pass_contract": {
+        "required_runs": 3,
+        "minimum_score_each_run": 1.0,
+        "maximum_conflicts_each_run": 0,
+        "promotion_authorized": false
+      }
+    }
+  ]
+}

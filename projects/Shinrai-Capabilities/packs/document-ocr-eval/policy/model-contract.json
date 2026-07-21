@@ -1,0 +1,26 @@
+{
+  "schema": "shinrai.document-ocr-eval.model-contract.v1",
+  "alias": "shinrai-unlimited-ocr-eval",
+  "repository": "baidu/Unlimited-OCR",
+  "revision": "2a06ebf2d6f600f95fd2b99f6ccdee18a52e3b8f",
+  "path": "/models/baidu/Unlimited-OCR/2a06ebf2d6f600f95fd2b99f6ccdee18a52e3b8f",
+  "digest": "sha256:df50435345a968e4603a579aac9a1e2fd7a25d98f6c06f6b83a2c814597d308a",
+  "file_count": 8,
+  "total_bytes": 6682955422,
+  "runtime_image_digest": "sha256:b7a7be708c9a325107cdeddeba095e5637617716b3ab469c19d34759ec1afa39",
+  "runtime_revision": "7aaf016a14ef897f6840d70b27a84c2f20fb061e",
+  "local_files_only": true,
+  "trust_remote_code": false,
+  "model_impl": "vllm",
+  "snapshot_contains_executable_code": false,
+  "network_mode": "none",
+  "request": {
+    "prompt": "<image>document parsing.",
+    "temperature": 0,
+    "max_tokens": 8192,
+    "skip_special_tokens": false,
+    "ngram_size": 35,
+    "ngram_window": 128,
+    "max_images": 1
+  }
+}

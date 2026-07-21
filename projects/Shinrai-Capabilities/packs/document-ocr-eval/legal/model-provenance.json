@@ -1,0 +1,45 @@
+{
+  "schema": "shinrai.document-ocr-eval.model-provenance.v1",
+  "model": {
+    "repository": "baidu/Unlimited-OCR",
+    "revision": "2a06ebf2d6f600f95fd2b99f6ccdee18a52e3b8f",
+    "source": "https://huggingface.co/baidu/Unlimited-OCR",
+    "license": "MIT"
+  },
+  "snapshot": {
+    "policy": "runtime allowlist; executable upstream helpers and non-runtime assets are excluded",
+    "digest_algorithm": "sha256 of UTF-8 compact JSON produced with sorted object keys and separators comma/colon over {files,model_id,revision}; files sorted ascending by path and each entry has exactly path,size,sha256",
+    "manifest_digest": "sha256:df50435345a968e4603a579aac9a1e2fd7a25d98f6c06f6b83a2c814597d308a",
+    "file_count": 8,
+    "total_bytes": 6682955422,
+    "files": [
+      {"path":"LICENSE","size":1061,"sha256":"d985048c6d69429d685fdbe7557340aa0897c0fd8dc038299b148b9c75dc3383"},
+      {"path":"config.json","size":2881,"sha256":"27246d03fd670904ec9601b1cb0861fbb79ec076830771daa8d943d6229946f9"},
+      {"path":"model-00001-of-000001.safetensors","size":6672547120,"sha256":"2bc48a7a110061ea58fff65d3169367eebe3aee371ca6968dc2219c1b2855fc6"},
+      {"path":"model.safetensors.index.json","size":257611,"sha256":"354be1f2dcfb72ebb385e25465522ce5413a77c36f3b35fec088a3162a11af99"},
+      {"path":"processor_config.json","size":466,"sha256":"92588cffb1d7032ec83d0a06c3a5171b41df5cbf432d68765441139a57899328"},
+      {"path":"special_tokens_map.json","size":801,"sha256":"ab4bd57ce17d62e39e0a39e739de1e407484f090f0b2c7e391312bca7a5b061a"},
+      {"path":"tokenizer.json","size":9979544,"sha256":"a02f8fd5228c90256bb4f6554c34a579d48f909e5beb232dc4afad870b55a8b4"},
+      {"path":"tokenizer_config.json","size":165938,"sha256":"a0cbe8464049da1f891b7a12676de06af4cb54c130995d42f71adc1c30c6e9f3"}
+    ],
+    "excluded_upstream_paths": [
+      "Unlimited-OCR.pdf",
+      "assets/",
+      "configuration_deepseek_v2.py",
+      "conversation.py",
+      "deepencoder.py",
+      "modeling_deepseekv2.py",
+      "modeling_unlimitedocr.py",
+      "wheel/"
+    ]
+  },
+  "runtime": {
+    "repository": "vllm/vllm-openai",
+    "linux_amd64_digest": "sha256:b7a7be708c9a325107cdeddeba095e5637617716b3ab469c19d34759ec1afa39",
+    "manifest_list_digest": "sha256:542961a42d9183813819a23ef3a8b50bfb4f5ef7b0fb4f8e4f56edd8445efb18",
+    "revision": "7aaf016a14ef897f6840d70b27a84c2f20fb061e",
+    "license": "Apache-2.0",
+    "model_impl": "vllm",
+    "trust_remote_code": false
+  }
+}

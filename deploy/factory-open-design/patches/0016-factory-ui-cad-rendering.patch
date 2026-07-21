@@ -76,7 +76,7 @@ index 68c2a758..65b10dad 100644
 +    icon: '▧',
 +    title: 'Create CAD request',
 +    tag: '3D CAD',
-+    prompt: 'Using only the complete reviewed drawing evidence, create a bounded .factory/cad-request.json for the deterministic Factory CAD executor. State assumptions and unresolved decisions explicitly; do not write CAD code or claim manufacturing readiness.',
++    prompt: 'Using only the complete reviewed drawing evidence, call shinrai_factory_review__write_parametric_cad_request exactly once. Never write .factory/cad-request.json or CAD code directly. Stop safely and return to human review for assumptions or unresolved decisions; do not claim manufacturing readiness.',
 +  },
 +  {
 +    icon: '✓',

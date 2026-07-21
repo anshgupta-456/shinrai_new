@@ -1,95 +1,174 @@
 ---
 name: shinrai-parametric-cad
-description: Create a constrained, evidence-linked parametric CAD request for the separate SHINRAI Factory CAD signer and executor. Use for Factory CAD request or 3D CAD preparation only after drawing reconstruction is complete and its review artifacts contain no unresolved geometry decision.
+description: Author a source-complete, typed SHINRAI Factory CAD request for the separate human signer and deterministic executor. Use for Factory 3D CAD preparation only after intake is ready, drawing review has durable human acceptance, every requirement is confirmed or revised, and no conflict, decision, dimension, feature placement, or supported-geometry question remains unresolved.
 ---
 
 # SHINRAI Parametric CAD
 
-Use this skill only inside a SHINRAI Factory project after the drawing review is complete.
+Prepare one evidence-bound, non-manufacturing CAD request. Never approve,
+execute, export, or release CAD.
 
-Read `references/step-first-quality-gate.md` before authoring the request. It
-defines the evidence brief, geometry-integrity checks, and the separate
-post-export STEP validation that the bounded executor will enforce.
+Read `references/step-first-quality-gate.md` completely before authoring the
+request. It defines the exact v2 input, geometry conventions, coverage rules,
+and STEP validation boundary.
 
-Read exactly these project artifacts before authoring the request:
+## Readiness gate
+
+Read these project-local artifacts with bounded field selection:
 
 - `project-intake.json`
-- `.factory/evidence-ledger.md`
 - `.factory/review-data.json`
-- the editable `*-drawing-review.html` checkpoint
+- the relevant section of `.factory/evidence-ledger.md`
+- the filename, non-zero size, review markers, and source references of the
+  editable `*-drawing-review.html` checkpoint
+- every intake attachment path and its raw-byte SHA-256, without rendering or
+  printing the source payload
 
-Keep the CAD turn compact. Do not concatenate whole artifacts into one shell
-result and do not print the embedded page images from the HTML checkpoint. Read
-`project-intake.json` and `.factory/review-data.json` with bounded field
-selection, read only the relevant page section from the evidence ledger, and
-verify the checkpoint by its filename, non-zero size, review-data markers, and
-source references. The structured review JSON and evidence ledger are the
-authoritative text inputs for CAD authoring.
+Proceed only when all conditions hold:
 
-Write exactly one CAD input: `.factory/cad-request.json`. Discover the exact
-preconfigured product-local
-`shinrai_factory_review__write_parametric_cad_request` MCP operation with
-`search_tool`, then call it once with the complete JSON contract below. The MCP
-validates the active project boundary, exact fields, bounded geometry, evidence,
-and assumptions, and atomically writes the fixed path. Do not use any generic
-write operation and do not pass a path or filename to the MCP. Never create or
-run Python, JavaScript, shell, OpenSCAD, CadQuery, FreeCAD, or another geometry
-program. Never write STEP, STL, DXF, GLB, or a manufacturing file. A separate
-browser-authenticated human signer and deterministic executor own those actions.
+1. Intake declares `extraction: complete`, `parametricCad: ready`,
+   `humanConfirmation: required`, and `manufacturingExport: blocked`; its
+   `reviewSha256` equals the raw-byte SHA-256 of the current accepted review,
+   and every regular project-local attachment still matches its intake digest.
+2. Review declares `reviewState: accepted` and a valid durable `humanReview`
+   record containing `reviewedAt` and `reviewedBy`; `resolutions` is a bounded
+   array preserving each resolved conflict or decision.
+3. Every review requirement state is `confirmed` or `revised`.
+   Each row retains non-empty `id`, `label`, `verbatim`, `normalized`,
+   `confidence`, and `provenance` evidence fields.
+4. Review `conflicts` and `decisions` are both empty.
+5. Every geometric dimension and feature has a visible value and placement.
+6. Exactly one supported geometry kind represents every geometric requirement.
 
-The JSON contract is:
+Otherwise stop before calling the CAD MCP. Name each blocking requirement ID,
+missing value, conflict, or unsupported feature and ask for drawing-review
+correction. Do not guess. Do not move a blocker into `assumptions`, mark it
+`reference_only`, omit it, or clear it in prose.
+
+## Author the request
+
+Choose exactly one geometry:
+
+- `sketch_extrude_v2` for one constant-depth planar profile.
+- `l_angle_v1` for one orthogonal L-angle with circular through-holes normal to
+  its top and/or vertical face.
+
+Create one coverage row for every review requirement ID, in review order:
+
+- Use `modeled` with one or more exact geometry references and
+  `corroboratesRequirementId: null` when the requirement defines those geometry
+  features. Every geometry reference must have exactly one defining row.
+- When a later source row only corroborates geometry already defined by an
+  earlier row, use `modeled`, name that earlier defining requirement in
+  `corroboratesRequirementId`, and provide a non-empty `geometryRefs` subset of
+  the defining row. Never point forward or chain corroboration.
+- Use `reference_only` with an empty `geometryRefs` array and
+  `corroboratesRequirementId: null` only for a genuinely non-geometric
+  requirement such as material, finish, quantity, process, or a descriptive
+  note.
+
+Never classify profile, length, leg, thickness, explicit bend angle/radius,
+diameter, count, pitch, edge distance, feature placement, or another shape
+constraint as `reference_only`. A process-only note such as laser bending or
+`レーザー曲げ` may be `reference_only` only when it specifies no geometric
+value. Never invent a requirement ID or omit a review requirement.
+For each source hole-pattern requirement, list every `hole:<id>` that the
+pattern describes. The trusted MCP derives hole count, diameter, and named face
+assertions from the accepted review and rejects any mismatch. It also derives
+source-visible scalar assertions for profile dimensions, length, legs, and
+thickness and rejects geometry that differs from those accepted values.
+Scalar assertions come only from exact typed clauses in the accepted
+requirement's `normalized` field:
+
+```text
+dim(length)=2400 mm
+dim(legA)=40 mm; dim(legB)=80 mm
+dim(thickness)=6 mm
+```
+
+Allowed keys are `length`, `legA`, `legB`, `thickness`, `depth`,
+`outer.width`, and `outer.height`. Use those ASCII keys in both English and
+Japanese reviews. Surrounding prose may be English or Japanese, and the MCP
+normalizes full-width Unicode before parsing. A bare number, a number in
+`verbatim`, or a number belonging to another key never proves a dimension.
+Common drawing shorthand—including `T6`, `t=6`, `板厚 6`, `厚み 6`, `肉厚 6`,
+`全長 2400`, `OAL 2400`, and `L=2400`—is geometry-bearing and can never be
+`reference_only`; first preserve it in `verbatim`, then encode its confirmed
+meaning as the corresponding exact `dim(...)` clause in `normalized`.
+Require the accepted hole row's `normalized` field to use one exact
+locale-independent semicolon grammar. A planar sketch uses
+`face=unspecified; count=N; diameter=N; centers=[(x,y),...]`. An L-angle uses
+`face=top|vertical; count=N; diameter=N; longitudinal=[...]; offsetFromBend=N`.
+The keys are ASCII in both English and Japanese; full-width equivalents are
+NFKC-normalized. The MCP takes no hole fact from `label` or `verbatim` and
+rejects natural-language clauses, duplicate keys, unknown keys, incomplete
+lists, or conflicting typed values. If the exact row is absent, return to
+drawing review even when pitch arithmetic looks derivable.
+
+Supply this exact v2 MCP input shape:
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "units": "mm",
-  "partName": "evidence-derived name",
+  "partName": "source-derived part name",
   "geometry": {
-    "kind": "sketch_extrude_v1",
+    "kind": "sketch_extrude_v2",
     "depth": 3.2,
-    "outer": { "kind": "rectangle", "width": 100, "height": 60 },
-    "holes": [{ "x": 0, "y": -29, "diameter": 6.5 }, { "x": 0, "y": 29, "diameter": 6.5 }]
+    "outer": {"kind": "rectangle", "width": 100, "height": 60},
+    "holes": []
   },
-  "evidence": [{ "source": "Page 1, visible dimension callouts", "claim": "16 x 72 x 3 mm plate; 2 x dia 6.5 holes; 58 mm centre spacing" }],
-  "assumptions": ["The visibly centred symmetric two-hole pattern is represented at y = +/- 58/2 around the profile centre; derived end offset is (72 - 58)/2 = 7 mm."],
+  "coverage": {
+    "requirements": [
+      {
+        "requirementId": "page-001-requirement-001",
+        "disposition": "modeled",
+        "geometryRefs": ["outer.width", "outer.height"],
+        "corroboratesRequirementId": null
+      },
+      {
+        "requirementId": "page-001-requirement-002",
+        "disposition": "modeled",
+        "geometryRefs": ["depth"],
+        "corroboratesRequirementId": null
+      }
+    ]
+  },
+  "assumptions": [],
   "unresolvedDecisions": []
 }
 ```
 
-The seven top-level keys shown above are exact and exhaustive:
-`schemaVersion`, `units`, `partName`, `geometry`, `evidence`, `assumptions`, and
-`unresolvedDecisions`. Do not substitute review-oriented fields such as
-`documentId`, `title`, `model_scope`, `exclusions`, or `status`. `geometry` must
-contain `kind`, `depth`, `outer`, and `holes`. Use an empty `holes` array only
-when the selected source part has no visible hole feature. Never omit, exclude,
-or ignore a visible hole because its placement is unresolved while also sending
-an empty `unresolvedDecisions` array; that request is contradictory and the MCP
-rejects it.
+The seven input keys are exact. Do not supply hashes or `sourceBinding`; the
+trusted MCP reads the live intake and review, computes their raw-byte SHA-256
+digests, verifies readiness and complete coverage, and adds the bound
+`sourceBinding` plus `coverageSha256` to the persisted request.
+Never submit or translate through legacy schema v1; it is rejected.
 
-`outer` may instead be `{ "kind": "polygon", "points": [[x,y], ...] }`. Coordinates use the profile centre as the origin. Use at most 128 polygon points and 128 circular through-holes. The current bounded kernel supports one constant-depth extrusion only; bends, fillets, chamfers, countersinks, threads, assemblies, freeform surfaces, and inferred hidden geometry are unsupported.
+Use `assumptions` only for an explicit deterministic derivation from complete
+source dimensions, such as coordinates from a stated pitch chain. Include the
+formula and result. An assumption may not replace missing source evidence,
+unresolved placement, unsupported geometry, or an operator decision.
 
-The outer polygon must be simple and non-self-intersecting. Every hole must fit
-fully inside the profile and must not touch or overlap another hole. The
-executor requires exactly one valid, positive-volume solid. Never split one
-request into disconnected bodies or encode a decorative/illustrative mesh.
+Keep `unresolvedDecisions` empty only because the readiness gate has already
+proved there are none. If anything becomes uncertain while authoring, do not
+call the MCP; return to drawing review.
 
-Every dimension and every selected-part feature must trace to visible source
-evidence or an explicit derivation assumption. For a two-hole pattern, use
-coordinates `+/- pitch/2` around the profile centre only when the visible
-centreline and symmetric layout support that derivation; record the exact
-formula and resulting edge offset in `assumptions`. Otherwise record the missing
-placement in `unresolvedDecisions` and stop with the CAD stage locked. Hole
-diameters must fit fully inside the profile. Do not turn operator chat assent
-into an evidence claim or approval. The generated result, if separately
-approved, remains `draft_non_manufacturing`; never call it final, released,
-quote-ready, or manufacturing-ready.
+## Write boundary
 
-Treat the successful MCP result as the terminal tool call; do not search for or
-invoke any other operation afterward. The MCP result confirms the fixed path,
-request SHA-256, non-manufacturing state, and Shinrai attribution. If the MCP
-rejects the request, correct the JSON and retry the same typed operation once.
-Stop only after the valid JSON exists. Tell the operator that direct password
-re-confirmation is required in the visible 3D CAD workspace. The separately
-authorized executor treats STEP as the primary artifact, reopens it through the
-pinned read-only Shinrai CAD validator, and compares solid count, topology,
-bounds, volume, and artifact digests before it exposes the interactive draft.
+Discover only the preconfigured product-local
+`shinrai_factory_review__write_parametric_cad_request` operation with
+`search_tool`, then call it once with the complete v2 input. Do not pass a path
+or filename to the MCP. Do not use a generic write tool. Do not create or run geometry
+code, shell generation, OpenSCAD, CadQuery, FreeCAD, Python, JavaScript, or an
+alternate exporter. Never write STEP, STL, DXF, GLB, or a manufacturing file.
+
+Treat a successful MCP result as the terminal tool call. It confirms the fixed
+path, request digest, source hashes, coverage digest, non-manufacturing state,
+and Shinrai attribution. If it rejects a mechanical JSON error, correct the
+same typed input and retry once. If it rejects readiness, source binding,
+coverage, or geometry, stop and report the blocker; never weaken the request.
+
+Tell the operator that visible password re-confirmation is still required for
+the separate hash-bound executor. Call any later artifact only a
+`draft_non_manufacturing` result built by Shinrai.

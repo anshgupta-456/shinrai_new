@@ -36,7 +36,7 @@
       {
         "task": "reconstruct-drawing",
         "skill": "platforms/shinrai-design/skills/shinrai-drawing-reconstruction/SKILL.md",
-        "skill_sha256": "sha256:489e2efdc45eb62394711911366b96c85d1af51f57017ae562197212a9afc2f8",
+        "skill_sha256": "sha256:b9b45b4917d73db35d4bf771df73110b3759824d134627b6a4173b41932e92af",
         "edition_tasks": ["drawing_reconstruct"],
         "capabilities": ["drawing-review", "evidence"]
       },
@@ -50,7 +50,7 @@
       {
         "task": "author-cad-request",
         "skill": "platforms/shinrai-design/skills/shinrai-parametric-cad/SKILL.md",
-        "skill_sha256": "sha256:b3aa2f15f186a619e48bed1deee5dff8040eb87463c90b1e82fd438ae5710b12",
+        "skill_sha256": "sha256:10c36c0601601a1eafbfd8df0a449e078ff83a30a529370356717249069f1877",
         "edition_tasks": ["cad_request"],
         "capabilities": ["cad"]
       }

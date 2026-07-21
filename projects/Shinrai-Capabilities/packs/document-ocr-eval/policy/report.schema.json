@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "shinrai.document-ocr-eval.report.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "suite_id", "manifest_digest", "lifecycle", "model", "runtime", "source", "repetition_count", "passed", "aggregate", "runs", "authority", "attribution", "evaluated_at"],
+  "properties": {
+    "schema": {"const": "shinrai.document-ocr-eval.report.v1"},
+    "suite_id": {"const": "factory-636-exact-document-ocr-v1"},
+    "manifest_digest": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+    "lifecycle": {"const": "evaluation-only"},
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alias", "repository", "revision", "artifact_digest"],
+      "properties": {
+        "alias": {"const": "shinrai-unlimited-ocr-eval"},
+        "repository": {"const": "baidu/Unlimited-OCR"},
+        "revision": {"const": "2a06ebf2d6f600f95fd2b99f6ccdee18a52e3b8f"},
+        "artifact_digest": {"const": "sha256:df50435345a968e4603a579aac9a1e2fd7a25d98f6c06f6b83a2c814597d308a"}
+      }
+    },
+    "runtime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image_digest", "vllm_revision", "model_impl", "trust_remote_code", "network_mode"],
+      "properties": {
+        "image_digest": {"const": "sha256:b7a7be708c9a325107cdeddeba095e5637617716b3ab469c19d34759ec1afa39"},
+        "vllm_revision": {"const": "7aaf016a14ef897f6840d70b27a84c2f20fb061e"},
+        "model_impl": {"const": "vllm"},
+        "trust_remote_code": {"const": false},
+        "network_mode": {"const": "none"}
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "media_type", "raster_dpi", "width", "height"],
+      "properties": {
+        "sha256": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"},
+        "media_type": {"const": "image/png"},
+        "raster_dpi": {"const": 220},
+        "width": {"type": "integer", "minimum": 1, "maximum": 6000},
+        "height": {"type": "integer", "minimum": 1, "maximum": 6000}
+      }
+    },
+    "repetition_count": {"const": 3},
+    "passed": {"type": "boolean"},
+    "aggregate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["required_runs", "completed_runs", "passed_runs", "critical_field_count", "all_runs_exact"],
+      "properties": {
+        "required_runs": {"const": 3},
+        "completed_runs": {"type": "integer", "minimum": 1, "maximum": 3},
+        "passed_runs": {"type": "integer", "minimum": 0, "maximum": 3},
+        "critical_field_count": {"const": 14},
+        "all_runs_exact": {"type": "boolean"}
+      }
+    },
+    "runs": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["run", "output_sha256", "output_bytes", "latency_ms", "passed", "score", "matched_fields", "total_fields", "conflict_count", "grounding_region_count", "field_results"],
+        "properties": {
+          "run": {"type": "integer", "minimum": 1, "maximum": 3},
+          "output_sha256": {"anyOf": [{"type": "null"}, {"type": "string", "pattern": "^sha256:[0-9a-f]{64}$"}]},
+          "output_bytes": {"type": "integer", "minimum": 0, "maximum": 1048576},
+          "latency_ms": {"type": "number", "minimum": 0},
+          "passed": {"type": "boolean"},
+          "error_code": {"enum": ["strict_output_contract_error", "runtime_error"]},
+          "score": {"type": "number", "minimum": 0, "maximum": 1},
+          "matched_fields": {"type": "integer", "minimum": 0, "maximum": 14},
+          "total_fields": {"const": 14},
+          "conflict_count": {"type": "integer", "minimum": 0, "maximum": 14},
+          "grounding_region_count": {"type": "integer", "minimum": 0, "maximum": 64},
+          "field_results": {
+            "type": "array",
+            "maxItems": 14,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["field_id", "matched", "conflict"],
+              "properties": {
+                "field_id": {"enum": ["geometry_kind", "material", "overall_length", "leg_a", "leg_b", "thickness", "top_hole_quantity", "top_hole_diameter", "vertical_hole_quantity", "vertical_hole_diameter", "longitudinal_stations", "top_bend_offset", "vertical_bend_offset", "total_hole_count"]},
+                "matched": {"type": "boolean"},
+                "conflict": {"type": "boolean"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "authority": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["read_only", "product_admitted", "promotion_authorized", "writes", "approvals", "exports", "cad", "release"],
+      "properties": {
+        "read_only": {"const": true},
+        "product_admitted": {"const": false},
+        "promotion_authorized": {"const": false},
+        "writes": {"const": false},
+        "approvals": {"const": false},
+        "exports": {"const": false},
+        "cad": {"const": false},
+        "release": {"const": false}
+      }
+    },
+    "attribution": {"const": "Built by Shinrai"},
+    "evaluated_at": {"type": "string", "format": "date-time"}
+  }
+}

@@ -1,6 +1,58 @@
 import assert from "node:assert/strict";
+import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
-import { buildArtifacts, pageOutputPath, parseAnalysisJson } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
+import { analysisPrompt, buildArtifacts, inspectImageBytes, pageOutputPath, parseAnalysisJson, readGuardedPage } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
+
+const ONE_PIXEL_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
+
+function pngHeader(width, height) {
+  const bytes = Buffer.alloc(33);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes, 0);
+  bytes.writeUInt32BE(13, 8);
+  bytes.write("IHDR", 12, "ascii");
+  bytes.writeUInt32BE(width, 16);
+  bytes.writeUInt32BE(height, 20);
+  bytes[24] = 8;
+  bytes[25] = 6;
+  bytes[26] = 0;
+  bytes[27] = 0;
+  bytes[28] = 0;
+  return bytes;
+}
+
+function jpegHeader(width, height) {
+  const bytes = Buffer.alloc(21);
+  Buffer.from([0xff, 0xd8, 0xff, 0xc0]).copy(bytes, 0);
+  bytes.writeUInt16BE(17, 4);
+  bytes[6] = 8;
+  bytes.writeUInt16BE(height, 7);
+  bytes.writeUInt16BE(width, 9);
+  bytes[11] = 3;
+  return bytes;
+}
+
+function webpExtendedHeader(width, height) {
+  const bytes = Buffer.alloc(30);
+  bytes.write("RIFF", 0, "ascii");
+  bytes.writeUInt32LE(22, 4);
+  bytes.write("WEBP", 8, "ascii");
+  bytes.write("VP8X", 12, "ascii");
+  bytes.writeUInt32LE(10, 16);
+  const encodedWidth = width - 1;
+  const encodedHeight = height - 1;
+  bytes[24] = encodedWidth & 0xff;
+  bytes[25] = (encodedWidth >> 8) & 0xff;
+  bytes[26] = (encodedWidth >> 16) & 0xff;
+  bytes[27] = encodedHeight & 0xff;
+  bytes[28] = (encodedHeight >> 8) & 0xff;
+  bytes[29] = (encodedHeight >> 16) & 0xff;
+  return bytes;
+}
 
 test("passes the rasterizer its project-relative output contract", () => {
   assert.equal(pageOutputPath("drawing-001"), ".factory/pages/drawing-001");
@@ -18,8 +70,52 @@ test("parses genius JSON and builds ordered evidence artifacts", () => {
   assert.deepEqual(artifacts.review.decisions, ["Page 2: 穴数を確認"]);
 });
 
+test("records page hashes, dimensions, and the immutable model contract", () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+  const analysis = { title: "drawing", pages: [{ page: 1, summary: "主図", requirements: [], conflicts: [], decisions: [] }] };
+  const evidence = [{ name: "page-001.png", sha256: `sha256:${"b".repeat(64)}`, width: 2200, height: 1600 }];
+  const artifacts = buildArtifacts({ analysis, sourceName: "drawing.pdf", stem: "drawing", locale: "ja", pageNames: ["page-001.png"], pageEvidence: evidence, modelArtifactDigest: digest });
+  assert.deepEqual(artifacts.review.analysisContract, { runtime: "shinrai-genius", modelAlias: "shinrai-genius", modelArtifactDigest: digest });
+  assert.deepEqual(artifacts.review.pages[0].raster, { sha256: evidence[0].sha256, width: 2200, height: 1600 });
+  assert.match(artifacts.ledger, new RegExp(evidence[0].sha256, "u"));
+});
+
+test("bounds decoded image dimensions before a page reaches the model", () => {
+  assert.deepEqual(inspectImageBytes(ONE_PIXEL_PNG, ".png"), { width: 1, height: 1, pixels: 1, decodedBytes: 3 });
+  assert.deepEqual(inspectImageBytes(jpegHeader(1200, 800), ".jpg"), { width: 1200, height: 800, pixels: 960_000, decodedBytes: 2_880_000 });
+  assert.deepEqual(inspectImageBytes(webpExtendedHeader(1400, 900), ".webp"), { width: 1400, height: 900, pixels: 1_260_000, decodedBytes: 5_040_000 });
+  assert.throws(() => inspectImageBytes(pngHeader(6001, 100), ".png"), /edge exceeds 6000 pixels/u);
+  assert.throws(() => inspectImageBytes(pngHeader(0, 100), ".png"), /invalid pixel dimensions/u);
+  assert.throws(() => inspectImageBytes(Buffer.from("not-an-image"), ".png"), /PNG page header is invalid/u);
+  const truncatedWebp = webpExtendedHeader(100, 100);
+  truncatedWebp.writeUInt32LE(40, 4);
+  assert.throws(() => inspectImageBytes(truncatedWebp, ".webp"), /invalid RIFF length/u);
+});
+
+test("opens staged pages without following links and binds the opened inode", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "shinrai-page-guard-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const canonicalDirectory = await realpath(directory);
+  const page = join(directory, "page-001.png");
+  await writeFile(page, ONE_PIXEL_PNG);
+  const inspected = await readGuardedPage(page, ".png", canonicalDirectory);
+  assert.equal(inspected.width, 1);
+  assert.match(inspected.sha256, /^sha256:[a-f0-9]{64}$/u);
+
+  const linked = join(directory, "page-002.png");
+  await symlink(page, linked);
+  await assert.rejects(() => readGuardedPage(linked, ".png", canonicalDirectory), /regular file inside the staged page directory/u);
+});
+
+test("uses natural EN or JA analysis language while preserving verbatim glyphs", () => {
+  assert.match(analysisPrompt("drawing.pdf", 1, "en"), /natural English with spaces between English words/u);
+  assert.match(analysisPrompt("drawing.pdf", 1, "ja"), /natural Japanese/u);
+  assert.match(analysisPrompt("drawing.pdf", 1, "ja"), /visible source glyph exactly in verbatim/u);
+});
+
 test("rejects missing, duplicate, or invalid page evidence", () => {
   assert.throws(() => buildArtifacts({ analysis: { pages: [] }, sourceName: "x.pdf", stem: "x", locale: "en", pageNames: ["page-001.png"] }), /exactly 1 ordered page records/u);
   assert.throws(() => buildArtifacts({ analysis: { pages: [{ page: 1 }, { page: 1 }] }, sourceName: "x.pdf", stem: "x", locale: "en", pageNames: ["page-001.png", "page-002.png"] }), /duplicate or invalid page numbering/u);
   assert.throws(() => parseAnalysisJson("not json"), /did not return a JSON object/u);
+  assert.throws(() => buildArtifacts({ analysis: { pages: [{ page: 1 }] }, sourceName: "x.pdf", stem: "x", locale: "en", pageNames: ["page-001.png"], pageEvidence: [], modelArtifactDigest: "bad" }), /model artifact digest is invalid/u);
 });

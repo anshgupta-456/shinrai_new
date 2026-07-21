@@ -86,3 +86,14 @@ test("rejects traversal and symbolic source files", async (t) => {
   assert.equal(linked.status, 1);
   assert.match(linked.stderr, /regular, non-symbolic/u);
 });
+
+test("rejects PDFs beyond the reviewer page boundary before rasterization", async (t) => {
+  execFileSync("pdfinfo", ["-v"], { stdio: "ignore" });
+  const project = await mkdtemp(join(tmpdir(), "shinrai-raster-pages-"));
+  t.after(() => rm(project, { recursive: true, force: true }));
+  await writeFile(join(project, "drawing.pdf"), makePdf(21), "binary");
+
+  const result = run(project, "drawing.pdf", ".factory/pages/drawing");
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /page count must be between 1 and 20/u);
+});

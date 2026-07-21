@@ -54,6 +54,36 @@ test("candidate deploy keeps Corporate, Education, and Factory authority isolate
   assert.match(source, /SHINRAI_FACTORY_PLATFORM_ORIGIN must be the canonical HTTPS platform origin/u);
   assert.match(source, /accepted Factory daemon does not admit the canonical platform browser origin/u);
   assert.match(source, /operator_secret_file "\$\(env_value "\$key"\)" "\$key"/u);
+  assert.match(source, /root_secret_file "\$factory_cad_artifact_hmac_key" "FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE"/u);
+  assert.match(source, /root:root mode 0400, exactly 32 bytes, with one hard link/u);
+  assert.match(source, /findmnt -n -o FSTYPE -T "\$path"/u);
+  assert.match(source, /must remain on WSL ext4/u);
+  for (const key of [
+    "SHINRAI_FACTORY_OPERATOR_PASSWORD_FILE",
+    "SHINRAI_FACTORY_SESSION_SIGNING_KEY_FILE",
+    "SHINRAI_FACTORY_CAD_APPROVAL_SIGNING_KEY_FILE",
+    "SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE",
+  ]) {
+    assert.match(source, new RegExp(key, "u"));
+    assert.match(example, new RegExp(`^${key}=`, "mu"));
+  }
+  assert.match(source, /Factory 1001:1001 mode 0600, nonempty, bounded, with one hard link/u);
+  assert.match(source, /candidate Factory auth-secret paths must all use FACTORY_AUTH_SECRETS_DIR/u);
+  assert.match(source, /must not receive CAD artifact-integrity custody or NODE_OPTIONS through Config\.Env/u);
+  assert.match(source, /candidate and accepted Factory environments must bind the same CAD artifact-integrity key path/u);
+  assert.match(source, /verify_factory_cad_artifact_key_independence/u);
+  assert.match(source, /must not reuse a CAD executor or verifier token/u);
+  assert.match(source, /verify_live_factory_cad_artifact_key_mount/u);
+  assert.match(source, /verify_live_factory_daemon_privilege_boundary/u);
+  assert.match(source, /accepted Factory daemon effective uid\/gid is not permanently 1001/u);
+  assert.match(source, /daemon_cap_eff[\s\S]*0000000000000000[\s\S]*daemon_no_new_privs[\s\S]*== "1"/u);
+  assert.match(source, /accepted Factory daemon retained effective capabilities or lacks no-new-privileges/u);
+  assert.ok(
+    source.indexOf("verify_live_factory_daemon_privilege_boundary", source.indexOf("FACTORY_RUNTIME_MATRIX")) <
+      source.indexOf("candidate bridging is admitted"),
+    "live privilege proof must run before candidate bridge admission",
+  );
+  assert.match(source, /shinrai-factory-cad-executor shinrai-factory-auth-gateway/u);
 });
 
 test("candidate fails closed on a stale Factory container or immutable image", () => {
@@ -275,16 +305,31 @@ test("candidate environment contains paths only and distinct product credentials
   assert.match(example, /SHINRAI_EDUCATION_MODEL_PROXY_TOKEN_FILE=/u);
   assert.match(example, /SHINRAI_CORPORATE_APPROVAL_KEY_FILE=/u);
   assert.match(example, /SHINRAI_EDUCATION_APPROVAL_KEY_FILE=/u);
+  assert.match(example, /FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE=\/var\/lib\/shinrai\/secrets\/factory\/cad-artifact-hmac-key/u);
   assert.match(example, /# SHINRAI_INGEST_IMAGE=registry\.example\/shinrai-ingest@sha256:replace-me/u);
   assert.doesNotMatch(example, /(?:TOKEN|PASSWORD|PRIVATE_KEY|APPROVAL_KEY)=[A-Za-z0-9+/=_-]{24,}$/u);
 });
 
-test("candidate preserves Factory-owned CAD bridge token custody", () => {
+test("candidate preserves all four Factory auth secrets in one service-owned custody root", () => {
   assert.match(source, /factory_secret_file\(\)/u);
-  assert.match(source, /must be owned by Factory uid 1001/u);
-  assert.match(source, /factory_secret_file "\$factory_bridge_token" "SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE"/u);
+  assert.match(source, /must be Factory 1001:1001 mode 0600, nonempty, bounded, with one hard link/u);
+  assert.match(source, /factory_secret_path_keys=\(/u);
+  assert.match(source, /factory_secret_file "\$value" "\$key"/u);
+  assert.match(source, /candidate Factory auth-secret paths must all use FACTORY_AUTH_SECRETS_DIR/u);
   const operatorBlock = source.slice(source.indexOf("operator_secret_path_keys=("), source.indexOf(")\nfor key in", source.indexOf("operator_secret_path_keys=(")));
-  assert.doesNotMatch(operatorBlock, /SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE/u);
+  assert.doesNotMatch(operatorBlock, /SHINRAI_FACTORY_(?:OPERATOR_PASSWORD|SESSION_SIGNING_KEY|CAD_APPROVAL_SIGNING_KEY|CAD_BRIDGE_TOKEN)_FILE/u);
+});
+
+test("candidate admission fail-closes on a privileged or wrong-identity live Factory daemon", () => {
+  assert.ok(source.includes(`awk '/^Uid:/{print $2 ":" $3 ":" $4 ":" $5}'`));
+  assert.ok(source.includes(`awk '/^Gid:/{print $2 ":" $3 ":" $4 ":" $5}'`));
+  assert.ok(source.includes(`awk '/^CapEff:/{print $2}'`));
+  assert.ok(source.includes(`awk '/^NoNewPrivs:/{print $2}'`));
+  assert.match(source, /1001:1001:1001:1001/u);
+  assert.doesNotMatch(
+    source.slice(source.indexOf("verify_live_factory_daemon_privilege_boundary"), source.indexOf("verify_factory_cad_artifact_key_independence")),
+    /\|\|\s*true|WARN/u,
+  );
 });
 
 test("Meeting broker network has exactly one identity authority and Corporate Meeting consumer", () => {

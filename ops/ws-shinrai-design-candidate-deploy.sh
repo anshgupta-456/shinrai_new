@@ -13,6 +13,8 @@ PORTAL_COMPOSE="$REPO/deploy/shinrai-design/docker-compose.candidate.yml"
 FACTORY_RUNTIME_ATTESTATION_TOOL="$REPO/deploy/factory-open-design/runtime-attestation.mjs"
 MODEL_ATTESTATION_SERVICE="$REPO/ops/systemd/shinrai-model-attestation-refresh.service"
 MODEL_ATTESTATION_TIMER="$REPO/ops/systemd/shinrai-model-attestation-refresh.timer"
+FACTORY_CAD_ARTIFACT_HMAC_KEY_CANONICAL_PATH="/var/lib/shinrai/secrets/factory/cad-artifact-hmac-key"
+FACTORY_CAD_ARTIFACT_HMAC_KEY_CONTAINER_PATH="/run/secrets/shinrai-factory/cad-artifact-hmac-key"
 
 log() { printf '[shinrai-design-candidate] %s\n' "$*"; }
 die() { printf '[shinrai-design-candidate] ERROR: %s\n' "$*" >&2; exit 1; }
@@ -44,15 +46,133 @@ operator_secret_file() {
 }
 
 factory_secret_file() {
-  local path="$1" label="$2" parent
+  local path="$1" label="$2" parent real metadata uid gid mode size links parent_metadata parent_uid parent_gid parent_mode
   command -v sudo >/dev/null || die "sudo is required to validate Factory-owned secrets"
   sudo -n test -f "$path" || die "$label must be a regular file: $path"
   sudo -n test ! -L "$path" || die "$label must not be a symlink: $path"
-  [[ "$(sudo -n stat -c %a "$path")" == "600" ]] || die "$label must be mode 0600: $path"
-  [[ "$(sudo -n stat -c %u "$path")" == "1001" ]] || die "$label must be owned by Factory uid 1001: $path"
+  real="$(sudo -n realpath -e -- "$path")" || die "$label path is unreadable"
+  [[ "$real" == "$path" ]] || die "$label must use one canonical non-symlink path"
+  metadata="$(sudo -n stat -c '%u|%g|%a|%s|%h' -- "$path")" || die "$label metadata is unreadable"
+  IFS='|' read -r uid gid mode size links <<<"$metadata"
+  [[ "$uid" == "1001" && "$gid" == "1001" && "$mode" == "600" \
+     && "$size" -gt 0 && "$size" -le 65536 && "$links" == "1" ]] || \
+    die "$label must be Factory 1001:1001 mode 0600, nonempty, bounded, with one hard link"
   parent="$(dirname "$path")"
-  [[ "$(sudo -n stat -c %a "$parent")" == "700" ]] || die "$label parent must be mode 0700: $parent"
-  [[ "$(sudo -n stat -c %u "$parent")" == "1001" ]] || die "$label parent must be owned by Factory uid 1001: $parent"
+  sudo -n test -d "$parent" || die "$label parent must be a directory: $parent"
+  sudo -n test ! -L "$parent" || die "$label parent must not be a symlink: $parent"
+  parent_metadata="$(sudo -n stat -c '%u|%g|%a' -- "$parent")" || die "$label parent metadata is unreadable"
+  IFS='|' read -r parent_uid parent_gid parent_mode <<<"$parent_metadata"
+  [[ "$parent_uid" == "1001" && "$parent_gid" == "1001" && "$parent_mode" == "700" ]] || \
+    die "$label parent must be Factory 1001:1001 mode 0700: $parent"
+}
+
+root_secret_file() {
+  local path="$1" label="$2" metadata uid gid mode size links directory directory_metadata directory_uid directory_gid directory_mode filesystem_type
+  [[ "$path" == "$FACTORY_CAD_ARTIFACT_HMAC_KEY_CANONICAL_PATH" ]] || \
+    die "$label must use the canonical root-owned path"
+  command -v sudo >/dev/null || die "sudo is required to validate $label"
+  sudo -n test -f "$path" || die "$label must be a regular file: $path"
+  sudo -n test ! -L "$path" || die "$label must not be a symlink: $path"
+  metadata="$(sudo -n stat -c '%u|%g|%a|%s|%h' -- "$path")" || die "$label metadata is unreadable"
+  IFS='|' read -r uid gid mode size links <<<"$metadata"
+  [[ "$uid" == "0" && "$gid" == "0" && "$mode" == "400" && "$size" == "32" && "$links" == "1" ]] || \
+    die "$label must be root:root mode 0400, exactly 32 bytes, with one hard link"
+  command -v findmnt >/dev/null 2>&1 || die "findmnt is required to verify $label storage"
+  filesystem_type="$(sudo -n findmnt -n -o FSTYPE -T "$path")" || die "$label filesystem is unreadable"
+  [[ "$filesystem_type" == "ext4" ]] || die "$label must remain on WSL ext4, not $filesystem_type"
+  for directory in /var/lib/shinrai /var/lib/shinrai/secrets /var/lib/shinrai/secrets/factory; do
+    sudo -n test -d "$directory" || die "$label custody directory must exist: $directory"
+    sudo -n test ! -L "$directory" || die "$label custody directory must not be a symlink: $directory"
+    directory_metadata="$(sudo -n stat -c '%u|%g|%a' -- "$directory")" || \
+      die "$label custody directory metadata is unreadable: $directory"
+    IFS='|' read -r directory_uid directory_gid directory_mode <<<"$directory_metadata"
+    [[ "$directory_uid" == "0" && "$directory_gid" == "0" && "$directory_mode" == "700" ]] || \
+      die "$label custody directory must be root:root mode 0700: $directory"
+  done
+}
+
+verify_live_factory_cad_artifact_key_mount() {
+  local key_path="$1" source read_write
+  source="$(docker inspect shinrai-factory-open-design --format \
+    "{{range .Mounts}}{{if eq .Destination \"$FACTORY_CAD_ARTIFACT_HMAC_KEY_CONTAINER_PATH\"}}{{.Source}}{{end}}{{end}}")"
+  read_write="$(docker inspect shinrai-factory-open-design --format \
+    "{{range .Mounts}}{{if eq .Destination \"$FACTORY_CAD_ARTIFACT_HMAC_KEY_CONTAINER_PATH\"}}{{.RW}}{{end}}{{end}}")"
+  [[ "$source" == "$key_path" && "$read_write" == "false" ]] || \
+    die "accepted Factory runtime does not mount the exact CAD artifact-integrity key read-only"
+  if docker inspect shinrai-factory-open-design --format '{{json .Config.Env}}' | \
+    jq -e 'any(.[]; startswith("FACTORY_CAD_ARTIFACT_HMAC_KEY") or startswith("NODE_OPTIONS="))' >/dev/null; then
+    die "accepted Factory daemon must not receive CAD artifact-integrity custody or NODE_OPTIONS through Config.Env"
+  fi
+  for container in shinrai-factory-cad-executor shinrai-factory-auth-gateway; do
+    if docker inspect "$container" --format '{{json .Mounts}}' | \
+      jq -e --arg destination "$FACTORY_CAD_ARTIFACT_HMAC_KEY_CONTAINER_PATH" \
+        'any(.[]; .Destination == $destination)' >/dev/null; then
+      die "accepted Factory $container must not mount the CAD artifact-integrity key"
+    fi
+    if docker inspect "$container" --format '{{json .Config.Env}}' | \
+      jq -e 'any(.[]; startswith("FACTORY_CAD_ARTIFACT_HMAC_KEY"))' >/dev/null; then
+      die "accepted Factory $container must not receive CAD artifact-integrity key configuration"
+    fi
+  done
+}
+
+verify_live_factory_daemon_privilege_boundary() {
+  local daemon_pid daemon_uids daemon_gids daemon_cap_eff daemon_no_new_privs
+  daemon_pid="$(docker exec shinrai-factory-open-design sh -c '
+    found=""
+    for comm in /proc/[0-9]*/comm; do
+      [ "$(cat "$comm" 2>/dev/null)" = "node" ] || continue
+      cmdline="$(tr "\000" " " <"${comm%/comm}/cmdline" 2>/dev/null)" || continue
+      case "$cmdline" in
+        *"node --max-old-space-size=768 --import /app/apps/daemon/dist/factory-cad-integrity-bootstrap.js apps/daemon/dist/cli.js --no-open"*)
+          [ -z "$found" ] || exit 71
+          found="${comm#/proc/}"; found="${found%/comm}"
+          ;;
+      esac
+    done
+    [ -n "$found" ] || exit 72
+    printf "%s" "$found"
+  ')" || die "accepted Factory daemon process identity is ambiguous"
+  [[ "$daemon_pid" =~ ^[0-9]+$ ]] || die "accepted Factory daemon PID is invalid"
+  daemon_uids="$(docker exec shinrai-factory-open-design awk '/^Uid:/{print $2 ":" $3 ":" $4 ":" $5}' "/proc/$daemon_pid/status")"
+  daemon_gids="$(docker exec shinrai-factory-open-design awk '/^Gid:/{print $2 ":" $3 ":" $4 ":" $5}' "/proc/$daemon_pid/status")"
+  daemon_cap_eff="$(docker exec shinrai-factory-open-design awk '/^CapEff:/{print $2}' "/proc/$daemon_pid/status")"
+  daemon_no_new_privs="$(docker exec shinrai-factory-open-design awk '/^NoNewPrivs:/{print $2}' "/proc/$daemon_pid/status")"
+  [[ "$daemon_uids" == "1001:1001:1001:1001" && "$daemon_gids" == "1001:1001:1001:1001" ]] || \
+    die "accepted Factory daemon effective uid/gid is not permanently 1001"
+  [[ "$daemon_cap_eff" == "0000000000000000" && "$daemon_no_new_privs" == "1" ]] || \
+    die "accepted Factory daemon retained effective capabilities or lacks no-new-privileges"
+}
+
+verify_factory_cad_artifact_key_independence() {
+  local key_path="$1" factory_env="$2"
+  sudo -n python3 - "$key_path" "$factory_env" <<'PY' || \
+    die "Factory CAD artifact-integrity key must not reuse a CAD executor or verifier token"
+import base64
+import re
+import sys
+from pathlib import Path
+
+key_path, env_path = map(Path, sys.argv[1:])
+key_bytes = key_path.read_bytes()
+lines = env_path.read_text(encoding="utf-8").splitlines()
+for name in ("FACTORY_CAD_EXECUTOR_TOKEN", "FACTORY_CAD_VERIFY_TOKEN"):
+    values = [line.split("=", 1)[1] for line in lines if line.startswith(f"{name}=")]
+    if len(values) != 1 or not values[0]:
+        raise SystemExit(2)
+    encoded = values[0].encode("utf-8")
+    candidates = [encoded]
+    if re.fullmatch(rb"[0-9a-fA-F]{64}", encoded):
+        candidates.append(bytes.fromhex(values[0]))
+    try:
+        decoded = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        decoded = b""
+    if decoded:
+        candidates.append(decoded)
+    if any(candidate == key_bytes for candidate in candidates):
+        raise SystemExit(3)
+PY
 }
 
 install_model_attestation_refresh_timer() {
@@ -606,9 +726,22 @@ for key in "${secret_path_keys[@]}"; do
   trusted_regular_file "$value" "$key"
 done
 
-factory_bridge_token="$(env_value SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE)"
-[[ "$factory_bridge_token" = /* ]] || die "SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE must be an absolute path"
-factory_secret_file "$factory_bridge_token" "SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE"
+factory_secret_path_keys=(
+  SHINRAI_FACTORY_OPERATOR_PASSWORD_FILE
+  SHINRAI_FACTORY_SESSION_SIGNING_KEY_FILE
+  SHINRAI_FACTORY_CAD_APPROVAL_SIGNING_KEY_FILE
+  SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE
+)
+factory_secret_paths=()
+for key in "${factory_secret_path_keys[@]}"; do
+  value="$(env_value "$key")"
+  [[ "$value" = /* ]] || die "$key must be an absolute path"
+  factory_secret_file "$value" "$key"
+  factory_secret_paths+=("$value")
+done
+
+factory_cad_artifact_hmac_key="$(env_value FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE)"
+root_secret_file "$factory_cad_artifact_hmac_key" "FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE"
 
 operator_secret_path_keys=(
   SHINRAI_OPERATOR_PASSWORD_FILE
@@ -635,6 +768,26 @@ factory_platform_origin="$(env_value SHINRAI_FACTORY_PLATFORM_ORIGIN)"
   die "SHINRAI_FACTORY_PLATFORM_ORIGIN must be the canonical HTTPS platform origin"
 factory_env="$(env_value FACTORY_OPEN_DESIGN_ENV /home/dev/.shinrai/factory-open-design.env)"
 operator_secret_file "$factory_env" "Factory environment"
+factory_auth_secrets_dir_count="$(grep -Ec '^FACTORY_AUTH_SECRETS_DIR=' "$factory_env" || true)"
+[[ "$factory_auth_secrets_dir_count" -eq 1 ]] || \
+  die "Factory environment must declare FACTORY_AUTH_SECRETS_DIR exactly once"
+factory_auth_secrets_dir="$(grep -E '^FACTORY_AUTH_SECRETS_DIR=' "$factory_env")"
+factory_auth_secrets_dir="${factory_auth_secrets_dir#*=}"
+[[ "$factory_auth_secrets_dir" = /* ]] || die "Factory auth-secret directory must be absolute"
+factory_auth_secrets_dir="$(sudo -n realpath -e -- "$factory_auth_secrets_dir")" || \
+  die "Factory auth-secret directory is unreadable"
+for factory_secret_path in "${factory_secret_paths[@]}"; do
+  [[ "$(dirname "$factory_secret_path")" == "$factory_auth_secrets_dir" ]] || \
+    die "candidate Factory auth-secret paths must all use FACTORY_AUTH_SECRETS_DIR"
+done
+factory_env_cad_artifact_key_count="$(grep -Ec '^FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE=' "$factory_env" || true)"
+[[ "$factory_env_cad_artifact_key_count" -eq 1 ]] || \
+  die "Factory environment must declare FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE exactly once"
+factory_env_cad_artifact_key="$(grep -E '^FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE=' "$factory_env")"
+factory_env_cad_artifact_key="${factory_env_cad_artifact_key#*=}"
+[[ "$factory_env_cad_artifact_key" == "$factory_cad_artifact_hmac_key" ]] || \
+  die "candidate and accepted Factory environments must bind the same CAD artifact-integrity key path"
+verify_factory_cad_artifact_key_independence "$factory_cad_artifact_hmac_key" "$factory_env"
 [[ "$(grep -Ec '^FACTORY_MODEL_TOPOLOGY=umbrella$' "$factory_env" || true)" -eq 1 ]] || \
   die "Factory environment must select FACTORY_MODEL_TOPOLOGY=umbrella"
 factory_allowed_origins="$(sed -n 's/^OPEN_DESIGN_ALLOWED_ORIGINS=//p' "$factory_env" | tail -n 1)"
@@ -681,6 +834,8 @@ shinrai-factory-llm-proxy|factory-llm-proxy
 shinrai-factory-gbrain|factory-gbrain
 shinrai-factory-evidence-indexer|factory-evidence-indexer
 FACTORY_RUNTIME_MATRIX
+verify_live_factory_daemon_privilege_boundary
+verify_live_factory_cad_artifact_key_mount "$factory_cad_artifact_hmac_key"
 [[ "$(docker inspect shinrai-factory-llm --format '{{.Config.Image}}' 2>/dev/null || true)" == caddy:2-alpine* ]] || \
   die "accepted Factory is not already attached to the umbrella model topology"
 for bridge in shinrai-factory-embed shinrai-factory-rerank; do

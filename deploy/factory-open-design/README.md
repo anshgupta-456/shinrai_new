@@ -146,6 +146,18 @@ community pets. Grok sessions and generated projects remain in the isolated
    Generate `OD_API_TOKEN`, `FACTORY_MAIL_INTERNAL_TOKEN`, and
    `FACTORY_INDEXER_TOKEN`, `FACTORY_CAD_VERIFY_TOKEN`, and
    `FACTORY_CAD_EXECUTOR_TOKEN` independently.
+   Create `FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE` only at
+   `/var/lib/shinrai/secrets/factory/cad-artifact-hmac-key` as exactly 32
+   random binary bytes, root:root mode 0400 with one hard link. Each managed
+   ancestor from `/var/lib/shinrai` through `secrets/factory` must be a
+   non-symlink root:root mode-0700 directory. It must not live on drvfs, in
+   `FACTORY_AUTH_SECRETS_DIR` or reuse/derive either CAD token. Only that exact
+   file is mounted into the design daemon; the root entrypoint opens it on FD
+   3 and permanently drops to UID/GID 1001 before application startup. The
+   daemon consumes and closes the descriptor before an agent child can start.
+   Provision it once with
+   `bash ops/ws-factory-cad-artifact-key.sh provision`; the command uses
+   exclusive creation and never rotates or overwrites an existing key.
 5. Run `bash ops/ws-factory-open-design-deploy.sh`. Standalone deployments use
    the default local-operator services. The umbrella deployment additionally
    enables the `platform-sso` profile, supplies the platform Ed25519 public key,
@@ -154,11 +166,18 @@ community pets. Grok sessions and generated projects remain in the isolated
    deliberately independent from the standalone `FACTORY_AUTH_ORIGIN`.
 
 The deploy command applies the reviewed edition patches in order, runs the mail evidence contract tests, and takes verified snapshots before and after a redeploy. The
-daily campus backup runs the installed `factory-open-design-backup.sh` hook,
-which briefly pauses the design service, stops the mail service, archives both data volumes,
-plus the Factory auth and GBrain volumes, validates every extracted SQLite
-database, and stages the archive under
-`/home/dev/.shinrai/db-snapshots/` for both restic repositories.
+daily campus backup runs the installed `factory-open-design-backup.sh` hook.
+It briefly freezes every writer, copies without mutating the live volume,
+preserves each service UID, and captures the signed CAD store with its exact
+root-only HMAC authority, Factory environment, and four Factory auth secrets
+in one root-custodied immutable generation. An atomic `LATEST` pointer is
+published only after a fresh extraction has passed the complete restore proof. The backup and
+`factory-open-design-restore-drill.sh` authenticate every stored CAD generation
+and its STEP/STL/preview bytes, validate every SQLite database, and prove the
+restored data trees remain writable by their declared service UIDs. Generations
+are staged at `/var/lib/shinrai-backups/factory-open-design/generations/` for both encrypted
+restic repositories; authority bytes or a standalone authority digest are
+never written to logs or runtime attestation.
 
 ### Immutable evidence orphan operations
 
@@ -179,8 +198,11 @@ bash ops/ws-factory-mail-orphans.sh inspect
 bash ops/ws-factory-mail-orphans.sh reconcile
 ```
 
-Both commands stop the mail container and require the service-lifetime offline
-lease. `reconcile` first creates the normal verified backup, then requires the
+Both commands run under root custody, stop the mail container, and require the
+service-lifetime offline lease. `reconcile` first creates and restore-tests the
+normal verified backup. It projects only the authenticated orphan inventory
+into a short-lived UID/GID 1001 recovery lease; the archive's HMAC authority,
+environment, and auth secrets never enter the mail container. Reconciliation then requires the
 live database fingerprint and every orphan path, size, and SHA-256 to match its
 archived inventory. It removes only unreferenced entries. Any mismatch fails
 closed and requires a new backup before retry.

@@ -80,6 +80,78 @@ test("Factory CAD keeps fresh reauthentication and one-use approval", () => {
   });
 });
 
+test("Factory CAD fails closed without semantic source coverage", () => {
+  const registry = cloneRegistry();
+  const cad = registry.packs.find((pack) => pack.pack_id === "factory-cad");
+  cad.semantic_gate.complete_requirement_coverage = false;
+  withRegistry(registry, (path) => {
+    assert.throws(() => validateCapabilityRegistry(path), /factory-cad requires complete requirement coverage/u);
+  });
+});
+
+test("Factory CAD blocks legacy requests and binds exact source artifacts", () => {
+  const registry = cloneRegistry();
+  const cad = registry.packs.find((pack) => pack.pack_id === "factory-cad");
+  cad.semantic_gate.legacy_artifacts = "viewable";
+  withRegistry(registry, (path) => {
+    assert.throws(() => validateCapabilityRegistry(path), /factory-cad must block legacy CAD artifacts/u);
+  });
+
+  cad.semantic_gate.legacy_artifacts = "blocked";
+  cad.semantic_gate.source_binding = [".factory/review-data.json"];
+  withRegistry(registry, (path) => {
+    assert.throws(() => validateCapabilityRegistry(path), /factory-cad must bind the intake and review artifacts/u);
+  });
+});
+
+test("Factory CAD binds ownership, typed review grammar, safe source reads, and artifact access", () => {
+  const registry = cloneRegistry();
+  const cad = registry.packs.find((pack) => pack.pack_id === "factory-cad");
+  for (const [field, value, message] of [
+    ["coverage_ownership", "ambiguous", /unambiguous source-feature ownership/u],
+    ["normalized_grammar", "free_form", /typed normalized review grammar/u],
+    ["source_reads", "pathname_only", /handle-bound nofollow source reads/u],
+    ["artifact_access", "file_exists", /current source and kernel verification/u],
+    ["artifact_integrity", "unsigned", /daemon-only authenticated integrity/u],
+    ["artifact_namespace", "ordinary_project_files", /reserved artifact namespace/u],
+    ["artifact_storage", "project_files", /outside the generic project filesystem/u],
+    ["artifact_serving", "reopen_after_check", /one validated snapshot/u],
+    ["generic_mutations", "allowed", /block generic artifact mutations/u],
+    ["search_exposure", "included", /excluded from generic search/u],
+  ]) {
+    const previous = cad.semantic_gate[field];
+    cad.semantic_gate[field] = value;
+    withRegistry(registry, (path) => {
+      assert.throws(() => validateCapabilityRegistry(path), message);
+    });
+    cad.semantic_gate[field] = previous;
+  }
+});
+
+test("Factory CAD admits only the independent root-to-FD3 integrity-key custody", () => {
+  for (const mutate of [
+    (cad) => { cad.credential_classes = cad.credential_classes.filter((value) => value !== "factory_cad_artifact_integrity_key"); },
+    (cad) => { cad.semantic_gate.artifact_integrity = "server_hmac_sha256"; },
+    (cad) => { cad.integrity_key_custody.host_authority = "operator"; },
+    (cad) => { cad.integrity_key_custody.host_file_bytes = 64; },
+    (cad) => { cad.integrity_key_custody.mount_scope = "factory_services"; },
+    (cad) => { cad.integrity_key_custody.runtime_handoff = "environment"; },
+    (cad) => { cad.integrity_key_custody.daemon_capabilities = "setuid"; },
+    (cad) => { cad.integrity_key_custody.no_new_privileges = false; },
+    (cad) => { cad.integrity_key_custody.node_options = "inherited"; },
+    (cad) => { cad.integrity_key_custody.backup_publication = "mutable"; },
+    (cad) => { cad.integrity_key_custody.agent_environment = "inherited"; },
+    (cad) => { cad.integrity_key_custody.token_reuse = "allowed"; },
+  ]) {
+    const registry = cloneRegistry();
+    const cad = registry.packs.find((pack) => pack.pack_id === "factory-cad");
+    mutate(cad);
+    withRegistry(registry, (path) => {
+      assert.throws(() => validateCapabilityRegistry(path), /artifact-integrity|daemon-only|root-to-FD3/u);
+    });
+  }
+});
+
 test("normal UI branding remains Shinrai-only", () => {
   const registry = cloneRegistry();
   registry.platform_contract.normal_ui_forbidden_terms = [];

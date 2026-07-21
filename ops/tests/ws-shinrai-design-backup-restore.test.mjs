@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { access, chmod, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { access, chmod, link, lstat, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { tmpdir } from "node:os";
 import test from "node:test";
 
 const root = resolve(new URL("../..", import.meta.url).pathname);
@@ -13,7 +12,7 @@ const restore = join(root, "ops", "ws-shinrai-design-candidate-restore-drill.sh"
 const contract = join(root, "ops", "lib", "shinrai-design-candidate-backup-contract.sh");
 const bootstrap = join(root, "ops", "ws-bootstrap.sh");
 const backupTmpRoot = existsSync("/private/tmp") ? "/private/tmp" : "/tmp";
-const restoreGenerationTmpRoot = resolve(tmpdir()) === "/tmp" ? "/var/tmp" : tmpdir();
+const restoreGenerationTmpRoot = backupTmpRoot;
 const rows = execFileSync("bash", [backup, "--print-contract"], {
   encoding: "utf8",
   env: { ...process.env, SHINRAI_WS_ROOT: root },
@@ -28,6 +27,17 @@ const protectedRows = execFileSync("bash", [backup, "--print-protected-contract"
   const [role, envKey, mode, ownerPolicy = "operator"] = line.split("|");
   return { role, envKey, mode, ownerPolicy };
 });
+const factorySecretNames = new Map([
+  ["factory-operator-password", "operator-password"],
+  ["factory-session-signing-key", "session-signing-key"],
+  ["factory-cad-approval-signing-key", "cad-approval-signing-key"],
+  ["factory-cad-bridge-token", "platform-cad-bridge-token"],
+]);
+
+function protectedSourcePath(row) {
+  if (row.ownerPolicy === "factory-service") return `/approved/factory-auth-secrets/${factorySecretNames.get(row.role)}`;
+  return `/approved/${row.role}`;
+}
 
 async function counters(directory) {
   const output = execFileSync("bash", [
@@ -44,14 +54,27 @@ async function counters(directory) {
   return { files, bytes };
 }
 
-async function createGeneration({ corruptSqlite = false, omitRole = "", omitProtectedRole = "", unsafeLink = false } = {}) {
+async function createGeneration({
+  corruptSqlite = false,
+  omitRole = "",
+  omitProtectedRole = "",
+  unsafeLink = false,
+  invalidIntegrityKeySize = false,
+  invalidFactoryHmacBinding = false,
+  duplicateFactoryHmacBinding = false,
+  invalidCandidateOperatorBinding = false,
+} = {}) {
   await mkdir(restoreGenerationTmpRoot, { recursive: true });
   const temporary = await mkdtemp(join(restoreGenerationTmpRoot, "shinrai-design-backup-test-"));
   const stage = join(temporary, "stage");
   const generationId = "20260717T000000Z-4242";
   const generation = join(stage, "generations", generationId);
   const payload = join(temporary, "payload");
-  await mkdir(generation, { recursive: true });
+  await mkdir(generation, { recursive: true, mode: 0o700 });
+  await chmod(stage, 0o700);
+  await chmod(join(stage, "generations"), 0o700);
+  await chmod(generation, 0o700);
+  const fixtureGid = (await lstat(stage)).gid;
   for (const row of rows) {
     if (row.role === omitRole) continue;
     const directory = join(payload, "volumes", row.role);
@@ -66,18 +89,42 @@ async function createGeneration({ corruptSqlite = false, omitRole = "", omitProt
       await writeFile(join(directory, "inventory.txt"), `${row.role}\n`);
     }
   }
+  const protectedSourcePaths = new Map(protectedRows.map((row) => [row.role, protectedSourcePath(row)]));
+  const candidateEnvironment = Buffer.from(`${protectedRows
+    .filter((row) => row.role !== "candidate-env")
+    .map((row) => `${row.envKey}=${invalidCandidateOperatorBinding && row.role === "operator-password"
+      ? "/approved/unbound-operator-password"
+      : protectedSourcePaths.get(row.role)}`)
+    .join("\n")}\n`);
+  const factoryHmacPath = invalidFactoryHmacBinding
+    ? "/approved/another-cad-artifact-hmac-key"
+    : protectedSourcePaths.get("factory-cad-artifact-hmac-key");
+  const factoryEnvironment = Buffer.from(
+    `FACTORY_AUTH_SECRETS_DIR=/approved/factory-auth-secrets\n` +
+      `FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE=${factoryHmacPath}\n` +
+      (duplicateFactoryHmacBinding
+        ? `FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE=${protectedSourcePaths.get("factory-cad-artifact-hmac-key")}\n`
+        : ""),
+  );
   for (const row of protectedRows) {
     if (row.role === omitProtectedRole) continue;
     const directory = join(payload, "protected", row.role);
     await mkdir(directory, { recursive: true });
-    await writeFile(join(directory, "value"), `protected-${row.role}\n`, { mode: Number.parseInt(row.mode, 8) });
+    const value = row.ownerPolicy === "root-service"
+      ? randomBytes(invalidIntegrityKeySize ? 31 : 32)
+      : row.role === "candidate-env"
+        ? candidateEnvironment
+        : row.role === "factory-environment"
+          ? factoryEnvironment
+          : Buffer.from(`protected-${row.role}\n`);
+    await writeFile(join(directory, "value"), value, { mode: Number.parseInt(row.mode, 8) });
   }
   if (unsafeLink) await symlink("/etc/passwd", join(payload, "volumes", "corporate-blobs", "unsafe-link"));
   const archive = join(generation, "data.tar.gz");
   execFileSync("tar", ["-C", payload, "-czf", archive, "volumes", "protected"]);
   const digest = execFileSync("sha256sum", [archive], { encoding: "utf8" }).split(/\s+/u)[0];
   const manifest = [
-    "schema_version=3",
+    "schema_version=5",
     `generation_id=${generationId}`,
     "created_at=2026-07-17T00:00:00Z",
     "archive_file=data.tar.gz",
@@ -98,24 +145,35 @@ async function createGeneration({ corruptSqlite = false, omitRole = "", omitProt
     const bytes = row.role === omitProtectedRole ? 0 : (await lstat(value)).size;
     const content = row.role === omitProtectedRole ? Buffer.alloc(0) : await readFile(value);
     manifest.push(`protected.${row.role}.env_key=${row.envKey}`);
-    manifest.push(`protected.${row.role}.path_sha256=${createHash("sha256").update(`/approved/${row.role}`).digest("hex")}`);
+    manifest.push(`protected.${row.role}.path_sha256=${createHash("sha256").update(protectedSourcePaths.get(row.role)).digest("hex")}`);
     manifest.push(`protected.${row.role}.content_sha256=${createHash("sha256").update(content).digest("hex")}`);
     manifest.push(`protected.${row.role}.logical_bytes=${bytes}`);
     manifest.push(`protected.${row.role}.mode=${Number.parseInt(row.mode, 8).toString(8)}`);
+    manifest.push(`protected.${row.role}.uid=${process.getuid()}`);
+    manifest.push(`protected.${row.role}.gid=${fixtureGid}`);
+    manifest.push(`protected.${row.role}.links=1`);
+    manifest.push(`protected.${row.role}.owner_policy=${row.ownerPolicy}`);
   }
   await writeFile(join(generation, "manifest.txt"), `${manifest.join("\n")}\n`, { mode: 0o600 });
   await writeFile(join(stage, "LATEST"), `${generationId}\n`, { mode: 0o600 });
+  await chmod(archive, 0o400);
+  await chmod(join(generation, "manifest.txt"), 0o400);
+  await chmod(join(stage, "LATEST"), 0o400);
   return { temporary, stage, generation, archive };
 }
 
 function runRestore(stage, extra = []) {
+  const scratch = join(stage, "..", "restore-scratch");
+  execFileSync("mkdir", ["-p", scratch]);
+  execFileSync("chmod", ["700", scratch]);
   return spawnSync("bash", [restore, ...extra], {
     encoding: "utf8",
     env: {
       ...process.env,
       SHINRAI_WS_ROOT: root,
+      SHINRAI_BACKUP_TEST_MODE: "1",
       SHINRAI_DESIGN_BACKUP_ROOT: stage,
-      SHINRAI_DESIGN_RESTORE_SCRATCH_ROOT: "/tmp",
+      SHINRAI_DESIGN_RESTORE_SCRATCH_ROOT: scratch,
     },
   });
 }
@@ -131,21 +189,48 @@ async function createProtectedFixture() {
   await writeFile(join(bin, "docker"), "#!/bin/sh\n[ \"$1\" = volume ] && [ \"$2\" = ls ]\n", { mode: 0o755 });
   const envLines = [`UNUSED_SHELL_PAYLOAD=$(touch ${poisonPath})`];
   const expected = [candidateEnv];
+  const factoryAuthDirectory = join(approved, "factory-auth-secrets");
+  await mkdir(factoryAuthDirectory, { recursive: true, mode: 0o700 });
+  await chmod(factoryAuthDirectory, 0o700);
+  let factoryEnvironmentPath = "";
+  let factoryHmacPath = "";
   for (const row of protectedRows.slice(1)) {
-    const directory = row.ownerPolicy === "factory-service" ? join(approved, "factory-auth-secrets") : approved;
-    if (row.ownerPolicy === "factory-service") {
-      await mkdir(directory);
+    const directory = row.ownerPolicy === "factory-service"
+      ? factoryAuthDirectory
+      : row.ownerPolicy === "root-service"
+        ? join(approved, "shinrai", "secrets", "factory")
+        : approved;
+    if (row.ownerPolicy === "factory-service" || row.ownerPolicy === "root-service") {
+      await mkdir(directory, { recursive: true });
       await chmod(directory, 0o700);
+      if (row.ownerPolicy === "root-service") {
+        await chmod(join(approved, "shinrai"), 0o700);
+        await chmod(join(approved, "shinrai", "secrets"), 0o700);
+      }
     }
-    const path = join(directory, `${row.role}.value`);
-    await writeFile(path, `super-secret-${row.role}\n`);
+    const path = row.ownerPolicy === "root-service"
+      ? join(directory, "cad-artifact-hmac-key")
+      : row.ownerPolicy === "factory-service"
+        ? join(directory, factorySecretNames.get(row.role))
+        : join(directory, `${row.role}.value`);
+    await writeFile(path, row.ownerPolicy === "root-service" ? randomBytes(32) : Buffer.from(`super-secret-${row.role}\n`));
     await chmod(path, Number.parseInt(row.mode, 8));
+    if (row.role === "factory-environment") factoryEnvironmentPath = path;
+    if (row.role === "factory-cad-artifact-hmac-key") factoryHmacPath = path;
     envLines.push(`${row.envKey}=${path}`);
     expected.push(path);
   }
+  assert.ok(factoryEnvironmentPath);
+  assert.ok(factoryHmacPath);
+  await writeFile(
+    factoryEnvironmentPath,
+    `FACTORY_AUTH_SECRETS_DIR=${factoryAuthDirectory}\n` +
+      `FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE=${factoryHmacPath}\n`,
+  );
+  await chmod(factoryEnvironmentPath, 0o600);
   await writeFile(candidateEnv, `${envLines.join("\n")}\n`);
   await chmod(candidateEnv, 0o600);
-  return { temporary, approved, bin, candidateEnv, expected, poisonPath };
+  return { temporary, approved, bin, candidateEnv, expected, poisonPath, factoryEnvironmentPath, factoryHmacPath };
 }
 
 function runProtectedPaths(fixture) {
@@ -177,14 +262,79 @@ test("contract enumerates the complete exact 21-volume candidate boundary", () =
   assert.equal(new Set(rows.map(({ volume }) => volume)).size, 21);
 });
 
-test("contract enumerates the exact 18-file recovery inventory", () => {
-  assert.equal(protectedRows.length, 18);
+test("contract enumerates the exact 22-file recovery inventory", () => {
+  assert.equal(protectedRows.length, 22);
   assert.equal(protectedRows[0].role, "candidate-env");
   assert.equal(protectedRows.at(-1).role, "factory-environment");
   assert.equal(new Set(protectedRows.map(({ role }) => role)).size, protectedRows.length);
-  assert.ok(protectedRows.every(({ mode }) => mode === "600" || mode === "644"));
-  assert.equal(protectedRows.find(({ role }) => role === "factory-cad-bridge-token")?.ownerPolicy, "factory-service");
-  assert.ok(protectedRows.filter(({ ownerPolicy }) => ownerPolicy === "factory-service").every(({ role }) => role === "factory-cad-bridge-token"));
+  assert.ok(protectedRows.every(({ mode }) => mode === "400" || mode === "600" || mode === "644"));
+  assert.deepEqual(
+    protectedRows.filter(({ ownerPolicy }) => ownerPolicy === "factory-service").map(({ role }) => role),
+    ["factory-operator-password", "factory-session-signing-key", "factory-cad-approval-signing-key", "factory-cad-bridge-token"],
+  );
+  assert.deepEqual(
+    protectedRows.filter(({ ownerPolicy }) => ownerPolicy === "root-service").map(({ role, mode }) => ({ role, mode })),
+    [{ role: "factory-cad-artifact-hmac-key", mode: "400" }],
+  );
+});
+
+test("protected-path inventory rejects a wrong-size CAD artifact-integrity key", async (t) => {
+  const fixture = await createProtectedFixture();
+  t.after(() => rm(fixture.temporary, { recursive: true, force: true }));
+  const row = protectedRows.find(({ role }) => role === "factory-cad-artifact-hmac-key");
+  assert.ok(row);
+  const env = await readFile(fixture.candidateEnv, "utf8");
+  const path = env.split("\n").find((line) => line.startsWith(`${row.envKey}=`))?.split("=", 2)[1];
+  assert.ok(path);
+  await chmod(path, 0o600);
+  await writeFile(path, randomBytes(31));
+  await chmod(path, 0o400);
+  const result = runProtectedPaths(fixture);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /exactly 32 bytes/u);
+});
+
+test("protected-path inventory rejects a Factory environment bound to another CAD authority", async (t) => {
+  const fixture = await createProtectedFixture();
+  t.after(() => rm(fixture.temporary, { recursive: true, force: true }));
+  const source = await readFile(fixture.factoryEnvironmentPath, "utf8");
+  await writeFile(
+    fixture.factoryEnvironmentPath,
+    source.replace(
+      /^FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE=.*$/mu,
+      `FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE=${fixture.factoryHmacPath}.other`,
+    ),
+  );
+  await chmod(fixture.factoryEnvironmentPath, 0o600);
+  const result = runProtectedPaths(fixture);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /must bind the exact captured CAD artifact-integrity authority/u);
+});
+
+test("protected-path inventory rejects duplicate Factory CAD authority bindings", async (t) => {
+  const fixture = await createProtectedFixture();
+  t.after(() => rm(fixture.temporary, { recursive: true, force: true }));
+  const source = await readFile(fixture.factoryEnvironmentPath, "utf8");
+  await writeFile(
+    fixture.factoryEnvironmentPath,
+    `${source}FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE=${fixture.factoryHmacPath}\n`,
+  );
+  await chmod(fixture.factoryEnvironmentPath, 0o600);
+  const result = runProtectedPaths(fixture);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /must declare FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE exactly once/u);
+});
+
+test("protected-path inventory rejects a multiply linked operator secret", async (t) => {
+  const fixture = await createProtectedFixture();
+  t.after(() => rm(fixture.temporary, { recursive: true, force: true }));
+  const env = await readFile(fixture.candidateEnv, "utf8");
+  const path = env.split("\n").find((line) => line.startsWith("SHINRAI_OPERATOR_PASSWORD_FILE="))?.split("=", 2)[1];
+  assert.ok(path);
+  await link(path, join(fixture.approved, "operator-password-hardlink"));
+  const result = runProtectedPaths(fixture);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /one hard link/u);
 });
 
 test("boundary helper fails closed on any partial 1-of-21 candidate state", async (t) => {
@@ -280,11 +430,26 @@ test("backup freezes every writer, verifies SQLite, stages atomically, and never
   assert.match(source, /sqlite3 -readonly/u);
   assert.match(source, /archive_sha256/u);
   assert.match(source, /mv -T "\$work_dir" "\$final_dir"/u);
-  assert.match(source, /chown -R "root:\$STAGE_READER_GROUP" "\$work_dir"/u);
-  assert.match(source, /find "\$work_dir" -type d -exec chmod 0550/u);
-  assert.doesNotMatch(source, /install -d -m 0700/u);
+  assert.match(source, /chown -R root:root "\$work_dir"/u);
+  assert.match(source, /find "\$work_dir" -type d -exec chmod 0700/u);
+  assert.match(source, /find "\$work_dir" -type f -exec chmod 0400/u);
+  assert.doesNotMatch(source, /STAGE_READER_GROUP|BACKUP_READER_GROUP|chmod 0440|chmod 0550/u);
+  assert.match(source, /Close the historical group-readable custody shape/u);
+  assert.match(source, /SHINRAI_DESIGN_BACKUP_SCHEMA_VERSION=5/u);
   assert.match(source, /-type s -o -type l/u);
   assert.match(source, /-type f -links \+1/u);
+  assert.match(source, /--preserve=mode,ownership,timestamps/u);
+  assert.match(source, /tar --acls --xattrs --numeric-owner -C "\$payload" -czf/u);
+  assert.match(source, /--same-owner --same-permissions --numeric-owner --acls --xattrs/u);
+  assert.match(source, /root-service owner policy is allowed only for the Factory CAD artifact-integrity key/u);
+  assert.match(source, /findmnt -n -o FSTYPE -T "\$real"/u);
+  assert.match(source, /must remain on WSL ext4/u);
+  assert.match(source, /factory-service owner policy is allowed only for the four Factory auth secrets/u);
+  assert.match(source, /FACTORY_AUTH_SECRETS_DIR must be Factory-service owned mode 0700/u);
+  assert.match(source, /Factory CAD artifact-integrity key recovery inventory is invalid/u);
+  assert.match(source, /custody mismatch for protected file \$role/u);
+  assert.match(source, /--same-owner --same-permissions --numeric-owner/u);
+  assert.match(source, /sudo -n env[\s\S]*SHINRAI_DESIGN_BACKUP_ROOT="\$STAGE_ROOT"/u);
   assert.doesNotMatch(source, /docker\s+(?:volume\s+rm|system\s+prune)|docker\s+compose[^\n]*(?:down\s+-v|rm)|\/var\/lib\/docker\/volumes[^\n]*(?:rm|delete)/iu);
   assert.doesNotMatch(source, /restic\s+(?:restore|forget|prune)/iu);
   assert.match(source, /archive member escapes scratch/u);
@@ -304,6 +469,12 @@ test("campus backup fail-closes before restic and covers protected candidate pat
   assert.match(source, /--print-protected-paths/u);
   assert.match(source, /\[ ! -L "\$PROTECTED" \]/u);
   assert.match(source, /candidate_restore_gate/u);
+  assert.match(source, /factory_restore_gate/u);
+  assert.match(source, /ws-factory-open-design-restore-drill\.sh/u);
+  assert.match(source, /ExecStartPre=\/usr\/local\/bin\/factory-open-design-backup\.sh/u);
+  assert.doesNotMatch(source, /ExecStartPre=-\/usr\/local\/bin\/factory-open-design-backup\.sh/u);
+  assert.match(source, /install -o root -g root -m 0755 "\$FACTORY_BACKUP_SOURCE" \/usr\/local\/bin\/factory-open-design-backup\.sh/u);
+  assert.match(source, /install -o root -g root -m 0755 "\$FACTORY_RESTORE_SOURCE" \/usr\/local\/bin\/factory-open-design-restore-drill\.sh/u);
   assert.match(source, /--check-boundary/u);
 });
 
@@ -372,12 +543,19 @@ test("restore drill succeeds only in a fresh scratch directory", async (t) => {
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.match(result.stdout, /PASS: generation/u);
   assert.doesNotMatch(result.stdout + result.stderr, /secret-db-payload-do-not-print/u, "database contents must never be printed");
+  assert.equal((await lstat(fixture.stage)).mode & 0o777, 0o700);
+  assert.equal((await lstat(fixture.generation)).mode & 0o777, 0o700);
+  assert.equal((await lstat(fixture.archive)).mode & 0o777, 0o400);
+  assert.equal((await lstat(join(fixture.generation, "manifest.txt"))).mode & 0o777, 0o400);
+  assert.equal((await lstat(join(fixture.stage, "LATEST"))).mode & 0o777, 0o400);
 });
 
 test("restore drill fails closed on archive digest tampering", async (t) => {
   const fixture = await createGeneration();
   t.after(() => rm(fixture.temporary, { recursive: true, force: true }));
+  await chmod(fixture.archive, 0o600);
   await writeFile(fixture.archive, "tampered");
+  await chmod(fixture.archive, 0o400);
   const result = runRestore(fixture.stage);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /archive digest mismatch/u);
@@ -397,6 +575,38 @@ test("restore drill fails closed on a missing protected credential", async (t) =
   const result = runRestore(fixture.stage);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /protected-file directory count mismatch|factory-environment is missing/u);
+});
+
+test("restore drill rejects a self-consistent wrong-size CAD integrity-key archive", async (t) => {
+  const fixture = await createGeneration({ invalidIntegrityKeySize: true });
+  t.after(() => rm(fixture.temporary, { recursive: true, force: true }));
+  const result = runRestore(fixture.stage);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /artifact-integrity key recovery inventory is invalid/u);
+});
+
+test("restore drill rejects a self-consistent Factory environment bound to another CAD authority", async (t) => {
+  const fixture = await createGeneration({ invalidFactoryHmacBinding: true });
+  t.after(() => rm(fixture.temporary, { recursive: true, force: true }));
+  const result = runRestore(fixture.stage);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /does not bind protected role factory-cad-artifact-hmac-key/u);
+});
+
+test("restore drill rejects duplicate CAD authority bindings in a self-consistent Factory environment", async (t) => {
+  const fixture = await createGeneration({ duplicateFactoryHmacBinding: true });
+  t.after(() => rm(fixture.temporary, { recursive: true, force: true }));
+  const result = runRestore(fixture.stage);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /must declare FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE exactly once/u);
+});
+
+test("restore drill rejects a self-consistent candidate environment with any unbound protected path", async (t) => {
+  const fixture = await createGeneration({ invalidCandidateOperatorBinding: true });
+  t.after(() => rm(fixture.temporary, { recursive: true, force: true }));
+  const result = runRestore(fixture.stage);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /does not bind protected role operator-password/u);
 });
 
 test("restore drill fails closed on corrupt SQLite", async (t) => {
@@ -435,6 +645,7 @@ test("restore drill rejects a scratch parent outside tmp", async (t) => {
     env: {
       ...process.env,
       SHINRAI_WS_ROOT: root,
+      SHINRAI_BACKUP_TEST_MODE: "1",
       SHINRAI_DESIGN_BACKUP_ROOT: fixture.stage,
       SHINRAI_DESIGN_RESTORE_SCRATCH_ROOT: root,
     },

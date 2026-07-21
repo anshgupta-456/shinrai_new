@@ -1,0 +1,111 @@
+{
+  "schema": "shinrai.capability-pack.v1",
+  "pack_id": "document-ocr-eval",
+  "display_name": "Shinrai Document OCR Evaluation",
+  "pack_version": "0.1.0-eval.1",
+  "producer": "SHRISTYVERSE G.K. / Built by Shinrai",
+  "candidate": {
+    "lifecycle": "evaluation-only",
+    "admitted": false,
+    "product_routes_enabled": false,
+    "agent_tool_admitted": false,
+    "promotion_requires_new_manifest_digest": true
+  },
+  "platform_contract": {
+    "theme_contract": "shinrai-design-theme-v1",
+    "agent_engine": "Shinrai Build",
+    "attribution": "Built by Shinrai",
+    "normal_ui_forbidden_terms": ["Open Design"]
+  },
+  "allowed_products": [],
+  "modules": [],
+  "tasks": [],
+  "model_contract": {
+    "alias": "shinrai-unlimited-ocr-eval",
+    "repository": "baidu/Unlimited-OCR",
+    "revision": "2a06ebf2d6f600f95fd2b99f6ccdee18a52e3b8f",
+    "path": "/mnt/d/models/unlimited-ocr/2026-07-21/2a06ebf2d6f600f95fd2b99f6ccdee18a52e3b8f",
+    "container_path": "/models/baidu/Unlimited-OCR/2a06ebf2d6f600f95fd2b99f6ccdee18a52e3b8f",
+    "digest": "sha256:df50435345a968e4603a579aac9a1e2fd7a25d98f6c06f6b83a2c814597d308a",
+    "file_count": 8,
+    "total_bytes": 6682955422,
+    "attestation_file": ".shinrai-artifact.json",
+    "provenance": "legal/model-provenance.json",
+    "local_files_only": true,
+    "trust_remote_code": false,
+    "model_impl": "vllm",
+    "input_media_types": ["image/png"],
+    "forbidden_input_types": ["url", "application/pdf", "model/step", "model/stl", "model/cad"]
+  },
+  "images": [
+    {
+      "id": "shinrai-document-ocr-evaluator",
+      "role": "offline-read-only-evaluator",
+      "base_ref": "vllm/vllm-openai",
+      "base_digest": "sha256:b7a7be708c9a325107cdeddeba095e5637617716b3ab469c19d34759ec1afa39",
+      "base_manifest_list_digest": "sha256:542961a42d9183813819a23ef3a8b50bfb4f5ef7b0fb4f8e4f56edd8445efb18",
+      "vllm_revision": "7aaf016a14ef897f6840d70b27a84c2f20fb061e",
+      "build_context": "projects/Shinrai-Capabilities/packs/document-ocr-eval",
+      "dockerfile": "deploy/Dockerfile",
+      "entrypoint": ["/opt/shinrai/deploy/entrypoint.sh"],
+      "evaluation_entrypoint": ["/opt/shinrai/deploy/evaluate.sh", "--manifest", "/evaluation/cases.json", "--output", "/results/report.json"],
+      "source_digest_algorithm": "sha256 of compact sorted-key JSON {files:[{path,size,sha256}]} over deploy,eval,legal,policy regular files sorted by path, excluding __pycache__",
+      "source_build_digest": "sha256:75bf2965606aa4c257a50daa4a0a382da06a4135e44696a7e63e75ac6394e67e",
+      "digest": "source-sha256:75bf2965606aa4c257a50daa4a0a382da06a4135e44696a7e63e75ac6394e67e",
+      "digest_kind": "source-build",
+      "deterministic_local_tag": "shinrai/document-ocr-evaluator:75bf2965606aa4c257a50daa4a0a382da06a4135e44696a7e63e75ac6394e67e",
+      "required_label": "org.shinrai.source-build-digest=sha256:75bf2965606aa4c257a50daa4a0a382da06a4135e44696a7e63e75ac6394e67e",
+      "runtime_image_digest": null,
+      "runtime_image_digest_required_for_promotion": true
+    }
+  ],
+  "native_ui_module": null,
+  "mcp_server": null,
+  "scopes": [],
+  "task_skills": [],
+  "data_volumes": [],
+  "credentials": [],
+  "credential_classes": [],
+  "network_classes": [],
+  "approval_actions": [],
+  "external_effects": [],
+  "runtime": {
+    "network_mode": "none",
+    "read_only_root": true,
+    "no_new_privileges": true,
+    "cap_drop": ["ALL"],
+    "run_as": "65532:65532",
+    "gpu": "single-device-exclusive-evaluation",
+    "persistent_service": false,
+    "telemetry": false,
+    "prompt_logging": false,
+    "source_content_logging": false,
+    "ocr_output_persistence": false
+  },
+  "health_checks": [
+    "allowlisted_model_snapshot_sha256",
+    "vllm_in_tree_model_impl",
+    "remote_code_disabled",
+    "cuda_available",
+    "content_free_report"
+  ],
+  "evaluation_contract": {
+    "manifest": "eval/cases.ws.json",
+    "container_manifest": "/evaluation/cases.json",
+    "container_source": "/evaluation/source/page.png",
+    "container_output": "/results/report.json",
+    "report_schema": "shinrai.document-ocr-eval.report.v1",
+    "repetitions": 3,
+    "source_dpi": 220,
+    "source_sha256": "sha256:e5ab1994b9c5f4c501f0fbea3bc06debdbe5f187af6e1f112b3cddb122824f59",
+    "promotion_authorized_by_report": false,
+    "last_completed_evaluation": null
+  },
+  "acceptance_journeys": [
+    "offline_exact_636_ocr_eval",
+    "remote_code_absence_gate",
+    "content_free_report_gate",
+    "production_restoration_gate"
+  ],
+  "legal_records": ["legal/model-provenance.json", "legal/NOTICE.md", "legal/LICENSES.md"]
+}

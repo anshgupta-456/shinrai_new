@@ -8,10 +8,10 @@ index 54b9ea0b..4bbfd195 100644
  
 +export const FACTORY_CAD_AUTO_CONTINUATION_INSTRUCTION = [
 +  'Internal SHINRAI Factory CAD continuation:',
-+  'The preceding attempt stopped before .factory/cad-request.json existed and passed readback validation.',
-+  'Continue the original operator request now using the active shinrai-parametric-cad skill. Do not search the workspace for a schema and do not narrate a plan.',
-+  'Write only .factory/cad-request.json with exactly the seven top-level keys required by the skill, then parse and validate it after writing.',
-+  'Never write executable geometry code or create STEP/STL directly. Keep unsupported features in assumptions and manufacturing export blocked.',
++  'The preceding attempt stopped before the trusted Factory CAD request writer completed.',
++  'Continue the original operator request using the active shinrai-parametric-cad skill and call shinrai_factory_review__write_parametric_cad_request exactly once.',
++  'Never write .factory/cad-request.json directly, never write executable geometry code, and never create STEP/STL directly.',
++  'If any source geometry is unsupported or unresolved, stop safely and return to human review; never move it into assumptions. Manufacturing export remains blocked.',
 +].join(' ');
 +
  export const FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID = 'shinrai-drawing-reconstruction';
@@ -153,7 +153,7 @@ index 4366da8d..2510b147 100644
      expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('Never use /.factory or .od-skills');
      expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('"metadata":[]');
      expect(FACTORY_AUTO_CONTINUATION_INSTRUCTION).toContain('render-review.mjs --data .factory/review-data.json');
-+    expect(FACTORY_CAD_AUTO_CONTINUATION_INSTRUCTION).toContain('exactly the seven top-level keys');
++    expect(FACTORY_CAD_AUTO_CONTINUATION_INSTRUCTION).toContain('shinrai_factory_review__write_parametric_cad_request exactly once');
    });
  
    it('retains the drawing checkpoint gate when a Factory follow-up drops the skill id', () => {
@@ -213,4 +213,3 @@ index 1b7139c1..39562e4e 100644
      const escaped = path.join(outsideRoot, 'escaped.pdf');
      await writeFile(escaped, drawing);
      await symlink(escaped, path.join(corpusRoot, '000-escaped.pdf'));
-

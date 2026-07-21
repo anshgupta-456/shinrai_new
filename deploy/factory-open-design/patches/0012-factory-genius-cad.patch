@@ -208,7 +208,7 @@ index 8c7e2fd..54b9ea0 100644
 -  '- Treat project-intake.json gates as authoritative. While humanConfirmation is required, parametricCad is blocked, or manufacturingExport is blocked, never say that CAD, STEP, DXF, manufacturing output, or readiness is ready, approved, confirmed, or available to generate.',
 -  '- Plain chat assent such as "yes", "do it", "proceed", or similar text is not a signed engineering confirmation and cannot change any project gate.',
 -  '- Specifications and BOM notes created before isolated human approval are draft review aids only. Label them pending review and never present them as CAD-ready inputs.',
-+  '- Parametric CAD is a bounded non-manufacturing draft. The agent may write only .factory/cad-request.json; it must never write executable CAD code or directly create STEP/STL.',
++  '- Parametric CAD is a bounded non-manufacturing draft. The agent must call shinrai_factory_review__write_parametric_cad_request exactly once and never write .factory/cad-request.json, executable CAD code, or STEP/STL directly.',
 +  '- Only the isolated browser-authenticated signer and deterministic CAD executor may authorize and create STEP/STL. Plain chat assent can never substitute for that approval.',
 +  '- Manufacturing export remains blocked after CAD generation. Never call the draft manufacturing-ready, final, released, or quote-ready.',
    '- Do not claim success, source coverage, or persistence that did not occur.',
@@ -419,7 +419,7 @@ index 0049d46..01fcb6a 100644
 +      en: 'Create a bounded parametric CAD request from confirmed drawing evidence…',
 +      ja: '確認済みの図面根拠から制約付きCADリクエストを作成…',
 +    },
-+    promptPrefix: 'Use the complete drawing review and evidence ledger to create a constrained .factory/cad-request.json. Never write executable geometry code. Leave unresolved engineering decisions explicit; only the separate operator signer may authorize deterministic STEP/STL generation.',
++    promptPrefix: 'Use the complete drawing review and evidence ledger, then call shinrai_factory_review__write_parametric_cad_request exactly once. Never write .factory/cad-request.json or executable geometry code directly. Stop on unresolved engineering decisions; only the separate operator signer may authorize deterministic STEP/STL generation.',
 +    metadataIntent: 'document',
 +  },
    {

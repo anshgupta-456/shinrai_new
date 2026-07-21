@@ -5979,6 +5979,153 @@ class MailStoreMigrationTests(unittest.TestCase):
                 [INTEGRATED_MAIL_SCHEMA_VERSION] * opener_count,
             )
 
+    def test_database_close_keeps_constructor_gate_through_wal_teardown(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            closing_store = MailStore(temporary)
+            closing_connection = closing_store._db
+            close_started = threading.Event()
+            release_close = threading.Event()
+            opener_finished = threading.Event()
+            errors: list[BaseException] = []
+            opened: list[MailStore] = []
+            original_close = mail_intake_module._GuardedSQLiteConnection.close
+
+            def blocking_close(connection: object) -> None:
+                if connection is closing_connection:
+                    close_started.set()
+                    if not release_close.wait(timeout=5):
+                        raise AssertionError("timed out holding SQLite close")
+                original_close(connection)
+
+            def close_store() -> None:
+                try:
+                    closing_store.close()
+                except BaseException as error:
+                    errors.append(error)
+
+            def open_store() -> None:
+                try:
+                    opened.append(MailStore(temporary))
+                except BaseException as error:
+                    errors.append(error)
+                finally:
+                    opener_finished.set()
+
+            closer = threading.Thread(target=close_store)
+            opener = threading.Thread(target=open_store)
+            try:
+                with patch.object(
+                    mail_intake_module._GuardedSQLiteConnection,
+                    "close",
+                    new=blocking_close,
+                ):
+                    closer.start()
+                    self.assertTrue(close_started.wait(timeout=5))
+                    opener.start()
+                    self.assertFalse(opener_finished.wait(timeout=0.1))
+                    release_close.set()
+                    closer.join(timeout=5)
+                    opener.join(timeout=5)
+                self.assertFalse(closer.is_alive())
+                self.assertFalse(opener.is_alive())
+                self.assertEqual(errors, [])
+                self.assertEqual(len(opened), 1)
+                self.assertEqual(
+                    int(opened[0]._db.execute("PRAGMA user_version").fetchone()[0]),
+                    INTEGRATED_MAIL_SCHEMA_VERSION,
+                )
+            finally:
+                release_close.set()
+                closer.join(timeout=5)
+                opener.join(timeout=5)
+                for store in opened:
+                    store.close()
+                if not closing_store._closed:
+                    closing_store.close()
+
+    def test_database_close_waits_for_constructor_publication_lease(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            closing_store = MailStore(temporary)
+            constructor_entered = threading.Event()
+            release_constructor = threading.Event()
+            close_finished = threading.Event()
+            errors: list[BaseException] = []
+            opened: list[MailStore] = []
+            original_prepare = MailStore._prepare_sqlite_store_file
+
+            def blocking_prepare(store: MailStore, name: str, *, create: bool) -> None:
+                if store is not closing_store and name == "mail.sqlite3":
+                    constructor_entered.set()
+                    if not release_constructor.wait(timeout=5):
+                        raise AssertionError("timed out holding constructor publication lease")
+                original_prepare(store, name, create=create)
+
+            def open_store() -> None:
+                try:
+                    opened.append(MailStore(temporary))
+                except BaseException as error:
+                    errors.append(error)
+
+            def close_store() -> None:
+                try:
+                    closing_store.close()
+                except BaseException as error:
+                    errors.append(error)
+                finally:
+                    close_finished.set()
+
+            opener = threading.Thread(target=open_store)
+            closer = threading.Thread(target=close_store)
+            try:
+                with patch.object(
+                    MailStore,
+                    "_prepare_sqlite_store_file",
+                    new=blocking_prepare,
+                ):
+                    opener.start()
+                    self.assertTrue(constructor_entered.wait(timeout=5))
+                    closer.start()
+                    self.assertFalse(close_finished.wait(timeout=0.1))
+                    release_constructor.set()
+                    opener.join(timeout=5)
+                    closer.join(timeout=5)
+                self.assertFalse(opener.is_alive())
+                self.assertFalse(closer.is_alive())
+                self.assertEqual(errors, [])
+                self.assertEqual(len(opened), 1)
+                self.assertTrue(closing_store._closed)
+            finally:
+                release_constructor.set()
+                opener.join(timeout=5)
+                closer.join(timeout=5)
+                for store in opened:
+                    store.close()
+                if not closing_store._closed:
+                    closing_store.close()
+
+    def test_concurrent_close_is_idempotent_for_one_store(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            store = MailStore(temporary)
+            barrier = threading.Barrier(2)
+            errors: list[BaseException] = []
+
+            def close_store() -> None:
+                try:
+                    barrier.wait(timeout=5)
+                    store.close()
+                except BaseException as error:
+                    errors.append(error)
+
+            closers = [threading.Thread(target=close_store) for _ in range(2)]
+            for closer in closers:
+                closer.start()
+            for closer in closers:
+                closer.join(timeout=5)
+            self.assertFalse(any(closer.is_alive() for closer in closers))
+            self.assertEqual(errors, [])
+            self.assertTrue(store._closed)
+            store.close()
+
     def test_existing_routing_database_adds_immutable_confirmation_columns(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             database = sqlite3.connect(Path(temporary) / "mail.sqlite3")

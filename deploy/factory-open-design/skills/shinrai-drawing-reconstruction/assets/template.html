@@ -93,6 +93,7 @@
       box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
     }
     .metadata { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 18px; color: var(--muted); font-size: 12px; }
+    .cad-guidance { margin: 0 0 14px; padding: 9px 10px; border: 1px solid #f1c5ba; border-radius: var(--radius); background: var(--accent-soft); color: #6e2f20; font-size: 12px; line-height: 1.45; }
     .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); }
     table { width: 100%; border-collapse: collapse; min-width: 820px; }
     th, td { padding: 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
@@ -115,8 +116,14 @@
     .issue-block { border-top: 2px solid var(--line); padding-top: 10px; }
     .issue-block h3 { margin: 0 0 8px; font-size: 13px; }
     .issue-list { display: grid; gap: 7px; }
-    .issue-row { display: grid; grid-template-columns: 1fr 34px; gap: 6px; }
+    .issue-row { display: grid; grid-template-columns: minmax(160px, 1fr) minmax(160px, 1fr) auto; gap: 6px; }
     .remove { border: 1px solid var(--line); border-radius: 4px; background: white; color: var(--danger); }
+    .resolution-list { display: grid; gap: 6px; margin-top: 10px; }
+    .resolution-row { padding: 8px; border: 1px solid var(--line); border-radius: 4px; background: #f7f7f8; }
+    .resolution-row strong { display: block; margin-bottom: 3px; font-size: 11px; }
+    .save-state { min-height: 18px; color: var(--muted); font-size: 12px; }
+    .save-state[data-state="error"] { color: var(--danger); }
+    .save-state[data-state="saved"] { color: var(--ok); }
     .actions {
       position: sticky;
       bottom: 0;
@@ -160,8 +167,8 @@
         <h1 id="documentTitle">Drawing review</h1>
       </div>
       <div class="top-status">
-        <span class="badge">editable_review</span>
-        <span class="badge">non_manufacturing</span>
+        <span class="badge" id="editableBadge">Editable review</span>
+        <span class="badge" id="nonManufacturingBadge">Non-manufacturing</span>
         <span class="badge" id="reviewStatus">Editable review</span>
       </div>
     </header>
@@ -179,9 +186,10 @@
       <section class="review-pane" aria-labelledby="reviewHeading">
         <div class="section-head">
           <h2 id="reviewHeading">Extracted facts for editable review</h2>
-          <button class="secondary" type="button" id="addRequirement">Add requirement</button>
+          <button class="secondary" type="button" id="addRequirement">Add operator correction</button>
         </div>
         <div class="metadata" id="metadata"></div>
+        <p class="cad-guidance" id="cadGuidance"></p>
         <div class="table-wrap">
           <table>
             <thead>
@@ -202,25 +210,30 @@
           <section class="issue-block">
             <div class="section-head">
               <h3 id="conflictsHeading">Conflicts and ambiguities</h3>
-              <button class="secondary" type="button" data-add-issue="conflicts" id="addConflict">Add</button>
             </div>
             <div class="issue-list" id="conflicts"></div>
           </section>
           <section class="issue-block">
             <div class="section-head">
               <h3 id="decisionsHeading">Operator decisions required</h3>
-              <button class="secondary" type="button" data-add-issue="decisions" id="addDecision">Add</button>
             </div>
             <div class="issue-list" id="decisions"></div>
           </section>
         </div>
+        <section class="issue-block" aria-labelledby="resolutionsHeading">
+          <h3 id="resolutionsHeading">Recorded resolutions</h3>
+          <div class="resolution-list" id="resolutions"></div>
+        </section>
 
         <footer class="actions">
-          <div class="local-state" id="localState" data-state="pending">Local review state: pending</div>
+          <div>
+            <div class="local-state" id="localState" data-state="pending">Local review state: pending</div>
+            <div class="save-state" id="saveState" role="status" aria-live="polite"></div>
+          </div>
           <div class="action-group">
             <button class="secondary" type="button" id="resetReview">Reset</button>
-            <button class="secondary" type="button" id="markRevised">Mark revised</button>
             <button class="danger" type="button" id="rejectAll">Reject all</button>
+            <button class="primary" type="button" id="saveReview">Save reviewed evidence</button>
           </div>
         </footer>
       </section>
@@ -256,14 +269,17 @@
 
     const originalData = JSON.parse(JSON.stringify(reviewData));
     const storageKey = `shinrai-drawing-review:${reviewData.documentId}`;
-    const allowedStates = ["pending", "revised", "rejected"];
+    const allowedStates = ["pending", "confirmed", "revised", "rejected"];
     const COPY = {
       en: {
         title: "SHINRAI Drawing Review",
+        editableBadge: "Editable review",
+        nonManufacturingBadge: "Non-manufacturing",
         pending: "Editable review",
         sourcePages: "Source pages",
         extracted: "Extracted facts for editable review",
         addRequirement: "Add requirement",
+        addOperatorRequirement: "Add operator correction",
         requirement: "Requirement",
         verbatim: "Verbatim",
         normalized: "Normalized",
@@ -274,8 +290,18 @@
         decisions: "Operator decisions required",
         add: "Add",
         reset: "Reset",
-        markRevised: "Mark revised",
+        confirmed: "confirmed",
         rejectAll: "Reject all",
+        resolve: "Resolve",
+        resolution: "Required resolution",
+        resolutions: "Recorded resolutions",
+        noResolutions: "No resolutions recorded.",
+        saveReview: "Save reviewed evidence",
+        saveBlocked: "Confirm or revise every requirement and resolve every conflict and decision before saving.",
+        saveFailed: "The reviewed evidence could not be saved. Refresh and try again.",
+        saveSucceeded: "Reviewed evidence saved and bound to this Factory project.",
+        accepted: "Saved review",
+        cadGuidance: "Use exact, locale-independent CAD notation in Normalized: dimensions such as dim(length)=2400 mm; dim(legA)=40 mm; dim(legB)=80 mm; dim(thickness)=6 mm; plate holes such as face=unspecified; count=2; diameter=6.5; centers=[(0,-20),(0,20)]; L-angle holes such as face=top; count=6; diameter=5; longitudinal=[100,540,980,1420,1860,2300]; offsetFromBend=30. Keep R/C/M, Ø/φ, corner, chamfer, thread, or tap geometry unresolved unless every modeled value is explicit.",
         page: "page",
         pages: "pages",
         sourceRaster: "source raster",
@@ -287,10 +313,13 @@
       },
       ja: {
         title: "SHINRAI 図面レビュー",
+        editableBadge: "編集可能なレビュー",
+        nonManufacturingBadge: "製造用不可",
         pending: "編集可能なレビュー",
         sourcePages: "元資料ページ",
         extracted: "編集可能な抽出事項",
         addRequirement: "要件を追加",
+        addOperatorRequirement: "オペレーター修正を追加",
         requirement: "要件",
         verbatim: "原文",
         normalized: "正規化値",
@@ -301,8 +330,18 @@
         decisions: "判断が必要な項目",
         add: "追加",
         reset: "リセット",
-        markRevised: "修正として記録",
+        confirmed: "確認済み",
         rejectAll: "すべて却下",
+        resolve: "解決",
+        resolution: "解決内容（必須）",
+        resolutions: "記録済みの解決内容",
+        noResolutions: "解決記録はありません。",
+        saveReview: "確認済み根拠を保存",
+        saveBlocked: "保存する前に、すべての要件を確認または修正し、矛盾と判断項目を解決してください。",
+        saveFailed: "確認済み根拠を保存できませんでした。更新して再試行してください。",
+        saveSucceeded: "確認済み根拠をこのFactoryプロジェクトへ保存し、結合しました。",
+        accepted: "保存済みレビュー",
+        cadGuidance: "「正規化値」には言語に依存しない正確なCAD記法を使います。寸法例: dim(length)=2400 mm; dim(legA)=40 mm; dim(legB)=80 mm; dim(thickness)=6 mm。平板の穴例: face=unspecified; count=2; diameter=6.5; centers=[(0,-20),(0,20)]。Lアングルの穴例: face=top; count=6; diameter=5; longitudinal=[100,540,980,1420,1860,2300]; offsetFromBend=30。R/C/M、Ø/φ、角、面取り、ねじ、タップは、すべての形状値が明確になるまで未解決にします。",
         page: "ページ",
         pages: "ページ",
         sourceRaster: "元資料画像",
@@ -315,9 +354,19 @@
     };
     const copy = COPY[reviewData.locale] || COPY.en;
     const STATE_LABELS = reviewData.locale === "ja"
-      ? { pending: "未編集", revised: "修正あり", rejected: "却下" }
-      : { pending: "pending", revised: "revised", rejected: "rejected" };
+      ? { pending: "未編集", confirmed: "確認済み", revised: "修正あり", rejected: "却下" }
+      : { pending: "pending", confirmed: "confirmed", revised: "revised", rejected: "rejected" };
+    const projectMatch = window.location.pathname.match(/\/factory\/projects\/([^/]+)\//u);
+    const projectId = projectMatch ? decodeURIComponent(projectMatch[1]) : null;
+    const reviewEndpoint = projectId ? `/api/factory/reviews/projects/${encodeURIComponent(projectId)}` : null;
+    let baseReviewSha256 = null;
     let state = loadState();
+    if (!Array.isArray(state.resolutions)) state.resolutions = [];
+    let resetData = JSON.parse(JSON.stringify(state));
+    let issueIndices = {
+      conflicts: state.conflicts.map((_, index) => index),
+      decisions: state.decisions.map((_, index) => index),
+    };
 
     function loadState() {
       try {
@@ -341,10 +390,11 @@
       try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch {}
     }
 
-    function makeInput(value, onChange, type = "input") {
+    function makeInput(value, onChange, type = "input", readOnly = false) {
       const control = document.createElement(type);
       control.value = value || "";
-      control.addEventListener("input", (event) => onChange(event.target.value));
+      control.readOnly = readOnly || state.reviewState === "accepted";
+      if (!control.readOnly) control.addEventListener("input", (event) => onChange(event.target.value));
       return control;
     }
 
@@ -391,6 +441,7 @@
         row.state = event.target.value;
         updateOverallState("revised");
       });
+      select.disabled = state.reviewState === "accepted" || row.id.startsWith("operator-");
       return select;
     }
 
@@ -398,13 +449,14 @@
       const body = document.getElementById("requirementsBody");
       body.replaceChildren();
       state.requirements.forEach((row) => {
+        const operatorAdded = row.id.startsWith("operator-");
         const tr = document.createElement("tr");
         const cells = [
-          makeInput(row.label, (value) => { row.label = value; updateOverallState("revised"); }),
-          makeInput(row.verbatim, (value) => { row.verbatim = value; updateOverallState("revised"); }),
+          makeInput(row.label, (value) => { row.label = value; updateOverallState("revised"); }, "input", !operatorAdded),
+          makeInput(row.verbatim, (value) => { row.verbatim = value; updateOverallState("revised"); }, "input", !operatorAdded),
           makeInput(row.normalized, (value) => { row.normalized = value; updateOverallState("revised"); }),
-          makeInput(row.confidence, (value) => { row.confidence = value; updateOverallState("revised"); }),
-          makeInput(row.provenance, (value) => { row.provenance = value; updateOverallState("revised"); }),
+          makeInput(row.confidence, () => undefined, "input", true),
+          makeInput(row.provenance, (value) => { row.provenance = value; updateOverallState("revised"); }, "input", !operatorAdded),
           stateSelect(row)
         ];
         cells.forEach((control, index) => {
@@ -423,18 +475,57 @@
       state[kind].forEach((value, index) => {
         const row = document.createElement("div");
         row.className = "issue-row";
-        const input = makeInput(value, (next) => { state[kind][index] = next; updateOverallState("revised"); }, "textarea");
+        const input = makeInput(value, () => undefined, "textarea", true);
+        const resolution = makeInput("", () => undefined, "textarea");
+        resolution.placeholder = copy.resolution;
         const remove = document.createElement("button");
         remove.type = "button";
         remove.className = "remove";
-        remove.textContent = "x";
-        remove.setAttribute("aria-label", `${copy.remove} ${index + 1}`);
+        remove.textContent = copy.resolve;
+        remove.setAttribute("aria-label", `${copy.resolve} ${index + 1}`);
         remove.addEventListener("click", () => {
+          const resolvedText = resolution.value.trim();
+          if (!resolvedText || !String(state[kind][index] || "").trim()) {
+            resolution.focus();
+            return;
+          }
+          state.resolutions.push({
+            kind: kind === "conflicts" ? "conflict" : "decision",
+            index: issueIndices[kind][index],
+            source: String(state[kind][index]).trim(),
+            resolution: resolvedText,
+          });
           state[kind].splice(index, 1);
+          issueIndices[kind].splice(index, 1);
           updateOverallState("revised");
           renderIssues(kind);
+          renderResolutions();
         });
-        row.append(input, remove);
+        row.append(input, resolution, remove);
+        target.appendChild(row);
+      });
+    }
+
+    function renderResolutions() {
+      const target = document.getElementById("resolutions");
+      target.replaceChildren();
+      if (!state.resolutions.length) {
+        const empty = document.createElement("span");
+        empty.className = "local-state";
+        empty.textContent = copy.noResolutions;
+        target.appendChild(empty);
+        return;
+      }
+      state.resolutions.forEach((item) => {
+        const row = document.createElement("div");
+        row.className = "resolution-row";
+        const heading = document.createElement("strong");
+        heading.textContent = item.kind === "conflict" ? copy.conflicts : copy.decisions;
+        const source = document.createElement("div");
+        source.textContent = item.source;
+        const resolution = document.createElement("div");
+        resolution.textContent = item.resolution;
+        row.append(heading, source, resolution);
         target.appendChild(row);
       });
     }
@@ -443,29 +534,31 @@
       state.reviewState = next;
       const label = document.getElementById("localState");
       label.dataset.state = next;
-      label.textContent = next === "revised"
+      label.textContent = next === "accepted"
+        ? copy.saveSucceeded
+        : next === "revised"
           ? copy.localRevised
           : next === "rejected"
             ? copy.localRejected
             : copy.localPending;
-      document.getElementById("reviewStatus").textContent = next === "pending" ? copy.pending : `${copy.locally} ${STATE_LABELS[next]}`;
+      document.getElementById("reviewStatus").textContent = next === "accepted"
+        ? copy.accepted
+        : next === "pending"
+          ? copy.pending
+          : `${copy.locally} ${STATE_LABELS[next]}`;
       persist();
-    }
-
-    function applyAllState(next) {
-      state.requirements.forEach((row) => { row.state = next; });
-      updateOverallState(next);
-      renderRequirements();
     }
 
     function render() {
       document.documentElement.lang = reviewData.locale;
       document.title = `${state.title} - ${copy.title}`;
       document.getElementById("documentTitle").textContent = state.title;
+      document.getElementById("editableBadge").textContent = copy.editableBadge;
+      document.getElementById("nonManufacturingBadge").textContent = copy.nonManufacturingBadge;
       document.getElementById("sourceHeading").textContent = copy.sourcePages;
       document.getElementById("pageNav").setAttribute("aria-label", copy.sourcePages);
       document.getElementById("reviewHeading").textContent = copy.extracted;
-      document.getElementById("addRequirement").textContent = copy.addRequirement;
+      document.getElementById("addRequirement").textContent = copy.addOperatorRequirement;
       document.getElementById("requirementHeader").textContent = copy.requirement;
       document.getElementById("verbatimHeader").textContent = copy.verbatim;
       document.getElementById("normalizedHeader").textContent = copy.normalized;
@@ -474,11 +567,11 @@
       document.getElementById("stateHeader").textContent = copy.localState;
       document.getElementById("conflictsHeading").textContent = copy.conflicts;
       document.getElementById("decisionsHeading").textContent = copy.decisions;
-      document.getElementById("addConflict").textContent = copy.add;
-      document.getElementById("addDecision").textContent = copy.add;
       document.getElementById("resetReview").textContent = copy.reset;
-      document.getElementById("markRevised").textContent = copy.markRevised;
       document.getElementById("rejectAll").textContent = copy.rejectAll;
+      document.getElementById("saveReview").textContent = copy.saveReview;
+      document.getElementById("resolutionsHeading").textContent = copy.resolutions;
+      document.getElementById("cadGuidance").textContent = copy.cadGuidance;
       const metadata = document.getElementById("metadata");
       metadata.replaceChildren();
       state.metadata.forEach((value) => {
@@ -490,39 +583,124 @@
       renderRequirements();
       renderIssues("conflicts");
       renderIssues("decisions");
+      renderResolutions();
       updateOverallState(state.reviewState || "pending");
+      document.getElementById("saveReview").disabled = state.reviewState === "accepted";
+      document.getElementById("rejectAll").disabled = state.reviewState === "accepted";
+      document.getElementById("addRequirement").disabled = state.reviewState === "accepted";
     }
 
+    function reviewIsResolved() {
+      return state.requirements.length > 0
+        && state.requirements.every((row) => row.state === "confirmed" || row.state === "revised")
+        && state.requirements.every((row) => [row.id, row.label, row.verbatim, row.normalized, row.confidence, row.provenance].every((value) => typeof value === "string" && value.trim()))
+        && state.conflicts.length === 0
+        && state.decisions.length === 0;
+    }
+
+    function setSaveState(message, status = "") {
+      const target = document.getElementById("saveState");
+      target.dataset.state = status;
+      target.textContent = message;
+    }
+
+    async function loadServerReview() {
+      if (!reviewEndpoint) return;
+      try {
+        const response = await fetch(reviewEndpoint, { cache: "no-store", credentials: "same-origin" });
+        if (!response.ok) return;
+        const payload = await response.json();
+        if (!payload || typeof payload.reviewSha256 !== "string" || !payload.review || !Array.isArray(payload.review.requirements)) return;
+        baseReviewSha256 = payload.reviewSha256;
+        state = { ...payload.review, pages: originalData.pages };
+        if (!Array.isArray(state.resolutions)) state.resolutions = [];
+        resetData = JSON.parse(JSON.stringify(state));
+        issueIndices = {
+          conflicts: state.conflicts.map((_, index) => index),
+          decisions: state.decisions.map((_, index) => index),
+        };
+        render();
+      } catch {}
+    }
+
+    async function saveServerReview() {
+      if (!reviewEndpoint || !baseReviewSha256 || !reviewIsResolved()) {
+        setSaveState(copy.saveBlocked, "error");
+        return;
+      }
+      const button = document.getElementById("saveReview");
+      button.disabled = true;
+      setSaveState("");
+      let failureMessage = copy.saveFailed;
+      try {
+        const response = await fetch(reviewEndpoint, {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            baseReviewSha256,
+            review: {
+              requirements: state.requirements,
+              conflicts: state.conflicts,
+              decisions: state.decisions,
+              resolutions: [...state.resolutions].sort((left, right) => {
+                const kindOrder = { conflict: 0, decision: 1 };
+                return kindOrder[left.kind] - kindOrder[right.kind] || left.index - right.index;
+              }),
+            },
+          }),
+        });
+        const payload = await response.json().catch(() => null);
+        if (!response.ok || !payload || typeof payload.reviewSha256 !== "string" || !payload.review) {
+          if (payload && typeof payload.error === "string" && payload.error.trim()) failureMessage = payload.error;
+          throw new Error("save rejected");
+        }
+        baseReviewSha256 = payload.reviewSha256;
+        state = { ...payload.review, pages: originalData.pages };
+        if (!Array.isArray(state.resolutions)) state.resolutions = [];
+        resetData = JSON.parse(JSON.stringify(state));
+        issueIndices = { conflicts: [], decisions: [] };
+        try { localStorage.removeItem(storageKey); } catch {}
+        render();
+        setSaveState(copy.saveSucceeded, "saved");
+      } catch {
+        setSaveState(failureMessage, "error");
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    document.getElementById("rejectAll").addEventListener("click", () => {
+      state.requirements.forEach((row) => { row.state = "rejected"; });
+      updateOverallState("rejected");
+      renderRequirements();
+    });
     document.getElementById("addRequirement").addEventListener("click", () => {
       state.requirements.push({
-        id: `requirement-${Date.now()}`,
+        id: `operator-${crypto.randomUUID()}`,
         label: "",
         verbatim: "",
         normalized: "",
-        confidence: "medium",
+        confidence: "operator-confirmed",
         provenance: "",
-        state: "pending"
+        state: "revised",
       });
       updateOverallState("revised");
       renderRequirements();
     });
-    document.querySelectorAll("[data-add-issue]").forEach((button) => {
-      button.addEventListener("click", () => {
-        const kind = button.dataset.addIssue;
-        state[kind].push("");
-        updateOverallState("revised");
-        renderIssues(kind);
-      });
-    });
-    document.getElementById("markRevised").addEventListener("click", () => applyAllState("revised"));
-    document.getElementById("rejectAll").addEventListener("click", () => applyAllState("rejected"));
+    document.getElementById("saveReview").addEventListener("click", saveServerReview);
     document.getElementById("resetReview").addEventListener("click", () => {
-      state = JSON.parse(JSON.stringify(originalData));
+      state = JSON.parse(JSON.stringify(resetData));
+      issueIndices = {
+        conflicts: state.conflicts.map((_, index) => index),
+        decisions: state.decisions.map((_, index) => index),
+      };
       try { localStorage.removeItem(storageKey); } catch {}
       render();
     });
 
     render();
+    loadServerReview();
   </script>
 </body>
 </html>

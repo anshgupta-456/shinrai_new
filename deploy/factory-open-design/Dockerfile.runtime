@@ -63,7 +63,7 @@ RUN set -eu; \
       > /usr/share/shinrai-factory/runtime-attestation.json; \
     chmod 0444 /usr/share/shinrai-factory/runtime-attestation.json; \
     chmod 0555 /usr/share/shinrai-factory; \
-    apk add --no-cache ripgrep
+    apk add --no-cache ripgrep su-exec
 
 # Grok Build over ACP is Factory's sole coding/agent runtime. The binary is
 # source-pinned, locally built, and cannot auto-update inside the image.
@@ -75,7 +75,11 @@ COPY grok/config.toml grok/requirements.toml grok/SOURCE_REVISION grok/factory-o
 COPY grok/prompts/ /usr/share/shinrai-factory-grok/prompts/
 COPY mcp/factory-review/server.mjs /usr/share/shinrai-factory-mcp/factory-review.mjs
 COPY grok/entrypoint.sh /usr/local/bin/shinrai-factory-grok-entrypoint
-RUN chmod 0555 /usr/local/bin/grok /usr/local/bin/shinrai-factory-grok-entrypoint && \
+COPY grok/verify-process-chain.mjs /usr/share/shinrai-factory-grok/verify-process-chain.mjs
+RUN chmod 0555 /usr/local/bin/grok /usr/local/bin/shinrai-factory-grok-entrypoint \
+      /usr/share/shinrai-factory-grok/verify-process-chain.mjs && \
+    node /usr/share/shinrai-factory-grok/verify-process-chain.mjs /usr/local/bin/shinrai-factory-grok-entrypoint && \
+    test -f /app/apps/daemon/dist/factory-cad-integrity-bootstrap.js && \
     test -f /app/LICENSE && \
     install -D -m 0444 /app/LICENSE /usr/share/licenses/shinrai-factory-design/design-engine-LICENSE && \
     chmod -R a-w /usr/share/licenses/shinrai-factory-agent /usr/share/licenses/shinrai-factory-design && \
@@ -112,6 +116,6 @@ ENV GROK_TELEMETRY_ENABLED=false
 ENV GROK_FEEDBACK_ENABLED=false
 ENV GROK_RESPECT_GITIGNORE=1
 
-USER open-design
+USER root
 ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/shinrai-factory-grok-entrypoint"]
 CMD ["node", "apps/daemon/dist/cli.js", "--no-open"]

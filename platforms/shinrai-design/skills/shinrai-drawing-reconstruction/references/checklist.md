@@ -9,11 +9,16 @@ Before handoff:
 5. Do not edit or copy `/app/skills` files and do not create replacement source or render helpers.
 6. Include every real staged page in `reviewData.pages` in original order, using `.factory/pages/<document-stem>/page-NNN.<supported-image>`; verify each referenced file exists.
 7. Include verbatim and normalized values, confidence, provenance, and pending state for every requirement.
+   - Use exact CAD-ready tokens where supported: `dim(ref)=N mm` for `length|legA|legB|thickness|depth|outer.width|outer.height`, `face=...; count=N; diameter=N; centers=[(x,y),...]`, or `face=...; count=N; diameter=N; longitudinal=[N,...]; offsetFromBend=N`.
+   - Bare `R`, `C`, `M`, `Ø`/`φ`, corner, chamfer, thread, tap, and Japanese-equivalent callouts are geometry. Keep unsupported geometry unresolved; never silently classify it as reference-only.
 8. Open or read the generated file and verify:
    - it contains `input`, `textarea`, and `select` controls;
-   - it contains `applyAllState`;
+   - it contains `reviewIsResolved`, the product-local review API path, and a stale `baseReviewSha256` guard;
    - it contains no `alert(` or `confirm(` calls;
-   - Mark Revised, Reject All, and Reset visibly change only browser-local edit state;
-   - no value or review is labeled as human-authorized.
+   - there is no bulk-confirm or bulk-revise action;
+   - any added requirement uses an `operator-<UUID>` ID, `operator-confirmed` confidence, Revised state, and non-empty verbatim/normalized/provenance fields;
+   - conflicts and decisions require a non-empty recorded resolution before removal;
+   - Save Reviewed Evidence remains disabled in effect until every requirement is Confirmed or Revised and no issue remains;
+   - the review commit is distinct from CAD generation approval and manufacturing authorization.
 9. Verify the project root contains no `review_data.js`, `replace_data.py`, copied template, or other scratch artifact.
 10. Do not replace the template with a new layout or custom interaction script.

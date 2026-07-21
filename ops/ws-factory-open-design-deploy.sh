@@ -53,6 +53,7 @@ INTERACTIVE_CAD_VIEWER_PATCH="$REPO/deploy/factory-open-design/patches/0042-fact
 BILINGUAL_AGENT_SPACING_PATCH="$REPO/deploy/factory-open-design/patches/0043-factory-bilingual-agent-spacing.patch"
 VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH="$REPO/deploy/factory-open-design/patches/0044-factory-visible-text-to-cad-workspace.patch"
 GUIDED_CAD_PIPELINE_PATCH="$REPO/deploy/factory-open-design/patches/0045-factory-guided-cad-pipeline.patch"
+SEMANTIC_CAD_GATE_PATCH="$REPO/deploy/factory-open-design/patches/0046-factory-semantic-cad-gate.patch"
 GROK_BUILD_SOURCE_REVISION="$REPO/deploy/factory-open-design/grok/SOURCE_REVISION"
 GROK_BUILD_CONFIG="$REPO/deploy/factory-open-design/grok/config.toml"
 FACTORY_RUNTIME_ATTESTATION_TOOL="$REPO/deploy/factory-open-design/runtime-attestation.mjs"
@@ -66,9 +67,290 @@ SKILLS_DIR="$REPO/deploy/factory-open-design/skills"
 EXPECTED_SKILLS="shinrai-drawing-reconstruction,shinrai-engineering-review,shinrai-factory-orchestrator,shinrai-parametric-cad"
 MAIL_INTAKE_DIR="$REPO/deploy/factory-open-design/mail-intake"
 MAIL_INTAKE_TEST="$REPO/deploy/factory-open-design/tests/test_mail_intake.py"
+FACTORY_CAD_ARTIFACT_HMAC_KEY_CANONICAL_PATH="/var/lib/shinrai/secrets/factory/cad-artifact-hmac-key"
+FACTORY_CAD_ARTIFACT_HMAC_KEY_CONTAINER_PATH="/run/secrets/shinrai-factory/cad-artifact-hmac-key"
 
 die() { printf '[factory-open-design] ERROR: %s\n' "$*" >&2; exit 1; }
 log() { printf '[factory-open-design] %s\n' "$*"; }
+
+factory_app_exec() {
+  docker exec -u 1001:1001 shinrai-factory-open-design \
+    env -u NODE_OPTIONS \
+      -u FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE \
+      -u FACTORY_CAD_ARTIFACT_HMAC_KEY_FD \
+      -u FACTORY_CAD_ARTIFACT_HMAC_KEY \
+      "$@"
+}
+
+env_file_value_exact() {
+  local key="$1" file="$2" count line value
+  count="$(grep -Ec "^${key}=" "$file" || true)"
+  [[ "$count" -eq 1 ]] || die "$key must occur exactly once in $file"
+  line="$(grep -E "^${key}=" "$file")"
+  value="${line#*=}"
+  [[ -n "$value" && "$value" != *$'\n'* && "$value" != *$'\r'* ]] || \
+    die "$key is empty or invalid in $file"
+  printf '%s' "$value"
+}
+
+validate_factory_cad_artifact_hmac_key_file() {
+  local path="$1" metadata uid gid mode size links directory directory_metadata directory_uid directory_gid directory_mode filesystem_type
+  [[ "$path" == "$FACTORY_CAD_ARTIFACT_HMAC_KEY_CANONICAL_PATH" ]] || \
+    die "FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE must use the canonical root-owned path"
+  command -v sudo >/dev/null || die "sudo is required to validate the Factory CAD artifact-integrity key"
+  sudo -n test -f "$path" || die "Factory CAD artifact-integrity key is missing; provision it explicitly before deploy"
+  sudo -n test ! -L "$path" || die "Factory CAD artifact-integrity key must not be a symlink"
+  metadata="$(sudo -n stat -c '%u|%g|%a|%s|%h' -- "$path")" || \
+    die "Factory CAD artifact-integrity key metadata is unreadable"
+  IFS='|' read -r uid gid mode size links <<<"$metadata"
+  [[ "$uid" == "0" && "$gid" == "0" && "$mode" == "400" && "$size" == "32" && "$links" == "1" ]] || \
+    die "Factory CAD artifact-integrity key must be root:root mode 0400, exactly 32 bytes, with one hard link"
+  command -v findmnt >/dev/null 2>&1 || die "findmnt is required to verify Factory CAD authority storage"
+  filesystem_type="$(sudo -n findmnt -n -o FSTYPE -T "$path")" || \
+    die "Factory CAD artifact-integrity key filesystem is unreadable"
+  [[ "$filesystem_type" == "ext4" ]] || \
+    die "Factory CAD artifact-integrity key must remain on WSL ext4, not $filesystem_type"
+  for directory in /var/lib/shinrai /var/lib/shinrai/secrets /var/lib/shinrai/secrets/factory; do
+    sudo -n test -d "$directory" || die "Factory CAD artifact-integrity custody directory is missing: $directory"
+    sudo -n test ! -L "$directory" || die "Factory CAD artifact-integrity custody directory must not be a symlink: $directory"
+    directory_metadata="$(sudo -n stat -c '%u|%g|%a' -- "$directory")" || \
+      die "Factory CAD artifact-integrity custody metadata is unreadable: $directory"
+    IFS='|' read -r directory_uid directory_gid directory_mode <<<"$directory_metadata"
+    [[ "$directory_uid" == "0" && "$directory_gid" == "0" && "$directory_mode" == "700" ]] || \
+      die "Factory CAD artifact-integrity custody directory must be root:root mode 0700: $directory"
+  done
+}
+
+verify_factory_cad_artifact_key_is_independent() {
+  local key_path="$1" env_file="$2"
+  sudo -n python3 - "$key_path" "$env_file" <<'PY' || \
+    die "Factory CAD artifact-integrity key must not reuse a CAD executor or verifier token"
+import base64
+import re
+import sys
+from pathlib import Path
+
+key_path, env_path = map(Path, sys.argv[1:])
+key_bytes = key_path.read_bytes()
+lines = env_path.read_text(encoding="utf-8").splitlines()
+
+for name in ("FACTORY_CAD_EXECUTOR_TOKEN", "FACTORY_CAD_VERIFY_TOKEN"):
+    values = [line.split("=", 1)[1] for line in lines if line.startswith(f"{name}=")]
+    if len(values) != 1 or not values[0]:
+        raise SystemExit(2)
+    encoded = values[0].encode("utf-8")
+    candidates = [encoded]
+    if re.fullmatch(rb"[0-9a-fA-F]{64}", encoded):
+        candidates.append(bytes.fromhex(values[0]))
+    try:
+        decoded = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        decoded = b""
+    if decoded:
+        candidates.append(decoded)
+    if any(candidate == key_bytes for candidate in candidates):
+        raise SystemExit(3)
+PY
+}
+
+verify_factory_cad_artifact_key_runtime_custody() {
+  local key_path="$1" mount_source daemon_pid daemon_uids daemon_gids daemon_ppid daemon_cap_eff daemon_no_new_privs config_env healthcheck_test
+  mount_source="$(docker inspect shinrai-factory-open-design --format \
+    "{{range .Mounts}}{{if eq .Destination \"$FACTORY_CAD_ARTIFACT_HMAC_KEY_CONTAINER_PATH\"}}{{.Source}}{{end}}{{end}}")"
+  [[ "$mount_source" == "$key_path" ]] || \
+    die "Factory app does not mount the exact CAD artifact-integrity key"
+  [[ "$(docker inspect shinrai-factory-open-design --format \
+    "{{range .Mounts}}{{if eq .Destination \"$FACTORY_CAD_ARTIFACT_HMAC_KEY_CONTAINER_PATH\"}}{{.RW}}{{end}}{{end}}")" == "false" ]] || \
+    die "Factory CAD artifact-integrity key mount must be read-only"
+  config_env="$(docker inspect shinrai-factory-open-design --format '{{json .Config.Env}}')"
+  jq -e 'all(.[];
+    (split("=")[0] | startswith("FACTORY_CAD_ARTIFACT_HMAC_KEY") | not) and
+    (split("=")[0]) != "NODE_OPTIONS")' <<<"$config_env" >/dev/null || \
+    die "Factory app configuration must not expose CAD custody or Node preload variables"
+  healthcheck_test="$(docker inspect shinrai-factory-open-design --format '{{json .Config.Healthcheck.Test}}')"
+  jq -e '
+    length == 2 and .[0] == "CMD-SHELL" and
+    (.[1] | startswith("unset NODE_OPTIONS FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE FACTORY_CAD_ARTIFACT_HMAC_KEY_FD FACTORY_CAD_ARTIFACT_HMAC_KEY; exec su-exec 1001:1001 node -e"))
+  ' <<<"$healthcheck_test" >/dev/null || \
+    die "Factory healthcheck must scrub all CAD custody variables before its UID/GID 1001 Node probe"
+  for container in shinrai-factory-cad-executor shinrai-factory-auth-gateway; do
+    if docker inspect "$container" --format '{{json .Mounts}}' | \
+      jq -e --arg destination "$FACTORY_CAD_ARTIFACT_HMAC_KEY_CONTAINER_PATH" \
+        'any(.[]; .Destination == $destination)' >/dev/null; then
+      die "$container must not mount the Factory CAD artifact-integrity key"
+    fi
+    if docker inspect "$container" --format '{{json .Config.Env}}' | \
+      jq -e 'any(.[]; startswith("FACTORY_CAD_ARTIFACT_HMAC_KEY"))' >/dev/null; then
+      die "$container must not receive Factory CAD artifact-integrity key configuration"
+    fi
+  done
+  [[ "$(docker exec shinrai-factory-open-design cat /proc/1/comm)" == "tini" ]] || \
+    die "Factory runtime PID 1 must remain the tini signal reaper"
+  daemon_pid="$(docker exec shinrai-factory-open-design sh -c '
+    found=""
+    for comm in /proc/[0-9]*/comm; do
+      [ "$(cat "$comm" 2>/dev/null || true)" = "node" ] || continue
+      cmdline="$(tr "\000" " " <"${comm%/comm}/cmdline" 2>/dev/null || true)"
+      case "$cmdline" in
+        *"node --max-old-space-size=768 --import /app/apps/daemon/dist/factory-cad-integrity-bootstrap.js apps/daemon/dist/cli.js --no-open"*)
+          [ -z "$found" ] || exit 71
+          found="${comm#/proc/}"; found="${found%/comm}"
+          ;;
+      esac
+    done
+    [ -n "$found" ] || exit 72
+    printf "%s" "$found"
+  ')" || die "Factory daemon process identity is ambiguous"
+  [[ "$daemon_pid" =~ ^[0-9]+$ ]] || die "Factory daemon PID is invalid"
+  daemon_uids="$(docker exec shinrai-factory-open-design awk '/^Uid:/{print $2 ":" $3 ":" $4 ":" $5}' "/proc/$daemon_pid/status")"
+  daemon_gids="$(docker exec shinrai-factory-open-design awk '/^Gid:/{print $2 ":" $3 ":" $4 ":" $5}' "/proc/$daemon_pid/status")"
+  daemon_ppid="$(docker exec shinrai-factory-open-design awk '/^PPid:/{print $2}' "/proc/$daemon_pid/status")"
+  daemon_cap_eff="$(docker exec shinrai-factory-open-design awk '/^CapEff:/{print $2}' "/proc/$daemon_pid/status")"
+  daemon_no_new_privs="$(docker exec shinrai-factory-open-design awk '/^NoNewPrivs:/{print $2}' "/proc/$daemon_pid/status")"
+  [[ "$daemon_uids" == "1001:1001:1001:1001" && "$daemon_gids" == "1001:1001:1001:1001" ]] || \
+    die "Factory daemon did not permanently drop to uid/gid 1001"
+  [[ "$daemon_ppid" == "1" ]] || \
+    die "Factory daemon is not the direct tini child after same-PID preload handoff"
+  [[ "$daemon_cap_eff" == "0000000000000000" && "$daemon_no_new_privs" == "1" ]] || \
+    die "Factory daemon retained Linux capabilities or lacks no-new-privileges"
+  if factory_app_exec test -r "$FACTORY_CAD_ARTIFACT_HMAC_KEY_CONTAINER_PATH"; then
+    die "Factory daemon uid can read the CAD artifact-integrity key path directly"
+  fi
+  if docker exec shinrai-factory-open-design sh -c '
+    for descriptor in /proc/[0-9]*/fd/*; do
+      [ "$(readlink "$descriptor" 2>/dev/null || true)" != "$1" ] || exit 1
+    done
+  ' custody-check "$FACTORY_CAD_ARTIFACT_HMAC_KEY_CONTAINER_PATH"; then
+    :
+  else
+    die "a Factory process retained the CAD artifact-integrity key descriptor after startup"
+  fi
+  if factory_app_exec sh -c '
+    for descriptor in "/proc/$1/fd/"*; do
+      [ "$(readlink "$descriptor" 2>/dev/null || true)" != "$2" ] || exit 0
+    done
+    exit 1
+  ' custody-check "$daemon_pid" "$FACTORY_CAD_ARTIFACT_HMAC_KEY_CONTAINER_PATH"; then
+    die "the Factory daemon uid can reopen the CAD artifact-integrity key through a retained descriptor"
+  fi
+  if docker exec shinrai-factory-open-design \
+    env -u NODE_OPTIONS \
+      -u FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE \
+      -u FACTORY_CAD_ARTIFACT_HMAC_KEY_FD \
+      -u FACTORY_CAD_ARTIFACT_HMAC_KEY \
+      sh -c '
+    for environment in /proc/[0-9]*/environ; do
+      [ -r "$environment" ] || continue
+      if tr "\000" "\n" <"$environment" 2>/dev/null | grep -Eq "^(FACTORY_CAD_ARTIFACT_HMAC_KEY|NODE_OPTIONS=)"; then
+        exit 1
+      fi
+    done
+  '; then
+    :
+  else
+    die "a Factory process retained CAD artifact-integrity key configuration after preload consumption"
+  fi
+}
+
+verify_factory_cad_preload_in_disposable_container() {
+  local image="$1" probe_root probe_key mode result
+  command -v sudo >/dev/null || die "sudo is required for the disposable Factory CAD preload probe"
+  probe_root="$(sudo -n mktemp -d /tmp/shinrai-factory-preload.XXXXXXXX)" || \
+    die "could not create disposable preload custody"
+  preload_probe_root="$probe_root"
+  probe_key="$probe_root/cad-artifact-hmac-key"
+  sudo -n python3 - "$probe_key" <<'PY' || die "could not create disposable preload authority"
+import os
+import sys
+
+path = sys.argv[1]
+descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o400)
+try:
+    payload = b"0123456789abcdef0123456789abcdef"
+    if os.write(descriptor, payload) != len(payload):
+        raise OSError("short write")
+    os.fchmod(descriptor, 0o400)
+    os.fsync(descriptor)
+finally:
+    os.close(descriptor)
+PY
+  [[ "$(sudo -n stat -c '%u|%g|%a|%s|%h' "$probe_key")" == "0|0|400|32|1" ]] || \
+    die "disposable preload authority metadata is invalid"
+
+  if result="$(docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
+    --cap-add SETUID --cap-add SETGID \
+    --security-opt no-new-privileges:true \
+    -e NODE_OPTIONS=--require=/must-not-load-before-fd3.cjs \
+    -v "$probe_key:$FACTORY_CAD_ARTIFACT_HMAC_KEY_CONTAINER_PATH:ro" \
+    "$image" 2>&1)"; then
+    die "Factory entrypoint admitted inherited NODE_OPTIONS"
+  fi
+  grep -q 'rejects inherited NODE_OPTIONS before authority handoff' <<<"$result" || \
+    die "hostile NODE_OPTIONS probe did not fail in the root entrypoint before FD3"
+  grep -q 'Cannot find module' <<<"$result" && \
+    die "hostile NODE_OPTIONS executed before the Factory entrypoint rejected it"
+  result=""
+
+  docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
+    --cap-add SETUID --cap-add SETGID \
+    --security-opt no-new-privileges:true \
+    --entrypoint /bin/sh \
+    -e SHINRAI_FACTORY_EDITION=1 \
+    -e FACTORY_CAD_ARTIFACT_HMAC_KEY_FD=3 \
+    -e FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE=/must/not/reach-daemon \
+    -e FACTORY_CAD_ARTIFACT_HMAC_KEY=must-not-be-an-environment-secret \
+    -e FACTORY_CAD_EXECUTOR_TOKEN=independent-disposable-token \
+    -v "$probe_key:/run/shinrai-disposable-cad-authority:ro" \
+    "$image" -c '
+      set -eu
+      exec 3</run/shinrai-disposable-cad-authority
+      exec su-exec 1001:1001 node --max-old-space-size=768 --import /app/apps/daemon/dist/factory-cad-integrity-bootstrap.js --input-type=module --eval '\''
+        import assert from "node:assert/strict";
+        import { fstatSync } from "node:fs";
+        assert.equal(process.getuid(), 1001);
+        assert.equal(process.getgid(), 1001);
+        for (const name of ["FACTORY_CAD_ARTIFACT_HMAC_KEY_FD", "FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE", "FACTORY_CAD_ARTIFACT_HMAC_KEY"])
+          assert.equal(process.env[name], undefined);
+        assert.throws(() => fstatSync(3));
+        const bootstrap = await import("/app/apps/daemon/dist/factory-cad-integrity-bootstrap.js");
+        const secret = bootstrap.takeFactoryCadArtifactIntegritySecret();
+        assert.equal(secret.length, 32);
+        secret.fill(0);
+        assert.throws(() => bootstrap.takeFactoryCadArtifactIntegritySecret(), /already consumed/);
+      '\''
+    ' >/dev/null || die "disposable Factory CAD preload did not consume, close, and scrub its authority"
+
+  for mode in raw hex base64; do
+    if result="$(docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
+      --cap-add SETUID --cap-add SETGID \
+      --security-opt no-new-privileges:true \
+      --entrypoint /bin/sh \
+      -e SHINRAI_FACTORY_EDITION=1 \
+      -e FACTORY_CAD_ARTIFACT_HMAC_KEY_FD=3 \
+      -e SHINRAI_PRELOAD_COLLISION_MODE="$mode" \
+      -v "$probe_key:/run/shinrai-disposable-cad-authority:ro" \
+      "$image" -c '
+        set -eu
+        case "$SHINRAI_PRELOAD_COLLISION_MODE" in
+          raw) FACTORY_CAD_EXECUTOR_TOKEN="$(cat /run/shinrai-disposable-cad-authority)" ;;
+          hex) FACTORY_CAD_EXECUTOR_TOKEN="$(od -An -tx1 /run/shinrai-disposable-cad-authority | tr -d " \n")" ;;
+          base64) FACTORY_CAD_EXECUTOR_TOKEN="$(base64 /run/shinrai-disposable-cad-authority | tr -d "\n")" ;;
+          *) exit 70 ;;
+        esac
+        export FACTORY_CAD_EXECUTOR_TOKEN
+        unset SHINRAI_PRELOAD_COLLISION_MODE
+        exec 3</run/shinrai-disposable-cad-authority
+        exec su-exec 1001:1001 node --max-old-space-size=768 --import /app/apps/daemon/dist/factory-cad-integrity-bootstrap.js --eval "process.exit(0)"
+      ' 2>&1)"; then
+      die "disposable Factory CAD preload admitted a $mode executor-token collision"
+    fi
+    grep -q 'must be distinct from executor authentication' <<<"$result" || \
+      die "disposable Factory CAD $mode collision probe did not reach the preload collision guard"
+    result=""
+  done
+  sudo -n rm -rf -- "$probe_root"
+  preload_probe_root=""
+}
 
 factory_attestation_field() {
   local key="$1"
@@ -87,7 +369,11 @@ verify_factory_runtime_attestation() {
   [[ "$image_id" =~ ^sha256:[a-f0-9]{64}$ ]] || \
     die "Factory container does not reference an immutable image ID: $image_id"
   actual_attestation="$(
-    docker exec "$container" cat /usr/share/shinrai-factory/runtime-attestation.json 2>/dev/null || true
+    docker exec -u 1001:1001 "$container" \
+      env -u FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE \
+        -u FACTORY_CAD_ARTIFACT_HMAC_KEY_FD \
+        -u FACTORY_CAD_ARTIFACT_HMAC_KEY \
+        cat /usr/share/shinrai-factory/runtime-attestation.json 2>/dev/null || true
   )"
   [[ "$actual_attestation" == "$factory_runtime_attestation" ]] || \
     die "live Factory runtime attestation differs from the release source"
@@ -147,11 +433,18 @@ fi
         "Interactive 3D CAD" \
         "Prepare 3D CAD request" \
         "Drawing to verified 3D CAD" \
-        "Start guided CAD pipeline" || \
+        "Start guided CAD pipeline" \
+        "Review and confirm source evidence" \
+        "Source + kernel verified" \
+        "CAD artifacts are blocked until the current source and kernel verification both pass" || \
         die "Factory upstream web build is missing Codex-grade Shinrai agent UI markers"
       ;;
     container)
-      docker exec "$target" sh -lc "$check_script" marker-check \
+      docker exec -u 1001:1001 "$target" \
+        env -u FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE \
+          -u FACTORY_CAD_ARTIFACT_HMAC_KEY_FD \
+          -u FACTORY_CAD_ARTIFACT_HMAC_KEY \
+          sh -lc "$check_script" marker-check \
         "shinrai-work-trace" \
         "shinrai-work-trace-head" \
         "Shinrai Build stopped safely" \
@@ -164,7 +457,10 @@ fi
         "Interactive 3D CAD" \
         "Prepare 3D CAD request" \
         "Drawing to verified 3D CAD" \
-        "Start guided CAD pipeline" || \
+        "Start guided CAD pipeline" \
+        "Review and confirm source evidence" \
+        "Source + kernel verified" \
+        "CAD artifacts are blocked until the current source and kernel verification both pass" || \
         die "Factory runtime is missing Codex-grade Shinrai agent UI markers"
       ;;
     *)
@@ -236,6 +532,7 @@ fi
 [[ -f "$BILINGUAL_AGENT_SPACING_PATCH" ]] || die "Factory bilingual agent-spacing patch missing: $BILINGUAL_AGENT_SPACING_PATCH"
 [[ -f "$VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH" ]] || die "Factory visible text-to-CAD workspace patch missing: $VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH"
 [[ -f "$GUIDED_CAD_PIPELINE_PATCH" ]] || die "Factory guided CAD pipeline patch missing: $GUIDED_CAD_PIPELINE_PATCH"
+[[ -f "$SEMANTIC_CAD_GATE_PATCH" ]] || die "Factory semantic CAD gate patch missing: $SEMANTIC_CAD_GATE_PATCH"
 [[ -f "$GROK_BUILD_SOURCE_REVISION" ]] || die "Factory Grok Build source revision missing: $GROK_BUILD_SOURCE_REVISION"
 [[ -f "$GROK_BUILD_CONFIG" ]] || die "Factory Grok Build config missing: $GROK_BUILD_CONFIG"
 [[ -f "$FACTORY_RUNTIME_ATTESTATION_TOOL" ]] || die "Factory runtime attestation tool missing: $FACTORY_RUNTIME_ATTESTATION_TOOL"
@@ -361,13 +658,16 @@ rm -rf "$renderer_test_dir"
 for key in \
   OD_API_TOKEN OPEN_DESIGN_ALLOWED_ORIGINS FACTORY_PUBLIC_HOSTNAME FACTORY_MAIL_INTERNAL_TOKEN FACTORY_INDEXER_TOKEN \
   FACTORY_AUTH_SECRETS_DIR FACTORY_AUTH_OPERATOR_EMAIL FACTORY_AUTH_ORIGIN \
-  FACTORY_CAD_EXECUTOR_TOKEN FACTORY_CAD_VERIFY_TOKEN \
+  FACTORY_CAD_EXECUTOR_TOKEN FACTORY_CAD_VERIFY_TOKEN FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE \
   FACTORY_LLAMACPP_IMAGE FACTORY_LLAMACPP_IMAGE_ID FACTORY_MODEL_ROOT FACTORY_GENIUS_MODEL_PATH \
   FACTORY_GENIUS_MMPROJ_PATH FACTORY_GENIUS_CHAT_TEMPLATE_PATH FACTORY_GENIUS_WEIGHTS_SHA256 FACTORY_GENIUS_MMPROJ_SHA256 \
   FACTORY_GENIUS_ARTIFACT_DIGEST FACTORY_EMBED_MODEL_PATH FACTORY_RERANK_MODEL_PATH \
   FACTORY_GBRAIN_TENANT_ID; do
   grep -qE "^${key}=.+" "$ENV_FILE" || die "$key is missing or empty in $ENV_FILE"
 done
+factory_cad_artifact_hmac_key_file="$(env_file_value_exact FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE "$ENV_FILE")"
+validate_factory_cad_artifact_hmac_key_file "$factory_cad_artifact_hmac_key_file"
+verify_factory_cad_artifact_key_is_independent "$factory_cad_artifact_hmac_key_file" "$ENV_FILE"
 factory_model_root="$(sed -n 's/^FACTORY_MODEL_ROOT=//p' "$ENV_FILE" | tail -n 1)"
 factory_llamacpp_image="$(sed -n 's/^FACTORY_LLAMACPP_IMAGE=//p' "$ENV_FILE" | tail -n 1)"
 factory_llamacpp_image_id="$(sed -n 's/^FACTORY_LLAMACPP_IMAGE_ID=//p' "$ENV_FILE" | tail -n 1)"
@@ -473,12 +773,17 @@ else
 fi
 
 BACKUP_SCRIPT="$REPO/ops/ws-factory-open-design-backup.sh"
+RESTORE_DRILL_SCRIPT="$REPO/ops/ws-factory-open-design-restore-drill.sh"
 if [[ -x "$BACKUP_SCRIPT" ]]; then
   "$BACKUP_SCRIPT"
 fi
 
 build_context="$(mktemp -d /tmp/shinrai-factory-open-design.XXXXXX)"
-cleanup() { rm -rf "$build_context"; }
+preload_probe_root=""
+cleanup() {
+  rm -rf "$build_context"
+  if [[ -n "$preload_probe_root" ]]; then sudo -n rm -rf -- "$preload_probe_root" >/dev/null 2>&1 || true; fi
+}
 trap cleanup EXIT
 git -C "$REPO/projects/Factory" archive "$EXPECTED_SHA" | tar -x -C "$build_context"
 git -C "$build_context" apply --unidiff-zero --recount --whitespace=error-all "$EDITION_PATCH"
@@ -570,6 +875,8 @@ git -C "$build_context" apply --check "$VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$VISIBLE_TEXT_TO_CAD_WORKSPACE_PATCH"
 git -C "$build_context" apply --check "$GUIDED_CAD_PIPELINE_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$GUIDED_CAD_PIPELINE_PATCH"
+git -C "$build_context" apply --check "$SEMANTIC_CAD_GATE_PATCH"
+git -C "$build_context" apply --whitespace=error-all "$SEMANTIC_CAD_GATE_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 upstream_cache_args=(--no-cache)
@@ -588,6 +895,10 @@ log "building the reusable Shinrai GBrain service image"
 docker build --tag "$SHINRAI_GBRAIN_IMAGE" "$REPO/services/gbrain"
 
 "${compose[@]}" config -q
+"${compose[@]}" build factory-open-design
+mapfile -t factory_runtime_images < <("${compose[@]}" config --images | grep '^shinrai-factory-design:' | sort -u)
+[[ "${#factory_runtime_images[@]}" -eq 1 ]] || die "Factory runtime image identity is ambiguous"
+verify_factory_cad_preload_in_disposable_container "${factory_runtime_images[0]}"
 # Replace the model-facing services first, then refresh the second-hop proxy
 # before the dependency-gated full start. Otherwise an existing Caddy process
 # can retain the removed bridge IP and block the full deployment.
@@ -610,20 +921,21 @@ current_factory_runtime_attestation="$(node "$FACTORY_RUNTIME_ATTESTATION_TOOL" 
   die "Factory release source changed while the runtime was being built"
 verify_factory_runtime_attestation
 verify_factory_compiled_agent_ui container shinrai-factory-open-design
+verify_factory_cad_artifact_key_runtime_custody "$factory_cad_artifact_hmac_key_file"
 log "attested immutable Factory runtime: $factory_runtime_attestation"
 
-installed_grok="$(docker exec shinrai-factory-open-design grok --version)"
+installed_grok="$(factory_app_exec grok --version)"
 [[ -n "$installed_grok" ]] || die "Grok Build binary is not invocable"
-installed_grok_revision="$(docker exec shinrai-factory-open-design cat /usr/share/shinrai-factory-grok/SOURCE_REVISION)"
+installed_grok_revision="$(factory_app_exec cat /usr/share/shinrai-factory-grok/SOURCE_REVISION)"
 [[ "$installed_grok_revision" == "$GROK_BUILD_REF" ]] || \
   die "Grok Build source revision mismatch: $installed_grok_revision"
-docker exec shinrai-factory-open-design grok agent --help >/dev/null || \
+factory_app_exec grok agent --help >/dev/null || \
   die "Grok Build ACP agent command is unavailable"
 expected_grok_config_sha="$(sha256sum "$GROK_BUILD_CONFIG" | awk '{print $1}')"
-installed_grok_config_sha="$(docker exec shinrai-factory-open-design sha256sum /usr/share/shinrai-factory-grok/config.toml | awk '{print $1}')"
+installed_grok_config_sha="$(factory_app_exec sha256sum /usr/share/shinrai-factory-grok/config.toml | awk '{print $1}')"
 [[ "$installed_grok_config_sha" == "$expected_grok_config_sha" ]] || \
   die "Grok Build managed configuration differs from the reviewed source"
-factory_review_mcp="$(docker exec shinrai-factory-open-design grok mcp list --json | node -e '
+factory_review_mcp="$(factory_app_exec grok mcp list --json | node -e '
   let input = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (chunk) => { input += chunk; });
@@ -636,17 +948,17 @@ factory_review_mcp="$(docker exec shinrai-factory-open-design grok mcp list --js
 ')"
 [[ "$factory_review_mcp" == "configured" ]] || \
   die "product-local Factory Review MCP is not configured"
-docker exec shinrai-factory-open-design grok mcp doctor shinrai_factory_review --json >/dev/null || \
+factory_app_exec grok mcp doctor shinrai_factory_review --json >/dev/null || \
   die "product-local Factory Review MCP failed its runtime handshake"
-if docker exec shinrai-factory-open-design sh -c \
+if factory_app_exec sh -c \
   'command -v opencode >/dev/null 2>&1 || command -v opencode-cli >/dev/null 2>&1'; then
   die "retired OpenCode executable remains in the Factory runtime"
 fi
-if docker exec shinrai-factory-open-design env | grep -q '^OPENCODE_'; then
+if factory_app_exec env | grep -q '^OPENCODE_'; then
   die "retired OpenCode configuration remains in the Factory runtime"
 fi
 
-factory_model_selection="$(docker exec shinrai-factory-open-design node -e '
+factory_model_selection="$(factory_app_exec node -e '
   const headers = {
     Authorization: `Bearer ${process.env.OD_API_TOKEN}`,
     "Content-Type": "application/json",
@@ -775,25 +1087,115 @@ assert os.environ["SHINRAI_CAD_RUNTIME_LOCK_SHA256"] == "sha256:2bb0ae915c31a558
 
 import server
 
+source_binding = {
+    "intakeSha256": "1" * 64,
+    "reviewSha256": "2" * 64,
+    "requirementIds": ["req-width", "req-width-check", "req-height", "req-depth", "req-holes"],
+}
+requirements = [
+    {
+        "requirementId": "req-width",
+        "disposition": "modeled",
+        "geometryRefs": ["outer.width"],
+        "corroboratesRequirementId": None,
+    },
+    {
+        "requirementId": "req-width-check",
+        "disposition": "modeled",
+        "geometryRefs": ["outer.width"],
+        "corroboratesRequirementId": "req-width",
+    },
+    {
+        "requirementId": "req-height",
+        "disposition": "modeled",
+        "geometryRefs": ["outer.height"],
+        "corroboratesRequirementId": None,
+    },
+    {
+        "requirementId": "req-depth",
+        "disposition": "modeled",
+        "geometryRefs": ["depth"],
+        "corroboratesRequirementId": None,
+    },
+    {
+        "requirementId": "req-holes",
+        "disposition": "modeled",
+        "geometryRefs": ["hole:hole-left", "hole:hole-upper", "hole:hole-right"],
+        "corroboratesRequirementId": None,
+    },
+]
+assertions = [
+    {
+        "requirementId": "req-width",
+        "kind": "dimensions",
+        "values": [{"geometryRef": "outer.width", "value": 40}],
+    },
+    {
+        "requirementId": "req-width-check",
+        "kind": "dimensions",
+        "values": [{"geometryRef": "outer.width", "value": 40}],
+    },
+    {
+        "requirementId": "req-height",
+        "kind": "dimensions",
+        "values": [{"geometryRef": "outer.height", "value": 20}],
+    },
+    {
+        "requirementId": "req-depth",
+        "kind": "dimensions",
+        "values": [{"geometryRef": "depth", "value": 3}],
+    },
+    {
+        "requirementId": "req-holes",
+        "kind": "hole_pattern",
+        "face": "unspecified",
+        "count": 3,
+        "diameter": 4,
+        "centers": [{"x": -12, "y": 0}, {"x": 0, "y": 6}, {"x": 9, "y": 0}],
+    },
+]
+coverage_sha256 = server.sha256(server.canonical_bytes({
+    "sourceBinding": source_binding,
+    "requirements": requirements,
+    "assertions": assertions,
+}))
 request = {
-    "schemaVersion": 1,
+    "schemaVersion": 2,
     "units": "mm",
     "partName": "release-probe",
-    "assumptions": [],
-    "evidence": [{"source": "deploy", "claim": "isolated release probe dimensions and holes"}],
-    "unresolvedDecisions": [],
     "geometry": {
-        "kind": "sketch_extrude_v1",
+        "kind": "sketch_extrude_v2",
         "depth": 3,
         "outer": {"kind": "rectangle", "width": 40, "height": 20},
         "holes": [
-            {"x": -12, "y": 0, "diameter": 4},
-            {"x": 9, "y": 0, "diameter": 6},
-            {"x": 0, "y": 6, "diameter": 2},
+            {"id": "hole-left", "x": -12, "y": 0, "diameter": 4},
+            {"id": "hole-upper", "x": 0, "y": 6, "diameter": 4},
+            {"id": "hole-right", "x": 9, "y": 0, "diameter": 4},
         ],
     },
+    "sourceBinding": source_binding,
+    "coverage": {
+        "requirements": requirements,
+        "assertions": assertions,
+        "coverageSha256": coverage_sha256,
+    },
+    "assumptions": [],
+    "unresolvedDecisions": [],
 }
-step, stl, preview, verification = server.build_cad(server.validate_request(request))
+legacy_request = dict(request)
+legacy_request["schemaVersion"] = 1
+try:
+    server.validate_request(legacy_request)
+except ValueError as error:
+    assert "schemaVersion 2" in str(error)
+else:
+    raise AssertionError("legacy schema v1 CAD request was accepted")
+
+normalized = server.validate_request(request)
+assert normalized["coverageSha256"] == coverage_sha256
+assert normalized["requirementIds"] == source_binding["requirementIds"]
+assert normalized["assertionCount"] == len(assertions)
+step, stl, preview, verification = server.build_cad(normalized)
 validation = verification["shinraiCadValidation"]
 assert validation["engine"] == "Shinrai CAD"
 assert validation["validatorVersion"] == "0.3.9"
@@ -803,9 +1205,21 @@ assert validation["mode"] == "read_only_step_round_trip"
 assert validation["solidCount"] == 1
 assert validation["boundingBoxMm"] == {"x": 40.0, "y": 20.0, "z": 3.0}
 assert validation["holeFeatures"] == [
-    {"x": -12.0, "y": 0.0, "radius": 2.0},
-    {"x": 0.0, "y": 6.0, "radius": 1.0},
-    {"x": 9.0, "y": 0.0, "radius": 3.0},
+    {"id": "hole-left", "axis": "z", "centerX": -12.0, "centerY": 0.0, "centerZ": 1.5, "radius": 2.0, "span": 3.0},
+    {"id": "hole-right", "axis": "z", "centerX": 9.0, "centerY": 0.0, "centerZ": 1.5, "radius": 2.0, "span": 3.0},
+    {"id": "hole-upper", "axis": "z", "centerX": 0.0, "centerY": 6.0, "centerZ": 1.5, "radius": 2.0, "span": 3.0},
+]
+assert verification["sourceCoverageValidation"] == {
+    "intakeSha256": source_binding["intakeSha256"],
+    "reviewSha256": source_binding["reviewSha256"],
+    "coverageSha256": coverage_sha256,
+    "requirementCount": len(requirements),
+    "assertionCount": len(assertions),
+    "complete": True,
+}
+assert verification["requestInvariantValidation"]["geometryKind"] == "sketch_extrude_v2"
+assert [item["id"] for item in verification["requestInvariantValidation"]["holeFeatures"]] == [
+    "hole-left", "hole-right", "hole-upper",
 ]
 assert validation["stl"]["watertight"] is True
 assert validation["stl"]["consistentWinding"] is True
@@ -818,7 +1232,7 @@ print("Shinrai CAD 0.3.9 isolated STEP round-trip: PASS")
 [[ "$cad_validation_probe" == "Shinrai CAD 0.3.9 isolated STEP round-trip: PASS" ]] || \
   die "Factory CAD isolated STEP validation probe failed: $cad_validation_probe"
 
-if docker exec shinrai-factory-open-design node -e '
+if factory_app_exec node -e '
   const timeout = AbortSignal.timeout(3000);
   fetch("https://example.com", { signal: timeout })
     .then(() => process.exit(0))
@@ -827,7 +1241,7 @@ if docker exec shinrai-factory-open-design node -e '
   die "Factory app has unexpected direct internet egress"
 fi
 
-model_ids="$(docker exec shinrai-factory-open-design node -e '
+model_ids="$(factory_app_exec node -e '
   fetch("http://factory-llm-proxy:8080/v1/models")
     .then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -851,14 +1265,14 @@ for removed_catalogue in \
   /app/design-systems \
   /app/plugins \
   /app/prompt-templates; do
-  if docker exec shinrai-factory-open-design test -e "$removed_catalogue"; then
+  if factory_app_exec test -e "$removed_catalogue"; then
     die "unnecessary upstream catalogue remains: $removed_catalogue"
   fi
 done
 
 healthy=0
 for _ in $(seq 1 60); do
-  if docker exec shinrai-factory-open-design node -e '
+  if factory_app_exec node -e '
     fetch("http://127.0.0.1:7456/api/health")
       .then((response) => process.exit(response.ok ? 0 : 1))
       .catch(() => process.exit(1));
@@ -900,7 +1314,7 @@ if [[ "$mail_ready" -ne 1 ]]; then
   die "mail intake readiness check timed out: $mail_ready_payload"
 fi
 
-identity_html="$(docker exec shinrai-factory-open-design node -e '
+identity_html="$(factory_app_exec node -e '
   fetch("http://127.0.0.1:7456/factory/")
     .then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -917,9 +1331,13 @@ if ! grep -q 'SHINRAI Factory' <<<"$identity_html"; then
 fi
 
 runtime_skill_attestation="$(
-  docker exec -i \
+  docker exec -i -u 1001:1001 \
     -e "FACTORY_EXPECTED_SKILL_ATTESTATION=$expected_skill_attestation" \
-    shinrai-factory-open-design node - <<'NODE'
+    shinrai-factory-open-design \
+    env -u FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE \
+      -u FACTORY_CAD_ARTIFACT_HMAC_KEY_FD \
+      -u FACTORY_CAD_ARTIFACT_HMAC_KEY \
+      node - <<'NODE'
 const expected = JSON.parse(process.env.FACTORY_EXPECTED_SKILL_ATTESTATION || '[]');
 
 async function readJson(path) {
@@ -961,7 +1379,7 @@ NODE
 )" || die "Factory skill source/content attestation failed"
 log "attested active Factory skills: $runtime_skill_attestation"
 
-mail_status="$(docker exec shinrai-factory-open-design node -e '
+mail_status="$(factory_app_exec node -e '
   fetch("http://127.0.0.1:7456/api/factory/mail/status")
     .then(async (response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -973,7 +1391,7 @@ mail_status="$(docker exec shinrai-factory-open-design node -e '
 [[ "$mail_status" == "number|boolean" ]] || \
   die "Factory mail route contract is invalid: $mail_status"
 
-catalog_contract="$(docker exec shinrai-factory-open-design node -e '
+catalog_contract="$(factory_app_exec node -e '
   Promise.all([
     fetch("http://127.0.0.1:7456/api/factory/mail/catalog"),
     fetch("http://127.0.0.1:7456/api/factory/mail/status"),
@@ -991,7 +1409,7 @@ catalog_contract="$(docker exec shinrai-factory-open-design node -e '
 [[ "$catalog_contract" == "true|number|number" ]] || \
   die "Factory catalog route contract is invalid: $catalog_contract"
 
-factory_surface="$(docker exec shinrai-factory-open-design node -e '
+factory_surface="$(factory_app_exec node -e '
   const headers = { Authorization: `Bearer ${process.env.OD_API_TOKEN}` };
   Promise.all([
     fetch("http://127.0.0.1:7456/api/agents", { headers }).then((response) => response.json()),
@@ -1014,10 +1432,11 @@ factory_surface="$(docker exec shinrai-factory-open-design node -e '
 
 if command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
   sudo install -m 0755 "$BACKUP_SCRIPT" /usr/local/bin/factory-open-design-backup.sh
+  sudo install -m 0755 "$RESTORE_DRILL_SCRIPT" /usr/local/bin/factory-open-design-restore-drill.sh
   sudo install -d -m 0755 /etc/systemd/system/campus-backup.service.d
   printf '%s\n' \
     '[Service]' \
-    'ExecStartPre=-/usr/local/bin/factory-open-design-backup.sh' \
+    'ExecStartPre=/usr/local/bin/factory-open-design-backup.sh' \
     | sudo tee /etc/systemd/system/campus-backup.service.d/factory-open-design.conf >/dev/null
   sudo systemctl daemon-reload
 else
@@ -1025,4 +1444,5 @@ else
 fi
 
 "$BACKUP_SCRIPT"
+"$RESTORE_DRILL_SCRIPT"
 log "healthy at upstream commit $EXPECTED_SHA with Grok Build $installed_grok (source $GROK_BUILD_REF) as the sole Factory coding/agent runtime"

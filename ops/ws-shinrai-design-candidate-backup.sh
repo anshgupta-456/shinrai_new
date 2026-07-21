@@ -9,7 +9,6 @@ STAGE_BASE="/var/lib/shinrai-backups"
 DOCKER_VOLUME_ROOT="${SHINRAI_DOCKER_VOLUME_ROOT:-/var/lib/docker/volumes}"
 LOCK_FILE="${SHINRAI_DESIGN_BACKUP_LOCK:-/run/lock/shinrai-design/candidate-backup.lock}"
 CANDIDATE_ENV="${SHINRAI_DESIGN_CANDIDATE_ENV:-/home/dev/.shinrai/shinrai-design-candidate.env}"
-STAGE_READER_GROUP="${SHINRAI_DESIGN_BACKUP_READER_GROUP:-dev}"
 TEST_MODE="${SHINRAI_BACKUP_TEST_MODE:-0}"
 if [[ "$TEST_MODE" == "1" ]]; then
   STAGE_BASE="${SHINRAI_DESIGN_BACKUP_BASE:-$(dirname "$STAGE_ROOT")}"
@@ -38,8 +37,11 @@ esac
 [[ "$#" -le 1 ]] || die "usage: $0 [--print-contract|--print-protected-contract|--check-boundary|--print-protected-paths]"
 
 file_uid() { stat -c %u "$1" 2>/dev/null || stat -f %u "$1"; }
+file_gid() { stat -c %g "$1" 2>/dev/null || stat -f %g "$1"; }
 file_mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
-file_identity() { stat -c '%d:%i:%u:%a:%s' "$1" 2>/dev/null || stat -f '%d:%i:%u:%Lp:%z' "$1"; }
+file_size() { stat -c %s "$1" 2>/dev/null || stat -f %z "$1"; }
+file_links() { stat -c %h "$1" 2>/dev/null || stat -f %l "$1"; }
+file_identity() { stat -c '%d:%i:%u:%g:%a:%s:%h' "$1" 2>/dev/null || stat -f '%d:%i:%u:%g:%Lp:%z:%l' "$1"; }
 
 require_commands() {
   local command_name
@@ -83,12 +85,6 @@ if [[ "$TEST_MODE" == "1" ]]; then
     die "test mode confines backup state, Docker fixtures, and its lock below /tmp"
 else
   [[ "$(id -u)" -eq 0 ]] || die "run as root so every Docker volume is readable"
-fi
-
-if [[ "$(id -u)" -eq 0 ]]; then
-  getent group "$STAGE_READER_GROUP" >/dev/null 2>&1 || die "backup reader group does not exist"
-else
-  STAGE_READER_GROUP="$(id -gn)"
 fi
 
 operator_uid="$(id -u)"
@@ -172,24 +168,68 @@ declare -a protected_path_hashes=()
 candidate_env_inventory_hash=""
 
 protected_file_owner_is_allowed() {
-  local role="$1" real="$2" actual_uid="$3" owner_policy="$4" parent parent_uid parent_mode
+  local role="$1" real="$2" actual_uid="$3" owner_policy="$4" expected_uid expected_gid directory directory_uid directory_gid directory_mode expected_path
+  local actual_gid actual_mode actual_size actual_links parent parent_uid parent_gid parent_mode filesystem_type
+  local -a managed_ancestors=()
+  actual_gid="$(file_gid "$real")"; actual_mode="$(file_mode "$real")"; actual_size="$(file_size "$real")"; actual_links="$(file_links "$real")"
   case "$owner_policy" in
     operator)
       [[ "$actual_uid" == "$operator_uid" ]] || die "protected file for $role is not owned by the deployment operator"
       ;;
     factory-service)
-      [[ "$role" == "factory-cad-bridge-token" ]] || die "factory-service owner policy is allowed only for the Factory CAD bridge token"
+      case "$role" in
+        factory-operator-password|factory-session-signing-key|factory-cad-approval-signing-key|factory-cad-bridge-token) ;;
+        *) die "factory-service owner policy is allowed only for the four Factory auth secrets" ;;
+      esac
       if [[ "$TEST_MODE" == "1" ]]; then
-        [[ "$actual_uid" == "$(id -u)" ]] || die "protected file for $role is not owned by the test Factory service"
+        expected_uid="$(id -u)"; expected_gid="$(file_gid "$SHINRAI_DESIGN_BACKUP_TEST_APPROVED_ROOT")"
       else
-        [[ "$actual_uid" == "1001" ]] || die "protected file for $role is not owned by the Factory service uid"
+        expected_uid=1001; expected_gid=1001
       fi
+      [[ "$actual_uid" == "$expected_uid" && "$actual_gid" == "$expected_gid" \
+         && "$actual_mode" == "600" && "$actual_size" -gt 0 && "$actual_size" -le 65536 \
+         && "$actual_links" == "1" ]] || die "protected Factory auth secret for $role has invalid custody"
       parent="$(dirname "$real")"
       [[ -d "$parent" && ! -L "$parent" ]] || die "protected file parent for $role is unsafe"
-      parent_uid="$(file_uid "$parent")"
-      parent_mode="$(file_mode "$parent")"
-      [[ "$parent_uid" == "$actual_uid" ]] || die "protected file parent for $role is not Factory-service owned"
-      [[ "$parent_mode" == "700" ]] || die "protected file parent for $role has mode $parent_mode, expected 700"
+      parent_uid="$(file_uid "$parent")"; parent_gid="$(file_gid "$parent")"; parent_mode="$(file_mode "$parent")"
+      [[ "$parent_uid" == "$expected_uid" && "$parent_gid" == "$expected_gid" && "$parent_mode" == "700" ]] || \
+        die "protected file parent for $role must be Factory-service owned mode 0700"
+      ;;
+    root-service)
+      [[ "$role" == "factory-cad-artifact-hmac-key" ]] || \
+        die "root-service owner policy is allowed only for the Factory CAD artifact-integrity key"
+      if [[ "$TEST_MODE" == "1" ]]; then
+        expected_path="$(realpath "$SHINRAI_DESIGN_BACKUP_TEST_APPROVED_ROOT")/shinrai/secrets/factory/cad-artifact-hmac-key"
+        expected_uid="$(id -u)"; expected_gid="$(file_gid "$SHINRAI_DESIGN_BACKUP_TEST_APPROVED_ROOT")"
+      else
+        expected_path="$SHINRAI_DESIGN_BACKUP_FACTORY_CAD_HMAC_KEY_PATH"
+        expected_uid=0; expected_gid=0
+      fi
+      [[ "$real" == "$expected_path" ]] || die "protected file for $role is not the canonical recovery authority"
+      [[ "$actual_uid" == "$expected_uid" && "$(file_gid "$real")" == "$expected_gid" ]] || \
+        die "protected file for $role is not owned by the root-service authority"
+      [[ "$(file_size "$real")" == "32" && "$(file_links "$real")" == "1" ]] || \
+        die "protected file for $role must be exactly 32 bytes with one hard link"
+      if [[ "$TEST_MODE" != "1" ]]; then
+        command -v findmnt >/dev/null 2>&1 || die "findmnt is required for root-service recovery custody"
+        filesystem_type="$(findmnt -n -o FSTYPE -T "$real")" || die "root-service recovery filesystem is unreadable"
+        [[ "$filesystem_type" == "ext4" ]] || die "protected file for $role must remain on WSL ext4"
+      fi
+      if [[ "$TEST_MODE" == "1" ]]; then
+        managed_ancestors=(
+          "$SHINRAI_DESIGN_BACKUP_TEST_APPROVED_ROOT/shinrai"
+          "$SHINRAI_DESIGN_BACKUP_TEST_APPROVED_ROOT/shinrai/secrets"
+          "$SHINRAI_DESIGN_BACKUP_TEST_APPROVED_ROOT/shinrai/secrets/factory"
+        )
+      else
+        managed_ancestors=("${SHINRAI_DESIGN_BACKUP_FACTORY_CAD_HMAC_MANAGED_ANCESTORS[@]}")
+      fi
+      for directory in "${managed_ancestors[@]}"; do
+        [[ -d "$directory" && ! -L "$directory" ]] || die "protected file custody directory for $role is unsafe: $directory"
+        directory_uid="$(file_uid "$directory")"; directory_gid="$(file_gid "$directory")"; directory_mode="$(file_mode "$directory")"
+        [[ "$directory_uid" == "$expected_uid" && "$directory_gid" == "$expected_gid" && "$directory_mode" == "700" ]] || \
+          die "protected file custody directory for $role must be root-service owned mode 0700: $directory"
+      done
       ;;
     *)
       die "unknown protected-file owner policy for $role"
@@ -198,7 +238,7 @@ protected_file_owner_is_allowed() {
 }
 
 load_protected_inventory() {
-  local candidate_real env_hash_before env_hash_after row role key mode owner_policy requested real actual_uid actual_mode prior
+  local candidate_real env_hash_before env_hash_after row role key mode owner_policy requested real actual_uid actual_mode actual_size actual_links prior
   [[ -f "$CANDIDATE_ENV" && ! -L "$CANDIDATE_ENV" ]] || die "candidate environment is missing or unsafe"
   candidate_real="$(realpath "$CANDIDATE_ENV")"
   path_is_within_approved_root "$candidate_real" || die "candidate environment resolves outside approved recovery roots"
@@ -217,8 +257,12 @@ load_protected_inventory() {
     path_is_within_approved_root "$real" || die "protected file for $role resolves outside approved recovery roots"
     actual_uid="$(file_uid "$real")"
     actual_mode="$(file_mode "$real")"
+    actual_size="$(file_size "$real")"
+    actual_links="$(file_links "$real")"
     protected_file_owner_is_allowed "$role" "$real" "$actual_uid" "$owner_policy"
     [[ "$actual_mode" == "${mode#0}" ]] || die "protected file for $role has mode $actual_mode, expected $mode"
+    [[ "$actual_size" -gt 0 && "$actual_size" -le 1048576 && "$actual_links" == "1" ]] || \
+      die "protected file for $role must be nonempty, bounded, and have one hard link"
     if [[ "${#protected_paths[@]}" -gt 0 ]]; then
       for prior in "${protected_paths[@]}"; do
         [[ "$prior" != "$real" ]] || die "protected-file contract aliases one path across roles"
@@ -236,12 +280,58 @@ load_protected_inventory() {
   candidate_env_inventory_hash="$env_hash_after"
 }
 
+validate_factory_auth_secret_set() {
+  local factory_env_path="" factory_env_source="${1:-}" hmac_path="" declared_hmac_path="" auth_root=""
+  local count line index role expected_name expected_uid expected_gid metadata uid gid mode
+  for index in "${!protected_roles[@]}"; do
+    [[ "${protected_roles[$index]}" != "factory-environment" ]] || factory_env_path="${protected_paths[$index]}"
+    [[ "${protected_roles[$index]}" != "factory-cad-artifact-hmac-key" ]] || hmac_path="${protected_paths[$index]}"
+  done
+  [[ -n "$factory_env_path" ]] || die "Factory environment is absent from the protected recovery boundary"
+  [[ -n "$hmac_path" ]] || die "Factory CAD artifact-integrity authority is absent from the protected recovery boundary"
+  [[ -n "$factory_env_source" ]] || factory_env_source="$factory_env_path"
+  [[ -f "$factory_env_source" && ! -L "$factory_env_source" ]] || die "Factory environment recovery copy is missing or unsafe"
+  count="$(grep -Ec '^FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE=' "$factory_env_source" || true)"
+  [[ "$count" -eq 1 ]] || \
+    die "Factory environment must declare FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE exactly once"
+  line="$(grep -E '^FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE=' "$factory_env_source")"
+  declared_hmac_path="${line#*=}"
+  path_has_safe_syntax "$declared_hmac_path" || \
+    die "FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE must be one safe absolute path"
+  [[ "$declared_hmac_path" == "$hmac_path" ]] || \
+    die "Factory environment must bind the exact captured CAD artifact-integrity authority"
+  count="$(grep -Ec '^FACTORY_AUTH_SECRETS_DIR=' "$factory_env_source" || true)"
+  [[ "$count" -eq 1 ]] || die "Factory environment must declare FACTORY_AUTH_SECRETS_DIR exactly once"
+  line="$(grep -E '^FACTORY_AUTH_SECRETS_DIR=' "$factory_env_source")"; auth_root="${line#*=}"
+  path_has_safe_syntax "$auth_root" || die "FACTORY_AUTH_SECRETS_DIR must be one safe absolute path"
+  [[ -d "$auth_root" && ! -L "$auth_root" ]] || die "FACTORY_AUTH_SECRETS_DIR is missing or unsafe"
+  auth_root="$(realpath "$auth_root")"
+  if [[ "$TEST_MODE" == "1" ]]; then expected_uid="$(id -u)"; expected_gid="$(file_gid "$SHINRAI_DESIGN_BACKUP_TEST_APPROVED_ROOT")"; else expected_uid=1001; expected_gid=1001; fi
+  metadata="$(file_uid "$auth_root")|$(file_gid "$auth_root")|$(file_mode "$auth_root")"
+  IFS='|' read -r uid gid mode <<<"$metadata"
+  [[ "$uid" == "$expected_uid" && "$gid" == "$expected_gid" && "$mode" == "700" ]] || \
+    die "FACTORY_AUTH_SECRETS_DIR must be Factory-service owned mode 0700"
+  for index in "${!protected_roles[@]}"; do
+    role="${protected_roles[$index]}"
+    case "$role" in
+      factory-operator-password) expected_name=operator-password ;;
+      factory-session-signing-key) expected_name=session-signing-key ;;
+      factory-cad-approval-signing-key) expected_name=cad-approval-signing-key ;;
+      factory-cad-bridge-token) expected_name=platform-cad-bridge-token ;;
+      *) continue ;;
+    esac
+    [[ "${protected_paths[$index]}" == "$auth_root/$expected_name" ]] || \
+      die "protected Factory auth secret $role is outside the exact FACTORY_AUTH_SECRETS_DIR contract"
+  done
+}
+
 boundary_state="$(candidate_boundary_state)"
 if [[ "${1:-}" == "--print-protected-paths" ]]; then
   if [[ "$boundary_state" == "absent" && ! -e "$CANDIDATE_ENV" && ! -L "$CANDIDATE_ENV" ]]; then
     exit 0
   fi
   load_protected_inventory
+  validate_factory_auth_secret_set
   printf '%s\n' "${protected_paths[@]}"
   exit 0
 fi
@@ -270,17 +360,46 @@ flock -n 9 || die "another candidate backup is already running"
 [[ "$(candidate_boundary_state)" == "complete" ]] || die "candidate boundary changed while acquiring the backup lock"
 
 ensure_root_controlled_directory "$STAGE_BASE" 0755
-ensure_root_controlled_directory "$STAGE_ROOT" 0750
-ensure_root_controlled_directory "$STAGE_ROOT/generations" 0750
+ensure_root_controlled_directory "$STAGE_ROOT" 0700
+ensure_root_controlled_directory "$STAGE_ROOT/generations" 0700
 if [[ "$(id -u)" -eq 0 ]]; then
   chown root:root "$STAGE_BASE"
   chmod 0755 "$STAGE_BASE"
-  chown "root:$STAGE_READER_GROUP" "$STAGE_ROOT" "$STAGE_ROOT/generations" "$(dirname "$LOCK_FILE")" "$LOCK_FILE"
-  chmod 0750 "$STAGE_ROOT" "$STAGE_ROOT/generations" "$(dirname "$LOCK_FILE")"
-  chmod 0640 "$LOCK_FILE"
+  chown root:root "$STAGE_ROOT" "$STAGE_ROOT/generations" "$(dirname "$LOCK_FILE")" "$LOCK_FILE"
+  chmod 0700 "$STAGE_ROOT" "$STAGE_ROOT/generations" "$(dirname "$LOCK_FILE")"
+  chmod 0600 "$LOCK_FILE"
+else
+  chmod 0700 "$STAGE_ROOT" "$STAGE_ROOT/generations" "$(dirname "$LOCK_FILE")"
+  chmod 0600 "$LOCK_FILE"
 fi
 
+# Close the historical group-readable custody shape before any new protected
+# bytes are inspected. Completed generations are immutable in content, but
+# their control metadata is normalized once to the root-only v5 contract.
+if [[ -e "$STAGE_ROOT/LATEST" || -L "$STAGE_ROOT/LATEST" ]]; then
+  [[ -f "$STAGE_ROOT/LATEST" && ! -L "$STAGE_ROOT/LATEST" && "$(file_links "$STAGE_ROOT/LATEST")" == "1" ]] || \
+    die "existing candidate LATEST pointer is unsafe"
+  chmod 0400 "$STAGE_ROOT/LATEST"
+  if [[ "$(id -u)" -eq 0 ]]; then chown root:root "$STAGE_ROOT/LATEST"; fi
+fi
+while IFS= read -r -d '' existing_generation; do
+  existing_id="${existing_generation##*/}"
+  [[ "$existing_id" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9]+$ && -d "$existing_generation" && ! -L "$existing_generation" ]] || \
+    die "existing candidate generation control entry is unsafe"
+  [[ "$(find "$existing_generation" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')" == "2" ]] || \
+    die "existing candidate generation has undeclared control files"
+  for existing_file in "$existing_generation/$SHINRAI_DESIGN_BACKUP_ARCHIVE_NAME" "$existing_generation/manifest.txt"; do
+    [[ -f "$existing_file" && ! -L "$existing_file" && "$(file_links "$existing_file")" == "1" ]] || \
+      die "existing candidate generation file is unsafe"
+    chmod 0400 "$existing_file"
+    if [[ "$(id -u)" -eq 0 ]]; then chown root:root "$existing_file"; fi
+  done
+  chmod 0700 "$existing_generation"
+  if [[ "$(id -u)" -eq 0 ]]; then chown root:root "$existing_generation"; fi
+done < <(find "$STAGE_ROOT/generations" -mindepth 1 -maxdepth 1 -print0)
+
 load_protected_inventory
+validate_factory_auth_secret_set
 
 volume_count="${#SHINRAI_DESIGN_BACKUP_VOLUMES[@]}"
 protected_count="${#protected_roles[@]}"
@@ -316,6 +435,9 @@ declare -a inactive_containers=()
 declare -a protected_hashes=()
 declare -a protected_bytes=()
 declare -a protected_identities=()
+declare -a protected_uids=()
+declare -a protected_gids=()
+declare -a protected_links=()
 
 contains_line() {
   local needle="$1" candidate
@@ -407,9 +529,12 @@ for index in "${!protected_roles[@]}"; do
   [[ "$actual_mode" == "${protected_modes[$index]}" ]] || die "protected file metadata changed while capturing role $role"
   source_identity_before="$(file_identity "$source_path")"
   before_hash="$(sha256sum "$source_path" | awk '{print $1}')"
-  cp --no-dereference --preserve=mode,timestamps -- "$source_path" "$destination/value"
+  cp --no-dereference --preserve=mode,ownership,timestamps -- "$source_path" "$destination/value"
   [[ -f "$destination/value" && ! -L "$destination/value" ]] || die "protected copy is not a regular file for role $role"
-  [[ "$(file_mode "$destination/value")" == "${protected_modes[$index]}" ]] || die "protected copy mode changed for role $role"
+  [[ "$(file_uid "$destination/value")" == "$actual_uid" \
+     && "$(file_gid "$destination/value")" == "$(file_gid "$source_path")" \
+     && "$(file_mode "$destination/value")" == "${protected_modes[$index]}" \
+     && "$(file_links "$destination/value")" == "1" ]] || die "protected copy custody changed for role $role"
   source_identity_after="$(file_identity "$source_path")"
   after_hash="$(sha256sum "$source_path" | awk '{print $1}')"
   copied_hash="$(sha256sum "$destination/value" | awk '{print $1}')"
@@ -418,7 +543,14 @@ for index in "${!protected_roles[@]}"; do
   protected_hashes+=("$copied_hash")
   protected_bytes+=("$(stat -c %s "$destination/value" 2>/dev/null || stat -f %z "$destination/value")")
   protected_identities+=("$source_identity_after")
+  protected_uids+=("$actual_uid")
+  protected_gids+=("$(file_gid "$source_path")")
+  protected_links+=("$(file_links "$source_path")")
 done
+
+# Re-validate the copied Factory environment against the same live path-bound
+# authorities before releasing the quiesced snapshot boundary.
+validate_factory_auth_secret_set "$payload/protected/factory-environment/value"
 
 for index in "${!volumes[@]}"; do
   volume="${volumes[$index]}"; project="${projects[$index]}"
@@ -488,7 +620,7 @@ logical_bytes() {
 }
 
 archive_tmp="$work_dir/${SHINRAI_DESIGN_BACKUP_ARCHIVE_NAME}.tmp"
-tar -C "$payload" -czf "$archive_tmp" volumes protected
+tar --acls --xattrs --numeric-owner -C "$payload" -czf "$archive_tmp" volumes protected
 archive_sha256="$(sha256sum "$archive_tmp" | awk '{print $1}')"
 [[ "$archive_sha256" =~ ^[a-f0-9]{64}$ ]] || die "archive digest generation failed"
 
@@ -515,12 +647,16 @@ manifest_tmp="$work_dir/manifest.txt.tmp"
     printf 'protected.%s.content_sha256=%s\n' "$role" "${protected_hashes[$index]}"
     printf 'protected.%s.logical_bytes=%s\n' "$role" "${protected_bytes[$index]}"
     printf 'protected.%s.mode=%s\n' "$role" "${protected_modes[$index]}"
+    printf 'protected.%s.uid=%s\n' "$role" "${protected_uids[$index]}"
+    printf 'protected.%s.gid=%s\n' "$role" "${protected_gids[$index]}"
+    printf 'protected.%s.links=%s\n' "$role" "${protected_links[$index]}"
+    printf 'protected.%s.owner_policy=%s\n' "$role" "${protected_owner_policies[$index]}"
   done
 } >"$manifest_tmp"
 
 mv -T "$archive_tmp" "$work_dir/$SHINRAI_DESIGN_BACKUP_ARCHIVE_NAME"
 mv -T "$manifest_tmp" "$work_dir/manifest.txt"
-chmod 0440 "$work_dir/$SHINRAI_DESIGN_BACKUP_ARCHIVE_NAME" "$work_dir/manifest.txt"
+chmod 0400 "$work_dir/$SHINRAI_DESIGN_BACKUP_ARCHIVE_NAME" "$work_dir/manifest.txt"
 sync -f "$work_dir/$SHINRAI_DESIGN_BACKUP_ARCHIVE_NAME"
 sync -f "$work_dir/manifest.txt"
 
@@ -528,16 +664,16 @@ final_dir="$STAGE_ROOT/generations/$generation_id"
 [[ ! -e "$final_dir" && ! -L "$final_dir" ]] || die "generation already exists: $generation_id"
 find "$payload" -depth -delete
 rmdir "$payload" 2>/dev/null || true
-if [[ "$(id -u)" -eq 0 ]]; then chown -R "root:$STAGE_READER_GROUP" "$work_dir"; fi
-find "$work_dir" -type d -exec chmod 0550 {} +
-find "$work_dir" -type f -exec chmod 0440 {} +
+if [[ "$(id -u)" -eq 0 ]]; then chown -R root:root "$work_dir"; fi
+find "$work_dir" -type d -exec chmod 0700 {} +
+find "$work_dir" -type f -exec chmod 0400 {} +
 mv -T "$work_dir" "$final_dir"
 sync -f "$STAGE_ROOT/generations"
 
 latest_tmp="$STAGE_ROOT/.LATEST.$$"
 printf '%s\n' "$generation_id" >"$latest_tmp"
-chmod 0440 "$latest_tmp"
-if [[ "$(id -u)" -eq 0 ]]; then chown "root:$STAGE_READER_GROUP" "$latest_tmp"; fi
+chmod 0400 "$latest_tmp"
+if [[ "$(id -u)" -eq 0 ]]; then chown root:root "$latest_tmp"; fi
 mv -T "$latest_tmp" "$STAGE_ROOT/LATEST"
 sync -f "$STAGE_ROOT/LATEST"
 sync -f "$STAGE_ROOT"

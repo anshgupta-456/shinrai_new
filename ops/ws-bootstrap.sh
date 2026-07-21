@@ -176,8 +176,8 @@ if [ -x "$SNAP" ]; then
 else
   echo "[campus-backup] WARN: $SNAP absent — SQLite DBs may be backed up non-crash-consistently"
 fi
-# The new platform state spans 16 exact named volumes. This mandatory snapshot
-# no-ops only when all 16 are absent and fails closed on a partial boundary.
+# The new platform state spans 21 exact named volumes. This mandatory snapshot
+# no-ops only when all 21 are absent and fails closed on a partial boundary.
 DESIGN_SNAP=/home/dev/projects/shinrai-ws/ops/ws-shinrai-design-candidate-backup.sh
 [ -x "$DESIGN_SNAP" ] || { echo "[campus-backup] ERROR: candidate snapshot tool is missing" >&2; exit 1; }
 ( [ "$(id -u)" = 0 ] && "$DESIGN_SNAP" || sudo -n "$DESIGN_SNAP" )
@@ -218,10 +218,18 @@ Description=Shristyverse campus restic backup (E:+F:)
 Type=oneshot
 ExecStart=/usr/local/bin/campus-backup.sh
 UNIT
+FACTORY_BACKUP_SOURCE=/home/dev/projects/shinrai-ws/ops/ws-factory-open-design-backup.sh
+FACTORY_RESTORE_SOURCE=/home/dev/projects/shinrai-ws/ops/ws-factory-open-design-restore-drill.sh
+[ -f "$FACTORY_BACKUP_SOURCE" ] && [ ! -L "$FACTORY_BACKUP_SOURCE" ] && [ -f "$FACTORY_RESTORE_SOURCE" ] && [ ! -L "$FACTORY_RESTORE_SOURCE" ] || {
+  echo "[ws-bootstrap] Factory recovery tools are missing or unsafe" >&2
+  exit 1
+}
+install -o root -g root -m 0755 "$FACTORY_BACKUP_SOURCE" /usr/local/bin/factory-open-design-backup.sh
+install -o root -g root -m 0755 "$FACTORY_RESTORE_SOURCE" /usr/local/bin/factory-open-design-restore-drill.sh
 mkdir -p /etc/systemd/system/campus-backup.service.d
 cat > /etc/systemd/system/campus-backup.service.d/factory-open-design.conf <<'UNIT'
 [Service]
-ExecStartPre=-/usr/local/bin/factory-open-design-backup.sh
+ExecStartPre=/usr/local/bin/factory-open-design-backup.sh
 UNIT
 cat > /etc/systemd/system/campus-backup.timer <<'UNIT'
 [Unit]
@@ -257,7 +265,10 @@ chk "drives D/E/F"            "test -d /mnt/d/projects && test -d /mnt/e/ai && t
 chk "Factory Open Design"      "docker inspect -f '{{.State.Health.Status}}' shinrai-factory-open-design 2>/dev/null | grep -qx healthy"
 chk "Factory auth proxy"       "docker inspect -f '{{.State.Running}}' shinrai-factory-open-design-proxy 2>/dev/null | grep -qx true"
 chk "Factory mail intake"      "docker inspect -f '{{.State.Health.Status}}' shinrai-factory-mail-intake 2>/dev/null | grep -qx healthy"
-chk "Factory backup snapshot"  "test -s /home/dev/.shinrai/db-snapshots/factory-open-design/data.tar.gz && grep -qx 'open_design_sqlite_integrity=ok' /home/dev/.shinrai/db-snapshots/factory-open-design/manifest.txt && grep -qx 'mail_sqlite_integrity=ok' /home/dev/.shinrai/db-snapshots/factory-open-design/manifest.txt"
+factory_restore_gate() {
+  /home/dev/projects/shinrai-ws/ops/ws-factory-open-design-restore-drill.sh
+}
+chk "Factory immutable backup and restore drill" "factory_restore_gate"
 candidate_restore_gate() {
   local state
   state="$(/home/dev/projects/shinrai-ws/ops/ws-shinrai-design-candidate-backup.sh --check-boundary)" || return 1

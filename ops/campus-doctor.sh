@@ -28,7 +28,10 @@ chk "drives D/E/F"            "test -d /mnt/d/projects && test -d /mnt/e/ai && t
 chk "Factory Open Design"      "docker inspect -f '{{.State.Health.Status}}' shinrai-factory-open-design 2>/dev/null | grep -qx healthy"
 chk "Factory auth proxy"       "docker inspect -f '{{.State.Running}}' shinrai-factory-open-design-proxy 2>/dev/null | grep -qx true"
 chk "Factory mail intake"      "docker inspect -f '{{.State.Health.Status}}' shinrai-factory-mail-intake 2>/dev/null | grep -qx healthy"
-chk "Factory backup snapshot"  "test -s /home/dev/.shinrai/db-snapshots/factory-open-design/data.tar.gz && grep -qx 'open_design_sqlite_integrity=ok' /home/dev/.shinrai/db-snapshots/factory-open-design/manifest.txt && grep -qx 'mail_sqlite_integrity=ok' /home/dev/.shinrai/db-snapshots/factory-open-design/manifest.txt"
+factory_restore_gate() {
+  /home/dev/projects/shinrai-ws/ops/ws-factory-open-design-restore-drill.sh
+}
+chk "Factory immutable backup and restore drill" "factory_restore_gate"
 # Invoked through chk's deliberately constrained eval interface below.
 # shellcheck disable=SC2329
 candidate_restore_gate() {

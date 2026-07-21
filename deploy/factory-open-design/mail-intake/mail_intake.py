@@ -2436,6 +2436,24 @@ class VolumeSyncGate:
             yield acquired
 
     @contextmanager
+    def shutdown(self) -> Iterator[bool]:
+        """Exclude local users while the publication lease serializes teardown."""
+        if _mail_runtime_is_inherited():
+            raise IntakeError(_FORKED_MAIL_RUNTIME_ERROR)
+        state = self._state
+        thread_id = threading.get_ident()
+        with state.metadata_lock:
+            if state.lease_owner_thread == thread_id:
+                raise IntakeError("cannot close an active mail sync gate")
+        if not state.operation_lock.acquire(blocking=False):
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            state.operation_lock.release()
+
+    @contextmanager
     def snapshot(self) -> Iterator[bool]:
         with self._lease("shared", blocking=False) as acquired:
             yield acquired
@@ -4477,6 +4495,7 @@ class MailStore:
         self._publication_lease_state: _PublicationLeaseState
         self._constructor_bootstrap_context: object | None = None
         self._constructor_publication_context: object | None = None
+        self._close_lock = threading.Lock()
         try:
             # Keep the configured leaf path intact so O_NOFOLLOW can reject it.
             configured_root = Path(
@@ -4700,20 +4719,30 @@ class MailStore:
         if self._closed:
             return
         self._assert_runtime_usable(validate_data_directory=False)
-        with self._lock._lock:
+        with self._close_lock:
             if self._closed:
                 return
-            # Close the gate first. An active lease keeps both the database and
-            # runtime registration intact so the caller can retry coherently.
-            self.sync_gate.close()
-            self._db.close()
-            os.close(self._database_fd)
-            os.close(self._offline_lock_fd)
-            self._closed = True
-            _release_mail_store_runtime()
+            # Constructor normalization and promotion already establish the
+            # publication-lease-before-runtime-lock order. Teardown follows that
+            # same order so a new opener cannot enter sidecar validation while
+            # the prior SQLite connection is unlinking or replacing WAL/SHM.
+            with self._publication_shutdown_lease():
+                with self._lock._lock:
+                    # Keep the SQLite transition behind the runtime gate as
+                    # well, while retaining immediate fail-closed behavior when
+                    # another operation owns a lease.
+                    with self.sync_gate.shutdown() as acquired:
+                        if not acquired:
+                            raise IntakeError("cannot close an active mail sync gate")
+                        self._db.close()
+                        os.close(self._database_fd)
+                    self.sync_gate.close()
+                    os.close(self._offline_lock_fd)
+                    self._closed = True
+                    _release_mail_store_runtime()
+                    os.close(self._root_fd)
+                    os.close(self._data_fd)
             os.close(self._publication_lease_fd)
-            os.close(self._root_fd)
-            os.close(self._data_fd)
 
     def _initialize_database(self) -> None:
         last_error: sqlite3.OperationalError | None = None
@@ -8289,6 +8318,51 @@ class MailStore:
             or state.owner_thread != threading.get_ident()
         ):
             raise IntakeError("filesystem mutation requires the publication lease")
+
+    @contextmanager
+    def _publication_shutdown_lease(self) -> Iterable[None]:
+        """Serialize teardown even if the configured root name was replaced."""
+        state = self._publication_lease_state
+        with state.lock:
+            if state.depth > 0:
+                raise IntakeError("cannot close with an active publication lease")
+            try:
+                current = os.fstat(self._publication_lease_fd)
+            except OSError as error:
+                raise IntakeError("promotion publication lease validation failed") from error
+            if (
+                not stat.S_ISREG(current.st_mode)
+                or current.st_dev != self._root_device
+                or current.st_uid != os.geteuid()
+                or current.st_nlink != 1
+                or stat.S_IMODE(current.st_mode) != 0o600
+                or os.get_inheritable(self._publication_lease_fd)
+            ):
+                raise IntakeError("promotion publication lease is unsafe for shutdown")
+            try:
+                fcntl.flock(self._publication_lease_fd, fcntl.LOCK_EX)
+            except OSError as error:
+                raise IntakeError(
+                    "promotion publication lease could not be acquired"
+                ) from error
+            state.descriptor = self._publication_lease_fd
+            state.owner_thread = threading.get_ident()
+            state.depth = 1
+            try:
+                yield
+            finally:
+                descriptor = state.descriptor
+                state.depth = 0
+                state.descriptor = None
+                state.owner_thread = None
+                if descriptor is None:
+                    raise IntakeError("promotion publication lease state is invalid")
+                try:
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+                except OSError as error:
+                    raise IntakeError(
+                        "promotion publication lease could not be released"
+                    ) from error
 
     @contextmanager
     def _publication_lease(self, *, initialize: bool = False) -> Iterable[None]:

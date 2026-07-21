@@ -14,8 +14,10 @@ import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path
 import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
-const MAX_PAGES = 100;
+const MAX_PAGES = 20;
 const MAX_EDGE_PX = 6000;
+const MAX_DPI = 220;
+const MIN_DPI = 36;
 
 class RasterizationError extends Error {}
 
@@ -89,7 +91,36 @@ async function pdfPageCount(sourcePath) {
   return count;
 }
 
-async function rasterize(sourcePath, outputPath, pageCount) {
+async function pageSizePoints(sourcePath, pageNumber) {
+  let stdout;
+  try {
+    ({ stdout } = await execFileAsync("pdfinfo", ["-f", String(pageNumber), "-l", String(pageNumber), sourcePath], {
+      encoding: "utf8",
+      maxBuffer: 1024 * 1024,
+      timeout: 30_000,
+    }));
+  } catch (error) {
+    fail(`pdfinfo page-size inspection failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  const match = /^Page(?:\s+\d+)?\s+size:\s+([0-9]+(?:\.[0-9]+)?)\s+x\s+([0-9]+(?:\.[0-9]+)?)\s+pts/mu.exec(stdout);
+  if (!match) fail(`pdfinfo did not report page ${pageNumber} dimensions`);
+  const width = Number(match[1]);
+  const height = Number(match[2]);
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) fail(`PDF page ${pageNumber} dimensions are invalid`);
+  return Math.max(width, height);
+}
+
+async function rasterDpi(sourcePath, pageCount) {
+  let largestPointEdge = 0;
+  for (let page = 1; page <= pageCount; page += 1) {
+    largestPointEdge = Math.max(largestPointEdge, await pageSizePoints(sourcePath, page));
+  }
+  const dpi = Math.min(MAX_DPI, Math.floor(((MAX_EDGE_PX - 1) * 72) / largestPointEdge));
+  if (!Number.isSafeInteger(dpi) || dpi < MIN_DPI) fail(`PDF page dimensions require an unsupported raster DPI below ${MIN_DPI}`);
+  return dpi;
+}
+
+async function rasterize(sourcePath, outputPath, pageCount, dpi) {
   const outputParent = dirname(outputPath);
   await mkdir(outputParent, { recursive: true });
   const canonicalParent = await realpath(outputParent);
@@ -101,7 +132,7 @@ async function rasterize(sourcePath, outputPath, pageCount) {
   try {
     await execFileAsync(
       "pdftoppm",
-      ["-png", "-r", "220", "-scale-to", String(MAX_EDGE_PX), sourcePath, resolve(staging, "raw")],
+      ["-png", "-r", String(dpi), sourcePath, resolve(staging, "raw")],
       { encoding: "utf8", maxBuffer: 4 * 1024 * 1024, timeout: 300_000 },
     );
 
@@ -137,12 +168,14 @@ async function main() {
   const sourcePath = await inspectSource(projectRoot, args.source);
   const outputPath = resolveOutput(projectRoot, args.output);
   const pageCount = await pdfPageCount(sourcePath);
-  await rasterize(sourcePath, outputPath, pageCount);
+  const dpi = await rasterDpi(sourcePath, pageCount);
+  await rasterize(sourcePath, outputPath, pageCount, dpi);
 
   process.stdout.write(`${JSON.stringify({
     source: basename(sourcePath),
     output: relative(projectRoot, outputPath).split(sep).join("/"),
     pageCount,
+    dpi,
     pages: Array.from({ length: pageCount }, (_, index) => `page-${String(index + 1).padStart(3, "0")}.png`),
   })}\n`);
 }

@@ -61,7 +61,6 @@ services:
     networks: [factory-open-design-net]
     environment:
       NODE_ENV: production
-      NODE_OPTIONS: ${NODE_OPTIONS:---max-old-space-size=768}
       OD_BIND_HOST: 0.0.0.0
       OD_PORT: 7456
       OD_WEB_PORT: 7456
@@ -81,13 +80,18 @@ services:
       FACTORY_CAD_URL: http://factory-cad-executor:7470
       FACTORY_CAD_EXECUTOR_TOKEN: ${FACTORY_CAD_EXECUTOR_TOKEN:?set FACTORY_CAD_EXECUTOR_TOKEN}
       FACTORY_GENIUS_URL: http://factory-llm-proxy:8080/v1
+      SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST: ${SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST:?set immutable Factory model artifact digest}
     volumes:
       - factory-open-design-data:/app/.od
       - ${FACTORY_CORPUS_HOST_ROOT:?set FACTORY_CORPUS_HOST_ROOT}:/factory-corpus:ro
+      - ${FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE:?set FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE}:/run/secrets/shinrai-factory/cad-artifact-hmac-key:ro
     read_only: true
     tmpfs: [/tmp]
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
+    # The root entrypoint opens the root-only integrity key, then su-exec drops
+    # the daemon permanently to UID/GID 1001 before application code starts.
+    cap_add: [SETGID, SETUID]
     mem_limit: ${OPEN_DESIGN_MEM_LIMIT:-2g}
     pids_limit: 512
     depends_on:
@@ -96,7 +100,7 @@ services:
       factory-gbrain: {condition: service_healthy}
       factory-cad-executor: {condition: service_healthy}
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:7456/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD-SHELL", "unset NODE_OPTIONS FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE FACTORY_CAD_ARTIFACT_HMAC_KEY_FD FACTORY_CAD_ARTIFACT_HMAC_KEY; exec su-exec 1001:1001 node -e \"fetch('http://127.0.0.1:7456/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
       interval: 15s
       timeout: 5s
       retries: 10

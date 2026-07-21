@@ -35,12 +35,14 @@ SHINRAI_CAD_LEGAL_RECORD_SHA256 = "sha256:5fac4477477093107f0ea2bc5c5dd2410767a4
 SHINRAI_CAD_RUNTIME_LOCK_SHA256 = "sha256:2bb0ae915c31a558bc9797a46ddbb291f78bb452042d1219a1e5be3467c338dc"
 CAD_KERNEL_LOCK = threading.Lock()
 CAD_REQUEST_KEYS = {
-    "schemaVersion", "units", "partName", "geometry", "evidence", "assumptions", "unresolvedDecisions",
+    "schemaVersion", "units", "partName", "geometry", "sourceBinding", "coverage", "assumptions", "unresolvedDecisions",
 }
-CAD_GEOMETRY_KEYS = {"kind", "depth", "outer", "holes"}
-VISIBLE_HOLE_OMISSION = re.compile(
-    r"(?:exclude|omit|ignore|除外)[^\n]{0,80}(?:holes?|穴|孔|キリ)"
-    r"|(?:holes?|穴|孔|キリ)[^\n]{0,80}(?:exclude|omit|ignore|除外)",
+SHA256_PATTERN = re.compile(r"^[a-f0-9]{64}$")
+DISHONEST_OMISSION = re.compile(
+    r"(?:exclude|omit|ignore|not\s+include(?:d)?|leave\s+out|unmodel(?:ed|led)|treat(?:ed)?\s+as\s+unresolved|除外|含めない|未反映|モデル化しない)"
+    r"[^\n]{0,120}(?:holes?|features?|geometry|穴|孔|キリ|形状)"
+    r"|(?:holes?|features?|geometry|穴|孔|キリ|形状)[^\n]{0,120}"
+    r"(?:exclude|omit|ignore|not\s+include(?:d)?|leave\s+out|unmodel(?:ed|led)|除外|含めない|未反映|モデル化しない)",
     re.IGNORECASE,
 )
 
@@ -147,138 +149,343 @@ def _circle_inside_polygon(center: tuple[float, float], radius: float, polygon: 
     )
 
 
-def _orientation(a: tuple[float, float], b: tuple[float, float], c: tuple[float, float]) -> float:
-    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+def _feature_id(value: object, name: str) -> str:
+    result = _bounded_string(value, name, 80)
+    if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", result) is None:
+        raise ValueError(f"{name} must be a stable ASCII feature ID")
+    return result
 
 
-def _on_segment(a: tuple[float, float], b: tuple[float, float], point: tuple[float, float]) -> bool:
-    return (
-        min(a[0], b[0]) - 1e-9 <= point[0] <= max(a[0], b[0]) + 1e-9
-        and min(a[1], b[1]) - 1e-9 <= point[1] <= max(a[1], b[1]) + 1e-9
-    )
+def _validate_outer(outer: object) -> list[tuple[float, float]]:
+    if not isinstance(outer, dict):
+        raise ValueError("geometry.outer is required")
+    if outer.get("kind") != "rectangle":
+        if outer.get("kind") == "polygon":
+            raise ValueError("polygon outer profiles are not source-verifiable in schema v2")
+        raise ValueError("outer.kind must be rectangle")
+    _exact_keys(outer, {"kind", "width", "height"}, "geometry.outer rectangle")
+    width = _number(outer.get("width"), "outer.width", minimum=0.01)
+    height = _number(outer.get("height"), "outer.height", minimum=0.01)
+    return [(-width / 2, -height / 2), (width / 2, -height / 2),
+            (width / 2, height / 2), (-width / 2, height / 2)]
 
 
-def _segments_intersect(
-    first_start: tuple[float, float],
-    first_end: tuple[float, float],
-    second_start: tuple[float, float],
-    second_end: tuple[float, float],
-) -> bool:
-    orientations = (
-        _orientation(first_start, first_end, second_start),
-        _orientation(first_start, first_end, second_end),
-        _orientation(second_start, second_end, first_start),
-        _orientation(second_start, second_end, first_end),
-    )
-    if orientations[0] * orientations[1] < -1e-12 and orientations[2] * orientations[3] < -1e-12:
-        return True
-    return (
-        (abs(orientations[0]) <= 1e-9 and _on_segment(first_start, first_end, second_start))
-        or (abs(orientations[1]) <= 1e-9 and _on_segment(first_start, first_end, second_end))
-        or (abs(orientations[2]) <= 1e-9 and _on_segment(second_start, second_end, first_start))
-        or (abs(orientations[3]) <= 1e-9 and _on_segment(second_start, second_end, first_end))
-    )
+def _validate_geometry(geometry: object) -> tuple[dict[str, object], set[str]]:
+    if not isinstance(geometry, dict):
+        raise ValueError("geometry must be an object")
+    ids: set[str] = set()
+    if geometry.get("kind") == "sketch_extrude_v2":
+        _exact_keys(geometry, {"kind", "depth", "outer", "holes"}, "geometry")
+        depth = _number(geometry.get("depth"), "geometry.depth", minimum=0.01, maximum=1000)
+        polygon = _validate_outer(geometry.get("outer"))
+        raw_holes = geometry.get("holes")
+        if not isinstance(raw_holes, list) or len(raw_holes) > 128:
+            raise ValueError("geometry.holes must contain at most 128 holes")
+        holes: list[dict[str, object]] = []
+        for index, raw in enumerate(raw_holes):
+            if not isinstance(raw, dict):
+                raise ValueError(f"holes[{index}] must be an object")
+            _exact_keys(raw, {"id", "x", "y", "diameter"}, f"holes[{index}]")
+            identifier = _feature_id(raw.get("id"), f"holes[{index}].id")
+            if identifier in ids:
+                raise ValueError("geometry hole IDs must be unique")
+            ids.add(identifier)
+            x = _number(raw.get("x"), f"holes[{index}].x")
+            y = _number(raw.get("y"), f"holes[{index}].y")
+            diameter = _number(raw.get("diameter"), f"holes[{index}].diameter", minimum=0.01, maximum=1000)
+            if not _circle_inside_polygon((x, y), diameter / 2, polygon):
+                raise ValueError(f"holes[{index}] does not fit inside the outer profile")
+            if any(math.hypot(x - float(previous["x"]), y - float(previous["y"]))
+                   <= (diameter + float(previous["diameter"])) / 2 + 1e-6 for previous in holes):
+                raise ValueError(f"holes[{index}] overlaps another hole")
+            holes.append({"id": identifier, "x": x, "y": y, "diameter": diameter})
+        return ({"kind": "sketch_extrude_v2", "partName": None, "depth": depth,
+                 "polygon": polygon, "holes": holes}, {"depth", "outer.width", "outer.height", *(f"hole:{item['id']}" for item in holes)})
 
-
-def _simple_polygon(polygon: list[tuple[float, float]]) -> bool:
-    edge_count = len(polygon)
-    for left in range(edge_count):
-        left_start, left_end = polygon[left], polygon[(left + 1) % edge_count]
-        if math.dist(left_start, left_end) <= 1e-9:
-            return False
-        for right in range(left + 1, edge_count):
-            if right in {left, (left + 1) % edge_count} or left == (right + 1) % edge_count:
-                continue
-            if _segments_intersect(left_start, left_end, polygon[right], polygon[(right + 1) % edge_count]):
-                return False
-    return True
+    if geometry.get("kind") != "l_angle_v1":
+        raise ValueError("geometry.kind is unsupported")
+    _exact_keys(geometry, {"kind", "length", "legA", "legB", "thickness", "holes"}, "geometry")
+    length = _number(geometry.get("length"), "geometry.length", minimum=0.01)
+    leg_a = _number(geometry.get("legA"), "geometry.legA", minimum=0.01, maximum=1000)
+    leg_b = _number(geometry.get("legB"), "geometry.legB", minimum=0.01, maximum=1000)
+    thickness = _number(geometry.get("thickness"), "geometry.thickness", minimum=0.01, maximum=1000)
+    if thickness >= leg_a or thickness >= leg_b:
+        raise ValueError("L-angle thickness must be smaller than both outside leg dimensions")
+    raw_holes = geometry.get("holes")
+    if not isinstance(raw_holes, list) or len(raw_holes) > 128:
+        raise ValueError("geometry.holes must contain at most 128 holes")
+    holes = []
+    accepted: dict[str, list[dict[str, float]]] = {"top": [], "vertical": []}
+    for index, raw in enumerate(raw_holes):
+        if not isinstance(raw, dict):
+            raise ValueError(f"holes[{index}] must be an object")
+        _exact_keys(raw, {"id", "face", "longitudinal", "offsetFromBend", "diameter"}, f"holes[{index}]")
+        identifier = _feature_id(raw.get("id"), f"holes[{index}].id")
+        if identifier in ids:
+            raise ValueError("geometry hole IDs must be unique")
+        ids.add(identifier)
+        face = raw.get("face")
+        if face not in {"top", "vertical"}:
+            raise ValueError(f"holes[{index}].face must be top or vertical")
+        longitudinal = _number(raw.get("longitudinal"), f"holes[{index}].longitudinal", minimum=0)
+        offset = _number(raw.get("offsetFromBend"), f"holes[{index}].offsetFromBend", minimum=0, maximum=1000)
+        diameter = _number(raw.get("diameter"), f"holes[{index}].diameter", minimum=0.01, maximum=1000)
+        radius = diameter / 2
+        if longitudinal <= radius + 1e-6 or longitudinal >= length - radius - 1e-6:
+            raise ValueError(f"holes[{index}] does not fit along the L-angle length")
+        outside_leg = leg_a if face == "top" else leg_b
+        if offset <= thickness + radius + 1e-6 or offset >= outside_leg - radius - 1e-6:
+            raise ValueError(f"holes[{index}] does not fit on the {face} face away from the bend")
+        if any(math.hypot(longitudinal - previous["longitudinal"], offset - previous["offset"])
+               <= radius + previous["radius"] + 1e-6 for previous in accepted[face]):
+            raise ValueError(f"holes[{index}] overlaps another {face} hole")
+        accepted[face].append({"longitudinal": longitudinal, "offset": offset, "radius": radius})
+        holes.append({"id": identifier, "face": face, "longitudinal": longitudinal,
+                      "offsetFromBend": offset, "diameter": diameter})
+    return ({"kind": "l_angle_v1", "partName": None, "length": length, "legA": leg_a,
+             "legB": leg_b, "thickness": thickness, "holes": holes},
+            {"length", "legA", "legB", "thickness", *(f"hole:{item['id']}" for item in holes)})
 
 
 def validate_request(value: object) -> dict[str, object]:
     if not isinstance(value, dict):
         raise ValueError("request must be an object")
     _exact_keys(value, CAD_REQUEST_KEYS, "request")
-    if value.get("schemaVersion") != 1 or value.get("units") != "mm":
-        raise ValueError("request must use schemaVersion 1 and millimetres")
+    if value.get("schemaVersion") != 2 or value.get("units") != "mm":
+        raise ValueError("request must use schemaVersion 2 and millimetres")
     part_name = _bounded_string(value.get("partName"), "partName", 120)
     unresolved = value.get("unresolvedDecisions")
     if not isinstance(unresolved, list) or unresolved:
         raise ValueError("unresolvedDecisions must be an empty array")
-
-    evidence = value.get("evidence")
-    if not isinstance(evidence, list) or not 1 <= len(evidence) <= 32:
-        raise ValueError("evidence must contain 1..32 references")
-    for index, item in enumerate(evidence):
-        if not isinstance(item, dict):
-            raise ValueError(f"evidence[{index}] must be an object")
-        _exact_keys(item, {"source", "claim"}, f"evidence[{index}]")
-        _bounded_string(item.get("source"), f"evidence[{index}].source", 512)
-        _bounded_string(item.get("claim"), f"evidence[{index}].claim", 2_048)
-
     assumptions = value.get("assumptions")
     if not isinstance(assumptions, list) or len(assumptions) > 32:
         raise ValueError("assumptions must contain at most 32 strings")
     for index, item in enumerate(assumptions):
-        assumption = _bounded_string(item, f"assumptions[{index}]", 2_048)
-        if VISIBLE_HOLE_OMISSION.search(assumption):
-            raise ValueError(
-                "visible holes cannot be excluded from an accepted CAD request; "
-                "resolve their evidence-bound placement or keep the CAD stage blocked"
-            )
+        if DISHONEST_OMISSION.search(_bounded_string(item, f"assumptions[{index}]", 2_048)):
+            raise ValueError("visible or required geometry cannot be omitted from an accepted CAD request")
 
-    geometry = value.get("geometry")
-    if not isinstance(geometry, dict):
-        raise ValueError("geometry must be an object")
-    _exact_keys(geometry, CAD_GEOMETRY_KEYS, "geometry")
-    if geometry.get("kind") != "sketch_extrude_v1":
-        raise ValueError("only sketch_extrude_v1 geometry is supported")
-    depth = _number(geometry.get("depth"), "geometry.depth", minimum=0.01, maximum=1000)
-    outer = geometry.get("outer")
-    if not isinstance(outer, dict):
-        raise ValueError("geometry.outer is required")
-    if outer.get("kind") == "rectangle":
-        _exact_keys(outer, {"kind", "width", "height"}, "geometry.outer rectangle")
-        width = _number(outer.get("width"), "outer.width", minimum=0.01)
-        height = _number(outer.get("height"), "outer.height", minimum=0.01)
-        polygon = [(-width / 2, -height / 2), (width / 2, -height / 2),
-                   (width / 2, height / 2), (-width / 2, height / 2)]
-    elif outer.get("kind") == "polygon":
-        _exact_keys(outer, {"kind", "points"}, "geometry.outer polygon")
-        raw_points = outer.get("points")
-        if not isinstance(raw_points, list) or not 3 <= len(raw_points) <= 128:
-            raise ValueError("polygon requires 3..128 points")
-        polygon = [_point(item, f"outer.points[{index}]") for index, item in enumerate(raw_points)]
-        area = abs(sum(
-            polygon[index][0] * polygon[(index + 1) % len(polygon)][1]
-            - polygon[(index + 1) % len(polygon)][0] * polygon[index][1]
-            for index in range(len(polygon))
-        )) / 2
-        if not _simple_polygon(polygon):
-            raise ValueError("polygon must be simple and non-self-intersecting")
-        if area < 0.0001:
-            raise ValueError("polygon area is zero")
+    normalized, feature_refs = _validate_geometry(value.get("geometry"))
+    source = value.get("sourceBinding")
+    if not isinstance(source, dict):
+        raise ValueError("sourceBinding must be an object")
+    _exact_keys(source, {"intakeSha256", "reviewSha256", "requirementIds"}, "sourceBinding")
+    for name in ("intakeSha256", "reviewSha256"):
+        digest = source.get(name)
+        if not isinstance(digest, str) or SHA256_PATTERN.fullmatch(digest) is None:
+            raise ValueError(f"sourceBinding.{name} must be a SHA-256 digest")
+    raw_ids = source.get("requirementIds")
+    if not isinstance(raw_ids, list) or not 1 <= len(raw_ids) <= 256:
+        raise ValueError("sourceBinding.requirementIds must contain 1..256 IDs")
+    requirement_ids = [_feature_id(item, f"sourceBinding.requirementIds[{index}]") for index, item in enumerate(raw_ids)]
+    if len(set(requirement_ids)) != len(requirement_ids):
+        raise ValueError("sourceBinding requirement IDs must be unique")
+
+    coverage = value.get("coverage")
+    if not isinstance(coverage, dict):
+        raise ValueError("coverage must be an object")
+    _exact_keys(coverage, {"requirements", "assertions", "coverageSha256"}, "coverage")
+    mappings = coverage.get("requirements")
+    if not isinstance(mappings, list) or not 1 <= len(mappings) <= 256:
+        raise ValueError("coverage.requirements must contain 1..256 mappings")
+    mapped_ids: list[str] = []
+    defining_mappings: dict[str, set[str]] = {}
+    defining_owner_by_ref: dict[str, str] = {}
+    for index, mapping in enumerate(mappings):
+        if not isinstance(mapping, dict):
+            raise ValueError(f"coverage.requirements[{index}] must be an object")
+        _exact_keys(
+            mapping,
+            {"requirementId", "disposition", "geometryRefs", "corroboratesRequirementId", "sourceSemantic"},
+            f"coverage.requirements[{index}]",
+        )
+        requirement_id = _feature_id(mapping.get("requirementId"), f"coverage.requirements[{index}].requirementId")
+        if requirement_id in mapped_ids:
+            raise ValueError("each source requirement must be mapped exactly once")
+        mapped_ids.append(requirement_id)
+        disposition = mapping.get("disposition")
+        if disposition not in {"modeled", "reference_only"}:
+            raise ValueError(f"coverage.requirements[{index}].disposition is unsupported")
+        refs = mapping.get("geometryRefs")
+        if not isinstance(refs, list) or len(refs) > 132:
+            raise ValueError(f"coverage.requirements[{index}].geometryRefs must be a bounded array")
+        validated_refs = [_bounded_string(item, f"coverage.requirements[{index}].geometryRefs[{ref_index}]", 96)
+                          for ref_index, item in enumerate(refs)]
+        if len(set(validated_refs)) != len(validated_refs):
+            raise ValueError("coverage geometry references must be unique per requirement")
+        if any(reference not in feature_refs for reference in validated_refs):
+            raise ValueError("coverage requirement references unknown geometry")
+        corroborates = mapping.get("corroboratesRequirementId")
+        if corroborates is not None:
+            corroborates = _feature_id(corroborates, f"coverage.requirements[{index}].corroboratesRequirementId")
+        semantic = mapping.get("sourceSemantic")
+        if not isinstance(semantic, dict):
+            raise ValueError(f"coverage.requirements[{index}].sourceSemantic must be an object")
+        _exact_keys(semantic, {"sourceSha256", "geometryBinding"}, f"coverage.requirements[{index}].sourceSemantic")
+        semantic_digest = semantic.get("sourceSha256")
+        if not isinstance(semantic_digest, str) or SHA256_PATTERN.fullmatch(semantic_digest) is None:
+            raise ValueError(f"coverage.requirements[{index}].sourceSemantic.sourceSha256 must be a SHA-256 digest")
+        geometry_binding = semantic.get("geometryBinding")
+        if geometry_binding not in {"required", "non_geometric"}:
+            raise ValueError(f"coverage.requirements[{index}].sourceSemantic.geometryBinding is unsupported")
+        if geometry_binding == "required" and disposition != "modeled":
+            raise ValueError(f"geometry-binding requirement {requirement_id} must be modeled or corroborated")
+        if geometry_binding == "non_geometric" and disposition != "reference_only":
+            raise ValueError(f"non-geometric requirement {requirement_id} cannot define CAD geometry")
+        if disposition == "modeled" and not validated_refs:
+            raise ValueError("modeled requirements must reference geometry")
+        if disposition == "reference_only":
+            if validated_refs:
+                raise ValueError("reference-only requirements cannot reference geometry")
+            if corroborates is not None:
+                raise ValueError("reference-only requirements cannot corroborate geometry")
+            continue
+        if corroborates is None:
+            for reference in validated_refs:
+                if reference in defining_owner_by_ref:
+                    raise ValueError(f"geometry feature {reference} has more than one defining requirement")
+                defining_owner_by_ref[reference] = requirement_id
+            defining_mappings[requirement_id] = set(validated_refs)
+            continue
+        defining_refs = defining_mappings.get(corroborates)
+        if defining_refs is None:
+            raise ValueError(f"corroborating requirement {requirement_id} must name an earlier defining requirement")
+        if any(reference not in defining_refs for reference in validated_refs):
+            raise ValueError(f"corroborating requirement {requirement_id} geometryRefs must be a subset of {corroborates}")
+    if mapped_ids != requirement_ids:
+        raise ValueError("coverage mappings must exactly match the bound source requirements in order")
+    missing = feature_refs - set(defining_owner_by_ref)
+    if missing:
+        raise ValueError(f"geometry feature {sorted(missing)[0]} has no defining source requirement")
+    assertions = coverage.get("assertions")
+    if not isinstance(assertions, list) or len(assertions) > 256:
+        raise ValueError("coverage.assertions must be a bounded array")
+    mapping_by_id = {mapping["requirementId"]: mapping for mapping in mappings}
+    hole_facts = {hole["id"]: ({"kind": "l_angle", "face": hole["face"], "diameter": float(hole["diameter"]),
+                                "longitudinal": float(hole["longitudinal"]), "offsetFromBend": float(hole["offsetFromBend"])}
+                               if normalized["kind"] == "l_angle_v1" else
+                               {"kind": "sketch", "face": "unspecified", "diameter": float(hole["diameter"]),
+                                "x": float(hole["x"]), "y": float(hole["y"])})
+                  for hole in normalized["holes"]}
+    if normalized["kind"] == "l_angle_v1":
+        numeric_facts = {name: float(normalized[name]) for name in ("length", "legA", "legB", "thickness")}
     else:
-        raise ValueError("outer.kind must be rectangle or polygon")
-    raw_holes = geometry.get("holes", [])
-    if not isinstance(raw_holes, list) or len(raw_holes) > 128:
-        raise ValueError("geometry.holes must contain at most 128 holes")
-    holes: list[tuple[float, float, float]] = []
-    for index, raw in enumerate(raw_holes):
-        if not isinstance(raw, dict):
-            raise ValueError(f"holes[{index}] must be an object")
-        _exact_keys(raw, {"x", "y", "diameter"}, f"holes[{index}]")
-        x = _number(raw.get("x"), f"holes[{index}].x")
-        y = _number(raw.get("y"), f"holes[{index}].y")
-        diameter = _number(raw.get("diameter"), f"holes[{index}].diameter", minimum=0.01, maximum=1000)
-        if not _circle_inside_polygon((x, y), diameter / 2, polygon):
-            raise ValueError(f"holes[{index}] does not fit inside the outer profile")
-        for previous_x, previous_y, previous_diameter in holes:
-            if math.hypot(x - previous_x, y - previous_y) <= (diameter + previous_diameter) / 2 + 1e-6:
-                raise ValueError(f"holes[{index}] overlaps another hole")
-        holes.append((x, y, diameter))
+        numeric_facts = {"depth": float(normalized["depth"])}
+        outer = value["geometry"]["outer"]
+        if outer.get("kind") == "rectangle":
+            numeric_facts.update({"outer.width": float(outer["width"]), "outer.height": float(outer["height"])})
+    asserted_holes: set[str] = set()
+    asserted_numbers: set[str] = set()
+    assertion_kinds: set[tuple[str, str]] = set()
+    for index, assertion in enumerate(assertions):
+        if not isinstance(assertion, dict):
+            raise ValueError(f"coverage.assertions[{index}] must be an object")
+        requirement_id = _feature_id(assertion.get("requirementId"), f"coverage.assertions[{index}].requirementId")
+        mapping = mapping_by_id.get(requirement_id)
+        if not isinstance(mapping, dict) or mapping.get("disposition") != "modeled":
+            raise ValueError("source assertions must bind a modeled requirement")
+        assertion_kind = assertion.get("kind")
+        if not isinstance(assertion_kind, str):
+            raise ValueError(f"coverage.assertions[{index}].kind is unsupported")
+        assertion_key = (requirement_id, assertion_kind)
+        if assertion_key in assertion_kinds:
+            raise ValueError(f"source requirement {requirement_id} repeats assertion kind {assertion.get('kind')}")
+        assertion_kinds.add(assertion_key)
+        if assertion.get("kind") == "dimensions":
+            _exact_keys(assertion, {"requirementId", "kind", "values"}, f"coverage.assertions[{index}]")
+            values = assertion.get("values")
+            if not isinstance(values, list) or not 1 <= len(values) <= 8:
+                raise ValueError(f"coverage.assertions[{index}].values is invalid")
+            local_refs: set[str] = set()
+            for value_index, item in enumerate(values):
+                if not isinstance(item, dict):
+                    raise ValueError(f"coverage.assertions[{index}].values[{value_index}] is invalid")
+                _exact_keys(item, {"geometryRef", "value"}, f"coverage.assertions[{index}].values[{value_index}]")
+                geometry_ref = _bounded_string(item.get("geometryRef"), f"coverage.assertions[{index}].values[{value_index}].geometryRef", 96)
+                if geometry_ref in local_refs:
+                    raise ValueError(f"source requirement {requirement_id} repeats dimension {geometry_ref}")
+                local_refs.add(geometry_ref)
+                actual_value = _number(item.get("value"), f"coverage.assertions[{index}].values[{value_index}].value")
+                if geometry_ref not in numeric_facts or abs(actual_value - numeric_facts[geometry_ref]) > 1e-9:
+                    raise ValueError(f"source dimension {geometry_ref} does not match geometry")
+                if geometry_ref not in mapping["geometryRefs"]:
+                    raise ValueError(f"source dimension {geometry_ref} is not mapped by its requirement")
+                if mapping.get("corroboratesRequirementId") is None:
+                    if geometry_ref in asserted_numbers:
+                        raise ValueError(f"source dimension {geometry_ref} has more than one defining assertion")
+                    asserted_numbers.add(geometry_ref)
+            continue
+        if assertion.get("kind") != "hole_pattern" or assertion.get("face") not in {"top", "vertical", "unspecified"}:
+            raise ValueError(f"coverage.assertions[{index}] is unsupported")
+        count = assertion.get("count")
+        if isinstance(count, bool) or not isinstance(count, int) or not 1 <= count <= 128:
+            raise ValueError(f"coverage.assertions[{index}].count is invalid")
+        diameter = _number(assertion.get("diameter"), f"coverage.assertions[{index}].diameter", minimum=0.01, maximum=1000)
+        hole_refs = [reference for reference in mapping["geometryRefs"] if reference.startswith("hole:")]
+        if len(hole_refs) != count:
+            raise ValueError(f"source hole count for {requirement_id} does not match mapped geometry")
+        facts = [hole_facts.get(reference[5:]) for reference in hole_refs]
+        if any(hole is None for hole in facts):
+            raise ValueError("source hole assertion references missing geometry")
+        if all(hole["kind"] == "l_angle" for hole in facts):
+            _exact_keys(assertion, {"requirementId", "kind", "face", "count", "diameter", "longitudinal", "offsetFromBend"}, f"coverage.assertions[{index}]")
+            stations = assertion.get("longitudinal")
+            if assertion["face"] == "unspecified" or not isinstance(stations, list) or len(stations) != count:
+                raise ValueError("L-angle source hole stations must match the source count and face")
+            stations = [_number(item, f"coverage.assertions[{index}].longitudinal[{station_index}]")
+                        for station_index, item in enumerate(stations)]
+            if any(stations[station_index] <= stations[station_index - 1] for station_index in range(1, len(stations))):
+                raise ValueError("L-angle source hole stations must be unique and strictly ascending")
+            expected_stations = sorted(float(hole["longitudinal"]) for hole in facts)
+            if any(abs(actual - expected) > 1e-9 for actual, expected in zip(stations, expected_stations)):
+                raise ValueError(f"source hole stations for {requirement_id} do not match mapped geometry")
+            offset = _number(assertion.get("offsetFromBend"), f"coverage.assertions[{index}].offsetFromBend", maximum=1000)
+            if any(abs(float(hole["offsetFromBend"]) - offset) > 1e-9 for hole in facts):
+                raise ValueError(f"source hole bend offset for {requirement_id} does not match mapped geometry")
+        elif all(hole["kind"] == "sketch" for hole in facts):
+            _exact_keys(assertion, {"requirementId", "kind", "face", "count", "diameter", "centers"}, f"coverage.assertions[{index}]")
+            centers = assertion.get("centers")
+            if assertion["face"] != "unspecified" or not isinstance(centers, list) or len(centers) != count:
+                raise ValueError("sketch source hole centers must match the source count")
+            validated_centers: list[tuple[float, float]] = []
+            for center_index, center in enumerate(centers):
+                if not isinstance(center, dict):
+                    raise ValueError(f"coverage.assertions[{index}].centers[{center_index}] is invalid")
+                _exact_keys(center, {"x", "y"}, f"coverage.assertions[{index}].centers[{center_index}]")
+                validated_centers.append((_number(center.get("x"), f"coverage.assertions[{index}].centers[{center_index}].x"),
+                                          _number(center.get("y"), f"coverage.assertions[{index}].centers[{center_index}].y")))
+            if validated_centers != sorted(set(validated_centers)):
+                raise ValueError("sketch source hole centers must be unique and sorted by x then y")
+            expected_centers = sorted((float(hole["x"]), float(hole["y"])) for hole in facts)
+            if validated_centers != expected_centers:
+                raise ValueError(f"source hole centers for {requirement_id} do not match mapped geometry")
+        else:
+            raise ValueError("one source hole assertion cannot mix geometry kinds")
+        for reference in hole_refs:
+            hole = hole_facts.get(reference[5:])
+            if hole is None or abs(float(hole["diameter"]) - diameter) > 1e-9:
+                raise ValueError(f"source hole diameter for {requirement_id} does not match mapped geometry")
+            if assertion["face"] != "unspecified" and hole["face"] != assertion["face"]:
+                raise ValueError(f"source hole face for {requirement_id} does not match mapped geometry")
+            if mapping.get("corroboratesRequirementId") is None:
+                asserted_holes.add(reference)
+    for identifier in hole_facts:
+        if f"hole:{identifier}" not in asserted_holes:
+            raise ValueError(f"geometry hole {identifier} has no typed source hole assertion")
+    for geometry_ref in numeric_facts:
+        if geometry_ref not in asserted_numbers:
+            raise ValueError(f"geometry dimension {geometry_ref} has no typed source assertion")
+    coverage_digest = coverage.get("coverageSha256")
+    if not isinstance(coverage_digest, str) or SHA256_PATTERN.fullmatch(coverage_digest) is None:
+        raise ValueError("coverage.coverageSha256 must be a SHA-256 digest")
+    expected_digest = sha256(canonical_bytes({"sourceBinding": source, "requirements": mappings, "assertions": assertions}))
+    if coverage_digest != expected_digest:
+        raise ValueError("coverage digest does not match the bound source requirements")
     if len(canonical_bytes(value)) > MAX_CAD_REQUEST_BYTES:
         raise ValueError("CAD request exceeds the bounded payload size")
-    return {"partName": part_name, "depth": depth, "polygon": polygon, "holes": holes}
+    normalized.update({"partName": part_name, "sourceBinding": source,
+                       "coverageSha256": coverage_digest, "requirementIds": requirement_ids,
+                       "assertionCount": len(assertions)})
+    return normalized
 
 
 def verify_approval(payload: dict[str, object]) -> dict[str, object]:
@@ -299,28 +506,58 @@ def verify_approval(payload: dict[str, object]) -> dict[str, object]:
 
 def request_invariants(normalized: dict[str, object]) -> dict[str, object]:
     """Derive geometry invariants directly from the admitted JSON request."""
-    polygon = normalized["polygon"]
-    depth = float(normalized["depth"])
     holes = normalized["holes"]
-    profile_area = abs(sum(
-        polygon[index][0] * polygon[(index + 1) % len(polygon)][1]
-        - polygon[(index + 1) % len(polygon)][0] * polygon[index][1]
-        for index in range(len(polygon))
-    )) / 2
-    hole_area = sum(math.pi * (diameter / 2) ** 2 for _x, _y, diameter in holes)
-    material_area = profile_area - hole_area
-    if material_area <= 1e-9:
-        raise ValueError("request does not leave a positive material area")
-    minimum_x = min(point[0] for point in polygon)
-    maximum_x = max(point[0] for point in polygon)
-    minimum_y = min(point[1] for point in polygon)
-    maximum_y = max(point[1] for point in polygon)
+    if normalized["kind"] == "sketch_extrude_v2":
+        polygon = normalized["polygon"]
+        depth = float(normalized["depth"])
+        profile_area = abs(sum(
+            polygon[index][0] * polygon[(index + 1) % len(polygon)][1]
+            - polygon[(index + 1) % len(polygon)][0] * polygon[index][1]
+            for index in range(len(polygon))
+        )) / 2
+        hole_area = sum(math.pi * (float(hole["diameter"]) / 2) ** 2 for hole in holes)
+        material_area = profile_area - hole_area
+        if material_area <= 1e-9:
+            raise ValueError("request does not leave a positive material area")
+        minimum_x = min(point[0] for point in polygon)
+        maximum_x = max(point[0] for point in polygon)
+        minimum_y = min(point[1] for point in polygon)
+        maximum_y = max(point[1] for point in polygon)
+        return {
+            "kind": normalized["kind"], "profileAreaMm2": profile_area, "materialAreaMm2": material_area,
+            "volumeMm3": material_area * depth,
+            "boundingBoxMm": {"x": maximum_x - minimum_x, "y": maximum_y - minimum_y, "z": depth},
+            "holes": [{"id": hole["id"], "axis": "z", "centerX": hole["x"], "centerY": hole["y"],
+                       "centerZ": depth / 2, "radius": float(hole["diameter"]) / 2, "span": depth}
+                      for hole in holes],
+        }
+
+    length = float(normalized["length"])
+    leg_a = float(normalized["legA"])
+    leg_b = float(normalized["legB"])
+    thickness = float(normalized["thickness"])
+    section_area = thickness * leg_a + thickness * leg_b - thickness * thickness
+    hole_volume = sum(math.pi * (float(hole["diameter"]) / 2) ** 2 * thickness for hole in holes)
+    volume = section_area * length - hole_volume
+    if volume <= 1e-9:
+        raise ValueError("L-angle request does not leave a positive material volume")
+    expected_holes = []
+    for hole in holes:
+        x = -length / 2 + float(hole["longitudinal"])
+        radius = float(hole["diameter"]) / 2
+        offset = float(hole["offsetFromBend"])
+        if hole["face"] == "top":
+            expected_holes.append({"id": hole["id"], "face": "top", "axis": "z", "centerX": x,
+                                   "centerY": offset, "centerZ": leg_b - thickness / 2,
+                                   "radius": radius, "span": thickness})
+        else:
+            expected_holes.append({"id": hole["id"], "face": "vertical", "axis": "y", "centerX": x,
+                                   "centerY": thickness / 2, "centerZ": leg_b - offset,
+                                   "radius": radius, "span": thickness})
     return {
-        "profileAreaMm2": profile_area,
-        "materialAreaMm2": material_area,
-        "volumeMm3": material_area * depth,
-        "boundingBoxMm": {"x": maximum_x - minimum_x, "y": maximum_y - minimum_y, "z": depth},
-        "holes": [{"x": x, "y": y, "radius": diameter / 2} for x, y, diameter in holes],
+        "kind": normalized["kind"], "sectionAreaMm2": section_area, "materialAreaMm2": section_area,
+        "volumeMm3": volume, "boundingBoxMm": {"x": length, "y": leg_a, "z": leg_b},
+        "holes": expected_holes,
     }
 
 
@@ -330,9 +567,9 @@ def _assert_close(actual: float, expected: float, tolerance: float, message: str
 
 
 def validate_cylindrical_features(
-    shapes: list[object], expected_holes: list[dict[str, float]], depth: float, label: str,
-) -> list[dict[str, float]]:
-    """Match every cylindrical face to one request hole in the fixed global frame."""
+    shapes: list[object], expected_holes: list[dict[str, object]], scale: float, label: str,
+) -> list[dict[str, object]]:
+    """Match every cylindrical face to one typed request hole in the fixed global frame."""
     from OCP.Bnd import Bnd_Box
     from OCP.BRepAdaptor import BRepAdaptor_Surface
     from OCP.BRepBndLib import BRepBndLib
@@ -353,42 +590,49 @@ def validate_cylindrical_features(
                 axis = cylinder.Axis().Direction()
                 bounds = Bnd_Box()
                 BRepBndLib.AddOptimal_s(face, bounds, False, False)
-                _xmin, _ymin, minimum_z, _xmax, _ymax, maximum_z = bounds.Get()
+                minimum_x, minimum_y, minimum_z, maximum_x, maximum_y, maximum_z = bounds.Get()
                 actual.append({
-                    "x": float(location.X()),
-                    "y": float(location.Y()),
+                    "locationX": float(location.X()), "locationY": float(location.Y()), "locationZ": float(location.Z()),
                     "radius": float(cylinder.Radius()),
-                    "axisX": float(axis.X()),
-                    "axisY": float(axis.Y()),
-                    "axisZ": float(axis.Z()),
-                    "zSpan": float(maximum_z - minimum_z),
+                    "axisX": float(axis.X()), "axisY": float(axis.Y()), "axisZ": float(axis.Z()),
+                    "spanX": float(maximum_x - minimum_x), "spanY": float(maximum_y - minimum_y), "spanZ": float(maximum_z - minimum_z),
                 })
             explorer.Next()
     if len(actual) != len(expected_holes):
         raise RuntimeError(f"{label} cylindrical feature count differs from the request")
 
-    tolerance = max(1e-5, depth * 1e-7)
+    tolerance = max(1e-5, scale * 1e-7)
     remaining = list(actual)
-    matched: list[dict[str, float]] = []
+    matched: list[dict[str, object]] = []
     for expected in expected_holes:
+        axis = str(expected["axis"])
+        perpendicular = {
+            "x": (("locationY", "centerY"), ("locationZ", "centerZ")),
+            "y": (("locationX", "centerX"), ("locationZ", "centerZ")),
+            "z": (("locationX", "centerX"), ("locationY", "centerY")),
+        }[axis]
+        axis_components = {"x": "axisX", "y": "axisY", "z": "axisZ"}
+        span_field = {"x": "spanX", "y": "spanY", "z": "spanZ"}[axis]
         match_index = next((
             index for index, candidate in enumerate(remaining)
-            if abs(candidate["x"] - expected["x"]) <= tolerance
-            and abs(candidate["y"] - expected["y"]) <= tolerance
-            and abs(candidate["radius"] - expected["radius"]) <= tolerance
+            if all(abs(float(candidate[actual_name]) - float(expected[expected_name])) <= tolerance
+                   for actual_name, expected_name in perpendicular)
+            and abs(float(candidate["radius"]) - float(expected["radius"])) <= tolerance
+            and abs(abs(float(candidate[axis_components[axis]])) - 1) <= 1e-7
+            and all(abs(float(candidate[axis_components[other]])) <= 1e-7 for other in "xyz" if other != axis)
         ), None)
         if match_index is None:
             raise RuntimeError(f"{label} hole position or radius differs from the request")
         candidate = remaining.pop(match_index)
-        if abs(candidate["axisX"]) > 1e-7 or abs(candidate["axisY"]) > 1e-7 or abs(abs(candidate["axisZ"]) - 1) > 1e-7:
-            raise RuntimeError(f"{label} hole axis is not normal to the extrusion plane")
-        _assert_close(candidate["zSpan"], depth, max(1e-4, depth * 1e-6), f"{label} hole is not through-depth")
+        _assert_close(float(candidate[span_field]), float(expected["span"]), max(1e-4, float(expected["span"]) * 1e-6), f"{label} hole is not through-depth")
         matched.append({
-            "x": round(candidate["x"], 6),
-            "y": round(candidate["y"], 6),
-            "radius": round(candidate["radius"], 6),
+            "id": expected["id"], "axis": axis,
+            "centerX": round(float(expected["centerX"]), 6),
+            "centerY": round(float(expected["centerY"]), 6),
+            "centerZ": round(float(expected["centerZ"]), 6),
+            "radius": round(float(candidate["radius"]), 6), "span": round(float(expected["span"]), 6),
         })
-    return sorted(matched, key=lambda item: (item["x"], item["y"], item["radius"]))
+    return sorted(matched, key=lambda item: str(item["id"]))
 
 
 def validate_stl_derivative(
@@ -545,12 +789,32 @@ def build_preview_svg(shape: object, verification: dict[str, object]) -> bytes:
 
 def build_shape(normalized: dict[str, object]) -> tuple[object, dict[str, object]]:
     import cadquery as cq
-    polygon = normalized["polygon"]
-    solid = cq.Workplane("XY").polyline(polygon).close().extrude(normalized["depth"])
     holes = normalized["holes"]
-    for x, y, diameter in holes:
-        cutter = cq.Workplane("XY").moveTo(x, y).circle(diameter / 2).extrude(normalized["depth"])
-        solid = solid.cut(cutter)
+    if normalized["kind"] == "sketch_extrude_v2":
+        polygon = normalized["polygon"]
+        solid = cq.Workplane("XY").polyline(polygon).close().extrude(normalized["depth"])
+        for hole in holes:
+            cutter = cq.Workplane("XY").moveTo(hole["x"], hole["y"]).circle(hole["diameter"] / 2).extrude(normalized["depth"])
+            solid = solid.cut(cutter)
+    else:
+        length = float(normalized["length"])
+        leg_a = float(normalized["legA"])
+        leg_b = float(normalized["legB"])
+        thickness = float(normalized["thickness"])
+        horizontal = cq.Workplane("XY").box(length, leg_a, thickness, centered=(True, False, False)).translate((0, 0, leg_b - thickness))
+        vertical = cq.Workplane("XY").box(length, thickness, leg_b, centered=(True, False, False))
+        solid = horizontal.union(vertical)
+        for hole in holes:
+            x = -length / 2 + float(hole["longitudinal"])
+            offset = float(hole["offsetFromBend"])
+            if hole["face"] == "top":
+                y = offset
+                cutter = cq.Workplane("XY").moveTo(x, y).circle(hole["diameter"] / 2).extrude(thickness).translate((0, 0, leg_b - thickness))
+            else:
+                z = leg_b - offset
+                plane = cq.Plane(origin=(x, 0, z), xDir=(1, 0, 0), normal=(0, 1, 0))
+                cutter = cq.Workplane(plane).circle(hole["diameter"] / 2).extrude(thickness)
+            solid = solid.cut(cutter)
     shape = solid.val()
     solids = shape.Solids()
     if not shape.isValid() or len(solids) != 1 or float(shape.Volume()) <= 1e-9:
@@ -564,19 +828,28 @@ def build_shape(normalized: dict[str, object]) -> tuple[object, dict[str, object
         _assert_close(actual_bounds[axis], float(requested_bounds[axis]), bounds_tolerance, "CAD kernel bounds differ from the request")
     requested_volume = float(invariants["volumeMm3"])
     _assert_close(float(shape.Volume()), requested_volume, max(1e-5, requested_volume * 1e-7), "CAD kernel volume differs from the request")
-    hole_features = validate_cylindrical_features(
-        [shape.wrapped], invariants["holes"], float(normalized["depth"]), "CAD kernel",
-    )
+    scale = max(float(value) for value in requested_bounds.values())
+    hole_features = validate_cylindrical_features([shape.wrapped], invariants["holes"], scale, "CAD kernel")
+    profile_area = float(invariants.get("profileAreaMm2", invariants.get("sectionAreaMm2", 0.0)))
     verification = {
         "cadqueryVersion": getattr(cq, "__version__", "unknown"),
         "volumeMm3": round(float(shape.Volume()), 6),
         "boundingBoxMm": {"x": round(bounds.xlen, 6), "y": round(bounds.ylen, 6), "z": round(bounds.zlen, 6)},
         "throughHoleCount": len(holes),
         "requestInvariantValidation": {
-            "profileAreaMm2": round(float(invariants["profileAreaMm2"]), 6),
+            "geometryKind": normalized["kind"],
+            "profileAreaMm2": round(profile_area, 6),
             "materialAreaMm2": round(float(invariants["materialAreaMm2"]), 6),
             "expectedVolumeMm3": round(requested_volume, 6),
             "holeFeatures": hole_features,
+        },
+        "sourceCoverageValidation": {
+            "intakeSha256": normalized["sourceBinding"]["intakeSha256"],
+            "reviewSha256": normalized["sourceBinding"]["reviewSha256"],
+            "coverageSha256": normalized["coverageSha256"],
+            "requirementCount": len(normalized["requirementIds"]),
+            "assertionCount": normalized["assertionCount"],
+            "complete": True,
         },
     }
     return shape, verification
@@ -640,7 +913,7 @@ def validate_step_with_text_to_cad(
         raise RuntimeError("STEP round-trip volume differs from the request")
     _assert_close(round_trip_volume, float(expected.get("volumeMm3") or 0.0), volume_tolerance, "STEP round-trip volume differs from the generated solid")
     hole_features = validate_cylindrical_features(
-        list(scene.prototype_shapes.values()), invariants["holes"], float(normalized["depth"]), "STEP round-trip",
+        list(scene.prototype_shapes.values()), invariants["holes"], max(expected_spans), "STEP round-trip",
     )
     step_hash = sha256(step_path.read_bytes())
     if topology.get("stepHash") != step_hash:
@@ -742,6 +1015,8 @@ class Handler(BaseHTTPRequestHandler):
             if body.get("requestSha256") != request_hash:
                 raise ValueError("request hash mismatch")
             normalized = validate_request(request_value)
+            if evidence_hash != normalized["coverageSha256"]:
+                raise ValueError("approval evidence digest must equal the request source-coverage digest")
             approval = verify_approval({
                 "approvalToken": body.get("approvalToken"), "projectId": project_id,
                 "requestSha256": request_hash, "evidenceSha256": evidence_hash,

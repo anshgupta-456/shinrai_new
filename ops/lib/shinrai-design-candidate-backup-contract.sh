@@ -3,8 +3,14 @@
 # The Shinrai Design candidate backup boundary is intentionally literal. A
 # partially populated boundary is a failed deployment, not a smaller backup.
 # shellcheck disable=SC2034  # These constants are consumed by sourcing scripts.
-SHINRAI_DESIGN_BACKUP_SCHEMA_VERSION=3
+SHINRAI_DESIGN_BACKUP_SCHEMA_VERSION=5
 SHINRAI_DESIGN_BACKUP_ARCHIVE_NAME=data.tar.gz
+SHINRAI_DESIGN_BACKUP_FACTORY_CAD_HMAC_KEY_PATH=/var/lib/shinrai/secrets/factory/cad-artifact-hmac-key
+SHINRAI_DESIGN_BACKUP_FACTORY_CAD_HMAC_MANAGED_ANCESTORS=(
+  "/var/lib/shinrai"
+  "/var/lib/shinrai/secrets"
+  "/var/lib/shinrai/secrets/factory"
+)
 
 SHINRAI_DESIGN_BACKUP_VOLUMES=(
   "identity|shinrai-design-candidate_shinrai-identity-candidate|shinrai-design-candidate|sqlite"
@@ -35,7 +41,9 @@ SHINRAI_DESIGN_BACKUP_VOLUMES=(
 # volumes. Rows are:
 # stable role | candidate-env key | required file mode | owner policy.
 # Owner policy defaults to deployment-operator for backward-compatible tests.
-# `factory-service` is allowed only for the Factory-owned CAD bridge secret.
+# `factory-service` is allowed only for the four Factory auth-secret files.
+# `root-service` is allowed only for the exact 32-byte CAD artifact-integrity
+# authority and additionally requires root:root 0400/nlink-1 custody.
 # `candidate-env` is the environment file itself; its path is supplied by the
 # backup process rather than recursively read from its own contents.
 SHINRAI_DESIGN_BACKUP_PROTECTED_FILES=(
@@ -43,6 +51,9 @@ SHINRAI_DESIGN_BACKUP_PROTECTED_FILES=(
   "operator-password|SHINRAI_OPERATOR_PASSWORD_FILE|600|operator"
   "identity-signing-private|SHINRAI_IDENTITY_SIGNING_PRIVATE_KEY_FILE|600|operator"
   "identity-assertion-public|SHINRAI_GATEWAY_ASSERTION_PUBLIC_KEY_FILE|644|operator"
+  "factory-operator-password|SHINRAI_FACTORY_OPERATOR_PASSWORD_FILE|600|factory-service"
+  "factory-session-signing-key|SHINRAI_FACTORY_SESSION_SIGNING_KEY_FILE|600|factory-service"
+  "factory-cad-approval-signing-key|SHINRAI_FACTORY_CAD_APPROVAL_SIGNING_KEY_FILE|600|factory-service"
   "factory-cad-bridge-token|SHINRAI_FACTORY_CAD_BRIDGE_TOKEN_FILE|600|factory-service"
   "corporate-model-proxy-token|SHINRAI_CORPORATE_MODEL_PROXY_TOKEN_FILE|600|operator"
   "education-model-proxy-token|SHINRAI_EDUCATION_MODEL_PROXY_TOKEN_FILE|600|operator"
@@ -56,15 +67,16 @@ SHINRAI_DESIGN_BACKUP_PROTECTED_FILES=(
   "approval-execution-public|SHINRAI_APPROVAL_EXECUTION_PUBLIC_KEY_FILE|644|operator"
   "education-approval-key|SHINRAI_EDUCATION_APPROVAL_KEY_FILE|600|operator"
   "education-approval-execution-token|SHINRAI_EDUCATION_APPROVAL_EXECUTION_TOKEN_FILE|600|operator"
+  "factory-cad-artifact-hmac-key|FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE|400|root-service"
   "factory-environment|FACTORY_OPEN_DESIGN_ENV|600|operator"
 )
 
 # Production credential files may be customized, but only within these two
-# recovery-owned trees. Test mode may add one /tmp root without changing the
-# production contract.
+# recovery-owned trees. The Factory CAD authority is on WSL ext4, never drvfs.
+# Test mode may add one /tmp root without changing the production contract.
 SHINRAI_DESIGN_BACKUP_APPROVED_PROTECTED_ROOTS=(
   "/home/dev/.shinrai"
-  "/mnt/d/secrets"
+  "/var/lib/shinrai/secrets"
 )
 
 shinrai_design_backup_print_contract() {

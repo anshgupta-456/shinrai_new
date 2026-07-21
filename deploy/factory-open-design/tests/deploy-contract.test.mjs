@@ -19,19 +19,57 @@ const runtimeDockerfile = readFileSync(join(repoRoot, "deploy", "factory-open-de
 const runtimeAttestationTool = readFileSync(join(repoRoot, "deploy", "factory-open-design", "runtime-attestation.mjs"), "utf8");
 const grokConfig = readFileSync(join(repoRoot, "deploy", "factory-open-design", "grok", "config.toml"), "utf8");
 const grokOrchestrator = readFileSync(join(repoRoot, "deploy", "factory-open-design", "grok", "factory-orchestrator.md"), "utf8");
+const grokEntrypoint = readFileSync(join(repoRoot, "deploy", "factory-open-design", "grok", "entrypoint.sh"), "utf8");
+const factoryEnvExample = readFileSync(join(repoRoot, "deploy", "factory-open-design", ".env.example"), "utf8");
 const factoryCompose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.yml"), "utf8");
 const umbrellaCompose = readFileSync(join(repoRoot, "deploy", "factory-open-design", "docker-compose.umbrella.yml"), "utf8");
 
 test("Factory release journey proves source intake through verified 3D artifacts", () => {
   assert.match(intakeCadSmoke, /\/api\/factory\/intake\/workspace-project/u);
   assert.match(intakeCadSmoke, /\/api\/factory\/corpus\/files/u);
+  assert.match(intakeCadSmoke, /SHINRAI_FACTORY_CAD_SOURCE_SHA256/u);
+  assert.match(intakeCadSmoke, /636-260302-4951/u);
   assert.match(intakeCadSmoke, /shinrai-drawing-reconstruction/u);
+  assert.match(intakeCadSmoke, /\/api\/factory\/reviews\/projects\/\$project_id/u);
+  assert.match(intakeCadSmoke, /FACTORY_REVIEW_STALE/u);
+  assert.match(intakeCadSmoke, /refusing dishonest human acceptance/u);
+  assert.match(intakeCadSmoke, /reviewState == "accepted"/u);
   assert.match(intakeCadSmoke, /shinrai-parametric-cad/u);
   assert.match(intakeCadSmoke, /\/factory\/cad-approval/u);
   assert.match(intakeCadSmoke, /\/api\/factory\/cad\/projects\/\$project_id\/generate/u);
-  assert.match(intakeCadSmoke, /single-use CAD approval token was replayable/u);
+  assert.match(intakeCadSmoke, /FACTORY_CAD_ARTIFACT_BLOCKED/u);
+  assert.match(intakeCadSmoke, /--path-as-is/u);
+  assert.match(intakeCadSmoke, /04-cad%5Cmodel\.stl/u);
+  assert.match(intakeCadSmoke, /04-cad\/\/model\.step/u);
+  assert.match(intakeCadSmoke, /FACTORY_CAD_ARTIFACT_PATH_INVALID/u);
+  assert.match(intakeCadSmoke, /FACTORY_CAD_ARTIFACT_NOT_FOUND/u);
+  assert.match(intakeCadSmoke, /FACTORY_CAD_ARTIFACT_PROTECTED/u);
+  assert.match(intakeCadSmoke, /FACTORY_CAD_GENERIC_EXPORT_DISABLED/u);
+  assert.match(intakeCadSmoke, /X-Shinrai-CAD-Store/u);
+  assert.match(intakeCadSmoke, /protected-external-snapshot/u);
+  assert.match(intakeCadSmoke, /protected CAD generic write/u);
+  assert.match(intakeCadSmoke, /\/files\/rename/u);
+  assert.match(intakeCadSmoke, /\/versions\/forged\/restore/u);
+  assert.match(intakeCadSmoke, /protected CAD folder delete/u);
+  assert.match(intakeCadSmoke, /\/search\?q=/u);
+  assert.match(intakeCadSmoke, /generic search exposed a protected CAD artifact/u);
+  assert.match(intakeCadSmoke, /\/export\/manifest/u);
+  assert.match(intakeCadSmoke, /\/result-package/u);
+  assert.match(intakeCadSmoke, /forged protected message metadata/u);
+  assert.match(intakeCadSmoke, /\.verification \| has\("integrityAuthenticatorSha256"\) \| not/u);
+  assert.match(intakeCadSmoke, /exposed its private integrity authenticator/u);
+  assert.match(intakeCadSmoke, /protectedStore == "external_snapshot"/u);
+  assert.match(intakeCadSmoke, /verification_sha_before_attacks/u);
+  assert.match(intakeCadSmoke, /protected CAD attacks changed the current verification receipt/u);
+  assert.match(intakeCadSmoke, /single-use CAD approval replay/u);
   assert.match(intakeCadSmoke, /ISO-10303-21/u);
-  assert.match(intakeCadSmoke, /verificationCurrent == true/u);
+  assert.match(intakeCadSmoke, /request\.schemaVersion == 2/u);
+  assert.match(intakeCadSmoke, /sourceVerification\.coverageSha256/u);
+  assert.match(intakeCadSmoke, /kernelVerificationCurrent == false/u);
+  assert.match(intakeCadSmoke, /kernelVerificationCurrent == true/u);
+  assert.match(intakeCadSmoke, /requestInvariantValidation\.holeFeatures/u);
+  assert.match(intakeCadSmoke, /sourceCoverageValidation\.complete == true/u);
+  assert.match(intakeCadSmoke, /verification\.projectId == \$project/u);
   assert.match(intakeCadSmoke, /status=draft_non_manufacturing/u);
 });
 const humanCadCompletionPatch = readFileSync(
@@ -64,6 +102,10 @@ const visibleTextToCadWorkspacePatch = readFileSync(
 );
 const guidedCadPipelinePatch = readFileSync(
   join(repoRoot, "deploy", "factory-open-design", "patches", "0045-factory-guided-cad-pipeline.patch"),
+  "utf8",
+);
+const semanticCadGatePatch = readFileSync(
+  join(repoRoot, "deploy", "factory-open-design", "patches", "0046-factory-semantic-cad-gate.patch"),
   "utf8",
 );
 const textToCadProvenance = JSON.parse(readFileSync(
@@ -157,6 +199,7 @@ const editionPatches = [
   "0043-factory-bilingual-agent-spacing.patch",
   "0044-factory-visible-text-to-cad-workspace.patch",
   "0045-factory-guided-cad-pipeline.patch",
+  "0046-factory-semantic-cad-gate.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -557,7 +600,14 @@ test("Factory CAD follow-ups switch skill before prompt composition and fail clo
   assert.match(routingPatch, /FACTORY_CAD_AUTO_CONTINUATION_INSTRUCTION/u);
   assert.match(routingPatch, /skillId: factoryTurnSkillId/u);
   assert.match(routingPatch, /FACTORY_PARAMETRIC_CAD_SKILL_ID/u);
-  assert.match(routingPatch, /exactly the seven top-level keys/u);
+  assert.match(routingPatch, /shinrai_factory_review__write_parametric_cad_request exactly once/u);
+  assert.match(routingPatch, /never move it into assumptions/u);
+  const guidedPatch = readFileSync(
+    join(repoRoot, "deploy", "factory-open-design", "patches", "0045-factory-guided-cad-pipeline.patch"),
+    "utf8",
+  );
+  assert.match(guidedPatch, /call shinrai_factory_review__write_parametric_cad_request exactly once/u);
+  assert.match(guidedPatch, /Never write \.factory\/cad-request\.json directly/u);
   assert.match(routingPatch, /entry\.name\.startsWith\('\._'\)/u);
 });
 
@@ -618,6 +668,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0043-factory-bilingual-agent-spacing\.patch/u);
   assert.match(deployScript, /0044-factory-visible-text-to-cad-workspace\.patch/u);
   assert.match(deployScript, /0045-factory-guided-cad-pipeline\.patch/u);
+  assert.match(deployScript, /0046-factory-semantic-cad-gate\.patch/u);
   assert.match(deployScript, /Prepare 3D CAD request/u);
   assert.match(deployScript, /Drawing to verified 3D CAD/u);
   assert.match(deployScript, /Start guided CAD pipeline/u);
@@ -652,6 +703,55 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(guidedCadPipelinePatch, /messageId\.startsWith\('upload-'\)[\s\S]*\? 'upload'/u);
   assert.match(guidedCadPipelinePatch, /FactoryCadViewer\.test\.ts/u);
   assert.match(guidedCadPipelinePatch, /ChatPane\.conversation-title\.test\.tsx/u);
+  assert.match(semanticCadGatePatch, /Review and confirm source evidence/u);
+  assert.match(semanticCadGatePatch, /Source \+ kernel verified/u);
+  assert.match(
+    semanticCadGatePatch,
+    /CAD artifacts are blocked until the current source and kernel verification both pass/u,
+  );
+  assert.match(semanticCadGatePatch, /FACTORY_CAD_ARTIFACT_BLOCKED/u);
+  assert.match(semanticCadGatePatch, /FACTORY_CAD_ARTIFACT_PROTECTED/u);
+  assert.match(semanticCadGatePatch, /FACTORY_CAD_ARTIFACT_PATH_INVALID/u);
+  assert.match(semanticCadGatePatch, /classifyFactoryCadProjectPath/u);
+  assert.match(semanticCadGatePatch, /isFactoryCadProtectedArtifactPath/u);
+  assert.match(semanticCadGatePatch, /assertFactoryCadGenericMutationAllowed/u);
+  assert.match(semanticCadGatePatch, /genericSearchProjectFiles/u);
+  assert.match(semanticCadGatePatch, /genericWriteProjectFile/u);
+  assert.match(semanticCadGatePatch, /genericRenameProjectFile/u);
+  assert.match(semanticCadGatePatch, /genericDeleteProjectFile/u);
+  assert.match(semanticCadGatePatch, /genericDeleteProjectFolder/u);
+  assert.match(semanticCadGatePatch, /verificationAuthenticator/u);
+  assert.match(semanticCadGatePatch, /timingSafeEqual/u);
+  assert.match(semanticCadGatePatch, /integrityAuthenticatorSha256/u);
+  assert.match(semanticCadGatePatch, /FACTORY_CAD_ARTIFACT_HMAC_KEY_FD/u);
+  assert.match(semanticCadGatePatch, /factory-cad-integrity-bootstrap\.ts/u);
+  assert.match(semanticCadGatePatch, /takeFactoryCadArtifactIntegritySecret/u);
+  assert.match(semanticCadGatePatch, /delete process\.env\[KEY_FD_ENV\]/u);
+  assert.doesNotMatch(semanticCadGatePatch, /consumeFactoryCadArtifactIntegritySecretFromEnv/u);
+  assert.match(semanticCadGatePatch, /readSync\(REQUIRED_KEY_FD/u);
+  assert.match(semanticCadGatePatch, /closeSync\(REQUIRED_KEY_FD\)/u);
+  assert.match(semanticCadGatePatch, /artifactIntegritySecret: Buffer/u);
+  assert.match(semanticCadGatePatch, /must be distinct from executor authentication/u);
+  assert.match(semanticCadGatePatch, /scrubs every key\/path custody variable before server or agent modules/u);
+  assert.match(semanticCadGatePatch, /executor-token collisions in raw, hex, and base64 form/u);
+  assert.doesNotMatch(semanticCadGatePatch, /createHmac\([^\n]+executorToken/u);
+  assert.match(semanticCadGatePatch, /createFileSystemFactoryCadArtifactStore/u);
+  assert.match(semanticCadGatePatch, /artifactStoreProjectKey/u);
+  assert.match(semanticCadGatePatch, /writeExclusiveSynced/u);
+  assert.match(semanticCadGatePatch, /readProtectedRegularFile/u);
+  assert.match(semanticCadGatePatch, /O_NOFOLLOW/u);
+  assert.match(semanticCadGatePatch, /metadata\.nlink !== 1/u);
+  assert.match(semanticCadGatePatch, /current\.json/u);
+  assert.match(semanticCadGatePatch, /factory-cad-artifacts/u);
+  assert.match(semanticCadGatePatch, /protected-external-snapshot/u);
+  assert.match(semanticCadGatePatch, /FACTORY_CAD_GENERIC_EXPORT_DISABLED/u);
+  assert.match(semanticCadGatePatch, /FACTORY_CAD_ARTIFACT_NOT_FOUND/u);
+  assert.match(semanticCadGatePatch, /quarantineLegacyFactoryCadDirectories/u);
+  assert.match(semanticCadGatePatch, /legacy_project_cad_quarantined_non_serving/u);
+  assert.match(semanticCadGatePatch, /genericListMessages/u);
+  assert.match(semanticCadGatePatch, /scrubFactoryCadReferenceList/u);
+  assert.match(semanticCadGatePatch, /kernelVerificationCurrent/u);
+  assert.match(semanticCadGatePatch, /FactoryCadSourceGate\.ts/u);
   assert.equal(textToCadProvenance.version, "0.3.9");
   assert.equal(textToCadProvenance.source_commit, "fdbb4b4fb62d95ae298cfe9a46fdc7092bdaf423");
   assert.equal(textToCadProvenance.license, "MIT");
@@ -701,6 +801,7 @@ test("Factory keeps the attested iSWA runtime and exposes the private genius to 
   assert.match(compose, /--offline --no-ui/u);
   assert.doesNotMatch(compose, /--no-cache-idle-slots/u);
   assert.match(compose, /FACTORY_GENIUS_URL: http:\/\/factory-llm-proxy:8080\/v1/u);
+  assert.match(compose, /SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST: \$\{SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST:\?set immutable Factory model artifact digest\}/u);
   assert.match(grokConfig, /stream_tool_calls = true/u);
   assert.match(deployScript, /Grok Build managed configuration differs/u);
 });
@@ -777,6 +878,71 @@ test("Factory agent starts without runtime internet fetches", () => {
   assert.doesNotMatch(deployScript, /OPENCODE_VERSION|installed_opencode|opencode models/u);
 });
 
+test("Factory CAD artifact integrity uses an independent root-only FD handoff", () => {
+  const appBlock = factoryCompose.slice(
+    factoryCompose.indexOf("\n  factory-open-design:") + 1,
+    factoryCompose.indexOf("\n  factory-auth-gateway:"),
+  );
+  const executorBlock = factoryCompose.slice(
+    factoryCompose.indexOf("\n  factory-cad-executor:") + 1,
+    factoryCompose.indexOf("\n  factory-open-design-proxy:"),
+  );
+  const authBlock = factoryCompose.slice(
+    factoryCompose.indexOf("\n  factory-auth-gateway:") + 1,
+    factoryCompose.indexOf("\n  factory-platform-edge:"),
+  );
+  const environmentBlock = appBlock.slice(appBlock.indexOf("    environment:"), appBlock.indexOf("    volumes:"));
+  assert.match(factoryEnvExample, /FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE=\/var\/lib\/shinrai\/secrets\/factory\/cad-artifact-hmac-key/u);
+  assert.match(appBlock, /FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE[^\n]+:\/run\/secrets\/shinrai-factory\/cad-artifact-hmac-key:ro/u);
+  assert.equal(factoryCompose.split("\n").filter((line) => line.includes("FACTORY_CAD_ARTIFACT_HMAC_KEY_HOST_FILE")).length, 1);
+  assert.doesNotMatch(environmentBlock, /FACTORY_CAD_ARTIFACT_HMAC_KEY|NODE_OPTIONS/u);
+  assert.doesNotMatch(executorBlock, /FACTORY_CAD_ARTIFACT_HMAC_KEY/u);
+  assert.doesNotMatch(authBlock, /FACTORY_CAD_ARTIFACT_HMAC_KEY/u);
+  assert.match(appBlock, /cap_drop: \[ALL\][\s\S]*cap_add: \[SETGID, SETUID\]/u);
+  assert.match(appBlock, /healthcheck:[\s\S]*test: \["CMD-SHELL", "unset NODE_OPTIONS FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE FACTORY_CAD_ARTIFACT_HMAC_KEY_FD FACTORY_CAD_ARTIFACT_HMAC_KEY; exec su-exec 1001:1001 node/u);
+
+  assert.match(runtimeDockerfile, /apk add --no-cache ripgrep su-exec/u);
+  assert.match(runtimeDockerfile, /USER root\s+ENTRYPOINT \["\/sbin\/tini", "--", "\/usr\/local\/bin\/shinrai-factory-grok-entrypoint"\]/u);
+  assert.match(grokEntrypoint, /stat -c %u[\s\S]*stat -c %g[\s\S]*stat -c %a[\s\S]*stat -c %s[\s\S]*stat -c %h/u);
+  assert.match(grokEntrypoint, /exec 3<"\$artifact_key_file"/u);
+  assert.match(grokEntrypoint, /su-exec 1001:1001 "\$0" --prepare-shinrai-grok-home/u);
+  assert.match(grokEntrypoint, /FACTORY_CAD_ARTIFACT_HMAC_KEY_FD=3/u);
+  assert.match(grokEntrypoint, /artifact_key_file="\/run\/secrets\/shinrai-factory\/cad-artifact-hmac-key"/u);
+  assert.match(grokEntrypoint, /if \[ "\$\{NODE_OPTIONS\+x\}" = x \][\s\S]*unset NODE_OPTIONS[\s\S]*rejects inherited NODE_OPTIONS before authority handoff/u);
+  assert.match(grokEntrypoint, /rejects configured CAD authority custody variables/u);
+  assert.match(grokEntrypoint, /exec su-exec 1001:1001 node --max-old-space-size=768 --import \/app\/apps\/daemon\/dist\/factory-cad-integrity-bootstrap\.js apps\/daemon\/dist\/cli\.js --no-open/u);
+  assert.ok(grokEntrypoint.indexOf("--prepare-shinrai-grok-home") < grokEntrypoint.indexOf('exec 3<"$artifact_key_file"'));
+  assert.ok(grokEntrypoint.indexOf('exec 3<"$artifact_key_file"') < grokEntrypoint.indexOf("node --max-old-space-size=768 --import /app/apps/daemon/dist/factory-cad-integrity-bootstrap.js"));
+  assert.doesNotMatch(grokEntrypoint.slice(grokEntrypoint.indexOf('exec 3<"$artifact_key_file"')), /"\$0"|"\$@"/u);
+  assert.match(runtimeDockerfile, /verify-process-chain\.mjs/u);
+  assert.match(runtimeDockerfile, /test -f \/app\/apps\/daemon\/dist\/factory-cad-integrity-bootstrap\.js/u);
+  assert.match(deployScript, /PID 1 must remain the tini signal reaper/u);
+  assert.match(deployScript, /Factory daemon did not permanently drop to uid\/gid 1001/u);
+  assert.match(deployScript, /retained the CAD artifact-integrity key descriptor/u);
+  assert.match(deployScript, /retained CAD artifact-integrity key configuration after preload consumption/u);
+  assert.match(deployScript, /must not reuse a CAD executor or verifier token/u);
+  assert.match(deployScript, /Factory daemon is not the direct tini child after same-PID preload handoff/u);
+  assert.match(deployScript, /must not expose CAD custody or Node preload variables/u);
+  assert.match(deployScript, /Factory healthcheck must scrub all CAD custody variables/u);
+  assert.match(deployScript, /factory_app_exec\(\)[\s\S]*docker exec -u 1001:1001 shinrai-factory-open-design[\s\S]*env -u NODE_OPTIONS[\s\S]*-u FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE/u);
+  assert.match(deployScript, /findmnt -n -o FSTYPE -T "\$path"/u);
+  assert.match(deployScript, /must remain on WSL ext4/u);
+  assert.match(deployScript, /CapEff:[\s\S]*NoNewPrivs:/u);
+  assert.match(deployScript, /retained Linux capabilities or lacks no-new-privileges/u);
+  assert.match(deployScript, /NODE_OPTIONS=--require=\/must-not-load-before-fd3\.cjs/u);
+  assert.match(deployScript, /hostile NODE_OPTIONS executed before the Factory entrypoint rejected it/u);
+  assert.match(deployScript, /verify_factory_cad_preload_in_disposable_container/u);
+  assert.match(deployScript, /--network none --read-only --tmpfs \/tmp --cap-drop ALL[\s\S]*--cap-add SETUID --cap-add SETGID/u);
+  assert.match(deployScript, /for mode in raw hex base64/u);
+  assert.match(deployScript, /must be distinct from executor authentication/u);
+  assert.doesNotMatch(deployScript, /case "\$name" in su-exec\|/u);
+  assert.doesNotMatch(
+    deployScript,
+    /docker exec shinrai-factory-open-design (?!cat \/proc\/1\/comm|sh -c|awk '|\\\n\s*env -u NODE_OPTIONS)/u,
+    "non-custody Factory app probes must run as uid/gid 1001",
+  );
+});
+
 test("Factory runtime distributes audited design-engine and Grok Build notices", () => {
   assert.match(runtimeDockerfile, /grok-build-LICENSE/u);
   assert.match(runtimeDockerfile, /grok-build-THIRD-PARTY-NOTICES/u);
@@ -830,9 +996,9 @@ test("Parametric CAD uses the exact bounded request-writer MCP", () => {
     "utf8",
   );
   assert.match(cadSkill, /shinrai_factory_review__write_parametric_cad_request/u);
-  assert.match(cadSkill, /do not pass a path or filename to the MCP/iu);
+  assert.match(cadSkill, /do not pass a path\s+or filename to the MCP\./iu);
   assert.match(cadSkill, /successful MCP result as the terminal tool call/iu);
-  assert.match(cadSkill, /Do not use any generic\s+write operation/u);
+  assert.match(cadSkill, /Do not use a generic write tool/u);
 });
 
 test("Factory deploy initializes and verifies the exact pin before reconstruction tests", () => {
@@ -878,7 +1044,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch", "0028-factory-human-readable-mcp-cards.patch", "0029-factory-prose-mcp-name-redaction.patch", "0030-factory-markdown-mcp-name-redaction.patch", "0031-factory-product-tool-language.patch", "0032-factory-display-only-error-preservation.patch", "0033-factory-thinking-product-language.patch", "0034-factory-readable-generic-tool-errors.patch", "0035-factory-shinrai-build-icon-path.patch", "0036-factory-suppress-duplicate-run-failure-prose.patch", "0037-factory-acp-shell-sigterm-success.patch", "0038-factory-human-cad-completion.patch", "0039-factory-verified-pass-only.patch", "0040-factory-continuation-status-boundary.patch", "0041-factory-cad-request-artifact-binding.patch", "0042-factory-interactive-cad-viewer.patch", "0043-factory-bilingual-agent-spacing.patch", "0044-factory-visible-text-to-cad-workspace.patch", "0045-factory-guided-cad-pipeline.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch", "0028-factory-human-readable-mcp-cards.patch", "0029-factory-prose-mcp-name-redaction.patch", "0030-factory-markdown-mcp-name-redaction.patch", "0031-factory-product-tool-language.patch", "0032-factory-display-only-error-preservation.patch", "0033-factory-thinking-product-language.patch", "0034-factory-readable-generic-tool-errors.patch", "0035-factory-shinrai-build-icon-path.patch", "0036-factory-suppress-duplicate-run-failure-prose.patch", "0037-factory-acp-shell-sigterm-success.patch", "0038-factory-human-cad-completion.patch", "0039-factory-verified-pass-only.patch", "0040-factory-continuation-status-boundary.patch", "0041-factory-cad-request-artifact-binding.patch", "0042-factory-interactive-cad-viewer.patch", "0043-factory-bilingual-agent-spacing.patch", "0044-factory-visible-text-to-cad-workspace.patch", "0045-factory-guided-cad-pipeline.patch", "0046-factory-semantic-cad-gate.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(
@@ -909,6 +1075,15 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
       join(reconstruction, "apps", "daemon", "src", "server.ts"),
       "utf8",
     );
+    const upstreamDockerfile = readFileSync(
+      join(reconstruction, "deploy", "Dockerfile"),
+      "utf8",
+    );
+    assert.doesNotMatch(
+      upstreamDockerfile,
+      /^ENV\s+NODE_OPTIONS=/mu,
+      "Factory's patched base image must not inject Node preload or memory options",
+    );
     const runToolBundle = readFileSync(
       join(reconstruction, "apps", "daemon", "src", "run-tool-bundle.ts"),
       "utf8",
@@ -916,16 +1091,17 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
     const importRoutes = server.indexOf("  registerImportRoutes(app, {");
     const cadRoutes = server.indexOf("  if (factoryEdition) {\n    registerFactoryCadRoutes(app, {");
     const mailRoutes = server.indexOf("    registerFactoryMailRoutes(app, {", cadRoutes);
-    const resourceCatalog = server.indexOf("  // Resource catalog", importRoutes);
+    const importRoutesClose = server.indexOf("    validation: validationDeps,\n  });", importRoutes);
+    const resourceCatalog = server.indexOf("  // Resource catalog", mailRoutes);
     assert.ok(importRoutes >= 0, "import route registration is missing");
-    assert.ok(cadRoutes > importRoutes, "CAD routes must follow import routes");
-    assert.ok(mailRoutes > cadRoutes, "mail routes must follow CAD routes");
-    assert.ok(resourceCatalog > mailRoutes, "mail routes must precede the resource catalog");
-    assert.match(
-      server.slice(importRoutes, cadRoutes),
-      /validation: validationDeps,\n  \}\);\n$/u,
-      "mail routes were inserted before the import route registration closed",
+    assert.ok(cadRoutes >= 0, "CAD route registration is missing");
+    assert.ok(cadRoutes < importRoutes, "CAD artifact guards must precede generic import/project routes");
+    assert.ok(mailRoutes > importRoutes, "mail routes must follow import routes");
+    assert.ok(
+      importRoutesClose > importRoutes && importRoutesClose < mailRoutes,
+      "import route registration must close before mail routes",
     );
+    assert.ok(resourceCatalog > mailRoutes, "mail routes must precede the resource catalog");
     const nextConfig = readFileSync(join(reconstruction, "apps", "web", "next.config.ts"), "utf8");
     assert.match(nextConfig, /basePath: '\/factory'/u, "Factory web build must keep the /factory mount");
     const router = readFileSync(join(reconstruction, "apps", "web", "src", "router.ts"), "utf8");

@@ -65,7 +65,10 @@ The artifact must include:
 - an editable dimension and requirement table using real `input`, `textarea`, or `select` controls;
 - confidence and provenance for every extracted engineering value;
 - conflict and ambiguity lists;
-- explicit Mark Revised, Reject, and Reset controls that visibly update a browser-local edit state; do not use alert-only or inert placeholder buttons, and do not present local state as authorization;
+- explicit per-requirement Confirmed, Revised, and Rejected states, Reset and Reject controls, and a Save Reviewed Evidence action;
+- a bounded Add Operator Correction action for a source feature the extraction omitted; the operator must enter its verbatim value, normalized value, and page/region provenance, and the saved row is visibly attributed to the authenticated human review rather than to model extraction;
+- an explicit resolution entry for every removed conflict or operator decision; never erase an issue without preserving its source text and human resolution;
+- a stale-hash-protected same-origin review commit that records the authenticated human actor and binds the accepted review to `project-intake.json`; local edits are never CAD authorization;
 - visible `editable_review` and `non_manufacturing` labels on the review artifact.
 
 Keep intermediate data and the evidence ledger under `.factory/`. The only new user-facing file from this step must be the semantic `-drawing-review.html` artifact. Do not leave `review_data.js`, `replace_data.py`, copied templates, or other scratch files in the project root.
@@ -80,12 +83,14 @@ Embed or link every page raster beside its reconstruction so the operator can co
 - Do not collapse multiple parts, pages, revisions, or views into one plate.
 - Do not convert an overall height into material thickness.
 - Hole count requires visible centers, a complete pitch pattern, or an explicit count note.
+- Before CAD handoff, use the locale-independent typed grammar in `normalized`: dimensions are `dim(ref)=N mm`, where `ref` is exactly `length`, `legA`, `legB`, `thickness`, `depth`, `outer.width`, or `outer.height`; a planar hole pattern is `face=unspecified; count=N; diameter=N; centers=[(x,y),...]`; an L-angle pattern is `face=top|vertical; count=N; diameter=N; longitudinal=[N,...]; offsetFromBend=N`. Preserve source order. If those position facts cannot be stated from the source plus a recorded human resolution, keep the row and CAD gate unresolved.
+- Treat bare radius/chamfer/thread/hole shorthand (`R20`, `C1`, `M2`, `Ø6`, `φ6`, `corner`, `chamfer`, `thread`, `tap`, and Japanese equivalents) as geometry, never as reference-only prose. The v2 CAD grammar does not model corner, chamfer, or thread features; leave those requirements unresolved instead of producing partial geometry.
 
 ## Completion boundary
 
 This skill ends with the editable source-page review. Do not create geometry, meshes, STEP, DXF, manufacturing CAD, release records, or quotation output in this run. After the review artifacts exist, the separate `shinrai-parametric-cad` skill may author only `.factory/cad-request.json`; direct password re-confirmation and the isolated deterministic executor are required for draft STEP/STL generation. Finish with a concise list of extracted facts, inferred facts, contradictions, and unresolved decisions.
 
-Ask the operator only to describe revisions or resolve an evidence conflict. A chat phrase, HTML control, model response, or project file cannot authorize CAD generation; only the isolated browser signer can do so.
+Ask the operator to inspect every source-linked row, mark it Confirmed or Revised, record a resolution for every conflict and decision, and use Save Reviewed Evidence. The server accepts the review only when every row is resolved, no open issue remains, and the submitted base digest still matches the project. A chat phrase, model response, or review commit cannot authorize CAD generation; only the later isolated browser signer can do so.
 
 The immutable runner validates exact page coverage; the renderer validates the review schema, embeds every staged source page, and supplies the trusted editable controls and browser-local state behavior. A successful Factory Review MCP result is the terminal tool call. Do not read, inspect, list, grep, chmod, rerasterize, rewrite, or otherwise touch the generated HTML or staged pages afterward. Immediately return the concise completion summary from the MCP result.
 

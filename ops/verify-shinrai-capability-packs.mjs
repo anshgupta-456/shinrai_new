@@ -149,6 +149,63 @@ function validatePack(pack, platform) {
   if (pack.pack_id === "factory-cad") {
     invariant(pack.fresh_reauthentication === true, "factory-cad requires fresh reauthentication");
     invariant(pack.approval_actions.includes("factory_cad_single_use_execution"), "factory-cad requires one-use approval execution");
+    invariant(pack.health_checks.includes("source_requirement_coverage_validation"), "factory-cad requires source requirement coverage validation");
+    invariant(pack.acceptance_journeys.includes("reject_uncovered_source_requirement"), "factory-cad must test rejection of uncovered source requirements");
+    invariant(pack.semantic_gate?.request_schema === "shinrai.factory.cad-request.v2", "factory-cad requires the v2 semantic request schema");
+    invariant(pack.semantic_gate?.complete_requirement_coverage === true, "factory-cad requires complete requirement coverage");
+    invariant(pack.semantic_gate?.coverage_ownership === "defining_and_explicit_corroboration", "factory-cad requires unambiguous source-feature ownership");
+    invariant(pack.semantic_gate?.normalized_grammar === "typed_ref_tokens_v1", "factory-cad requires typed normalized review grammar");
+    invariant(pack.semantic_gate?.source_reads === "nofollow_inode_bound", "factory-cad requires handle-bound nofollow source reads");
+    invariant(pack.semantic_gate?.artifact_access === "source_and_kernel_verified", "factory-cad artifacts require current source and kernel verification");
+    invariant(pack.semantic_gate?.artifact_integrity === "daemon_only_hmac_sha256", "factory-cad receipts require daemon-only authenticated integrity");
+    invariant(pack.semantic_gate?.artifact_namespace === "reserved_04_cad", "factory-cad requires a reserved artifact namespace");
+    invariant(pack.semantic_gate?.artifact_storage === "out_of_project_protected_store", "factory-cad artifacts must stay outside the generic project filesystem");
+    invariant(pack.semantic_gate?.artifact_serving === "validated_snapshot", "factory-cad artifacts must be served from one validated snapshot");
+    invariant(pack.semantic_gate?.generic_mutations === "blocked", "factory-cad must block generic artifact mutations");
+    invariant(pack.semantic_gate?.search_exposure === "excluded", "factory-cad artifacts must be excluded from generic search");
+    invariant(pack.semantic_gate?.legacy_artifacts === "blocked", "factory-cad must block legacy CAD artifacts");
+    invariant(pack.credential_classes.includes("factory_cad_artifact_integrity_key"), "factory-cad requires an independent artifact-integrity credential class");
+    invariant(pack.health_checks.includes("cad_artifact_integrity_key_custody"), "factory-cad requires artifact-integrity key custody health");
+    invariant(pack.acceptance_journeys.includes("reject_wrong_artifact_integrity_key"), "factory-cad must test wrong artifact-integrity key rejection");
+    invariant(pack.acceptance_journeys.includes("reject_artifact_integrity_key_reuse"), "factory-cad must test artifact-integrity key reuse rejection");
+    invariant(
+      canonicalJson(pack.integrity_key_custody) === canonicalJson({
+        host_authority: "root_only",
+        host_filesystem: "wsl_ext4",
+        host_path: "/var/lib/shinrai/secrets/factory/cad-artifact-hmac-key",
+        managed_ancestors: ["/var/lib/shinrai", "/var/lib/shinrai/secrets", "/var/lib/shinrai/secrets/factory"],
+        managed_ancestor_mode: "0700",
+        host_file_mode: "0400",
+        host_file_bytes: 32,
+        host_file_links: 1,
+        mount_scope: "factory_open_design_only",
+        runtime_handoff: "fd3_preload_once",
+        preload: "/app/apps/daemon/dist/factory-cad-integrity-bootstrap.js",
+        daemon_identity: "uid_gid_1001",
+        daemon_capabilities: "none",
+        no_new_privileges: true,
+        node_options: "absent",
+        memory_limit_argv: "--max-old-space-size=768",
+        agent_environment: "scrubbed_before_spawn",
+        token_reuse: "forbidden",
+        backup_owner_policy: "root_service",
+        backup_bundle: "immutable_root_only_generation_with_exact_authority_environment_and_four_auth_secrets",
+        backup_publication: "atomic_latest_after_restore_validation",
+        restore_proof: "all_generation_hmac_artifact_service_ownership_and_secret_custody",
+        authority_observability: "no_bytes_or_standalone_digest",
+      }),
+      "factory-cad requires the exact root-to-FD3 artifact-integrity key custody contract",
+    );
+    invariant(
+      Array.isArray(pack.semantic_gate?.source_binding)
+        && pack.semantic_gate.source_binding.join(",") === "project-intake.json,.factory/review-data.json",
+      "factory-cad must bind the intake and review artifacts",
+    );
+    invariant(
+      Array.isArray(pack.semantic_gate?.geometry_kinds)
+        && pack.semantic_gate.geometry_kinds.join(",") === "sketch_extrude_v2,l_angle_v1",
+      "factory-cad must admit only the reviewed v2 geometry kinds",
+    );
   }
   return true;
 }

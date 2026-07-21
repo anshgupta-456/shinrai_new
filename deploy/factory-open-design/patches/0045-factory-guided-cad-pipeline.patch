@@ -360,7 +360,7 @@
 +      en: 'Attach or select a drawing to start the guided evidence-to-CAD pipeline…',
 +      ja: '図面を添付または選択し、根拠からCADまでのガイド付きフローを開始…',
      },
--    promptPrefix: 'Use the complete drawing review and evidence ledger to create a constrained .factory/cad-request.json. Never write executable geometry code. Leave unresolved engineering decisions explicit; only the separate operator signer may authorize deterministic STEP/STL generation.',
+-    promptPrefix: 'Use the complete drawing review and evidence ledger, then call shinrai_factory_review__write_parametric_cad_request exactly once. Never write .factory/cad-request.json or executable geometry code directly. Stop on unresolved engineering decisions; only the separate operator signer may authorize deterministic STEP/STL generation.',
 +    promptPrefix: 'Start the guided drawing-to-CAD journey by reviewing every source page and completing the evidence-linked, editable, non-manufacturing drawing review. Do not author the CAD request until the visible project pipeline confirms the review artifacts are complete.',
      metadataIntent: 'document',
    },
@@ -978,8 +978,10 @@
 +    }
      setComposerDraftSignal({
        text: locale === 'ja'
-         ? 'このFactoryプロジェクトの根拠付きパラメトリック3D CADリクエストを準備してください。宣言済みのShinraiパラメトリックCADスキルでレビュー成果物だけを読み、型付きの .factory/cad-request.json だけを書いてください。見えている形状または必須寸法に未解決事項があれば停止してください。CAD生成やコード実行はせず、生成は私が別途確認して承認します。'
-         : 'Prepare the evidence-linked parametric 3D CAD request for this Factory project. Use the declared Shinrai parametric CAD skill, read only the review artifacts, and write only the typed .factory/cad-request.json. Stop if any visible feature or required dimension is unresolved. Do not generate CAD or execute code; I will review and authorize generation separately.',
+-        ? 'このFactoryプロジェクトの根拠付きパラメトリック3D CADリクエストを準備してください。宣言済みのShinraiパラメトリックCADスキルでレビュー成果物だけを読み、型付きの .factory/cad-request.json だけを書いてください。見えている形状または必須寸法に未解決事項があれば停止してください。CAD生成やコード実行はせず、生成は私が別途確認して承認します。'
++        ? 'このFactoryプロジェクトの根拠付きパラメトリック3D CADリクエストを準備してください。宣言済みのShinraiパラメトリックCADスキルでレビュー成果物だけを読み、shinrai_factory_review__write_parametric_cad_request を1回だけ呼び出してください。.factory/cad-request.json を直接書かないでください。見えている形状または必須寸法に未解決事項があれば安全に停止し、人のレビューへ戻してください。CAD生成やコード実行はせず、生成は私が別途確認して承認します。'
+-        : 'Prepare the evidence-linked parametric 3D CAD request for this Factory project. Use the declared Shinrai parametric CAD skill, read only the review artifacts, and write only the typed .factory/cad-request.json. Stop if any visible feature or required dimension is unresolved. Do not generate CAD or execute code; I will review and authorize generation separately.',
++        : 'Prepare the evidence-linked parametric 3D CAD request for this Factory project. Use the declared Shinrai parametric CAD skill, read only the review artifacts, and call shinrai_factory_review__write_parametric_cad_request exactly once. Never write .factory/cad-request.json directly. Stop safely and return to human review if any visible feature or required dimension is unresolved. Do not generate CAD or execute code; I will review and authorize generation separately.',
        nonce: Date.now(),
      });
 -  }, [locale]);
