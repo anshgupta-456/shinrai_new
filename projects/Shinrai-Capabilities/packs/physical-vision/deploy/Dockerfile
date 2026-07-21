@@ -6,10 +6,23 @@ RUN case "$SHINRAI_SOURCE_BUILD_DIGEST" in sha256:[0-9a-f][0-9a-f]*) ;; *) exit 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/opt/shinrai/service \
+    HOME=/tmp/shinrai \
+    XDG_CACHE_HOME=/tmp/shinrai/.cache \
+    TORCH_HOME=/tmp/shinrai/.cache/torch \
+    CUDA_CACHE_PATH=/tmp/shinrai/.cache/cuda \
+    TRITON_CACHE_DIR=/tmp/shinrai/.cache/triton \
+    USER=shinrai \
+    LOGNAME=shinrai \
     HF_HUB_OFFLINE=1 \
     TRANSFORMERS_OFFLINE=1 \
     HF_HUB_DISABLE_TELEMETRY=1 \
     DO_NOT_TRACK=1
+
+# PyTorch resolves the runtime identity before importing its generation stack.
+# Keep the evaluator non-root, but give the fixed UID/GID a real local identity
+# so getpwuid() cannot fail inside the read-only, network-isolated container.
+RUN getent group 65532 >/dev/null 2>&1 || printf 'shinrai:x:65532:\n' >>/etc/group; \
+    getent passwd 65532 >/dev/null 2>&1 || printf 'shinrai:x:65532:65532:Shinrai evaluator:/tmp/shinrai:/usr/sbin/nologin\n' >>/etc/passwd
 
 WORKDIR /opt/shinrai
 COPY service/requirements.lock.txt /opt/shinrai/service/requirements.lock.txt
