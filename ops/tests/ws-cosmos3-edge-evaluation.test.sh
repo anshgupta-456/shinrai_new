@@ -87,14 +87,14 @@ jq -n \
   ' >"$PACK/policy/model-contract.json"
 fixture_sha="sha256:$(printf 'fixture' | shasum -a 256 | awk '{print $1}')"
 jq -n --arg fixture_sha "$fixture_sha" '
-  {schema:"shinrai.physical-vision.evaluation-manifest.v1",source_root:"/evaluation/sources",cases:[{case_id:"fixture",request:{sources:[{path:"fixture.png",sha256:$fixture_sha}]}}]}
+  {schema:"shinrai.physical-vision.evaluation-manifest.v1",source_root:"/evaluation/sources",cases:[{case_id:"fixture",request:{sources:[{path:"fixture-図面 １.png",sha256:$fixture_sha}]}}]}
 ' >"$PACK/eval/cases.json"
 cat >"$PACK/eval/generate_fixtures.py" <<'EOF'
 #!/usr/bin/env python3
 import argparse
 from pathlib import Path
 p=argparse.ArgumentParser(); p.add_argument("--output",type=Path,required=True); a=p.parse_args()
-a.output.mkdir(parents=True,exist_ok=True); (a.output/"fixture.png").write_bytes(b"fixture")
+a.output.mkdir(parents=True,exist_ok=True); (a.output/"fixture-図面 １.png").write_bytes(b"fixture")
 EOF
 
 cat >"$FAKE_BIN/flock" <<'EOF'

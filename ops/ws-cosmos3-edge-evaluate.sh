@@ -140,8 +140,11 @@ jq -r '[.cases[].request.sources[]] | unique_by(.path)[] | [.path,.sha256] | @ts
   "$evaluation_root/cases.json" >"$source_inventory"
 while IFS=$'\t' read -r source_path source_sha; do
   [[ "$source_sha" =~ ^sha256:[0-9a-f]{64}$ ]] || die "invalid evaluation source digest"
-  [[ "$source_path" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] \
-    && [[ "$source_path" != /* && "$source_path" != *//* && "$source_path" != */ ]] \
+  # Engineering evidence legitimately carries Japanese customer names and
+  # spaces. Admit Unicode path components, but retain a strict relative-path
+  # grammar and walk every component so no symlink can escape the fixed roots.
+  [[ -n "$source_path" && "$source_path" != /* && "$source_path" != *//* \
+    && "$source_path" != */ && "$source_path" != *\\* ]] \
     || die "unsafe evaluation source path"
   IFS='/' read -r -a source_parts <<<"$source_path"
   for source_part in "${source_parts[@]}"; do
@@ -149,17 +152,28 @@ while IFS=$'\t' read -r source_path source_sha; do
       || die "unsafe evaluation source segment"
   done
   if [[ "${SHINRAI_COSMOS_TEST_MODE:-0}" == "1" ]]; then
-    source_file="$evaluation_root/sources/$source_path"
+    source_base="$evaluation_root/sources"
+    relative_source="$source_path"
   elif [[ "$source_path" == synthetic/* ]]; then
-    source_file="$SYNTHETIC_SOURCE_ROOT/${source_path#synthetic/}"
+    source_base="$SYNTHETIC_SOURCE_ROOT"
+    relative_source="${source_path#synthetic/}"
   elif [[ "$source_path" == holdout/* ]]; then
-    source_file="$HOLDOUT_SOURCE_ROOT/${source_path#holdout/}"
+    source_base="$HOLDOUT_SOURCE_ROOT"
+    relative_source="${source_path#holdout/}"
   else
     die "evaluation source is outside the fixed synthetic/holdout roots"
   fi
-  source_cursor="${source_file%/*}"
-  [[ -d "$source_cursor" && ! -L "$source_cursor" ]] || die "evaluation source parent is unsafe"
-  [[ -f "$source_file" && ! -L "$source_file" ]] || die "generated evaluation source is missing"
+  [[ -d "$source_base" && ! -L "$source_base" ]] || die "evaluation source root is unsafe"
+  source_cursor="$source_base"
+  IFS='/' read -r -a relative_parts <<<"$relative_source"
+  for source_part in "${relative_parts[@]}"; do
+    [[ -n "$source_part" && "$source_part" != "." && "$source_part" != ".." ]] \
+      || die "unsafe evaluation source segment"
+    source_cursor="$source_cursor/$source_part"
+    [[ ! -L "$source_cursor" ]] || die "evaluation source contains a symlink"
+  done
+  source_file="$source_cursor"
+  [[ -f "$source_file" ]] || die "generated evaluation source is missing"
   [[ "sha256:$(sha256sum "$source_file" | awk '{print $1}')" == "$source_sha" ]] \
     || die "evaluation source digest mismatch"
 done <"$source_inventory"
