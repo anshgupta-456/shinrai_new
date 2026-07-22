@@ -327,12 +327,39 @@ def prepare_custom(cfg: Config, name: str, log) -> list[Question]:
     return questions
 
 
+# ─────────────────────────── scanned_docs (OCR) ─────────────────────────────
+def prepare_scanned_docs(cfg: Config, name: str, log) -> list[Question]:
+    """The OCR big-PDF lane. Builds the image-only PDFs (via make_scanned_pdfs)
+    if they don't exist yet, then returns NO gold questions — questions for this
+    corpus are produced by generate_questions.py AFTER ingest (grounded in the
+    OCR'd text). ingest_documents.py discovers the PDFs under documents/."""
+    docs_dir = _docs_dir(cfg, name)
+    existing = [p for p in docs_dir.glob("*.pdf")]
+    if not existing:
+        log.info("scanned_docs: no PDFs yet — building the corpus …")
+        try:
+            import make_scanned_pdfs  # noqa: PLC0415
+
+            source = str(cfg.get("datasets.scanned_docs.source", "synthetic")).lower()
+            if source == "custom":
+                make_scanned_pdfs._build_custom(cfg, docs_dir, force=False, log=log)
+            else:
+                make_scanned_pdfs._build_synthetic(cfg, docs_dir, force=False, log=log)
+        except Exception as exc:  # noqa: BLE001
+            log.error("scanned_docs build failed: %s (run make_scanned_pdfs.py manually)", exc)
+        existing = [p for p in docs_dir.glob("*.pdf")]
+    log.info("scanned_docs: %d document(s) ready (questions come from generate_questions.py)",
+             len(existing))
+    return []
+
+
 _HANDLERS = {
     "financebench": prepare_financebench,
     "beir_scifact": prepare_beir,
     "beir_fiqa": prepare_beir,
     "jaquad": prepare_jaquad,
     "custom": prepare_custom,
+    "scanned_docs": prepare_scanned_docs,
 }
 
 

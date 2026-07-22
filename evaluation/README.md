@@ -24,6 +24,10 @@ dense+BM25→RRF→bge-reranker → hermes/genius answer + citations):
 
 ## Datasets
 
+- **scanned_docs** (EN, **OCR big-PDF corporate eval** — the default) — multi-page
+  (20–30pp) **image-only / scanned** PDFs with embedded figures that FORCE the
+  ingest OCR lane. Questions are **auto-generated** from the post-OCR text
+  (`generate_questions.py`). Built locally (`make_scanned_pdfs.py`); no HF download.
 - **FinanceBench** (EN financial QA) — `PatronusAI/financebench`
 - **BEIR SciFact** (EN scientific retrieval) — `BeIR/scifact` + qrels
 - **BEIR FiQA** (EN financial retrieval) — `BeIR/fiqa` + qrels
@@ -32,7 +36,54 @@ dense+BM25→RRF→bge-reranker → hermes/genius answer + citations):
   `datasets/custom/`; add an optional `datasets/custom/questions.jsonl`
   (`{"question": "...", "expected_answer": "...", "document": "myfile.pdf", "page": "3"}`).
 
-> Images / OCR / scanned PDFs / vision are **out of scope** by design.
+> **OCR is now IN scope** via the `scanned_docs` lane + `check_ocr.py` (which
+> proves the ingest OCR path is connected and firing). The other datasets remain
+> born-digital.
+
+---
+
+## OCR big-PDF workflow (the Corporate eval, on the WS)
+
+This is the flow the founder asked for: a big scanned-PDF dataset → ingest (OCR →
+chunk → embed) → auto-generated questions → measure → A/B against the previous
+model.
+
+```bash
+cd evaluation
+python scripts/make_scanned_pdfs.py          # build 20-30pp image-only PDFs (forces OCR)
+python scripts/check_ocr.py                  # PROVE OCR is connected (preflight probe) — gate
+python scripts/prepare_dataset.py            # (also builds the corpus if missing)
+python scripts/ingest_documents.py           # upload → sidecar OCR → chunk → embed → GBrain
+python scripts/check_ocr.py                  # per-document OCR verdicts → outputs/ocr_report.csv
+python scripts/generate_questions.py         # grounded QA from the OCR'd text → questions.csv
+python scripts/run_evaluation.py             # retrieval + answer + citations
+python scripts/compute_metrics.py            # → metrics.{csv,json}
+python scripts/generate_report.py            # → reports/evaluation_report_ja.md + report.{md,html}
+```
+
+`check_ocr.py` exits non-zero if the OCR lane is not connected (preflight) or a
+scanned document produced no OCR signal / near-empty text — so it can gate the run.
+
+### A/B — this model vs the previous model
+
+```bash
+# 1) run the eval on the PREVIOUS model, then snapshot its metrics:
+cp outputs/metrics.json outputs/baseline_metrics.json
+# 2) switch the model (ops/ws-llm-switch.sh …), re-run the eval to regenerate metrics.json
+python scripts/compare_runs.py               # diff current vs baseline → outputs/ab_comparison.{csv,md}
+```
+
+`compare_runs.py` flags each metric per scope as 🟢 improved / 🔴 regressed / ⚪
+neutral (quality higher-is-better; latency lower-is-better; thresholds in
+`config.yaml → evaluation.ab`).
+
+### OCR observability (server side)
+
+The ingest route now persists `doc_lane` (`deterministic` | `pixelrag` |
+`unlimited-ocr` | `qwen9b`) alongside `ocr_used`, `page_count`, `source_kind` in
+each file's meta. `check_ocr.py` reads these back to decide whether OCR truly
+fired. Server env that controls OCR: `SHINRAI_OCR_URL` (sidecar PaddleOCR),
+`SHINRAI_DOC_LANE` (default `pixelrag`), `SHINRAI_UNLIMITED_OCR_URL`.
 
 ## How it integrates (pure client — zero pipeline changes)
 
@@ -73,7 +124,7 @@ python scripts/prepare_dataset.py       # → questions.csv + datasets/*/documen
 python scripts/ingest_documents.py      # → outputs/ingest_manifest.csv (doc_id→file_id)
 python scripts/run_evaluation.py        # → outputs/results.csv
 python scripts/compute_metrics.py       # → outputs/metrics.{csv,json}
-python scripts/generate_report.py       # → reports/report.{md,html} + charts/
+python scripts/generate_report.py       # → reports/evaluation_report_ja.md + report.{md,html} + charts/
 ```
 
 Useful flags: `--only jaquad,scifact` (subset), `--limit 20` (smoke),
@@ -92,7 +143,10 @@ evaluation/outputs/metrics.{csv,json}     aggregated metrics (overall + per data
 evaluation/outputs/document_metrics.csv   accuracy / recall / latency / citation accuracy per document
 evaluation/outputs/failure_analysis.csv   every failed question tagged with a reason
 evaluation/outputs/chunk_statistics.csv   chunk sizes, counts/doc, duplicate ratio, overlap
-evaluation/reports/report.{md,html}       report (PDF-ready MD via `pandoc`)
+evaluation/outputs/ocr_report.csv         OCR preflight + per-document OCR verdicts
+evaluation/outputs/ab_comparison.{csv,md}   A/B diff vs baseline_metrics.json
+evaluation/reports/evaluation_report_ja.md  日本語正式報告書（要旨・実施内容・OCR・A/B・判定・付録）
+evaluation/reports/report.{md,html}       English report + charts (PDF-ready MD via `pandoc`)
 evaluation/logs/*.log                     per-script logs
 ```
 
@@ -100,7 +154,8 @@ The `run_evaluation` step writes `retrieval_debug.csv` (improvement: retrieval
 debugging); `compute_metrics` writes `document_metrics.csv`, `failure_analysis.csv`,
 and `chunk_statistics.csv` (per-document metrics, failure classification, chunk
 analysis) in addition to `metrics.{csv,json}`. `generate_report` folds all of them
-into an 11-section report (Executive Summary → Recommendations). The six commands
+into a **Japanese enterprise report** (`evaluation_report_ja.md`: 要旨・実施内容・OCR検証・
+A/B比較・合否判定・改善提案・付録) plus the English 11-section report. The six commands
 and their primary outputs are unchanged — everything above is additive.
 
 **Failure categories:** `Timeout`, `Parser failure`, `No relevant chunk retrieved`,

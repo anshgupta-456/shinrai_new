@@ -1,10 +1,13 @@
 import { normalizeSuggestions, type AssistantSuggestion } from "./assistantSuggestions";
 import type { Product, Locale } from "./i18n";
+import { isLocalHostname, resolveApiBase } from "./env";
 import { isJwtExpired } from "./sessionAuth";
 
 export type { AssistantSuggestion };
 
 const PRODUCT_HEADER = "x-shinrai-product";
+
+export { resolveApiBase } from "./env";
 
 export interface ApiOptions {
     token: string;
@@ -31,12 +34,9 @@ export async function switchProduct(
     token: string,
     product: Product,
 ): Promise<{ token: string; tenantId: string; product: Product }> {
-    let base = "https://shinrai-api.shristyverse.com";
-    if (typeof window !== "undefined") {
-        const h = window.location.hostname;
-        if (h === "localhost" || h === "127.0.0.1") base = "http://localhost:3001";
-    } else if (process.env.NEXT_PUBLIC_SHINRAI_API_BASE) {
-        base = process.env.NEXT_PUBLIC_SHINRAI_API_BASE;
+    let base = resolveApiBase();
+    if (typeof window === "undefined" && process.env.NEXT_PUBLIC_SHINRAI_API_BASE) {
+        base = process.env.NEXT_PUBLIC_SHINRAI_API_BASE.replace(/\/+$/, "");
     }
     const res = await fetch(`${base}/auth/switch-product`, {
         method: "POST",
@@ -64,6 +64,18 @@ function notifyUnauthorized(): void {
     unauthorizedHandler?.();
 }
 
+/** Local dev talks to Core-BE directly (CORS allow-listed); production uses same-origin /agent rewrite. */
+function resolveAgentUrl(path: string): string {
+    if (typeof window === "undefined" || !path.startsWith("/")) return path;
+    if (isLocalHostname(window.location.hostname)) {
+        return `${resolveApiBase()}${path}`;
+    }
+    if (process.env.NEXT_PUBLIC_SHINRAI_API_BASE) {
+        return `${resolveApiBase()}${path}`;
+    }
+    return path;
+}
+
 async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     if (authBlocked) {
         return new Response(JSON.stringify({ error: "unauthorized" }), {
@@ -82,7 +94,8 @@ async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<R
             headers: { "Content-Type": "application/json" },
         });
     }
-    const res = await fetch(input, init);
+    const url = typeof input === "string" ? resolveAgentUrl(input) : input;
+    const res = await fetch(url, init);
     if (res.status === 401) notifyUnauthorized();
     return res;
 }
@@ -182,6 +195,19 @@ export interface FileRow {
     meta: string;
 }
 
+/** Normalize a files-row payload from POST /agent/meetings/:id/audio (202). */
+function normalizeFileRow(raw: Partial<FileRow> & Pick<FileRow, "file_id">): FileRow {
+    return {
+        file_id: raw.file_id,
+        name: raw.name ?? "recording",
+        kind: raw.kind ?? "recording",
+        folder: raw.folder ?? "/recordings",
+        size_bytes: typeof raw.size_bytes === "number" ? raw.size_bytes : 0,
+        created_at: raw.created_at ?? new Date().toISOString(),
+        meta: typeof raw.meta === "string" ? raw.meta : JSON.stringify(raw.meta ?? {}),
+    };
+}
+
 export async function listFiles(opts: ApiOptions): Promise<FileRow[]> {
     const res = await apiFetch("/agent/files", { headers: headers(opts), cache: "no-store" });
     if (!res.ok) throw new Error(`listFiles ${res.status}`);
@@ -201,7 +227,68 @@ export async function deleteFile(opts: ApiOptions, fileId: string): Promise<void
  *  hang up the FE proxy with ECONNRESET → opaque "500 Internal Server Error"). */
 export function agentApiBase(): string {
     if (typeof window === "undefined") return "";
-    return process.env.NEXT_PUBLIC_SHINRAI_API_BASE || "https://shinrai-api.shristyverse.com";
+    return resolveApiBase();
+}
+
+/** Lightweight probe — uses the same-origin /health rewrite in dev. */
+export async function pingHealth(): Promise<boolean> {
+    try {
+        const res = await fetch("/health", { cache: "no-store" });
+        return res.ok;
+    } catch {
+        return false;
+    }
+}
+
+export type IngestProgressResult = {
+    file: FileRow;
+    chunks_indexed: number;
+    processing?: boolean;
+    transcribing?: boolean;
+};
+
+/** XHR upload with progress — same contract as ingestFile (raw body + ?filename=&async=1). */
+export function ingestFileWithProgress(
+    opts: ApiOptions,
+    file: File,
+    onProgress: (pct: number) => void,
+    kind?: string,
+): Promise<IngestProgressResult> {
+    return new Promise((resolve, reject) => {
+        const q = new URLSearchParams({ filename: file.name, async: "1" });
+        if (kind) q.set("kind", kind);
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `${agentApiBase()}/agent/ingest?${q}`);
+        xhr.setRequestHeader("Authorization", `Bearer ${opts.token}`);
+        xhr.setRequestHeader(PRODUCT_HEADER, opts.product);
+        xhr.upload.addEventListener("progress", (e) => {
+            if (e.lengthComputable && e.total > 0) {
+                onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+            } else if (e.loaded > 0) {
+                onProgress(50);
+            }
+        });
+        xhr.addEventListener("load", () => {
+            if (xhr.status === 401) {
+                notifyUnauthorized();
+                reject(new Error("ingest 401"));
+                return;
+            }
+            if (xhr.status >= 200 && xhr.status < 300) {
+                try {
+                    onProgress(100);
+                    resolve(JSON.parse(xhr.responseText) as IngestProgressResult);
+                } catch {
+                    reject(new Error("ingest parse error"));
+                }
+                return;
+            }
+            reject(new Error(`ingest ${xhr.status}: ${String(xhr.responseText).slice(0, 160)}`));
+        });
+        xhr.addEventListener("error", () => reject(new Error("ingest network error")));
+        xhr.addEventListener("abort", () => reject(new Error("ingest aborted")));
+        xhr.send(file);
+    });
 }
 
 /** Factory sketch routes — always hit core-be directly (poll can run 7+ min). */
@@ -1052,6 +1139,15 @@ export async function getSuggestions(
 }
 
 
+async function parseApiError(res: Response, fallback: string): Promise<string> {
+    try {
+        const body = (await res.json()) as { message?: string; error?: string };
+        return body.message || body.error || fallback;
+    } catch {
+        return fallback;
+    }
+}
+
 export async function generateMeetingMinutes(
     opts: ApiOptions,
     meetingId: string,
@@ -1066,7 +1162,10 @@ export async function generateMeetingMinutes(
         `/agent/meetings/${encodeURIComponent(meetingId)}/minutes/generate?${q}`,
         { method: "POST", headers: headers(opts) },
     );
-    if (!res.ok) throw new Error(`generateMeetingMinutes ${res.status}`);
+    if (!res.ok) {
+        if (res.status === 401) notifyUnauthorized();
+        throw new Error(await parseApiError(res, `generateMeetingMinutes ${res.status}`));
+    }
     return (await res.json()) as { minutes_md: string; meeting_id: string };
 }
 
@@ -1076,7 +1175,11 @@ export async function uploadMeetingAudio(
     audio: Blob,
     filename: string,
     language?: "ja" | "en",
-): Promise<void> {
+): Promise<FileRow> {
+    if (isJwtExpired(opts.token)) {
+        notifyUnauthorized();
+        throw new Error("expired token");
+    }
     const q = new URLSearchParams({ filename });
     if (language) q.set("lang", language);
     const path = `/agent/meetings/${encodeURIComponent(meetingId)}/audio?${q}`;
@@ -1091,16 +1194,20 @@ export async function uploadMeetingAudio(
         },
         body: audio,
     });
+    if (res.status === 401) notifyUnauthorized();
     if (!res.ok) {
-        let detail = `upload failed (${res.status})`;
-        try {
-            const body = (await res.json()) as { message?: string; error?: string };
-            detail = body.message || body.error || detail;
-        } catch {
-            /* non-json body */
-        }
-        throw new Error(detail);
+        throw new Error(await parseApiError(res, `upload failed (${res.status})`));
     }
+    let body: { recording?: Partial<FileRow> & Pick<FileRow, "file_id"> };
+    try {
+        body = (await res.json()) as { recording?: Partial<FileRow> & Pick<FileRow, "file_id"> };
+    } catch {
+        throw new Error("upload succeeded but server returned invalid JSON");
+    }
+    if (!body.recording?.file_id) {
+        throw new Error("upload succeeded but server returned no recording id");
+    }
+    return normalizeFileRow(body.recording);
 }
 
 export async function listApprovals(opts: ApiOptions, status = "pending"): Promise<ApprovalRow[]> {
@@ -1169,12 +1276,30 @@ export async function getGoogleOAuthSetupHint(
     return (await res.json()) as GoogleOAuthSetupHint;
 }
 
-export async function getGoogleOAuthStartUrl(opts: ApiOptions): Promise<string> {
-    const res = await apiFetch("/agent/oauth/google/start", {
+export async function getGoogleOAuthStartUrl(opts: ApiOptions, returnTo?: string): Promise<string> {
+    const q = new URLSearchParams();
+    if (returnTo) q.set("return_to", returnTo);
+    const suffix = q.toString() ? `?${q}` : "";
+    const res = await apiFetch(`/agent/oauth/google/start${suffix}`, {
         headers: headers(opts),
         cache: "no-store",
     });
-    if (!res.ok) throw new Error(`googleOAuthStart ${res.status}`);
+    if (!res.ok) {
+        let code: string | undefined;
+        try {
+            const body = (await res.json()) as { error?: string };
+            code = body.error;
+        } catch {
+            /* ignore */
+        }
+        const err = new Error(`googleOAuthStart ${res.status}`) as Error & {
+            status?: number;
+            code?: string;
+        };
+        err.status = res.status;
+        err.code = code;
+        throw err;
+    }
     const data = (await res.json()) as { url: string };
     return data.url;
 }
@@ -1525,18 +1650,43 @@ export interface CalendarEventSummary {
     status: string;
 }
 
-function normalizeCalendarEvent(row: Partial<CalendarEventSummary>): CalendarEventSummary {
+function normalizeCalendarEvent(
+    row: Partial<CalendarEventSummary> & { meta?: string },
+): CalendarEventSummary {
     const startsAt =
         typeof row.starts_at === "string" && row.starts_at ? row.starts_at : new Date().toISOString();
+    let attendees = Array.isArray(row.attendees)
+        ? row.attendees.filter((v): v is string => typeof v === "string")
+        : [];
+    let description = typeof row.description === "string" ? row.description : "";
+    let status = typeof row.status === "string" && row.status ? row.status : "confirmed";
+
+    if (typeof row.meta === "string" && row.meta) {
+        try {
+            const meta = JSON.parse(row.meta) as {
+                attendees?: unknown;
+                description?: string;
+                status?: string;
+            };
+            if (Array.isArray(meta.attendees)) {
+                attendees = meta.attendees.filter((v): v is string => typeof v === "string");
+            }
+            if (typeof meta.description === "string") description = meta.description;
+            if (typeof meta.status === "string" && meta.status) status = meta.status;
+        } catch {
+            /* ignore malformed meta */
+        }
+    }
+
     return {
         event_id: typeof row.event_id === "string" && row.event_id ? row.event_id : `event-${startsAt}`,
         title: typeof row.title === "string" && row.title ? row.title : "Untitled Event",
         starts_at: startsAt,
         ends_at: typeof row.ends_at === "string" && row.ends_at ? row.ends_at : startsAt,
         location: typeof row.location === "string" ? row.location : "",
-        attendees: Array.isArray(row.attendees) ? row.attendees.filter((v) => typeof v === "string") : [],
-        description: typeof row.description === "string" ? row.description : "",
-        status: typeof row.status === "string" && row.status ? row.status : "confirmed",
+        attendees,
+        description,
+        status,
     };
 }
 
@@ -1551,8 +1701,31 @@ export async function listCalendarEvents(
         cache: "no-store",
     });
     if (!res.ok) throw new Error(`listCalendarEvents ${res.status}`);
-    const data = (await res.json()) as { events: CalendarEventSummary[] };
+    const data = (await res.json()) as { events?: Partial<CalendarEventSummary>[]; connected?: boolean };
     return Array.isArray(data.events) ? data.events.map(normalizeCalendarEvent) : [];
+}
+
+export async function listCalendarEventsWithStatus(
+    opts: ApiOptions,
+    from: string,
+    to: string,
+): Promise<{ events: CalendarEventSummary[]; connected: boolean; email?: string }> {
+    const q = new URLSearchParams({ from, to });
+    const res = await apiFetch(`/agent/calendar/events?${q}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`listCalendarEvents ${res.status}`);
+    const data = (await res.json()) as {
+        events?: Partial<CalendarEventSummary>[];
+        connected?: boolean;
+        email?: string;
+    };
+    return {
+        events: Array.isArray(data.events) ? data.events.map(normalizeCalendarEvent) : [],
+        connected: Boolean(data.connected),
+        email: typeof data.email === "string" ? data.email : undefined,
+    };
 }
 
 /** Drain an SSE response body, invoking onEvent per `data:` frame. Shared by the

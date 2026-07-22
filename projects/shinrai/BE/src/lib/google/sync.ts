@@ -164,7 +164,11 @@ export async function syncCalendarOnce(
             ends_at: ev.ends_at,
             location: ev.location,
             origin: "google",
-            meta: toJson({ status: ev.status, attendees: ev.attendees }),
+            meta: toJson({
+                status: ev.status,
+                attendees: ev.attendees,
+                description: ev.description,
+            }),
         });
     }
     return events.length;

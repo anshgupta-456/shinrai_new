@@ -124,7 +124,7 @@ export function ThreadList({
             <EmptyState
                 icon={<NavIconEmail className="h-7 w-7" />}
                 title={messages.inboxFolder}
-                description={messages.connectGoogleCta}
+                description={messages.connectMailProviderCta}
             />
         );
     }

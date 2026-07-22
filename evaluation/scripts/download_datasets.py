@@ -113,12 +113,19 @@ def main() -> int:
     cfg = load_config(args.config)
     log = setup_logging(cfg, "download_datasets")
 
-    wanted = [d for d in cfg.get("evaluation.datasets", []) if d in _DOWNLOADABLE]
+    configured = list(cfg.get("evaluation.datasets", []))
+    wanted = [d for d in configured if d in _DOWNLOADABLE]
     if args.only:
         keys = {k.strip() for k in args.only.split(",") if k.strip()}
         wanted = [d for d in _DOWNLOADABLE if d in keys or d.split("_")[-1] in keys]
+    if "scanned_docs" in configured:
+        log.info(
+            "scanned_docs is built locally (image-only PDFs), NOT downloaded — "
+            "run:  python evaluation/scripts/make_scanned_pdfs.py   "
+            "(prepare_dataset.py also builds it on first run). Synthetic pages "
+            "fetch a few public-domain Gutenberg texts on first build.")
     if not wanted:
-        log.warning("no downloadable datasets selected (custom is local-only)")
+        log.warning("no HuggingFace datasets selected (scanned_docs/custom are local-only)")
         return 0
 
     ok, failed = [], []
