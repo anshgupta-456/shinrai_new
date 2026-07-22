@@ -324,6 +324,22 @@ function CalendarPageInner() {
 
     return (
         <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
+        <div className="relative mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+            <PageHeader
+                eyebrow="Calendar · 予定"
+                title={hero.primary}
+                subtitle="A calmer week. Two focus blocks protected. One meeting suggested for a decline."
+                accent={
+                    hero.secondary ? (
+                        <div key={displayMode} className="cal-era-fade mt-1 text-sm font-medium text-slate-500">
+                            {hero.secondary}
+                        </div>
+                    ) : undefined
+                }
+                right={
+                    <div className="hidden shrink-0 flex-col items-end gap-2 md:flex">
+                        <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white/80 px-3 py-1.5 text-xs text-slate-600 shadow-sm">
+                            <SiGooglecalendar className="h-3.5 w-3.5 text-[#4285F4]" /> {connected ? "Google Calendar" : "Google Calendar · preview"}
             <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
                 <PageHeader
                     eyebrow="Calendar · 予定"
@@ -387,6 +403,47 @@ function CalendarPageInner() {
                             }
                             onConnected={load}
                         />
+                    ))}
+                </div>
+            )}
+
+            <div className="grid grid-cols-12 gap-4 lg:gap-5">
+                <main className="col-span-12 lg:col-span-9">
+                    <div className="rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
+                        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
+                            <div className="flex items-center gap-2">
+                                <button onClick={navigatePrev} className="rounded-lg p-1 hover:bg-slate-100"><ChevronLeft className="h-4 w-4 text-slate-500" /></button>
+                                <button onClick={jumpToday} aria-label={navLabel.aria} className="text-sm font-semibold text-slate-800 hover:text-indigo-700" title="Jump to today"><span key={`${displayMode}-${view}`} className="cal-era-fade inline-block">{navLabel.primary}</span></button>
+                                <button onClick={navigateNext} className="rounded-lg p-1 hover:bg-slate-100"><ChevronRight className="h-4 w-4 text-slate-500" /></button>
+                            </div>
+                            <div className="flex flex-wrap items-center justify-end gap-2">
+                                {/* Date-format switcher — Gregorian / Japanese Era / Dual.
+                                    Presentation only: stored dates stay ISO/Gregorian. */}
+                                <div
+                                    role="radiogroup"
+                                    aria-label={messages.calendarDisplayLabel}
+                                    title={messages.calendarDisplayLabel}
+                                    className="flex items-center gap-1 rounded-lg border border-slate-200 p-0.5 text-xs"
+                                >
+                                    {([
+                                        ["gregorian", messages.calendarDisplayGregorian],
+                                        ["japanese", messages.calendarDisplayJapanese],
+                                        ["dual", messages.calendarDisplayDual],
+                                    ] as const).map(([key, label]) => {
+                                        const active = displayMode === key;
+                                        return (
+                                            <button
+                                                key={key}
+                                                type="button"
+                                                role="radio"
+                                                aria-checked={active}
+                                                onClick={() => setDisplayMode(key)}
+                                                className={`rounded-md px-2.5 py-1 ${active ? "bg-indigo-600 text-white" : "text-slate-500 hover:bg-slate-50"}`}
+                                            >
+                                                {label}
+                                            </button>
+                                        );
+                                    })}
                     </div>
                 )}
 

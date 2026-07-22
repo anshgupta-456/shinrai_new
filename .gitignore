@@ -36,3 +36,11 @@ projects/shinrai/agents/hermes/uv.lock
 
 # mkdocs build output (regenerate with: mkdocs build)
 site/
+
+# customer eval datasets — never in git (transfer to the server, stage on E:)
+AIテストデータ*
+ai-test-data-*.zip
+# NFD-encoded copy of the corpus zip (macOS unicode escapes the NFC pattern above)
+*-20260720T063555Z-1-001.zip
+# labeling kit: stubs+protocol are tracked; raw customer page scans are not
+projects/shinrai/factory/eval/corpus/customer-golden/images/

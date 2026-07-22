@@ -420,7 +420,7 @@ function EmailPageInner() {
         // scroll (same contract home/files already follow), or content below the
         // fold is unreachable. Padding tightens on small screens.
         <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+        <div className="relative mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
             <PageHeader
                 eyebrow="Email · メール"
                 title={usingPreview ? messages.corporateInbox : messages.email}
@@ -497,7 +497,7 @@ function EmailPageInner() {
                 </div>
             )}
 
-            <div className="grid grid-cols-12 gap-5">
+            <div className="grid grid-cols-12 gap-4 lg:gap-5">
                 {/* Folder rail */}
                 <aside className="col-span-12 lg:col-span-2">
                     <div className="rounded-2xl border border-slate-200/70 bg-white p-3 shadow-sm">

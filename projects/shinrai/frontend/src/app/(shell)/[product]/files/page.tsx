@@ -226,7 +226,7 @@ function FilesPageInner() {
             <div className="pointer-events-none absolute -top-40 -left-32 h-96 w-96 rounded-full bg-sky-200/40 blur-3xl" />
             <div className="pointer-events-none absolute top-1/3 -right-40 h-96 w-96 rounded-full bg-rose-200/30 blur-3xl" />
 
-            <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+            <div className="relative mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
                 <PageHeader
                     eyebrow={`${messages.files} · 書類`}
                     title={t("Your living library", "生きたナレッジ")}
@@ -267,9 +267,9 @@ function FilesPageInner() {
                     }
                 />
 
-                <div className="grid grid-cols-12 gap-5">
+                <div className="grid grid-cols-12 gap-4 lg:gap-5">
                     {/* Main — the real file library (upload → ingest, delete-confirm, viewer) */}
-                    <main className="col-span-12 space-y-4 lg:col-span-8">
+                    <main className="col-span-12 space-y-4 lg:col-span-8 xl:col-span-9">
                         <FilesView
                             onSelect={setSelected}
                             initialFileId={fileParam}
@@ -305,7 +305,7 @@ function FilesPageInner() {
                     </main>
 
                     {/* Aside — real derived widgets, each fail-soft */}
-                    <aside className="col-span-12 space-y-4 lg:col-span-4">
+                    <aside className="col-span-12 space-y-4 lg:col-span-4 xl:col-span-3">
                         <div className="relative overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50 via-white to-rose-50 p-5 shadow-sm">
                             <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-indigo-500">
                                 <Sparkles className="h-3.5 w-3.5" /> {t("Suggested", "おすすめ")}

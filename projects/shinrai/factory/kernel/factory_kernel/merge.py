@@ -57,6 +57,21 @@ _RE_WXH_PLATE = re.compile(
     r"(?<![\d.])(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)(?:\s*(?:mm|in|\"|″))?",
     re.IGNORECASE,
 )
+# Japanese dimension LABELS carrying a bare number, e.g. "幅 600", "高さ: 147",
+# "| 縦 | 400 |". Customer fax memos write dimensions this way and almost never
+# append a unit, so `_RE_LINEAR` (which requires mm/in) misses them entirely — and
+# the bare-number fallback below is switched off on exactly these documents because
+# `_BUSINESS_FORM_RE` matches 株式会社/御中/FAX. The label itself is the
+# disambiguator, so this is safe where a bare number is not: it cannot pick up an
+# order number, a phone number or a date.
+# Longest-first alternation (高さ before 縦) so a prefix never shadows a longer label.
+_RE_LABELED_LINEAR = re.compile(
+    r"(幅|巾|高さ|奥行き|奥行|長さ|全長|全幅|全高|縦|横)"
+    r"\s*[:：=＝]?\s*(?:\|\s*)?"          # optional separator, incl. a markdown cell wall
+    r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])"
+    r"\s*(mm|cm|in|\"|″)?",
+    re.IGNORECASE,
+)
 _RE_BARE_NUMBER = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])")
 _BUSINESS_FORM_RE = re.compile(
     r"見積|回答|注文|発注|連絡書|株式会社|有限会社|TEL|FAX|E-?mail|No\.?|依頼|納期|御中",
@@ -200,6 +215,10 @@ def parse_ocr_dimensions(text: str) -> list[OcrDimension]:
         add_thickness(float(m.group(1)), "mm", m.group(0))
     for m in _RE_LINEAR.finditer(normalized):
         add("linear", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
+    for m in _RE_LABELED_LINEAR.finditer(normalized):
+        value = float(m.group(2))
+        if 0.5 <= value <= 5000:
+            add("linear", value, _norm_unit(m.group(3)), m.group(0))
     # Plate W×H callouts without explicit unit (e.g. "120 x 80" or "120×80")
     for m in _RE_WXH_PLATE.finditer(normalized):
         add("linear", float(m.group(1)), None, m.group(0))

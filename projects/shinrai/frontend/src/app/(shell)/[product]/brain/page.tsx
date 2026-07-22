@@ -208,7 +208,7 @@ function BrainPageInner() {
     return (
         // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
         <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+        <div className="relative mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
             <PageHeader
                 eyebrow="Brain · 記憶"
                 title="Ask your second brain"
@@ -251,8 +251,8 @@ function BrainPageInner() {
                 }
             />
 
-            <div className="grid grid-cols-12 gap-5">
-                <main className="col-span-12 space-y-4 lg:col-span-8">
+            <div className="grid grid-cols-12 gap-4 lg:gap-5">
+                <main className="col-span-12 space-y-4 lg:col-span-8 xl:col-span-9">
                     {/* Synthesized answer */}
                     {error ? (
                         <section className="rounded-2xl border border-rose-200/70 bg-rose-50/70 p-5 text-sm text-rose-700 shadow-sm" role="alert">
@@ -441,7 +441,7 @@ function BrainPageInner() {
                     </section>
                 </main>
 
-                <aside className="col-span-12 space-y-4 lg:col-span-4">
+                <aside className="col-span-12 space-y-4 lg:col-span-4 xl:col-span-3">
                     <Panel title="Memory jar" icon={<Database className="h-4 w-4 text-violet-500" />}>
                         {memSample ? (
                             <>
