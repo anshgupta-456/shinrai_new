@@ -381,7 +381,8 @@ start_run() {
     --arg agent 'grok-build' --arg message "$prompt" --arg project "$project_id" \
     --arg conversation "$conversation_id" --arg assistant "$assistant_id" \
     --arg request "factory-cad-smoke-$stamp-$phase" --arg skill "$skill" \
-    '{agentId:$agent,message:$message,currentPrompt:$message,projectId:$project,conversationId:$conversation,sessionMode:"design",assistantMessageId:$assistant,clientRequestId:$request,skillId:$skill,skillIds:[$skill],model:"shinrai-genius",locale:"en"}')"
+    --arg source "$source_project_path" \
+    '{agentId:$agent,message:$message,currentPrompt:$message,projectId:$project,conversationId:$conversation,sessionMode:"design",assistantMessageId:$assistant,clientRequestId:$request,skillId:$skill,skillIds:[$skill],model:"shinrai-genius",locale:"en",attachments:[$source]}')"
   status="$(request_json POST /factory/api/runs "$payload" 120)"
   expect_code "$status" 202 "$phase Shinrai Build run"
   jq -er '.runId' "$body" || die "$phase run id is missing"
