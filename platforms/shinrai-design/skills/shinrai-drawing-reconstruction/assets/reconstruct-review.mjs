@@ -323,6 +323,24 @@ export function typedGrammarViolations(analysis, pageCount) {
   return violations.slice(0, 40);
 }
 
+export function reportedIssueCount(analysis) {
+  const pages = Array.isArray(analysis?.pages) ? analysis.pages : [];
+  let count = 0;
+  for (const list of [analysis?.globalConflicts, analysis?.unresolvedDecisions, ...pages.flatMap((page) => [page?.conflicts, page?.decisions])]) {
+    if (Array.isArray(list)) count += list.filter((item) => typeof item === "string" && item.trim()).length;
+  }
+  return count;
+}
+
+const CONFLICT_RECHECK_MESSAGE = [
+  "Before this review is finalized, re-verify every conflict and unresolved decision you reported against the supplied page image.",
+  "For each one, re-read the exact source numbers and recompute the full dimension chain, counting every repeated pitch segment and every end offset.",
+  "If the source genuinely contradicts itself or genuinely leaves an operator decision open, keep that entry exactly as it is.",
+  "If your own reading or arithmetic was wrong and the source actually reconciles, correct the affected requirement values and remove only that mistaken entry.",
+  "Never remove a genuine source contradiction, never invent numbers, and never change requirements the recheck does not affect.",
+  "Return the complete corrected JSON object, same schema, no markdown.",
+].join(" ");
+
 function grammarCorrectionMessage(violations) {
   return [
     "Your previous JSON violates the required typed CAD grammar. Return the complete corrected JSON object now, same schema, no markdown.",
@@ -365,7 +383,9 @@ async function analyzeAllPages(sourceName, staged, locale) {
     : DEFAULT_REASONING_TOKENS;
   const messages = [{ role: "user", content }];
   let analysis = null;
-  for (let attempt = 1; attempt <= MAX_ANALYSIS_ATTEMPTS; attempt += 1) {
+  let recheckedIssues = false;
+  const maxAttempts = MAX_ANALYSIS_ATTEMPTS + 1;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const response = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -384,17 +404,28 @@ async function analyzeAllPages(sourceName, staged, locale) {
     try {
       attemptAnalysis = parseAnalysisJson(answer);
     } catch (error) {
-      if (attempt === MAX_ANALYSIS_ATTEMPTS) throw error;
+      if (attempt === maxAttempts) throw error;
       messages.push({ role: "assistant", content: answer.slice(0, 200_000) });
       messages.push({ role: "user", content: "Your previous reply was not one valid JSON object. Return the complete analysis again as exactly one valid JSON object matching the required schema, with no markdown and no prose outside JSON." });
       continue;
     }
     analysis = attemptAnalysis;
+    if (attempt === maxAttempts) break;
     const violations = typedGrammarViolations(attemptAnalysis, staged.names.length);
-    if (violations.length === 0 || attempt === MAX_ANALYSIS_ATTEMPTS) break;
-    process.stderr.write(`[shinrai-review-reconstruction] attempt ${attempt}: ${violations.length} typed-grammar violation(s); requesting format correction\n`);
-    messages.push({ role: "assistant", content: answer.slice(0, 200_000) });
-    messages.push({ role: "user", content: grammarCorrectionMessage(violations) });
+    if (violations.length > 0) {
+      process.stderr.write(`[shinrai-review-reconstruction] attempt ${attempt}: ${violations.length} typed-grammar violation(s); requesting format correction\n`);
+      messages.push({ role: "assistant", content: answer.slice(0, 200_000) });
+      messages.push({ role: "user", content: grammarCorrectionMessage(violations) });
+      continue;
+    }
+    if (!recheckedIssues && reportedIssueCount(attemptAnalysis) > 0) {
+      recheckedIssues = true;
+      process.stderr.write(`[shinrai-review-reconstruction] attempt ${attempt}: ${reportedIssueCount(attemptAnalysis)} reported issue(s); requesting one evidence recheck\n`);
+      messages.push({ role: "assistant", content: answer.slice(0, 200_000) });
+      messages.push({ role: "user", content: CONFLICT_RECHECK_MESSAGE });
+      continue;
+    }
+    break;
   }
   return { analysis, pageEvidence };
 }

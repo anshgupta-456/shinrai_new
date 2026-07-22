@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { analysisPrompt, buildArtifacts, inspectImageBytes, pageOutputPath, parseAnalysisJson, readGuardedPage, typedGrammarViolations } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
+import { analysisPrompt, buildArtifacts, inspectImageBytes, pageOutputPath, parseAnalysisJson, readGuardedPage, reportedIssueCount, typedGrammarViolations } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
 
 const ONE_PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -180,6 +180,15 @@ test("detects typed-grammar violations for bounded format-only self-correction",
   }, 1);
   assert.equal(inventedReference.length, 1);
   assert.match(inventedReference[0], /not one complete typed clause/u);
+});
+
+test("counts reported conflicts and decisions for the bounded evidence recheck", () => {
+  assert.equal(reportedIssueCount({ pages: [{ page: 1 }] }), 0);
+  assert.equal(reportedIssueCount({
+    pages: [{ page: 1, conflicts: ["width chain 44 vs 45"], decisions: [" ", "operator must pick a datum"] }],
+    globalConflicts: ["sheet vs table"],
+    unresolvedDecisions: [],
+  }), 3);
 });
 
 test("rejects missing, duplicate, or invalid page evidence", () => {
