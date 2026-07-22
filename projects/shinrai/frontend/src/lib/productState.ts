@@ -1,4 +1,4 @@
-import { isProduct, type Locale, type Product } from "./i18n";
+import { type Locale, type Product } from "./i18n";
 
 export type ThemeMode = "light" | "dark" | "system";
 
@@ -24,6 +24,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNonEmptyString(value: unknown): value is string {
     return typeof value === "string" && value.trim().length > 0;
+}
+
+function isProduct(value: unknown): value is Product {
+    return value === "corporate" || value === "education" || value === "factory";
 }
 
 function isLocale(value: unknown): value is Locale {

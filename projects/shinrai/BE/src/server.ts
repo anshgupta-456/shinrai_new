@@ -7,11 +7,37 @@
  * will 401 — the secret is validated lazily per request, never silently
  * defaulted.
  */
+import { readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
 import { buildApp, BOOT_MARKER } from "./app.ts";
 import { moatBootSelfTest } from "./lib/moat.ts";
 import { wireGoogleExecutors } from "./lib/wireGoogleExecutors.ts";
 import { wireRecordExecutors } from "./lib/wireRecordExecutors.ts";
 import { startSyncLoop } from "./lib/google/sync.ts";
+
+/** Load `projects/shinrai/BE/.env` for local dev (gitignored; never commit secrets). */
+function loadLocalEnv(): void {
+    const path = join(process.cwd(), ".env");
+    if (!existsSync(path)) return;
+    for (const line of readFileSync(path, "utf8").split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith("#")) continue;
+        const eq = trimmed.indexOf("=");
+        if (eq < 0) continue;
+        const key = trimmed.slice(0, eq).trim();
+        if (!key || key in process.env) continue;
+        let val = trimmed.slice(eq + 1).trim();
+        if (
+            (val.startsWith('"') && val.endsWith('"')) ||
+            (val.startsWith("'") && val.endsWith("'"))
+        ) {
+            val = val.slice(1, -1);
+        }
+        process.env[key] = val;
+    }
+}
+
+loadLocalEnv();
 
 const PORT = Number(process.env.PORT) || 3051;
 

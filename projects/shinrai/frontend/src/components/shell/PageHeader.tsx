@@ -1,13 +1,9 @@
 /**
- * PageHeader — the shared page hero, ported 1:1 from the Homepage Presets
- * `app-shell.tsx` (`PageHeader`). Same classes, serif title, bg-japan wash and
- * shadow. Used by every route page so they all match the preset design.
- * In Next the bg-japan asset is served from /public (not an import).
+ * PageHeader — the shared page hero, ported from the Homepage Presets
+ * `app-shell.tsx` (`PageHeader`). Clean light card — no photo wash.
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
  */
 import type { ReactNode } from "react";
-
-const BG = "/bg-japan.jpg";
 
 export function PageHeader({
     eyebrow,

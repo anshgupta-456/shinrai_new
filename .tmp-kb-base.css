@@ -1,0 +1,6 @@
+@media (max-width: 1023px) {
+  .kb-aside-panel {
+    max-height: min(38vh, 320px);
+    overflow-y: auto;
+  }
+}

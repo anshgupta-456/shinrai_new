@@ -16,6 +16,7 @@
  * — nothing fabricated.
  */
 import { AssistantDock } from "@/components/dock/AssistantDock";
+import { CorporateFilesKB } from "@/components/files/CorporateFilesKB";
 import { FilesView, FILES_INTERNAL_KINDS } from "@/components/files/FilesView";
 import { FileViewer, displayName } from "@/components/files/FileViewer";
 import { PageHeader } from "@/components/shell/PageHeader";
@@ -154,8 +155,8 @@ function FilesPageInner() {
         router.push(productPath(product, "assistant"));
     };
 
-    /* ── selected: full-height two-pane (preserves FileViewer h-full scroll) ── */
-    if (selected) {
+    /* ── selected: full-height two-pane (Education/Factory; Corporate uses in-page drawer) ── */
+    if (selected && product !== "corporate") {
         return (
             <div className="flex h-full min-h-0 flex-col">
                 <div className="shrink-0 px-6 pt-6 lg:px-10">
@@ -186,6 +187,26 @@ function FilesPageInner() {
                             ? { label: messages.dockAskEducationFile, prompt: messages.dockAskEducationFilePrompt }
                             : { label: messages.dockAskFile, prompt: messages.dockAskFilePrompt },
                     ]}
+                />
+            </div>
+        );
+    }
+
+    /* ── Corporate Knowledge Base — single page scroll + in-page preview drawer ── */
+    if (product === "corporate") {
+        return (
+            <div className="kb-page relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
+                <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+                    <CorporateFilesKB initialFileId={fileParam} />
+                </div>
+                <AssistantDock
+                    page="files"
+                    context={
+                        fileParam
+                            ? `Browsing files (deep-link ${fileParam})`
+                            : "Corporate knowledge base — upload, search, and cite documents."
+                    }
+                    suggestions={[{ label: messages.dockAskFile, prompt: messages.dockAskFilePrompt }]}
                 />
             </div>
         );

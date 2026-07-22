@@ -51,7 +51,6 @@ import {
     Zap,
 } from "lucide-react";
 
-const BG = "/bg-japan.jpg";
 const INTERNAL_KINDS = new Set(["recording", "transcript", "minutes", "submission"]);
 const RECENT_SEARCH_KEY = "shinrai.corp-files.recent-searches";
 
