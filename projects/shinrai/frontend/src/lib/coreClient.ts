@@ -6,6 +6,21 @@ export type { AssistantSuggestion };
 
 const PRODUCT_HEADER = "x-shinrai-product";
 
+/** Resolved Core-BE origin for direct browser calls (ingest, factory poll). */
+function resolveApiBase(): string {
+    if (process.env.NEXT_PUBLIC_SHINRAI_API_BASE) {
+        return process.env.NEXT_PUBLIC_SHINRAI_API_BASE.replace(/\/+$/, "");
+    }
+    if (typeof window !== "undefined") {
+        const h = window.location.hostname;
+        if (h === "localhost" || h === "127.0.0.1") {
+            // Match next.config `CORE_API_PROXY_TARGET` default (local BE).
+            return "http://127.0.0.1:3051";
+        }
+    }
+    return "https://shinrai-api.shristyverse.com";
+}
+
 export interface ApiOptions {
     token: string;
     product: Product;
@@ -31,12 +46,9 @@ export async function switchProduct(
     token: string,
     product: Product,
 ): Promise<{ token: string; tenantId: string; product: Product }> {
-    let base = "https://shinrai-api.shristyverse.com";
-    if (typeof window !== "undefined") {
-        const h = window.location.hostname;
-        if (h === "localhost" || h === "127.0.0.1") base = "http://localhost:3001";
-    } else if (process.env.NEXT_PUBLIC_SHINRAI_API_BASE) {
-        base = process.env.NEXT_PUBLIC_SHINRAI_API_BASE;
+    let base = resolveApiBase();
+    if (typeof window === "undefined" && process.env.NEXT_PUBLIC_SHINRAI_API_BASE) {
+        base = process.env.NEXT_PUBLIC_SHINRAI_API_BASE.replace(/\/+$/, "");
     }
     const res = await fetch(`${base}/auth/switch-product`, {
         method: "POST",
@@ -201,7 +213,68 @@ export async function deleteFile(opts: ApiOptions, fileId: string): Promise<void
  *  hang up the FE proxy with ECONNRESET → opaque "500 Internal Server Error"). */
 export function agentApiBase(): string {
     if (typeof window === "undefined") return "";
-    return process.env.NEXT_PUBLIC_SHINRAI_API_BASE || "https://shinrai-api.shristyverse.com";
+    return resolveApiBase();
+}
+
+/** Lightweight probe — uses the same-origin /health rewrite in dev. */
+export async function pingHealth(): Promise<boolean> {
+    try {
+        const res = await fetch("/health", { cache: "no-store" });
+        return res.ok;
+    } catch {
+        return false;
+    }
+}
+
+export type IngestProgressResult = {
+    file: FileRow;
+    chunks_indexed: number;
+    processing?: boolean;
+    transcribing?: boolean;
+};
+
+/** XHR upload with progress — same contract as ingestFile (raw body + ?filename=&async=1). */
+export function ingestFileWithProgress(
+    opts: ApiOptions,
+    file: File,
+    onProgress: (pct: number) => void,
+    kind?: string,
+): Promise<IngestProgressResult> {
+    return new Promise((resolve, reject) => {
+        const q = new URLSearchParams({ filename: file.name, async: "1" });
+        if (kind) q.set("kind", kind);
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", `${agentApiBase()}/agent/ingest?${q}`);
+        xhr.setRequestHeader("Authorization", `Bearer ${opts.token}`);
+        xhr.setRequestHeader(PRODUCT_HEADER, opts.product);
+        xhr.upload.addEventListener("progress", (e) => {
+            if (e.lengthComputable && e.total > 0) {
+                onProgress(Math.min(100, Math.round((e.loaded / e.total) * 100)));
+            } else if (e.loaded > 0) {
+                onProgress(50);
+            }
+        });
+        xhr.addEventListener("load", () => {
+            if (xhr.status === 401) {
+                notifyUnauthorized();
+                reject(new Error("ingest 401"));
+                return;
+            }
+            if (xhr.status >= 200 && xhr.status < 300) {
+                try {
+                    onProgress(100);
+                    resolve(JSON.parse(xhr.responseText) as IngestProgressResult);
+                } catch {
+                    reject(new Error("ingest parse error"));
+                }
+                return;
+            }
+            reject(new Error(`ingest ${xhr.status}: ${String(xhr.responseText).slice(0, 160)}`));
+        });
+        xhr.addEventListener("error", () => reject(new Error("ingest network error")));
+        xhr.addEventListener("abort", () => reject(new Error("ingest aborted")));
+        xhr.send(file);
+    });
 }
 
 /** Factory sketch routes — always hit core-be directly (poll can run 7+ min). */

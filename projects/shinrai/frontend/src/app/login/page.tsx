@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/app-context";
+import { FontSizeControl } from "@/components/shell/FontSizeControl";
 import { languageName } from "@/lib/localeNames";
 import { productPath } from "@/lib/product-routes";
 import { PRODUCT_LOGO, type Product } from "@/lib/i18n";
@@ -131,6 +132,9 @@ export default function LoginPage() {
 
     return (
         <main className="washi relative flex min-h-screen items-center justify-center overflow-hidden p-6">
+            <div className="absolute right-4 top-4 z-10">
+                <FontSizeControl />
+            </div>
             {/* Ambient warm aura (per DESIGN-LANGUAGE) */}
             <div
                 className="pointer-events-none absolute inset-0 opacity-40"

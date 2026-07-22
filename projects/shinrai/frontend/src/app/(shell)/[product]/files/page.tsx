@@ -155,8 +155,8 @@ function FilesPageInner() {
         router.push(productPath(product, "assistant"));
     };
 
-    /* ── selected: full-height two-pane (preserves FileViewer h-full scroll) ── */
-    if (selected) {
+    /* ── selected: full-height two-pane (Education/Factory; Corporate uses in-page drawer) ── */
+    if (selected && product !== "corporate") {
         return (
             <div className="flex h-full min-h-0 flex-col">
                 <div className="shrink-0 px-6 pt-6 lg:px-10">
@@ -192,30 +192,16 @@ function FilesPageInner() {
         );
     }
 
-    /* ── Corporate = the v2 Knowledge Base: fixed viewport, only the list scrolls ── */
+    /* ── Corporate = premium Knowledge Base — one page scroll, drawer preview ── */
     if (product === "corporate") {
         return (
-            <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#f6f8fc] text-slate-800">
-                <div className="shrink-0 px-4 pt-5 sm:px-6 lg:px-10">
-                    <PageHeader
-                        eyebrow={`${messages.files} · 書類`}
-                        title={t("Knowledge Base", "ナレッジベース")}
-                        subtitle={subtitle}
-                        right={
-                            <div className="hidden shrink-0 flex-col items-end gap-0.5 text-right md:flex">
-                                <div className="text-[11px] uppercase tracking-[0.18em] text-slate-500">
-                                    {t("Indexed", "索引済み")}
-                                </div>
-                                <div className="font-serif text-3xl text-slate-900 tabular-nums">
-                                    {loading ? "—" : fileCount.toLocaleString()}
-                                </div>
-                                <div className="text-xs text-slate-500">{t("files", "ファイル")}</div>
-                            </div>
-                        }
-                    />
-                </div>
-                <div className="flex min-h-0 flex-1 flex-col px-4 pb-5 sm:px-6 lg:px-10">
-                    <CorporateFilesKB onSelect={setSelected} initialFileId={fileParam} />
+            <div className="kb-page relative h-full overflow-y-auto overflow-x-hidden bg-[#f6f8fc] text-slate-800">
+                <div className="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat opacity-[0.18]" style={{ backgroundImage: `url(${BG})` }} aria-hidden />
+                <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/60 via-white/40 to-white" aria-hidden />
+                <div className="pointer-events-none absolute -top-40 -left-32 h-96 w-96 rounded-full bg-sky-200/40 blur-3xl" aria-hidden />
+                <div className="pointer-events-none absolute top-1/3 -right-40 h-96 w-96 rounded-full bg-rose-200/30 blur-3xl" aria-hidden />
+                <div className="relative mx-auto w-full max-w-[1600px] px-4 pb-12 pt-5 sm:px-6 lg:px-10">
+                    <CorporateFilesKB initialFileId={fileParam} />
                 </div>
                 <AssistantDock
                     page="files"

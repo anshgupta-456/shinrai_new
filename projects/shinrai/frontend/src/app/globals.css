@@ -104,6 +104,9 @@
   --shell-topbar-h: 3.5rem;
   --shell-sidebar-w: 16rem; /* = Homepage Presets --sidebar-width */
   --shell-sidebar-w-mini: 4.5rem;
+
+  /* Accessibility text scale — rem-based UI follows html font-size. */
+  --text-scale: 1;
 }
 
 [data-theme="dark"] {
@@ -133,6 +136,10 @@
 html,
 body {
   height: 100%;
+}
+
+html {
+  font-size: calc(100% * var(--text-scale, 1));
 }
 
 body {
@@ -3725,7 +3732,7 @@ body {
     border-radius: 0.875rem;
     border: 2px dashed var(--line);
 
-    padding: 0.5rem 1rem;
+    padding: 0.25rem 1rem;
 
     text-align: center;
     cursor: pointer;
@@ -3835,7 +3842,7 @@ body {
   }
 
   .files-file-list {
-    /* overflow-y: auto; */
+    overflow-y: auto;
     flex: 1;
     margin: 0;
     padding: 0;
@@ -8000,6 +8007,160 @@ body {
       backdrop-filter: none;
       background: var(--surface);
     }
+  }
+}
+
+/* Corporate Knowledge Base — single page scroll; no nested scroll regions */
+.kb-page {
+  overscroll-behavior: contain;
+}
+
+/* Left file list — ~10–11 rows visible, then internal scroll (desktop) */
+.kb-file-list-scroll {
+  overscroll-behavior-y: auto;
+  scrollbar-gutter: stable;
+}
+
+@media (min-width: 1024px) {
+  .kb-file-list-scroll {
+    max-height: calc(var(--kb-file-row-h, 88px) * var(--kb-file-list-visible-rows, 10.5) + 1rem);
+    overflow-y: auto;
+  }
+}
+
+.kb-aside-rail {
+  overflow: visible;
+}
+
+.kb-toolbar-sticky {
+  transition: box-shadow var(--duration-fast) var(--ease-out-soft);
+}
+
+.kb-stat-card {
+  transition:
+    transform var(--duration-fast) var(--ease-out-soft),
+    box-shadow var(--duration-fast) var(--ease-out-soft);
+}
+
+.kb-stat-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-2);
+}
+
+.kb-status-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 9999px;
+  border-width: 1px;
+  padding: 0.125rem 0.5rem;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.kb-badge-indexed {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.kb-badge-processing {
+  border-color: #bae6fd;
+  background: #f0f9ff;
+  color: #075985;
+}
+
+.kb-badge-failed {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.kb-badge-queued {
+  border-color: #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+}
+
+.kb-hero-compact {
+  min-height: auto;
+}
+
+.kb-upload-zone.kb-upload-drag {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, white);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent),
+    0 8px 32px -12px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.kb-file-row {
+  transition:
+    transform var(--duration-fast) var(--ease-out-soft),
+    box-shadow var(--duration-fast) var(--ease-out-soft),
+    border-color var(--duration-fast) var(--ease-out-soft),
+    background var(--duration-fast) var(--ease-out-soft);
+}
+
+.kb-file-row:hover,
+.kb-file-row:focus-within {
+  transform: translateY(-1px) scale(1.002);
+}
+
+.kb-list-enter {
+  animation: kb-list-enter var(--duration-base) var(--ease-out-soft) both;
+}
+
+@keyframes kb-list-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.kb-progress-indeterminate {
+  animation: kb-progress-indeterminate 1.6s ease-in-out infinite;
+  background-size: 200% 100%;
+}
+
+@keyframes kb-progress-indeterminate {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
+.kb-page-header section {
+  margin-bottom: 0.75rem;
+  padding: 1rem 1.25rem;
+}
+
+.kb-page-header h1 {
+  font-size: clamp(1.35rem, 2vw, 1.75rem);
+}
+
+@media (max-width: 1023px) {
+  .kb-aside-panel {
+    overflow: visible;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kb-file-row:hover,
+  .kb-file-row:focus-within {
+    transform: none;
+  }
+
+  .kb-list-enter,
+  .kb-progress-indeterminate {
+    animation: none;
   }
 }
 
