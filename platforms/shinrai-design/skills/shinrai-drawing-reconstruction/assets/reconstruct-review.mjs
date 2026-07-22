@@ -395,6 +395,14 @@ export function typedGrammarViolations(analysis, pageCount) {
   return violations.slice(0, 40);
 }
 
+export function requireTypedAnalysis(analysis, pageCount) {
+  const violations = typedGrammarViolations(analysis, pageCount);
+  if (violations.length > 0) {
+    fail(`Factory genius exhausted typed CAD grammar correction: ${violations.join(" | ")}`);
+  }
+  return analysis;
+}
+
 export function reportedIssueCount(analysis) {
   const pages = Array.isArray(analysis?.pages) ? analysis.pages : [];
   let count = 0;
@@ -486,9 +494,9 @@ async function analyzeAllPages(sourceName, staged, locale) {
       continue;
     }
     analysis = normalizeAnalysisGrammar(attemptAnalysis);
-    if (attempt === maxAttempts) break;
     const violations = typedGrammarViolations(analysis, staged.names.length);
     if (violations.length > 0) {
+      if (attempt === maxAttempts) requireTypedAnalysis(analysis, staged.names.length);
       process.stderr.write(`[shinrai-review-reconstruction] attempt ${attempt}: ${violations.length} typed-grammar violation(s); requesting format correction\n`);
       messages.push({ role: "assistant", content: answer.slice(0, 200_000) });
       messages.push({ role: "user", content: grammarCorrectionMessage(violations) });

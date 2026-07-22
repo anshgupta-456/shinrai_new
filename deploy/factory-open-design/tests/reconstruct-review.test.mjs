@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { analysisPrompt, buildAnalysisRequest, buildArtifacts, inspectImageBytes, normalizeAnalysisGrammar, pageOutputPath, parseAnalysisJson, readGuardedPage, reportedIssueCount, typedGrammarViolations } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
+import { analysisPrompt, buildAnalysisRequest, buildArtifacts, inspectImageBytes, normalizeAnalysisGrammar, pageOutputPath, parseAnalysisJson, readGuardedPage, reportedIssueCount, requireTypedAnalysis, typedGrammarViolations } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
 
 const ONE_PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -194,6 +194,11 @@ test("detects typed-grammar violations for bounded format-only self-correction",
   }, 1);
   assert.equal(inventedReference.length, 1);
   assert.match(inventedReference[0], /not one complete typed clause/u);
+  assert.throws(
+    () => requireTypedAnalysis({ pages: [{ page: 1, requirements: [{ label: "thickness", verbatim: "t6", normalized: "6 mm" }] }] }, 1),
+    /exhausted typed CAD grammar correction.*thickness/u,
+  );
+  assert.equal(requireTypedAnalysis({ pages: [typedPage] }, 1).pages[0], typedPage);
 });
 
 test("normalizes flat-plate hole face tokens and detects grammar defects", () => {
