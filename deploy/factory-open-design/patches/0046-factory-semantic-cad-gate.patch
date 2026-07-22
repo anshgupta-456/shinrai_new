@@ -3571,7 +3571,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..dd440c1a8821775a68f373dbd02428a5998ff07f
 --- /dev/null
 +++ b/apps/daemon/tests/factory-cad-integrity-bootstrap.test.ts
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,141 @@
 +import { closeSync, openSync } from 'node:fs';
 +import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 +import os from 'node:os';
@@ -3593,12 +3593,18 @@ index 0000000000000000000000000000000000000000..dd440c1a8821775a68f373dbd02428a5
 +      '--import', bootstrapUrl,
 +      '--input-type=module',
 +      '--eval', `
-+        import { fstatSync } from 'node:fs';
++        import { fstatSync, readdirSync, statSync } from 'node:fs';
 +        import assert from 'node:assert/strict';
 +        for (const name of ['FACTORY_CAD_ARTIFACT_HMAC_KEY_FD', 'FACTORY_CAD_ARTIFACT_HMAC_KEY_FILE', 'FACTORY_CAD_ARTIFACT_HMAC_KEY']) {
 +          assert.equal(process.env[name], undefined, name + ' leaked before server import');
 +        }
-+        assert.throws(() => fstatSync(3), undefined, 'descriptor 3 remained open before server import');
++        const authority = statSync(${JSON.stringify(keyPath)}, { bigint: true });
++        for (const descriptor of readdirSync('/proc/self/fd')) {
++          let open;
++          try { open = fstatSync(Number(descriptor), { bigint: true }); } catch { continue; }
++          assert.notEqual(`\${open.dev}:\${open.ino}`, `\${authority.dev}:\${authority.ino}`,
++            'consumed authority remained reachable through an open descriptor');
++        }
 +        await import(${JSON.stringify(serverUrl)});
 +        const bootstrap = await import(${JSON.stringify(bootstrapUrl)});
 +        const secret = bootstrap.takeFactoryCadArtifactIntegritySecret();
