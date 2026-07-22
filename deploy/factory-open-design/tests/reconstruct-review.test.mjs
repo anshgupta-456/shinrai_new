@@ -169,6 +169,17 @@ test("detects typed-grammar violations for bounded format-only self-correction",
   assert.equal(untyped.length, 2);
   assert.match(untyped[0], /"thickness".*not one complete typed clause/u);
   assert.match(untyped[1], /"hole pattern"/u);
+  const placeholders = typedGrammarViolations({
+    pages: [{ page: 1, requirements: [], decisions: ["unresolved operator decision"], conflicts: ["string"] }],
+    unresolvedDecisions: ["Unresolved operator decision"],
+  }, 1);
+  assert.equal(placeholders.length, 3);
+  for (const violation of placeholders) assert.match(violation, /placeholder text copied from the schema example/u);
+  const inventedReference = typedGrammarViolations({
+    pages: [{ page: 1, requirements: [{ label: "dimension", verbatim: "58", normalized: "dim(height_between_holes)=58 mm" }] }],
+  }, 1);
+  assert.equal(inventedReference.length, 1);
+  assert.match(inventedReference[0], /not one complete typed clause/u);
 });
 
 test("rejects missing, duplicate, or invalid page evidence", () => {
