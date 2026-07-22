@@ -104,6 +104,9 @@
   --shell-topbar-h: 3.5rem;
   --shell-sidebar-w: 16rem; /* = Homepage Presets --sidebar-width */
   --shell-sidebar-w-mini: 4.5rem;
+
+  /* Accessibility text scale — rem-based UI follows html font-size. */
+  --text-scale: 1;
 }
 
 [data-theme="dark"] {
@@ -133,6 +136,10 @@
 html,
 body {
   height: 100%;
+}
+
+html {
+  font-size: calc(100% * var(--text-scale, 1));
 }
 
 body {
