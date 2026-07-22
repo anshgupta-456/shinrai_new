@@ -20,6 +20,8 @@ KEY_TOOL="$REPO/ops/ws-factory-cad-artifact-key.sh"
 CAD_VERIFIER="$REPO/ops/lib/verify-factory-cad-backup.mjs"
 ORPHAN_TOOL="$REPO/deploy/factory-open-design/mail-intake/orphan_maintenance.py"
 TEST_MODE="${SHINRAI_FACTORY_BACKUP_TEST_MODE:-0}"
+ACTIVE_RUN_DRAIN_SECONDS="${SHINRAI_FACTORY_BACKUP_ACTIVE_RUN_DRAIN_SECONDS:-1800}"
+ACTIVE_RUN_POLL_SECONDS="${SHINRAI_FACTORY_BACKUP_ACTIVE_RUN_POLL_SECONDS:-10}"
 
 log() { printf '[factory-open-design-backup] %s\n' "$*"; }
 die() { log "ERROR: $*" >&2; exit 1; }
@@ -34,6 +36,8 @@ if [[ "$TEST_MODE" != "1" && "$(id -u)" -ne 0 ]]; then
     FACTORY_GBRAIN_CONTAINER="$GBRAIN_CONTAINER" FACTORY_GBRAIN_VOLUME="$GBRAIN_VOLUME" \
     FACTORY_OPEN_DESIGN_BACKUP_DIR="$STAGE_DIR" \
     FACTORY_OPEN_DESIGN_ENV="$ENV_FILE" \
+    SHINRAI_FACTORY_BACKUP_ACTIVE_RUN_DRAIN_SECONDS="$ACTIVE_RUN_DRAIN_SECONDS" \
+    SHINRAI_FACTORY_BACKUP_ACTIVE_RUN_POLL_SECONDS="$ACTIVE_RUN_POLL_SECONDS" \
     "$0" "$@"
 fi
 
@@ -41,6 +45,12 @@ for command_name in docker tar sqlite3 sha256sum node find stat flock realpath s
   command -v "$command_name" >/dev/null 2>&1 || die "missing command: $command_name"
 done
 [[ "$#" -eq 0 ]] || die "usage: $0"
+[[ "$ACTIVE_RUN_DRAIN_SECONDS" =~ ^[1-9][0-9]*$ ]] || \
+  die "active-run drain window must be a positive integer"
+[[ "$ACTIVE_RUN_POLL_SECONDS" =~ ^[1-9][0-9]*$ ]] || \
+  die "active-run poll interval must be a positive integer"
+[[ "$ACTIVE_RUN_POLL_SECONDS" -le "$ACTIVE_RUN_DRAIN_SECONDS" ]] || \
+  die "active-run poll interval cannot exceed the drain window"
 [[ -f "$ORPHAN_TOOL" && ! -L "$ORPHAN_TOOL" ]] || die "missing or unsafe orphan maintenance utility"
 [[ -f "$CAD_VERIFIER" && ! -L "$CAD_VERIFIER" ]] || die "missing or unsafe CAD recovery verifier"
 
@@ -189,6 +199,61 @@ fi
 chmod 0600 "$LOCK_FILE"
 exec 9>>"$LOCK_FILE"
 flock -n 9 || die "another Factory backup is already running"
+
+active_factory_run_count() {
+  local running
+  running="$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || printf 'false')"
+  if [[ "$running" != "true" ]]; then
+    printf '0'
+    return 0
+  fi
+  docker exec --user 1001:1001 "$CONTAINER" node -e '
+    const token = String(process.env.OD_API_TOKEN || "").trim();
+    if (!token) process.exit(2);
+    fetch("http://127.0.0.1:7456/api/runs?status=active", {
+      headers: { authorization: `Bearer ${token}` },
+    }).then(async (response) => {
+      if (!response.ok) process.exit(3);
+      const payload = await response.json();
+      if (!payload || !Array.isArray(payload.runs)) process.exit(4);
+      process.stdout.write(String(payload.runs.length));
+    }).catch(() => process.exit(5));
+  '
+}
+
+wait_for_active_factory_runs() {
+  local active elapsed=0 sleep_for
+  while true; do
+    if ! active="$(active_factory_run_count)"; then
+      die "cannot verify the active Factory run boundary; refusing to stop the service"
+    fi
+    [[ "$active" =~ ^[0-9]+$ ]] || \
+      die "active Factory run boundary returned an invalid count"
+    if [[ "$active" -eq 0 ]]; then
+      [[ "$elapsed" -eq 0 ]] || log "active Factory runs drained after ${elapsed}s; continuing consistent backup"
+      return 0
+    fi
+    if [[ "$elapsed" -ge "$ACTIVE_RUN_DRAIN_SECONDS" ]]; then
+      die "active Factory runs did not drain within ${ACTIVE_RUN_DRAIN_SECONDS}s; refusing to interrupt them"
+    fi
+    if [[ "$elapsed" -eq 0 || $((elapsed % 60)) -eq 0 ]]; then
+      log "waiting for $active active Factory run(s) before consistent backup (${elapsed}s elapsed)"
+    fi
+    sleep_for="$ACTIVE_RUN_POLL_SECONDS"
+    if [[ $((elapsed + sleep_for)) -gt "$ACTIVE_RUN_DRAIN_SECONDS" ]]; then
+      sleep_for=$((ACTIVE_RUN_DRAIN_SECONDS - elapsed))
+    fi
+    sleep "$sleep_for"
+    elapsed=$((elapsed + sleep_for))
+  done
+}
+
+# The data volume contains live SQLite state. A consistent snapshot still
+# requires a short service stop, but user work owns priority: wait for every
+# admitted agent run to become terminal, or fail the backup without signalling
+# the application. The next timer/deploy attempt can safely retry.
+wait_for_active_factory_runs
+
 work_dir="$(mktemp -d "$STAGE_DIR/.snapshot.XXXXXX")"
 generation_work=""
 published=0

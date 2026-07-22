@@ -226,6 +226,13 @@ test("standalone recovery contract captures authority and CAD store without muta
   assert.match(source, /docker run --rm[\s\S]*--user "\$mail_uid:\$mail_gid"[\s\S]*--network none[\s\S]*--read-only[\s\S]*--cap-drop ALL[\s\S]*--security-opt no-new-privileges:true[\s\S]*--volume "\$copy_dir\/mail-intake:\/data"[\s\S]*"\$mail_snapshot_image"[\s\S]*--snapshot-copy/u);
   assert.match(deploySource, /"\$BACKUP_SCRIPT"\s+"\$RESTORE_DRILL_SCRIPT"/u);
   assert.match(source, /standalone Factory recovery boundary is partial: found \$present_volume_count of/u);
+  assert.match(source, /api\/runs\?status=active/u);
+  assert.match(source, /active Factory runs did not drain within/u);
+  assert.match(source, /cannot verify the active Factory run boundary; refusing to stop the service/u);
+  assert.ok(
+    source.indexOf("wait_for_active_factory_runs") < source.indexOf('stop_if_running "$CONTAINER"'),
+    "active runs must drain before the Factory application is stopped",
+  );
 });
 
 test("standalone backup no-ops only for an all-absent four-volume boundary and fails on partial state", async (t) => {
