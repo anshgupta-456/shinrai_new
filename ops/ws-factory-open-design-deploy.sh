@@ -1149,30 +1149,35 @@ requirements = [
         "disposition": "modeled",
         "geometryRefs": ["outer.width"],
         "corroboratesRequirementId": None,
+        "sourceSemantic": {"sourceSha256": "3" * 64, "geometryBinding": "required"},
     },
     {
         "requirementId": "req-width-check",
         "disposition": "modeled",
         "geometryRefs": ["outer.width"],
         "corroboratesRequirementId": "req-width",
+        "sourceSemantic": {"sourceSha256": "4" * 64, "geometryBinding": "required"},
     },
     {
         "requirementId": "req-height",
         "disposition": "modeled",
         "geometryRefs": ["outer.height"],
         "corroboratesRequirementId": None,
+        "sourceSemantic": {"sourceSha256": "5" * 64, "geometryBinding": "required"},
     },
     {
         "requirementId": "req-depth",
         "disposition": "modeled",
         "geometryRefs": ["depth"],
         "corroboratesRequirementId": None,
+        "sourceSemantic": {"sourceSha256": "6" * 64, "geometryBinding": "required"},
     },
     {
         "requirementId": "req-holes",
         "disposition": "modeled",
         "geometryRefs": ["hole:hole-left", "hole:hole-upper", "hole:hole-right"],
         "corroboratesRequirementId": None,
+        "sourceSemantic": {"sourceSha256": "7" * 64, "geometryBinding": "required"},
     },
 ]
 assertions = [
