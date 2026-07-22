@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { analysisPrompt, buildArtifacts, inspectImageBytes, pageOutputPath, parseAnalysisJson, readGuardedPage, reportedIssueCount, typedGrammarViolations } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
+import { analysisPrompt, buildArtifacts, inspectImageBytes, normalizeAnalysisGrammar, pageOutputPath, parseAnalysisJson, readGuardedPage, reportedIssueCount, typedGrammarViolations } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
 
 const ONE_PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -180,6 +180,27 @@ test("detects typed-grammar violations for bounded format-only self-correction",
   }, 1);
   assert.equal(inventedReference.length, 1);
   assert.match(inventedReference[0], /not one complete typed clause/u);
+});
+
+test("normalizes flat-plate hole face tokens and detects grammar defects", () => {
+  const analysis = normalizeAnalysisGrammar({
+    pages: [{
+      page: 1,
+      requirements: [
+        { label: "hole pattern", normalized: "face=top; count=2; diameter=2.2; centers=[(4,7),(13.5,7)]" },
+        { label: "part", normalized: "2-M2.2" },
+        { label: "pitch", normalized: "dim(outer.height)=58 mm" },
+        { label: "plate height", normalized: "dim(outer.height)=72 mm" },
+      ],
+      decisions: ["unresolved operator decision"],
+    }],
+  });
+  assert.match(analysis.pages[0].requirements[0].normalized, /face=unspecified/u);
+  assert.equal(analysis.pages[0].decisions.length, 0);
+  const violations = typedGrammarViolations(analysis, 1);
+  assert.ok(violations.some((item) => /hole-count notation/u.test(item)));
+  assert.ok(violations.some((item) => /hole pitch or spacing as dim/u.test(item)));
+  assert.ok(violations.some((item) => /conflicting dim\(outer\.height\)/u.test(item)));
 });
 
 test("counts reported conflicts and decisions for the bounded evidence recheck", () => {
