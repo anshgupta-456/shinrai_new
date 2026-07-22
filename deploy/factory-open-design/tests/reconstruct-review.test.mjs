@@ -70,6 +70,17 @@ test("parses genius JSON and builds ordered evidence artifacts", () => {
   assert.deepEqual(artifacts.review.decisions, ["Page 2: 穴数を確認"]);
 });
 
+test("binds and validates the intake source contract on the review record", () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+  const analysis = { title: "drawing", pages: [{ page: 1, summary: "main view", requirements: [], conflicts: [], decisions: [] }] };
+  const contract = { projectPath: "01-source/drawings/drawing.pdf", sha256: `sha256:${"c".repeat(64)}`, size: 12345 };
+  const artifacts = buildArtifacts({ analysis, sourceName: "drawing.pdf", stem: "drawing", locale: "en", pageNames: ["page-001.png"], modelArtifactDigest: digest, sourceContract: contract });
+  assert.deepEqual(artifacts.review.sourceContract, contract);
+  assert.throws(() => buildArtifacts({ analysis, sourceName: "drawing.pdf", stem: "drawing", locale: "en", pageNames: ["page-001.png"], sourceContract: { ...contract, projectPath: "/etc/passwd" } }), /source contract is invalid/u);
+  assert.throws(() => buildArtifacts({ analysis, sourceName: "drawing.pdf", stem: "drawing", locale: "en", pageNames: ["page-001.png"], sourceContract: { ...contract, projectPath: "../escape.pdf" } }), /source contract is invalid/u);
+  assert.throws(() => buildArtifacts({ analysis, sourceName: "drawing.pdf", stem: "drawing", locale: "en", pageNames: ["page-001.png"], sourceContract: { ...contract, sha256: "bad" } }), /source contract is invalid/u);
+});
+
 test("records page hashes, dimensions, and the immutable model contract", () => {
   const digest = `sha256:${"a".repeat(64)}`;
   const analysis = { title: "drawing", pages: [{ page: 1, summary: "主図", requirements: [], conflicts: [], decisions: [] }] };
