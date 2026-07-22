@@ -18,14 +18,12 @@
  * indistinguishable from a missing id (404-as-separation; we NEVER confirm
  * existence across the wall).
  */
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { randomBytes, createHash } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readSync } from "node:fs";
+import { dirname, isAbsolute } from "node:path";
 import bcrypt from "bcryptjs";
 import Database from "better-sqlite3";
-import type { Product } from "../lib/product.ts";
-import { perUserTenant } from "../lib/tenancy.ts";
-import { factoryDbPath } from "../lib/dbPaths.ts";
-import { ensureFactoryCaseSchema } from "../lib/factoryCaseSchema.ts";
+import { isProduct, type Product } from "../lib/product.ts";
 import type {
     ApprovalDraftInsert,
     ChatSummaryRow,
@@ -65,6 +63,85 @@ import type {
 } from "../types/shinraiDb.d.ts";
 
 const DEFAULT_DB_PATH = "./.dev-data/shinrai.db";
+const OPERATOR_BOOTSTRAP_EMAIL_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_EMAIL";
+const OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV = "SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE";
+// Demo operator access is intentionally limited to the deployed allowlist.
+// Keep this aligned with ops/lib/ws-product-env.sh.
+const OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH = 11;
+const OPERATOR_BOOTSTRAP_MAX_PASSWORD_LENGTH = 256;
+const OPERATOR_BOOTSTRAP_MAX_PATH_LENGTH = 4096;
+const PASSWORD_AUTH_BOUNDARY_MIGRATION = "2026-07-disable-pre-boundary-password-principals-v1";
+
+// Fixed noncredential hash used to make unknown-user login perform the same
+// bcrypt work as a known-user login. It contains no deployable password.
+const DUMMY_PASSWORD_HASH = "$2a$10$4p8.s9fSbqyHFwFzFsr2au4coIJyH9n61qCJ7IlVTFqvdep0HAOKy";
+
+function disabledPasswordHash(): string {
+    return bcrypt.hashSync(randomBytes(32).toString("base64url"), 10);
+}
+
+function normalizeOperatorEmail(raw: string): string {
+    const email = raw.trim().toLowerCase();
+    if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_EMAIL_ENV} must be a valid email address`);
+    }
+    return email;
+}
+
+function operatorUserId(email: string): string {
+    return `operator-${createHash("sha256").update(email).digest("hex").slice(0, 24)}`;
+}
+
+function readOperatorBootstrapPassword(path: string): string {
+    if (!isAbsolute(path) || path.length > OPERATOR_BOOTSTRAP_MAX_PATH_LENGTH || path.includes("\0")) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must be a bounded absolute path`);
+    }
+
+    const before = lstatSync(path);
+    if (before.isSymbolicLink() || !before.isFile()) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must name a regular non-symlink file`);
+    }
+    if ((before.mode & 0o777) !== 0o600) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} mode must be exactly 0600`);
+    }
+    if (before.size === 0) {
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must not be empty`);
+    }
+    if (before.size > OPERATOR_BOOTSTRAP_MAX_PASSWORD_LENGTH) {
+        throw new Error(
+            `${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must be at most ${OPERATOR_BOOTSTRAP_MAX_PASSWORD_LENGTH} bytes`,
+        );
+    }
+
+    let descriptor: number | null = null;
+    try {
+        descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+        const opened = fstatSync(descriptor);
+        if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || opened.size !== before.size) {
+            throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} changed during validation`);
+        }
+        const bytes = Buffer.alloc(opened.size);
+        const bytesRead = readSync(descriptor, bytes, 0, bytes.length, 0);
+        if (bytesRead !== bytes.length) {
+            throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} could not be read completely`);
+        }
+        const password = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+        if (password.length < OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH) {
+            throw new Error(
+                `${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must contain at least ${OPERATOR_BOOTSTRAP_MIN_PASSWORD_LENGTH} characters`,
+            );
+        }
+        if (!/^[!-~]+$/.test(password)) {
+            throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must contain printable ASCII without whitespace`);
+        }
+        return password;
+    } catch (error) {
+        if (error instanceof Error) throw error;
+        throw new Error(`${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} could not be read`);
+    } finally {
+        if (descriptor !== null) closeSync(descriptor);
+    }
+}
 
 /** Resolve the DB file path from env (verify-state: read the live env, no bake). */
 function dbPath(): string {
@@ -306,14 +383,16 @@ function ensureSchema(db: Database.Database): void {
     }
 
     // Global identity layer (users + cross-ns memberships). Not inside any Handle.
-    // Password hashes are bcryptjs cost-10 (demo). Real GA will layer OIDC/SAML on top.
+    // Operator password hashes are bcryptjs cost-10. OIDC/SAML can layer on top.
     db.exec(`
         CREATE TABLE IF NOT EXISTS users (
             user_id        TEXT PRIMARY KEY,
             email          TEXT UNIQUE NOT NULL,
             password_hash  TEXT NOT NULL,
             display_name   TEXT NOT NULL DEFAULT '',
-            created_at     TEXT NOT NULL
+            created_at     TEXT NOT NULL,
+            auth_version   INTEGER NOT NULL DEFAULT 1,
+            password_disabled INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS user_tenants (
             user_id    TEXT NOT NULL,
@@ -322,6 +401,15 @@ function ensureSchema(db: Database.Database): void {
             role       TEXT NOT NULL DEFAULT 'member',
             created_at TEXT NOT NULL,
             PRIMARY KEY (user_id, tenant_id, product)
+        );
+        CREATE TABLE IF NOT EXISTS auth_boundary_migrations (
+            migration_id TEXT PRIMARY KEY,
+            applied_at   TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS operator_principal (
+            singleton_id INTEGER PRIMARY KEY CHECK (singleton_id = 1),
+            user_id      TEXT NOT NULL,
+            activated_at TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS agent_artifacts (
@@ -375,6 +463,15 @@ function ensureSchema(db: Database.Database): void {
             PRIMARY KEY (tenant_id, product, run_id, seq)
         );
     `);
+    const userColumns = new Set(
+        (db.prepare(`PRAGMA table_info(users)`).all() as Array<{ name: string }>).map((column) => column.name),
+    );
+    if (!userColumns.has("auth_version")) {
+        db.exec(`ALTER TABLE users ADD COLUMN auth_version INTEGER NOT NULL DEFAULT 1`);
+    }
+    if (!userColumns.has("password_disabled")) {
+        db.exec(`ALTER TABLE users ADD COLUMN password_disabled INTEGER NOT NULL DEFAULT 0`);
+    }
 }
 
 /**
@@ -1427,10 +1524,8 @@ class Handle implements ShinraiHandle {
 /** The concrete DB façade. */
 class ShinraiDatabase implements ShinraiDB {
     private readonly db: Database.Database;
-    private readonly plane: "core" | "factory";
 
-    constructor(path: string, plane: "core" | "factory" = "core") {
-        this.plane = plane;
+    constructor(path: string) {
         if (path !== ":memory:") {
             mkdirSync(dirname(path), { recursive: true });
         }
@@ -1442,18 +1537,9 @@ class ShinraiDatabase implements ShinraiDB {
         // if a second reader/WAL checkpoint ever contends.
         this.db.pragma("busy_timeout = 5000");
         ensureSchema(this.db);
-        if (plane === "factory") {
-            ensureFactoryCaseSchema(this.db);
-        }
-        // Exhibition/demo: always seed the single demo principal (idempotent).
-        // Login is gated by SHINRAI_DEMO_ONLY_AUTH when set; memberships cover all SKUs.
-        if (plane === "core") {
-            this.ensureDemoUser();
-        }
-        // Legacy: dev-login flag kept for ops escape hatch only (tenant-only tokens).
-        if (process.env.SHINRAI_ALLOW_DEV_LOGIN === "1" && this.plane === "core") {
-            // ensureDemoUser already ran above.
-        }
+        // Apply the one-time public-password revocation and provision exactly
+        // one durable operator principal in one startup transaction.
+        this.provisionOperatorBootstrap();
         // DURABLE-RUN lifecycle hygiene at boot (the adversarial-review must-fixes):
         // (1) reap orphaned 'active' runs — on a fresh boot the BE owns no in-process
         //     run, so any 'active' row is a zombie from a prior crash/restart (the
@@ -1504,20 +1590,31 @@ class ShinraiDatabase implements ShinraiDB {
             .run(cutoff);
     }
 
+    /**
+     * Product columns predate the two-SKU Core boundary and can contain stale
+     * rows injected by older deployments. Enumeration is a read boundary: omit
+     * invalid rows without mutating them, so repeated calls are idempotent and
+     * valid rows remain available while operators can quarantine the database.
+     */
+    private coreProductRows<T extends { product: unknown }>(rows: readonly T[]): Array<T & { product: Product }> {
+        return rows.filter((row): row is T & { product: Product } => isProduct(row.product));
+    }
+
     listGoogleAccountNamespaces(): { tenant_id: string; product: Product }[] {
         // BE-internal sync enumeration: ns KEYS only, never row data — the
-        // poller opens a proper ns handle per pair for everything else.
-        return this.db
+        // poller opens a proper ns handle per pair for everything else. Never
+        // cast stale database values back into the Core Product union.
+        return this.coreProductRows(this.db
             .prepare(`SELECT tenant_id, product FROM google_accounts ORDER BY tenant_id, product`)
-            .all() as { tenant_id: string; product: Product }[];
+            .all() as Array<{ tenant_id: string; product: unknown }>);
     }
 
     listImapAccountNamespaces(): { tenant_id: string; product: Product }[] {
         // BE-internal sync enumeration: ns KEYS only, never row data — the
         // poller opens a proper ns handle per pair for everything else.
-        return this.db
+        return this.coreProductRows(this.db
             .prepare(`SELECT tenant_id, product FROM imap_accounts ORDER BY tenant_id, product`)
-            .all() as { tenant_id: string; product: Product }[];
+            .all() as Array<{ tenant_id: string; product: unknown }>);
     }
 
     open(tenantId: string, product: Product): ShinraiHandle {
@@ -1527,13 +1624,7 @@ class ShinraiDatabase implements ShinraiDB {
         if (typeof tenantId !== "string" || tenantId.length === 0) {
             throw new Error("ShinraiDB.open: tenantId must be a non-empty string (fail-closed)");
         }
-        if (this.plane === "core" && product === "factory") {
-            throw new Error("ShinraiDB: factory namespaces must use getFactoryDb() (fail-closed)");
-        }
-        if (this.plane === "factory" && product !== "factory") {
-            throw new Error(`ShinraiDB factory plane refuses product ${JSON.stringify(product)} (fail-closed)`);
-        }
-        if (product !== "corporate" && product !== "education" && product !== "factory") {
+        if (product !== "corporate" && product !== "education") {
             throw new Error(`ShinraiDB.open: invalid product ${JSON.stringify(product)} (fail-closed)`);
         }
         return new Handle(this.db, tenantId, product);
@@ -1544,35 +1635,138 @@ class ShinraiDatabase implements ShinraiDB {
     }
 
     // ── identity (global, above any ns) ────────────────────────────────────────
-    ensureDemoUser(): void {
+    /**
+     * Provision the sole password-auth bootstrap principal from operator-only
+     * email/path values. Both are required together; absent values mean no
+     * account creation. Email handoff accepts only a new principal, atomically
+     * revokes every prior enabled principal, and never re-enables a retired
+     * pre-boundary account. Only a real password change advances auth_version.
+     */
+    provisionOperatorBootstrap(): void {
+        const rawEmail = process.env[OPERATOR_BOOTSTRAP_EMAIL_ENV] ?? "";
+        const rawPasswordFile = process.env[OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV] ?? "";
+        const hasEmail = rawEmail.trim().length > 0;
+        const hasPasswordFile = rawPasswordFile.trim().length > 0;
+        if (hasEmail !== hasPasswordFile) {
+            throw new Error(
+                `${OPERATOR_BOOTSTRAP_EMAIL_ENV} and ${OPERATOR_BOOTSTRAP_PASSWORD_FILE_ENV} must be set together`,
+            );
+        }
+
+        // Validate the complete operator contract before mutating the durable
+        // migration marker, so a bad secret cannot leave a half-applied boundary.
+        const email = hasEmail ? normalizeOperatorEmail(rawEmail) : null;
+        const rawPassword = hasPasswordFile ? readOperatorBootstrapPassword(rawPasswordFile) : null;
         const now = new Date().toISOString();
-        const demoUserId = "demo-user-0001";
-        const demoEmail = "user@shinrai.shristyverse.com";
-        // Precomputed bcryptjs cost-10 hash of "password123" (see ops or one-off compute).
-        const demoHash = "$2b$10$HHae6TtjH.cWfVDsTook/e4YDTpPtDjeM5L3ucCeIQmUpxc3G6nFy";
-        const demoName = "Demo User";
+        const revokedHash = disabledPasswordHash();
+        const provision = this.db.transaction(() => {
+            const migrationApplied = Boolean(this.db
+                .prepare(`SELECT 1 FROM auth_boundary_migrations WHERE migration_id = ?`)
+                .get(PASSWORD_AUTH_BOUNDARY_MIGRATION));
+            if (!migrationApplied) {
+                this.db
+                    .prepare(
+                        `UPDATE users
+                         SET password_hash = ?, password_disabled = 1, auth_version = auth_version + 1
+                         WHERE password_disabled = 0`,
+                    )
+                    .run(revokedHash);
+                this.db
+                    .prepare(`INSERT INTO auth_boundary_migrations (migration_id, applied_at) VALUES (?, ?)`)
+                    .run(PASSWORD_AUTH_BOUNDARY_MIGRATION, now);
+            }
 
-        this.db
-            .prepare(
-                `INSERT OR IGNORE INTO users (user_id, email, password_hash, display_name, created_at)
-                 VALUES (?, ?, ?, ?, ?)`,
-            )
-            .run(demoUserId, demoEmail, demoHash, demoName, now);
+            if (email === null || rawPassword === null) return;
 
-        // Grant membership to both demo tenants for the public demo experience.
-        const tenants: Array<[string, Product]> = [
-            ["tenant-corp-0001", "corporate"],
-            ["tenant-edu-0001", "education"],
-            [perUserTenant(demoEmail, "factory"), "factory"],
-        ];
-        for (const [tid, prd] of tenants) {
+            const state = this.db
+                .prepare(`SELECT user_id FROM operator_principal WHERE singleton_id = 1`)
+                .get() as { user_id: string } | undefined;
+            let existing = this.getUserByEmail(email);
+            if (state) {
+                const active = this.getUserById(state.user_id);
+                if (!active) {
+                    throw new Error("operator principal state references a missing user (fail-closed)");
+                }
+                if (existing && existing.user_id !== active.user_id) {
+                    throw new Error(
+                        `${OPERATOR_BOOTSTRAP_EMAIL_ENV} handoff target already exists; refusing to re-enable a retired principal`,
+                    );
+                }
+            } else if (migrationApplied && existing?.password_disabled !== 0) {
+                throw new Error(
+                    `${OPERATOR_BOOTSTRAP_EMAIL_ENV} identifies a disabled pre-boundary principal; use a new operator email`,
+                );
+            }
+
+            const userId = existing?.user_id ?? operatorUserId(email);
             this.db
                 .prepare(
-                    `INSERT OR IGNORE INTO user_tenants (user_id, tenant_id, product, role, created_at)
-                     VALUES (?, ?, ?, 'member', ?)`,
+                    `UPDATE users
+                     SET password_hash = ?, password_disabled = 1, auth_version = auth_version + 1
+                     WHERE user_id <> ? AND password_disabled = 0`,
                 )
-                .run(demoUserId, tid, prd, now);
-        }
+                .run(revokedHash, userId);
+
+            existing = this.getUserByEmail(email);
+            const passwordUnchanged =
+                existing !== null &&
+                existing.password_disabled === 0 &&
+                bcrypt.compareSync(rawPassword, existing.password_hash);
+            const passwordHash = passwordUnchanged ? null : bcrypt.hashSync(rawPassword, 10);
+            if (!existing) {
+                this.db
+                    .prepare(
+                        `INSERT INTO users (
+                            user_id, email, password_hash, display_name, created_at, auth_version, password_disabled
+                         ) VALUES (?, ?, ?, ?, ?, 1, 0)`,
+                    )
+                    .run(userId, email, passwordHash, "Operator", now);
+            } else if (!passwordUnchanged) {
+                this.db
+                    .prepare(
+                        `UPDATE users
+                         SET password_hash = ?, password_disabled = 0, auth_version = auth_version + 1
+                         WHERE user_id = ?`,
+                    )
+                    .run(passwordHash, userId);
+            }
+
+            this.db
+                .prepare(
+                    `INSERT INTO operator_principal (singleton_id, user_id, activated_at)
+                     VALUES (1, ?, ?)
+                     ON CONFLICT(singleton_id) DO UPDATE SET
+                       user_id = excluded.user_id,
+                       activated_at = excluded.activated_at`,
+                )
+                .run(userId, now);
+
+            for (const [tenantId, product] of [
+                ["tenant-corp-0001", "corporate"],
+                ["tenant-edu-0001", "education"],
+            ] as const) {
+                this.db
+                    .prepare(
+                        `INSERT OR IGNORE INTO user_tenants (user_id, tenant_id, product, role, created_at)
+                         VALUES (?, ?, ?, 'member', ?)`,
+                    )
+                    .run(userId, tenantId, product, now);
+            }
+        });
+        provision();
+    }
+
+    getActiveOperator(): UserRow | null {
+        return (
+            (this.db
+                .prepare(
+                    `SELECT u.*
+                     FROM operator_principal o
+                     JOIN users u ON u.user_id = o.user_id
+                     WHERE o.singleton_id = 1 AND u.password_disabled = 0`,
+                )
+                .get() as UserRow | undefined) ?? null
+        );
     }
 
     getUserByEmail(email: string): UserRow | null {
@@ -1583,20 +1777,42 @@ class ShinraiDatabase implements ShinraiDB {
         );
     }
 
+    getUserById(userId: string): UserRow | null {
+        return (
+            (this.db
+                .prepare(`SELECT * FROM users WHERE user_id = ?`)
+                .get(userId) as UserRow | undefined) ?? null
+        );
+    }
+
     verifyUserPassword(email: string, password: string): UserRow | null {
         const user = this.getUserByEmail(email);
-        if (!user) return null;
-        const ok = bcrypt.compareSync(password, user.password_hash);
-        return ok ? user : null;
+        const ok = bcrypt.compareSync(password, user?.password_hash ?? DUMMY_PASSWORD_HASH);
+        return user && user.password_disabled === 0 && ok ? user : null;
     }
 
     listUserMemberships(userId: string): UserTenantRow[] {
-        return this.db
+        return this.coreProductRows(this.db
             .prepare(`SELECT * FROM user_tenants WHERE user_id = ?`)
-            .all(userId) as UserTenantRow[];
+            .all(userId) as Array<Omit<UserTenantRow, "product"> & { product: unknown }>);
+    }
+
+    getUserMembership(userId: string, tenantId: string, product: Product): UserTenantRow | null {
+        if (!isProduct(product)) return null;
+        return (
+            (this.db
+                .prepare(
+                    `SELECT * FROM user_tenants
+                     WHERE user_id = ? AND tenant_id = ? AND product = ?`,
+                )
+                .get(userId, tenantId, product) as UserTenantRow | undefined) ?? null
+        );
     }
 
     addUserMembership(userId: string, tenantId: string, product: Product, role = "member"): void {
+        if (!isProduct(product)) {
+            throw new TypeError("invalid Core product for membership");
+        }
         const now = new Date().toISOString();
         this.db
             .prepare(
@@ -1610,25 +1826,16 @@ class ShinraiDatabase implements ShinraiDB {
 /** Process-wide singleton (one DB file). Lazily constructed so the env var is
  *  read at first use (after dotenv/test setup), not at import. */
 let singleton: ShinraiDatabase | null = null;
-let factorySingleton: ShinraiDatabase | null = null;
 
-/** Core DB plane — corporate + education namespaces only. */
+/** Core DB plane for Corporate and Education namespaces. */
 export function getDb(): ShinraiDB {
     if (singleton === null) {
-        singleton = new ShinraiDatabase(dbPath(), "core");
+        singleton = new ShinraiDatabase(dbPath());
     }
     return singleton;
 }
 
-/** Factory DB plane — factory namespaces only (separate SQLite file). */
-export function getFactoryDb(): ShinraiDB {
-    if (factorySingleton === null) {
-        factorySingleton = new ShinraiDatabase(factoryDbPath(), "factory");
-    }
-    return factorySingleton;
-}
-
 /** Open a fresh DB at an explicit path (tests/seeds — hermetic, not the singleton). */
-export function openDbAt(path: string, plane: "core" | "factory" = "core"): ShinraiDB {
-    return new ShinraiDatabase(path, plane);
+export function openDbAt(path: string): ShinraiDB {
+    return new ShinraiDatabase(path);
 }

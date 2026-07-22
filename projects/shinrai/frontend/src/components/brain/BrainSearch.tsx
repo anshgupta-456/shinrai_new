@@ -99,8 +99,6 @@ export function BrainSearch({
             preSearchBody:
                 product === "education"
                     ? messages.brainEducationPreSearchBody
-                    : product === "factory"
-                      ? messages.brainFactoryPreSearchBody
                     : messages.brainCorporatePreSearchBody,
             errorGeneric:
                 locale === "ja" ? "検索に失敗しました。しばらくして再試行してください。" : "Search failed — try again in a moment.",
@@ -117,7 +115,6 @@ export function BrainSearch({
             product,
             messages.brainCorporatePreSearchBody,
             messages.brainEducationPreSearchBody,
-            messages.brainFactoryPreSearchBody,
             messages.brainSearch,
             messages.brainSearchPlaceholder,
         ],

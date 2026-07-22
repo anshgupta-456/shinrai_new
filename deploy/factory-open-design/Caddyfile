@@ -1,0 +1,66 @@
+:7457 {
+	log {
+		output stdout
+		format console
+	}
+
+	# Open Design expects its document route at /factory/, but serves client
+	# bundles and API routes below the public mount from root-relative paths.
+	# Only strip those non-document requests: stripping the entry document makes
+	# Open Design redirect back to /factory, where Core's launcher catches it.
+	@factory_entry_session {
+		path /factory /factory/
+		header_regexp Cookie "(^|;[[:space:]]*)__Secure-shinrai-factory-session="
+	}
+	handle @factory_entry_session {
+		forward_auth factory-auth-gateway:7461 {
+			uri /auth
+			copy_headers X-Shinrai-Operator
+		}
+
+		reverse_proxy factory-open-design:7456 {
+			header_up Authorization "Bearer {$OD_API_TOKEN}"
+			flush_interval -1
+		}
+	}
+
+	# The unauthenticated entry stays in Core so it can establish the protected
+	# HttpOnly Factory bridge cookie. Once present, the handler above owns this
+	# exact same public path and Open Design may safely canonicalize /factory/.
+	@factory_entry path /factory /factory/
+	handle @factory_entry {
+		reverse_proxy core-fe:3137
+	}
+
+	@factory_internal path /factory/_next/* /factory/api/* /factory/artifacts/* /factory/frames/* /factory/app-icon.png /factory/agent-icons/* /factory/remixicon.woff2
+	handle @factory_internal {
+		uri strip_prefix /factory
+		forward_auth factory-auth-gateway:7461 {
+			uri /auth
+			copy_headers X-Shinrai-Operator
+		}
+
+		reverse_proxy factory-open-design:7456 {
+			header_up Authorization "Bearer {$OD_API_TOKEN}"
+			flush_interval -1
+		}
+	}
+
+	# Open Design's client router owns every other Factory document URL. Keep the
+	# public mount prefix intact so refreshes and bookmarked project/file routes
+	# resolve through the same router that generated them.
+	@factory_workspace path /factory/*
+	handle @factory_workspace {
+		forward_auth factory-auth-gateway:7461 {
+			uri /auth
+			copy_headers X-Shinrai-Operator
+		}
+
+		reverse_proxy factory-open-design:7456 {
+			header_up Authorization "Bearer {$OD_API_TOKEN}"
+			flush_interval -1
+		}
+	}
+
+	respond "not found" 404
+}

@@ -55,15 +55,7 @@ Restart `core-be` after env change: `docker compose ... up -d core-be` from `dep
 
 ## Verify
 
-```bash
-# After GCP save (can take ~1 min to propagate)
-curl -sS -X POST https://shinrai.shristyverse.com/api/dev-login \
-  -H 'Content-Type: application/json' \
-  -d '{"tenantId":"tenant-corp-0001","product":"corporate"}' \
-| jq -r .token | read TOKEN
-curl -sS https://shinrai.shristyverse.com/agent/oauth/google/start \
-  -H "Authorization: Bearer $TOKEN" -H "x-shinrai-product: corporate" \
-| jq -r '.url' | grep -o 'redirect_uri=[^&]*'
-```
-
-Settings → **Connect Google** should reach the consent screen (not `redirect_uri_mismatch`).
+After GCP save (allow about one minute to propagate), sign in through `/login`
+with the operator email and protected password-file value, select Corporate,
+then open Settings → **Connect Google**. It should reach the consent screen
+without `redirect_uri_mismatch`. Do not mint or paste a JWT for this check.

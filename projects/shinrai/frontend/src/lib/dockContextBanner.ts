@@ -15,11 +15,9 @@ export function dockContextBanner(context: string, page: string, messages: Messa
                     ? messages.brain
                     : page === "grading"
                       ? messages.grading
-                      : page === "exams"
+                    : page === "exams"
                         ? messages.exams
-                      : page === "sketch"
-                      ? messages.sketch
-                      : page;
+                        : page;
 
     const line = context.split("\n")[0].trim();
     let detail = line;
@@ -32,7 +30,6 @@ export function dockContextBanner(context: string, page: string, messages: Messa
     };
 
     if (
-        pick(/^Sketch CAD job: (.+?) \(/, (m) => m[1]) ||
         pick(/^Selected email thread: "(.+)"$/, (m) => m[1]) ||
         pick(/^Inbox overview: (\d+) threads?, (\d+) unread/, (m) =>
             messages.dockContextInbox

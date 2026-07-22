@@ -1,0 +1,31 @@
+ARG OPEN_DESIGN_UPSTREAM_IMAGE=shinrai-factory-open-design-upstream:4567a0d
+FROM ${OPEN_DESIGN_UPSTREAM_IMAGE}
+
+USER root
+
+ARG OPENCODE_VERSION=1.17.18
+RUN npm install --global --no-audit --no-fund "opencode-ai@${OPENCODE_VERSION}" && \
+    test "$(opencode --version)" = "${OPENCODE_VERSION}"
+
+# The upstream runtime is the engine; SHINRAI owns every product catalogue.
+# Remove generic marketplace, brand, media, craft, and pet payloads, then add
+# only the reviewed Factory skills. The daemon treats missing catalogues as
+# empty and keeps its project, artifact, preview, and file engines intact.
+RUN rm -rf \
+      /app/assets/community-pets \
+      /app/craft \
+      /app/design-systems \
+      /app/plugins \
+      /app/prompt-templates \
+      /app/skills && \
+    mkdir -p /app/skills
+COPY --chown=open-design:open-design skills/ /app/skills/
+
+# OpenCode needs a durable home for its session/config state. The directory is
+# created lazily inside the existing Open Design data volume by uid 1001.
+ENV HOME=/app/.od/agent-home
+ENV XDG_CONFIG_HOME=/app/.od/agent-home/.config
+ENV XDG_DATA_HOME=/app/.od/agent-home/.local/share
+ENV XDG_CACHE_HOME=/app/.od/agent-home/.cache
+
+USER open-design

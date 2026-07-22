@@ -35,32 +35,10 @@ interface FlatHit {
 
 const CORP_PAGES = ["assistant", "email", "calendar", "meetings", "files", "brain", "approvals", "settings"] as const;
 const EDU_PAGES = ["assistant", "grading", "exams", "files", "brain", "approvals", "settings"] as const;
-const FACTORY_PAGE_ROUTES: Array<{ segment: string; labelKey: keyof Messages }> = [
-    { segment: "assistant", labelKey: "assistant" },
-    { segment: "email", labelKey: "email" },
-    { segment: "cases", labelKey: "rfqCockpit" },
-    { segment: "sketch", labelKey: "sketch" },
-    { segment: "quotes", labelKey: "quotes" },
-    { segment: "files", labelKey: "files" },
-    { segment: "brain", labelKey: "brain" },
-    { segment: "approvals", labelKey: "approvals" },
-    { segment: "settings", labelKey: "settings" },
-];
 
 function matchPages(product: Product, query: string, messages: Messages): FlatHit[] {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    if (product === "factory") {
-        return FACTORY_PAGE_ROUTES.filter(({ segment, labelKey }) => {
-            const label = messages[labelKey]?.toLowerCase() ?? segment;
-            return label.includes(q) || segment.includes(q);
-        }).map(({ segment, labelKey }) => ({
-            kind: "page" as const,
-            id: segment,
-            title: messages[labelKey] ?? segment,
-            href: productPath(product, segment),
-        }));
-    }
     const segments = product === "education" ? EDU_PAGES : CORP_PAGES;
     return segments
         .filter((seg) => {
@@ -109,7 +87,7 @@ function flattenResults(
     }));
 
     const email: FlatHit[] =
-        product === "corporate" || product === "factory"
+        product === "corporate"
             ? data.email.map((m: OmnisearchEmailHit) => ({
                   kind: "email",
                   id: m.thread_id,
@@ -279,7 +257,7 @@ export function GlobalSearch() {
                 key: "email" as const,
                 label: messages.searchColumnEmail,
                 items: grouped.email,
-                show: product === "corporate" || product === "factory",
+                show: product === "corporate",
             },
             {
                 key: "calendar" as const,

@@ -27,9 +27,6 @@ import assert from "node:assert/strict";
 
 // Pin the DB to an in-memory store BEFORE the module (and its lazy singleton) load.
 process.env.SHINRAI_DB_PATH = ":memory:";
-// Keep dev-login seeding off — irrelevant to records and avoids bcrypt work.
-delete process.env.SHINRAI_ALLOW_DEV_LOGIN;
-
 const { getDb } = await import("../../src/db/shinraiDb.ts");
 const {
     executeGradingCommit,

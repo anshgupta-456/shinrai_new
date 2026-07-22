@@ -5,6 +5,15 @@ tunnel: 63218949-4717-4551-a825-4b1932bca56a
 credentials-file: /etc/cloudflared/credentials.json
 ingress:
   - hostname: shinrai.shristyverse.com
+    path: ^/factory$
+    service: http://factory-open-design-proxy:7457
+  - hostname: shinrai.shristyverse.com
+    path: ^/factory/$
+    service: http://factory-open-design-proxy:7457
+  - hostname: shinrai.shristyverse.com
+    path: ^/factory/.*$
+    service: http://factory-open-design-proxy:7457
+  - hostname: shinrai.shristyverse.com
     service: http://core-fe:3137
   - hostname: shinrai-api.shristyverse.com
     service: http://core-be:3001

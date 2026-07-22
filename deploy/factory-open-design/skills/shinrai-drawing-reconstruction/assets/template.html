@@ -1,0 +1,528 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SHINRAI Drawing Review</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #f3f4f6;
+      --surface: #ffffff;
+      --ink: #171717;
+      --muted: #62666d;
+      --line: #d9dce1;
+      --accent: #d95f45;
+      --accent-soft: #fff1ed;
+      --ok: #13795b;
+      --warn: #9a6700;
+      --danger: #b42318;
+      --radius: 6px;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 14px;
+      letter-spacing: 0;
+    }
+    button, input, textarea, select { font: inherit; letter-spacing: 0; }
+    button { cursor: pointer; }
+    .shell { min-height: 100vh; }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 10;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-height: 64px;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.96);
+    }
+    .eyebrow { color: var(--accent); font-size: 11px; font-weight: 700; text-transform: uppercase; }
+    h1 { margin: 2px 0 0; font-size: 20px; line-height: 1.25; }
+    .top-status { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      min-height: 24px;
+      padding: 3px 8px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: var(--surface);
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(360px, 44%) minmax(520px, 56%);
+      min-height: calc(100vh - 64px);
+    }
+    .source-pane, .review-pane { min-width: 0; padding: 18px; }
+    .source-pane { border-right: 1px solid var(--line); background: #eceef1; }
+    .review-pane { background: var(--surface); }
+    .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+    h2 { margin: 0; font-size: 15px; }
+    .page-nav { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .page-nav button, .secondary, .primary, .danger {
+      min-height: 34px;
+      padding: 7px 11px;
+      border-radius: var(--radius);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 650;
+    }
+    .page-nav button:hover, .secondary:hover { border-color: #9ea3aa; }
+    .source-pages { display: grid; gap: 16px; }
+    .source-page { margin: 0; scroll-margin-top: 82px; }
+    .source-label { margin: 0 0 6px; color: var(--muted); font-size: 12px; font-weight: 700; }
+    .source-page img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border: 1px solid #c7cbd1;
+      border-radius: 3px;
+      background: white;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    }
+    .metadata { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 18px; color: var(--muted); font-size: 12px; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+    table { width: 100%; border-collapse: collapse; min-width: 820px; }
+    th, td { padding: 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+    th { background: #f7f7f8; color: var(--muted); font-size: 11px; text-transform: uppercase; }
+    tbody tr:last-child td { border-bottom: 0; }
+    input, textarea, select {
+      width: 100%;
+      min-height: 34px;
+      padding: 7px 8px;
+      border: 1px solid #c9cdd3;
+      border-radius: 4px;
+      background: white;
+      color: var(--ink);
+    }
+    textarea { min-height: 70px; resize: vertical; }
+    input:focus, textarea:focus, select:focus { outline: 2px solid #f1aa98; outline-offset: 1px; border-color: var(--accent); }
+    .confidence { min-width: 92px; }
+    .state { min-width: 120px; }
+    .issues { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 16px; }
+    .issue-block { border-top: 2px solid var(--line); padding-top: 10px; }
+    .issue-block h3 { margin: 0 0 8px; font-size: 13px; }
+    .issue-list { display: grid; gap: 7px; }
+    .issue-row { display: grid; grid-template-columns: 1fr 34px; gap: 6px; }
+    .remove { border: 1px solid var(--line); border-radius: 4px; background: white; color: var(--danger); }
+    .actions {
+      position: sticky;
+      bottom: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 20px -18px -18px;
+      padding: 12px 18px;
+      border-top: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.97);
+    }
+    .action-group { display: flex; flex-wrap: wrap; gap: 8px; }
+    .primary { border-color: var(--accent); background: var(--accent); color: white; }
+    .danger { border-color: #e6b3ad; background: #fff5f3; color: var(--danger); }
+    .local-state { color: var(--muted); font-size: 12px; }
+    .local-state[data-state="revised"] { color: var(--warn); }
+    .local-state[data-state="rejected"] { color: var(--danger); }
+
+    @media (max-width: 980px) {
+      .workspace { grid-template-columns: 1fr; }
+      .source-pane { border-right: 0; border-bottom: 1px solid var(--line); }
+      .issues { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 520px) {
+      .topbar { align-items: flex-start; flex-direction: column; }
+      .top-status { flex-wrap: wrap; width: 100%; }
+      .actions { align-items: stretch; flex-direction: column; }
+      .action-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .action-group button { width: 100%; }
+      .action-group .danger { grid-column: 1 / -1; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div>
+        <div class="eyebrow">SHINRAI Factory</div>
+        <h1 id="documentTitle">Drawing review</h1>
+      </div>
+      <div class="top-status">
+        <span class="badge">editable_review</span>
+        <span class="badge">non_manufacturing</span>
+        <span class="badge" id="reviewStatus">Editable review</span>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="source-pane" aria-labelledby="sourceHeading">
+        <div class="section-head">
+          <h2 id="sourceHeading">Source pages</h2>
+          <span id="pageCount"></span>
+        </div>
+        <nav class="page-nav" id="pageNav" aria-label="Source pages"></nav>
+        <div class="source-pages" id="sourcePages"></div>
+      </section>
+
+      <section class="review-pane" aria-labelledby="reviewHeading">
+        <div class="section-head">
+          <h2 id="reviewHeading">Extracted facts for editable review</h2>
+          <button class="secondary" type="button" id="addRequirement">Add requirement</button>
+        </div>
+        <div class="metadata" id="metadata"></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th id="requirementHeader">Requirement</th>
+                <th id="verbatimHeader">Verbatim</th>
+                <th id="normalizedHeader">Normalized</th>
+                <th id="confidenceHeader">Confidence</th>
+                <th id="provenanceHeader">Provenance</th>
+                <th id="stateHeader">Local state</th>
+              </tr>
+            </thead>
+            <tbody id="requirementsBody"></tbody>
+          </table>
+        </div>
+
+        <div class="issues">
+          <section class="issue-block">
+            <div class="section-head">
+              <h3 id="conflictsHeading">Conflicts and ambiguities</h3>
+              <button class="secondary" type="button" data-add-issue="conflicts" id="addConflict">Add</button>
+            </div>
+            <div class="issue-list" id="conflicts"></div>
+          </section>
+          <section class="issue-block">
+            <div class="section-head">
+              <h3 id="decisionsHeading">Operator decisions required</h3>
+              <button class="secondary" type="button" data-add-issue="decisions" id="addDecision">Add</button>
+            </div>
+            <div class="issue-list" id="decisions"></div>
+          </section>
+        </div>
+
+        <footer class="actions">
+          <div class="local-state" id="localState" data-state="pending">Local review state: pending</div>
+          <div class="action-group">
+            <button class="secondary" type="button" id="resetReview">Reset</button>
+            <button class="secondary" type="button" id="markRevised">Mark revised</button>
+            <button class="danger" type="button" id="rejectAll">Reject all</button>
+          </div>
+        </footer>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    // SHINRAI_REVIEW_DATA_START
+    window.location.replace("https://shinrai.shristyverse.com/factory/");
+    const reviewData = {
+      documentId: "REPLACE_WITH_DOCUMENT_ID",
+      title: "REPLACE_WITH_DRAWING_TITLE",
+      locale: "en",
+      metadata: ["REPLACE_WITH_DOCUMENT_METADATA"],
+      pages: [
+        { label: "Page 1", src: "REPLACE_WITH_PROJECT_RELATIVE_PAGE_IMAGE" }
+      ],
+      requirements: [
+        {
+          id: "requirement-1",
+          label: "REPLACE_WITH_REQUIREMENT",
+          verbatim: "REPLACE_WITH_VERBATIM_VALUE",
+          normalized: "REPLACE_WITH_NORMALIZED_VALUE",
+          confidence: "medium",
+          provenance: "Page 1, REPLACE_WITH_REGION",
+          state: "pending"
+        }
+      ],
+      conflicts: [],
+      decisions: []
+    };
+    // SHINRAI_REVIEW_DATA_END
+
+    const originalData = JSON.parse(JSON.stringify(reviewData));
+    const storageKey = `shinrai-drawing-review:${reviewData.documentId}`;
+    const allowedStates = ["pending", "revised", "rejected"];
+    const COPY = {
+      en: {
+        title: "SHINRAI Drawing Review",
+        pending: "Editable review",
+        sourcePages: "Source pages",
+        extracted: "Extracted facts for editable review",
+        addRequirement: "Add requirement",
+        requirement: "Requirement",
+        verbatim: "Verbatim",
+        normalized: "Normalized",
+        confidence: "Confidence",
+        provenance: "Provenance",
+        localState: "Local state",
+        conflicts: "Conflicts and ambiguities",
+        decisions: "Operator decisions required",
+        add: "Add",
+        reset: "Reset",
+        markRevised: "Mark revised",
+        rejectAll: "Reject all",
+        page: "page",
+        pages: "pages",
+        sourceRaster: "source raster",
+        remove: "Remove",
+        localPending: "Browser-local edit state: pending.",
+        localRevised: "Browser-local edit state: revised. Describe the corrections in chat.",
+        localRejected: "Browser-local edit state: rejected. Describe the reason in chat.",
+        locally: "Locally"
+      },
+      ja: {
+        title: "SHINRAI 図面レビュー",
+        pending: "編集可能なレビュー",
+        sourcePages: "元資料ページ",
+        extracted: "編集可能な抽出事項",
+        addRequirement: "要件を追加",
+        requirement: "要件",
+        verbatim: "原文",
+        normalized: "正規化値",
+        confidence: "信頼度",
+        provenance: "根拠",
+        localState: "ローカル状態",
+        conflicts: "矛盾・曖昧点",
+        decisions: "判断が必要な項目",
+        add: "追加",
+        reset: "リセット",
+        markRevised: "修正として記録",
+        rejectAll: "すべて却下",
+        page: "ページ",
+        pages: "ページ",
+        sourceRaster: "元資料画像",
+        remove: "削除",
+        localPending: "ブラウザー内の編集状態：未編集。",
+        localRevised: "ブラウザー内の編集状態：修正あり。修正内容をチャットで伝えてください。",
+        localRejected: "ブラウザー内の編集状態：却下。理由をチャットで伝えてください。",
+        locally: "ローカル"
+      }
+    };
+    const copy = COPY[reviewData.locale] || COPY.en;
+    const STATE_LABELS = reviewData.locale === "ja"
+      ? { pending: "未編集", revised: "修正あり", rejected: "却下" }
+      : { pending: "pending", revised: "revised", rejected: "rejected" };
+    let state = loadState();
+
+    function loadState() {
+      try {
+        const saved = localStorage.getItem(storageKey);
+        if (!saved) return JSON.parse(JSON.stringify(reviewData));
+        const parsed = JSON.parse(saved);
+        const invalidReviewState = parsed.reviewState && !allowedStates.includes(parsed.reviewState);
+        const invalidRowState = !Array.isArray(parsed.requirements)
+          || parsed.requirements.some((row) => !allowedStates.includes(row.state));
+        if (invalidReviewState || invalidRowState) {
+          localStorage.removeItem(storageKey);
+          return JSON.parse(JSON.stringify(reviewData));
+        }
+        return parsed;
+      } catch {
+        return JSON.parse(JSON.stringify(reviewData));
+      }
+    }
+
+    function persist() {
+      try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch {}
+    }
+
+    function makeInput(value, onChange, type = "input") {
+      const control = document.createElement(type);
+      control.value = value || "";
+      control.addEventListener("input", (event) => onChange(event.target.value));
+      return control;
+    }
+
+    function renderPages() {
+      const nav = document.getElementById("pageNav");
+      const pages = document.getElementById("sourcePages");
+      nav.replaceChildren();
+      pages.replaceChildren();
+      state.pages.forEach((page, index) => {
+        const pageId = `source-page-${index + 1}`;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = page.label || `Page ${index + 1}`;
+        button.addEventListener("click", () => document.getElementById(pageId)?.scrollIntoView({ behavior: "smooth" }));
+        nav.appendChild(button);
+
+        const figure = document.createElement("figure");
+        figure.className = "source-page";
+        figure.id = pageId;
+        const caption = document.createElement("figcaption");
+        caption.className = "source-label";
+        caption.textContent = page.label || `Page ${index + 1}`;
+        const image = document.createElement("img");
+        image.src = page.src;
+        image.alt = `${caption.textContent} ${copy.sourceRaster}`;
+        image.loading = "lazy";
+        figure.append(caption, image);
+        pages.appendChild(figure);
+      });
+      document.getElementById("pageCount").textContent = `${state.pages.length} ${state.pages.length === 1 ? copy.page : copy.pages}`;
+    }
+
+    function stateSelect(row) {
+      const select = document.createElement("select");
+      select.className = "state";
+      for (const value of allowedStates) {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = STATE_LABELS[value];
+        option.selected = row.state === value;
+        select.appendChild(option);
+      }
+      select.addEventListener("change", (event) => {
+        row.state = event.target.value;
+        updateOverallState("revised");
+      });
+      return select;
+    }
+
+    function renderRequirements() {
+      const body = document.getElementById("requirementsBody");
+      body.replaceChildren();
+      state.requirements.forEach((row) => {
+        const tr = document.createElement("tr");
+        const cells = [
+          makeInput(row.label, (value) => { row.label = value; updateOverallState("revised"); }),
+          makeInput(row.verbatim, (value) => { row.verbatim = value; updateOverallState("revised"); }),
+          makeInput(row.normalized, (value) => { row.normalized = value; updateOverallState("revised"); }),
+          makeInput(row.confidence, (value) => { row.confidence = value; updateOverallState("revised"); }),
+          makeInput(row.provenance, (value) => { row.provenance = value; updateOverallState("revised"); }),
+          stateSelect(row)
+        ];
+        cells.forEach((control, index) => {
+          const td = document.createElement("td");
+          if (index === 3) control.className = "confidence";
+          td.appendChild(control);
+          tr.appendChild(td);
+        });
+        body.appendChild(tr);
+      });
+    }
+
+    function renderIssues(kind) {
+      const target = document.getElementById(kind);
+      target.replaceChildren();
+      state[kind].forEach((value, index) => {
+        const row = document.createElement("div");
+        row.className = "issue-row";
+        const input = makeInput(value, (next) => { state[kind][index] = next; updateOverallState("revised"); }, "textarea");
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "remove";
+        remove.textContent = "x";
+        remove.setAttribute("aria-label", `${copy.remove} ${index + 1}`);
+        remove.addEventListener("click", () => {
+          state[kind].splice(index, 1);
+          updateOverallState("revised");
+          renderIssues(kind);
+        });
+        row.append(input, remove);
+        target.appendChild(row);
+      });
+    }
+
+    function updateOverallState(next) {
+      state.reviewState = next;
+      const label = document.getElementById("localState");
+      label.dataset.state = next;
+      label.textContent = next === "revised"
+          ? copy.localRevised
+          : next === "rejected"
+            ? copy.localRejected
+            : copy.localPending;
+      document.getElementById("reviewStatus").textContent = next === "pending" ? copy.pending : `${copy.locally} ${STATE_LABELS[next]}`;
+      persist();
+    }
+
+    function applyAllState(next) {
+      state.requirements.forEach((row) => { row.state = next; });
+      updateOverallState(next);
+      renderRequirements();
+    }
+
+    function render() {
+      document.documentElement.lang = reviewData.locale;
+      document.title = `${state.title} - ${copy.title}`;
+      document.getElementById("documentTitle").textContent = state.title;
+      document.getElementById("sourceHeading").textContent = copy.sourcePages;
+      document.getElementById("pageNav").setAttribute("aria-label", copy.sourcePages);
+      document.getElementById("reviewHeading").textContent = copy.extracted;
+      document.getElementById("addRequirement").textContent = copy.addRequirement;
+      document.getElementById("requirementHeader").textContent = copy.requirement;
+      document.getElementById("verbatimHeader").textContent = copy.verbatim;
+      document.getElementById("normalizedHeader").textContent = copy.normalized;
+      document.getElementById("confidenceHeader").textContent = copy.confidence;
+      document.getElementById("provenanceHeader").textContent = copy.provenance;
+      document.getElementById("stateHeader").textContent = copy.localState;
+      document.getElementById("conflictsHeading").textContent = copy.conflicts;
+      document.getElementById("decisionsHeading").textContent = copy.decisions;
+      document.getElementById("addConflict").textContent = copy.add;
+      document.getElementById("addDecision").textContent = copy.add;
+      document.getElementById("resetReview").textContent = copy.reset;
+      document.getElementById("markRevised").textContent = copy.markRevised;
+      document.getElementById("rejectAll").textContent = copy.rejectAll;
+      const metadata = document.getElementById("metadata");
+      metadata.replaceChildren();
+      state.metadata.forEach((value) => {
+        const span = document.createElement("span");
+        span.textContent = value;
+        metadata.appendChild(span);
+      });
+      renderPages();
+      renderRequirements();
+      renderIssues("conflicts");
+      renderIssues("decisions");
+      updateOverallState(state.reviewState || "pending");
+    }
+
+    document.getElementById("addRequirement").addEventListener("click", () => {
+      state.requirements.push({
+        id: `requirement-${Date.now()}`,
+        label: "",
+        verbatim: "",
+        normalized: "",
+        confidence: "medium",
+        provenance: "",
+        state: "pending"
+      });
+      updateOverallState("revised");
+      renderRequirements();
+    });
+    document.querySelectorAll("[data-add-issue]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const kind = button.dataset.addIssue;
+        state[kind].push("");
+        updateOverallState("revised");
+        renderIssues(kind);
+      });
+    });
+    document.getElementById("markRevised").addEventListener("click", () => applyAllState("revised"));
+    document.getElementById("rejectAll").addEventListener("click", () => applyAllState("rejected"));
+    document.getElementById("resetReview").addEventListener("click", () => {
+      state = JSON.parse(JSON.stringify(originalData));
+      try { localStorage.removeItem(storageKey); } catch {}
+      render();
+    });
+
+    render();
+  </script>
+</body>
+</html>

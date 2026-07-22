@@ -20,11 +20,7 @@ networks:
 
 volumes:
   gbrain-data:
-  factory-gbrain-data:
   be-data:
-  factory-jobs:
-  factory-render:
-  factory-compile:
 
 services:
   gbrain:
@@ -48,27 +44,6 @@ services:
       retries: 5
       start_period: 20s
 
-  gbrain-factory:
-    build:
-      context: ../../projects/shinrai/brain
-      dockerfile: Dockerfile
-    container_name: shinrai-gbrain-factory
-    restart: unless-stopped
-    networks: [shinrai-net, llm-stack-net]
-    ports: ["127.0.0.1:8212:8210"]
-    environment:
-      SHINRAI_EMBED_URL: http://llm-embed:8080
-      SHINRAI_RERANK_URL: http://llm-rerank:8080
-      SHINRAI_GBRAIN_DATA: /data/gbrain
-    volumes:
-      - factory-gbrain-data:/data/gbrain
-    healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8210/health')\""]
-      interval: 30s
-      timeout: 5s
-      retries: 5
-      start_period: 20s
-
   core-be:
     build:
       context: ../..
@@ -82,21 +57,19 @@ services:
     environment:
       PORT: "3001"
       SHINRAI_DB_PATH: /data/shinrai.db
-      SHINRAI_FACTORY_DB_PATH: /data/factory/shinrai.db
       SHINRAI_BRAIN_URL: http://gbrain:8210
-      SHINRAI_FACTORY_BRAIN_URL: http://gbrain-factory:8210
       SHINRAI_INGEST_URL: http://ingest:8209
       # Unlimited-OCR doc-processing MCP (baidu/Unlimited-OCR, GPU, on-prem) — the
-      # doc lane for ALL 3 products via SHINRAI's OWN `unlimited-ocr` service
+      # doc lane for both Core products via SHINRAI's OWN `unlimited-ocr` service
       # (below), reached by name. core-be owns /agent/ingest for every product,
-      # so this upgrades corporate + education + factory doc processing at once.
+      # so this upgrades Corporate and Education at once.
       # FAIL-SOFT: unset OR unreachable → the BE silently falls back to the
       # deterministic LiteParse/ODL/PaddleOCR chunks (routes/ingest.ts
       # unlimitedOcrChunks), so a down MCP never breaks ingest. Set to
       # http://shinrai-unlimited-ocr:9010 in ~/.shinrai/product.env.
       SHINRAI_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-}
-      # Qwen3.5-9B vision fast tier (:8009, TurboQuant KV) — doc markdown lane for
-      # all 3 products. FAIL-SOFT → Unlimited-OCR → deterministic chunks.
+      # Qwen3.5-9B vision fast tier (:8009, TurboQuant KV) — Core document lane.
+      # FAIL-SOFT -> Unlimited-OCR -> deterministic chunks.
       SHINRAI_QWEN9B_DOC_URL: ${SHINRAI_QWEN9B_DOC_URL:-http://llm-qwen9b:8080/v1}
       SHINRAI_QWEN9B_DOC_MODEL: ${SHINRAI_QWEN9B_DOC_MODEL:-qwen35-9b-vision}
       # Doc lane: pixelrag (UOCR+per-page Qwen fusion) | qwen9b | unlimited-ocr | hybrid
@@ -114,7 +87,6 @@ services:
       SHINRAI_FASTLANE_URL: ${SHINRAI_BE_FASTLANE_URL:-http://host.docker.internal:8004/v1}
       SHINRAI_FASTLANE_MODEL: ${SHINRAI_FASTLANE_MODEL:-shinrai-fast}
       SHINRAI_ASR_URL: http://asr:8211
-      SHINRAI_FACTORY_URL: http://factory:8420
       CORS_ORIGIN: https://shinrai.shristyverse.com
       SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET in deploy/product/.env}
       SHINRAI_MOAT_SECRET: ${SHINRAI_MOAT_SECRET:?set SHINRAI_MOAT_SECRET in deploy/product/.env}
@@ -123,34 +95,33 @@ services:
       # P9·4 sync poller (Gmail history delta + calendar window)
       SHINRAI_SYNC_ENABLED: ${SHINRAI_SYNC_ENABLED:-1}
       SHINRAI_SYNC_INTERVAL_S: ${SHINRAI_SYNC_INTERVAL_S:-180}
-      SHINRAI_AGENT_RUNTIME_URL_CORPORATE: http://host.docker.internal:${RUNTIME_PORT_CORPORATE:-8801}
+      SHINRAI_AGENT_RUNTIME_URL_CORPORATE: http://host.docker.internal:${RUNTIME_PORT_CORPORATE:?set RUNTIME_PORT_CORPORATE}
       SHINRAI_AGENT_RUNTIME_KEY_CORPORATE: ${RUNTIME_KEY_CORPORATE:?set RUNTIME_KEY_CORPORATE}
-      SHINRAI_AGENT_RUNTIME_URL_EDUCATION: http://host.docker.internal:${RUNTIME_PORT_EDUCATION:-8802}
+      SHINRAI_AGENT_RUNTIME_URL_EDUCATION: http://host.docker.internal:${RUNTIME_PORT_EDUCATION:?set RUNTIME_PORT_EDUCATION}
       SHINRAI_AGENT_RUNTIME_KEY_EDUCATION: ${RUNTIME_KEY_EDUCATION:?set RUNTIME_KEY_EDUCATION}
       # Option B fast lane (qwopus-orchestrated web-research turns). OPTIONAL — if the
       # key is unset the BE's runtimeFor() falls back to the genius runtime (graceful).
-      SHINRAI_AGENT_RUNTIME_URL_CORPORATE_FAST: http://host.docker.internal:${RUNTIME_PORT_CORPORATE_FAST:-8803}
+      SHINRAI_AGENT_RUNTIME_URL_CORPORATE_FAST: http://host.docker.internal:${RUNTIME_PORT_CORPORATE_FAST:?set RUNTIME_PORT_CORPORATE_FAST}
       SHINRAI_AGENT_RUNTIME_KEY_CORPORATE_FAST: ${RUNTIME_KEY_CORPORATE_FAST:-}
-      SHINRAI_AGENT_RUNTIME_URL_EDUCATION_FAST: http://host.docker.internal:${RUNTIME_PORT_EDUCATION_FAST:-8804}
+      SHINRAI_AGENT_RUNTIME_URL_EDUCATION_FAST: http://host.docker.internal:${RUNTIME_PORT_EDUCATION_FAST:?set RUNTIME_PORT_EDUCATION_FAST}
       SHINRAI_AGENT_RUNTIME_KEY_EDUCATION_FAST: ${RUNTIME_KEY_EDUCATION_FAST:-}
-      SHINRAI_AGENT_RUNTIME_URL_FACTORY: http://host.docker.internal:${RUNTIME_PORT_FACTORY:-8805}
-      SHINRAI_AGENT_RUNTIME_KEY_FACTORY: ${RUNTIME_KEY_FACTORY:-${RUNTIME_KEY_CORPORATE:?set RUNTIME_KEY_CORPORATE}}
       GOOGLE_OAUTH_CLIENT_ID: ${GOOGLE_OAUTH_CLIENT_ID:-}
       GOOGLE_OAUTH_CLIENT_SECRET: ${GOOGLE_OAUTH_CLIENT_SECRET:-}
       GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-}
-      # Gates the committed demo credential seed in the BE (default OFF → never
-      # seeded at GA; the demo deploy sets =1). MUST reach core-be, not just
-      # core-fe, or the BE seeds it unconditionally (the prod-credential hole).
-      SHINRAI_ALLOW_DEV_LOGIN: ${SHINRAI_ALLOW_DEV_LOGIN:-0}
-      # Test/demo deployments can lock auth to the seeded account only.
-      SHINRAI_DISABLE_SIGNUP: ${SHINRAI_DISABLE_SIGNUP:-0}
-      SHINRAI_DEMO_ONLY_AUTH: ${SHINRAI_DEMO_ONLY_AUTH:-0}
+      # Password auth is fail-closed without an operator-provisioned principal.
+      # Only this nonsecret in-container path enters the service environment.
+      SHINRAI_OPERATOR_BOOTSTRAP_EMAIL: ${SHINRAI_OPERATOR_BOOTSTRAP_EMAIL:?set SHINRAI_OPERATOR_BOOTSTRAP_EMAIL in deploy/product/.env}
+      SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE: /run/secrets/operator-bootstrap-password
     volumes:
       - be-data:/data
+      - type: bind
+        source: ${SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE:?set SHINRAI_OPERATOR_BOOTSTRAP_PASSWORD_FILE in deploy/product/.env}
+        target: /run/secrets/operator-bootstrap-password
+        read_only: true
+        bind:
+          create_host_path: false
     depends_on:
       gbrain:
-        condition: service_healthy
-      gbrain-factory:
         condition: service_healthy
 
   # Unlimited-OCR doc-processing MCP — SHINRAI-OWNED (baidu/Unlimited-OCR, GPU).
@@ -171,108 +142,16 @@ services:
     volumes:
       - ${SHINRAI_UOCR_MODEL_DIR:-/mnt/d/models/unlimited-ocr}:/models/unlimited-ocr:ro
 
-  factory-render:
-    build:
-      context: ../../projects/shinrai/factory/render
-    container_name: shinrai-factory-render
-    restart: unless-stopped
-    networks: [shinrai-net]
-    ports: ["127.0.0.1:8421:8421"]
-    volumes:
-      - factory-render:/tmp/factory-render
-
-  factory-compile:
-    build:
-      context: ../../projects/shinrai/factory/compile
-    container_name: shinrai-factory-compile
-    restart: unless-stopped
-    networks: [shinrai-net]
-    ports: ["127.0.0.1:8422:8422"]
-    volumes:
-      - factory-compile:/tmp/factory-compile
-
-  factory:
-    build:
-      context: ../../projects/shinrai/factory
-      dockerfile: api/Dockerfile
-    container_name: shinrai-factory
-    restart: unless-stopped
-    networks: [shinrai-net, llm-stack-net]
-    ports: ["127.0.0.1:8420:8420"]
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    environment:
-      FACTORY_RENDER_URL: http://factory-render:8421
-      FACTORY_COMPILE_URL: http://factory-compile:8422
-      FACTORY_COMPILE_ENABLED: ${FACTORY_COMPILE_ENABLED:-1}
-      FACTORY_VISION_TIMEOUT: ${FACTORY_VISION_TIMEOUT:-300}
-      FACTORY_INGEST_URL: http://ingest:8209
-      # Fugu Factory: Worker VLM extracts; 26B qa_reverify/designer via llm-stack-net
-      # (host.docker.internal:800x fails — LLM ports bind 127.0.0.1 on host only).
-      FACTORY_GENIUS_URL: ${SHINRAI_FACTORY_VISION_URL:-http://llm-genius:8080/v1}
-      FACTORY_QA_URL: ${FACTORY_QA_URL:-http://llm-genius:8080/v1}
-      FACTORY_QA_MODEL: ${FACTORY_QA_MODEL:-shinrai-genius}
-      FACTORY_DESIGNER_URL: ${FACTORY_DESIGNER_URL:-http://llm-genius:8080/v1}
-      FACTORY_DESIGNER_MODEL: ${FACTORY_DESIGNER_MODEL:-shinrai-genius}
-      FACTORY_DESIGNER: ${FACTORY_DESIGNER:-1}
-      FACTORY_CONDUCTOR_URL: ${FACTORY_CONDUCTOR_URL:-http://llm-qwopus:8080/v1}
-      FACTORY_CONDUCTOR_MODEL: ${FACTORY_CONDUCTOR_MODEL:-shinrai-fast}
-      # Neural mesh preview (TRELLIS.2) — opt-in via SHINRAI_FACTORY_MESH_URL in product.env
-      FACTORY_MESH_URL: ${SHINRAI_FACTORY_MESH_URL:-}
-      FACTORY_UNLIMITED_OCR_URL: ${SHINRAI_UNLIMITED_OCR_URL:-http://shinrai-unlimited-ocr:9010}
-      FACTORY_QWEN9B_VL_URL: ${FACTORY_QWEN9B_VL_URL:-http://llm-qwen9b:8080/v1}
-      FACTORY_QWEN9B_VL_MODEL: ${FACTORY_QWEN9B_VL_MODEL:-qwen35-9b-vision}
-      FACTORY_QWEN9B_DOC_URL: ${FACTORY_QWEN9B_DOC_URL:-http://llm-qwen9b:8080/v1}
-      FACTORY_QWEN9B_DOC_MODEL: ${FACTORY_QWEN9B_DOC_MODEL:-qwen35-9b-vision}
-      # pixelrag = UOCR baseline + per-page Qwen9B fusion (default Factory doc lane)
-      FACTORY_DOC_LANE: ${FACTORY_DOC_LANE:-pixelrag}
-      FACTORY_PIXELRAG_MAX_PAGES: ${FACTORY_PIXELRAG_MAX_PAGES:-20}
-      FACTORY_PIXELRAG_MAX_TOKENS: ${FACTORY_PIXELRAG_MAX_TOKENS:-8192}
-      FACTORY_PIXELRAG_CONCURRENCY: ${FACTORY_PIXELRAG_CONCURRENCY:-2}
-      FACTORY_PIXELRAG_TIMEOUT: ${FACTORY_PIXELRAG_TIMEOUT:-300}
-      FACTORY_UNLIMITED_OCR_TIMEOUT: ${FACTORY_UNLIMITED_OCR_TIMEOUT:-300}
-      FACTORY_PIPELINE_TIMEOUT: ${FACTORY_PIPELINE_TIMEOUT:-1800}
-      FACTORY_PIPELINE_MODE: ${FACTORY_PIPELINE_MODE:-pipeline_a}
-      FACTORY_PIPELINE_A_MIN_CONF: ${FACTORY_PIPELINE_A_MIN_CONF:-0.72}
-      FACTORY_TASK_PLANNER: ${FACTORY_TASK_PLANNER:-1}
-      FACTORY_TASK_REVERIFY: ${FACTORY_TASK_REVERIFY:-1}
-      FACTORY_CAD_J: ${FACTORY_CAD_J:-1}
-      FACTORY_QA_REVERIFY: ${FACTORY_QA_REVERIFY:-1}
-      FACTORY_PIXELRAG_COMPLEX_MAX_PAGES: ${FACTORY_PIXELRAG_COMPLEX_MAX_PAGES:-12}
-      FACTORY_MAX_SKETCH_PAGES: ${FACTORY_MAX_SKETCH_PAGES:-20}
-      FACTORY_SKETCH_RENDER_DPI: ${FACTORY_SKETCH_RENDER_DPI:-200}
-      FACTORY_VISION_THINKING: ${FACTORY_VISION_THINKING:-0}
-      FACTORY_VISION_MAX_TOKENS: ${FACTORY_VISION_MAX_TOKENS:-4096}
-      FACTORY_WORKER_DEFAULT: ${FACTORY_WORKER_DEFAULT:-qwen9b}
-      FACTORY_VISION_BACKEND: ${FACTORY_VISION_BACKEND:-qwen9b}
-      FACTORY_ERNIE_VL_URL: ${FACTORY_ERNIE_VL_URL:-http://host.docker.internal:8007/v1}
-      FACTORY_ERNIE_VL_MODEL: ${FACTORY_ERNIE_VL_MODEL:-baidu/ERNIE-4.5-VL-28B-A3B-Thinking}
-      FACTORY_GENIE_VL_URL: ${FACTORY_GENIE_VL_URL:-http://host.docker.internal:8008/v1}
-      FACTORY_GENIE_VL_MODEL: ${FACTORY_GENIE_VL_MODEL:-/mnt/e/models/genie/InternVL2_5-8B-AWQ}
-      FACTORY_VERIFY_REDO: "0"
-      FACTORY_VERIFY_MAX_REDO: "0"
-      FACTORY_DATA_DIR: /data/jobs
-    volumes:
-      - factory-jobs:/data/jobs
-    depends_on:
-      - factory-render
-      - factory-compile
-
   core-fe:
     build:
       context: ../..
       dockerfile: deploy/product/Dockerfile.fe
-      args:
-        NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP: ${SHINRAI_DISABLE_SIGNUP:-0}
     container_name: shinrai-core-fe
     restart: unless-stopped
     networks: [shinrai-net]
     ports: ["127.0.0.1:3137:3137"]
     environment:
       CORE_API_PROXY_TARGET: http://core-be:3001
-      SUPABASE_JWT_SECRET: ${SUPABASE_JWT_SECRET}
-      SHINRAI_ALLOW_DEV_LOGIN: ${SHINRAI_ALLOW_DEV_LOGIN:-0}
-      NEXT_PUBLIC_SHINRAI_DISABLE_SIGNUP: ${SHINRAI_DISABLE_SIGNUP:-0}
       NODE_ENV: production
       PORT: "3137"
       HOSTNAME: "0.0.0.0"

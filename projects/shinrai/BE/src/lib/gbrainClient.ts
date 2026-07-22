@@ -103,12 +103,9 @@ const LIST_MEMORY_TIMEOUT_MS = 8000;
 export const TOP_K = 8;
 const DEFAULT_TOP_K = TOP_K;
 
-/** Resolve the GBrain base URL for a product plane (trailing-slash trimmed) or null when OFF. */
-export function brainBaseUrl(product?: Product): string | null {
-    const url =
-        product === "factory"
-            ? process.env.SHINRAI_FACTORY_BRAIN_URL || process.env.SHINRAI_BRAIN_URL
-            : process.env.SHINRAI_BRAIN_URL;
+/** Resolve the shared Core GBrain base URL or null when grounding is off. */
+export function brainBaseUrl(_product?: Product): string | null {
+    const url = process.env.SHINRAI_BRAIN_URL;
     return url ? url.replace(/\/+$/, "") : null;
 }
 

@@ -8,8 +8,15 @@
 # start without API_SERVER_KEY).
 set -euo pipefail
 
+SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
+[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
+# shellcheck source=ops/lib/ws-product-env.sh
+source "$SCRIPT_DIR/../../../../ops/lib/ws-product-env.sh"
+shinrai_reexec_clean_launcher "${BASH_SOURCE[0]}" "$@"
+SCRIPT_DIR="$(cd -P -- "$SCRIPT_DIR" && pwd -P)"
+
 HOME_DIR="${1:?home dir (from mk-home.sh)}"
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+HERE="$SCRIPT_DIR"
 HERMES_DIR="$(dirname "$HERE")/hermes"
 HERMES_VENV="${SHINRAI_HERMES_VENV:-$HERMES_DIR/.venv}"
 HERMES_PY="$HERMES_VENV/bin/python"
@@ -21,6 +28,7 @@ HERMES_PY="$HERMES_VENV/bin/python"
 export HERMES_HOME="$HOME_DIR"
 # The SHINRAI overlay package (agents/shinrai: soul, moat signer shim,
 # mint-only write tools) — hermes loads it via the vendored discovery hooks.
-export PYTHONPATH="$(dirname "$HERE")${PYTHONPATH:+:$PYTHONPATH}"
+PYTHONPATH="$(dirname "$HERE")${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
 cd "$HERMES_DIR"
 exec "$HERMES_PY" -m hermes_cli.main gateway run --replace
