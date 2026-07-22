@@ -1,0 +1,47 @@
+{
+  "units": "mm",
+  "view": "front",
+  "entities": [
+    {
+      "kind": "rect",
+      "id": "plate",
+      "corner": [
+        0.0,
+        0.0
+      ],
+      "width": 400.0,
+      "height": 120.0
+    }
+  ],
+  "dimensions": [
+    {
+      "type": "linear",
+      "id": "ocr_w",
+      "value": 400.0,
+      "target": "plate.w"
+    },
+    {
+      "type": "linear",
+      "id": "ocr_h",
+      "value": 120.0,
+      "target": "plate.h"
+    }
+  ],
+  "features": [],
+  "ops": [],
+  "eng": {
+    "material": "A5052",
+    "thickness_mm": null,
+    "quantity": null,
+    "tolerance": null,
+    "notes": null
+  },
+  "_labeling": {
+    "status": "unverified",
+    "instructions": "Correct every value to match the DRAWING, not the extraction. Add missed holes/dims, delete phantoms, fix wrong numbers. Positions in mm from the plate's bottom-left corner. When a value is genuinely unreadable, write null and add its id to _labeling.unreadable. Then set _labeling.status='verified'.",
+    "unreadable": [],
+    "tier": "easy",
+    "source_pdf": "097-260710-2233-BIN-097-CAD-■発注書送付_RE_ ご相談・お見積もりフォームからのお問い合わせ.pdf",
+    "prefill_from": "ai_test_report.json (qwen9b)"
+  }
+}

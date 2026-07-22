@@ -1,0 +1,71 @@
+{
+  "units": "mm",
+  "view": "front",
+  "entities": [
+    {
+      "kind": "rect",
+      "id": "plate",
+      "corner": [
+        0.0,
+        0.0
+      ],
+      "width": 779.0,
+      "height": 147.0
+    }
+  ],
+  "dimensions": [
+    {
+      "type": "linear",
+      "id": "w",
+      "value": 779.0,
+      "target": "plate.w"
+    },
+    {
+      "type": "linear",
+      "id": "h",
+      "value": 147.0,
+      "target": "plate.h"
+    },
+    {
+      "type": "linear",
+      "id": "ocr_w",
+      "value": 779.0,
+      "target": "plate.w"
+    },
+    {
+      "type": "linear",
+      "id": "ocr_h",
+      "value": 147.0,
+      "target": "plate.h"
+    },
+    {
+      "type": "linear",
+      "id": "ocr_thickness",
+      "value": 3.0,
+      "target": "thickness"
+    }
+  ],
+  "features": [],
+  "ops": [
+    {
+      "kind": "extrude",
+      "profile": "plate",
+      "height": 3.0
+    }
+  ],
+  "eng": {
+    "material": null,
+    "thickness_mm": 3.0,
+    "quantity": null,
+    "tolerance": null,
+    "notes": null
+  },
+  "_labeling": {
+    "status": "unverified",
+    "instructions": "Correct every value to match the DRAWING, not the extraction. Add missed holes/dims, delete phantoms, fix wrong numbers. Positions in mm from the plate's bottom-left corner. When a value is genuinely unreadable, write null and add its id to _labeling.unreadable. Then set _labeling.status='verified'.",
+    "unreadable": [],
+    "tier": "easy",
+    "source_pdf": "054-260625-7320-MH-CAD-054_株式会社エーケーアイメタル_58510001_0001.pdf",
+    "prefill_from": "ai_test_report.json (qwen9b)"
+  }
+}

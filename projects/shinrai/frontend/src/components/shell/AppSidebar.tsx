@@ -16,6 +16,7 @@ import { ProfileMenu } from "@/components/shell/ProfileMenu";
 import {
     Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent,
     SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem,
+    SidebarRail,
 } from "@/components/shadcn/sidebar";
 
 const CORP_NAV = [
@@ -62,14 +63,20 @@ export function AppSidebar() {
               : messages.corporate?.toUpperCase() ?? "CORPORATE";
 
     return (
-        <Sidebar className="border-r-0 bg-[#0f1633] text-slate-200 [&_[data-sidebar=sidebar]]:bg-[#0f1633]">
-            <SidebarHeader className="px-4 py-5">
-                <Link href={productPath(product, "home")} className="flex items-center gap-2.5">
+        <Sidebar
+            collapsible="icon"
+            className="border-r-0 bg-[#0f1633] text-slate-200 [&_[data-sidebar=sidebar]]:bg-[#0f1633]"
+        >
+            <SidebarHeader className="px-4 py-5 group-data-[collapsible=icon]:px-0 group-data-[collapsible=icon]:py-4">
+                <Link
+                    href={productPath(product, "home")}
+                    className="flex items-center gap-2.5 group-data-[collapsible=icon]:justify-center"
+                >
                     <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-black/40 ring-1 ring-orange-500/20">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src="/shinrai-logo.png" alt="SHINRAI" className="h-9 w-9 object-cover" />
                     </span>
-                    <div className="flex min-w-0 flex-col leading-tight">
+                    <div className="flex min-w-0 flex-col leading-tight group-data-[collapsible=icon]:hidden">
                         <span className="truncate text-sm font-semibold tracking-[0.22em] text-white">SHINRAI</span>
                         <span className="text-[10px] tracking-[0.15em] text-slate-500">信 · trust</span>
                     </div>
@@ -91,6 +98,7 @@ export function AppSidebar() {
                                         <SidebarMenuButton
                                             asChild
                                             isActive={active}
+                                            tooltip={messages[item.key]}
                                             className="h-10 rounded-lg text-slate-300 hover:bg-white/5 hover:text-white data-[active=true]:bg-indigo-600 data-[active=true]:font-semibold data-[active=true]:text-white data-[active=true]:shadow-[0_6px_20px_-6px_rgba(99,102,241,0.6)]"
                                         >
                                             <Link href={href}>
@@ -109,7 +117,11 @@ export function AppSidebar() {
                     <SidebarGroupContent>
                         <SidebarMenu>
                             <SidebarMenuItem>
-                                <SidebarMenuButton asChild className="h-9 rounded-lg text-slate-300 hover:bg-white/5 hover:text-white">
+                                <SidebarMenuButton
+                                    asChild
+                                    tooltip={messages.settings}
+                                    className="h-9 rounded-lg text-slate-300 hover:bg-white/5 hover:text-white"
+                                >
                                     <Link href={productPath(product, "settings")}>
                                         <Settings className="h-4 w-4" />
                                         <span className="text-sm">{messages.settings}</span>
@@ -121,11 +133,12 @@ export function AppSidebar() {
                 </SidebarGroup>
             </SidebarContent>
 
-            <SidebarFooter className="p-3">
+            <SidebarFooter className="p-3 group-data-[collapsible=icon]:p-1.5">
                 {/* The ONE profile affordance (the top-bar avatar was removed 2026-07-13):
                     identity + appearance · language · product · settings · sign out. */}
                 <ProfileMenu variant="sidebar" />
             </SidebarFooter>
+            <SidebarRail />
         </Sidebar>
     );
 }

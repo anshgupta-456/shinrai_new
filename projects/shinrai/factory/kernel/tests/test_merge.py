@@ -232,3 +232,36 @@ def test_merge_sphc_not_height_as_extrude() -> None:
     merged = merge_sketch_ir(vision, ingest)
     assert merged["ops"][0]["height"] == 3.2
 
+
+
+def test_labeled_japanese_dimension_without_unit_parses():
+    """K-019: `幅 600` alone must yield a linear.
+
+    Customer fax memos label dimensions in Japanese and omit the unit, so
+    `_RE_LINEAR` (which requires mm/in) misses them — and the bare-number fallback
+    is disabled on these documents because they match `_BUSINESS_FORM_RE`. The CV
+    geometry lane needs only ONE reference dimension (it measures the aspect from
+    pixels), so surfacing a single labelled dimension is what lets it build a part
+    instead of stopping at a clarify.
+    """
+    dims = parse_ocr_dimensions("SPHC 3.2t\n幅 600\n製作お願いします")
+    linears = [d.value for d in dims if d.kind == "linear"]
+    assert 600.0 in linears
+
+
+def test_labeled_dimension_inside_markdown_table_parses():
+    dims = parse_ocr_dimensions("| 高さ | 147 |\n| 幅 | 779 |")
+    linears = [d.value for d in dims if d.kind == "linear"]
+    assert 147.0 in linears and 779.0 in linears
+
+
+def test_labeled_dimension_survives_business_form_suppression():
+    """A business form disables the bare-number fallback; the LABEL must still win."""
+    dims = parse_ocr_dimensions("株式会社テスト 御中 FAX 0482122776\n幅 450")
+    assert 450.0 in [d.value for d in dims if d.kind == "linear"]
+
+
+def test_business_form_without_dimensions_still_yields_none():
+    """The label is the disambiguator — order/phone numbers must not become dims."""
+    dims = parse_ocr_dimensions("注文番号 12345 御中 TEL 0312345678")
+    assert [d.value for d in dims if d.kind == "linear"] == []

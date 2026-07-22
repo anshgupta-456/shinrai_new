@@ -1,0 +1,213 @@
+{
+  "units": "mm",
+  "view": "front",
+  "entities": [
+    {
+      "kind": "rect",
+      "id": "plate",
+      "corner": [
+        0.0,
+        0.0
+      ],
+      "width": 57.0,
+      "height": 50.0
+    }
+  ],
+  "dimensions": [
+    {
+      "type": "linear",
+      "id": "w",
+      "value": 1150.0,
+      "target": "plate.w"
+    },
+    {
+      "type": "linear",
+      "id": "h",
+      "value": 765.0,
+      "target": "plate.h"
+    },
+    {
+      "type": "linear",
+      "id": "h1",
+      "value": 550.0,
+      "target": "h1"
+    },
+    {
+      "type": "linear",
+      "id": "h2",
+      "value": 215.0,
+      "target": "h2"
+    },
+    {
+      "type": "linear",
+      "id": "h3",
+      "value": 200.0,
+      "target": "h3"
+    },
+    {
+      "type": "linear",
+      "id": "h4",
+      "value": 50.0,
+      "target": "h4"
+    },
+    {
+      "type": "linear",
+      "id": "w1",
+      "value": 100.0,
+      "target": "w1"
+    },
+    {
+      "type": "linear",
+      "id": "w2",
+      "value": 475.0,
+      "target": "w2"
+    },
+    {
+      "type": "linear",
+      "id": "w3",
+      "value": 475.0,
+      "target": "w3"
+    },
+    {
+      "type": "linear",
+      "id": "w4",
+      "value": 100.0,
+      "target": "w4"
+    },
+    {
+      "type": "linear",
+      "id": "h5",
+      "value": 50.0,
+      "target": "h5"
+    },
+    {
+      "type": "linear",
+      "id": "h6",
+      "value": 100.0,
+      "target": "h6"
+    },
+    {
+      "type": "radius",
+      "id": "r1",
+      "value": 551.0,
+      "target": "r1"
+    },
+    {
+      "type": "radius",
+      "id": "r2",
+      "value": 576.0,
+      "target": "r2"
+    },
+    {
+      "type": "linear",
+      "id": "ocr_w",
+      "value": 57.0,
+      "target": "plate.w"
+    },
+    {
+      "type": "linear",
+      "id": "ocr_h",
+      "value": 50.0,
+      "target": "plate.h"
+    },
+    {
+      "type": "diameter",
+      "id": "ocr_hole_d",
+      "value": 10.0,
+      "target": "h1"
+    },
+    {
+      "type": "linear",
+      "id": "ocr_thickness",
+      "value": 3.2,
+      "target": "thickness"
+    }
+  ],
+  "features": [
+    {
+      "kind": "hole",
+      "id": "h1",
+      "center": [
+        100.0,
+        50.0
+      ],
+      "diameter": 10.0
+    },
+    {
+      "kind": "hole",
+      "id": "h2",
+      "center": [
+        100.0,
+        250.0
+      ],
+      "diameter": 13.0
+    },
+    {
+      "kind": "hole",
+      "id": "h3",
+      "center": [
+        675.0,
+        50.0
+      ],
+      "diameter": 13.0
+    },
+    {
+      "kind": "hole",
+      "id": "h4",
+      "center": [
+        675.0,
+        250.0
+      ],
+      "diameter": 13.0
+    },
+    {
+      "kind": "hole",
+      "id": "h5",
+      "center": [
+        575.0,
+        150.0
+      ],
+      "diameter": 10.0
+    },
+    {
+      "kind": "hole",
+      "id": "h6",
+      "center": [
+        575.0,
+        250.0
+      ],
+      "diameter": 10.0
+    },
+    {
+      "kind": "hole",
+      "id": "h7",
+      "center": [
+        575.0,
+        50.0
+      ],
+      "diameter": 10.0
+    }
+  ],
+  "ops": [
+    {
+      "kind": "extrude",
+      "profile": "plate",
+      "height": 3.2
+    }
+  ],
+  "eng": {
+    "material": null,
+    "thickness_mm": 3.2,
+    "quantity": 3,
+    "tolerance": null,
+    "notes": null
+  },
+  "_labeling": {
+    "status": "unverified",
+    "instructions": "Correct every value to match the DRAWING, not the extraction. Add missed holes/dims, delete phantoms, fix wrong numbers. Positions in mm from the plate's bottom-left corner. When a value is genuinely unreadable, write null and add its id to _labeling.unreadable. Then set _labeling.status='verified'.",
+    "unreadable": [],
+    "tier": "standard",
+    "source_pdf": "023-260625-3835-NAM-CAD-製作依頼(注番2253-001).pdf",
+    "prefill_from": "ai_test_report.json (qwen9b)"
+  }
+}

@@ -1,0 +1,153 @@
+{
+  "units": "mm",
+  "view": "front",
+  "entities": [
+    {
+      "kind": "polygon",
+      "id": "ring",
+      "points": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          30.5,
+          0.0
+        ],
+        [
+          30.5,
+          50.0
+        ],
+        [
+          0.0,
+          50.0
+        ]
+      ]
+    }
+  ],
+  "dimensions": [
+    {
+      "type": "diameter",
+      "id": "d1",
+      "value": 61.0,
+      "target": "ring"
+    },
+    {
+      "type": "diameter",
+      "id": "d2",
+      "value": 50.0,
+      "target": "ring"
+    },
+    {
+      "type": "linear",
+      "id": "t",
+      "value": 1.0,
+      "target": "ring"
+    }
+  ],
+  "features": [
+    {
+      "kind": "hole",
+      "id": "h1",
+      "center": [
+        30.5,
+        0.0
+      ],
+      "diameter": 4.5
+    },
+    {
+      "kind": "hole",
+      "id": "h2",
+      "center": [
+        30.5,
+        25.0
+      ],
+      "diameter": 4.5
+    },
+    {
+      "kind": "hole",
+      "id": "h3",
+      "center": [
+        30.5,
+        50.0
+      ],
+      "diameter": 4.5
+    },
+    {
+      "kind": "hole",
+      "id": "h4",
+      "center": [
+        25.25,
+        25.0
+      ],
+      "diameter": 4.5
+    },
+    {
+      "kind": "hole",
+      "id": "h5",
+      "center": [
+        35.75,
+        25.0
+      ],
+      "diameter": 4.5
+    },
+    {
+      "kind": "hole",
+      "id": "h6",
+      "center": [
+        25.25,
+        0.0
+      ],
+      "diameter": 4.5
+    },
+    {
+      "kind": "hole",
+      "id": "h7",
+      "center": [
+        35.75,
+        0.0
+      ],
+      "diameter": 4.5
+    },
+    {
+      "kind": "hole",
+      "id": "h8",
+      "center": [
+        25.25,
+        50.0
+      ],
+      "diameter": 4.5
+    },
+    {
+      "kind": "hole",
+      "id": "h9",
+      "center": [
+        35.75,
+        50.0
+      ],
+      "diameter": 4.5
+    }
+  ],
+  "ops": [
+    {
+      "kind": "extrude",
+      "profile": "ring",
+      "height": 1.0
+    }
+  ],
+  "eng": {
+    "material": "SUS304",
+    "thickness_mm": null,
+    "quantity": null,
+    "tolerance": null,
+    "notes": null
+  },
+  "_labeling": {
+    "status": "unverified",
+    "instructions": "Correct every value to match the DRAWING, not the extraction. Add missed holes/dims, delete phantoms, fix wrong numbers. Positions in mm from the plate's bottom-left corner. When a value is genuinely unreadable, write null and add its id to _labeling.unreadable. Then set _labeling.status='verified'.",
+    "unreadable": [],
+    "tier": "easy",
+    "source_pdf": "233-260402-9654-NGN-64350001_0001.pdf",
+    "prefill_from": "ai_test_report.json (qwen9b)"
+  }
+}

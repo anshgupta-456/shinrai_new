@@ -11,6 +11,7 @@ from typing import Any
 
 from .bends import BendSpec, infer_bend_spec
 from .dimensions import ParsedDimension, parse_dimensions_from_ocr
+from .geometry_cv import CVGeometry, extract_cv_geometry
 from .lines import LineParseResult, detect_lines
 from .part_family import PartFamily, classify_part_family
 from .preprocess import PreprocessResult, preprocess_page
@@ -27,6 +28,9 @@ class DrawingParseResult:
     bend: BendSpec | None = None
     regions_used: int = 0
     metadata: dict[str, Any] = field(default_factory=dict)
+    # Deterministic raster geometry — the lane that lets a page with unreadable
+    # text still yield a shape. Absent OpenCV it is an empty, unavailable result.
+    cv_geometry: CVGeometry = field(default_factory=CVGeometry)
 
 
 def parse_drawing_page(
@@ -44,6 +48,7 @@ def parse_drawing_page(
     bend = None
     if family in (PartFamily.SHEET_METAL_BEND, PartFamily.L_PROFILE):
         bend = infer_bend_spec(ocr_text)
+    cv_geometry = extract_cv_geometry(image_path)
 
     return DrawingParseResult(
         preprocess=prep,
@@ -53,10 +58,12 @@ def parse_drawing_page(
         part_family=family,
         bend=bend,
         regions_used=len(regions or []),
+        cv_geometry=cv_geometry,
         metadata={
             "line_density": prep.line_density,
             "view_frames": line_result.view_frame_count,
             "segment_count": len(line_result.segments),
+            **cv_geometry.to_metadata(),
         },
     )
 
@@ -88,6 +95,11 @@ def parse_drawing_pages(
     page_meta: list[dict[str, Any]] = []
     first_prep = None
     total_frames = 0
+    # Keep the richest CV geometry across pages: on a multi-page set the drawing
+    # sheet is usually one page among order forms and notes, so "the page with the
+    # largest detected outline" is the part page.
+    best_cv = CVGeometry()
+    best_cv_area = -1.0
     for index, path in enumerate(image_paths, start=1):
         text = page_texts[index - 1] if index - 1 < len(page_texts) else ocr_text
         page_regions = [
@@ -103,6 +115,12 @@ def parse_drawing_pages(
         all_dims.extend(parsed.dimensions)
         all_segments.extend(parsed.lines.segments)
         total_frames += parsed.lines.view_frame_count
+        cv_geom = parsed.cv_geometry
+        if cv_geom.outline is not None and cv_geom.outline.area_frac > best_cv_area:
+            best_cv_area = cv_geom.outline.area_frac
+            for hole in cv_geom.holes:
+                hole.page = index
+            best_cv = cv_geom
         page_meta.append(
             {
                 "id": f"page-{index}",
@@ -111,6 +129,8 @@ def parse_drawing_pages(
                 "bbox": [0.0, 0.0, 1.0, 1.0],
                 "dimension_count": len(parsed.dimensions),
                 "segment_count": len(parsed.lines.segments),
+                "cv_outline": cv_geom.outline is not None,
+                "cv_hole_count": len(cv_geom.holes),
             }
         )
     family = classify_part_family(ocr_text, view_count=total_frames)
@@ -124,5 +144,11 @@ def parse_drawing_pages(
         part_family=family,
         bend=bend,
         regions_used=len(regions or []),
-        metadata={"pages": page_meta, "page_count": len(image_paths), "view_frames": total_frames},
+        cv_geometry=best_cv,
+        metadata={
+            "pages": page_meta,
+            "page_count": len(image_paths),
+            "view_frames": total_frames,
+            **best_cv.to_metadata(),
+        },
     )

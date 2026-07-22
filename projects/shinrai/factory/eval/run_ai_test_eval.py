@@ -166,7 +166,12 @@ async def _ingest_pdf(pdf: Path, *, ingest_url: str, tenant_id: str, product: st
 
 
 def _ocr_text(payload: dict[str, Any]) -> str:
-    return "\n".join(str(c.get("content") or "") for c in payload.get("chunks") or [])
+    # Doc-lane markdown lands under "text"; deterministic ingest chunks under
+    # "content". Reading only "content" silently drops every VLM/OCR lane result —
+    # `ocr_text_from_ingest` and `merge_sketch_ir` both read `content or text`.
+    return "\n".join(
+        str(c.get("content") or c.get("text") or "") for c in payload.get("chunks") or []
+    )
 
 
 def _status_label(result: Any, report: Any | None) -> str:
@@ -339,8 +344,27 @@ async def eval_sample_hybrid(
         ir_dict = result.ir.model_dump()
         meta = ir_dict.setdefault("metadata", {})
         if isinstance(meta, dict):
-            meta.update(doc_ctx.to_metadata())
-            if doc_ctx.spec_context():
+            # Score the text the PIPELINE produced, not the pre-pipeline ingest
+            # payload: the doc-lane markdown is injected inside the pipeline, so on
+            # scanned PDFs `ocr_text` above is empty and every derived field is a
+            # false negative. Fall back to the harness text only if the pipeline
+            # carried none.
+            pipeline_ocr = str(meta.get("ocr_text") or "")
+            if pipeline_ocr.strip():
+                ocr_text = pipeline_ocr
+                doc_ctx = parse_document_context(ocr_text, source_path=str(pdf))
+                (job_dir / "document_context.json").write_text(
+                    json.dumps(doc_ctx.to_metadata(), indent=2, ensure_ascii=False) + "\n",
+                    encoding="utf-8",
+                )
+            # Fill only what the pipeline left empty — a blanket update() overwrites
+            # good pipeline values with harness-side blanks.
+            for key, value in doc_ctx.to_metadata().items():
+                if value not in (None, "", [], {}) and meta.get(key) in (None, "", [], {}):
+                    meta[key] = value
+                else:
+                    meta.setdefault(key, value)
+            if doc_ctx.spec_context() and not meta.get("document_context_text"):
                 meta["document_context_text"] = doc_ctx.spec_context()
         fugu = meta.get("fugu") if isinstance(meta, dict) else {}
         doc_lane = fugu.get("doc_lane") if isinstance(fugu, dict) else None
@@ -574,9 +598,43 @@ def _release_metadata() -> dict[str, Any]:
     }
 
 
+async def _preflight_vision(backend: str) -> str | None:
+    """Fail fast if the vision endpoint is unreachable. Returns an error, or None.
+
+    Learned the expensive way: an SSH tunnel to the model host dropped mid-run and
+    all 68 samples came back `qwen9b_vision_failed`. The harness happily reported
+    that as a model result — a 41-sample "regression" that was pure infrastructure.
+    A dead endpoint must abort the run, never be scored as a wrong answer. (This is
+    the attribution principle Benchmark Suite v2 encodes in its status taxonomy;
+    v1 has no equivalent, so the check goes here.)
+    """
+    url = _backend_url(backend) if backend else None
+    if not url:
+        return None
+    probe = url.rstrip("/") + "/models"
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(probe)
+        if resp.status_code >= 400:
+            return f"vision endpoint {probe} returned HTTP {resp.status_code}"
+    except Exception as exc:  # noqa: BLE001
+        return f"vision endpoint {probe} unreachable: {exc}"
+    return None
+
+
 async def run_eval(args: argparse.Namespace) -> int:
     if args.doc_lane:
         os.environ["FACTORY_DOC_LANE"] = str(args.doc_lane).strip().lower()
+    if args.gate == "hybrid":
+        err = await _preflight_vision(args.vision_backend)
+        if err:
+            print(f"PREFLIGHT FAILED: {err}", file=sys.stderr)
+            print(
+                "Aborting: a run against a dead endpoint scores infrastructure "
+                "failure as model failure. Fix the endpoint and re-run.",
+                file=sys.stderr,
+            )
+            return 2
     dataset = args.dataset.expanduser().resolve()
     manifest = _load_manifest(dataset)
     samples = manifest.get("samples") or []

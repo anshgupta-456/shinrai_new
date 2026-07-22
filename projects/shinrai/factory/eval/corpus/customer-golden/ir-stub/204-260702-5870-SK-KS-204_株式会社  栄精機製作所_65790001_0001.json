@@ -1,0 +1,174 @@
+{
+  "units": "mm",
+  "view": "front",
+  "entities": [
+    {
+      "kind": "rect",
+      "id": "plate",
+      "corner": [
+        0.0,
+        0.0
+      ],
+      "width": 80.0,
+      "height": 63.0
+    }
+  ],
+  "dimensions": [
+    {
+      "type": "linear",
+      "id": "w",
+      "value": 360.0,
+      "target": "plate.w"
+    },
+    {
+      "type": "linear",
+      "id": "h",
+      "value": 80.0,
+      "target": "plate.h"
+    },
+    {
+      "type": "linear",
+      "id": "t",
+      "value": 3.0,
+      "target": "plate.t"
+    },
+    {
+      "type": "linear",
+      "id": "ocr_w",
+      "value": 80.0,
+      "target": "plate.w"
+    },
+    {
+      "type": "linear",
+      "id": "ocr_h",
+      "value": 63.0,
+      "target": "plate.h"
+    },
+    {
+      "type": "diameter",
+      "id": "ocr_hole_d",
+      "value": 7.0,
+      "target": "h1"
+    },
+    {
+      "type": "linear",
+      "id": "ocr_thickness",
+      "value": 3.0,
+      "target": "thickness"
+    }
+  ],
+  "features": [
+    {
+      "kind": "hole",
+      "id": "h1",
+      "center": [
+        10.0,
+        7.0
+      ],
+      "diameter": 7.0
+    },
+    {
+      "kind": "hole",
+      "id": "h2",
+      "center": [
+        10.0,
+        73.0
+      ],
+      "diameter": 7.0
+    },
+    {
+      "kind": "hole",
+      "id": "h3",
+      "center": [
+        124.0,
+        7.0
+      ],
+      "diameter": 7.0
+    },
+    {
+      "kind": "hole",
+      "id": "h4",
+      "center": [
+        124.0,
+        73.0
+      ],
+      "diameter": 7.0
+    },
+    {
+      "kind": "hole",
+      "id": "h5",
+      "center": [
+        248.0,
+        7.0
+      ],
+      "diameter": 7.0
+    },
+    {
+      "kind": "hole",
+      "id": "h6",
+      "center": [
+        248.0,
+        73.0
+      ],
+      "diameter": 7.0
+    },
+    {
+      "kind": "hole",
+      "id": "h7",
+      "center": [
+        350.0,
+        7.0
+      ],
+      "diameter": 7.0
+    },
+    {
+      "kind": "hole",
+      "id": "h8",
+      "center": [
+        350.0,
+        73.0
+      ],
+      "diameter": 7.0
+    },
+    {
+      "kind": "hole",
+      "id": "h9",
+      "center": [
+        124.0,
+        35.0
+      ],
+      "diameter": 4.0
+    },
+    {
+      "kind": "hole",
+      "id": "h10",
+      "center": [
+        124.0,
+        45.0
+      ],
+      "diameter": 4.0
+    }
+  ],
+  "ops": [
+    {
+      "kind": "extrude",
+      "profile": "plate",
+      "height": 3.0
+    }
+  ],
+  "eng": {
+    "material": "SUS304",
+    "thickness_mm": 3.0,
+    "quantity": null,
+    "tolerance": null,
+    "notes": null
+  },
+  "_labeling": {
+    "status": "unverified",
+    "instructions": "Correct every value to match the DRAWING, not the extraction. Add missed holes/dims, delete phantoms, fix wrong numbers. Positions in mm from the plate's bottom-left corner. When a value is genuinely unreadable, write null and add its id to _labeling.unreadable. Then set _labeling.status='verified'.",
+    "unreadable": [],
+    "tier": "standard",
+    "source_pdf": "204-260702-5870-SK-KS-204_株式会社  栄精機製作所_65790001_0001.pdf",
+    "prefill_from": "ai_test_report.json (qwen9b)"
+  }
+}

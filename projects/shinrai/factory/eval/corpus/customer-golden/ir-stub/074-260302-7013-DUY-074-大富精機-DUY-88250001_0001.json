@@ -1,0 +1,23 @@
+{
+  "units": "mm",
+  "view": "unknown",
+  "entities": [],
+  "dimensions": [],
+  "features": [],
+  "ops": [],
+  "eng": {
+    "material": null,
+    "thickness_mm": null,
+    "quantity": null,
+    "tolerance": null,
+    "notes": null
+  },
+  "_labeling": {
+    "status": "unverified",
+    "instructions": "Correct every value to match the DRAWING, not the extraction. Add missed holes/dims, delete phantoms, fix wrong numbers. Positions in mm from the plate's bottom-left corner. When a value is genuinely unreadable, write null and add its id to _labeling.unreadable. Then set _labeling.status='verified'.",
+    "unreadable": [],
+    "tier": "easy",
+    "source_pdf": "074-260302-7013-DUY-074-大富精機-DUY-88250001_0001.pdf",
+    "prefill_from": "ai_test_report.json (qwen9b)"
+  }
+}

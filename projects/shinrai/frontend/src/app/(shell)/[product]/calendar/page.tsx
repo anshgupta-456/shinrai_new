@@ -281,7 +281,7 @@ function CalendarPageInner() {
     return (
         // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
         <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+        <div className="relative mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
             <PageHeader
                 eyebrow="Calendar · 予定"
                 title={hero.primary}
@@ -326,7 +326,7 @@ function CalendarPageInner() {
                 </div>
             )}
 
-            <div className="grid grid-cols-12 gap-5">
+            <div className="grid grid-cols-12 gap-4 lg:gap-5">
                 <main className="col-span-12 lg:col-span-9">
                     <div className="rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
                         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
