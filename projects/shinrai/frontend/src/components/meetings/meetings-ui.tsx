@@ -20,6 +20,7 @@ import {
     X,
 } from "lucide-react";
 import { SiGooglecalendar } from "react-icons/si";
+import { HeroJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 
 /** Shared hover wash for meetings card surfaces */
 export const MEETINGS_CARD_HOVER =
@@ -93,8 +94,9 @@ export function MeetingsCompactHero({
     uploadLabel: string;
 }) {
     return (
-        <section className="relative mb-4 overflow-hidden rounded-xl border border-slate-200/70 bg-white shadow-sm">
-            <div className="flex flex-col gap-3 p-3 md:flex-row md:items-center md:justify-between md:p-4">
+        <section className="relative mb-4 overflow-hidden rounded-xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
+            <HeroJapanBackdrop className="opacity-55" />
+            <div className="relative flex flex-col gap-3 p-3 md:flex-row md:items-center md:justify-between md:p-4">
                 <div className="min-w-0">
                     <p className="mb-0.5 text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">
                         {eyebrow}

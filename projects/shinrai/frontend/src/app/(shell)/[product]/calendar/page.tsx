@@ -16,6 +16,7 @@ import { DayAgendaView } from "@/components/calendar/DayAgendaView";
 import { MonthGrid } from "@/components/calendar/MonthGrid";
 import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
 import { PageHeader } from "@/components/shell/PageHeader";
+import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { useApp } from "@/lib/app-context";
 import { useCalendarFormatter } from "@/lib/calendarDisplay";
@@ -322,8 +323,9 @@ function CalendarPageInner() {
     if (blocked) return <FeatureUnavailablePage />;
 
     return (
-        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-            <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+        <div className="relative h-full overflow-y-auto text-slate-800">
+            <PageJapanBackdrop />
+            <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
                 <PageHeader
                     eyebrow="Calendar · 予定"
                     title={hero.primary}

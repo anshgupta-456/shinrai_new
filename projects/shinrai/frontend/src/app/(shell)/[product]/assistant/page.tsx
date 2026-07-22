@@ -4,6 +4,7 @@ import { AgentThread, type TraceTurn } from "@/components/trace/AgentThread";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { FACTORY_SAMPLE_SKETCHES, type FactorySampleSketch } from "@/lib/factorySampleSketches";
 import { PageHeader } from "@/components/shell/PageHeader";
+import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { toast } from "@/components/shell/Toast";
 import { SkeletonChatTurns } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
@@ -506,8 +507,9 @@ export default function AssistantPage() {
 
     return (
         // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
-        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+        <div className="relative h-full overflow-y-auto text-slate-800">
+            <PageJapanBackdrop />
+        <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow="Assistant · 助手"
                 title="One grounded workspace, one calm assistant"

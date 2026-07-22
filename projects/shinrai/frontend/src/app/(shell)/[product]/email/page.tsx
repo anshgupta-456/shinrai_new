@@ -16,6 +16,7 @@ import { ComposeModal, type ComposeSeed } from "@/components/email/ComposeModal"
 import type { EmailFolderId } from "@/components/email/FolderSidebar";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { PageHeader } from "@/components/shell/PageHeader";
+import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import { slugToProduct } from "@/lib/product-routes";
 import { MailProviderConnectCard, MailProviderStatusBadge } from "@/components/mail/MailProviderConnectCard";
@@ -420,8 +421,9 @@ function EmailPageInner() {
         // The shell's #shinrai-main is overflow-hidden — every page owns its own
         // scroll (same contract home/files already follow), or content below the
         // fold is unreachable. Padding tightens on small screens.
-        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+        <div className="relative h-full overflow-y-auto text-slate-800">
+            <PageJapanBackdrop />
+        <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow="Email · メール"
                 title={usingPreview ? "Inbox, quieted." : messages.email}

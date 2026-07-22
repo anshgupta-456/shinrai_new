@@ -31,6 +31,7 @@ import { ConnectorRail, useConnectorData } from "@/components/connectors/Connect
 import { listMemoryFacts, type BrainSearchResult, type MemoryFact } from "@/lib/coreClient";
 import { productPath } from "@/lib/product-routes";
 import { PageHeader } from "@/components/shell/PageHeader";
+import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
@@ -207,8 +208,9 @@ function BrainPageInner() {
 
     return (
         // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
-        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+        <div className="relative h-full overflow-y-auto text-slate-800">
+            <PageJapanBackdrop />
+        <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow="Brain · 記憶"
                 title="Ask your second brain"

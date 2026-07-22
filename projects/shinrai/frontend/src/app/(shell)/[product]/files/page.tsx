@@ -20,6 +20,7 @@ import { CorporateFilesKB } from "@/components/files/CorporateFilesKB";
 import { FilesView, FILES_INTERNAL_KINDS } from "@/components/files/FilesView";
 import { FileViewer, displayName } from "@/components/files/FileViewer";
 import { PageHeader } from "@/components/shell/PageHeader";
+import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { useApp } from "@/lib/app-context";
 import { listFiles, type FileRow } from "@/lib/coreClient";
 import { productPath } from "@/lib/product-routes";
@@ -193,8 +194,9 @@ function FilesPageInner() {
     /* ── Corporate Knowledge Base — single page scroll + in-page preview drawer ── */
     if (product === "corporate") {
         return (
-            <div className="kb-page relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-                <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+            <div className="kb-page relative h-full overflow-y-auto text-slate-800">
+                <PageJapanBackdrop />
+                <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
                     <CorporateFilesKB initialFileId={fileParam} />
                 </div>
                 <AssistantDock
@@ -212,8 +214,9 @@ function FilesPageInner() {
 
     /* ── overview: the mock's living-library design (real data) ─────────────── */
     return (
-        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-            <div className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+        <div className="relative h-full overflow-y-auto text-slate-800">
+            <PageJapanBackdrop />
+            <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
                 <PageHeader
                     eyebrow={`${messages.files} · 書類`}
                     title={t("Your living library", "生きたナレッジ")}

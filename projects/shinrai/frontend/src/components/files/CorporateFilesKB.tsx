@@ -60,7 +60,9 @@ const PROCESS_STAGES_EN = ["Extracting", "OCR", "Chunking", "Embedding", "Indexi
 const PROCESS_STAGES_JA = ["抽出", "OCR", "チャンク化", "埋め込み", "索引中"];
 
 type CatId = "all" | "pdf" | "docx" | "txt" | "md" | "csv" | "image" | "ppt" | "xls";
+import { HeroJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 type SortId = "newest" | "oldest" | "az" | "za" | "largest" | "smallest";
+
 type StatusFilter = "all" | "indexed" | "processing" | "failed" | "queued";
 type DateFilter = "all" | "today" | "week" | "month";
 type BadgeKind = "indexed" | "processing" | "parsing" | "chunking" | "embedding" | "failed" | "queued";
@@ -591,9 +593,10 @@ export function CorporateFilesKB({
 
     return (
         <div className="kb-shell space-y-6">
-            {/* Compact hero — clean light card (no photo wash) */}
-            <section className="kb-hero-compact rounded-3xl border border-slate-200/70 bg-white p-5 shadow-sm sm:p-6">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            {/* Compact hero — bg-japan wash (PageHeader parity) */}
+            <section className="kb-hero-compact relative overflow-hidden rounded-3xl border border-slate-200/70 bg-white/80 p-5 shadow-[0_20px_60px_-30px_rgba(30,41,90,0.35)] backdrop-blur sm:p-6">
+                <HeroJapanBackdrop />
+                <div className="relative flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                     <div className="min-w-0">
                         <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-slate-500">
                             {messages.files} · 書類

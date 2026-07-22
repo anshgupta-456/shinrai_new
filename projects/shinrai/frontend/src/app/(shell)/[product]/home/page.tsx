@@ -27,8 +27,10 @@ import {
     Coffee, Moon, ArrowUpRight, Quote, MessageSquare, ChevronDown, Stamp,
 } from "lucide-react";
 import { SiGmail, SiGooglecalendar, SiNotion, SiGoogledrive } from "react-icons/si";
+import { BG_JAPAN_URL } from "@/lib/brandAssets";
+import { HeroJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 
-const BG = "/bg-japan.jpg";
+const BG = BG_JAPAN_URL;
 
 /* ── source icons (monochrome simple-icons, like Home Presets) ──────────── */
 type SourceKind = "gmail" | "gcal" | "gdrive" | "notion" | "approval" | "chat";
@@ -247,7 +249,7 @@ export default function HomeOverview() {
     const overdueBadge = hasData ? overdue || approvals.length : 3;
 
     return (
-        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
+        <div className="relative h-full overflow-y-auto text-slate-800">
             {/* Faded background art */}
             <div className="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat opacity-[0.18]" style={{ backgroundImage: `url(${BG})` }} />
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/60 via-white/40 to-white" />
@@ -256,15 +258,13 @@ export default function HomeOverview() {
             <div className="pointer-events-none absolute top-1/3 -right-40 h-96 w-96 rounded-full bg-rose-200/30 blur-3xl" />
             <div className="pointer-events-none absolute bottom-0 left-1/3 h-80 w-80 rounded-full bg-amber-100/40 blur-3xl" />
 
-            <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+            <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
                 <div className="grid grid-cols-12 gap-6">
                     {/* Left / main */}
                     <main className="col-span-12 space-y-5 lg:col-span-8">
                         {/* Greeting */}
                         <section className="relative overflow-hidden rounded-3xl border border-slate-200/70 bg-white/80 p-7 shadow-[0_20px_60px_-30px_rgba(30,41,90,0.35)] backdrop-blur">
-                            <div className="pointer-events-none absolute inset-0 bg-no-repeat opacity-70" style={{ backgroundImage: `url(${BG})`, backgroundSize: "100% 100%", backgroundPosition: "center" }} />
-                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-white via-white/60 to-white/10" />
-                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/40 via-transparent to-white/70" />
+                            <HeroJapanBackdrop />
                             <div className="relative flex items-start justify-between gap-6">
                                 <div className="min-w-0">
                                     <div className="mb-3 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-slate-400">

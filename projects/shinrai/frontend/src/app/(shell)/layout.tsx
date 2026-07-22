@@ -1,5 +1,6 @@
 "use client";
 
+import { ShellPageBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { TopBar } from "@/components/shell/AppChrome";
 import { AppSidebar } from "@/components/shell/AppSidebar";
 import { SidebarProvider } from "@/components/shadcn/sidebar";
@@ -35,8 +36,9 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
             <AppSidebar />
             <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]">
                 <TopBar />
-                <div id="shinrai-main" className="washi min-h-0 min-w-0 flex-1 overflow-hidden text-slate-800">
-                    {children}
+                <div id="shinrai-main" className="relative min-h-0 min-w-0 flex-1 overflow-hidden washi text-slate-800">
+                    <ShellPageBackdrop />
+                    <div className="relative z-[1] h-full min-h-0">{children}</div>
                 </div>
                 <PageAgentBar />
                 <ShellAssistantDock />

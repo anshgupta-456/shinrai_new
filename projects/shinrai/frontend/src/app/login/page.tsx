@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/lib/app-context";
 import { FontSizeControl } from "@/components/shell/FontSizeControl";
+import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { languageName } from "@/lib/localeNames";
 import { productPath } from "@/lib/product-routes";
 import { PRODUCT_LOGO, type Product } from "@/lib/i18n";
@@ -132,6 +133,7 @@ export default function LoginPage() {
 
     return (
         <main className="washi relative flex min-h-screen items-center justify-center overflow-hidden p-6">
+            <PageJapanBackdrop />
             <div className="absolute right-4 top-4 z-10">
                 <FontSizeControl />
             </div>
@@ -145,7 +147,7 @@ export default function LoginPage() {
                 }}
             />
 
-            <div className="shinrai-card page-enter relative w-full max-w-md p-8 shadow-[var(--shadow-3)] md:p-10">
+            <div className="shinrai-card page-enter relative z-[1] w-full max-w-md p-8 shadow-[var(--shadow-3)] md:p-10">
                 {/* Hanko seal — 96px per the binding contract, only on login. */}
                 <div className="mb-3 flex justify-center">
                     <div

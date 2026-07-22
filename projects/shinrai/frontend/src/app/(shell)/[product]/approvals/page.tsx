@@ -18,6 +18,7 @@ import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { NavIconApprovals } from "@/components/ui/NavIcons";
 import { PageHeader } from "@/components/shell/PageHeader";
+import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { useApp } from "@/lib/app-context";
 import { listApprovals, type ApprovalRow } from "@/lib/coreClient";
 import type { ApprovalActionKind } from "@core-events";
@@ -165,8 +166,9 @@ export default function ApprovalsPage() {
 
     return (
         // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
-        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+        <div className="relative h-full overflow-y-auto text-slate-800">
+            <PageJapanBackdrop />
+        <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow={`${messages.approvals} · 承認`}
                 title="Decide, with the context in front of you"
