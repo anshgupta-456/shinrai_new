@@ -979,19 +979,25 @@ test("Factory CAD artifact integrity uses an independent root-only FD handoff", 
   );
 });
 
-test("Factory drawing review keeps the outer agent watchdog beyond the bounded MCP timeout", () => {
+test("Factory drawing review layers bounded MCP, ACP, and outer run watchdogs", () => {
   const mcpTimeout = grokConfig.match(
     /tool_timeouts = \{ reconstruct_drawing_review = ([0-9]+), write_parametric_cad_request = 30 \}/u,
+  );
+  const acpTimeout = factoryCompose.match(
+    /OD_ACP_STAGE_TIMEOUT_MS: "([0-9]+)"/u,
   );
   const outerTimeout = factoryCompose.match(
     /OD_CHAT_RUN_INACTIVITY_TIMEOUT_MS: "([0-9]+)"/u,
   );
   assert.ok(mcpTimeout, "drawing-review MCP timeout must remain explicit");
+  assert.ok(acpTimeout, "Factory ACP response timeout must remain explicit");
   assert.ok(outerTimeout, "Factory daemon inactivity timeout must remain explicit");
   const mcpTimeoutMs = Number(mcpTimeout[1]) * 1000;
+  const acpTimeoutMs = Number(acpTimeout[1]);
   const outerTimeoutMs = Number(outerTimeout[1]);
   assert.equal(mcpTimeoutMs, 900_000);
-  assert.ok(outerTimeoutMs > mcpTimeoutMs);
+  assert.ok(acpTimeoutMs > mcpTimeoutMs);
+  assert.ok(outerTimeoutMs > acpTimeoutMs);
   assert.ok(outerTimeoutMs <= 30 * 60 * 1000);
 });
 
