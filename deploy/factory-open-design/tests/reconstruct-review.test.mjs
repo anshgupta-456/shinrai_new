@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { analysisPrompt, buildArtifacts, inspectImageBytes, pageOutputPath, parseAnalysisJson, readGuardedPage } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
+import { analysisPrompt, buildArtifacts, inspectImageBytes, pageOutputPath, parseAnalysisJson, readGuardedPage, typedGrammarViolations } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
 
 const ONE_PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -144,6 +144,31 @@ test("teaches the machine-parsed typed CAD grammar inside the analysis prompt", 
     assert.match(prompt, /never invent numbers or placeholder letters/u);
     assert.match(prompt, /recompute the chain carefully counting every repeated pitch segment/u);
   }
+});
+
+test("detects typed-grammar violations for bounded format-only self-correction", () => {
+  const typedPage = {
+    page: 1,
+    requirements: [
+      { label: "material", verbatim: "SUS 304 2B", normalized: "SUS 304 2B" },
+      { label: "length", verbatim: "2400", normalized: "dim(length)=2400 mm" },
+      { label: "hole pattern", verbatim: "6-φ12", normalized: "face=top; count=6; diameter=12; longitudinal=[100,540,980,1420,1860,2300]; offsetFromBend=30" },
+      { label: "holes", verbatim: "2×φ6.5", normalized: "face=unspecified; count=2; diameter=6.5; centers=[(7,7),(7,65)]" },
+    ],
+  };
+  assert.deepEqual(typedGrammarViolations({ pages: [typedPage] }, 1), []);
+  const splitPages = typedGrammarViolations({ pages: [typedPage, typedPage] }, 1);
+  assert.equal(splitPages.length, 1);
+  assert.match(splitPages[0], /exactly 1 entries/u);
+  const untyped = typedGrammarViolations({
+    pages: [{ page: 1, requirements: [
+      { label: "thickness", verbatim: "t6", normalized: "6 mm" },
+      { label: "hole pattern", verbatim: "6-φ12", normalized: "face=top; count=6; diameter=12" },
+    ] }],
+  }, 1);
+  assert.equal(untyped.length, 2);
+  assert.match(untyped[0], /"thickness".*not one complete typed clause/u);
+  assert.match(untyped[1], /"hole pattern"/u);
 });
 
 test("rejects missing, duplicate, or invalid page evidence", () => {

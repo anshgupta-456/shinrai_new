@@ -22,6 +22,17 @@ const MIN_ANALYSIS_TOKENS = 8_192;
 const MAX_ANALYSIS_TOKENS = 32_768;
 const DEFAULT_REASONING_TOKENS = 8_192;
 const MAX_REASONING_TOKENS = 16_384;
+const MAX_ANALYSIS_ATTEMPTS = 3;
+
+const GRAMMAR_NUMBER = String.raw`[-+]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)`;
+const GRAMMAR_DIMENSION_CLAUSE = String.raw`dim\((?:length|legA|legB|thickness|depth|outer\.width|outer\.height)\)\s*=\s*${GRAMMAR_NUMBER}\s*mm`;
+const GRAMMAR_NUMBER_LIST = String.raw`\[\s*${GRAMMAR_NUMBER}(?:\s*,\s*${GRAMMAR_NUMBER})*\s*\]`;
+const GRAMMAR_CENTER_LIST = String.raw`\[\s*\(\s*${GRAMMAR_NUMBER}\s*,\s*${GRAMMAR_NUMBER}\s*\)(?:\s*,\s*\(\s*${GRAMMAR_NUMBER}\s*,\s*${GRAMMAR_NUMBER}\s*\))*\s*\]`;
+const GRAMMAR_ANGLE_HOLES = String.raw`face\s*=\s*(?:top|vertical)\s*;\s*count\s*=\s*[1-9][0-9]*\s*;\s*diameter\s*=\s*${GRAMMAR_NUMBER}\s*;\s*longitudinal\s*=\s*${GRAMMAR_NUMBER_LIST}\s*;\s*offsetFromBend\s*=\s*${GRAMMAR_NUMBER}`;
+const GRAMMAR_SKETCH_HOLES = String.raw`face\s*=\s*unspecified\s*;\s*count\s*=\s*[1-9][0-9]*\s*;\s*diameter\s*=\s*${GRAMMAR_NUMBER}\s*;\s*centers\s*=\s*${GRAMMAR_CENTER_LIST}`;
+const GRAMMAR_TYPED_DIMENSIONS = new RegExp(`^(?:${GRAMMAR_DIMENSION_CLAUSE})(?:\\s*;\\s*(?:${GRAMMAR_DIMENSION_CLAUSE}))*$`, "u");
+const GRAMMAR_TYPED_HOLES = new RegExp(`^(?:(?:${GRAMMAR_DIMENSION_CLAUSE})\\s*;\\s*)?(?:${GRAMMAR_ANGLE_HOLES}|${GRAMMAR_SKETCH_HOLES})$`, "u");
+const GRAMMAR_GEOMETRY_BEARING = /hole|diameter|radius|dimension|length|width|height|depth|thickness|pitch|offset|angle|profile|leg|face|datum|corner|fillet|chamfer|thread|tap|[RrCcMm]\s*[0-9]|[Øø⌀φΦ]\s*[0-9]|穴|孔|キリ|径|半径|寸法|長さ|幅|高さ|奥行|厚さ|ピッチ|間隔|角度|形状|脚|面|基準|コーナー|アール|フィレット|面取り|ねじ|ネジ|螺子|タップ/iu;
 
 function fail(message) { throw new Error(message); }
 function text(value, fallback = "Not stated") {
@@ -276,6 +287,39 @@ export function parseAnalysisJson(raw) {
   }
 }
 
+export function typedGrammarViolations(analysis, pageCount) {
+  const violations = [];
+  const pages = Array.isArray(analysis?.pages) ? analysis.pages : [];
+  if (pages.length !== pageCount) {
+    violations.push(`the pages array must contain exactly ${pageCount} entries, one entry per supplied page image, but it contains ${pages.length}; merge every part, view, table, and section of one image into that image's single page entry`);
+    return violations;
+  }
+  for (const page of pages) {
+    const rows = Array.isArray(page?.requirements) ? page.requirements : [];
+    for (const row of rows) {
+      const normalized = typeof row?.normalized === "string" ? row.normalized.trim() : "";
+      const joined = [row?.label, row?.verbatim, normalized].map((value) => (typeof value === "string" ? value : "")).join(" ");
+      if (!normalized || !GRAMMAR_GEOMETRY_BEARING.test(joined)) continue;
+      if (GRAMMAR_TYPED_DIMENSIONS.test(normalized) || GRAMMAR_TYPED_HOLES.test(normalized)) continue;
+      const label = typeof row?.label === "string" ? row.label.slice(0, 120) : "requirement";
+      violations.push(`page ${page?.page}: geometry-bearing requirement "${label}" has normalized value "${normalized.slice(0, 200)}" which is not one complete typed clause`);
+    }
+  }
+  return violations.slice(0, 40);
+}
+
+function grammarCorrectionMessage(violations) {
+  return [
+    "Your previous JSON violates the required typed CAD grammar. Return the complete corrected JSON object now, same schema, no markdown.",
+    "Violations to fix:",
+    ...violations.map((violation) => `- ${violation}`),
+    "Correction rules: every fully determined geometry-bearing normalized value must be exactly one machine-parsed typed clause.",
+    "Dimension rows use only dim(length), dim(legA), dim(legB), dim(thickness), dim(depth), dim(outer.width), or dim(outer.height), each as dim(ref)=N mm; a source dimension that does not map onto one of those seven references must be folded into the typed requirement it supports through its verbatim and provenance fields, never left as its own untyped row.",
+    "Hole patterns are one requirement per drilled face: formed parts use face=top or face=vertical with count, diameter, the complete longitudinal=[...] station list, and offsetFromBend=N; flat plates use face=unspecified with count, diameter, and centers=[(x,y),...] from the plate center. Merge pitch, end-offset, edge-distance, and count fragments into that one clause; compute complete lists from pitch chains.",
+    "Do not invent numbers. If the source genuinely does not determine every number of a clause, keep honest plain text instead. Do not remove or reword any genuine conflict or unresolved decision; keep conflicts and decisions exactly as honest as the source requires.",
+  ].join("\n");
+}
+
 async function analyzeAllPages(sourceName, staged, locale) {
   const content = [{ type: "text", text: analysisPrompt(sourceName, staged.names.length, locale) }];
   let totalBytes = 0;
@@ -304,21 +348,40 @@ async function analyzeAllPages(sourceName, staged, locale) {
   const reasoningTokens = Number.isSafeInteger(configuredReasoningTokens)
     ? Math.min(MAX_REASONING_TOKENS, Math.max(0, configuredReasoningTokens))
     : DEFAULT_REASONING_TOKENS;
-  const response = await fetch(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "shinrai-genius", messages: [{ role: "user", content }], temperature: 0.1, max_tokens: maxTokens, thinking_budget_tokens: reasoningTokens, response_format: { type: "json_object" }, cache_prompt: false }),
-    signal: AbortSignal.timeout(Number(process.env.FACTORY_RECONSTRUCTION_TIMEOUT_MS || 900_000)),
-  });
-  if (!response.ok) fail(`Factory genius analysis failed with HTTP ${response.status}`);
-  const payload = await response.json();
-  const choice = payload?.choices?.[0];
-  const answer = choice?.message?.content;
-  if (typeof answer !== "string" || !answer.trim()) {
-    if (choice?.finish_reason === "length") fail("Factory genius exhausted its analysis budget before completing source JSON");
-    fail("Factory genius returned no final source JSON");
+  const messages = [{ role: "user", content }];
+  let analysis = null;
+  for (let attempt = 1; attempt <= MAX_ANALYSIS_ATTEMPTS; attempt += 1) {
+    const response = await fetch(`${baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "shinrai-genius", messages, temperature: 0.1, max_tokens: maxTokens, thinking_budget_tokens: reasoningTokens, response_format: { type: "json_object" }, cache_prompt: false }),
+      signal: AbortSignal.timeout(Number(process.env.FACTORY_RECONSTRUCTION_TIMEOUT_MS || 900_000)),
+    });
+    if (!response.ok) fail(`Factory genius analysis failed with HTTP ${response.status}`);
+    const payload = await response.json();
+    const choice = payload?.choices?.[0];
+    const answer = choice?.message?.content;
+    if (typeof answer !== "string" || !answer.trim()) {
+      if (choice?.finish_reason === "length") fail("Factory genius exhausted its analysis budget before completing source JSON");
+      fail("Factory genius returned no final source JSON");
+    }
+    let attemptAnalysis;
+    try {
+      attemptAnalysis = parseAnalysisJson(answer);
+    } catch (error) {
+      if (attempt === MAX_ANALYSIS_ATTEMPTS) throw error;
+      messages.push({ role: "assistant", content: answer.slice(0, 200_000) });
+      messages.push({ role: "user", content: "Your previous reply was not one valid JSON object. Return the complete analysis again as exactly one valid JSON object matching the required schema, with no markdown and no prose outside JSON." });
+      continue;
+    }
+    analysis = attemptAnalysis;
+    const violations = typedGrammarViolations(attemptAnalysis, staged.names.length);
+    if (violations.length === 0 || attempt === MAX_ANALYSIS_ATTEMPTS) break;
+    process.stderr.write(`[shinrai-review-reconstruction] attempt ${attempt}: ${violations.length} typed-grammar violation(s); requesting format correction\n`);
+    messages.push({ role: "assistant", content: answer.slice(0, 200_000) });
+    messages.push({ role: "user", content: grammarCorrectionMessage(violations) });
   }
-  return { analysis: parseAnalysisJson(answer), pageEvidence };
+  return { analysis, pageEvidence };
 }
 
 export function buildArtifacts({ analysis, sourceName, stem, locale, pageNames, pageEvidence = [], modelArtifactDigest = null, sourceContract = null }) {
