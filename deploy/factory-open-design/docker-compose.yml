@@ -72,6 +72,11 @@ services:
       GROK_FEEDBACK_ENABLED: "false"
       GROK_RESPECT_GITIGNORE: "1"
       OD_CODEX_DISABLE_PLUGINS: "1"
+      # The bounded drawing-review MCP may legitimately consume its full
+      # 900-second tool window while Grok Build emits no intermediate ACP
+      # event. Keep the daemon watchdog strictly outside that inner limit so
+      # active multimodal review is not misclassified as a hung agent.
+      OD_CHAT_RUN_INACTIVITY_TIMEOUT_MS: "1200000"
       SHINRAI_FACTORY_EDITION: "1"
       FACTORY_MAIL_URL: http://factory-mail-intake:7460
       FACTORY_MAIL_INTERNAL_TOKEN: ${FACTORY_MAIL_INTERNAL_TOKEN:?set FACTORY_MAIL_INTERNAL_TOKEN}
