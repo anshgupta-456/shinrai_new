@@ -14,6 +14,7 @@ import { useApp } from "@/lib/app-context";
 import {
     agentApiBase,
     deleteFile,
+    linkFactoryCaseFile,
     listFiles,
     type FileRow,
 } from "@/lib/coreClient";
@@ -85,6 +86,93 @@ function kindLabel(key: FileKindKey, locale: string): string {
         generic: { en: "File", ja: "ファイル" },
     };
     return locale === "ja" ? labels[key].ja : labels[key].en;
+}
+
+type FactoryFolderId = "all" | "inbox" | "drawings" | "specs" | "quotes" | "cad" | "benchmark";
+
+const FACTORY_FOLDERS: Array<{
+    id: FactoryFolderId;
+    path: string;
+    label: { en: string; ja: string };
+}> = [
+    {
+        id: "all",
+        path: "/Factory",
+        label: { en: "All factory files", ja: "全Factoryファイル" },
+    },
+    {
+        id: "inbox",
+        path: "/Factory/01_RFQ_Inbox",
+        label: { en: "RFQ inbox", ja: "RFQ受付" },
+    },
+    {
+        id: "drawings",
+        path: "/Factory/02_Drawings",
+        label: { en: "Drawings", ja: "図面" },
+    },
+    {
+        id: "specs",
+        path: "/Factory/03_Specs",
+        label: { en: "Specs", ja: "仕様" },
+    },
+    {
+        id: "quotes",
+        path: "/Factory/04_Quotes",
+        label: { en: "Quote history", ja: "見積履歴" },
+    },
+    {
+        id: "cad",
+        path: "/Factory/05_CAD_Output",
+        label: { en: "CAD output", ja: "CAD成果物" },
+    },
+    {
+        id: "benchmark",
+        path: "/Factory/99_AI_Test_Data",
+        label: { en: "AI test corpus", ja: "AIテストデータ" },
+    },
+];
+
+function factoryFolderLabel(locale: string, folder: (typeof FACTORY_FOLDERS)[number]): string {
+    return locale === "ja" ? folder.label.ja : folder.label.en;
+}
+
+function factoryFoldersFor(row: FileRow): FactoryFolderId[] {
+    const meta = metaOf(row);
+    const text = `${row.name} ${row.kind} ${row.folder} ${row.meta}`.toLowerCase();
+    const ext = String(meta.blob_ext ?? row.name.split(".").pop() ?? "")
+        .toLowerCase()
+        .replace(/^\./, "");
+    const folders = new Set<FactoryFolderId>();
+
+    if (/aiテスト|テストデータ|簡単|普通|複雑|benchmark|eval|corpus/.test(text)) folders.add("benchmark");
+    if (/rfq|order|注文|依頼|inbox|mail|email/.test(text)) folders.add("inbox");
+    if (/quote|mitsumori|見積|quotation|estimate/.test(text)) folders.add("quotes");
+    if (/scad|openscad|step|stp|stl|glb|cad|model|mesh/.test(text) || /^(scad|step|stp|stl|glb)$/.test(ext)) {
+        folders.add("cad");
+    }
+    if (
+        row.kind === "pdf" ||
+        row.kind === "image" ||
+        /drawing|drawings|sketch|図面|製図|pdf|png|jpe?g|webp/.test(text) ||
+        /^(pdf|png|jpe?g|webp|tiff?)$/.test(ext)
+    ) {
+        folders.add("drawings");
+    }
+    if (folders.size === 0 || /spec|仕様|material|材質|tolerance|公差|process|工程/.test(text)) {
+        folders.add("specs");
+    }
+    return Array.from(folders);
+}
+
+function factoryFolderSlotFor(folder: FactoryFolderId, row: FileRow): string {
+    if (folder === "inbox") return "01_inquiry";
+    if (folder === "quotes") return "05_quote";
+    if (folder === "cad") return "04_cad";
+    if (folder === "benchmark") return "03_analysis";
+    if (folder === "specs") return "02_documents";
+    const primary = factoryFoldersFor(row)[0];
+    if (primary && primary !== "all" && primary !== "drawings") return factoryFolderSlotFor(primary, row);
+    return "02_drawings";
 }
 
 function FileKindIcon({ kind }: { kind: FileKindKey }) {
@@ -205,18 +293,23 @@ export function FilesView({
     kindFilter,
     initialFileId,
     viewerOpen = false,
+    caseId,
 }: {
     onSelect?: (row: FileRow | null) => void;
     kindFilter?: string[];
     initialFileId?: string | null;
     /** When the file viewer pane is open — suppress list keyboard shortcuts. */
     viewerOpen?: boolean;
+    /** Factory RFQ case id. When present, uploads/rows can be linked into the case folder. */
+    caseId?: string | null;
 }) {
     const { session, product, locale, messages } = useApp();
+    const factoryMode = product === "factory" && !kindFilter;
     const [rows, setRows] = useState<FileRow[]>([]);
     const [loading, setLoading] = useState(true);
     const [selectedId, setSelectedId] = useState<string | null>(null);
     const [focusIndex, setFocusIndex] = useState<number | null>(null);
+    const [factoryFolder, setFactoryFolder] = useState<FactoryFolderId>("all");
     const [upload, setUpload] = useState<{
         name: string;
         progress: number;
@@ -256,6 +349,11 @@ export function FilesView({
             confirmDelete: locale === "ja" ? "削除" : "Delete",
             cancel: locale === "ja" ? "キャンセル" : "Cancel",
             openFile: locale === "ja" ? "ファイルを開く" : "Open file",
+            linkToCase: locale === "ja" ? "案件へ追加" : "Add to case",
+            linkedToCase: locale === "ja" ? "案件へ追加しました" : "Added to case",
+            linkFailed: locale === "ja" ? "案件へ追加できませんでした。" : "Could not add file to case.",
+            caseMode: (id: string) =>
+                locale === "ja" ? `案件 ${id} に追加` : `Adding to case ${id}`,
         }),
         [locale],
     );
@@ -268,7 +366,29 @@ export function FilesView({
         [kindFilter?.join(",")], // eslint-disable-line react-hooks/exhaustive-deps
     );
 
-    const displayedRows = rows;
+    const displayedRows = useMemo(
+        () =>
+            factoryMode && factoryFolder !== "all"
+                ? rows.filter((row) => factoryFoldersFor(row).includes(factoryFolder))
+                : rows,
+        [factoryFolder, factoryMode, rows],
+    );
+
+    const factoryFolderCounts = useMemo(() => {
+        const counts = new Map<FactoryFolderId, number>();
+        for (const folder of FACTORY_FOLDERS) counts.set(folder.id, folder.id === "all" ? rows.length : 0);
+        for (const row of rows) {
+            for (const folderId of factoryFoldersFor(row)) {
+                counts.set(folderId, (counts.get(folderId) ?? 0) + 1);
+            }
+        }
+        return counts;
+    }, [rows]);
+
+    const activeFactoryFolder = useMemo(
+        () => FACTORY_FOLDERS.find((folder) => folder.id === factoryFolder) ?? FACTORY_FOLDERS[0],
+        [factoryFolder],
+    );
 
     const refresh = useCallback(async () => {
         if (!opts) return;
@@ -303,6 +423,10 @@ export function FilesView({
         const t = window.setTimeout(() => setIngestSuccess(null), 6000);
         return () => window.clearTimeout(t);
     }, [ingestSuccess]);
+
+    useEffect(() => {
+        setFocusIndex(null);
+    }, [factoryFolder]);
 
     const selectRow = useCallback(
         (row: FileRow, index: number) => {
@@ -370,6 +494,14 @@ export function FilesView({
                     setUpload({ name: f.name, progress: 100, stage: "processing" });
                     finalRow = await pollFileUntilReady(result.file.file_id, f.name);
                 }
+                if (factoryMode && caseId) {
+                    await linkFactoryCaseFile(opts, caseId, {
+                        file_id: finalRow.file_id,
+                        name: finalRow.name,
+                        kind: finalRow.kind,
+                        folder_slot: factoryFolderSlotFor(factoryFolder, finalRow),
+                    });
+                }
                 setIngestSuccess({ name: f.name, chunks: chunksOf(finalRow) ?? result.chunks_indexed });
             } catch (err) {
                 setError(err instanceof Error ? err.message : messages.ingestFailed);
@@ -377,6 +509,22 @@ export function FilesView({
         }
         setUpload(null);
         void refresh();
+    };
+
+    const linkExistingToCase = async (row: FileRow) => {
+        if (!opts || !caseId) return;
+        setError(null);
+        try {
+            await linkFactoryCaseFile(opts, caseId, {
+                file_id: row.file_id,
+                name: row.name,
+                kind: row.kind,
+                folder_slot: factoryFolderSlotFor(factoryFolder, row),
+            });
+            setIngestSuccess({ name: row.name, chunks: chunksOf(row) ?? 0 });
+        } catch {
+            setError(copy.linkFailed);
+        }
     };
 
     const remove = async (fileId: string) => {
@@ -462,6 +610,11 @@ export function FilesView({
             description={copy.emptyBody}
             className="files-empty"
         />
+    ) : displayedRows.length === 0 ? (
+        <div className="factory-folder-empty">
+            <NavIconFiles className="h-7 w-7" />
+            <h3>{locale === "ja" ? "このフォルダは空です" : "This folder is empty"}</h3>
+        </div>
     ) : (
         <div className="files-table-wrap shinrai-card">
             <ul
@@ -509,6 +662,14 @@ export function FilesView({
                                         <span className="files-file-size tabular">
                                             {fmtBytes(r.size_bytes)}
                                         </span>
+                                        {factoryMode && (
+                                            <>
+                                                <span className="files-file-sep" aria-hidden="true">
+                                                    ·
+                                                </span>
+                                                <span>{factoryFoldersFor(r).map((id) => FACTORY_FOLDERS.find((f) => f.id === id)?.path.split("/").pop()).filter(Boolean).join(", ")}</span>
+                                            </>
+                                        )}
                                     </span>
                                 </div>
                                 {chunks !== null && chunks > 0 && (
@@ -521,6 +682,18 @@ export function FilesView({
                                     <span className="files-chunks-badge">{copy.failedBadge}</span>
                                 )}
                                 <div className="files-file-actions">
+                                    {factoryMode && caseId && !confirming && (
+                                        <button
+                                            type="button"
+                                            className="shinrai-btn shinrai-btn-ghost factory-file-link-btn"
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                void linkExistingToCase(r);
+                                            }}
+                                        >
+                                            {copy.linkToCase}
+                                        </button>
+                                    )}
                                     {confirming ? (
                                         <div className="files-delete-confirm" onClick={(e) => e.stopPropagation()}>
                                             <p className="files-delete-confirm-text">{copy.deleteConfirm}</p>
@@ -565,7 +738,7 @@ export function FilesView({
     );
 
     return (
-        <div className="files-view space-y-4">
+        <div className={`files-view space-y-4 ${factoryMode ? "files-view-factory" : ""}`}>
             <div
                 className={`files-upload-zone ${dragOver ? "files-upload-zone-active" : ""} ${
                     upload ? "files-upload-zone-busy" : ""
@@ -593,9 +766,11 @@ export function FilesView({
                 aria-busy={upload !== null}
             >
                 <span className="files-upload-icon" aria-hidden="true">
-                    <NavIconFiles className="h-5 w-5" />
+                    <NavIconFiles className="h-6 w-6" />
                 </span>
-                <p className="files-upload-title">{messages.dropFilesHint}</p>
+                <p className="files-upload-title">
+                    {factoryMode ? messages.uploadFiles : messages.dropFilesHint}
+                </p>
                 {upload && (
                     <div className="files-upload-progress-wrap" role="status" aria-live="polite">
                         <p className="files-upload-status">
@@ -640,7 +815,44 @@ export function FilesView({
                 </p>
             )}
 
-            {fileList}
+            {factoryMode ? (
+                <div className="factory-files-explorer">
+                    <aside className="factory-files-tree" aria-label={locale === "ja" ? "Factoryフォルダ" : "Factory folders"}>
+                        <div className="factory-files-tree-heading">
+                            <span className="factory-section-kicker">{locale === "ja" ? "フォルダ" : "Folders"}</span>
+                            <strong>/Factory</strong>
+                            {caseId && <small>{copy.caseMode(caseId)}</small>}
+                        </div>
+                        <div className="factory-files-tree-list">
+                            {FACTORY_FOLDERS.map((folder) => (
+                                <button
+                                    key={folder.id}
+                                    type="button"
+                                    className={`factory-folder-node ${factoryFolder === folder.id ? "factory-folder-node-active" : ""}`}
+                                    onClick={() => setFactoryFolder(folder.id)}
+                                >
+                                    <span className="factory-folder-glyph" aria-hidden="true" />
+                                    <span className="factory-folder-copy">
+                                        <span>{factoryFolderLabel(locale, folder)}</span>
+                                    </span>
+                                    <span className="factory-folder-count tabular">
+                                        {factoryFolderCounts.get(folder.id) ?? 0}
+                                    </span>
+                                </button>
+                            ))}
+                        </div>
+                    </aside>
+                    <section className="factory-files-main">
+                        <div className="factory-files-pathbar">
+                            <span>{locale === "ja" ? "現在の場所" : "Current location"}</span>
+                            <strong>{activeFactoryFolder.path}</strong>
+                        </div>
+                        {fileList}
+                    </section>
+                </div>
+            ) : (
+                fileList
+            )}
         </div>
     );
 }

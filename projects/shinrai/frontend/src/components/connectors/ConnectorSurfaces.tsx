@@ -109,7 +109,7 @@ export function BriefingCard({
             </div>
 
             {loading ? (
-                <p className="text-sm text-slate-500">…</p>
+                <p className="text-sm text-slate-400">…</p>
             ) : items.length > 0 ? (
                 <ul className="space-y-2">
                     {items.map((i) => (
@@ -125,7 +125,7 @@ export function BriefingCard({
                                 {briefingText(i, locale)}
                             </button>
                             {/* the audit trail: which sources produced this line */}
-                            <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500">
+                            <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
                                 {i.sources.map((s) => (
                                     <span key={s} className="inline-flex items-center gap-1">
                                         {connectorGlyph(s)}
@@ -169,14 +169,14 @@ export function ConnectorRail({
     title: string;
 }) {
     return (
-        <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
+        <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
             <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
                 <Shield className="h-4 w-4 text-emerald-500" />
                 {title}
             </div>
             <div className="space-y-2">
                 {connectors.length === 0 ? (
-                    <p className="text-sm text-slate-500">
+                    <p className="text-sm text-slate-400">
                         {locale === "ja" ? "接続されたソースがありません。" : "No connected sources yet."}
                     </p>
                 ) : (
@@ -206,7 +206,7 @@ function ConnectorRow({ c, locale, }: { c: ConnectorStatus; locale: string }) {
                 {connectorGlyph(c.id)}
                 <span className="truncate">{c.name}</span>
             </div>
-            <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-slate-500">
+            <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-slate-400">
                 <span className={`h-1.5 w-1.5 rounded-full ${tone}`} />
                 <span className="max-w-[10rem] truncate" title={c.sync.detail ?? stat}>
                     {stat}

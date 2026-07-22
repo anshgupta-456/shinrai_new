@@ -3,7 +3,6 @@
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 #
 # Co-resident with genius (:8003) + qwopus (:8004). Serves:
-#   • Standalone Factory Open Design engineering executor
 #   • Factory SketchIR Worker (FACTORY_VISION_BACKEND=qwen9b)
 #   • Doc/PDF → markdown lane (SHINRAI_QWEN9B_DOC_URL / FACTORY_QWEN9B_DOC_URL)
 #
@@ -32,9 +31,9 @@ docker network inspect llm-stack-net >/dev/null 2>&1 || die "llm-stack-net missi
 resolve_gguf() {
   local kind="$1" glob="$2"
   local hit
-  hit="$(compgen -G "$MODEL_DIR"/"$glob" 2>/dev/null | grep -v mmproj | head -1 || true)"
+  hit="$(compgen -G "$MODEL_DIR"/$glob 2>/dev/null | grep -v mmproj | head -1 || true)"
   if [[ "$kind" == "mmproj" ]]; then
-    hit="$(compgen -G "$MODEL_DIR"/"$glob" 2>/dev/null | grep mmproj | head -1 || true)"
+    hit="$(compgen -G "$MODEL_DIR"/$glob 2>/dev/null | grep mmproj | head -1 || true)"
   fi
   [[ -n "$hit" ]] || die "$kind GGUF missing under $MODEL_DIR — run ops/ws-qwen9b-models-stage.sh"
   printf '/models/qwen35-9b/%s' "$(basename "$hit")"

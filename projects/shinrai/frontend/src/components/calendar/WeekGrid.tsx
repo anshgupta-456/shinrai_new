@@ -3,7 +3,6 @@
 import type { CSSProperties } from "react";
 import type { CalendarEventSummary } from "@/lib/coreClient";
 import { useApp } from "@/lib/app-context";
-import { useCalendarFormatter } from "@/lib/calendarDisplay";
 import {
     addDays,
     eventsForDay,
@@ -24,7 +23,6 @@ interface WeekGridProps {
 
 export function WeekGrid({ weekStart, events, onSelect }: WeekGridProps) {
     const { messages, locale } = useApp();
-    const { formatter, mode } = useCalendarFormatter();
     const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
     const today = new Date();
     const hours = Array.from({ length: HOUR_END - HOUR_START }, (_, i) => HOUR_START + i);
@@ -75,17 +73,17 @@ export function WeekGrid({ weekStart, events, onSelect }: WeekGridProps) {
                 <div className="border-r border-[var(--line)]" />
                 {days.map((day) => {
                     const isToday = sameDay(day, today);
-                    const col = formatter.formatDayColumn(day);
                     return (
                         <div
                             key={day.toISOString()}
-                            title={col.aria}
                             className={`border-r border-[var(--line)] px-2 py-2 text-center last:border-r-0 ${
                                 isToday ? "text-[var(--accent)]" : ""
                             }`}
                         >
                             <div className="text-[0.625rem] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
-                                {col.weekday}
+                                {day.toLocaleDateString(locale === "ja" ? "ja-JP" : "en-US", {
+                                    weekday: "short",
+                                })}
                             </div>
                             <div
                                 className={`font-display text-lg font-semibold tabular ${isToday ? "text-[var(--accent)]" : ""}`}
@@ -95,11 +93,6 @@ export function WeekGrid({ weekStart, events, onSelect }: WeekGridProps) {
                                     <span className="ml-1 inline-block h-1.5 w-1.5 rounded-full bg-[var(--accent)] align-middle" />
                                 )}
                             </div>
-                            {col.eraYear && (
-                                <div key={mode} className="cal-era-fade cal-era-label" lang="ja">
-                                    {col.eraYear}
-                                </div>
-                            )}
                         </div>
                     );
                 })}
@@ -182,7 +175,10 @@ export function WeekGrid({ weekStart, events, onSelect }: WeekGridProps) {
                                         >
                                             <span className="line-clamp-2 font-semibold">{ev.title}</span>
                                             <span className="opacity-90 tabular">
-                                                {formatter.formatTime(new Date(ev.starts_at))}
+                                                {new Date(ev.starts_at).toLocaleTimeString(
+                                                    locale === "ja" ? "ja-JP" : "en-US",
+                                                    { hour: "2-digit", minute: "2-digit" },
+                                                )}
                                             </span>
                                         </button>
                                     ))}
@@ -203,11 +199,7 @@ interface EventDrawerProps {
 
 export function EventDrawer({ event, onClose }: EventDrawerProps) {
     const { messages } = useApp();
-    const { formatter } = useCalendarFormatter();
     if (!event) return null;
-    const start = new Date(event.starts_at);
-    const end = new Date(event.ends_at);
-    const startDate = formatter.formatEventDate(start);
     return (
         <aside className="w-full shrink-0 glass-panel border-l border-[var(--glass-border)] p-5 md:w-80">
             <div className="mb-4 flex items-start justify-between gap-2">
@@ -227,12 +219,8 @@ export function EventDrawer({ event, onClose }: EventDrawerProps) {
                         {messages.time}
                     </dt>
                     <dd className="mt-1 tabular">
-                        {startDate.primary} · {formatter.formatTime(start)} – {formatter.formatTime(end)}
-                        {startDate.secondary && (
-                            <span className="mt-0.5 block text-xs text-[var(--color-muted)]" lang="ja">
-                                {startDate.secondary}
-                            </span>
-                        )}
+                        {new Date(event.starts_at).toLocaleString()} –{" "}
+                        {new Date(event.ends_at).toLocaleString()}
                     </dd>
                 </div>
                 {event.location && (

@@ -25,10 +25,12 @@ chk "restic E: repo"          "restic -r /mnt/e/shristyverse/backup-repo --passw
 chk "restic F: repo"          "restic -r /mnt/f/restic-snapshots-v2 --password-file /home/dev/.config/restic/password snapshots"
 chk "llm-stack-net"           "docker network inspect llm-stack-net"
 chk "drives D/E/F"            "test -d /mnt/d/projects && test -d /mnt/e/ai && test -d /mnt/f"
-chk "Factory Open Design"      "docker inspect -f '{{.State.Health.Status}}' shinrai-factory-open-design 2>/dev/null | grep -qx healthy"
-chk "Factory auth proxy"       "docker inspect -f '{{.State.Running}}' shinrai-factory-open-design-proxy 2>/dev/null | grep -qx true"
-chk "Factory mail intake"      "docker inspect -f '{{.State.Health.Status}}' shinrai-factory-mail-intake 2>/dev/null | grep -qx healthy"
-chk "Factory backup snapshot"  "test -s /home/dev/.shinrai/db-snapshots/factory-open-design/data.tar.gz && grep -qx 'open_design_sqlite_integrity=ok' /home/dev/.shinrai/db-snapshots/factory-open-design/manifest.txt && grep -qx 'mail_sqlite_integrity=ok' /home/dev/.shinrai/db-snapshots/factory-open-design/manifest.txt"
+chk "factory API :8420"       "curl -fsS http://127.0.0.1:8420/health | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d[\"status\"] == \"ok\"'"
+chk "factory renderer :8421"  "curl -fsS http://127.0.0.1:8421/health"
+chk "factory compiler :8422"  "curl -fsS http://127.0.0.1:8422/health"
+chk "factory ingest :8209"    "curl -fsS http://127.0.0.1:8209/health"
+chk "factory OCR :9011"       "curl -fsS http://127.0.0.1:9011/health"
+chk "factory failure budget"  "curl -fsS http://127.0.0.1:8420/health | python3 -c 'import json,os,sys; d=json.load(sys.stdin); assert int(d.get(\"failed_jobs_24h\", 0)) < int(os.environ.get(\"FACTORY_DOCTOR_MAX_FAILURES_24H\", \"5\"))'"
 # MOAT_SECRET containment: a concrete secret value may live ONLY in .env files
 # (runtime homes / Core BE, mode 600) — never in tracked source under /mnt/d/projects.
 chk "moat secret containment" "! grep -rIE --exclude='.env' --exclude-dir=node_modules --exclude-dir=.git 'MOAT_SECRET=[A-Za-z0-9+/]{16,}' /mnt/d/projects 2>/dev/null | grep -q ."

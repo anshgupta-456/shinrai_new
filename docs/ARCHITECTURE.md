@@ -27,7 +27,7 @@ a Forgejo repo + automatic membership in the campus backup set. Nothing is Shinr
 3. Every green step commits AND pushes. A repo that exists in one directory is one `rm -rf` from extinction.
 
 ## Backups (3-2-1, automated)
-- restic **campus job**: `/mnt/d/projects` + docs + ops + Forgejo data + configs + verified Core/Factory snapshots
+- restic **campus job**: `/mnt/d/projects` + `/mnt/e/mac-share/factory` + docs + ops + Forgejo data + configs
   → repo on **E:** AND repo on **F:** (two disks), daily systemd timer + manual `campus-backup.sh` before any risky op.
 - Passwords: WS `/home/dev/.config/restic/password` + Mac `~/Backups/shristyverse-restic.password`
   + the founder's password manager. A backup with a lost password is not a backup (two locked repos taught us).

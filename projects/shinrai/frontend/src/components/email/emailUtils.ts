@@ -65,9 +65,9 @@ export function readerIframeMinHeight(): number {
 }
 
 export function resolvedThemeDark(theme: string): boolean {
-    // Light-first: "system" (and anything not explicitly "dark") resolves to
-    // LIGHT — the app never follows the OS into dark.
-    return theme === "dark";
+    if (theme === "dark") return true;
+    if (theme === "light") return false;
+    return typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
 export function isTypingTarget(el: Element | null): boolean {

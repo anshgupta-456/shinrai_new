@@ -6,7 +6,7 @@ interface PageHeaderProps {
     kicker?: string;
     actions?: ReactNode;
     className?: string;
-    /** `compact` = thinner rail when a page hero/banner carries the main story. */
+    /** `compact` = thinner rail when a page hero/banner carries the main story (Factory workflow). */
     variant?: "default" | "compact";
 }
 

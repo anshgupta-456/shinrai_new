@@ -77,7 +77,7 @@
 }
 
 @layer astryx-theme {
-  :root { color-scheme: light; }
+  :root { color-scheme: light dark; }
 
 @scope ([data-astryx-theme="shinrai"]) to ([data-astryx-theme]) {
   :scope {

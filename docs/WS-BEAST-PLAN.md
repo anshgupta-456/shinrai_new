@@ -29,7 +29,7 @@
   `campus-backup.sh` pre-destructive hook · docker networks (`llm-stack-net`, `shinrai-net`) ·
   port-bind doctrine: containers bind 127.0.0.1 except cloudflared-fronted (2026-06-09 hardening).
 **C2 verify:** `campus-doctor.sh` — nvidia-smi in container, Forgejo 200, restic snapshot OK, networks present.
-**D Shinrai start (Mac = base):** push the SHINRAI workspace and its pinned submodules to Forgejo →
+**D Shinrai start (Mac = base):** push `shristyverse` + `shinrai-frozen-oracle` + `factory` to Forgejo →
   WS clones under `/mnt/d/projects/` → ROADMAP P2 (models, llm-stack) onward.
 
 ## MOAT NOTE (P3 correction)

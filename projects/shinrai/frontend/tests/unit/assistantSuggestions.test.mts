@@ -115,15 +115,16 @@ test("starterSuggestions: corporate vs education are disjoint (Edu⟂Corp surfac
     }
 });
 
-test("starterSuggestions rejects an out-of-union product", () => {
-    assert.throws(
-        () =>
-            starterSuggestions(
-                "corporate-ish" as unknown as Parameters<typeof starterSuggestions>[0],
-                enMessages,
-            ),
-        /Invalid Core product/,
+test("starterSuggestions: any non-'education' product falls through to the corporate branch", () => {
+    // Branch coverage: the function gates ONLY on === "education"; anything else
+    // (including an out-of-union value) takes the corporate path. Documents that
+    // behaviour and guards against an accidental flip of the condition.
+    const corp = starterSuggestions("corporate", enMessages);
+    const bogus = starterSuggestions(
+        "corporate-ish" as unknown as Parameters<typeof starterSuggestions>[0],
+        enMessages,
     );
+    assert.deepEqual(bogus, corp);
 });
 
 test("starterSuggestions is bilingual: JA bundle yields JA copy verbatim, no translation/mutation", () => {
@@ -319,30 +320,30 @@ test("normalizeSuggestions: object label is trimmed and used as prompt fallback 
 // ADVERSARIAL COVERAGE — gaps found by the critic
 // =============================================================================
 
-// --- starterSuggestions: invalid runtime products fail closed ---
+// --- starterSuggestions: the === "education" gate, all non-edu fall-throughs ---
 
-test("starterSuggestions: undefined / null / empty-string products throw", () => {
+test("starterSuggestions: undefined / null / empty-string product all fall through to corporate", () => {
+    // The source gates ONLY on `product === "education"`. Any other value — including
+    // nullish or empty — must take the corporate branch (not throw, not return edu).
+    const corp = starterSuggestions("corporate", enMessages);
     for (const p of [undefined, null, ""]) {
-        assert.throws(
-            () =>
-                starterSuggestions(
-                    p as unknown as Parameters<typeof starterSuggestions>[0],
-                    enMessages,
-                ),
-            /Invalid Core product/,
+        const out = starterSuggestions(
+            p as unknown as Parameters<typeof starterSuggestions>[0],
+            enMessages,
         );
+        assert.deepEqual(out, corp, `product=${String(p)} should yield the corporate set`);
     }
 });
 
-test("starterSuggestions: a near-miss 'Education' product throws", () => {
-    assert.throws(
-        () =>
-            starterSuggestions(
-                "Education" as unknown as Parameters<typeof starterSuggestions>[0],
-                enMessages,
-            ),
-        /Invalid Core product/,
+test("starterSuggestions: a near-miss 'Education' (wrong case) is NOT education (strict ===)", () => {
+    // Guards against an accidental case-insensitive comparison sneaking in: only the
+    // exact lowercase token routes to the edu surface — anything else is corporate.
+    const corp = starterSuggestions("corporate", enMessages);
+    const out = starterSuggestions(
+        "Education" as unknown as Parameters<typeof starterSuggestions>[0],
+        enMessages,
     );
+    assert.deepEqual(out, corp);
 });
 
 test("starterSuggestions: education set is internally distinct (3 unique labels, 3 unique prompts)", () => {

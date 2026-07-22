@@ -8,13 +8,6 @@
 # Idempotent: safe to re-run after code updates.
 set -euo pipefail
 
-SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
-[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
-# shellcheck source=ops/lib/ws-product-env.sh
-source "$SCRIPT_DIR/lib/ws-product-env.sh"
-shinrai_reexec_clean_launcher "${BASH_SOURCE[0]}" "$@"
-SCRIPT_DIR="$(cd -P -- "$SCRIPT_DIR" && pwd -P)"
-
 # CANONICAL checkout = /home/dev/projects/shinrai-ws (ext4). The old /mnt/d
 # default silently deployed a STALE checkout on 2026-06-12 (old images, old
 # runtime homes, runtimes without the clarify endpoint) — never default there.
@@ -24,13 +17,11 @@ if [[ -z "${SHINRAI_PRODUCT_ENV:-}" && ( -z "${HOME:-}" || "${HOME}" != /* ) ]];
   SHINRAI_PRODUCT_ENV=/home/dev/.shinrai/product.env
 fi
 ENV_FILE="${SHINRAI_PRODUCT_ENV:-$HOME/.shinrai/product.env}"
-if [[ -n "${SHINRAI_RUNTIME_ROOT:-}" ]]; then
-  RUNTIME_ROOT="$SHINRAI_RUNTIME_ROOT"
-elif [[ -n "${SHINRAI_PRODUCT_ENV:-}" && "$SHINRAI_PRODUCT_ENV" == */* ]]; then
-  RUNTIME_ROOT="${SHINRAI_PRODUCT_ENV%/*}/runtime"
-else
-  RUNTIME_ROOT="$HOME/.shinrai/runtime"
+RUNTIME_ROOT="${SHINRAI_RUNTIME_ROOT:-${SHINRAI_PRODUCT_ENV:-}}"
+if [[ -n "$RUNTIME_ROOT" ]]; then
+  RUNTIME_ROOT="${RUNTIME_ROOT%/*}"
 fi
+RUNTIME_ROOT="${RUNTIME_ROOT:-$HOME/.shinrai/runtime}"
 if [[ "${RUNTIME_ROOT}" != /* ]]; then
   RUNTIME_ROOT=/home/dev/.shinrai/runtime
 fi
@@ -62,42 +53,61 @@ else
 fi
 
 # ── deploy secrets (.env) ───────────────────────────────────────────────────
-ENV_DIR="$(dirname -- "$ENV_FILE")"
-if [[ ! -e "$ENV_DIR" && ! -L "$ENV_DIR" ]]; then
-  install -d -m 700 "$ENV_DIR"
-fi
-if [[ -e "$ENV_FILE" || -L "$ENV_FILE" ]]; then
-  shinrai_validate_product_env "$ENV_FILE" || die "unsafe product env rejected"
-else
+mkdir -p "$(dirname "$ENV_FILE")"
+if [[ ! -f "$ENV_FILE" ]]; then
   cp "$REPO/deploy/product/.env.example" "$ENV_FILE"
-  chmod 600 "$ENV_FILE"
-  shinrai_validate_product_env "$ENV_FILE" || die "new product env failed validation"
+  chmod 600 "$ENV_FILE" 2>/dev/null || true
 fi
-shinrai_load_core_compose_contract "$ENV_FILE" || die "unsafe Core env/bootstrap contract rejected"
-CLOUDFLARED_CREDENTIALS_FILE="${CLOUDFLARED_CREDENTIALS_FILE:-/home/dev/.shinrai/cloudflared-credentials.json}"
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+# Compose interpolates this host path before container startup. Older WS env
+# files predate the variable, but the credential file already lives here.
+export CLOUDFLARED_CREDENTIALS_FILE="${CLOUDFLARED_CREDENTIALS_FILE:-/home/dev/.shinrai/cloudflared-credentials.json}"
 [[ -f "$CLOUDFLARED_CREDENTIALS_FILE" ]] || die "cloudflared credentials missing: $CLOUDFLARED_CREDENTIALS_FILE"
 
 gen_hex() { openssl rand -hex 32; }
 
 if [[ "${SUPABASE_JWT_SECRET:-}" == change-me-jwt-secret-min-32-chars ]] || [[ -z "${SUPABASE_JWT_SECRET:-}" ]]; then
   SUPABASE_JWT_SECRET="$(gen_hex)"
-  shinrai_upsert_env_value "$ENV_FILE" SUPABASE_JWT_SECRET "$SUPABASE_JWT_SECRET" \
-    || die "failed to persist SUPABASE_JWT_SECRET"
+  sed -i "s|^SUPABASE_JWT_SECRET=.*|SUPABASE_JWT_SECRET=${SUPABASE_JWT_SECRET}|" "$ENV_FILE"
   log "generated SUPABASE_JWT_SECRET"
 fi
 if [[ "${SHINRAI_MOAT_SECRET:-}" == change-me-moat-secret-32bytes-minimum!! ]] || [[ -z "${SHINRAI_MOAT_SECRET:-}" ]]; then
   SHINRAI_MOAT_SECRET="$(gen_hex)"
-  shinrai_upsert_env_value "$ENV_FILE" SHINRAI_MOAT_SECRET "$SHINRAI_MOAT_SECRET" \
-    || die "failed to persist SHINRAI_MOAT_SECRET"
+  sed -i "s|^SHINRAI_MOAT_SECRET=.*|SHINRAI_MOAT_SECRET=${SHINRAI_MOAT_SECRET}|" "$ENV_FILE"
   log "generated SHINRAI_MOAT_SECRET"
 fi
 if [[ -z "${SHINRAI_RUNTIME_SERVICE_KEY:-}" ]] || [[ "${SHINRAI_RUNTIME_SERVICE_KEY:-}" == change-me-* ]]; then
   SHINRAI_RUNTIME_SERVICE_KEY="$(gen_hex)"
-  shinrai_upsert_env_value "$ENV_FILE" SHINRAI_RUNTIME_SERVICE_KEY "$SHINRAI_RUNTIME_SERVICE_KEY" \
-    || die "failed to persist SHINRAI_RUNTIME_SERVICE_KEY"
+  if grep -q '^SHINRAI_RUNTIME_SERVICE_KEY=' "$ENV_FILE"; then
+    sed -i "s|^SHINRAI_RUNTIME_SERVICE_KEY=.*|SHINRAI_RUNTIME_SERVICE_KEY=${SHINRAI_RUNTIME_SERVICE_KEY}|" "$ENV_FILE"
+  else
+    echo "SHINRAI_RUNTIME_SERVICE_KEY=${SHINRAI_RUNTIME_SERVICE_KEY}" >> "$ENV_FILE"
+  fi
   log "generated SHINRAI_RUNTIME_SERVICE_KEY (runtime read channel)"
 fi
-log "auth: operator bootstrap contract validated (secret not logged)"
+export SHINRAI_RUNTIME_SERVICE_KEY
+if ! grep -q '^SHINRAI_ALLOW_DEV_LOGIN=' "$ENV_FILE" 2>/dev/null; then
+  echo "SHINRAI_ALLOW_DEV_LOGIN=0" >> "$ENV_FILE"
+  log "set SHINRAI_ALLOW_DEV_LOGIN=0 (dev login disabled by default)"
+fi
+if grep -q '^SHINRAI_DISABLE_SIGNUP=' "$ENV_FILE" 2>/dev/null; then
+  sed -i 's|^SHINRAI_DISABLE_SIGNUP=.*|SHINRAI_DISABLE_SIGNUP=1|' "$ENV_FILE"
+else
+  echo "SHINRAI_DISABLE_SIGNUP=1" >> "$ENV_FILE"
+fi
+if grep -q '^SHINRAI_DEMO_ONLY_AUTH=' "$ENV_FILE" 2>/dev/null; then
+  sed -i 's|^SHINRAI_DEMO_ONLY_AUTH=.*|SHINRAI_DEMO_ONLY_AUTH=1|' "$ENV_FILE"
+else
+  echo "SHINRAI_DEMO_ONLY_AUTH=1" >> "$ENV_FILE"
+fi
+log "auth: demo-only user@shinrai.shristyverse.com / password123 (signup disabled)"
+
+RUNTIME_PORT_CORPORATE="${RUNTIME_PORT_CORPORATE:-8801}"
+RUNTIME_PORT_EDUCATION="${RUNTIME_PORT_EDUCATION:-8802}"
+# Option B fast-lane runtimes (qwopus-orchestrated web-research turns).
+RUNTIME_PORT_CORPORATE_FAST="${RUNTIME_PORT_CORPORATE_FAST:-8803}"
+RUNTIME_PORT_EDUCATION_FAST="${RUNTIME_PORT_EDUCATION_FAST:-8804}"
 
 # ── hermes venv bootstrap ───────────────────────────────────────────────────
 # /mnt/d is drvfs — setuptools cannot write egg-info there. Mirror hermes to
@@ -159,11 +169,9 @@ if [[ "${SHINRAI_BROWSER_RENDER:-}" == "1" ]]; then
   if "$HERMES_VENV/bin/python" -c "import playwright" 2>/dev/null; then
     # chromium browser binary (idempotent; ~150MB first time). PLAYWRIGHT_BROWSERS_PATH
     # defaults to ~/.cache/ms-playwright — persisted on the ext4 home.
-    if "$HERMES_VENV/bin/python" -m playwright install chromium >/dev/null 2>&1; then
-      log "render lane ready (Playwright + chromium)"
-    else
-      log "WARN: 'playwright install chromium' failed — render lane stays off"
-    fi
+    "$HERMES_VENV/bin/python" -m playwright install chromium >/dev/null 2>&1 \
+      && log "render lane ready (Playwright + chromium)" \
+      || log "WARN: 'playwright install chromium' failed — render lane stays off"
   fi
 fi
 
@@ -185,6 +193,7 @@ if [[ "${SHINRAI_SKIP_QWOPUS:-}" != "1" ]]; then
 fi
 
 # ── hermes runtime homes + api_server processes ─────────────────────────────
+mkdir -p "$RUNTIME_ROOT"/{corporate,education} "$LOG_DIR"
 MK_HOME="$REPO/projects/shinrai/agents/runtime/mk-home.sh"
 RUN_API="$REPO/projects/shinrai/agents/runtime/run-api-server.sh"
 
@@ -200,34 +209,25 @@ start_runtime() {
   local model_url="${4:-$GENIUS_URL}"
   local model_name="${5:-$GENIUS_MODEL}"
   local home="$RUNTIME_ROOT/$label"
-  local key_var old_pid
-  key_var="RUNTIME_KEY_$(printf '%s' "$label" | tr '[:lower:]-' '[:upper:]_')"
+  local key_var="RUNTIME_KEY_$(printf '%s' "$label" | tr '[:lower:]-' '[:upper:]_')"
   local key="${!key_var:-}"
+  mkdir -p "$home"
 
   if [[ -z "$key" ]]; then
-    key="$(env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
-      "SHINRAI_RUNTIME_BIND_HOST=${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" \
-      "SHINRAI_CORE_INTERNAL_URL=${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}" \
-      bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$model_name" \
-      3<<<"" 4<<<"$SHINRAI_MOAT_SECRET" 5<<<"$SHINRAI_RUNTIME_SERVICE_KEY")"
-    shinrai_upsert_env_value "$ENV_FILE" "$key_var" "$key" \
-      || die "failed to persist $key_var"
+    key="$(bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" "$model_name")"
+    if grep -q "^${key_var}=" "$ENV_FILE"; then
+      sed -i "s|^${key_var}=.*|${key_var}=${key}|" "$ENV_FILE"
+    else
+      echo "${key_var}=${key}" >> "$ENV_FILE"
+    fi
     log "minted runtime key for $label → $key_var"
   else
-    env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" \
-      "SHINRAI_RUNTIME_BIND_HOST=${SHINRAI_RUNTIME_BIND_HOST:-0.0.0.0}" \
-      "SHINRAI_CORE_INTERNAL_URL=${SHINRAI_CORE_INTERNAL_URL:-http://127.0.0.1:3001/internal/read}" \
-      bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$model_name" \
-      3<<<"$key" 4<<<"$SHINRAI_MOAT_SECRET" 5<<<"$SHINRAI_RUNTIME_SERVICE_KEY" >/dev/null
+    bash "$MK_HOME" "$home" "$product" "$model_url" "$port" "$key" "$SHINRAI_MOAT_SECRET" "$SHINRAI_RUNTIME_SERVICE_KEY" "$model_name" >/dev/null
   fi
 
-  mkdir -p "$LOG_DIR"
-  if shinrai_runtime_auth_probe "$port" "$key"; then
-    log "runtime $label already healthy and authenticated on :$port"
-    return
-  fi
   if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
-    die "runtime $label on :$port rejected the expected key"
+    log "runtime $label already healthy on :$port"
+    return
   fi
 
   # Stale gateway from a prior failed deploy (broken venv, drvfs lock files).
@@ -239,11 +239,11 @@ start_runtime() {
   rm -f "$home/gateway.pid" "$home/gateway.lock"
 
   log "starting hermes api_server ($label) on :$port (model=$model_name @ $model_url)…"
-  nohup env -i "${SHINRAI_RUNTIME_CHILD_ENV[@]}" bash "$RUN_API" "$home" >>"$LOG_DIR/${label}.log" 2>&1 &
+  nohup env SHINRAI_HERMES_VENV="$HERMES_VENV" bash "$RUN_API" "$home" >>"$LOG_DIR/${label}.log" 2>&1 &
   echo $! > "$RUNTIME_ROOT/${label}.pid"
   for _ in $(seq 1 60); do
-    if shinrai_runtime_auth_probe "$port" "$key"; then
-      log "runtime $label healthy and authenticated"
+    if curl -fsS "http://127.0.0.1:${port}/health" >/dev/null 2>&1; then
+      log "runtime $label healthy"
       return
     fi
     sleep 2
@@ -251,9 +251,12 @@ start_runtime() {
   die "runtime $label failed to become healthy — see $LOG_DIR/${label}.log"
 }
 
-# Runtime children start from an empty environment. Only the inference/search
-# settings required before the private home config loads are inherited.
-shinrai_build_runtime_child_env
+# shellcheck disable=SC1090
+# Export ALL product.env vars to the runtime children (SHINRAI_GENIUS_URL, etc.).
+# The gateways inherit the deploy shell's env, so SEARXNG_URL / SHINRAI_FASTLANE_URL
+# / SHINRAI_GENIUS_URL (the web_research lane) reach the runtime — matching the
+# manual restart path in ops/ws-runtime-restart.sh.
+set -a; source "$ENV_FILE"; set +a
 
 # ROOT-CAUSED 2026-06-15: start_runtime() has an "already healthy → return"
 # shortcut. On a code-only redeploy that left a STALE gateway alive running
@@ -261,12 +264,14 @@ shinrai_build_runtime_child_env
 # the surviving Jun14 gateway never received SEARXNG_URL ("searxng_unconfigured").
 # Always restart the gateways on deploy so they pick up the latest CODE + env.
 log "restarting hermes gateways (fresh code+env)…"
-shinrai_stop_runtime_gateways || die "could not prove stale runtimes stopped"
+if command -v sudo >/dev/null 2>&1; then
+  sudo pkill -f "hermes_cli.main gateway" 2>/dev/null || true
+else
+  pkill -f "hermes_cli.main gateway" 2>/dev/null || true
+fi
 sleep 3
 rm -f "$RUNTIME_ROOT"/corporate/gateway.pid "$RUNTIME_ROOT"/corporate/gateway.lock \
-      "$RUNTIME_ROOT"/education/gateway.pid "$RUNTIME_ROOT"/education/gateway.lock \
-      "$RUNTIME_ROOT"/corporate-fast/gateway.pid "$RUNTIME_ROOT"/corporate-fast/gateway.lock \
-      "$RUNTIME_ROOT"/education-fast/gateway.pid "$RUNTIME_ROOT"/education-fast/gateway.lock 2>/dev/null || true
+      "$RUNTIME_ROOT"/education/gateway.pid "$RUNTIME_ROOT"/education/gateway.lock 2>/dev/null || true
 
 start_runtime corporate "$RUNTIME_PORT_CORPORATE"
 start_runtime education "$RUNTIME_PORT_EDUCATION"
@@ -304,23 +309,43 @@ ensure_bridge "$RUNTIME_PORT_EDUCATION"
 ensure_bridge "$RUNTIME_PORT_CORPORATE_FAST"
 ensure_bridge "$RUNTIME_PORT_EDUCATION_FAST"
 ensure_bridge "${SHINRAI_FASTLANE_PORT:-8004}"
+# Factory VLM eval lanes (127.0.0.1 bind) — factory container reaches via host.docker.internal.
+if [[ "${FACTORY_VISION_BACKEND:-gemma}" == "genie" ]]; then
+  ensure_bridge "${FACTORY_GENIE_PORT:-8008}"
+fi
+if [[ "${FACTORY_VISION_BACKEND:-}" == "ernie" ]]; then
+  ensure_bridge "${FACTORY_ERNIE_PORT:-8007}"
+fi
 
 # ── docker product stack ────────────────────────────────────────────────────
 log "building + starting product compose (gbrain, core-be, core-fe)…"
-shinrai_core_compose "$ENV_FILE" "$REPO/deploy/product/docker-compose.yml" build
+docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" build
 # ROOT-CAUSED 2026-06-12: the "stale image" incidents were the /mnt/d REPO
 # default above, not layer cache. FE keeps --no-cache per the standing Next
 # stale-bundle gotcha; BE builds normally.
-shinrai_core_compose "$ENV_FILE" "$REPO/deploy/product/docker-compose.yml" build --no-cache core-fe
-shinrai_core_compose "$ENV_FILE" "$REPO/deploy/product/docker-compose.yml" up -d
+docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" build --no-cache core-fe
+docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" up -d
 # Force-recreate core-be so GOOGLE_OAUTH_* / RUNTIME_KEY_* edits in product.env
 # reach the container (plain `up -d` can leave a stale env from an earlier boot).
-shinrai_core_compose "$ENV_FILE" "$REPO/deploy/product/docker-compose.yml" up -d --force-recreate --no-deps core-be
+docker compose --env-file "$ENV_FILE" -f "$REPO/deploy/product/docker-compose.yml" up -d --force-recreate --no-deps core-be
 
 # ── ingest sidecar (refresh if compose present) ─────────────────────────────
 if [[ -f "$REPO/projects/shinrai/ingest/docker-compose.yml" ]]; then
   log "ensuring ingest sidecar is up…"
   docker compose -f "$REPO/projects/shinrai/ingest/docker-compose.yml" up -d --build
+fi
+
+# ── FACTORY vision server (Gemma-4 12B + mmproj on :8005) ───────────────────
+# Sketch extraction needs multimodal; the BE genius on :8003 is text-only.
+if [[ -x "$REPO/ops/ws-factory-vision-12b.sh" ]]; then
+  FACTORY_VISION_PORT="${SHINRAI_FACTORY_VISION_PORT:-8005}"
+  if curl -sf "http://127.0.0.1:${FACTORY_VISION_PORT}/v1/models" >/dev/null 2>&1; then
+    log "FACTORY vision server already up on :${FACTORY_VISION_PORT}"
+  else
+    log "starting FACTORY 12B vision server on :${FACTORY_VISION_PORT}…"
+    bash "$REPO/ops/ws-factory-vision-12b.sh" \
+      || log "WARN: FACTORY vision server failed — sketch uploads need multimodal :${FACTORY_VISION_PORT}"
+  fi
 fi
 
 # ── ASR sidecar (meeting recordings → transcribe) ───────────────────────────

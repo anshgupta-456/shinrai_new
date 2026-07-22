@@ -7,25 +7,11 @@
 # known cruft patterns goes; unknown rows are LISTED, not deleted), vacuums,
 # restarts, smokes. GBrain ns dbs get orphan-chunk cleanup + FTS rebuild.
 set -euo pipefail
-
-SCRIPT_DIR="${BASH_SOURCE[0]%/*}"
-[[ "$SCRIPT_DIR" != "${BASH_SOURCE[0]}" ]] || SCRIPT_DIR=.
-# shellcheck source=ops/lib/ws-product-env.sh
-source "$SCRIPT_DIR/lib/ws-product-env.sh"
-shinrai_reexec_clean_launcher "${BASH_SOURCE[0]}" "$@"
-SCRIPT_DIR="$(cd -P -- "$SCRIPT_DIR" && pwd -P)"
-
-REPO="${SHINRAI_WS_ROOT:-${SHINRAI_REPO:-/home/dev/projects/shinrai-ws}}"
-ENV_FILE="${SHINRAI_PRODUCT_ENV:-$HOME/.shinrai/product.env}"
-COMPOSE_FILE="$REPO/deploy/product/docker-compose.yml"
+REPO="${SHINRAI_REPO:-/home/dev/projects/shinrai-ws}"
 VOL=/var/lib/docker/volumes/shinrai-product_be-data/_data
 DB="$VOL/shinrai.db"
-log() { printf '[db-cleanup] %s\n' "$*"; }
-die() { printf '[db-cleanup] ERROR: %s\n' "$*" >&2; exit 1; }
-
-[[ -f "$COMPOSE_FILE" ]] || die "missing canonical Compose file: $COMPOSE_FILE"
-shinrai_load_core_compose_contract "$ENV_FILE" || die "unsafe Core env/bootstrap contract rejected"
 STAMP="$(date +%Y%m%d-%H%M%S)"
+log() { printf '[db-cleanup] %s\n' "$*"; }
 
 log "backup → /mnt/e/archive/shinrai-db-$STAMP.db"
 sudo mkdir -p /mnt/e/archive
@@ -90,7 +76,7 @@ if [[ -n "$GVOL" ]]; then
 fi
 
 log "restarting core-be"
-shinrai_core_compose "$ENV_FILE" "$COMPOSE_FILE" up -d --force-recreate --no-deps core-be
+docker start shinrai-core-be >/dev/null
 sleep 6
 curl -fsS http://127.0.0.1:3001/health >/dev/null && log "core-be healthy"
 log "DONE"

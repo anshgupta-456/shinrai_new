@@ -8,18 +8,11 @@ import { PageAgentBar } from "@/components/pageAgent/PageAgentBar";
 import { ShellAssistantDock } from "@/components/dock/ShellAssistantDock";
 import { useApp } from "@/lib/app-context";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, type CSSProperties } from "react";
 
 export default function ShellLayout({ children }: { children: React.ReactNode }) {
     const { session } = useApp();
     const router = useRouter();
-    // Controlled so the collapsed state survives reloads: the provider writes the
-    // `sidebar_state` cookie on every toggle; restore it after mount (SSR-safe).
-    const [sidebarOpen, setSidebarOpen] = useState(true);
-
-    useEffect(() => {
-        if (/(?:^|;\s*)sidebar_state=false(?:;|$)/.test(document.cookie)) setSidebarOpen(false);
-    }, []);
 
     useEffect(() => {
         if (!session) router.replace("/login");
@@ -29,8 +22,6 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
 
     return (
         <SidebarProvider
-            open={sidebarOpen}
-            onOpenChange={setSidebarOpen}
             className="h-screen overflow-hidden"
             style={{ "--sidebar-width": "16rem" } as CSSProperties}
         >

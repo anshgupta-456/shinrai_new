@@ -14,12 +14,6 @@ asynchronously by the Factory API (`:8420`). This page follows one job through e
 stage; subsystem deep-dives live in [Vision](../architecture/vision.md) and
 [CAD](../architecture/cad.md).
 
-!!! abstract "Canonical current-architecture document"
-    The authoritative, end-to-end description of the pipeline **as it actually runs today** — TRUST
-    model, guards, config defaults, measured results, and the honest proven/unproven boundary — is
-    `projects/shinrai/factory/docs/PIPELINE.md`. Read that for the full picture; this page is the
-    MkDocs stage table.
-
 ## The flow
 
 ```mermaid
@@ -63,9 +57,8 @@ graph TD
 | 3 | OCR | ingest `:8209` (PaddleOCR-jpn) via `vision/factory_ocr.py` | `ocr_text` + doc markdown |
 | 4 | Gates & plan | completeness / order-form / multi-part gates; `factory_conductor.py` | extraction plan + worker choice |
 | 5 | **Pipeline A** | `vision/pipeline_a.py`: `engineering_parser` → `constraint_graph` → `ir_from_constraints` | candidate SketchIR + confidence; **skips VLM** at conf ≥ `FACTORY_PIPELINE_A_MIN_CONF` (0.72) |
-| 5.5 | **CV circle detection** | `engineering_parser/circles.py` via `_stamp_cv_circles` (`FACTORY_CV_DETECT=1`) | deterministic circle count + positions → payload metadata. Topology backstop for VLM under-enumeration (91% vs the VLM's 32% on real drawings) |
 | 6 | VLM (fallback) | `extract_sketch.py` one-shot, or EUD path (`FACTORY_EUD=1`) | loose vision IR → normalized SketchIR |
-| 7 | Merge | `kernel/merge.py` — **OCR numbers overwrite vision**, sheet-thickness harvest, plate-extrude sanitation, **fabrication guard** (`FACTORY_FABRICATION_GUARD`), CV-count passthrough | merged SketchIR |
+| 7 | Merge | `kernel/merge.py` — **OCR numbers overwrite vision**, sheet-thickness harvest, plate-extrude sanitation | merged SketchIR |
 | 8 | Verify | `kernel/verify.py` → `VerifyReport(ok, part_family, issues, score)`; `clarify_policy.py` HARD/SOFT | ok → continue; else `needs_clarify` |
 | 9 | QA reverify | `qa_review.py` / `task_reverify.py` on the 26B genius | confirmations / corrections |
 | 10 | Resolve + emit | `resolve.py` → `ResolvedModel`; `emit_openscad` + `emit_cadquery` + `emit_dxf`; both scripts pass `compile_verify` first | `.scad`, `build.py`, `profile.dxf` |
@@ -109,18 +102,6 @@ curl -s http://localhost:8420/jobs/<id> -H "X-Shinrai-Tenant: tenant-factory-000
 # fetch STEP
 curl -sO http://localhost:8420/jobs/<id>/step -H "X-Shinrai-Tenant: tenant-factory-0001"
 ```
-
-## Real-drawing topology backstop (CV circle detection)
-
-The single-shot VLM under-enumerates circular features on complex real drawings (measured **32%** of
-circles found). A deterministic Hough detector (`engineering_parser/circles.py`) is the backstop —
-**91%** on the same drawings, TRUST-safe: it owns **count + position** (topology) only, never a
-number. When it detects more circles than the VLM modeled, verify's `feature_count_underfit` clarify
-fires and the drawing routes to operator review instead of shipping an under-counted part. Every
-threshold is a fraction of image size (resolution-independent, nothing hardcoded); OpenCV-absent
-degrades gracefully to the VLM. Detection runs on a **rendered raster page** (`vision_images[0]`) — a
-PDF's drawing lives in its per-page PNGs, not the `.pdf` itself (which `cv2.imread` can't read). Full
-contract: `projects/shinrai/factory/docs/CV-DETECTION-PIPELINE.md`.
 
 ## Failure & degrade behavior
 

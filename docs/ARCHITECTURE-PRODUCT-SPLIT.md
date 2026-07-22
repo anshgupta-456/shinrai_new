@@ -1,4 +1,4 @@
-# SHINRAI PRODUCT-SPLIT ARCHITECTURE - Corporate and Education Core
+# SHINRAI PRODUCT-SPLIT ARCHITECTURE — Corporate ⊥ Education as separate shippables
 > Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 > Design of record 2026-06-11. Migration steps 1–4 are non-breaking for the dev workstation.
 
@@ -9,18 +9,15 @@ The canonical product ownership entrypoints are:
 ```text
 projects/
 ├── Corporate/{FE,BE,AI,Infra,Docs}
-├── Education/{FE,BE,AI,Infra,Docs}
-└── Factory/                         # pinned Open Design engine submodule
+├── Factory/{FE,BE,AI,Infra,Docs}
+└── Education/{FE,BE,AI,Infra,Docs}
 ```
 
-Corporate and Education surfaces contain a README and a `source` entrypoint. The entrypoints are
+Each surface contains a README and a `source` entrypoint. The entrypoints are
 symlinks to the canonical implementation under `projects/shinrai/`, `deploy/`,
-`ops/`, and `docs/`; they are intentionally not copies. The lowercase
-`products/corporate` and `products/education` roots are compatibility views for
-existing scripts. Factory has no Core compatibility tree, namespace, or shared
-runtime. Its SHINRAI edition is applied outside the clean submodule and its
-integration boundary is documented in `FACTORY-PHASE-1-RESET.md`.
-Validate the contract with
+`ops/`, and `docs/`; they are intentionally not copies. The older lowercase
+`products/corporate`, `products/factory`, and `products/education` roots are
+compatibility views for existing scripts. Validate the contract with
 `bash ops/verify-project-layout.sh`.
 
 ## 3. PRODUCT SPLIT: two shippable architectures
@@ -34,9 +31,9 @@ Validate the contract with
    - **`deploy/product/compose.education.yml`** — education pair only, `SHINRAI_ALLOWED_PRODUCTS=education`, FE pin `education`, no Google env.
    - **`deploy/product/compose.dev.yml`** — both pairs, `SHINRAI_ALLOWED_PRODUCTS=corporate,education`, no FE pin (switcher stays). Ship: `docker compose -f docker-compose.yml -f compose.corporate.yml up -d`.
 2. **BE hardening (closes the real hole):** `SHINRAI_ALLOWED_PRODUCTS` enforced in `BE/src/lib/product.ts` `currentProduct()` → 403 for unlicensed product. Today nothing binds tenant/JWT to product; the 503 fail-closed in `agentRuntime.ts runtimeFor()` is incidental, not a policy.
-3. **FE pin:** `NEXT_PUBLIC_SHINRAI_PRODUCT` consumed in `frontend/src/lib/app-context.tsx` (force product, line ~81 default), `src/components/shell/AppChrome.tsx` (hide the header `<select name="product">` switcher), and `src/app/login/page.tsx` (hide picker). Core BE `/auth/login` remains the only signer and refuses products outside the operator's membership. Dead routes of the other product remain in the bundle for v1 (acceptable; conditional exclusion is v2).
+3. **FE pin:** `NEXT_PUBLIC_SHINRAI_PRODUCT` consumed in `frontend/src/lib/app-context.tsx` (force product, line ~81 default), `src/components/shell/AppChrome.tsx` (hide the header `<select name="product">` switcher), `src/app/login/page.tsx` (hide picker), `src/app/api/dev-login/route.ts` (refuse the other product). Dead routes of the other product remain in the bundle for v1 (acceptable; conditional exclusion is v2).
 4. **`ops/ws-product-deploy.sh`:** replace unconditional `start_runtime corporate; start_runtime education` with a `SHINRAI_PRODUCTS="${SHINRAI_PRODUCTS:-corporate education}"` loop; skip unused port/key minting.
-5. **Client-site runtime productization:** hermes runtime becomes a systemd unit (or container) wrapping the parameterized `agents/runtime/mk-home.sh <home> <product> <base-url> <port> <model>` FD-secret contract plus `run-api-server.sh` — drop the WSL nohup/drvfs path for client sites.
+5. **Client-site runtime productization:** hermes runtime becomes a systemd unit (or container) wrapping the already-parameterized `agents/runtime/mk-home.sh <home> <product>` + `run-api-server.sh` — drop the WSL nohup/drvfs path for client sites.
 6. **Ingress:** tunnel ID/hostnames in `deploy/product/cloudflared-config.yml` env-driven; cloudflared optional per site (client may bring own reverse proxy). **Per-site secrets:** fresh `SHINRAI_MOAT_SECRET` + `SUPABASE_JWT_SECRET` per client — never reuse across sites.
 
 **Data plane: zero changes.** Row-level ns PKs in the one SQLite, per-ns GBrain files (`nsstore.py ns_key()`), ingest/brain guards mean a single-product site simply never materializes the other namespace. Education GBrain data is already liftable file-by-file.

@@ -9,8 +9,7 @@ import {
     upsertChat,
     type FileRow,
 } from "@/lib/coreClient";
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ReactNode } from "react";
-import { MeetingsContentScroller, MeetingsRecordingLive, MEETINGS_BTN_GHOST, MEETINGS_BTN_GHOST_SM, MEETINGS_BTN_PRIMARY, MEETINGS_CARD_HOVER } from "@/components/meetings/meetings-ui";
+import { useEffect, useRef, useState } from "react";
 import { MEETING_AUDIO_ACCEPT, normalizeAudioUploadFile } from "@/lib/meetingAudio";
 import {
     MINUTES_TEMPLATES,
@@ -60,127 +59,30 @@ function notesKey(meetingId: string) {
     return `shinrai.meeting-notes.${meetingId}`;
 }
 
-export type MeetingRecordingState = {
-    active: boolean;
-    paused: boolean;
-    elapsedSec: number;
-};
-
-export type MeetingAudioHandle = {
-    startRecording: () => Promise<void>;
-    openUpload: () => void;
-    stopRecording: () => void;
-    pauseRecording: () => void;
-    resumeRecording: () => void;
-};
-
-export type MeetingAudioPendingAction = "record" | "upload";
-
-export const MeetingAudio = forwardRef<
-    MeetingAudioHandle,
-    {
-        meetingId: string;
-        meetingTitle: string;
-        files: FileRow[];
-        onChanged: () => void | Promise<void>;
-        onRecordingChange?: (active: boolean) => void;
-        onRecordingStateChange?: (state: MeetingRecordingState) => void;
-        pendingAction?: MeetingAudioPendingAction | null;
-        onPendingActionHandled?: () => void;
-        suppressLiveBanner?: boolean;
-        extraScrollContent?: ReactNode;
-        scrollLabel?: string;
-    }
->(function MeetingAudio(
-    {
-        meetingId,
-        meetingTitle,
-        files,
-        onChanged,
-        onRecordingChange,
-        onRecordingStateChange,
-        pendingAction,
-        onPendingActionHandled,
-        suppressLiveBanner,
-        extraScrollContent,
-        scrollLabel,
-    },
-    ref,
-) {
+export function MeetingAudio({
+    meetingId,
+    meetingTitle,
+    files,
+    onChanged,
+}: {
+    meetingId: string;
+    meetingTitle: string;
+    files: FileRow[];
+    onChanged: () => void;
+}) {
     const { session, product, locale, messages } = useApp();
     const [recording, setRecording] = useState(false);
-    const [paused, setPaused] = useState(false);
     const [elapsed, setElapsed] = useState(0);
     const [uploading, setUploading] = useState(false);
     const [uploadError, setUploadError] = useState<string | null>(null);
-    const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
     const [generating, setGenerating] = useState(false);
-    const [minutesError, setMinutesError] = useState<string | null>(null);
     const [minutesPreview, setMinutesPreview] = useState<string | null>(null);
     const [templateId, setTemplateId] = useState<MinutesTemplateId>("standard");
     const [notes, setNotes] = useState("");
-    const [optimisticRecordings, setOptimisticRecordings] = useState<FileRow[]>([]);
     const recorder = useRef<MediaRecorder | null>(null);
     const chunks = useRef<Blob[]>([]);
     const timer = useRef<ReturnType<typeof setInterval> | null>(null);
     const fileInput = useRef<HTMLInputElement>(null);
-    const onRecordingStateChangeRef = useRef(onRecordingStateChange);
-    onRecordingStateChangeRef.current = onRecordingStateChange;
-
-    useEffect(() => {
-        onRecordingStateChangeRef.current?.({ active: recording, paused, elapsedSec: elapsed });
-    }, [recording, paused, elapsed]);
-
-    useEffect(() => {
-        onRecordingChange?.(recording);
-    }, [recording, onRecordingChange]);
-
-    const onChangedRef = useRef(onChanged);
-    onChangedRef.current = onChanged;
-
-    const recordings = useMemo(() => {
-        const fromApi = files.filter(
-            (f) => f.kind === "recording" && metaOf(f).meeting_id === meetingId,
-        );
-        const ids = new Set(fromApi.map((r) => r.file_id));
-        const pending = optimisticRecordings.filter(
-            (r) => r.kind === "recording" && metaOf(r).meeting_id === meetingId && !ids.has(r.file_id),
-        );
-        return [...pending, ...fromApi];
-    }, [files, optimisticRecordings, meetingId]);
-
-    const transcripts = useMemo(
-        () => files.filter((f) => f.kind === "transcript" && metaOf(f).meeting_id === meetingId),
-        [files, meetingId],
-    );
-
-    const isTranscribing = recordings.some((r) => metaOf(r).status === "transcribing");
-
-    useEffect(() => {
-        setOptimisticRecordings((prev) =>
-            prev.filter((row) => !files.some((f) => f.file_id === row.file_id)),
-        );
-    }, [files]);
-
-    useEffect(() => {
-        setUploadError(null);
-        setUploadSuccess(null);
-        setMinutesError(null);
-        setMinutesPreview(null);
-    }, [meetingId]);
-
-    useEffect(() => {
-        if (!isTranscribing) return;
-        void Promise.resolve(onChangedRef.current());
-        const t = setInterval(() => void Promise.resolve(onChangedRef.current()), 2500);
-        return () => clearInterval(t);
-    }, [isTranscribing]);
-
-    useEffect(() => {
-        if (!isTranscribing && uploadSuccess) {
-            setUploadSuccess(null);
-        }
-    }, [isTranscribing, uploadSuccess]);
 
     useEffect(() => {
         try {
@@ -207,148 +109,81 @@ export const MeetingAudio = forwardRef<
         [],
     );
 
-    const syncFiles = useCallback(async () => {
-        await Promise.resolve(onChangedRef.current());
-    }, []);
-
-    const upload = useCallback(
-        async (blob: Blob, filename: string) => {
-            if (!session) return;
-            const opts = { token: session.token, product, locale };
-            if (blob.size > MAX_DESKTOP_AUDIO_BYTES) {
-                setUploadError(
-                    locale === "ja"
-                        ? "音声ファイルが大きすぎます。240MB以下のm4a/mp3に圧縮してからアップロードしてください。"
-                        : "Audio file is too large. Compress or export it as m4a/mp3 under 240 MB before uploading.",
-                );
-                return;
-            }
-            setUploading(true);
-            setMinutesPreview(null);
-            setMinutesError(null);
-            setUploadError(null);
-            setUploadSuccess(null);
-            try {
-                const row = await uploadMeetingAudio(opts, meetingId, blob, filename, locale);
-                setOptimisticRecordings((prev) => [
-                    row,
-                    ...prev.filter((p) => p.file_id !== row.file_id),
-                ]);
-                setUploadSuccess(row.name || row.file_id);
-                await syncFiles();
-            } catch (err) {
-                const msg = err instanceof Error ? err.message : messages.uploadAudioFailed;
-                setUploadError(msg === "unsupported_format" ? messages.unsupportedAudioFormat : msg);
-            } finally {
-                setUploading(false);
-            }
-        },
-        [session, product, locale, meetingId, messages.uploadAudioFailed, messages.unsupportedAudioFormat, syncFiles],
-    );
-
-    const startRecording = useCallback(async () => {
-        if (!session || recording) return;
-        try {
-            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-            const { mime, ext } = pickRecorderMime();
-            const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-            chunks.current = [];
-            rec.ondataavailable = (e) => e.data.size > 0 && chunks.current.push(e.data);
-            rec.onstop = () => {
-                stream.getTracks().forEach((t) => t.stop());
-                const blobType = mime || "audio/webm";
-                const blob = new Blob(chunks.current, { type: blobType });
-                if (blob.size < MIN_RECORDING_BYTES) {
-                    setUploadError(
-                        locale === "ja"
-                            ? "録音が短すぎます。もう少し長く録音してください。"
-                            : "Recording too short — speak for at least a few seconds.",
-                    );
-                    return;
-                }
-                void upload(blob, `recording-${Date.now()}.${ext}`);
-            };
-            rec.start(1000);
-            recorder.current = rec;
-            setElapsed(0);
-            setPaused(false);
-            setRecording(true);
-            timer.current = setInterval(() => setElapsed((e) => e + 1), 1000);
-        } catch {
-            setUploadError(
-                locale === "ja"
-                    ? "マイクへのアクセスが拒否されました。"
-                    : "Microphone access was denied.",
-            );
-        }
-    }, [session, locale, recording, upload]);
-
-    const stopRecording = useCallback(() => {
-        if (!recorder.current && !recording) return;
-        recorder.current?.stop();
-        if (timer.current) clearInterval(timer.current);
-        setRecording(false);
-        setPaused(false);
-    }, [recording]);
-
-    const pauseRecording = useCallback(() => {
-        const rec = recorder.current;
-        if (rec && rec.state === "recording" && typeof rec.pause === "function") {
-            rec.pause();
-            setPaused(true);
-            if (timer.current) clearInterval(timer.current);
-        }
-    }, []);
-
-    const resumeRecording = useCallback(() => {
-        const rec = recorder.current;
-        if (rec && rec.state === "paused" && typeof rec.resume === "function") {
-            rec.resume();
-            setPaused(false);
-            timer.current = setInterval(() => setElapsed((e) => e + 1), 1000);
-        }
-    }, []);
-
-    const openUpload = useCallback(() => {
-        fileInput.current?.click();
-    }, []);
-
-    useImperativeHandle(
-        ref,
-        () => ({
-            startRecording,
-            openUpload,
-            stopRecording,
-            pauseRecording,
-            resumeRecording,
-        }),
-        [startRecording, openUpload, stopRecording, pauseRecording, resumeRecording],
-    );
-
-    useEffect(() => {
-        if (!pendingAction) return;
-        if (pendingAction === "record") {
-            void startRecording();
-        } else if (pendingAction === "upload") {
-            openUpload();
-        }
-        onPendingActionHandled?.();
-    }, [pendingAction, startRecording, openUpload, onPendingActionHandled]);
-
     if (!session) return null;
     const opts = { token: session.token, product, locale };
 
+    const recordings = files.filter(
+        (f) => f.kind === "recording" && metaOf(f).meeting_id === meetingId,
+    );
+    const transcripts = files.filter(
+        (f) => f.kind === "transcript" && metaOf(f).meeting_id === meetingId,
+    );
     const primaryRecording = recordings[0];
     const primaryTranscript = transcripts[0];
     const primaryMeta = primaryTranscript ? metaOf(primaryTranscript) : {};
     const segments = (primaryMeta.segments as TranscriptSegment[] | undefined) ?? [];
     const speakers = (primaryMeta.speakers as string[] | undefined) ?? [];
 
+    const upload = async (blob: Blob, filename: string) => {
+        if (blob.size > MAX_DESKTOP_AUDIO_BYTES) {
+            setUploadError(
+                locale === "ja"
+                    ? "音声ファイルが大きすぎます。240MB以下のm4a/mp3に圧縮してからアップロードしてください。"
+                    : "Audio file is too large. Compress or export it as m4a/mp3 under 240 MB before uploading.",
+            );
+            return;
+        }
+        setUploading(true);
+        setMinutesPreview(null);
+        setUploadError(null);
+        try {
+            await uploadMeetingAudio(opts, meetingId, blob, filename, locale);
+            onChanged();
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : messages.uploadAudioFailed;
+            setUploadError(msg === "unsupported_format" ? messages.unsupportedAudioFormat : msg);
+        } finally {
+            setUploading(false);
+        }
+    };
+
+    const startRecording = async () => {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const { mime, ext } = pickRecorderMime();
+        const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+        chunks.current = [];
+        rec.ondataavailable = (e) => e.data.size > 0 && chunks.current.push(e.data);
+        rec.onstop = () => {
+            stream.getTracks().forEach((t) => t.stop());
+            const blobType = mime || "audio/webm";
+            const blob = new Blob(chunks.current, { type: blobType });
+            if (blob.size < MIN_RECORDING_BYTES) {
+                setUploadError(
+                    locale === "ja"
+                        ? "録音が短すぎます。もう少し長く録音してください。"
+                        : "Recording too short — speak for at least a few seconds.",
+                );
+                return;
+            }
+            void upload(blob, `recording-${Date.now()}.${ext}`);
+        };
+        rec.start(1000);
+        recorder.current = rec;
+        setElapsed(0);
+        setRecording(true);
+        timer.current = setInterval(() => setElapsed((e) => e + 1), 1000);
+    };
+
+    const stopRecording = () => {
+        recorder.current?.stop();
+        if (timer.current) clearInterval(timer.current);
+        setRecording(false);
+    };
+
     const generateMinutes = async () => {
         if (!primaryTranscript || generating) return;
         setGenerating(true);
         setMinutesPreview(null);
-        setMinutesError(null);
         try {
             const { minutes_md } = await generateMeetingMinutes(
                 opts,
@@ -368,10 +203,7 @@ export const MeetingAudio = forwardRef<
                 `with meeting_id ${meetingId}. Do not rewrite or summarise again — use this exact markdown:\n\n` +
                 minutes_md;
             await postTurn(opts, chatId, commitPrompt, () => undefined);
-            await syncFiles();
-        } catch (err) {
-            const msg = err instanceof Error ? err.message : messages.generatingMinutes;
-            setMinutesError(msg);
+            onChanged();
         } finally {
             setGenerating(false);
         }
@@ -379,39 +211,16 @@ export const MeetingAudio = forwardRef<
 
     const selectedTemplate = MINUTES_TEMPLATES.find((t) => t.id === templateId) ?? MINUTES_TEMPLATES[0];
 
-    const hasScrollContent =
-        uploading ||
-        recordings.length > 0 ||
-        transcripts.length > 0 ||
-        Boolean(minutesPreview) ||
-        Boolean(extraScrollContent);
-
     return (
-        <div className="space-y-3">
-            <h3 className="font-display text-sm font-semibold text-slate-900">{messages.recordings}</h3>
+        <div className="space-y-4">
+            <h3 className="font-display text-base font-semibold">{messages.recordings}</h3>
 
-            {!suppressLiveBanner && (
-                <MeetingsRecordingLive
-                    recording={recording}
-                    paused={paused}
-                    elapsed={ts(elapsed)}
-                    onStop={stopRecording}
-                    onPause={pauseRecording}
-                    onResume={resumeRecording}
-                    stopLabel={messages.stopRecording}
-                    pauseLabel={locale === "ja" ? "一時停止" : "Pause"}
-                    resumeLabel={locale === "ja" ? "再開" : "Resume"}
-                    liveLabel={locale === "ja" ? "録音中" : "Recording"}
-                    meetingTitle={meetingTitle}
-                />
-            )}
-
-            <div className={`rounded-lg border border-slate-200 bg-slate-50/50 p-2.5 ${MEETINGS_CARD_HOVER}`}>
-                <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+            <div className="rounded-lg border border-[var(--line)] bg-[var(--surface)] p-3">
+                <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
                     {locale === "ja" ? "会議メモ" : "Meeting notes"}
                 </label>
                 <textarea
-                    className="shinrai-field min-h-[4rem] w-full resize-y text-sm"
+                    className="shinrai-field min-h-[5rem] w-full resize-y text-sm"
                     value={notes}
                     onChange={(e) => setNotes(e.target.value)}
                     placeholder={
@@ -423,10 +232,18 @@ export const MeetingAudio = forwardRef<
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-                {!recording && (
+                {recording ? (
                     <button
                         type="button"
-                        className={MEETINGS_BTN_PRIMARY}
+                        className="shinrai-btn bg-[var(--color-danger)] text-white"
+                        onClick={stopRecording}
+                    >
+                        ■ {messages.stopRecording} <span className="tabular">{ts(elapsed)}</span>
+                    </button>
+                ) : (
+                    <button
+                        type="button"
+                        className="shinrai-btn shinrai-btn-primary"
                         disabled={uploading}
                         onClick={() => void startRecording()}
                     >
@@ -435,7 +252,7 @@ export const MeetingAudio = forwardRef<
                 )}
                 <button
                     type="button"
-                    className={MEETINGS_BTN_GHOST}
+                    className="shinrai-btn shinrai-btn-ghost"
                     disabled={uploading || recording}
                     onClick={() => fileInput.current?.click()}
                 >
@@ -471,172 +288,125 @@ export const MeetingAudio = forwardRef<
                 </p>
             )}
 
-            {uploadSuccess && !uploadError && (
-                <p className="text-xs text-emerald-700" role="status">
-                    {locale === "ja"
-                        ? `アップロード完了 — ${uploadSuccess}（文字起こし中…）`
-                        : `Uploaded — ${uploadSuccess} (transcribing…)`}
-                </p>
-            )}
-
-            {minutesError && (
-                <p className="text-sm text-[var(--color-danger)]" role="alert">
-                    {minutesError}
-                </p>
-            )}
-
-            {hasScrollContent ? (
-                <MeetingsContentScroller
-                    label={
-                        scrollLabel ??
-                        (locale === "ja" ? "録音・文字起こし・議事録" : "Recordings, transcript, and minutes")
-                    }
-                >
-                    {uploading && (
-                        <p className="flex items-center gap-2 text-xs text-slate-500">
-                            <span className="shinrai-spinner" aria-hidden />
-                            {locale === "ja" ? "サーバーへアップロード中…" : "Uploading to server…"}
+            {recordings.map((r) => {
+                const m = metaOf(r);
+                const status = String(m.status ?? "");
+                const failReason =
+                    typeof m.reason === "string" && m.reason.trim() ? m.reason.trim() : null;
+                const tone =
+                    status === "done"
+                        ? "var(--color-success)"
+                        : status === "failed"
+                          ? "var(--color-danger)"
+                          : "var(--color-gold)";
+                const label =
+                    status === "done"
+                        ? messages.transcribed
+                        : status === "failed"
+                          ? messages.transcribeFailed
+                          : messages.transcribing;
+                return (
+                    <div key={r.file_id} className="text-sm">
+                        <p className="flex items-center gap-2">
+                            <span className="min-w-0 truncate">{r.name}</span>
+                            <span
+                                className={`rounded-full px-2 py-0.5 text-xs ${status === "transcribing" ? "thinking-shimmer" : ""}`}
+                                style={{
+                                    color: tone,
+                                    background: `color-mix(in srgb, ${tone} 12%, transparent)`,
+                                }}
+                            >
+                                {label}
+                            </span>
                         </p>
-                    )}
-                    {recordings.map((r) => {
-                        const m = metaOf(r);
-                        const status = String(m.status ?? "");
-                        const failReason =
-                            typeof m.reason === "string" && m.reason.trim() ? m.reason.trim() : null;
-                        const tone =
-                            status === "done"
-                                ? "var(--color-success)"
-                                : status === "failed"
-                                  ? "var(--color-danger)"
-                                  : "var(--color-gold)";
-                        const label =
-                            status === "done"
-                                ? messages.transcribed
-                                : status === "failed"
-                                  ? messages.transcribeFailed
-                                  : messages.transcribing;
-                        return (
-                            <div
-                                key={r.file_id}
-                                className={`rounded-lg border border-slate-200/80 bg-white p-2.5 text-sm ${MEETINGS_CARD_HOVER}`}
-                            >
-                                <p className="flex items-center gap-2">
-                                    <span className="min-w-0 truncate font-medium">{r.name}</span>
-                                    <span
-                                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] ${status === "transcribing" ? "thinking-shimmer" : ""}`}
-                                        style={{
-                                            color: tone,
-                                            background: `color-mix(in srgb, ${tone} 12%, transparent)`,
-                                        }}
-                                    >
-                                        {label}
-                                    </span>
-                                </p>
-                                <p className="mt-0.5 text-[10px] text-slate-400">ID: {r.file_id}</p>
-                                {status === "failed" && failReason && (
-                                    <p className="mt-0.5 text-xs text-[var(--color-danger)]">{failReason}</p>
-                                )}
-                            </div>
-                        );
-                    })}
+                        {status === "failed" && failReason && (
+                            <p className="mt-0.5 text-xs text-[var(--color-danger)]">{failReason}</p>
+                        )}
+                    </div>
+                );
+            })}
 
-                    {transcripts.length > 0 && (
-                        <div
-                            className={`flex flex-wrap items-end gap-2 rounded-lg border border-slate-200/80 bg-white p-2.5 ${MEETINGS_CARD_HOVER}`}
+            {transcripts.length > 0 && (
+                <div className="flex flex-wrap items-end gap-3">
+                    <label className="text-sm">
+                        <span className="mb-1 block text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)]">
+                            {locale === "ja" ? "議事録テンプレート" : "Minutes template"}
+                        </span>
+                        <select
+                            className="shinrai-field text-sm"
+                            value={templateId}
+                            onChange={(e) => setTemplateId(e.target.value as MinutesTemplateId)}
                         >
-                            <label className="text-sm">
-                                <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-[var(--color-muted)]">
-                                    {locale === "ja" ? "議事録テンプレート" : "Minutes template"}
-                                </span>
-                                <select
-                                    className="shinrai-field text-sm"
-                                    value={templateId}
-                                    onChange={(e) => setTemplateId(e.target.value as MinutesTemplateId)}
-                                >
-                                    {MINUTES_TEMPLATES.map((t) => (
-                                        <option key={t.id} value={t.id}>
-                                            {templateLabel(t, locale)}
-                                        </option>
-                                    ))}
-                                </select>
-                                <span className="mt-0.5 block text-[10px] text-[var(--color-muted)]">
-                                    {templateHint(selectedTemplate, locale)}
-                                </span>
-                            </label>
-                            <button
-                                type="button"
-                                className={`${MEETINGS_BTN_PRIMARY} text-xs`}
-                                disabled={generating}
-                                onClick={() => void generateMinutes()}
-                            >
-                                {generating ? messages.generatingMinutes : messages.generateMinutes}
-                            </button>
-                        </div>
-                    )}
+                            {MINUTES_TEMPLATES.map((t) => (
+                                <option key={t.id} value={t.id}>
+                                    {templateLabel(t, locale)}
+                                </option>
+                            ))}
+                        </select>
+                        <span className="mt-0.5 block text-xs text-[var(--color-muted)]">
+                            {templateHint(selectedTemplate, locale)}
+                        </span>
+                    </label>
+                    <button
+                        type="button"
+                        className="shinrai-btn shinrai-btn-primary"
+                        disabled={generating}
+                        onClick={() => void generateMinutes()}
+                    >
+                        {generating ? messages.generatingMinutes : messages.generateMinutes}
+                    </button>
+                </div>
+            )}
 
-                    {minutesPreview && (
-                        <details
-                            open
-                            className={`rounded-lg border border-[var(--line)] bg-[var(--surface-elevated)] p-2.5 text-sm ${MEETINGS_CARD_HOVER}`}
+            {minutesPreview && (
+                <details
+                    open
+                    className="rounded-lg border border-[var(--line)] bg-[var(--surface-elevated)] p-3 text-sm"
+                >
+                    <summary className="cursor-pointer font-medium">{messages.minutesPreview}</summary>
+                    <MinutesMarkdownPreview markdown={minutesPreview} />
+                    <div className="mt-3 flex flex-wrap gap-2">
+                        <button
+                            type="button"
+                            className="shinrai-btn shinrai-btn-ghost text-xs"
+                            onClick={() => exportMinutesMarkdown(meetingTitle, minutesPreview)}
                         >
-                            <summary className="cursor-pointer text-sm font-medium">{messages.minutesPreview}</summary>
-                            <MinutesMarkdownPreview markdown={minutesPreview} />
-                            <div className="mt-2 flex flex-wrap gap-2">
-                                <button
-                                    type="button"
-                                    className={MEETINGS_BTN_GHOST_SM}
-                                    onClick={() => exportMinutesMarkdown(meetingTitle, minutesPreview)}
-                                >
-                                    {locale === "ja" ? "Markdownを保存" : "Export Markdown"}
-                                </button>
-                                <button
-                                    type="button"
-                                    className={MEETINGS_BTN_GHOST_SM}
-                                    onClick={() => printMinutes(meetingTitle, minutesPreview)}
-                                >
-                                    {locale === "ja" ? "PDFとして印刷" : "Print / PDF"}
-                                </button>
-                            </div>
-                        </details>
-                    )}
-
-                    {primaryTranscript && segments.length > 0 && (
-                        <details
-                            open
-                            className={`rounded-lg border border-[var(--line)] p-2.5 ${MEETINGS_CARD_HOVER}`}
+                            {locale === "ja" ? "Markdownを保存" : "Export Markdown"}
+                        </button>
+                        <button
+                            type="button"
+                            className="shinrai-btn shinrai-btn-ghost text-xs"
+                            onClick={() => printMinutes(meetingTitle, minutesPreview)}
                         >
-                            <summary className="cursor-pointer text-sm font-medium">{messages.transcript}</summary>
-                            <SyncedTranscriptPanel
-                                segments={segments}
-                                speakers={speakers}
-                                diarizationUnavailable={primaryMeta.diarization === "unavailable"}
-                                language={String(primaryMeta.language ?? "?")}
-                                durationS={
-                                    typeof primaryMeta.duration_s === "number"
-                                        ? primaryMeta.duration_s
-                                        : undefined
-                                }
-                                recordingFileId={primaryRecording?.file_id}
-                                recordingName={primaryRecording?.name}
-                                blobExt={
-                                    primaryRecording &&
-                                    typeof metaOf(primaryRecording).blob_ext === "string"
-                                        ? String(metaOf(primaryRecording).blob_ext)
-                                        : undefined
-                                }
-                            />
-                        </details>
-                    )}
+                            {locale === "ja" ? "PDFとして印刷" : "Print / PDF"}
+                        </button>
+                    </div>
+                </details>
+            )}
 
-                    {extraScrollContent}
-                </MeetingsContentScroller>
-            ) : (
-                <p className="text-xs text-slate-500">
-                    {locale === "ja"
-                        ? "録音または音声をアップロードすると、ここにファイルが表示されます。"
-                        : "Record or upload audio — files will appear here without expanding the page."}
-                </p>
+            {primaryTranscript && segments.length > 0 && (
+                <details open className="rounded-lg border border-[var(--line)] p-3">
+                    <summary className="cursor-pointer font-medium">{messages.transcript}</summary>
+                    <SyncedTranscriptPanel
+                        segments={segments}
+                        speakers={speakers}
+                        diarizationUnavailable={primaryMeta.diarization === "unavailable"}
+                        language={String(primaryMeta.language ?? "?")}
+                        durationS={
+                            typeof primaryMeta.duration_s === "number"
+                                ? primaryMeta.duration_s
+                                : undefined
+                        }
+                        recordingFileId={primaryRecording?.file_id}
+                        recordingName={primaryRecording?.name}
+                        blobExt={
+                            primaryRecording && typeof metaOf(primaryRecording).blob_ext === "string"
+                                ? String(metaOf(primaryRecording).blob_ext)
+                                : undefined
+                        }
+                    />
+                </details>
             )}
         </div>
     );
-});
+}
