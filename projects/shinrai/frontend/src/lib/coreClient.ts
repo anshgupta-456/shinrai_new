@@ -1076,7 +1076,7 @@ export async function uploadMeetingAudio(
     audio: Blob,
     filename: string,
     language?: "ja" | "en",
-): Promise<void> {
+): Promise<FileRow> {
     const q = new URLSearchParams({ filename });
     if (language) q.set("lang", language);
     const path = `/agent/meetings/${encodeURIComponent(meetingId)}/audio?${q}`;
@@ -1101,6 +1101,11 @@ export async function uploadMeetingAudio(
         }
         throw new Error(detail);
     }
+    const body = (await res.json()) as { recording?: FileRow };
+    if (!body.recording?.file_id) {
+        throw new Error("upload failed (missing recording row)");
+    }
+    return body.recording;
 }
 
 export async function listApprovals(opts: ApiOptions, status = "pending"): Promise<ApprovalRow[]> {
