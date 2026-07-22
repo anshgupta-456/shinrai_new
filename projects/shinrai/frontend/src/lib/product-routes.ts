@@ -1,10 +1,10 @@
-import type { Product } from "./i18n";
+import { isProduct, type Product } from "./i18n";
 
-export const PRODUCT_SLUGS = ["corporate", "education"] as const;
+export const PRODUCT_SLUGS = ["corporate", "education", "factory"] as const;
 export type ProductSlug = (typeof PRODUCT_SLUGS)[number];
 
 export function productToSlug(product: Product): ProductSlug {
-    if (product !== "corporate" && product !== "education") {
+    if (!isProduct(product)) {
         throw new TypeError("Invalid Core product");
     }
     return product;
@@ -13,6 +13,7 @@ export function productToSlug(product: Product): ProductSlug {
 export function slugToProduct(slug: string): Product | null {
     if (slug === "corporate") return "corporate";
     if (slug === "education") return "education";
+    if (slug === "factory") return "factory";
     return null;
 }
 
@@ -27,12 +28,13 @@ export function productPath(product: Product, segment: string): string {
 }
 
 export function parseProductFromPath(pathname: string): Product | null {
-    const m = pathname.match(/^\/(corporate|education)(\/|$)/);
+    const m = pathname.match(/^\/(corporate|education|factory)(\/|$)/);
     return m ? slugToProduct(m[1]) : null;
 }
 
 export const CORP_ONLY_SEGMENTS = new Set(["calendar", "meetings"]);
 export const EDU_ONLY_SEGMENTS = new Set(["grading", "exams"]);
+export const FACTORY_ONLY_SEGMENTS = new Set(["cases", "sketch", "quotes"]);
 
 /** App route segment immediately after `/{product}/`. */
 export function pathSegment(pathname: string): string | null {
@@ -44,6 +46,7 @@ export function pathSegment(pathname: string): string | null {
 export function ownerProductForSegment(segment: string): Product | null {
     if (EDU_ONLY_SEGMENTS.has(segment)) return "education";
     if (CORP_ONLY_SEGMENTS.has(segment)) return "corporate";
+    if (FACTORY_ONLY_SEGMENTS.has(segment)) return "factory";
     return null;
 }
 

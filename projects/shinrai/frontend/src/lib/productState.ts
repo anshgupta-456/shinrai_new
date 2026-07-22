@@ -1,4 +1,4 @@
-import type { Locale, Product } from "./i18n";
+import { isProduct, type Locale, type Product } from "./i18n";
 
 export type ThemeMode = "light" | "dark" | "system";
 
@@ -28,10 +28,6 @@ function isNonEmptyString(value: unknown): value is string {
 
 function isLocale(value: unknown): value is Locale {
     return value === "en" || value === "ja";
-}
-
-function isProduct(value: unknown): value is Product {
-    return value === "corporate" || value === "education";
 }
 
 function isTheme(value: unknown): value is ThemeMode {

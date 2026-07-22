@@ -27,15 +27,15 @@ import {
 // PRODUCT_SLUGS — the canonical slug list
 // ---------------------------------------------------------------------------
 
-test("PRODUCT_SLUGS contains only the shared Core products in order", () => {
-    assert.deepEqual([...PRODUCT_SLUGS], ["corporate", "education"]);
-    assert.equal(PRODUCT_SLUGS.length, 2);
+test("PRODUCT_SLUGS contains the three Core SKUs in order", () => {
+    assert.deepEqual([...PRODUCT_SLUGS], ["corporate", "education", "factory"]);
+    assert.equal(PRODUCT_SLUGS.length, 3);
 });
 
 test("PRODUCT_SLUGS has no extraneous / leaked products", () => {
-    // Edu⟂Corp separation at the routing layer: only these two SKUs exist.
     assert.equal(PRODUCT_SLUGS.includes("corporate" as never), true);
     assert.equal(PRODUCT_SLUGS.includes("education" as never), true);
+    assert.equal(PRODUCT_SLUGS.includes("factory" as never), true);
     assert.equal(PRODUCT_SLUGS.includes("admin" as never), false);
     assert.equal(PRODUCT_SLUGS.includes("" as never), false);
 });
@@ -46,6 +46,10 @@ test("PRODUCT_SLUGS has no extraneous / leaked products", () => {
 
 test("productToSlug maps education -> education", () => {
     assert.equal(productToSlug("education"), "education");
+});
+
+test("productToSlug maps factory -> factory", () => {
+    assert.equal(productToSlug("factory"), "factory");
 });
 
 test("productToSlug maps corporate -> corporate", () => {
@@ -77,6 +81,10 @@ test("slugToProduct maps education -> education", () => {
     assert.equal(slugToProduct("education"), "education");
 });
 
+test("slugToProduct maps factory -> factory", () => {
+    assert.equal(slugToProduct("factory"), "factory");
+});
+
 test("slugToProduct fail-closed: unknown slug -> null", () => {
     assert.equal(slugToProduct("admin"), null);
     assert.equal(slugToProduct("Corporate"), null); // case-sensitive
@@ -85,7 +93,6 @@ test("slugToProduct fail-closed: unknown slug -> null", () => {
     assert.equal(slugToProduct(" corporate"), null);
     assert.equal(slugToProduct("corporate "), null);
     assert.equal(slugToProduct("corporate/email"), null);
-    assert.equal(slugToProduct("factory"), null);
     assert.equal(slugToProduct("教育"), null); // JA — slugs are canonical Latin
 });
 
@@ -104,6 +111,7 @@ test("slugToProduct round-trips with productToSlug for both products", () => {
 test("productBase returns slash-prefixed slug", () => {
     assert.equal(productBase("corporate"), "/corporate");
     assert.equal(productBase("education"), "/education");
+    assert.equal(productBase("factory"), "/factory");
 });
 
 test("productBase rejects an invalid runtime product", () => {
@@ -159,16 +167,19 @@ test("productPath rejects an invalid runtime product", () => {
 test("parseProductFromPath matches bare product root", () => {
     assert.equal(parseProductFromPath("/corporate"), "corporate");
     assert.equal(parseProductFromPath("/education"), "education");
+    assert.equal(parseProductFromPath("/factory"), "factory");
 });
 
 test("parseProductFromPath matches product root with trailing slash", () => {
     assert.equal(parseProductFromPath("/corporate/"), "corporate");
     assert.equal(parseProductFromPath("/education/"), "education");
+    assert.equal(parseProductFromPath("/factory/"), "factory");
 });
 
 test("parseProductFromPath matches product with sub-segments", () => {
     assert.equal(parseProductFromPath("/corporate/email"), "corporate");
     assert.equal(parseProductFromPath("/education/grading/new"), "education");
+    assert.equal(parseProductFromPath("/factory/sketch"), "factory");
     assert.equal(parseProductFromPath("/corporate/brain?q=x"), "corporate");
 });
 
@@ -177,8 +188,6 @@ test("parseProductFromPath fail-closed: non-product paths -> null", () => {
     assert.equal(parseProductFromPath(""), null);
     assert.equal(parseProductFromPath("/login"), null);
     assert.equal(parseProductFromPath("/settings"), null);
-    assert.equal(parseProductFromPath("/factory"), null);
-    assert.equal(parseProductFromPath("/factory/sketch"), null);
 });
 
 test("parseProductFromPath requires the boundary: prefix-only must NOT match", () => {
@@ -257,10 +266,11 @@ test("Separation sets reject foreign / unknown segments (fail-closed membership)
     assert.equal(EDU_ONLY_SEGMENTS.has("EMAIL"), false); // case-sensitive
 });
 
-test("ownerProductForSegment recognizes only Core-exclusive routes", () => {
+test("ownerProductForSegment recognizes only product-exclusive routes", () => {
     assert.equal(ownerProductForSegment("drawings"), null);
-    assert.equal(ownerProductForSegment("sketch"), null);
-    assert.equal(ownerProductForSegment("quotes"), null);
+    assert.equal(ownerProductForSegment("sketch"), "factory");
+    assert.equal(ownerProductForSegment("quotes"), "factory");
+    assert.equal(ownerProductForSegment("cases"), "factory");
     assert.equal(ownerProductForSegment("calendar"), "corporate");
     assert.equal(ownerProductForSegment("meetings"), "corporate");
     assert.equal(ownerProductForSegment("grading"), "education");
@@ -272,6 +282,7 @@ test("ownerProductForSegment recognizes only Core-exclusive routes", () => {
 test("redirectProductForPath moves exclusive pages to the owning product", () => {
     assert.equal(redirectProductForPath("education", "/education/calendar"), "corporate");
     assert.equal(redirectProductForPath("corporate", "/corporate/grading"), "education");
+    assert.equal(redirectProductForPath("corporate", "/corporate/sketch"), "factory");
     assert.equal(redirectProductForPath("corporate", "/corporate/email"), null);
 });
 
@@ -279,20 +290,21 @@ test("redirectProductForPath moves exclusive pages to the owning product", () =>
 // ADDED — adversarial gap-fill (coverage critic)
 // ---------------------------------------------------------------------------
 
-test("PRODUCT_SLUGS is exactly the {corporate, education} set — no missing, no extra", () => {
+test("PRODUCT_SLUGS is exactly the {corporate, education, factory} set — no missing, no extra", () => {
     const actual = new Set<string>(PRODUCT_SLUGS as readonly string[]);
-    assert.equal(actual.size, 2);
+    assert.equal(actual.size, 3);
     assert.equal(actual.has("corporate"), true);
     assert.equal(actual.has("education"), true);
-    assert.equal(actual.has("factory"), false);
+    assert.equal(actual.has("factory"), true);
     for (const s of PRODUCT_SLUGS) {
-        assert.equal(s === "corporate" || s === "education", true);
+        assert.equal(s === "corporate" || s === "education" || s === "factory", true);
     }
 });
 
 test("PRODUCT_SLUGS values are themselves the canonical strings (no typos)", () => {
     assert.equal(PRODUCT_SLUGS[0], "corporate");
     assert.equal(PRODUCT_SLUGS[1], "education");
+    assert.equal(PRODUCT_SLUGS[2], "factory");
 });
 
 test("productToSlug fail-closed across more non-string / object types", () => {
@@ -337,10 +349,10 @@ test("slugToProduct returns ONLY the matched product (no cross-product confusion
     assert.notEqual(slugToProduct("education"), "corporate");
 });
 
-test("productBase emits a value that round-trips through parseProductFromPath for BOTH products", () => {
-    // Already covered for slugToProduct round-trip; here pin productBase directly.
+test("productBase emits a value that round-trips through parseProductFromPath for ALL products", () => {
     assert.equal(parseProductFromPath(productBase("corporate")), "corporate");
     assert.equal(parseProductFromPath(productBase("education")), "education");
+    assert.equal(parseProductFromPath(productBase("factory")), "factory");
 });
 
 test("productPath strips ONLY a leading forward-slash, not other leading chars", () => {

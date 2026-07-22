@@ -1,10 +1,10 @@
 export type Locale = "en" | "ja";
 
-export const PRODUCTS = ["corporate", "education"] as const;
+export const PRODUCTS = ["corporate", "education", "factory"] as const;
 export type Product = (typeof PRODUCTS)[number];
 
 export function isProduct(value: unknown): value is Product {
-    return value === "corporate" || value === "education";
+    return value === "corporate" || value === "education" || value === "factory";
 }
 
 /** Product wordmark — always Latin, never localized. */
@@ -24,6 +24,7 @@ const en = {
     password: "Password",
     signIn: "Sign in",
     signUp: "Create account",
+    devLogin: "Dev tenant login",
     featureUnavailable: "Not available in this product",
     featureUnavailableDesc: "This feature belongs to another product. Switch from the sidebar.",
     deleteFileFailed: "Could not delete the file — try again.",
@@ -39,6 +40,10 @@ const en = {
     files: "Files",
     brain: "Brain",
     approvals: "Approvals",
+    rfqCockpit: "Cases",
+    rfqCockpitSubtitle: "RFQ intake and case workspace",
+    sketch: "Sketch",
+    quotes: "Quotes",
     settings: "Settings",
     grading: "Grading",
     exams: "Exams",
@@ -242,10 +247,13 @@ const en = {
     assistantCommandWorkspace: "Workspace",
     assistantCommandWorkspaceCorporateValue: "Corporate agent",
     assistantCommandWorkspaceEducationValue: "Education agent",
+    assistantCommandWorkspaceFactoryValue: "Factory agent",
     assistantCommandWorkspaceCorporateDetail:
         "Coordinates mail, calendar, meetings, files, Brain, and approvals without crossing product boundaries.",
     assistantCommandWorkspaceEducationDetail:
         "Coordinates grading, exams, source materials, Brain, and approvals without crossing product boundaries.",
+    assistantCommandWorkspaceFactoryDetail:
+        "Coordinates RFQ cases, sketch review, quotes, files, Brain, and approvals without crossing product boundaries.",
     assistantCommandGrounding: "Grounding",
     assistantCommandGroundingValue: "Cited memory",
     assistantCommandGroundingDetail:
@@ -272,6 +280,15 @@ const en = {
     heroEdu3: "Search the knowledge base",
     heroEdu3Prompt:
         "Search the knowledge base for material relevant to upcoming exams and grading. Cite sources with [n] references.",
+    heroFact1: "Summarize my latest RFQ case",
+    heroFact1Prompt:
+        "Summarize my latest RFQ case status: customer request, drawing evidence, open clarifications, and what is blocking quote-ready output.",
+    heroFact2: "Review a drawing dimension",
+    heroFact2Prompt:
+        "Help me review a drawing dimension or tolerance callout. Ask for missing evidence before proposing geometry changes.",
+    heroFact3: "Search factory knowledge",
+    heroFact3Prompt:
+        "Search factory files and Brain for similar past cases, materials, and quote history. Cite sources with [n] references.",
     thought: "Thought before answering",
     thoughtFor: "Thought for {s}s",
     retryAnswer: "Retry",
@@ -730,6 +747,7 @@ const ja: Messages = {
     password: "パスワード",
     signIn: "サインイン",
     signUp: "アカウント作成",
+    devLogin: "開発用テナントログイン",
     featureUnavailable: "このプロダクトでは利用できません",
     featureUnavailableDesc: "この機能は別のプロダクトに属しています。サイドバーから切り替えてください。",
     deleteFileFailed: "ファイルを削除できませんでした — もう一度お試しください。",
@@ -745,6 +763,10 @@ const ja: Messages = {
     files: "ファイル",
     brain: "ナレッジ",
     approvals: "承認",
+    rfqCockpit: "案件",
+    rfqCockpitSubtitle: "RFQ受付と案件ワークスペース",
+    sketch: "Sketch",
+    quotes: "見積",
     settings: "設定",
     grading: "採点",
     exams: "試験作成",
@@ -948,10 +970,13 @@ const ja: Messages = {
     assistantCommandWorkspace: "ワークスペース",
     assistantCommandWorkspaceCorporateValue: "コーポレートエージェント",
     assistantCommandWorkspaceEducationValue: "教育エージェント",
+    assistantCommandWorkspaceFactoryValue: "Factory エージェント",
     assistantCommandWorkspaceCorporateDetail:
         "メール・カレンダー・会議・ファイル・Brain・承認を、プロダクト境界を越えずに連携します。",
     assistantCommandWorkspaceEducationDetail:
         "採点・試験・教材・Brain・承認を、プロダクト境界を越えずに連携します。",
+    assistantCommandWorkspaceFactoryDetail:
+        "RFQ 案件・図面レビュー・見積・ファイル・Brain・承認を、プロダクト境界を越えずに連携します。",
     assistantCommandGrounding: "根拠付け",
     assistantCommandGroundingValue: "引用付きメモリ",
     assistantCommandGroundingDetail:
@@ -978,6 +1003,15 @@ const ja: Messages = {
     heroEdu3: "ナレッジベースを検索",
     heroEdu3Prompt:
         "試験・採点に関連する資料をナレッジベースで検索し、[n] 形式で出典を引用してください。",
+    heroFact1: "最新の RFQ 案件を要約して",
+    heroFact1Prompt:
+        "最新の RFQ 案件の状況を要約してください。依頼内容、図面根拠、未解決の確認事項、見積可能までのブロッカーを整理してください。",
+    heroFact2: "図面寸法を確認して",
+    heroFact2Prompt:
+        "図面の寸法または公差表記を一緒に確認してください。不足している根拠があれば先に確認してから、幾何変更案を提案してください。",
+    heroFact3: "Factory ナレッジを検索",
+    heroFact3Prompt:
+        "Factory のファイルと Brain から類似案件、材料、見積履歴を検索してください。根拠は [n] 引用で示してください。",
     thought: "回答前に思考しました",
     thoughtFor: "{s}秒間思考しました",
     retryAnswer: "再試行",

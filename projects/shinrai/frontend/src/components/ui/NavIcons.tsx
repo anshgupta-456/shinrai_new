@@ -123,6 +123,37 @@ export function NavIconExams({ className = "h-4 w-4" }: IconProps) {
     );
 }
 
+export function NavIconRfqCockpit({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <path d="M4 7h16v12H4z" strokeLinejoin="round" />
+            <path d="M4 11h16" strokeLinecap="round" />
+            <path d="M9 7V5a3 3 0 0 1 6 0v2" strokeLinecap="round" />
+        </svg>
+    );
+}
+
+export function NavIconSketch({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <path d="M4 20h16" strokeLinecap="round" />
+            <path d="m14 4 6 6-9 9H5v-6z" strokeLinejoin="round" />
+            <path d="m13 5 6 6" strokeLinecap="round" />
+        </svg>
+    );
+}
+
+export function NavIconQuotes({ className = "h-4 w-4" }: IconProps) {
+    return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden>
+            <path d="M7 3h7l5 5v13H7z" strokeLinejoin="round" />
+            <path d="M14 3v5h5" strokeLinejoin="round" />
+            <path d="M9 15h6" strokeLinecap="round" />
+            <path d="M9 11h4" strokeLinecap="round" />
+        </svg>
+    );
+}
+
 const NAV_ICONS = {
     home: NavIconHome,
     assistant: NavIconAssistant,
@@ -135,9 +166,13 @@ const NAV_ICONS = {
     settings: NavIconSettings,
     grading: NavIconGrading,
     exams: NavIconExams,
+    rfqCockpit: NavIconRfqCockpit,
+    sketch: NavIconSketch,
+    quotes: NavIconQuotes,
 } as const;
 
 export function NavIcon({ name, className = "" }: { name: keyof typeof NAV_ICONS; className?: string }) {
     const Icon = NAV_ICONS[name];
+    if (!Icon) return null;
     return <Icon className={`h-4 w-4 shrink-0 ${className}`.trim()} />;
 }

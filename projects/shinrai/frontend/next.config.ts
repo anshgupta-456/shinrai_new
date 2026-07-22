@@ -1,5 +1,11 @@
 import type { NextConfig } from "next";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { DEFAULT_LOCAL_API_BASE, DEFAULT_LOCAL_APP_ORIGIN } from "./src/lib/env";
+
+const frontendDir = path.dirname(fileURLToPath(import.meta.url));
+/** npm workspaces root — owns the lockfile Next should trace, not parent folders. */
+const workspaceRoot = path.join(frontendDir, "..");
 
 const beTarget =
     process.env.CORE_API_PROXY_TARGET ??
@@ -66,6 +72,10 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
     output: "standalone",
+    outputFileTracingRoot: workspaceRoot,
+    turbopack: {
+        root: workspaceRoot,
+    },
     reactStrictMode: true,
     poweredByHeader: false,
     async headers() {

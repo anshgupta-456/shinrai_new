@@ -15,10 +15,10 @@ const validSession = {
     theme: "system",
 } as const;
 
-test("stored sessions accept only complete Corporate or Education state", () => {
+test("stored sessions accept Corporate, Education, and Factory state", () => {
     assert.deepEqual(parseStoredSession(validSession), validSession);
     assert.equal(parseStoredSession({ ...validSession, product: "education" })?.product, "education");
-    assert.equal(parseStoredSession({ ...validSession, product: "factory" }), null);
+    assert.equal(parseStoredSession({ ...validSession, product: "factory" })?.product, "factory");
     assert.equal(parseStoredSession({ ...validSession, product: "arbitrary" }), null);
     assert.equal(parseStoredSession({ ...validSession, token: "" }), null);
     assert.equal(parseStoredSession({ ...validSession, locale: "fr" }), null);
@@ -31,7 +31,7 @@ test("stored preferences reject stale and malformed product state without migrat
         locale: "en",
         theme: "system",
     });
-    assert.equal(parseStoredPreferences({ ...validSession, product: "factory" }), null);
+    assert.equal(parseStoredPreferences({ ...validSession, product: "factory" })?.product, "factory");
     assert.equal(parseStoredPreferences({ ...validSession, product: "unknown" }), null);
     assert.equal(parseStoredPreferences({ product: "education", locale: "ja" }), null);
 });
@@ -39,7 +39,7 @@ test("stored preferences reject stale and malformed product state without migrat
 test("authentication and switch responses require a valid Core product and identity", () => {
     const valid = { token: "token", tenantId: "tenant-edu-0001", product: "education" };
     assert.deepEqual(parseProductAuthResponse(valid), valid);
-    assert.equal(parseProductAuthResponse({ ...valid, product: "factory" }), null);
+    assert.equal(parseProductAuthResponse({ ...valid, product: "factory" })?.product, "factory");
     assert.equal(parseProductAuthResponse({ ...valid, product: "rogue" }), null);
     assert.equal(parseProductAuthResponse({ ...valid, tenantId: "" }), null);
     assert.equal(parseProductAuthResponse({ ...valid, token: 42 }), null);

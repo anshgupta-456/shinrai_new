@@ -24,6 +24,13 @@ export function starterSuggestions(
             { label: messages.heroCorp3, prompt: messages.heroCorp3Prompt },
         ];
     }
+    if (product === "factory") {
+        return [
+            { label: messages.heroFact1, prompt: messages.heroFact1Prompt },
+            { label: messages.heroFact2, prompt: messages.heroFact2Prompt },
+            { label: messages.heroFact3, prompt: messages.heroFact3Prompt },
+        ];
+    }
     throw new TypeError("Invalid Core product");
 }
 
