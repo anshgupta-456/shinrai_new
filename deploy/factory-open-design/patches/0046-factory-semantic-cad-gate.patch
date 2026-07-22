@@ -2320,12 +2320,12 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
 +  try {
 +    const intake = validateFactoryIntake(JSON.parse(intakeFile.buffer.toString('utf8')));
 +    const review = validateFactoryReview(JSON.parse(reviewFile.buffer.toString('utf8')));
-+    await validateReviewSourceBindings(projectId, project, intake, review, options);
 +    const intakeSha256 = hash(intakeFile.buffer);
 +    const reviewSha256 = hash(reviewFile.buffer);
 +    if (!reviewIsAccepted(review) || !intakeIsCadReady(intake, reviewSha256)) {
 +      throw new Error('Human-confirmed drawing review is required before CAD approval');
 +    }
++    await validateReviewSourceBindings(projectId, project, intake, review, options);
 +    // Revalidate persisted reviews as well as new acceptances. Legacy loose
 +    // prose must never become trusted source grammar after an upgrade.
 +    validateAcceptedReviewCadGrammar(review);
@@ -3815,7 +3815,7 @@ index 596e44b76e95e460d1ddcd0ac2f5a03a184d20f9..cd91d3b074db98a797bd48b8b92158c3
      shinraiCadValidation: {
        engine: 'Shinrai CAD', validatorVersion: '0.3.9',
        validatorCapsuleSha256: 'sha256:5dbb2fab5bc320d5e4cf3bf0057a5f74447122e412a90d1c8dcc14bec1a2c7cb',
-@@ -71,142 +120,1321 @@ function executorVerification(artifacts: ReturnType<typeof cadArtifacts>) {
+@@ -71,142 +120,1322 @@ function executorVerification(artifacts: ReturnType<typeof cadArtifacts>) {
    };
  }
  
@@ -4463,6 +4463,7 @@ index 596e44b76e95e460d1ddcd0ac2f5a03a184d20f9..cd91d3b074db98a797bd48b8b92158c3
 +      status: 409, code: 'CAD_REQUEST_NOT_READY',
 +    });
 +    const pending = pendingFixture();
++    pending.files.delete(FIXTURE_PAGE_PATH);
 +    const pendingReviewBytes = pending.files.get('.factory/review-data.json')!;
 +    const pendingIntakeBytes = pending.files.get('project-intake.json')!;
 +    pending.files.set('.factory/cad-request.json', Buffer.from(JSON.stringify(buildSourceBoundRequest(pendingReviewBytes, pendingIntakeBytes))));
