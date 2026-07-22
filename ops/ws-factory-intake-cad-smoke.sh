@@ -112,6 +112,26 @@ request_json_path_as_is() {
   curl "${args[@]}" "$BASE_URL$path"
 }
 
+refresh_factory_auth() {
+  local status
+  status="$(curl -sS -D "$headers" -o /dev/null -w '%{http_code}' --max-time 60 \
+    -H "Host: $PUBLIC_HOST" -H 'Content-Type: application/x-www-form-urlencoded' \
+    --data-urlencode "email=$SHINRAI_OPERATOR_EMAIL" \
+    --data-urlencode "password=$password" \
+    "$BASE_URL/auth/login")"
+  expect_code "$status" 303 "Factory session refresh login"
+  platform_cookie="$(cookie_from_headers '__Host-shinrai_platform')"
+  [[ -n "$platform_cookie" ]] || die "session refresh did not mint a platform cookie"
+  status="$(curl -sS -D "$headers" -o /dev/null -w '%{http_code}' --max-time 60 \
+    -X POST -H "Host: $PUBLIC_HOST" -H "Origin: https://$PUBLIC_HOST" \
+    -H "Cookie: $platform_cookie" "$BASE_URL/auth/switch/factory")"
+  expect_code "$status" 303 "Factory session refresh switch"
+  product_cookie="$(cookie_from_headers '__Host-shinrai_factory')"
+  active_cookie="$(cookie_from_headers '__Host-shinrai_active_product')"
+  [[ -n "$product_cookie" && -n "$active_cookie" ]] || die "session refresh did not mint Factory cookies"
+  factory_cookies="$platform_cookie; $product_cookie; $active_cookie"
+}
+
 expect_code() {
   local code="$1" expected="$2" label="$3"
   [[ "$code" == "$expected" ]] || die "$label returned HTTP $code; body=$(body_excerpt)"
@@ -392,6 +412,11 @@ wait_run() {
   local phase="$1" run_id="$2" started=$SECONDS run_status
   while (( SECONDS - started < RUN_TIMEOUT_SECONDS )); do
     status="$(request_json GET "/factory/api/runs/$run_id" '' 60)"
+    if [[ "$status" == "401" ]]; then
+      log "$phase=session-expired; refreshing product assertion"
+      refresh_factory_auth
+      continue
+    fi
     expect_code "$status" 200 "$phase run status"
     run_status="$(jq -r '.status // "unknown"' "$body")"
     case "$run_status" in
