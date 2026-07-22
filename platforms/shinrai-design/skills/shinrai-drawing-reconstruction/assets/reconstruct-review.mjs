@@ -290,6 +290,8 @@ export function parseAnalysisJson(raw) {
 const SCHEMA_PLACEHOLDER_STRINGS = new Set(["string", "unresolved operator decision"]);
 const FLAT_PLATE_WRONG_FACE = /face\s*=\s*(?:top|vertical)\s*;[\s\S]*\bcenters\s*=/iu;
 const HOLE_COUNT_NOTATION = /^\d+\s*[-–—]\s*(?:M\s*)?[\d.]+/u;
+const PROSE_HOLE_PATTERN = /^\d+\s+holes?(?:,\s*diameter\s*[\d.]+(?:\s*;\s*type\s*=\s*M[\d.]+)?)?$/iu;
+const PARTIAL_HOLE_PATTERN = /^count\s*=\s*[1-9][0-9]*\s*;\s*diameter\s*=[\d.]+(?:\s*;\s*type\s*=\s*M[\d.]+)?$/iu;
 const PITCH_LIKE_LABEL = /pitch|spacing|between.*hole|hole.*spacing|穴.*ピッチ|ピッチ|間隔/iu;
 
 export function normalizeAnalysisGrammar(analysis) {
@@ -370,6 +372,10 @@ export function typedGrammarViolations(analysis, pageCount) {
       }
       if (HOLE_COUNT_NOTATION.test(normalized) && !/hole/i.test(label)) {
         violations.push(`page ${page?.page}: requirement "${label}" uses hole-count notation "${normalized.slice(0, 80)}" outside a hole-pattern row; move that notation into one hole-pattern requirement row`);
+        continue;
+      }
+      if (PROSE_HOLE_PATTERN.test(normalized) || PARTIAL_HOLE_PATTERN.test(normalized)) {
+        violations.push(`page ${page?.page}: hole requirement "${label}" uses "${normalized.slice(0, 120)}" instead of one complete flat-plate clause face=unspecified; count=N; diameter=D; centers=[(x,y),...] measured from the plate center`);
         continue;
       }
       violations.push(`page ${page?.page}: geometry-bearing requirement "${label}" has normalized value "${normalized.slice(0, 200)}" which is not one complete typed clause`);

@@ -201,6 +201,16 @@ test("normalizes flat-plate hole face tokens and detects grammar defects", () =>
   assert.ok(violations.some((item) => /hole-count notation/u.test(item)));
   assert.ok(violations.some((item) => /hole pitch or spacing as dim/u.test(item)));
   assert.ok(violations.some((item) => /conflicting dim\(outer\.height\)/u.test(item)));
+  const proseHole = typedGrammarViolations({
+    pages: [{ page: 1, requirements: [{ label: "hole", normalized: "2 holes, diameter 2.2" }] }],
+  }, 1);
+  assert.equal(proseHole.length, 1);
+  assert.match(proseHole[0], /face=unspecified/u);
+  const partialHole = typedGrammarViolations({
+    pages: [{ page: 1, requirements: [{ label: "hole", normalized: "count=2; diameter=2.2; type=M2.2" }] }],
+  }, 1);
+  assert.equal(partialHole.length, 1);
+  assert.match(partialHole[0], /face=unspecified/u);
 });
 
 test("counts reported conflicts and decisions for the bounded evidence recheck", () => {
