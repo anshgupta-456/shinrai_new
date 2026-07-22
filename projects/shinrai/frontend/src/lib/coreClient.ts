@@ -1,25 +1,13 @@
 import { normalizeSuggestions, type AssistantSuggestion } from "./assistantSuggestions";
 import type { Product, Locale } from "./i18n";
+import { isLocalHostname, resolveApiBase } from "./env";
 import { isJwtExpired } from "./sessionAuth";
 
 export type { AssistantSuggestion };
 
 const PRODUCT_HEADER = "x-shinrai-product";
 
-/** Resolved Core-BE origin for direct browser calls (ingest, factory poll). */
-function resolveApiBase(): string {
-    if (process.env.NEXT_PUBLIC_SHINRAI_API_BASE) {
-        return process.env.NEXT_PUBLIC_SHINRAI_API_BASE.replace(/\/+$/, "");
-    }
-    if (typeof window !== "undefined") {
-        const h = window.location.hostname;
-        if (h === "localhost" || h === "127.0.0.1") {
-            // Match next.config `CORE_API_PROXY_TARGET` default (local BE).
-            return "http://127.0.0.1:3051";
-        }
-    }
-    return "https://shinrai-api.shristyverse.com";
-}
+export { resolveApiBase } from "./env";
 
 export interface ApiOptions {
     token: string;
@@ -79,8 +67,7 @@ function notifyUnauthorized(): void {
 /** Local dev talks to Core-BE directly (CORS allow-listed); production uses same-origin /agent rewrite. */
 function resolveAgentUrl(path: string): string {
     if (typeof window === "undefined" || !path.startsWith("/")) return path;
-    const h = window.location.hostname;
-    if (h === "localhost" || h === "127.0.0.1") {
+    if (isLocalHostname(window.location.hostname)) {
         return `${resolveApiBase()}${path}`;
     }
     if (process.env.NEXT_PUBLIC_SHINRAI_API_BASE) {

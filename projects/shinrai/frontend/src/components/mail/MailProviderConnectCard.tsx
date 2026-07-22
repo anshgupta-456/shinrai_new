@@ -16,6 +16,7 @@ import {
     type ApiOptions,
     type GoogleOAuthSetupHint,
 } from "@/lib/coreClient";
+import { googleOAuthCallbackUrl, resolveAppOrigin } from "@/lib/env";
 import { mailProviderLabel, type MailProviderId } from "@/lib/mailProviders";
 
 interface MailProviderConnectCardProps {
@@ -27,14 +28,14 @@ interface MailProviderConnectCardProps {
 }
 
 const FALLBACK_HINT: GoogleOAuthSetupHint = {
-    redirect_uri: "https://shinrai-api.shristyverse.com/agent/oauth/google/callback",
-    redirect_uri_alternate: "https://shinrai.shristyverse.com/agent/oauth/google/callback",
+    redirect_uri: googleOAuthCallbackUrl(),
+    redirect_uri_alternate: `${resolveAppOrigin()}/agent/oauth/google/callback`,
     redirect_uris_recommended: [
-        "https://shinrai-api.shristyverse.com/agent/oauth/google/callback",
-        "https://shinrai.shristyverse.com/agent/oauth/google/callback",
+        googleOAuthCallbackUrl(),
+        `${resolveAppOrigin()}/agent/oauth/google/callback`,
     ],
-    javascript_origin: "https://shinrai.shristyverse.com",
-    client_id_prefix: "564679867217",
+    javascript_origin: resolveAppOrigin(),
+    client_id_prefix: null,
     configured: false,
 };
 
