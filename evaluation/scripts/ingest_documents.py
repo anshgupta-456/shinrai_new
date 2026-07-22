@@ -30,7 +30,19 @@ from tqdm import tqdm
 from utils import Config, IngestResult, ShinraiClient, load_config, setup_logging
 
 _DOC_EXTS = {".pdf", ".docx", ".pptx", ".xlsx", ".md", ".txt", ".csv", ".html", ".doc", ".ppt", ".xls"}
-_MANIFEST_COLS = ["dataset", "dataset_doc_id", "file_id", "chunks_indexed", "status", "error"]
+_MANIFEST_COLS = [
+    "dataset", "dataset_doc_id", "file_id", "chunks_indexed", "status", "error",
+    # OCR observability (improvement pass) — read by check_ocr.py.
+    "ocr_used", "doc_lane", "page_count", "source_kind",
+]
+
+
+def _b(v: bool | None) -> str:
+    return "" if v is None else ("true" if v else "false")
+
+
+def _s(v) -> str:
+    return "" if v is None else str(v)
 
 
 def discover_documents(cfg: Config, only: set[str]) -> list[tuple[str, str, Path]]:
@@ -61,6 +73,7 @@ def load_manifest(path: Path) -> dict[str, IngestResult]:
         return out
     with path.open(encoding="utf-8") as fh:
         for row in csv.DictReader(fh):
+            ocr = row.get("ocr_used", "")
             out[row["dataset_doc_id"]] = IngestResult(
                 dataset_doc_id=row["dataset_doc_id"],
                 dataset=row.get("dataset", ""),
@@ -68,6 +81,10 @@ def load_manifest(path: Path) -> dict[str, IngestResult]:
                 chunks_indexed=int(row.get("chunks_indexed") or 0),
                 status=row.get("status", ""),
                 error=row.get("error") or None,
+                ocr_used=(True if ocr == "true" else False if ocr == "false" else None),
+                doc_lane=row.get("doc_lane") or None,
+                page_count=int(row["page_count"]) if (row.get("page_count") or "").isdigit() else None,
+                source_kind=row.get("source_kind") or None,
             )
     return out
 
@@ -78,7 +95,10 @@ def write_manifest(path: Path, results: Iterable[IngestResult]) -> None:
         w = csv.writer(fh)
         w.writerow(_MANIFEST_COLS)
         for r in results:
-            w.writerow([r.dataset, r.dataset_doc_id, r.file_id or "", r.chunks_indexed, r.status, r.error or ""])
+            w.writerow([
+                r.dataset, r.dataset_doc_id, r.file_id or "", r.chunks_indexed, r.status, r.error or "",
+                _b(r.ocr_used), _s(r.doc_lane), _s(r.page_count), _s(r.source_kind),
+            ])
 
 
 def main() -> int:

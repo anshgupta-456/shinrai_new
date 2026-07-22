@@ -1,0 +1,28 @@
+2026-07-22 16:27:24,796 [INFO] purge_uploaded_files: logged in: tenant=tenant-corp-0001 product=corporate
+2026-07-22 16:27:24,836 [INFO] purge_uploaded_files: found 1073 file(s) in tenant=tenant-corp-0001 product=corporate
+2026-07-22 16:27:24,837 [INFO] purge_uploaded_files:   would delete: file_8463757b5bcf4add9ed7  README.txt  kind=doc
+2026-07-22 16:27:24,837 [INFO] purge_uploaded_files:   would delete: file_a2592ba74d7b4a63a409  ff6d1394ef.txt  kind=doc
+2026-07-22 16:27:24,837 [INFO] purge_uploaded_files:   would delete: file_51e2fb06e1aa4d7c8eb2  fe3bd66e56.txt  kind=doc
+2026-07-22 16:27:24,837 [INFO] purge_uploaded_files:   would delete: file_bc4398677cf5407f98e9  f70787d186.txt  kind=doc
+2026-07-22 16:27:24,838 [INFO] purge_uploaded_files:   would delete: file_270db6c5f1d4442190ce  f620dcc4b2.txt  kind=doc
+2026-07-22 16:27:24,838 [INFO] purge_uploaded_files:   would delete: file_4f74238c6dc34add8734  ef07c835dc.txt  kind=doc
+2026-07-22 16:27:24,838 [INFO] purge_uploaded_files:   would delete: file_de485e86988d4522bb22  ec8fd387f7.txt  kind=doc
+2026-07-22 16:27:24,838 [INFO] purge_uploaded_files:   would delete: file_64119fa0c17f40b59ec2  d43288c505.txt  kind=doc
+2026-07-22 16:27:24,838 [INFO] purge_uploaded_files:   would delete: file_a60db26e03fb4bcb9a34  cbe23cf028.txt  kind=doc
+2026-07-22 16:27:24,839 [INFO] purge_uploaded_files:   would delete: file_4a65ad47a5cc41309415  c6e529de9c.txt  kind=doc
+2026-07-22 16:27:24,839 [INFO] purge_uploaded_files:   would delete: file_91456746f8fb4646a341  c6b5d409da.txt  kind=doc
+2026-07-22 16:27:24,839 [INFO] purge_uploaded_files:   would delete: file_c5d774cb6342473b8c1d  bfc97327b6.txt  kind=doc
+2026-07-22 16:27:24,839 [INFO] purge_uploaded_files:   would delete: file_3c8f40d66fb243ca9067  b5b30562de.txt  kind=doc
+2026-07-22 16:27:24,839 [INFO] purge_uploaded_files:   would delete: file_31f58e8f4bb843e2b08e  b55fcbd1ec.txt  kind=doc
+2026-07-22 16:27:24,839 [INFO] purge_uploaded_files:   would delete: file_a874cec266a747799614  ae1172ab6d.txt  kind=doc
+2026-07-22 16:27:24,840 [INFO] purge_uploaded_files:   would delete: file_ca38e6649f0440cba0ba  ac7a7b73fe.txt  kind=doc
+2026-07-22 16:27:24,840 [INFO] purge_uploaded_files:   would delete: file_e551d94b3f144534802f  a3aec47f71.txt  kind=doc
+2026-07-22 16:27:24,840 [INFO] purge_uploaded_files:   would delete: file_c5fc53ea39f646bbbe38  9d66ff0d89.txt  kind=doc
+2026-07-22 16:27:24,840 [INFO] purge_uploaded_files:   would delete: file_49b209f14f7e4d4a85de  97024b78dc.txt  kind=doc
+2026-07-22 16:27:24,840 [INFO] purge_uploaded_files:   would delete: file_c0971d2ce638463f85b4  903bee0b70.txt  kind=doc
+2026-07-22 16:27:24,840 [INFO] purge_uploaded_files:   … and 1053 more
+2026-07-22 16:28:02,098 [INFO] purge_uploaded_files: logged in: tenant=tenant-corp-0001 product=corporate
+2026-07-22 16:28:02,137 [INFO] purge_uploaded_files: found 1073 file(s) in tenant=tenant-corp-0001 product=corporate
+2026-07-22 16:28:14,067 [INFO] purge_uploaded_files: purge complete: 1073 deleted, 0 failed
+2026-07-22 16:28:39,938 [INFO] purge_uploaded_files: logged in: tenant=tenant-corp-0001 product=corporate
+2026-07-22 16:28:39,947 [INFO] purge_uploaded_files: found 0 file(s) in tenant=tenant-corp-0001 product=corporate

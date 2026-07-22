@@ -59,7 +59,11 @@ evaluation:
   mode: "full"
 
   datasets:                       # which to prepare/ingest/evaluate
-    - financebench                # CORPORATE big-PDF eval: real SEC filings + expert gold QA
+    # CORPORATE OCR big-PDF eval: multi-page (20-30pp) IMAGE-ONLY / scanned PDFs
+    # with embedded figures → forces the ingest OCR lane. Questions are
+    # auto-generated (generate_questions.py) grounded in the OCR'd text.
+    - scanned_docs
+    # - financebench             # (born-digital SEC filings + expert gold QA)
 
   limits:
     # Full benchmark: null = everything (all ~150 gold FinanceBench questions
@@ -101,7 +105,56 @@ evaluation:
     # (retrieval_debug.csv); chunk COUNT per document is exact (ingest manifest).
     normalize_duplicates: true
 
+  # ── OCR verification (check_ocr.py) ─────────────────────────────────────────
+  # The scanned_docs lane exists to PROVE the ingest OCR path is connected and
+  # firing. These knobs drive the preflight probe + per-document assertions.
+  ocr:
+    # Preflight: build a tiny text-as-image PDF, ingest it, and REQUIRE that the
+    # server reports OCR was used AND produced chunks. A hard gate on "is OCR
+    # wired at all" before spending time on the big corpus.
+    preflight: true
+    require_on_scanned: true      # every scanned_docs doc MUST report ocr effective
+    # A scanned page that yields < this many chars of indexed text is treated as
+    # an OCR miss (near-empty extraction on an image page).
+    min_chars_per_page: 40
+    # Which meta signals count as "OCR happened": the sidecar PaddleOCR flag
+    # (ocr_used) OR a BE hybrid lane that OCRs images (doc_lane in this set).
+    ocr_doc_lanes: ["pixelrag", "unlimited-ocr", "qwen9b"]
+
+  # ── auto question generation (generate_questions.py) ────────────────────────
+  # For corpora WITHOUT gold QA (scanned_docs, custom), generate grounded QA
+  # pairs from the ingested (post-OCR) text using the genius LLM, so retrieval +
+  # answer metrics are measurable. Every question is answerable from ONE doc.
+  question_generation:
+    enabled: true
+    per_document: 5               # QA pairs to generate per document
+    # Endpoint the generator uses to reach the model. "chat" reuses the agentic
+    # turn (grounded, on-prem, no extra config); "openai" hits an OpenAI-compat
+    # /v1/chat/completions (the genius) directly — faster, no RAG in the loop.
+    via: "chat"
+    openai_base: "http://127.0.0.1:8003/v1"
+    openai_model: "shinrai-genius"
+    max_context_chars: 12000      # doc text budget fed to the generator
+    temperature: 0.2
+    # Skip generation for a doc already present in questions.csv (idempotent).
+    skip_existing: true
+
+  # ── A/B: this run vs the previous model (compare_runs.py) ───────────────────
+  ab:
+    # metrics.json from the PREVIOUS model's run. compare_runs.py diffs the
+    # current metrics.json against this and flags regressions/improvements.
+    baseline_metrics: "evaluation/outputs/baseline_metrics.json"
+    # A metric delta beyond ±this (fractional for rates, relative for latency)
+    # is called out as a material change in the A/B report.
+    material_delta: 0.02
+    latency_material_pct: 0.10
+
   report:
+    # Primary deliverable for JP enterprise review (報告書). Pandoc example:
+    #   pandoc evaluation/reports/evaluation_report_ja.md -o evaluation_report_ja.pdf
+    japanese_filename: "evaluation_report_ja.md"
+    document_version: "1.0"
+    confidentiality: "社内限"       # 表紙の機密区分
     top_n_success: 20             # "Top Improvements" table size
     top_n_failure: 20             # "Top Failures" table size
     max_document_rows: 100        # per-document table cap in the report
@@ -136,6 +189,22 @@ datasets:
     split: "validation"          # train is gated on some mirrors; validation is open
   custom:
     language: "en"               # default tag for user docs; per-file override in questions.jsonl
+  scanned_docs:
+    # source of the scanned corpus:
+    #   synthetic → make_scanned_pdfs.py rasterizes public-domain text into
+    #               image-only multi-page PDFs (reproducible, offline, forces OCR).
+    #   custom    → drop REAL scanned PDFs into datasets_fb/scanned_docs/source/;
+    #               they are used as-is (already image PDFs) or rasterized.
+    source: "synthetic"
+    language: "en"
+    n_documents: 6               # how many scanned PDFs to build (synthetic)
+    pages_per_doc: 24            # 20-30 pages per doc (the "big PDF" requirement)
+    dpi: 150                     # rasterization DPI (image-only pages)
+    with_figures: true          # embed a figure/chart image on some pages
+    # Public-domain text used to fill synthetic pages (Project Gutenberg plain
+    # text). Downloaded once; fully offline afterwards. Any of these failing is
+    # non-fatal — the generator falls back to bundled lorem-style JA+EN text.
+    gutenberg_ids: [1342, 11, 84, 1661, 2701, 98]
 
 paths:
   datasets_dir: "evaluation/datasets_fb"
@@ -147,6 +216,10 @@ paths:
   results_csv: "evaluation/outputs/results.csv"
   metrics_csv: "evaluation/outputs/metrics.csv"
   metrics_json: "evaluation/outputs/metrics.json"
+  # OCR verification + A/B comparison outputs (additive)
+  ocr_report_csv: "evaluation/outputs/ocr_report.csv"
+  ab_comparison_csv: "evaluation/outputs/ab_comparison.csv"
+  ab_comparison_md: "evaluation/outputs/ab_comparison.md"
   # additive analysis outputs (improvement pass)
   retrieval_debug_csv: "evaluation/outputs/retrieval_debug.csv"
   document_metrics_csv: "evaluation/outputs/document_metrics.csv"
