@@ -50,7 +50,7 @@ function publicRunnerFailure(error) {
     return { code: "SHINRAI_GENIUS_OUTPUT_INCOMPLETE", retryable: true, message: "Shinrai Genius did not finish the required source record. Retry once with the same drawing." };
   }
   if (/exhausted typed CAD grammar correction/iu.test(diagnostic)) {
-    return { code: "SHINRAI_GENIUS_GEOMETRY_INCOMPLETE", retryable: true, message: "Shinrai Genius could not complete the typed geometry record. Retry once with the same drawing; CAD remains blocked." };
+    return { code: "SHINRAI_GENIUS_GEOMETRY_INCOMPLETE", retryable: false, message: "Shinrai Genius could not establish a semantically complete typed geometry record after bounded correction. Automatic retry is disabled; inspect the drawing ambiguity. CAD remains blocked." };
   }
   if (/rasterize-pdf|pdfinfo|pdftoppm|source PDF/iu.test(diagnostic)) {
     return { code: "FACTORY_SOURCE_RENDER_FAILED", retryable: false, message: "The selected drawing could not be rendered safely. Verify that the source is a valid supported PDF or image." };

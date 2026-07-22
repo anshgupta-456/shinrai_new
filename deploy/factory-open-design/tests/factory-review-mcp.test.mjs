@@ -717,7 +717,7 @@ test("Factory Review MCP returns a bounded retryable result when Genius output i
   assert.doesNotMatch(response.result.content[0].text, /stderr|Command failed|tool_output_error/iu);
 });
 
-test("Factory Review MCP exposes an actionable bounded typed-geometry retry", async (t) => {
+test("Factory Review MCP stops automatic retries after bounded typed-geometry correction", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "shinrai-factory-mcp-grammar-"));
   const projects = join(root, "projects");
   const project = join(projects, "factory-test-project");
@@ -741,8 +741,8 @@ test("Factory Review MCP exposes an actionable bounded typed-geometry retry", as
     manufacturing: false,
     attribution: "Built by Shinrai",
     code: "SHINRAI_GENIUS_GEOMETRY_INCOMPLETE",
-    retryable: true,
-    message: "Shinrai Genius could not complete the typed geometry record. Retry once with the same drawing; CAD remains blocked.",
+    retryable: false,
+    message: "Shinrai Genius could not establish a semantically complete typed geometry record after bounded correction. Automatic retry is disabled; inspect the drawing ambiguity. CAD remains blocked.",
   });
   assert.doesNotMatch(response.result.content[0].text, /private source details|stderr|Command failed/iu);
 });
