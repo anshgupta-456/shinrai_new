@@ -19,7 +19,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { getDb } from "../db/shinraiDb.ts";
-import { openNs } from "../lib/nsDb.ts";
+import { calendarRowToSummary } from "../lib/calendarEventApi.ts";
 import type { Product } from "../lib/product.ts";
 
 const BODY_CAP = 4000;
@@ -119,7 +119,11 @@ export function internalReadRouter(): Router {
             res.status(422).json({ error: "from/to required (ISO-8601)" });
             return;
         }
-        res.json({ events: handleOf(res).listCalendarEvents(from, to) });
+        res.json({
+            events: handleOf(res)
+                .listCalendarEvents(from, to)
+                .map(calendarRowToSummary),
+        });
     });
 
     return router;

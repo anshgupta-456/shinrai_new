@@ -18,6 +18,7 @@ import {
     exchangeCode,
     fetchGoogleEmail,
     newOAuthNonce,
+    sanitizeReturnTo,
     signOAuthState,
     verifyOAuthState,
 } from "../lib/google/oauth.ts";
@@ -68,10 +69,12 @@ export function oauthRouter(): Router {
             res.status(503).json({ error: "google_oauth_not_configured" });
             return;
         }
+        const returnTo = sanitizeReturnTo(req.query.return_to);
         const state = signOAuthState({
             tenant_id: ctx.h.tenantId,
             product: ctx.product,
             nonce: newOAuthNonce(),
+            ...(returnTo ? { return_to: returnTo } : {}),
         });
         const url = buildGoogleAuthUrl(state);
         res.json({ url });
@@ -83,27 +86,35 @@ export function oauthRouter(): Router {
         const stateRaw = req.query.state;
         const err = req.query.error;
         if (typeof err === "string") {
-            res.redirect(`${feOrigin()}/settings?oauth=error&reason=${encodeURIComponent(err)}`);
+            res.redirect(
+                `${feOrigin()}/corporate/settings?oauth=error&reason=${encodeURIComponent(err)}`,
+            );
             return;
         }
         if (typeof code !== "string" || typeof stateRaw !== "string") {
-            res.redirect(`${feOrigin()}/settings?oauth=error&reason=missing_code`);
+            res.redirect(`${feOrigin()}/corporate/settings?oauth=error&reason=missing_code`);
             return;
         }
         const state = verifyOAuthState(stateRaw);
         if (!state) {
-            res.redirect(`${feOrigin()}/settings?oauth=error&reason=invalid_state`);
+            res.redirect(`${feOrigin()}/corporate/settings?oauth=error&reason=invalid_state`);
             return;
         }
         const product = state.product as Product;
         if (product !== "corporate" && product !== "education" && product !== "factory") {
-            res.redirect(`${feOrigin()}/settings?oauth=error&reason=invalid_product`);
+            res.redirect(
+                `${feOrigin()}/${product}/settings?oauth=error&reason=invalid_product`,
+            );
             return;
         }
+        const settingsPath = `/${product}/settings`;
+        const successPath = sanitizeReturnTo(state.return_to) ?? settingsPath;
         try {
             const tokens = await exchangeCode(code);
             if (!tokens.refresh_token) {
-                res.redirect(`${feOrigin()}/${product}/settings?oauth=error&reason=no_refresh_token`);
+                res.redirect(
+                    `${feOrigin()}${successPath}?oauth=error&reason=no_refresh_token`,
+                );
                 return;
             }
             const email = await fetchGoogleEmail(tokens.access_token);
@@ -113,11 +124,11 @@ export function oauthRouter(): Router {
                 encrypted_refresh: encryptSecret(tokens.refresh_token),
                 scopes: tokens.scope ?? GOOGLE_SCOPES,
             });
-            res.redirect(`${feOrigin()}/${product}/settings?oauth=ok`);
+            res.redirect(`${feOrigin()}${successPath}?oauth=ok`);
         } catch (e) {
             // eslint-disable-next-line no-console
             console.error("[oauth] callback failed:", e);
-            res.redirect(`${feOrigin()}/settings?oauth=error&reason=exchange_failed`);
+            res.redirect(`${feOrigin()}${successPath}?oauth=error&reason=exchange_failed`);
         }
     });
 

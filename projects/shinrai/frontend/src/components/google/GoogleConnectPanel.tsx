@@ -15,6 +15,8 @@ interface GoogleConnectPanelProps {
     title?: string;
     /** Called after successful connect detection (parent may refresh data). */
     onConnected?: () => void;
+    /** FE path to return to after Google consent (e.g. /corporate/calendar). */
+    returnTo?: string;
     /** Compact layout for Settings card vs full-page empty state. */
     variant?: "card" | "page";
     /** Hide explanatory setup copy for workflow pages that only need the action. */
@@ -30,7 +32,7 @@ const FALLBACK_HINT: GoogleOAuthSetupHint = {
     ],
     javascript_origin: "https://shinrai.shristyverse.com",
     client_id_prefix: "564679867217",
-    configured: true,
+    configured: false,
 };
 
 function CopyRow({ label, value, copyLabel }: { label: string; value: string; copyLabel: string }) {
@@ -64,6 +66,8 @@ function CopyRow({ label, value, copyLabel }: { label: string; value: string; co
 export function GoogleConnectPanel({
     description,
     title,
+    onConnected,
+    returnTo,
     variant = "page",
     minimal = false,
 }: GoogleConnectPanelProps) {
@@ -84,29 +88,53 @@ export function GoogleConnectPanel({
         try {
             setHint(await getGoogleOAuthSetupHint(apiOpts));
         } catch {
-            setHint(FALLBACK_HINT);
+            setHint({ ...FALLBACK_HINT, configured: false });
         }
-    }, [session]); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [apiOpts]);
 
     useEffect(() => {
         void loadHint();
     }, [loadHint]);
+
+    useEffect(() => {
+        if (typeof window === "undefined") return;
+        const params = new URLSearchParams(window.location.search);
+        if (params.get("oauth") !== "ok") return;
+        onConnected?.();
+        const url = new URL(window.location.href);
+        url.searchParams.delete("oauth");
+        url.searchParams.delete("reason");
+        window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    }, [onConnected]);
 
     async function connect() {
         if (!apiOpts) return;
         setBusy(true);
         setError(null);
         try {
-            const url = await getGoogleOAuthStartUrl(apiOpts);
+            const back =
+                returnTo ??
+                (typeof window !== "undefined" ? window.location.pathname : undefined);
+            const url = await getGoogleOAuthStartUrl(apiOpts, back);
             window.location.href = url;
-        } catch {
-            setError(messages.googleOAuthError);
+        } catch (err) {
+            const e = err as Error & { status?: number; code?: string };
+            if (e.status === 503 || e.code === "google_oauth_not_configured") {
+                setError(messages.googleOAuthNotConfigured);
+            } else if (e.status === 401) {
+                setError(messages.googleOAuthError);
+            } else {
+                setError(messages.googleOAuthError);
+            }
         } finally {
             setBusy(false);
         }
     }
 
     const wrapClass = variant === "page" ? "px-4 py-6 md:px-5" : "space-y-3";
+
+    const notConfigured = hint !== null && !hint.configured;
+    const statusMessage = error ?? (notConfigured ? messages.googleOAuthNotConfigured : null);
 
     return (
         <div className={wrapClass}>
@@ -119,21 +147,21 @@ export function GoogleConnectPanel({
             <button
                 type="button"
                 className={`shinrai-btn shinrai-btn-primary ${minimal ? "" : "mt-4"}`}
-                disabled={busy || !apiOpts}
+                disabled={busy || !apiOpts || notConfigured}
                 onClick={() => void connect()}
             >
                 {messages.googleConnect}
             </button>
-            {error && (
+            {statusMessage && (
                 <p className="mt-2 text-sm text-[var(--color-danger)]" role="alert">
-                    {error}
+                    {statusMessage}
                 </p>
             )}
             {/* The GCP/OAuth setup detail is ADMIN config, not day-to-day end-user
                 content — collapse it behind a disclosure so the empty state stays
                 clean (UI audit 2026-06-15 HIGH). One click for whoever sets up OAuth. */}
-            {!minimal && (
-            <details className="mt-6 text-left">
+            {(!minimal || notConfigured) && (
+            <details className="mt-6 text-left" open={notConfigured && minimal ? true : undefined}>
                 <summary className="cursor-pointer select-none text-xs text-[var(--color-muted)]">
                     {messages.googleOAuthSetupHelp}
                 </summary>

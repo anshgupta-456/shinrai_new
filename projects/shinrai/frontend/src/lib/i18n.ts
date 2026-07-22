@@ -501,6 +501,8 @@ const en = {
     googleDisconnect: "Disconnect",
     googleOAuthOk: "Google account connected",
     googleOAuthError: "Connection failed",
+    googleOAuthNotConfigured:
+        "Google OAuth is not configured on this server. Ask your administrator to set GOOGLE_OAUTH_* in the backend environment.",
     googleOAuthRedirectHint:
         "If Google shows redirect_uri_mismatch, add this exact URI in Google Cloud Console → Credentials → your Web client → Authorized redirect URIs:",
     googleOAuthOriginHint:
@@ -703,6 +705,14 @@ const en = {
     calendarCommandTrust: "Trust gate",
     calendarCommandTrustValue: "{pending} awaiting seal",
     calendarCommandTrustDetail: "Created or updated events wait for your approval before landing.",
+    calendarUpNextEmpty: "No upcoming events",
+    calendarWeekEmpty: "No events in this week",
+    calendarRefresh: "Refresh",
+    calendarLoadError: "Could not load calendar events. Try refresh.",
+    calendarAssistantHint:
+        "Ask the assistant to prep your week, find free time, or draft schedule changes for approval.",
+    calendarGoogleConnected: "Google Calendar connected",
+    calendarGoogleDisconnected: "Google Calendar not connected",
     calendarCreate: "Create",
     calendarMyCalendars: "My Calendars",
     calendarPrevWeek: "Previous week",
@@ -1343,6 +1353,8 @@ const ja: Messages = {
     googleDisconnect: "連携解除",
     googleOAuthOk: "Google アカウントを連携しました",
     googleOAuthError: "連携に失敗しました",
+    googleOAuthNotConfigured:
+        "このサーバーでは Google OAuth が設定されていません。管理者に GOOGLE_OAUTH_* 環境変数の設定を依頼してください。",
     googleOAuthRedirectHint:
         "Google で redirect_uri_mismatch が出た場合、Google Cloud Console → 認証情報 → Web クライアント → 承認済みリダイレクト URI に以下を追加:",
     googleOAuthOriginHint: "承認済み JavaScript 生成元にも追加:",
@@ -1544,6 +1556,14 @@ const ja: Messages = {
     calendarCommandTrust: "信頼ゲート",
     calendarCommandTrustValue: "承認待ち {pending} 件",
     calendarCommandTrustDetail: "作成・更新された予定は、承認後に反映されます。",
+    calendarUpNextEmpty: "予定はありません",
+    calendarWeekEmpty: "今週の予定はありません",
+    calendarRefresh: "更新",
+    calendarLoadError: "カレンダーを読み込めませんでした。更新をお試しください。",
+    calendarAssistantHint:
+        "アシスタントに週の準備、空き時間の確認、承認付きの予定作成を依頼できます。",
+    calendarGoogleConnected: "Google カレンダー連携済み",
+    calendarGoogleDisconnected: "Google カレンダー未連携",
     calendarCreate: "作成",
     calendarMyCalendars: "マイカレンダー",
     calendarPrevWeek: "前の週",

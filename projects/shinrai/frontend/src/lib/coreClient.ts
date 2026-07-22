@@ -76,6 +76,19 @@ function notifyUnauthorized(): void {
     unauthorizedHandler?.();
 }
 
+/** Local dev talks to Core-BE directly (CORS allow-listed); production uses same-origin /agent rewrite. */
+function resolveAgentUrl(path: string): string {
+    if (typeof window === "undefined" || !path.startsWith("/")) return path;
+    const h = window.location.hostname;
+    if (h === "localhost" || h === "127.0.0.1") {
+        return `${resolveApiBase()}${path}`;
+    }
+    if (process.env.NEXT_PUBLIC_SHINRAI_API_BASE) {
+        return `${resolveApiBase()}${path}`;
+    }
+    return path;
+}
+
 async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
     if (authBlocked) {
         return new Response(JSON.stringify({ error: "unauthorized" }), {
@@ -94,7 +107,8 @@ async function apiFetch(input: RequestInfo | URL, init?: RequestInit): Promise<R
             headers: { "Content-Type": "application/json" },
         });
     }
-    const res = await fetch(input, init);
+    const url = typeof input === "string" ? resolveAgentUrl(input) : input;
+    const res = await fetch(url, init);
     if (res.status === 401) notifyUnauthorized();
     return res;
 }
@@ -1275,12 +1289,30 @@ export async function getGoogleOAuthSetupHint(
     return (await res.json()) as GoogleOAuthSetupHint;
 }
 
-export async function getGoogleOAuthStartUrl(opts: ApiOptions): Promise<string> {
-    const res = await apiFetch("/agent/oauth/google/start", {
+export async function getGoogleOAuthStartUrl(opts: ApiOptions, returnTo?: string): Promise<string> {
+    const q = new URLSearchParams();
+    if (returnTo) q.set("return_to", returnTo);
+    const suffix = q.toString() ? `?${q}` : "";
+    const res = await apiFetch(`/agent/oauth/google/start${suffix}`, {
         headers: headers(opts),
         cache: "no-store",
     });
-    if (!res.ok) throw new Error(`googleOAuthStart ${res.status}`);
+    if (!res.ok) {
+        let code: string | undefined;
+        try {
+            const body = (await res.json()) as { error?: string };
+            code = body.error;
+        } catch {
+            /* ignore */
+        }
+        const err = new Error(`googleOAuthStart ${res.status}`) as Error & {
+            status?: number;
+            code?: string;
+        };
+        err.status = res.status;
+        err.code = code;
+        throw err;
+    }
     const data = (await res.json()) as { url: string };
     return data.url;
 }
@@ -1631,18 +1663,43 @@ export interface CalendarEventSummary {
     status: string;
 }
 
-function normalizeCalendarEvent(row: Partial<CalendarEventSummary>): CalendarEventSummary {
+function normalizeCalendarEvent(
+    row: Partial<CalendarEventSummary> & { meta?: string },
+): CalendarEventSummary {
     const startsAt =
         typeof row.starts_at === "string" && row.starts_at ? row.starts_at : new Date().toISOString();
+    let attendees = Array.isArray(row.attendees)
+        ? row.attendees.filter((v): v is string => typeof v === "string")
+        : [];
+    let description = typeof row.description === "string" ? row.description : "";
+    let status = typeof row.status === "string" && row.status ? row.status : "confirmed";
+
+    if (typeof row.meta === "string" && row.meta) {
+        try {
+            const meta = JSON.parse(row.meta) as {
+                attendees?: unknown;
+                description?: string;
+                status?: string;
+            };
+            if (Array.isArray(meta.attendees)) {
+                attendees = meta.attendees.filter((v): v is string => typeof v === "string");
+            }
+            if (typeof meta.description === "string") description = meta.description;
+            if (typeof meta.status === "string" && meta.status) status = meta.status;
+        } catch {
+            /* ignore malformed meta */
+        }
+    }
+
     return {
         event_id: typeof row.event_id === "string" && row.event_id ? row.event_id : `event-${startsAt}`,
         title: typeof row.title === "string" && row.title ? row.title : "Untitled Event",
         starts_at: startsAt,
         ends_at: typeof row.ends_at === "string" && row.ends_at ? row.ends_at : startsAt,
         location: typeof row.location === "string" ? row.location : "",
-        attendees: Array.isArray(row.attendees) ? row.attendees.filter((v) => typeof v === "string") : [],
-        description: typeof row.description === "string" ? row.description : "",
-        status: typeof row.status === "string" && row.status ? row.status : "confirmed",
+        attendees,
+        description,
+        status,
     };
 }
 
@@ -1657,8 +1714,26 @@ export async function listCalendarEvents(
         cache: "no-store",
     });
     if (!res.ok) throw new Error(`listCalendarEvents ${res.status}`);
-    const data = (await res.json()) as { events: CalendarEventSummary[] };
+    const data = (await res.json()) as { events?: Partial<CalendarEventSummary>[]; connected?: boolean };
     return Array.isArray(data.events) ? data.events.map(normalizeCalendarEvent) : [];
+}
+
+export async function listCalendarEventsWithStatus(
+    opts: ApiOptions,
+    from: string,
+    to: string,
+): Promise<{ events: CalendarEventSummary[]; connected: boolean }> {
+    const q = new URLSearchParams({ from, to });
+    const res = await apiFetch(`/agent/calendar/events?${q}`, {
+        headers: headers(opts),
+        cache: "no-store",
+    });
+    if (!res.ok) throw new Error(`listCalendarEvents ${res.status}`);
+    const data = (await res.json()) as { events?: Partial<CalendarEventSummary>[]; connected?: boolean };
+    return {
+        events: Array.isArray(data.events) ? data.events.map(normalizeCalendarEvent) : [],
+        connected: Boolean(data.connected),
+    };
 }
 
 /** Drain an SSE response body, invoking onEvent per `data:` frame. Shared by the
