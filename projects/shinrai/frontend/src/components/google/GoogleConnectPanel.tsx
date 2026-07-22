@@ -5,6 +5,7 @@ import { useApp } from "@/lib/app-context";
 import {
     getGoogleOAuthSetupHint,
     getGoogleOAuthStartUrl,
+    type ApiOptions,
     type GoogleOAuthSetupHint,
 } from "@/lib/coreClient";
 
@@ -17,6 +18,8 @@ interface GoogleConnectPanelProps {
     onConnected?: () => void;
     /** FE path to return to after Google consent (e.g. /corporate/calendar). */
     returnTo?: string;
+    /** Override session-derived API opts (e.g. force corporate on calendar). */
+    apiOpts?: ApiOptions | null;
     /** Compact layout for Settings card vs full-page empty state. */
     variant?: "card" | "page";
     /** Hide explanatory setup copy for workflow pages that only need the action. */
@@ -68,6 +71,7 @@ export function GoogleConnectPanel({
     title,
     onConnected,
     returnTo,
+    apiOpts: apiOptsOverride,
     variant = "page",
     minimal = false,
 }: GoogleConnectPanelProps) {
@@ -79,8 +83,10 @@ export function GoogleConnectPanel({
     // render-loop CLASS guard (2026-06-11/12 gotcha): apiOpts must be
     // referentially stable or every effect depending on it refetches forever
     const apiOpts = useMemo(
-        () => (session ? { token: session.token, product: session.product } : null),
-        [session?.token, session?.product],
+        () =>
+            apiOptsOverride ??
+            (session ? { token: session.token, product: session.product } : null),
+        [apiOptsOverride, session?.token, session?.product],
     );
 
     const loadHint = useCallback(async () => {

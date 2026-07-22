@@ -445,11 +445,11 @@ const en = {
     settingsCommandConnectorsConnectedValue: "Connected",
     settingsCommandConnectorsReadyValue: "Ready to connect",
     settingsCommandConnectorsOptionalValue: "Optional",
-    settingsCommandConnectorsConnectedDetail: "Google connected as {email}. IMAP remains managed below.",
+    settingsCommandConnectorsConnectedDetail: "Mail provider connected as {email}. IMAP remains managed below.",
     settingsCommandConnectorsConnectedNoEmailDetail:
-        "Google is connected. IMAP remains managed below.",
+        "A mail provider is connected. IMAP remains managed below.",
     settingsCommandConnectorsCorporateDetail:
-        "Enable Gmail, Calendar, or on-prem IMAP only when the client test needs live data.",
+        "Enable mail, calendar, or on-prem IMAP only when the client test needs live data.",
     settingsCommandConnectorsEducationDetail:
         "Education can run from uploaded source materials; mail/calendar remain optional.",
     settingsCommandConnectorsFactoryDetail:
@@ -464,7 +464,7 @@ const en = {
     settingsConnectorGoogle: "Google workspace",
     settingsConnectorImap: "IMAP / SMTP",
     settingsGoogleCardDetail:
-        "Gmail and Calendar unlock live inbox triage, scheduling, and approval-gated sends.",
+        "Google Workspace unlocks live inbox triage, calendar scheduling, and approval-gated sends.",
     settingsImapCardDetail:
         "Use a self-hosted or client-provided mailbox without changing the approval moat.",
     settingsPrivacyTitle: "Trust posture",
@@ -521,6 +521,28 @@ const en = {
     compose: "Compose",
     connectGoogleCta:
         "Connect a mailbox to unlock inbox triage, grounded reply drafts, and approval-gated sending. Admin setup details stay collapsed below.",
+    corporateInbox: "Corporate Inbox",
+    mailProviderConnectedTitle: "Connected Mail Provider",
+    mailProviderConnectTitle: "Connect Mail Provider",
+    mailProviderGoogleWorkspace: "Google Workspace",
+    mailProviderGoogleWorkspaceDetail: "Workspace mail and calendar via OAuth.",
+    mailProviderImap: "IMAP / SMTP",
+    mailProviderMicrosoft365: "Microsoft 365",
+    mailProviderExchange: "Exchange",
+    mailProviderStatusConnected: "Connected",
+    mailProviderStatusPreview: "Preview",
+    mailProviderStatusSynced: "Synced",
+    mailProviderMoreComingSoon: "More providers coming soon",
+    mailProviderComingSoonList:
+        "Microsoft 365 · Outlook Exchange · Government mail · Enterprise SMTP/IMAP",
+    connectGoogleWorkspace: "Connect Google Workspace",
+    connectMailProviderCta:
+        "Connect a mail provider to unlock inbox triage, grounded reply drafts, and approval-gated sending.",
+    mailProviderImapSettings: "On-prem IMAP / SMTP",
+    mailProviderImapSettingsLink: "Configure in Settings",
+    mailRateLimited:
+        "Your mail provider is rate-limited right now — your inbox will return shortly.",
+    mailInboxEmpty: "No messages in this folder yet.",
     gmailRateLimited: "Gmail is rate-limited right now — your inbox will return shortly (app verification lifts this limit).",
     noEventsThisWeek: "No events this week.",
     nextEventLabel: "Next",
@@ -674,7 +696,7 @@ const en = {
     emailCommandTriageDisconnected: "Connect mailbox",
     emailCommandTriageDetail: "Unread threads are ready for summary, urgency, and reply drafting.",
     emailCommandTriageDisconnectedDetail:
-        "Connect Google or IMAP before SHINRAI can triage real mail.",
+        "Connect a mail provider before SHINRAI can triage real mail.",
     emailCommandReadiness: "Mailbox readiness",
     emailCommandReadinessValue: "{total} threads",
     emailCommandReadinessDisconnected: "Disconnected",
@@ -1297,11 +1319,11 @@ const ja: Messages = {
     settingsCommandConnectorsReadyValue: "連携可能",
     settingsCommandConnectorsOptionalValue: "任意",
     settingsCommandConnectorsConnectedDetail:
-        "Google は {email} として連携済みです。IMAP は下で管理します。",
+        "メールプロバイダーは {email} として接続済みです。IMAP は下で管理します。",
     settingsCommandConnectorsConnectedNoEmailDetail:
-        "Google は連携済みです。IMAP は下で管理します。",
+        "メールプロバイダーは接続済みです。IMAP は下で管理します。",
     settingsCommandConnectorsCorporateDetail:
-        "クライアントテストでライブデータが必要な場合のみ Gmail、カレンダー、オンプレ IMAP を有効化します。",
+        "クライアントテストでライブデータが必要な場合のみ、メール、カレンダー、オンプレ IMAP を有効化します。",
     settingsCommandConnectorsEducationDetail:
         "教育はアップロード済み教材だけで運用できます。メール・カレンダー連携は任意です。",
     settingsCommandConnectorsFactoryDetail:
@@ -1316,7 +1338,7 @@ const ja: Messages = {
     settingsConnectorGoogle: "Google ワークスペース",
     settingsConnectorImap: "IMAP / SMTP",
     settingsGoogleCardDetail:
-        "Gmail とカレンダーにより、受信トリアージ、予定管理、承認ゲート付き送信を利用できます。",
+        "Google Workspace により、受信トリアージ、カレンダー予定、承認ゲート付き送信を利用できます。",
     settingsImapCardDetail:
         "承認の堀を変えずに、自社またはクライアント提供のメールボックスを利用します。",
     settingsPrivacyTitle: "信頼姿勢",
@@ -1372,6 +1394,28 @@ const ja: Messages = {
     compose: "作成",
     connectGoogleCta:
         "メールボックスを連携すると、受信トリアージ、根拠付き返信下書き、承認ゲート付き送信を利用できます。管理者向け設定は下に折りたたまれています。",
+    corporateInbox: "コーポレート受信トレイ",
+    mailProviderConnectedTitle: "接続済みメールプロバイダー",
+    mailProviderConnectTitle: "メールプロバイダーを接続",
+    mailProviderGoogleWorkspace: "Google Workspace",
+    mailProviderGoogleWorkspaceDetail: "OAuth 経由の Workspace メールとカレンダー。",
+    mailProviderImap: "IMAP / SMTP",
+    mailProviderMicrosoft365: "Microsoft 365",
+    mailProviderExchange: "Exchange",
+    mailProviderStatusConnected: "接続済み",
+    mailProviderStatusPreview: "プレビュー",
+    mailProviderStatusSynced: "同期済み",
+    mailProviderMoreComingSoon: "今後さらにプロバイダーを追加予定",
+    mailProviderComingSoonList:
+        "Microsoft 365 · Outlook Exchange · 政府メール · エンタープライズ SMTP/IMAP",
+    connectGoogleWorkspace: "Google Workspace を接続",
+    connectMailProviderCta:
+        "メールプロバイダーを接続すると、受信トリアージ、根拠付き返信草案、承認ゲート付き送信が利用できます。",
+    mailProviderImapSettings: "オンプレ IMAP / SMTP",
+    mailProviderImapSettingsLink: "設定で構成",
+    mailRateLimited:
+        "メールプロバイダーが一時的にレート制限中です — まもなく受信トレイが復帰します。",
+    mailInboxEmpty: "このフォルダーにメールはまだありません。",
     gmailRateLimited: "Gmail が一時的にレート制限中です — まもなく受信トレイが復帰します（アプリ認証で上限が緩和されます）。",
     noEventsThisWeek: "今週の予定はありません。",
     nextEventLabel: "次の予定",
@@ -1525,7 +1569,7 @@ const ja: Messages = {
     emailCommandTriageDisconnected: "メールボックス接続",
     emailCommandTriageDetail: "未読スレッドを要約、緊急度判定、返信下書きに使えます。",
     emailCommandTriageDisconnectedDetail:
-        "実メールを整理する前に、Google または IMAP を接続してください。",
+        "実メールを整理する前に、メールプロバイダーを接続してください。",
     emailCommandReadiness: "メール準備状況",
     emailCommandReadinessValue: "スレッド {total} 件",
     emailCommandReadinessDisconnected: "未接続",

@@ -67,6 +67,7 @@ export function calendarRouter(): Router {
         res.json({
             events: rows.map(calendarRowToSummary),
             connected,
+            ...(account ? { email: account.email } : {}),
         });
     });
 

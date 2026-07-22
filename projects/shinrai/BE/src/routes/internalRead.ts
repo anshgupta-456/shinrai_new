@@ -18,9 +18,10 @@
  */
 import { timingSafeEqual } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
-import { getDb } from "../db/shinraiDb.ts";
 import { calendarRowToSummary } from "../lib/calendarEventApi.ts";
+import { openNs } from "../lib/nsDb.ts";
 import type { Product } from "../lib/product.ts";
+import type { InboxMessageRow } from "../types/shinraiDb.d.ts";
 
 const BODY_CAP = 4000;
 
@@ -92,7 +93,7 @@ export function internalReadRouter(): Router {
             res.status(404).json({ error: "not_found" });
             return;
         }
-        const messages = h.listThreadMessages(req.params.id).map((m) => ({
+        const messages = h.listThreadMessages(req.params.id).map((m: InboxMessageRow) => ({
             ...m,
             body_text: cap(m.body_text),
         }));
@@ -108,7 +109,7 @@ export function internalReadRouter(): Router {
         const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 25);
         const messages = handleOf(res)
             .searchInboxMessages(q, limit)
-            .map((m) => ({ ...m, body_text: cap(m.body_text) }));
+            .map((m: InboxMessageRow) => ({ ...m, body_text: cap(m.body_text) }));
         res.json({ messages });
     });
 

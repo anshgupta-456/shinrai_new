@@ -1722,17 +1722,22 @@ export async function listCalendarEventsWithStatus(
     opts: ApiOptions,
     from: string,
     to: string,
-): Promise<{ events: CalendarEventSummary[]; connected: boolean }> {
+): Promise<{ events: CalendarEventSummary[]; connected: boolean; email?: string }> {
     const q = new URLSearchParams({ from, to });
     const res = await apiFetch(`/agent/calendar/events?${q}`, {
         headers: headers(opts),
         cache: "no-store",
     });
     if (!res.ok) throw new Error(`listCalendarEvents ${res.status}`);
-    const data = (await res.json()) as { events?: Partial<CalendarEventSummary>[]; connected?: boolean };
+    const data = (await res.json()) as {
+        events?: Partial<CalendarEventSummary>[];
+        connected?: boolean;
+        email?: string;
+    };
     return {
         events: Array.isArray(data.events) ? data.events.map(normalizeCalendarEvent) : [],
         connected: Boolean(data.connected),
+        email: typeof data.email === "string" ? data.email : undefined,
     };
 }
 

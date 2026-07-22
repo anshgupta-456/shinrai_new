@@ -158,14 +158,15 @@ function CalendarPageInner() {
         if (!apiOpts || blocked) return;
         try {
             const { from, to } = computeFetchRange(view, weekStart, monthAnchor, focusDay);
-            const { events: rows, connected: isConnected } = await listCalendarEventsWithStatus(
-                apiOpts,
-                from,
-                to,
-            );
+            const { events: rows, connected: isConnected, email } =
+                await listCalendarEventsWithStatus(apiOpts, from, to);
             setConnected(isConnected);
-            setGoogleEmail(isConnected ? (await getGoogleStatus(apiOpts)).email ?? null : null);
+            setGoogleEmail(isConnected ? email ?? null : null);
             setEvents(isConnected ? rows : []);
+            if (isConnected && !email) {
+                const status = await getGoogleStatus(apiOpts);
+                setGoogleEmail(status.email ?? null);
+            }
             await refreshPending();
         } catch {
             try {
@@ -188,7 +189,6 @@ function CalendarPageInner() {
         const reason = params.get("reason");
         if (oauth === "ok") {
             setOauthNotice(messages.googleOAuthOk);
-            void load();
         } else if (oauth === "error") {
             setOauthNotice(
                 reason === "redirect_uri_mismatch"
@@ -202,7 +202,7 @@ function CalendarPageInner() {
             url.searchParams.delete("reason");
             window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
         }
-    }, [load, messages.googleOAuthError, messages.googleOAuthOk]);
+    }, [messages.googleOAuthError, messages.googleOAuthOk]);
 
     useEffect(() => {
         void load();
@@ -342,7 +342,11 @@ function CalendarPageInner() {
                         <div className="hidden shrink-0 flex-col items-end gap-2 md:flex">
                             <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white/80 px-3 py-1.5 text-xs text-slate-600 shadow-sm">
                                 <SiGooglecalendar className="h-3.5 w-3.5 text-[#4285F4]" />
-                                {connected ? "Google Calendar" : "Google Calendar · preview"}
+                                {connected
+                                    ? googleEmail
+                                        ? `Google Calendar · ${googleEmail}`
+                                        : "Google Calendar"
+                                    : "Google Calendar · preview"}
                             </div>
                             <button
                                 type="button"
@@ -355,18 +359,32 @@ function CalendarPageInner() {
                     }
                 />
 
+                {oauthNotice && (
+                    <div
+                        className={`mb-4 rounded-xl border px-4 py-3 text-sm ${
+                            connected
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                                : "border-amber-200 bg-amber-50 text-amber-900"
+                        }`}
+                        role="status"
+                    >
+                        {oauthNotice}
+                    </div>
+                )}
+
                 {!connected && (
                     <div className="mb-4">
                         <GoogleConnectPanel
                             variant="card"
                             minimal
+                            apiOpts={apiOpts}
                             returnTo={pathname || "/corporate/calendar"}
                             description={
                                 locale === "ja"
                                     ? "Google カレンダーを接続すると、予定がここに表示されます。"
                                     : "Connect Google Calendar to import your real schedule here."
                             }
-                            onConnected={() => void load()}
+                            onConnected={load}
                         />
                     </div>
                 )}
@@ -555,6 +573,11 @@ function CalendarPageInner() {
                                 </div>
                             ) : view === "month" ? (
                                 <div className="p-3">
+                                    {!connected ? (
+                                        <p className="mb-3 text-center text-sm text-slate-500">
+                                            {messages.calendarCommandPlanDisconnectedDetail}
+                                        </p>
+                                    ) : null}
                                     <MonthGrid
                                         monthStart={monthAnchor}
                                         events={events}
@@ -567,6 +590,11 @@ function CalendarPageInner() {
                                 </div>
                             ) : (
                                 <div className="p-3">
+                                    {!connected ? (
+                                        <p className="mb-3 text-center text-sm text-slate-500">
+                                            {messages.calendarCommandPlanDisconnectedDetail}
+                                        </p>
+                                    ) : null}
                                     <DayAgendaView
                                         day={focusDay}
                                         events={events}
@@ -645,6 +673,30 @@ function CalendarPageInner() {
                         </Panel>
                     </aside>
                 </div>
+
+                {selected && connected && (
+                    <div className="mt-4 rounded-2xl border border-indigo-200/70 bg-white p-4 shadow-sm">
+                        <div className="flex items-start justify-between gap-3">
+                            <div>
+                                <h3 className="text-sm font-semibold text-slate-800">{selected.title}</h3>
+                                <p className="mt-1 text-xs text-slate-500">
+                                    {hm(selected.starts_at, locale === "ja" ? "ja" : "en")} –{" "}
+                                    {hm(selected.ends_at, locale === "ja" ? "ja" : "en")}
+                                </p>
+                                {selected.location ? (
+                                    <p className="mt-1 text-xs text-slate-600">{selected.location}</p>
+                                ) : null}
+                            </div>
+                            <button
+                                type="button"
+                                className="text-xs text-slate-500 hover:text-slate-800"
+                                onClick={() => setSelected(null)}
+                            >
+                                {locale === "ja" ? "閉じる" : "Close"}
+                            </button>
+                        </div>
+                    </div>
+                )}
 
                 <EventModal open={eventModalOpen} onClose={() => setEventModalOpen(false)} />
                 <AssistantDock
