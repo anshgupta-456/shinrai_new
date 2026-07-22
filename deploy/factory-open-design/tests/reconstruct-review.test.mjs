@@ -113,6 +113,16 @@ test("uses natural EN or JA analysis language while preserving verbatim glyphs",
   assert.match(analysisPrompt("drawing.pdf", 1, "ja"), /visible source glyph exactly in verbatim/u);
 });
 
+test("binds pages entries to supplied images so multi-part sheets stay one page record", () => {
+  for (const locale of ["en", "ja"]) {
+    const prompt = analysisPrompt("drawing.pdf", 1, locale);
+    assert.match(prompt, /The pages array maps one entry to one supplied image only\./u);
+    assert.match(prompt, /Never create additional pages entries for parts, views, tables, or sections/u);
+    assert.match(prompt, /record them all as separate requirements inside that single page entry/u);
+    assert.match(prompt, /individual requirements inside the page record for the image where they appear/u);
+  }
+});
+
 test("rejects missing, duplicate, or invalid page evidence", () => {
   assert.throws(() => buildArtifacts({ analysis: { pages: [] }, sourceName: "x.pdf", stem: "x", locale: "en", pageNames: ["page-001.png"] }), /exactly 1 ordered page records/u);
   assert.throws(() => buildArtifacts({ analysis: { pages: [{ page: 1 }, { page: 1 }] }, sourceName: "x.pdf", stem: "x", locale: "en", pageNames: ["page-001.png", "page-002.png"] }), /duplicate or invalid page numbering/u);
