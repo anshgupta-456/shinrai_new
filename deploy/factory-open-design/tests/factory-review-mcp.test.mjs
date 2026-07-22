@@ -716,3 +716,33 @@ test("Factory Review MCP returns a bounded retryable result when Genius output i
   });
   assert.doesNotMatch(response.result.content[0].text, /stderr|Command failed|tool_output_error/iu);
 });
+
+test("Factory Review MCP exposes an actionable bounded typed-geometry retry", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "shinrai-factory-mcp-grammar-"));
+  const projects = join(root, "projects");
+  const project = join(projects, "factory-test-project");
+  const runnerRoot = join(root, "runner");
+  const runner = join(runnerRoot, "reconstruct-review.mjs");
+  mkdirSync(project, { recursive: true });
+  mkdirSync(runnerRoot, { recursive: true });
+  writeFileSync(join(project, "sample.pdf"), "source");
+  writeFileSync(runner, `process.stderr.write("[shinrai-review-reconstruction] Factory genius exhausted typed CAD grammar correction: private source details\n"); process.exit(1);\n`);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const response = await handleRequest({
+    jsonrpc: "2.0",
+    id: 9,
+    method: "tools/call",
+    params: { name: "reconstruct_drawing_review", arguments: { source: "sample.pdf", locale: "en" } },
+  }, { cwd: project, runner, runnerRoot, env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects } });
+
+  assert.deepEqual(response.result.structuredContent, {
+    status: "blocked",
+    manufacturing: false,
+    attribution: "Built by Shinrai",
+    code: "SHINRAI_GENIUS_GEOMETRY_INCOMPLETE",
+    retryable: true,
+    message: "Shinrai Genius could not complete the typed geometry record. Retry once with the same drawing; CAD remains blocked.",
+  });
+  assert.doesNotMatch(response.result.content[0].text, /private source details|stderr|Command failed/iu);
+});
