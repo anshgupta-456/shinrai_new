@@ -20,7 +20,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "sidebar" }) {
-    const { session, messages, product, setProduct, locale, setLocale, theme, setTheme, setSession } =
+    const { session, messages, product, setProduct, locale, setLocale, setSession } =
         useApp();
     const router = useRouter();
     const [open, setOpen] = useState(false);
@@ -135,11 +135,6 @@ export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "side
                         </div>
                     </div>
                     <hr className="border-[var(--line)]" />
-                    <Row onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
-                        <span aria-hidden>{theme === "dark" ? "☀" : "🌙"}</span>
-                        {messages.appearance}:{" "}
-                        {theme === "dark" ? messages.themeDark : messages.themeLight}
-                    </Row>
                     <div className="profile-language-control px-4 py-2">
                         <div className="mb-2 flex items-center gap-3 text-sm">
                             <span aria-hidden>文A</span>

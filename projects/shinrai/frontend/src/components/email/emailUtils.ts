@@ -64,10 +64,8 @@ export function readerIframeMinHeight(): number {
     return Math.max(Math.floor(window.innerHeight * 0.35), 200);
 }
 
-export function resolvedThemeDark(theme: string): boolean {
-    if (theme === "dark") return true;
-    if (theme === "light") return false;
-    return typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: dark)").matches;
+export function resolvedThemeDark(_theme: string): boolean {
+    return false;
 }
 
 export function isTypingTarget(el: Element | null): boolean {

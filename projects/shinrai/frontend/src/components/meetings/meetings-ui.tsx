@@ -21,8 +21,6 @@ import {
 } from "lucide-react";
 import { SiGooglecalendar } from "react-icons/si";
 
-const BG = "/bg-japan.jpg";
-
 /** Shared hover wash for meetings card surfaces */
 export const MEETINGS_CARD_HOVER =
     "transition-all duration-200 hover:border-indigo-200/90 hover:bg-indigo-50/50 hover:shadow-sm";
@@ -95,13 +93,8 @@ export function MeetingsCompactHero({
     uploadLabel: string;
 }) {
     return (
-        <section className="relative mb-4 overflow-hidden rounded-xl border border-slate-200/70 bg-white/85 shadow-sm">
-            <div
-                className="pointer-events-none absolute inset-0 bg-no-repeat opacity-[0.55]"
-                style={{ backgroundImage: `url(${BG})`, backgroundSize: "cover", backgroundPosition: "center" }}
-            />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-white via-white/70 to-white/20" />
-            <div className="relative flex flex-col gap-3 p-3 md:flex-row md:items-center md:justify-between md:p-4">
+        <section className="relative mb-4 overflow-hidden rounded-xl border border-slate-200/70 bg-white shadow-sm">
+            <div className="flex flex-col gap-3 p-3 md:flex-row md:items-center md:justify-between md:p-4">
                 <div className="min-w-0">
                     <p className="mb-0.5 text-[10px] font-medium uppercase tracking-[0.16em] text-slate-500">
                         {eyebrow}

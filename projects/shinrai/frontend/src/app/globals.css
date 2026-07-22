@@ -10,9 +10,7 @@
 @import "@astryxdesign/core/astryx.css";
 @import "../theme/shinrai.theme.css";
 
-/* Dark mode is toggled by [data-theme="dark"] on the document (see :root rules
-   below), not prefers-color-scheme — map Tailwind's `dark:` variant onto it so
-   `dark:*` utilities respond to the app's theme toggle. */
+/* Theme is locked to light — `dark:` utilities only apply if data-theme is forced elsewhere. */
 @custom-variant dark (&:where([data-theme="dark"] *));
 
 @theme {
@@ -44,7 +42,7 @@
 }
 
 :root {
-  color-scheme: light;
+  color-scheme: light only;
   /* font tokens live OUTSIDE @theme: Tailwind v4 emits @theme font values
      containing var() references as EMPTY (verified live 2026-06-11).
      next/font registers HASHED names on --font-fraunces/--font-inter; the Zen
@@ -1150,25 +1148,6 @@ body {
   :root:not([data-theme="dark"]) button.login-segment-active {
     background: color-mix(in srgb, var(--accent) 14%, #ffffff);
     color: #1c1917;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    html:not([data-theme="light"]) button.login-mode-tab-active {
-      background: #2c2824;
-      color: #f5f0e8;
-    }
-
-    html:not([data-theme="light"]) button.login-segment {
-      background: #252220;
-      border-color: #4a433c;
-      color: #c8c2ba;
-    }
-
-    html:not([data-theme="light"]) button.login-segment-active {
-      background: color-mix(in srgb, var(--accent) 24%, #2c2824);
-      border-color: var(--accent);
-      color: #f5f0e8;
-    }
   }
 
   /* split-pane surfaces (email, files, meetings…) — pure white */

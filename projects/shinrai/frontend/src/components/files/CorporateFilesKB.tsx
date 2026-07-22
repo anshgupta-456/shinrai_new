@@ -591,15 +591,9 @@ export function CorporateFilesKB({
 
     return (
         <div className="kb-shell space-y-6">
-            {/* Compact hero — same bg-japan wash as PageHeader on every page */}
-            <section className="kb-hero-compact relative overflow-hidden rounded-3xl border border-slate-200/70 bg-white/80 p-5 shadow-[0_20px_60px_-30px_rgba(30,41,90,0.35)] backdrop-blur sm:p-6">
-                <div
-                    className="pointer-events-none absolute inset-0 bg-no-repeat opacity-60"
-                    style={{ backgroundImage: `url(${BG})`, backgroundSize: "100% 100%" }}
-                    aria-hidden
-                />
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-white via-white/60 to-white/10" aria-hidden />
-                <div className="relative flex flex-col gap-4 p-5 sm:flex-row sm:items-end sm:justify-between sm:p-6">
+            {/* Compact hero — clean light card (no photo wash) */}
+            <section className="kb-hero-compact rounded-3xl border border-slate-200/70 bg-white p-5 shadow-sm sm:p-6">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
                     <div className="min-w-0">
                         <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-slate-500">
                             {messages.files} · 書類
@@ -1029,18 +1023,31 @@ export function CorporateFilesKB({
                     )}
 
                     {selected.size > 0 && (
-                        <div className="cal-era-fade flex flex-wrap items-center gap-2 rounded-xl border border-slate-800 bg-slate-900 px-4 py-3 text-white shadow-lg">
+                        <div className="cal-era-fade flex flex-wrap items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-indigo-950 shadow-sm">
                             <span className="text-sm font-medium tabular-nums">
                                 {selected.size} {t("selected", "件選択中")}
                             </span>
                             <div className="ml-auto flex flex-wrap gap-2">
-                                <button type="button" onClick={exportMetadata} className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-1.5 text-xs font-medium hover:bg-white/15">
+                                <button
+                                    type="button"
+                                    onClick={exportMetadata}
+                                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-medium text-indigo-900 hover:bg-indigo-100/60"
+                                >
                                     <Download className="h-3.5 w-3.5" /> {t("Export metadata", "メタデータ")}
                                 </button>
-                                <button type="button" onClick={() => void bulkDelete()} className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500 px-3 py-1.5 text-xs font-medium hover:bg-rose-600">
+                                <button
+                                    type="button"
+                                    onClick={() => void bulkDelete()}
+                                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-700"
+                                >
                                     <Trash2 className="h-3.5 w-3.5" /> {t("Delete", "削除")}
                                 </button>
-                                <button type="button" onClick={() => setSelected(new Set())} aria-label={t("Clear selection", "選択解除")} className="rounded-lg p-1.5 hover:bg-white/10">
+                                <button
+                                    type="button"
+                                    onClick={() => setSelected(new Set())}
+                                    aria-label={t("Clear selection", "選択解除")}
+                                    className="rounded-lg p-1.5 text-indigo-700 hover:bg-indigo-100/60"
+                                >
                                     <X className="h-4 w-4" />
                                 </button>
                             </div>
@@ -1118,7 +1125,11 @@ export function CorporateFilesKB({
 
             {/* Preview drawer */}
             <Sheet open={preview !== null} onOpenChange={(open) => !open && setPreview(null)}>
-                <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-3xl lg:max-w-[min(960px,92vw)]">
+                <SheetContent
+                    side="right"
+                    overlayClassName="bg-slate-900/15"
+                    className="flex w-full flex-col gap-0 border-slate-200 bg-white p-0 sm:max-w-3xl lg:max-w-[min(960px,92vw)]"
+                >
                     <SheetHeader className="sr-only">
                         <SheetTitle>{preview ? displayName(preview) : messages.files}</SheetTitle>
                         <SheetDescription>{t("Document preview and extracted content", "文書プレビューと抽出コンテンツ")}</SheetDescription>

@@ -30,8 +30,6 @@ import {
     Quote, FileText, FileSpreadsheet, FileType2, Image as ImageIcon, Table,
 } from "lucide-react";
 
-const BG = "/bg-japan.jpg";
-
 export default function FilesPage() {
     return (
         <Suspense>
@@ -215,12 +213,7 @@ function FilesPageInner() {
     /* ── overview: the mock's living-library design (real data) ─────────────── */
     return (
         <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-            <div className="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat opacity-[0.18]" style={{ backgroundImage: `url(${BG})` }} />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/60 via-white/40 to-white" />
-            <div className="pointer-events-none absolute -top-40 -left-32 h-96 w-96 rounded-full bg-sky-200/40 blur-3xl" />
-            <div className="pointer-events-none absolute top-1/3 -right-40 h-96 w-96 rounded-full bg-rose-200/30 blur-3xl" />
-
-            <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+            <div className="mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
                 <PageHeader
                     eyebrow={`${messages.files} · 書類`}
                     title={t("Your living library", "生きたナレッジ")}

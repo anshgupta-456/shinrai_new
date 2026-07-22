@@ -6,13 +6,12 @@ import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
 import { ImapConnectPanel } from "@/components/imap/ImapConnectPanel";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
-import type { ThemeMode } from "@/lib/app-context";
 import type { Locale } from "@/lib/i18n";
 import { languageName } from "@/lib/localeNames";
 import { disconnectGoogle, getGoogleStatus, type GoogleStatus } from "@/lib/coreClient";
 
 export default function SettingsPage() {
-    const { messages, session, product, locale, setLocale, theme, setTheme } = useApp();
+    const { messages, session, product, locale, setLocale } = useApp();
     const [google, setGoogle] = useState<GoogleStatus | null>(null);
     const [busy, setBusy] = useState(false);
     const [toast, setToast] = useState<string | null>(null);
@@ -285,23 +284,6 @@ export default function SettingsPage() {
                                         {!factory && (
                                             <span className="mt-1.5 block text-xs text-[var(--color-muted)]">
                                                 {messages.settingsLanguageDetail}
-                                            </span>
-                                        )}
-                                    </label>
-                                    <label className="block text-sm">
-                                        <span className="mb-1.5 block font-medium">{messages.theme}</span>
-                                        <select
-                                            className="shinrai-field"
-                                            value={theme}
-                                            onChange={(e) => setTheme(e.target.value as ThemeMode)}
-                                        >
-                                            <option value="light">{messages.themeLight}</option>
-                                            <option value="dark">{messages.themeDark}</option>
-                                            <option value="system">{messages.themeSystem}</option>
-                                        </select>
-                                        {!factory && (
-                                            <span className="mt-1.5 block text-xs text-[var(--color-muted)]">
-                                                {messages.settingsThemeDetail}
                                             </span>
                                         )}
                                     </label>

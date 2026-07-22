@@ -29,7 +29,7 @@ export type StoredPrefs = Pick<SessionState, "locale" | "theme" | "product"> & {
 
 const DEFAULT_PREFS: StoredPrefs = {
     locale: "en",
-    theme: "system",
+    theme: "light",
     product: "corporate",
     textScale: DEFAULT_TEXT_SCALE_LEVEL,
 };
@@ -78,10 +78,7 @@ function readPrefs(): StoredPrefs | null {
         const parsed = JSON.parse(raw) as Partial<StoredPrefs>;
         return {
             locale: parsed.locale === "ja" ? "ja" : "en",
-            theme:
-                parsed.theme === "light" || parsed.theme === "dark" || parsed.theme === "system"
-                    ? parsed.theme
-                    : "system",
+            theme: "light",
             product:
                 parsed.product === "education"
                     ? "education"
@@ -107,12 +104,10 @@ function writePrefs(s: StoredPrefs): void {
     );
 }
 
-function applyTheme(mode: ThemeMode) {
+function applyTheme(_mode?: ThemeMode) {
     const root = document.documentElement;
-    // Light-first: "system" resolves to LIGHT (do not follow the OS into dark).
-    // Dark is opt-in only — the app is never mostly dark unless explicitly chosen.
-    const resolved = mode === "dark" ? "dark" : "light";
-    root.dataset.theme = resolved;
+    root.dataset.theme = "light";
+    root.style.colorScheme = "light";
 }
 
 export function AppProvider({ children }: { children: ReactNode }) {
@@ -125,8 +120,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const storedPrefs = readPrefs() ?? DEFAULT_PREFS;
         setSessionState(s);
         setPrefs(storedPrefs);
-        applyTheme(storedPrefs.theme ?? "system");
+        applyTheme("light");
         applyTextScale(storedPrefs.textScale);
+        if (storedPrefs.theme !== "light") {
+            writePrefs({ ...storedPrefs, theme: "light" });
+        }
         resetAuthBlock();
         setHydrated(true);
     }, []);
@@ -139,7 +137,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             } catch {
                 /* ignore */
             }
-            applyTheme("system");
+            applyTheme("light");
             const path = window.location.pathname;
             if (!path.startsWith("/login")) {
                 window.location.replace("/login?reason=session_expired");
@@ -151,11 +149,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const setSession = (s: SessionState | null) => {
         setSessionState(s);
         if (s) {
-            sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(s));
-            const next = { ...prefs, locale: s.locale, theme: s.theme, product: s.product };
+            sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({ ...s, theme: "light" }));
+            const next = { ...prefs, locale: s.locale, theme: "light" as const, product: s.product };
             setPrefs(next);
             writePrefs(next);
-            applyTheme(s.theme ?? "system");
+            applyTheme("light");
             resetAuthBlock();
         } else {
             sessionStorage.removeItem(SESSION_STORAGE_KEY);
@@ -163,7 +161,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
 
     const locale = session?.locale ?? prefs.locale;
-    const theme = session?.theme ?? prefs.theme;
+    const theme: ThemeMode = "light";
     const product = session?.product ?? prefs.product;
     const textScale = prefs.textScale;
 
@@ -183,15 +181,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
         writePrefs(next);
     };
 
-    const setTheme = (t: ThemeMode) => {
-        applyTheme(t);
+    const setTheme = (_t: ThemeMode) => {
+        applyTheme("light");
         if (session) {
-            setSession({ ...session, theme: t });
+            if (session.theme !== "light") {
+                setSession({ ...session, theme: "light" });
+            }
             return;
         }
-        const next = { ...prefs, theme: t };
-        setPrefs(next);
-        writePrefs(next);
+        if (prefs.theme !== "light") {
+            const next = { ...prefs, theme: "light" as const };
+            setPrefs(next);
+            writePrefs(next);
+        }
     };
 
     const setProduct = (p: Product) => {

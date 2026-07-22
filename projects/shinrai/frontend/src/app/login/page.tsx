@@ -80,7 +80,7 @@ export default function LoginPage() {
                 tenantId: data.tenantId,
                 product: data.product,
                 locale,
-                theme: "system",
+                theme: "light",
             });
             router.replace(productPath(data.product, "home"));
         } catch (err) {
@@ -107,7 +107,7 @@ export default function LoginPage() {
                 tenantId: devTenantId,
                 product: devProduct,
                 locale,
-                theme: "system",
+                theme: "light",
             });
             router.replace(productPath(devProduct, "home"));
         } catch (err) {
