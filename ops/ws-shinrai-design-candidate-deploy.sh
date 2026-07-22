@@ -121,7 +121,6 @@ verify_live_factory_daemon_privilege_boundary() {
   daemon_pid="$(docker exec shinrai-factory-open-design sh -c '
     found=""
     for comm in /proc/[0-9]*/comm; do
-      [ "$(cat "$comm" 2>/dev/null)" = "node" ] || continue
       cmdline="$(tr "\000" " " <"${comm%/comm}/cmdline" 2>/dev/null)" || continue
       case "$cmdline" in
         *"node --max-old-space-size=768 --import /app/apps/daemon/dist/factory-cad-integrity-bootstrap.js apps/daemon/dist/cli.js --no-open"*)

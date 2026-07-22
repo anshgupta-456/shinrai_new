@@ -321,13 +321,16 @@ test("candidate preserves all four Factory auth secrets in one service-owned cus
 });
 
 test("candidate admission fail-closes on a privileged or wrong-identity live Factory daemon", () => {
+  const boundary = source.slice(source.indexOf("verify_live_factory_daemon_privilege_boundary"), source.indexOf("verify_factory_cad_artifact_key_independence"));
   assert.ok(source.includes(`awk '/^Uid:/{print $2 ":" $3 ":" $4 ":" $5}'`));
   assert.ok(source.includes(`awk '/^Gid:/{print $2 ":" $3 ":" $4 ":" $5}'`));
   assert.ok(source.includes(`awk '/^CapEff:/{print $2}'`));
   assert.ok(source.includes(`awk '/^NoNewPrivs:/{print $2}'`));
   assert.match(source, /1001:1001:1001:1001/u);
+  assert.doesNotMatch(boundary, /cat "\$comm"[^\n]+ = "node"/u);
+  assert.match(boundary, /factory-cad-integrity-bootstrap\.js apps\/daemon\/dist\/cli\.js --no-open/u);
   assert.doesNotMatch(
-    source.slice(source.indexOf("verify_live_factory_daemon_privilege_boundary"), source.indexOf("verify_factory_cad_artifact_key_independence")),
+    boundary,
     /\|\|\s*true|WARN/u,
   );
 });
