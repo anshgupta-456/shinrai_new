@@ -194,6 +194,19 @@ export interface FileRow {
     meta: string;
 }
 
+/** Normalize a files-row payload from POST /agent/meetings/:id/audio (202). */
+function normalizeFileRow(raw: Partial<FileRow> & Pick<FileRow, "file_id">): FileRow {
+    return {
+        file_id: raw.file_id,
+        name: raw.name ?? "recording",
+        kind: raw.kind ?? "recording",
+        folder: raw.folder ?? "/recordings",
+        size_bytes: typeof raw.size_bytes === "number" ? raw.size_bytes : 0,
+        created_at: raw.created_at ?? new Date().toISOString(),
+        meta: typeof raw.meta === "string" ? raw.meta : JSON.stringify(raw.meta ?? {}),
+    };
+}
+
 export async function listFiles(opts: ApiOptions): Promise<FileRow[]> {
     const res = await apiFetch("/agent/files", { headers: headers(opts), cache: "no-store" });
     if (!res.ok) throw new Error(`listFiles ${res.status}`);
@@ -1125,6 +1138,15 @@ export async function getSuggestions(
 }
 
 
+async function parseApiError(res: Response, fallback: string): Promise<string> {
+    try {
+        const body = (await res.json()) as { message?: string; error?: string };
+        return body.message || body.error || fallback;
+    } catch {
+        return fallback;
+    }
+}
+
 export async function generateMeetingMinutes(
     opts: ApiOptions,
     meetingId: string,
@@ -1139,7 +1161,10 @@ export async function generateMeetingMinutes(
         `/agent/meetings/${encodeURIComponent(meetingId)}/minutes/generate?${q}`,
         { method: "POST", headers: headers(opts) },
     );
-    if (!res.ok) throw new Error(`generateMeetingMinutes ${res.status}`);
+    if (!res.ok) {
+        if (res.status === 401) notifyUnauthorized();
+        throw new Error(await parseApiError(res, `generateMeetingMinutes ${res.status}`));
+    }
     return (await res.json()) as { minutes_md: string; meeting_id: string };
 }
 
@@ -1149,7 +1174,11 @@ export async function uploadMeetingAudio(
     audio: Blob,
     filename: string,
     language?: "ja" | "en",
-): Promise<void> {
+): Promise<FileRow> {
+    if (isJwtExpired(opts.token)) {
+        notifyUnauthorized();
+        throw new Error("expired token");
+    }
     const q = new URLSearchParams({ filename });
     if (language) q.set("lang", language);
     const path = `/agent/meetings/${encodeURIComponent(meetingId)}/audio?${q}`;
@@ -1164,16 +1193,20 @@ export async function uploadMeetingAudio(
         },
         body: audio,
     });
+    if (res.status === 401) notifyUnauthorized();
     if (!res.ok) {
-        let detail = `upload failed (${res.status})`;
-        try {
-            const body = (await res.json()) as { message?: string; error?: string };
-            detail = body.message || body.error || detail;
-        } catch {
-            /* non-json body */
-        }
-        throw new Error(detail);
+        throw new Error(await parseApiError(res, `upload failed (${res.status})`));
     }
+    let body: { recording?: Partial<FileRow> & Pick<FileRow, "file_id"> };
+    try {
+        body = (await res.json()) as { recording?: Partial<FileRow> & Pick<FileRow, "file_id"> };
+    } catch {
+        throw new Error("upload succeeded but server returned invalid JSON");
+    }
+    if (!body.recording?.file_id) {
+        throw new Error("upload succeeded but server returned no recording id");
+    }
+    return normalizeFileRow(body.recording);
 }
 
 export async function listApprovals(opts: ApiOptions, status = "pending"): Promise<ApprovalRow[]> {

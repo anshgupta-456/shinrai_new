@@ -1,17 +1,50 @@
 "use client";
 
 /**
- * MeetingsView — MeetingList (today/upcoming/past from the live calendar) +
- * MeetingWorkspace (detail + committed minutes records) — P8·7 slice 6.
+ * MeetingsView — full Corporate meetings cockpit (single-page scroll layout).
  * Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
- * v1 doctrine: meetings ARE calendar events; minutes land via the
- * meeting_minutes_writeback moat path and read back from files kind:"minutes".
  */
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+    Calendar,
+    CheckCircle2,
+    Clock,
+    FileUp,
+    Mic,
+    Radio,
+    Settings,
+    Upload,
+    Video,
+} from "lucide-react";
+import { SiGooglecalendar } from "react-icons/si";
 import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { Markdown } from "@/components/trace/Markdown";
-import { MeetingAudio } from "@/components/meetings/MeetingAudio";
+import { MeetingAudio, type MeetingAudioHandle, type MeetingAudioPendingAction, type MeetingRecordingState } from "@/components/meetings/MeetingAudio";
+import {
+    MeetingsActivityFeed,
+    MeetingsAiPipeline,
+    MeetingsCompactHero,
+    MeetingsDayTimeline,
+    MeetingsEmptyWorkspace,
+    MeetingsFilterBar,
+    MeetingsKpiGrid,
+    MeetingsPastRow,
+    MeetingsQuickActions,
+    MeetingsRecordingLive,
+    MeetingsSummaryCard,
+    MeetingsWorkflowPipeline,
+    MEETINGS_BTN_GHOST,
+    MEETINGS_BTN_GHOST_SM,
+    MEETINGS_BTN_PRIMARY,
+    MEETINGS_BTN_TOOLBAR,
+    MEETINGS_CARD_HOVER,
+    type ActivityItem,
+    type AiStage,
+    type KpiCard,
+    type PipelineStep,
+} from "@/components/meetings/meetings-ui";
 import { SkeletonThreadList } from "@/components/ui/Skeleton";
-import { WorkflowRail } from "@/components/ui/WorkflowRail";
 import { useApp } from "@/lib/app-context";
 import {
     listApprovals,
@@ -21,9 +54,9 @@ import {
     type CalendarEventSummary,
     type FileRow,
 } from "@/lib/coreClient";
-import { useCallback, useEffect, useMemo, useState } from "react";
 
 type Group = "today" | "upcoming" | "past";
+type StatusFilter = "all" | "today" | "upcoming" | "past";
 
 const ADHOC_MEETING_ID = "adhoc-workspace";
 
@@ -34,6 +67,14 @@ function groupOf(ev: CalendarEventSummary, now: Date): Group {
     dayEnd.setDate(dayEnd.getDate() + 1);
     if (start >= dayStart && start < dayEnd) return "today";
     return start >= dayEnd ? "upcoming" : "past";
+}
+
+function metaOf(row: FileRow): Record<string, unknown> {
+    try {
+        return JSON.parse(row.meta) as Record<string, unknown>;
+    } catch {
+        return {};
+    }
 }
 
 function minutesFor(files: FileRow[], eventId: string): FileRow[] {
@@ -60,18 +101,45 @@ function filesForMeeting(files: FileRow[], eventId: string, kind: string): FileR
     });
 }
 
+function durationLabel(startIso: string, endIso: string, locale: string): string {
+    const ms = new Date(endIso).getTime() - new Date(startIso).getTime();
+    const mins = Math.max(1, Math.round(ms / 60000));
+    return locale === "ja" ? `${mins}分` : `${mins}m`;
+}
+
+function formatRecordingElapsed(sec: number): string {
+    return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
+}
+
 export function MeetingsView({
+    calendarConnected,
+    pendingMinutesCount,
     onSelect,
 }: {
+    calendarConnected: boolean;
+    pendingMinutesCount: number;
     onSelect?: (ev: CalendarEventSummary | null) => void;
 }) {
     const { session, product, locale, messages } = useApp();
+    const audioRef = useRef<MeetingAudioHandle>(null);
     const [events, setEvents] = useState<CalendarEventSummary[]>([]);
     const [selected, setSelected] = useState<CalendarEventSummary | null>(null);
     const [minutes, setMinutes] = useState<FileRow[]>([]);
     const [allFiles, setAllFiles] = useState<FileRow[]>([]);
     const [pending, setPending] = useState<ApprovalRow[]>([]);
     const [loading, setLoading] = useState(true);
+    const [search, setSearch] = useState("");
+    const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
+    const [sortAsc, setSortAsc] = useState(true);
+    const [recordingLive, setRecordingLive] = useState(false);
+    const [recordingUi, setRecordingUi] = useState<MeetingRecordingState>({
+        active: false,
+        paused: false,
+        elapsedSec: 0,
+    });
+    const [pendingAudioAction, setPendingAudioAction] = useState<MeetingAudioPendingAction | null>(
+        null,
+    );
 
     const adhocEvent = useMemo((): CalendarEventSummary => {
         const now = new Date();
@@ -89,6 +157,12 @@ export function MeetingsView({
         };
     }, [messages.adhocMeetingTitle, messages.adhocMeetingHint]);
 
+    const captureMeeting = selected ?? adhocEvent;
+
+    const scrollToWorkspace = useCallback(() => {
+        document.getElementById("meeting-workspace")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, []);
+
     const refresh = useCallback(async () => {
         if (!session) return;
         const opts = { token: session.token, product };
@@ -96,7 +170,6 @@ export function MeetingsView({
         from.setDate(from.getDate() - 14);
         const to = new Date();
         to.setDate(to.getDate() + 14);
-        // partial-tolerant: one failing endpoint never blanks the page
         const [evsR, filesR, approvalsR] = await Promise.allSettled([
             listCalendarEvents(opts, from.toISOString(), to.toISOString()),
             listFiles(opts),
@@ -115,8 +188,8 @@ export function MeetingsView({
         setLoading(false);
     }, [session, product]);
 
-    /** local-data poll (files + approvals) every 8s; the Google calendar
-     *  fetch is quota-bearing — once on mount + every 60s only. */
+    const syncFromBackend = useCallback(() => refresh(), [refresh]);
+
     const refreshLocal = useCallback(async () => {
         if (!session) return;
         const opts = { token: session.token, product };
@@ -145,7 +218,6 @@ export function MeetingsView({
         };
     }, [refresh, refreshLocal]);
 
-    /** Always land on a workspace: adhoc when empty, else today's first / upcoming / latest. */
     useEffect(() => {
         if (loading || selected) return;
         if (events.length === 0) {
@@ -164,14 +236,39 @@ export function MeetingsView({
         }
     }, [loading, events, selected, adhocEvent, onSelect]);
 
-    const now = new Date();
+    const pickMeeting = (ev: CalendarEventSummary) => {
+        setSelected(ev);
+        onSelect?.(ev);
+    };
 
-    const groups: { key: Group; label: string }[] = [
-        { key: "today", label: messages.todayMeetings },
-        { key: "upcoming", label: messages.upcoming },
-        { key: "past", label: messages.past },
-    ];
-    const fmt = (iso: string) =>
+    const openAdhoc = () => pickMeeting(adhocEvent);
+
+    const requestRecord = useCallback(
+        (opts?: { instant?: boolean }) => {
+            if (opts?.instant || !selected) {
+                pickMeeting(adhocEvent);
+            }
+            setPendingAudioAction("record");
+            scrollToWorkspace();
+        },
+        [selected, adhocEvent, scrollToWorkspace],
+    );
+
+    const requestUpload = useCallback(() => {
+        if (!selected) {
+            pickMeeting(adhocEvent);
+        }
+        setPendingAudioAction("upload");
+        scrollToWorkspace();
+    }, [selected, adhocEvent, scrollToWorkspace]);
+
+    const now = new Date();
+    const fmtTime = (iso: string) =>
+        new Date(iso).toLocaleTimeString(locale === "ja" ? "ja-JP" : "en-US", {
+            hour: "2-digit",
+            minute: "2-digit",
+        });
+    const fmtDate = (iso: string) =>
         new Date(iso).toLocaleString(locale === "ja" ? "ja-JP" : "en-US", {
             month: "short",
             day: "numeric",
@@ -179,252 +276,639 @@ export function MeetingsView({
             minute: "2-digit",
         });
 
+    const todayEvents = events.filter((e) => groupOf(e, now) === "today");
+    const upcomingEvents = events.filter((e) => groupOf(e, now) === "upcoming");
+    const pastEvents = events.filter((e) => groupOf(e, now) === "past");
+
+    const transcribingCount = allFiles.filter(
+        (f) => f.kind === "recording" && metaOf(f).status === "transcribing",
+    ).length;
+
+    const completedTodayCount = minutes.filter((m) => {
+        try {
+            const ts = JSON.parse(m.meta).committed_at ?? m.created_at;
+            if (!ts) return false;
+            const d = new Date(ts);
+            return d.toDateString() === now.toDateString();
+        } catch {
+            return false;
+        }
+    }).length;
+
+    const kpiCards: KpiCard[] = [
+        {
+            id: "today",
+            label: messages.todayMeetings,
+            value: todayEvents.length,
+            icon: <Calendar className="h-4 w-4" aria-hidden />,
+        },
+        {
+            id: "upcoming",
+            label: messages.upcoming,
+            value: upcomingEvents.length,
+            icon: <Clock className="h-4 w-4" aria-hidden />,
+        },
+        {
+            id: "recording",
+            label: locale === "ja" ? "録音中" : "Recording now",
+            value: recordingLive ? 1 : 0,
+            tone: recordingLive ? "live" : "default",
+            icon: <Radio className="h-4 w-4" aria-hidden />,
+        },
+        {
+            id: "pending",
+            label: messages.pendingApproval,
+            value: pending.length || pendingMinutesCount,
+            tone: pending.length > 0 ? "warn" : "default",
+            icon: <CheckCircle2 className="h-4 w-4" aria-hidden />,
+        },
+        {
+            id: "processing",
+            label: locale === "ja" ? "文字起こし中" : "Transcribing",
+            value: transcribingCount,
+            tone: transcribingCount > 0 ? "warn" : "default",
+            icon: <FileUp className="h-4 w-4" aria-hidden />,
+        },
+        {
+            id: "done",
+            label: locale === "ja" ? "本日完了" : "Completed today",
+            value: completedTodayCount,
+            tone: completedTodayCount > 0 ? "success" : "default",
+            icon: <Video className="h-4 w-4" aria-hidden />,
+        },
+    ];
+
+    const tomorrow = new Date(now);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const tomorrowStart = new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate());
+    const tomorrowEnd = new Date(tomorrowStart);
+    tomorrowEnd.setDate(tomorrowEnd.getDate() + 1);
+    const tomorrowEvents = upcomingEvents.filter((e) => {
+        const s = new Date(e.starts_at);
+        return s >= tomorrowStart && s < tomorrowEnd;
+    });
+
+    const timelineToday = todayEvents.map((e) => ({
+        id: e.event_id,
+        time: fmtTime(e.starts_at),
+        title: e.title,
+        meta:
+            e.attendees.length > 0
+                ? `${e.attendees.length} ${messages.attendeesCount}`
+                : undefined,
+        active: selected?.event_id === e.event_id,
+        onClick: () => pickMeeting(e),
+    }));
+
+    const timelineTomorrow = tomorrowEvents.map((e) => ({
+        id: e.event_id,
+        time: fmtTime(e.starts_at),
+        title: e.title,
+        meta:
+            e.attendees.length > 0
+                ? `${e.attendees.length} ${messages.attendeesCount}`
+                : undefined,
+        active: selected?.event_id === e.event_id,
+        onClick: () => pickMeeting(e),
+    }));
+
+    const filteredPast = useMemo(() => {
+        let list = [...pastEvents];
+        if (search.trim()) {
+            const q = search.trim().toLowerCase();
+            list = list.filter((e) => e.title.toLowerCase().includes(q));
+        }
+        list.sort((a, b) => {
+            const da = new Date(a.starts_at).getTime();
+            const db = new Date(b.starts_at).getTime();
+            return sortAsc ? da - db : db - da;
+        });
+        return list;
+    }, [pastEvents, search, sortAsc]);
+
+    const workflowSteps = useMemo((): PipelineStep[] => {
+        if (!selected) return [];
+        const recs = filesForMeeting(allFiles, selected.event_id, "recording");
+        const trans = filesForMeeting(allFiles, selected.event_id, "transcript");
+        const mins = minutesFor(minutes, selected.event_id);
+        const pendingSel = pending.some((d) => {
+            try {
+                const m = JSON.parse(d.meta || "{}") as { meeting_id?: string };
+                return m.meeting_id === selected.event_id;
+            } catch {
+                return d.summary.includes(selected.event_id);
+            }
+        });
+        const recFailed = recs.some((f) => metaOf(f).status === "failed");
+        const recDone = recs.some((f) => metaOf(f).status === "done");
+        const recRunning = recs.some((f) => metaOf(f).status === "transcribing");
+
+        return [
+            {
+                id: "record",
+                label: locale === "ja" ? "録音" : "Record",
+                state: recFailed ? "error" : recDone || recRunning || recordingLive ? "done" : "waiting",
+                detail: messages.record,
+            },
+            {
+                id: "transcribe",
+                label: messages.transcript,
+                state: recRunning ? "running" : trans.length > 0 ? "done" : recDone ? "running" : "waiting",
+            },
+            {
+                id: "summarize",
+                label: locale === "ja" ? "要約" : "Summarize",
+                state: trans.length > 0 ? "done" : "waiting",
+            },
+            {
+                id: "review",
+                label: locale === "ja" ? "確認" : "Review",
+                state: pendingSel ? "running" : trans.length > 0 ? "done" : "waiting",
+            },
+            {
+                id: "approve",
+                label: messages.pendingApproval,
+                state: pendingSel ? "running" : mins.length > 0 ? "done" : "waiting",
+            },
+            {
+                id: "publish",
+                label: locale === "ja" ? "公開" : "Publish",
+                state: mins.length > 0 ? "done" : "waiting",
+                detail: mins.length > 0 ? messages.minutes : messages.noMinutes,
+            },
+        ];
+    }, [selected, allFiles, minutes, pending, recordingLive, locale, messages]);
+
+    const aiStages = useMemo((): AiStage[] => {
+        if (!selected) return [];
+        const recs = filesForMeeting(allFiles, selected.event_id, "recording");
+        const trans = filesForMeeting(allFiles, selected.event_id, "transcript");
+        const primary = recs[0];
+        const st = primary ? String(metaOf(primary).status ?? "") : "";
+        const hasPreview = pending.some((d) => {
+            try {
+                return JSON.parse(d.meta || "{}").meeting_id === selected.event_id;
+            } catch {
+                return false;
+            }
+        });
+        const hasMins = minutesFor(minutes, selected.event_id).length > 0;
+
+        return [
+            {
+                label: messages.recordings,
+                progress: recs.length > 0 ? 100 : recordingLive ? 60 : 0,
+                state: recs.length > 0 ? "done" : recordingLive ? "running" : "waiting",
+            },
+            {
+                label: messages.transcribing,
+                progress: st === "transcribing" ? 65 : trans.length > 0 ? 100 : st === "done" ? 80 : 0,
+                state: st === "transcribing" ? "running" : trans.length > 0 ? "done" : "waiting",
+            },
+            {
+                label: messages.generatingMinutes,
+                progress: hasPreview ? 70 : hasMins ? 100 : trans.length > 0 ? 30 : 0,
+                state: hasMins ? "done" : hasPreview ? "running" : "waiting",
+            },
+            {
+                label: locale === "ja" ? "準備完了" : "Ready",
+                progress: hasMins ? 100 : 0,
+                state: hasMins ? "done" : "waiting",
+            },
+        ];
+    }, [selected, allFiles, minutes, pending, recordingLive, locale, messages]);
+
+    const activityGroups = useMemo(() => {
+        const todayItems: ActivityItem[] = [];
+        const yesterdayItems: ActivityItem[] = [];
+        const todayStr = now.toDateString();
+        const yest = new Date(now);
+        yest.setDate(yest.getDate() - 1);
+        const yestStr = yest.toDateString();
+
+        for (const p of pending) {
+            todayItems.push({
+                id: `p-${p.draft_id}`,
+                text:
+                    locale === "ja"
+                        ? `議事録が承認待ち：${p.title}`
+                        : `Minutes awaiting approval: ${p.title}`,
+            });
+        }
+        for (const f of allFiles.filter((x) => x.kind === "recording").slice(0, 8)) {
+            const created = new Date(f.created_at ?? 0);
+            const item = {
+                id: `r-${f.file_id}`,
+                text:
+                    locale === "ja"
+                        ? `録音をアップロード：${f.name}`
+                        : `Recording uploaded: ${f.name}`,
+            };
+            if (created.toDateString() === todayStr) todayItems.push(item);
+            else if (created.toDateString() === yestStr) yesterdayItems.push(item);
+        }
+        for (const m of minutes.slice(0, 6)) {
+            const created = new Date(m.created_at ?? 0);
+            const item = {
+                id: `m-${m.file_id}`,
+                text:
+                    locale === "ja"
+                        ? `議事録を保存：${m.name}`
+                        : `Minutes saved: ${m.name}`,
+            };
+            if (created.toDateString() === todayStr) todayItems.push(item);
+            else if (created.toDateString() === yestStr) yesterdayItems.push(item);
+        }
+
+        return [
+            { label: locale === "ja" ? "今日" : "Today", items: todayItems.slice(0, 8) },
+            { label: locale === "ja" ? "昨日" : "Yesterday", items: yesterdayItems.slice(0, 8) },
+        ];
+    }, [pending, allFiles, minutes, locale, now]);
+
+    const selectedMinutesMd = useMemo(() => {
+        if (!selected) return null;
+        const rows = minutesFor(minutes, selected.event_id);
+        if (rows.length === 0) return null;
+        try {
+            return (JSON.parse(rows[0].meta) as { minutes_md?: string }).minutes_md ?? null;
+        } catch {
+            return null;
+        }
+    }, [selected, minutes]);
+
+    const quickActions = [
+        {
+            id: "instant",
+            label: locale === "ja" ? "即時会議を開始" : "Start instant meeting",
+            hint: messages.adhocMeetingHint,
+            icon: <Mic className="h-5 w-5" aria-hidden />,
+            onClick: () => requestRecord({ instant: true }),
+        },
+        {
+            id: "upload",
+            label: messages.uploadAudio,
+            hint: locale === "ja" ? "既存の音声ファイルを取り込む" : "Import an existing audio file",
+            icon: <Upload className="h-5 w-5" aria-hidden />,
+            onClick: () => requestUpload(),
+        },
+        {
+            id: "scheduled",
+            label: locale === "ja" ? "予定会議に参加" : "Join scheduled meeting",
+            hint:
+                calendarConnected
+                    ? locale === "ja"
+                        ? "今日の予定から選択"
+                        : "Pick from today's schedule"
+                    : messages.meetingsCommandCoverageOptional,
+            icon: <Calendar className="h-5 w-5" aria-hidden />,
+            onClick: () => {
+                const next = todayEvents[0] ?? upcomingEvents[0];
+                if (next) pickMeeting(next);
+                else openAdhoc();
+            },
+        },
+        {
+            id: "calendar",
+            label: locale === "ja" ? "カレンダーを連携" : "Import calendar",
+            hint: locale === "ja" ? "設定で Google カレンダーを接続" : "Connect Google Calendar in Settings",
+            icon: <SiGooglecalendar className="h-5 w-5 text-[#4285F4]" aria-hidden />,
+            onClick: () => {
+                window.location.href = `/${product}/settings`;
+            },
+        },
+    ];
+
+    if (loading) {
+        return (
+            <div className="space-y-6">
+                <div className="h-28 animate-pulse rounded-2xl bg-white/80" />
+                <SkeletonThreadList count={4} />
+            </div>
+        );
+    }
+
     return (
-        <div className="flex h-full min-h-0 flex-col gap-6 overflow-y-auto lg:flex-row lg:overflow-hidden">
-            <section className="lg:min-h-0 lg:w-[38%] lg:overflow-y-auto">
-                {loading ? (
-                    <SkeletonThreadList count={4} />
-                ) : events.length === 0 ? (
-                    <div className="shinrai-card space-y-3 p-4">
-                        <p className="text-sm text-[var(--color-muted)]">{messages.noMeetings}</p>
-                        <button
-                            type="button"
-                            className="shinrai-btn shinrai-btn-primary text-sm"
-                            onClick={() => {
-                                setSelected(adhocEvent);
-                                onSelect?.(adhocEvent);
-                            }}
-                        >
-                            {messages.openAdhocMeeting}
-                        </button>
-                    </div>
-                ) : (
+        <div className="space-y-0">
+            {recordingUi.active && (
+                <div className="sticky top-0 z-30 mb-4">
+                    <MeetingsRecordingLive
+                        variant="dock"
+                        recording={recordingUi.active}
+                        paused={recordingUi.paused}
+                        elapsed={formatRecordingElapsed(recordingUi.elapsedSec)}
+                        onStop={() => audioRef.current?.stopRecording()}
+                        onPause={() => audioRef.current?.pauseRecording()}
+                        onResume={() => audioRef.current?.resumeRecording()}
+                        stopLabel={messages.stopRecording}
+                        pauseLabel={locale === "ja" ? "一時停止" : "Pause"}
+                        resumeLabel={locale === "ja" ? "再開" : "Resume"}
+                        liveLabel={locale === "ja" ? "録音中" : "Recording"}
+                        meetingTitle={captureMeeting.title}
+                    />
+                </div>
+            )}
+
+            <MeetingsCompactHero
+                eyebrow="Meetings · 会議"
+                title={messages.meetings}
+                subtitle={messages.meetingsSubtitle}
+                todayCount={todayEvents.length}
+                upcomingCount={upcomingEvents.length}
+                pendingCount={pending.length || pendingMinutesCount}
+                todayLabel={messages.todayMeetings}
+                upcomingLabel={messages.upcoming}
+                pendingLabel={messages.pendingApproval}
+                startLabel={messages.record}
+                uploadLabel={messages.uploadAudio}
+                onStartMeeting={() => requestRecord({ instant: true })}
+                onUpload={() => requestUpload()}
+            />
+
+            <MeetingsQuickActions actions={quickActions} />
+
+            <MeetingsKpiGrid cards={kpiCards} />
+
+            <MeetingsFilterBar
+                search={search}
+                onSearch={setSearch}
+                searchPlaceholder={
+                    locale === "ja" ? "会議・議事録を検索…" : "Search meetings and minutes…"
+                }
+                shortcutHint="⌘K"
+                resetLabel={locale === "ja" ? "リセット" : "Reset"}
+                onReset={() => {
+                    setSearch("");
+                    setStatusFilter("all");
+                    setSortAsc(true);
+                }}
+            >
+                <select
+                    aria-label={locale === "ja" ? "ステータス" : "Status"}
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
+                    className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700 transition-colors duration-200 hover:border-indigo-200 focus:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-200/80"
+                >
+                    <option value="all">{locale === "ja" ? "すべて" : "All"}</option>
+                    <option value="today">{messages.todayMeetings}</option>
+                    <option value="upcoming">{messages.upcoming}</option>
+                    <option value="past">{messages.past}</option>
+                </select>
+                <button
+                    type="button"
+                    onClick={() => setSortAsc((v) => !v)}
+                    className={MEETINGS_BTN_TOOLBAR}
+                >
+                    {sortAsc
+                        ? locale === "ja"
+                            ? "古い順"
+                            : "Oldest first"
+                        : locale === "ja"
+                          ? "新しい順"
+                          : "Newest first"}
+                </button>
+                <Link
+                    href={`/${product}/settings`}
+                    className={MEETINGS_BTN_TOOLBAR}
+                >
+                    <Settings className="h-3.5 w-3.5" aria-hidden />
+                    {locale === "ja" ? "設定" : "Settings"}
+                </Link>
+            </MeetingsFilterBar>
+
+            <MeetingsDayTimeline
+                title={messages.todayMeetings}
+                tomorrowTitle={locale === "ja" ? "明日" : "Tomorrow"}
+                todayEntries={timelineToday}
+                tomorrowEntries={timelineTomorrow}
+                emptyMessage={
+                    locale === "ja"
+                        ? "今日の予定はありません。即時会議を開始するか、録音をアップロードしてください。"
+                        : "No meetings scheduled today. Start an instant meeting or upload a recording."
+                }
+                emptyCta={
                     <>
-                    <div className="mb-4">
                         <button
                             type="button"
-                            onClick={() => {
-                                setSelected(adhocEvent);
-                                onSelect?.(adhocEvent);
-                            }}
-                            className={`shinrai-card shinrai-card-interactive mb-3 w-full p-3 text-left text-sm ${
-                                selected?.event_id === ADHOC_MEETING_ID
-                                    ? "border-[var(--accent)]"
-                                    : ""
-                            }`}
+                            className={MEETINGS_BTN_PRIMARY}
+                            onClick={() => requestRecord({ instant: true })}
                         >
-                            <span className="block font-medium">{messages.openAdhocMeeting}</span>
-                            <span className="text-xs text-[var(--color-muted)]">
-                                {messages.adhocMeetingHint}
-                            </span>
+                            {messages.record}
                         </button>
-                    </div>
-                    {groups.map(({ key, label }) => {
-                        const list = events.filter((e) => groupOf(e, now) === key);
-                        if (list.length === 0) return null;
-                        return (
-                            <div key={key} className="mb-4">
-                                <h2 className="mb-1 text-xs font-medium uppercase tracking-wide text-[var(--color-muted)]">
-                                    {label}
-                                </h2>
-                                <ul className="stagger-in space-y-1.5">
-                                    {list.map((ev) => (
-                                        <li key={ev.event_id}>
-                                            <button
-                                                type="button"
-                                                onClick={() => {
-                                                    setSelected(ev);
-                                                    onSelect?.(ev);
-                                                }}
-                                                className={`shinrai-card shinrai-card-interactive w-full p-3 text-left text-sm ${
-                                                    selected?.event_id === ev.event_id
-                                                        ? "border-[var(--accent)]"
-                                                        : ""
-                                                }`}
-                                            >
-                                                <span className="block truncate font-medium">
-                                                    {ev.title}
-                                                </span>
-                                                <span className="tabular text-xs text-[var(--color-muted)]">
-                                                    {fmt(ev.starts_at)}
-                                                    {ev.attendees.length > 0 &&
-                                                        ` · ${ev.attendees.length} ${messages.attendeesCount}`}
-                                                </span>
-                                            </button>
-                                        </li>
-                                    ))}
-                                </ul>
-                            </div>
-                        );
-                    })}
+                        <button
+                            type="button"
+                            className={MEETINGS_BTN_GHOST}
+                            onClick={() => requestUpload()}
+                        >
+                            {messages.uploadAudio}
+                        </button>
                     </>
-                )}
-            </section>
-            <section className="min-w-0 flex-1 lg:min-h-0 lg:overflow-y-auto">
-                {pending.length > 0 && (
-                    <div className="stagger-in mb-4 space-y-3">
-                        {pending.map((d) => (
-                            <ApprovalCard
-                                key={d.draft_id}
-                                draft={{
-                                    draft_id: d.draft_id,
-                                    action_kind: d.action_kind as never,
-                                    title: d.title,
-                                    summary: d.summary,
-                                    expires_at: d.expires_at,
-                                }}
-                                onResolved={() => void refresh()}
-                            />
-                        ))}
-                    </div>
-                )}
-                {!selected ? (
-                    <p className="text-sm text-[var(--color-muted)]">{messages.pickMeeting}</p>
-                ) : (
-                    <article className="shinrai-card space-y-3 p-5">
-                        <h2 className="font-display text-xl font-semibold">{selected.title}</h2>
-                        <p className="tabular text-sm text-[var(--color-muted)]">
-                            {fmt(selected.starts_at)} – {fmt(selected.ends_at)}
+                }
+            />
+
+            {pending.length > 0 && (
+                <section className="mb-8 space-y-3" aria-label={messages.pendingApproval}>
+                    {pending.map((d) => (
+                        <ApprovalCard
+                            key={d.draft_id}
+                            draft={{
+                                draft_id: d.draft_id,
+                                action_kind: d.action_kind as never,
+                                title: d.title,
+                                summary: d.summary,
+                                expires_at: d.expires_at,
+                            }}
+                            onResolved={() => void refresh()}
+                        />
+                    ))}
+                </section>
+            )}
+
+            <section
+                id="meeting-workspace"
+                className="mb-6 rounded-xl border border-slate-200/70 bg-white p-4 shadow-sm transition duration-200 hover:border-indigo-200/60 hover:shadow-md"
+                aria-label={locale === "ja" ? "会議ワークスペース" : "Meeting workspace"}
+            >
+                <div className="mb-4 flex flex-wrap items-start justify-between gap-2 border-b border-slate-100 pb-3">
+                    <div className="min-w-0">
+                        <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                            {locale === "ja" ? "ワークスペース" : "Workspace"}
                         </p>
-                        {selected.attendees.length > 0 && (
-                            <p className="text-sm">
-                                <span className="text-[var(--color-muted)]">
-                                    {messages.attendeesCount}:
-                                </span>{" "}
-                                {selected.attendees.join(", ")}
+                        <h2 className="mt-0.5 font-serif text-xl text-slate-900">
+                            {selected?.title ?? messages.pickMeeting}
+                        </h2>
+                        {selected && (
+                            <p className="mt-0.5 text-xs text-slate-500 md:text-sm">
+                                {fmtDate(selected.starts_at)} – {fmtTime(selected.ends_at)}
+                                {selected.attendees.length > 0 &&
+                                    ` · ${selected.attendees.join(", ")}`}
                             </p>
                         )}
-                        {selected.description && (
-                            <p className="text-sm whitespace-pre-wrap">{selected.description}</p>
-                        )}
-                        <WorkflowRail
+                    </div>
+                    {selected && (
+                        <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-600">
+                            {durationLabel(selected.starts_at, selected.ends_at, locale)}
+                        </span>
+                    )}
+                </div>
+
+                {!selected ? (
+                    <MeetingsEmptyWorkspace
+                        message={messages.pickMeeting}
+                        primaryAction={
+                            <button
+                                type="button"
+                                className={MEETINGS_BTN_PRIMARY}
+                                onClick={() => requestRecord({ instant: true })}
+                            >
+                                {messages.openAdhocMeeting}
+                            </button>
+                        }
+                        secondaryAction={
+                            <button
+                                type="button"
+                                className={MEETINGS_BTN_GHOST}
+                                onClick={() => requestUpload()}
+                            >
+                                {messages.uploadAudio}
+                            </button>
+                        }
+                    />
+                ) : (
+                    <>
+                        <MeetingsWorkflowPipeline
                             title={locale === "ja" ? "会議ワークフロー" : "Meeting workflow"}
-                            steps={[
-                                {
-                                    label: locale === "ja" ? "予定/ワークスペース" : "Workspace",
-                                    detail:
-                                        selected.event_id === ADHOC_MEETING_ID
-                                            ? messages.adhocMeetingHint
-                                            : selected.title,
-                                },
-                                {
-                                    label: messages.recordings,
-                                    detail:
-                                        filesForMeeting(allFiles, selected.event_id, "recording").length > 0
-                                            ? `${filesForMeeting(allFiles, selected.event_id, "recording").length} ${messages.recordings.toLowerCase()}`
-                                            : messages.uploadAudio,
-                                    state:
-                                        filesForMeeting(allFiles, selected.event_id, "recording").some((f) => {
-                                            try {
-                                                return JSON.parse(f.meta).status === "failed";
-                                            } catch {
-                                                return false;
-                                            }
-                                        })
-                                            ? "attention"
-                                            : filesForMeeting(allFiles, selected.event_id, "recording").length > 0
-                                              ? "ready"
-                                              : "waiting",
-                                },
-                                {
-                                    label: messages.transcript,
-                                    detail:
-                                        filesForMeeting(allFiles, selected.event_id, "transcript").length > 0
-                                            ? locale === "ja"
-                                                ? "Brainへ索引済み"
-                                                : "Indexed into Brain"
-                                            : messages.transcribing,
-                                    state:
-                                        filesForMeeting(allFiles, selected.event_id, "transcript").length > 0
-                                            ? "ready"
-                                            : "waiting",
-                                },
-                                {
-                                    label: messages.minutesPreview,
-                                    detail:
-                                        pending.filter((d) => {
-                                            try {
-                                                const m = JSON.parse(d.meta || "{}") as { meeting_id?: string };
-                                                return m.meeting_id === selected.event_id;
-                                            } catch {
-                                                return d.summary.includes(selected.event_id);
-                                            }
-                                        }).length > 0
-                                            ? messages.pendingApproval
-                                            : messages.generateMinutes,
-                                    state:
-                                        pending.some((d) => {
-                                            try {
-                                                const m = JSON.parse(d.meta || "{}") as { meeting_id?: string };
-                                                return m.meeting_id === selected.event_id;
-                                            } catch {
-                                                return d.summary.includes(selected.event_id);
-                                            }
-                                        })
-                                            ? "attention"
-                                            : filesForMeeting(allFiles, selected.event_id, "transcript").length > 0
-                                              ? "ready"
-                                              : "waiting",
-                                },
-                                {
-                                    label: messages.minutes,
-                                    detail:
-                                        minutesFor(minutes, selected.event_id).length > 0
-                                            ? locale === "ja"
-                                                ? "Files / Meetings に保存済み"
-                                                : "Saved in Files and Meetings"
-                                            : messages.noMinutes,
-                                    state:
-                                        minutesFor(minutes, selected.event_id).length > 0 ? "ready" : "waiting",
-                                },
-                            ]}
+                            steps={workflowSteps}
                         />
-                        <MeetingAudio
-                            meetingId={selected.event_id}
-                            meetingTitle={selected.title}
-                            files={allFiles}
-                            onChanged={() => void refresh()}
-                        />
-                        <div>
-                            <h3 className="font-display mb-1 text-base font-semibold">
-                                {messages.minutes}
-                            </h3>
-                            {minutesFor(minutes, selected.event_id).length === 0 ? (
-                                <p className="text-sm text-[var(--color-muted)]">
-                                    {messages.noMinutes}
-                                </p>
-                            ) : (
-                                minutesFor(minutes, selected.event_id).map((m) => {
-                                    let md = "";
-                                    try {
-                                        md = (JSON.parse(m.meta) as { minutes_md?: string })
-                                            .minutes_md ?? "";
-                                    } catch {
-                                        md = "";
-                                    }
-                                    return (
-                                        <div
-                                            key={m.file_id}
-                                            className="mt-2 rounded-lg border border-[var(--line)] p-3 text-sm"
-                                        >
-                                            {md ? (
-                                                <Markdown
-                                                    content={md}
-                                                    citations={[]}
-                                                    activeRef={null}
-                                                    onCitationClick={() => undefined}
-                                                />
-                                            ) : (
-                                                m.name
-                                            )}
-                                        </div>
-                                    );
-                                })
-                            )}
-                        </div>
-                    </article>
+
+                        {(recordingLive ||
+                            filesForMeeting(allFiles, selected.event_id, "recording").some(
+                                (f) => metaOf(f).status === "transcribing",
+                            ) ||
+                            filesForMeeting(allFiles, selected.event_id, "transcript").length === 0) && (
+                            <MeetingsAiPipeline
+                                title={locale === "ja" ? "AI 処理状況" : "AI processing status"}
+                                stages={aiStages}
+                            />
+                        )}
+                    </>
                 )}
+
+                <MeetingAudio
+                    ref={audioRef}
+                    meetingId={captureMeeting.event_id}
+                    meetingTitle={captureMeeting.title}
+                    files={allFiles}
+                    onChanged={syncFromBackend}
+                    onRecordingChange={setRecordingLive}
+                    onRecordingStateChange={setRecordingUi}
+                    pendingAction={pendingAudioAction}
+                    onPendingActionHandled={() => setPendingAudioAction(null)}
+                    suppressLiveBanner={recordingUi.active}
+                    scrollLabel={
+                        locale === "ja" ? "会議ファイルと議事録" : "Meeting files and minutes"
+                    }
+                    extraScrollContent={
+                        selected ? (
+                            <>
+                                {selectedMinutesMd && (
+                                    <MeetingsSummaryCard
+                                        title={selected.title}
+                                        markdown={selectedMinutesMd}
+                                        locale={locale}
+                                    />
+                                )}
+                                <div>
+                                    <h3 className="mb-2 font-display text-sm font-semibold text-slate-900">
+                                        {messages.minutes}
+                                    </h3>
+                                    {minutesFor(minutes, selected.event_id).length === 0 ? (
+                                        <p className="text-xs text-slate-500">{messages.noMinutes}</p>
+                                    ) : (
+                                        minutesFor(minutes, selected.event_id).map((m) => {
+                                            let md = "";
+                                            try {
+                                                md =
+                                                    (JSON.parse(m.meta) as { minutes_md?: string })
+                                                        .minutes_md ?? "";
+                                            } catch {
+                                                md = "";
+                                            }
+                                            return (
+                                                <div
+                                                    key={m.file_id}
+                                                    className={`mt-2 rounded-lg border border-slate-200 bg-white p-3 text-sm ${MEETINGS_CARD_HOVER}`}
+                                                >
+                                                    {md ? (
+                                                        <Markdown
+                                                            content={md}
+                                                            citations={[]}
+                                                            activeRef={null}
+                                                            onCitationClick={() => undefined}
+                                                        />
+                                                    ) : (
+                                                        m.name
+                                                    )}
+                                                </div>
+                                            );
+                                        })
+                                    )}
+                                </div>
+                            </>
+                        ) : undefined
+                    }
+                />
             </section>
+
+            <section className="mb-6 rounded-xl border border-slate-200/70 bg-white shadow-sm">
+                <div className="flex items-center justify-between border-b border-slate-100 px-4 py-2.5">
+                    <h2 className="text-sm font-semibold text-slate-800">
+                        {locale === "ja" ? "過去の会議" : "Past meetings"}
+                    </h2>
+                    <span className="text-xs text-slate-400">{filteredPast.length}</span>
+                </div>
+                <ul className="max-h-[min(20rem,40vh)] divide-y divide-slate-100 overflow-y-auto px-3 [scrollbar-gutter:stable]">
+                    {filteredPast.length === 0 ? (
+                        <li className="py-10 text-center text-sm text-slate-500">{messages.noMeetings}</li>
+                    ) : (
+                        filteredPast.slice(0, 12).map((ev) => {
+                            const hasMins = minutesFor(minutes, ev.event_id).length > 0;
+                            const hasPending = pending.some((d) => {
+                                try {
+                                    return JSON.parse(d.meta || "{}").meeting_id === ev.event_id;
+                                } catch {
+                                    return false;
+                                }
+                            });
+                            return (
+                                <MeetingsPastRow
+                                    key={ev.event_id}
+                                    title={ev.title}
+                                    when={fmtDate(ev.starts_at)}
+                                    duration={durationLabel(ev.starts_at, ev.ends_at, locale)}
+                                    attendees={ev.attendees.length}
+                                    summaryAvailable={hasMins}
+                                    statusLabel={
+                                        hasPending
+                                            ? messages.pendingApproval
+                                            : hasMins
+                                              ? messages.minutes
+                                              : messages.transcript
+                                    }
+                                    statusTone={hasPending ? "warn" : hasMins ? "success" : "neutral"}
+                                    onOpen={() => pickMeeting(ev)}
+                                    openLabel={locale === "ja" ? "開く" : "Open"}
+                                />
+                            );
+                        })
+                    )}
+                </ul>
+            </section>
+
+            <MeetingsActivityFeed
+                title={locale === "ja" ? "最近のアクティビティ" : "Recent activity"}
+                groups={activityGroups}
+            />
         </div>
     );
 }
