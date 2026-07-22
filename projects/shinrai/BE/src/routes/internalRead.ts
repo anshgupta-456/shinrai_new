@@ -18,10 +18,9 @@
  */
 import { timingSafeEqual } from "node:crypto";
 import { Router, type NextFunction, type Request, type Response } from "express";
-import { calendarRowToSummary } from "../lib/calendarEventApi.ts";
+import { getDb } from "../db/shinraiDb.ts";
 import { openNs } from "../lib/nsDb.ts";
 import type { Product } from "../lib/product.ts";
-import type { InboxMessageRow } from "../types/shinraiDb.d.ts";
 
 const BODY_CAP = 4000;
 
@@ -59,7 +58,7 @@ function requireServiceNs(req: Request, res: Response, next: NextFunction): void
     }
     const tenant = req.header("x-shinrai-tenant") ?? "";
     const product = req.header("x-shinrai-product") ?? "";
-    if (!tenant || (product !== "corporate" && product !== "education")) {
+    if (!tenant || (product !== "corporate" && product !== "education" && product !== "factory")) {
         res.status(422).json({ error: "tenant/product headers required" });
         return;
     }
@@ -93,7 +92,7 @@ export function internalReadRouter(): Router {
             res.status(404).json({ error: "not_found" });
             return;
         }
-        const messages = h.listThreadMessages(req.params.id).map((m: InboxMessageRow) => ({
+        const messages = h.listThreadMessages(req.params.id).map((m) => ({
             ...m,
             body_text: cap(m.body_text),
         }));
@@ -109,7 +108,7 @@ export function internalReadRouter(): Router {
         const limit = Math.min(Math.max(Number(req.query.limit) || 10, 1), 25);
         const messages = handleOf(res)
             .searchInboxMessages(q, limit)
-            .map((m: InboxMessageRow) => ({ ...m, body_text: cap(m.body_text) }));
+            .map((m) => ({ ...m, body_text: cap(m.body_text) }));
         res.json({ messages });
     });
 
@@ -120,11 +119,7 @@ export function internalReadRouter(): Router {
             res.status(422).json({ error: "from/to required (ISO-8601)" });
             return;
         }
-        res.json({
-            events: handleOf(res)
-                .listCalendarEvents(from, to)
-                .map(calendarRowToSummary),
-        });
+        res.json({ events: handleOf(res).listCalendarEvents(from, to) });
     });
 
     return router;

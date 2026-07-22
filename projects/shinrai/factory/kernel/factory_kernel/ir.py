@@ -304,27 +304,6 @@ def _scrub_invalid_geometry(data: dict) -> tuple[dict, list[ClarifyItem]]:
         clean_features.append(f)
     out["features"] = clean_features
 
-    clean_ops: list[dict] = []
-    for op in out.get("ops") or []:
-        if not isinstance(op, dict):
-            continue
-        if op.get("kind") == "extrude":
-            try:
-                height = float(op.get("height") or 0)
-            except (TypeError, ValueError):
-                height = 0.0
-            if height <= 0:
-                extra.append(
-                    ClarifyItem(
-                        code="material_thickness",
-                        message_en="Extrude height (thickness) missing or invalid — enter a positive thickness.",
-                        message_ja="板厚（押し出し高さ）が未設定または不正です — 正の値を入力してください。",
-                    )
-                )
-                continue
-        clean_ops.append(op)
-    out["ops"] = clean_ops
-
     clean_dims: list[dict] = []
     for dim in out.get("dimensions") or []:
         if not isinstance(dim, dict):

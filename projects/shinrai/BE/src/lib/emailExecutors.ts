@@ -31,12 +31,11 @@ import { openNs } from "../lib/nsDb.ts";
 import { decryptSecret } from "./google/tokenStore.ts";
 import { smtpSendNew, smtpSendReply } from "./imap/smtpSend.ts";
 import { ExecutorPrecondition } from "./actionExecutors.ts";
-import type { Product } from "./product.ts";
 
 type Provider = "google" | "imap";
 
 /** Decide which connected provider sends for this landing's namespace. */
-function resolveProvider(tenantId: string, product: Product): Provider | null {
+function resolveProvider(tenantId: string, product: "corporate" | "education" | "factory"): Provider | null {
     const h = openNs(tenantId, product);
     if (h.getGoogleAccount()) return "google"; // back-compat precedence
     if (h.getImapAccount()) return "imap";

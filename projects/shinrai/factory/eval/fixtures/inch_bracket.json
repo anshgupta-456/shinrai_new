@@ -1,0 +1,11 @@
+{
+  "units": "in",
+  "view": "front",
+  "entities": [
+    {"kind": "rect", "id": "r1", "corner": [0, 0], "width": 4, "height": 2}
+  ],
+  "_expected": {
+    "scad_contains": ["units: in", "width_r1 = 4"]
+  },
+  "ops": [{"kind": "extrude", "profile": "r1", "height": 0.5}]
+}

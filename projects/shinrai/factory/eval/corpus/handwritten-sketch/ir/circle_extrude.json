@@ -1,0 +1,22 @@
+{
+  "units": "mm",
+  "view": "top",
+  "entities": [
+    {
+      "kind": "circle",
+      "id": "c1",
+      "center": [
+        0,
+        0
+      ],
+      "diameter": 40
+    }
+  ],
+  "ops": [
+    {
+      "kind": "extrude",
+      "profile": "c1",
+      "height": 10
+    }
+  ]
+}

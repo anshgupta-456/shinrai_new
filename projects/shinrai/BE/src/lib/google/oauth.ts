@@ -10,17 +10,6 @@ export interface OAuthState {
     product: string;
     nonce: string;
     exp: number;
-    /** Product-scoped FE path to return after consent (e.g. /corporate/calendar). */
-    return_to?: string;
-}
-
-/** Allow only same-origin relative paths — blocks open redirects. */
-export function sanitizeReturnTo(raw: unknown): string | undefined {
-    if (typeof raw !== "string") return undefined;
-    const path = raw.trim();
-    if (!path.startsWith("/") || path.startsWith("//")) return undefined;
-    if (path.includes("\\") || path.includes("\0") || path.includes("://")) return undefined;
-    return path.slice(0, 512);
 }
 
 function stateSecret(): string {

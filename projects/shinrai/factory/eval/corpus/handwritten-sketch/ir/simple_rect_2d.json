@@ -1,0 +1,17 @@
+{
+  "units": "mm",
+  "view": "front",
+  "entities": [
+    {
+      "kind": "rect",
+      "id": "r1",
+      "corner": [
+        0,
+        0
+      ],
+      "width": 50,
+      "height": 30
+    }
+  ],
+  "ops": []
+}

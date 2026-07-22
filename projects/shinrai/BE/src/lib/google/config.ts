@@ -20,16 +20,6 @@ export const GOOGLE_REDIRECT_URI_API =
 export const GOOGLE_REDIRECT_URI_FE =
     "https://shinrai.shristyverse.com/agent/oauth/google/callback";
 
-export function apiPublicOrigin(): string {
-    const explicit = process.env.SHINRAI_API_PUBLIC_ORIGIN?.replace(/\/$/, "");
-    if (explicit) return explicit;
-    if (process.env.NODE_ENV === "production") {
-        return GOOGLE_REDIRECT_URI_API.replace(/\/agent\/oauth\/google\/callback$/, "");
-    }
-    const port = Number(process.env.PORT) || 3001;
-    return `http://127.0.0.1:${port}`;
-}
-
 export function googleOAuthConfig(): {
     clientId: string;
     clientSecret: string;
@@ -37,10 +27,8 @@ export function googleOAuthConfig(): {
 } {
     const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
     const clientSecret = process.env.GOOGLE_OAUTH_CLIENT_SECRET;
-    const redirectUri =
-        process.env.GOOGLE_OAUTH_REDIRECT_URI?.trim() ||
-        `${apiPublicOrigin()}/agent/oauth/google/callback`;
-    if (!clientId || !clientSecret) {
+    const redirectUri = process.env.GOOGLE_OAUTH_REDIRECT_URI;
+    if (!clientId || !clientSecret || !redirectUri) {
         throw new Error("Google OAuth not configured (GOOGLE_OAUTH_* env vars)");
     }
     return { clientId, clientSecret, redirectUri };
@@ -54,7 +42,9 @@ export function feOrigin(): string {
 export function recommendedRedirectUris(): string[] {
     const active = process.env.GOOGLE_OAUTH_REDIRECT_URI;
     const fe = feOrigin().replace(/\/$/, "");
-    const api = apiPublicOrigin();
+    const api =
+        process.env.SHINRAI_API_PUBLIC_ORIGIN?.replace(/\/$/, "") ||
+        "https://shinrai-api.shristyverse.com";
     const candidates = [
         active,
         GOOGLE_REDIRECT_URI_API,
@@ -75,8 +65,10 @@ export function googleOAuthSetupHint(): {
     configured: boolean;
 } {
     const clientId = process.env.GOOGLE_OAUTH_CLIENT_ID;
-    const redirectUri = process.env.GOOGLE_OAUTH_REDIRECT_URI ?? `${apiPublicOrigin()}/agent/oauth/google/callback`;
-    const configured = Boolean(clientId && process.env.GOOGLE_OAUTH_CLIENT_SECRET && redirectUri);
+    const redirectUri = process.env.GOOGLE_OAUTH_REDIRECT_URI ?? null;
+    const configured = Boolean(
+        clientId && process.env.GOOGLE_OAUTH_CLIENT_SECRET && redirectUri,
+    );
     const alternate =
         redirectUri === GOOGLE_REDIRECT_URI_API
             ? GOOGLE_REDIRECT_URI_FE

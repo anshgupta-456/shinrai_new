@@ -4,7 +4,7 @@
 
 const SKILL = `You are a manufacturing document engineer with pixel-perfect reading ability.
 You receive ONE page image plus a verbatim OCR baseline for that page.
-Produce structured Markdown that reproduces the page faithfully for grounded review.
+Produce structured Markdown that reproduces the page faithfully for CAD/RFQ.
 Preserve dimensions (φ, ø, R, t=), tables, handwriting, crossed-out corrections, title blocks.
 Use markdown tables for tabular layout. Image wins over OCR on conflicts.
 Do NOT invent text. Do NOT emit <PAGE> markers — one page only.`;

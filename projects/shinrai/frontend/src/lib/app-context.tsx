@@ -4,12 +4,6 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { resetAuthBlock, setUnauthorizedHandler } from "./coreClient";
 import { catalogs, type Locale, type Messages, type Product } from "./i18n";
 import { isJwtExpired } from "./sessionAuth";
-import {
-    applyTextScale,
-    clampTextScaleLevel,
-    DEFAULT_TEXT_SCALE_LEVEL,
-    type TextScaleLevel,
-} from "./text-scale";
 
 export type ThemeMode = "light" | "dark" | "system";
 
@@ -23,15 +17,10 @@ interface SessionState {
 
 const SESSION_STORAGE_KEY = "shinrai.session";
 const PREFS_STORAGE_KEY = "shinrai.prefs";
-export type StoredPrefs = Pick<SessionState, "locale" | "theme" | "product"> & {
-    textScale: TextScaleLevel;
-};
-
-const DEFAULT_PREFS: StoredPrefs = {
+const DEFAULT_PREFS: Pick<SessionState, "locale" | "theme" | "product"> = {
     locale: "en",
     theme: "system",
     product: "corporate",
-    textScale: DEFAULT_TEXT_SCALE_LEVEL,
 };
 
 interface AppContextValue {
@@ -43,10 +32,6 @@ interface AppContextValue {
     setTheme: (t: ThemeMode) => void;
     product: Product;
     setProduct: (p: Product) => void;
-    textScale: TextScaleLevel;
-    increaseTextScale: () => void;
-    decreaseTextScale: () => void;
-    resetTextScale: () => void;
     messages: Messages;
 }
 
@@ -70,12 +55,12 @@ function readSession(): SessionState | null {
     }
 }
 
-function readPrefs(): StoredPrefs | null {
+function readPrefs(): Pick<SessionState, "locale" | "theme" | "product"> | null {
     if (typeof window === "undefined") return null;
     try {
         const raw = localStorage.getItem(PREFS_STORAGE_KEY);
         if (!raw) return null;
-        const parsed = JSON.parse(raw) as Partial<StoredPrefs>;
+        const parsed = JSON.parse(raw) as Partial<SessionState>;
         return {
             locale: parsed.locale === "ja" ? "ja" : "en",
             theme:
@@ -88,22 +73,16 @@ function readPrefs(): StoredPrefs | null {
                     : parsed.product === "factory"
                       ? "factory"
                       : "corporate",
-            textScale: clampTextScaleLevel(parsed.textScale),
         };
     } catch {
         return null;
     }
 }
 
-function writePrefs(s: StoredPrefs): void {
+function writePrefs(s: Pick<SessionState, "locale" | "theme" | "product">): void {
     localStorage.setItem(
         PREFS_STORAGE_KEY,
-        JSON.stringify({
-            locale: s.locale,
-            theme: s.theme,
-            product: s.product,
-            textScale: s.textScale,
-        }),
+        JSON.stringify({ locale: s.locale, theme: s.theme, product: s.product }),
     );
 }
 
@@ -117,17 +96,20 @@ function applyTheme(mode: ThemeMode) {
 
 export function AppProvider({ children }: { children: ReactNode }) {
     const [session, setSessionState] = useState<SessionState | null>(null);
-    const [prefs, setPrefs] = useState<StoredPrefs>(DEFAULT_PREFS);
+    const [prefs, setPrefs] = useState<Pick<SessionState, "locale" | "theme" | "product">>(DEFAULT_PREFS);
     const [hydrated, setHydrated] = useState(false);
 
     useEffect(() => {
         const s = readSession();
-        const storedPrefs = readPrefs() ?? DEFAULT_PREFS;
+        const storedPrefs = s ?? readPrefs() ?? DEFAULT_PREFS;
         setSessionState(s);
         setPrefs(storedPrefs);
-        applyTheme(storedPrefs.theme ?? "system");
-        applyTextScale(storedPrefs.textScale);
-        resetAuthBlock();
+        if (storedPrefs) {
+            applyTheme(storedPrefs.theme ?? "system");
+            resetAuthBlock();
+        } else {
+            applyTheme("system");
+        }
         setHydrated(true);
     }, []);
 
@@ -152,9 +134,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setSessionState(s);
         if (s) {
             sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(s));
-            const next = { ...prefs, locale: s.locale, theme: s.theme, product: s.product };
-            setPrefs(next);
-            writePrefs(next);
+            setPrefs({ locale: s.locale, theme: s.theme, product: s.product });
+            writePrefs(s);
             applyTheme(s.theme ?? "system");
             resetAuthBlock();
         } else {
@@ -165,7 +146,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const locale = session?.locale ?? prefs.locale;
     const theme = session?.theme ?? prefs.theme;
     const product = session?.product ?? prefs.product;
-    const textScale = prefs.textScale;
 
     // <html lang> must track the locale: JA typography (:lang(ja) rules),
     // UA font selection, and screen-reader language all depend on it.
@@ -204,18 +184,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         writePrefs(next);
     };
 
-    const setTextScaleLevel = (level: TextScaleLevel) => {
-        const nextLevel = clampTextScaleLevel(level);
-        applyTextScale(nextLevel);
-        const next = { ...prefs, textScale: nextLevel };
-        setPrefs(next);
-        writePrefs(next);
-    };
-
-    const increaseTextScale = () => setTextScaleLevel((textScale + 1) as TextScaleLevel);
-    const decreaseTextScale = () => setTextScaleLevel((textScale - 1) as TextScaleLevel);
-    const resetTextScale = () => setTextScaleLevel(DEFAULT_TEXT_SCALE_LEVEL);
-
     const value = useMemo<AppContextValue>(
         () => ({
             session,
@@ -226,13 +194,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
             setTheme,
             product,
             setProduct,
-            textScale,
-            increaseTextScale,
-            decreaseTextScale,
-            resetTextScale,
             messages: catalogs[locale],
         }),
-        [session, locale, theme, product, textScale, prefs],
+        [session, locale, theme, product, prefs],
     );
 
     if (!hydrated) {

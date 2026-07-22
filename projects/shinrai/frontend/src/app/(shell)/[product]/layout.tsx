@@ -6,7 +6,7 @@ import { productPath, redirectProductForPath, pathSegment, slugToProduct } from 
 import { useParams, usePathname, useRouter } from "next/navigation";
 import { useEffect } from "react";
 
-/** URL is the product SKU boundary: `/corporate/*` versus `/education/*`. */
+/** URL is the product SKU boundary: `/corporate/*` vs `/education/*` vs `/factory/*`. */
 export default function ProductLayout({ children }: { children: React.ReactNode }) {
     const params = useParams();
     const pathname = usePathname();

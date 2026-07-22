@@ -76,9 +76,9 @@ function installFetch(responses: Array<() => Promise<Response> | Response>): {
     let i = 0;
     globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
         calls.push({ url: String(url), init: init ?? {} });
-        const responseFactory = responses[i++];
-        if (!responseFactory) throw new Error("fetch called more times than queued responses");
-        return await responseFactory();
+        const factory = responses[i++];
+        if (!factory) throw new Error("fetch called more times than queued responses");
+        return await factory();
     }) as FetchFn;
     return { calls };
 }

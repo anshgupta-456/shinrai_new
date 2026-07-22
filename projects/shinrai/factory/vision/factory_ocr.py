@@ -1,0 +1,456 @@
+"""OCR lane helpers for the Factory Fugu pipeline.
+
+Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+"""
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from factory_kernel.document_context import form_without_drawing_geometry, parse_document_context
+from factory_kernel.merge import parse_ocr_dimensions
+from factory_kernel.verify import _expected_feature_count, _count_labeled_parts, _SHEET_METAL_KEYWORDS
+
+DEFAULT_INGEST_URL = os.environ.get("FACTORY_INGEST_URL", "http://127.0.0.1:8209")
+INGEST_TIMEOUT = float(os.environ.get("FACTORY_INGEST_TIMEOUT", "120"))
+UNLIMITED_OCR_URL = os.environ.get(
+    "FACTORY_UNLIMITED_OCR_URL", os.environ.get("SHINRAI_UNLIMITED_OCR_URL", "")
+).strip().rstrip("/")
+UNLIMITED_OCR_TIMEOUT = float(os.environ.get("FACTORY_UNLIMITED_OCR_TIMEOUT", "180"))
+QWEN9B_DOC_URL = os.environ.get(
+    "FACTORY_QWEN9B_DOC_URL", os.environ.get("SHINRAI_QWEN9B_DOC_URL", "")
+).strip().rstrip("/")
+QWEN9B_DOC_TIMEOUT = float(os.environ.get("FACTORY_QWEN9B_DOC_TIMEOUT", "300"))
+DOC_LANE = os.environ.get("FACTORY_DOC_LANE", "pixelrag").strip().lower()
+_PAGE_MARKER = re.compile(r"<PAGE>\s*", re.IGNORECASE)
+
+
+def ocr_source_path(image_path: Path, vision_images: list[Path] | None) -> Path:
+    # Full PDF for OCR (all pages); per-page PNGs are vision-only.
+    if image_path.suffix.lower() == ".pdf":
+        return image_path
+    if vision_images:
+        return vision_images[0]
+    return image_path
+
+
+def markdown_page_count(markdown: str) -> int:
+    """Count page sections emitted by the document lanes.
+
+    PixelRAG joins pages with markers while Unlimited-OCR may prefix every page
+    with one. Both forms must produce the same count before task planning.
+    """
+    text = (markdown or "").strip()
+    if not text:
+        return 0
+    markers = list(_PAGE_MARKER.finditer(text))
+    if not markers:
+        return 1
+    return len(markers) if markers[0].start() == 0 else len(markers) + 1
+
+
+async def unlimited_ocr_markdown(image_path: Path) -> str | None:
+    if not UNLIMITED_OCR_URL:
+        return None
+    data = image_path.read_bytes()
+    files = {"file": (image_path.name, data, "application/octet-stream")}
+    try:
+        async with httpx.AsyncClient(timeout=UNLIMITED_OCR_TIMEOUT) as client:
+            resp = await client.post(
+                f"{UNLIMITED_OCR_URL}/v1/parse",
+                params={"filename": image_path.name},
+                files=files,
+            )
+            if resp.status_code >= 400:
+                return None
+            md = str(resp.json().get("markdown") or "").strip()
+            return md or None
+    except Exception:
+        return None
+
+
+async def qwen9b_doc_markdown(image_path: Path, *, vision_pages: list[Path] | None = None) -> str | None:
+    """Fast-tier VLM markdown (Qwen3.5-9B). Prefers rendered page PNGs for PDFs."""
+    if not QWEN9B_DOC_URL:
+        return None
+    from doc_vision_markdown import doc_to_markdown
+
+    paths = vision_pages if vision_pages else [image_path]
+    base = QWEN9B_DOC_URL if QWEN9B_DOC_URL.endswith("/v1") else f"{QWEN9B_DOC_URL}/v1"
+    try:
+        return await doc_to_markdown(paths, doc_url=base)
+    except Exception:
+        return None
+
+
+async def pixelrag_doc_markdown_lane(
+    image_path: Path,
+    *,
+    vision_pages: list[Path] | None = None,
+) -> tuple[str | None, str, dict[str, Any]]:
+    """PixelRAG lane: Unlimited-OCR baseline + per-page Qwen9B pixel fusion."""
+    from pixelrag_doc import pixelrag_doc_markdown
+
+    md, meta = await pixelrag_doc_markdown(image_path, vision_pages=vision_pages)
+    if md:
+        lane = str(meta.get("lane") or "pixelrag")
+        if meta.get("fallback") == "unlimited-ocr-only":
+            return md, "unlimited-ocr", meta
+        return md, lane, meta
+    return None, "", {}
+
+
+async def hybrid_doc_markdown(
+    image_path: Path,
+    *,
+    vision_pages: list[Path] | None = None,
+) -> tuple[str | None, str]:
+    """Return (markdown, lane).
+
+    FACTORY_DOC_LANE:
+      pixelrag (default) — UOCR baseline + per-page Qwen9B fusion
+      qwen9b           — single-call VLM markdown
+      unlimited-ocr    — verbatim OCR only
+      hybrid           — qwen9b then unlimited-ocr (legacy)
+    """
+    lane = DOC_LANE
+    if lane == "pixelrag":
+        md, used, _px_meta = await pixelrag_doc_markdown_lane(image_path, vision_pages=vision_pages)
+        if md:
+            return md, used
+        md = await qwen9b_doc_markdown(image_path, vision_pages=vision_pages)
+        if md:
+            return md, "qwen9b"
+        md = await unlimited_ocr_markdown(image_path)
+        if md:
+            return md, "unlimited-ocr"
+        return None, ""
+    if lane == "qwen9b":
+        md = await qwen9b_doc_markdown(image_path, vision_pages=vision_pages)
+        if md:
+            return md, "qwen9b"
+        md = await unlimited_ocr_markdown(image_path)
+        if md:
+            return md, "unlimited-ocr"
+        return None, ""
+    if lane == "unlimited-ocr":
+        md = await unlimited_ocr_markdown(image_path)
+        if md:
+            return md, "unlimited-ocr"
+        return None, ""
+    # legacy hybrid
+    md = await qwen9b_doc_markdown(image_path, vision_pages=vision_pages)
+    if md:
+        return md, "qwen9b"
+    md = await unlimited_ocr_markdown(image_path)
+    if md:
+        return md, "unlimited-ocr"
+    return None, ""
+
+
+async def ingest_sketch(
+    image_path: Path,
+    *,
+    tenant_id: str,
+    product: str,
+    ingest_url: str | None = None,
+) -> dict[str, Any]:
+    url = (ingest_url or DEFAULT_INGEST_URL).rstrip("/") + "/ingest"
+    data = image_path.read_bytes()
+    files = {"file": (image_path.name, data, "application/octet-stream")}
+    form = {"tenant_id": tenant_id, "product": product}
+    async with httpx.AsyncClient(timeout=INGEST_TIMEOUT) as client:
+        resp = await client.post(url, data=form, files=files)
+        resp.raise_for_status()
+        return resp.json()
+
+
+def enrich_payload_with_doc_md(payload: dict[str, Any], markdown: str, lane: str) -> dict[str, Any]:
+    out = dict(payload)
+    chunks = list(out.get("chunks") or [])
+    chunks.insert(
+        0,
+        {
+            "text": markdown,
+            "page_start": 1,
+            "page_end": max(1, markdown_page_count(markdown)),
+            "source": lane,
+        },
+    )
+    out["chunks"] = chunks
+    out.setdefault("metadata", {})
+    if isinstance(out["metadata"], dict):
+        out["metadata"]["doc_markdown_lane"] = lane
+        if lane == "unlimited-ocr":
+            out["metadata"]["unlimited_ocr"] = True
+        elif lane == "qwen9b":
+            out["metadata"]["qwen9b_doc"] = True
+        elif lane == "pixelrag":
+            out["metadata"]["pixelrag_doc"] = True
+    return out
+
+
+def enrich_payload_with_uocr(payload: dict[str, Any], markdown: str) -> dict[str, Any]:
+    return enrich_payload_with_doc_md(payload, markdown, "unlimited-ocr")
+
+
+def ocr_text_from_ingest(ingest_payload: dict[str, Any]) -> str:
+    chunks = ingest_payload.get("chunks") or []
+    parts: list[str] = []
+    for c in chunks:
+        parts.append(str(c.get("content") or c.get("text") or ""))
+    return "\n".join(parts)
+
+
+def order_form_clarify_stub(
+    ingest_payload: dict[str, Any],
+    *,
+    source_path: str = "",
+) -> dict[str, Any]:
+    """Honest clarify when the upload is a form/cover sheet without drawable geometry."""
+    text = ocr_text_from_ingest(ingest_payload)
+    ctx = parse_document_context(text, source_path=source_path)
+    meta = ctx.to_metadata()
+    meta["form_only"] = True
+    if ctx.spec_context():
+        meta["document_context_text"] = ctx.spec_context()
+    return {
+        "units": "mm",
+        "view": "unknown",
+        "entities": [],
+        "features": [],
+        "clarify": [
+            {
+                "code": "form_only_no_drawing",
+                "message_en": (
+                    "This upload looks like a quote or order form without dimensioned geometry. "
+                    "Attach a technical drawing PDF or scan with labeled dimensions."
+                ),
+                "message_ja": (
+                    "見積・発注フォームのみで寸法付き図面が見つかりません。"
+                    "寸法のある技術図面PDFまたはスキャンを添付してください。"
+                ),
+            }
+        ],
+        "metadata": meta,
+    }
+
+
+def attach_document_context(
+    ir_dict: dict[str, Any],
+    ingest_payload: dict[str, Any],
+    *,
+    source_path: str = "",
+) -> dict[str, Any]:
+    ocr_text = ocr_text_from_ingest(ingest_payload)
+    if not ocr_text.strip():
+        return ir_dict
+    ctx = parse_document_context(ocr_text, source_path=source_path)
+    ir_dict.setdefault("metadata", {})
+    if isinstance(ir_dict["metadata"], dict):
+        ir_dict["metadata"].update(ctx.to_metadata())
+        spec = ctx.spec_context()
+        if spec:
+            ir_dict["metadata"]["document_context_text"] = spec
+    return ir_dict
+
+
+_BARE_NUM = re.compile(r"(?<![\d.\-])(\d{2,4}(?:\.\d+)?)(?![\d.])")
+_NOISE_LINE = re.compile(
+    r"(年|月|日|時|分|TEL|FAX|No\.?|〒|\d{3}-\d{4}|数量|個|枚|見積|注文|株式会社|有限会社)",
+    re.IGNORECASE,
+)
+_PLATE_LINEAR_MAX = 800.0
+_PLATE_LINEAR_MIN = 10.0
+_SLOT_KEYWORDS = re.compile(r"長穴|スロット|slot|cutout|開口|抜き|window", re.IGNORECASE)
+
+
+def harvest_plate_dims(text: str) -> list[float]:
+    vals: set[float] = set()
+    for line in (text or "").splitlines():
+        if _NOISE_LINE.search(line):
+            continue
+        for m in _BARE_NUM.finditer(line):
+            try:
+                v = float(m.group(1))
+            except ValueError:
+                continue
+            if _PLATE_LINEAR_MIN <= v <= _PLATE_LINEAR_MAX:
+                vals.add(v)
+    return sorted(vals, reverse=True)
+
+
+def _plausible_plate_pair(linears: list[float], harvested: list[float]) -> tuple[float, float] | None:
+    """Pick the best two plate edges — prefer labeled OCR linears over bare-number harvest."""
+    labeled = sorted(
+        {v for v in linears if _PLATE_LINEAR_MIN <= v <= _PLATE_LINEAR_MAX},
+        reverse=True,
+    )
+    if len(labeled) >= 2:
+        return labeled[0], labeled[1]
+    pool = sorted(
+        {v for v in (labeled + harvested) if _PLATE_LINEAR_MIN <= v <= _PLATE_LINEAR_MAX},
+        reverse=True,
+    )
+    if len(pool) >= 2:
+        return pool[0], pool[1]
+    return None
+
+
+def stamp_complexity_clarify(ir: dict[str, Any], text: str) -> dict[str, Any]:
+    expected = _expected_feature_count(text)
+    produced = len(ir.get("features") or []) + sum(
+        1 for e in ir.get("entities") or [] if e.get("kind") == "circle"
+    )
+    if expected >= 2 and produced + 1 < expected:
+        clarify = list(ir.get("clarify") or [])
+        if not any(isinstance(c, dict) and c.get("code") == "complex_drawing" for c in clarify):
+            clarify.append(
+                {
+                    "code": "complex_drawing",
+                    "message_en": (
+                        f"Drawing calls out ~{expected} holes/features but automatic reading "
+                        f"produced only {produced}. Review and complete the geometry before generating."
+                    ),
+                    "message_ja": (
+                        f"図面には約{expected}個の穴/特徴の指示がありますが、自動読取では{produced}個"
+                        "のみでした。生成前に形状を確認・補完してください。"
+                    ),
+                }
+            )
+        ir["clarify"] = clarify
+    return ir
+
+
+def stamp_drawing_complexity(ir: dict[str, Any], text: str) -> dict[str, Any]:
+    """Stamp hard clarify codes when OCR signals exceed flat-plate kernel capability."""
+    ir = stamp_complexity_clarify(ir, text)
+    clarify = list(ir.get("clarify") or [])
+    codes = {c.get("code") for c in clarify if isinstance(c, dict)}
+
+    entities = ir.get("entities") or []
+    ops = ir.get("ops") or []
+    has_polygon = any(isinstance(e, dict) and e.get("kind") == "polygon" for e in entities)
+    has_bend = any(isinstance(op, dict) and op.get("kind") == "sheet_bend" for op in ops)
+    is_flat = (
+        not has_polygon
+        and not has_bend
+        and not any(isinstance(op, dict) and op.get("kind") == "revolve" for op in ops)
+    )
+
+    if _SHEET_METAL_KEYWORDS.search(text or "") and is_flat and "bend_geometry" not in codes:
+        clarify.append(
+            {
+                "code": "bend_geometry",
+                "message_en": (
+                    "Sheet-metal bends or formed geometry detected in the drawing. "
+                    "Automatic flat-plate CAD cannot represent this part yet — review required."
+                ),
+                "message_ja": (
+                    "図面に曲げ/板金/成形の指示があります。"
+                    "自動平板CADではこの部品を表現できません — 確認が必要です。"
+                ),
+            }
+        )
+    elif has_bend or has_polygon:
+        # Formed solid already present — strip stale bend_geometry from earlier flat pass.
+        clarify = [c for c in clarify if not (isinstance(c, dict) and c.get("code") == "bend_geometry")]
+        codes = {c.get("code") for c in clarify if isinstance(c, dict)}
+
+    if _count_labeled_parts(text or "") >= 2 and len(entities) <= 1 and "multi_part_drawing" not in codes:
+        clarify.append(
+            {
+                "code": "multi_part_drawing",
+                "message_en": (
+                    "Multiple numbered parts appear on this sheet. "
+                    "Choose which part to model before generating CAD."
+                ),
+                "message_ja": (
+                    "この図面には複数の部品番号があります。"
+                    "CAD生成前に対象部品を選んでください。"
+                ),
+            }
+        )
+
+    cutouts = [f for f in (ir.get("features") or []) if isinstance(f, dict) and f.get("kind") == "rect_cutout"]
+    if _SLOT_KEYWORDS.search(text or "") and not cutouts and "complex_drawing" not in codes:
+        clarify.append(
+            {
+                "code": "complex_drawing",
+                "message_en": (
+                    "Drawing shows rectangular slots/cutouts. Confirm cutout positions and sizes before generating."
+                ),
+                "message_ja": (
+                    "図面に角穴/スロット/開口があります。生成前に位置と寸法を確認してください。"
+                ),
+            }
+        )
+
+    ir["clarify"] = clarify
+    return ir
+
+
+def fallback_ir_from_ocr(ingest_payload: dict[str, Any]) -> dict[str, Any] | None:
+    text = ocr_text_from_ingest(ingest_payload)
+    dims = parse_ocr_dimensions(text)
+    if not dims and not harvest_plate_dims(text):
+        return None
+    units = "in" if sum(1 for d in dims if d.unit == "in") > sum(1 for d in dims if d.unit == "mm") else "mm"
+    diameters = sorted(
+        {d.value for d in dims if d.kind == "diameter" and 0.8 <= d.value <= 50.0}
+    )
+    linears = sorted({d.value for d in dims if d.kind == "linear"}, reverse=True)
+    thicknesses = [d.value for d in dims if d.kind == "thickness" and 0.1 <= d.value <= 100.0]
+    harvested = harvest_plate_dims(text)
+    pair = _plausible_plate_pair(linears, harvested)
+    if pair is None:
+        return None
+    width, height = pair
+    ir: dict[str, Any] = {
+        "units": units,
+        "view": "front",
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": width, "height": height}],
+        "dimensions": [
+            {"type": "linear", "id": "ocr_w", "value": width, "target": "plate.w"},
+            {"type": "linear", "id": "ocr_h", "value": height, "target": "plate.h"},
+        ],
+        "features": [],
+        "ops": [],
+        "metadata": {"ocr_text": text[:4000], "vision_degraded": True, "fugu": True},
+    }
+    if diameters:
+        ir["features"].append(
+            {
+                "kind": "hole",
+                "id": "h1",
+                "center": [width / 2, height / 2],
+                "diameter": diameters[0],
+            }
+        )
+    if thicknesses:
+        ir["ops"].append({"kind": "extrude", "profile": "plate", "height": thicknesses[0]})
+    ir.setdefault("clarify", []).append(
+        {
+            "code": "vision_degraded",
+            "message_en": "Automatic vision failed — geometry was inferred from OCR only. Review every dimension before generating.",
+            "message_ja": "ビジョン読取に失敗したため、OCRのみから形状を推定しました。生成前に全寸法を確認してください。",
+        }
+    )
+    return stamp_drawing_complexity(ir, text)
+
+
+def fallback_clarify_stub(ingest_payload: dict[str, Any], vision_errors: list[str]) -> dict[str, Any] | None:
+    text = ocr_text_from_ingest(ingest_payload)
+    if not text.strip():
+        return None
+    ir = fallback_ir_from_ocr(ingest_payload)
+    if ir is None:
+        return None
+    ir.setdefault("metadata", {})
+    if isinstance(ir["metadata"], dict):
+        ir["metadata"]["vision_errors"] = vision_errors[:3]
+    return ir

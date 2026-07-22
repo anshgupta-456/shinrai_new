@@ -17,6 +17,7 @@ import * as gmail from "./gmail.ts";
 import * as gcal from "./calendar.ts";
 import { triageInboxOnce } from "./triage.ts";
 import { syncImapInboxOnce } from "../imap/imapClient.ts";
+import { mergeDrawingLabel, scanThreadForDrawings } from "../drawingEmailHook.ts";
 import type { ShinraiHandle } from "../../types/shinraiDb.d.ts";
 
 const ACCOUNT_ID = "google-primary";
@@ -37,21 +38,31 @@ function toJson(v: unknown): string {
 export function upsertThreadDetail(
     h: ShinraiHandle,
     detail: gmail.InboxThreadDetail,
-    _ctx?: { tenantId: string; product: Product },
+    ctx?: { tenantId: string; product: Product },
 ): void {
     const msgs = detail.messages;
     const last = msgs.at(-1);
+    const drawingHint = ctx?.product === "factory" ? scanThreadForDrawings(detail) : null;
+    const labels =
+        ctx?.product === "factory"
+            ? mergeDrawingLabel(detail.label_ids, drawingHint !== null)
+            : detail.label_ids;
     h.upsertInboxThread({
         thread_id: detail.thread_id,
         account_id: ACCOUNT_ID,
         subject: detail.subject || msgs[0]?.subject || "(no subject)",
         snippet: (last?.body_text ?? "").slice(0, 200),
         participants: toJson([...new Set(msgs.map((m) => m.from).filter(Boolean))]),
-        labels: toJson(detail.label_ids),
+        labels: toJson(labels),
         unread: detail.unread ? 1 : 0,
         message_count: msgs.length,
         last_message_at: last?.date ?? new Date(0).toISOString(),
     });
+    if (drawingHint) {
+        log(
+            `factory drawing intake: ${detail.thread_id} partner=${drawingHint.partner_folder} files=${drawingHint.attachments.length}`,
+        );
+    }
     for (const m of msgs) {
         h.upsertInboxMessage({
             message_id: m.message_id,
@@ -153,11 +164,7 @@ export async function syncCalendarOnce(
             ends_at: ev.ends_at,
             location: ev.location,
             origin: "google",
-            meta: toJson({
-                status: ev.status,
-                attendees: ev.attendees,
-                description: ev.description,
-            }),
+            meta: toJson({ status: ev.status, attendees: ev.attendees }),
         });
     }
     return events.length;

@@ -24,7 +24,7 @@ function blobPath(tenant: string, product: string, fileId: string, ext: string):
     if (!SAFE_TENANT.test(tenant) || tenant.includes("..")) {
         throw new Error("blobStore: unsafe tenant");
     }
-    if (product !== "corporate" && product !== "education") {
+    if (product !== "corporate" && product !== "education" && product !== "factory") {
         throw new Error("blobStore: unsafe product");
     }
     return join(blobRootForProduct(product), tenant, product, `${fileId}${ext.toLowerCase()}`);

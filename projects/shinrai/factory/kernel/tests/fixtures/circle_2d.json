@@ -1,0 +1,15 @@
+{
+  "units": "mm",
+  "entities": [
+    {
+      "kind": "circle",
+      "id": "c",
+      "center": [
+        10,
+        10
+      ],
+      "diameter": 20
+    }
+  ],
+  "ops": []
+}

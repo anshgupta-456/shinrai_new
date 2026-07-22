@@ -17,21 +17,18 @@ export function starterSuggestions(
             { label: messages.heroEdu3, prompt: messages.heroEdu3Prompt },
         ];
     }
-    if (product === "corporate") {
-        return [
-            { label: messages.heroCorp1, prompt: messages.heroCorp1Prompt },
-            { label: messages.heroCorp2, prompt: messages.heroCorp2Prompt },
-            { label: messages.heroCorp3, prompt: messages.heroCorp3Prompt },
-        ];
-    }
     if (product === "factory") {
         return [
-            { label: messages.heroFact1, prompt: messages.heroFact1Prompt },
-            { label: messages.heroFact2, prompt: messages.heroFact2Prompt },
-            { label: messages.heroFact3, prompt: messages.heroFact3Prompt },
+            { label: messages.heroFactory1, prompt: messages.heroFactory1Prompt },
+            { label: messages.heroFactory2, prompt: messages.heroFactory2Prompt },
+            { label: messages.heroFactory3, prompt: messages.heroFactory3Prompt },
         ];
     }
-    throw new TypeError("Invalid Core product");
+    return [
+        { label: messages.heroCorp1, prompt: messages.heroCorp1Prompt },
+        { label: messages.heroCorp2, prompt: messages.heroCorp2Prompt },
+        { label: messages.heroCorp3, prompt: messages.heroCorp3Prompt },
+    ];
 }
 
 export function normalizeSuggestions(raw: unknown): AssistantSuggestion[] {

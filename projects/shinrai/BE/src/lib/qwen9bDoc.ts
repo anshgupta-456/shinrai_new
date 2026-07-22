@@ -11,7 +11,7 @@ Do NOT invent text not visible. If a region is illegible, write [illegible].
 Separate pages with a line containing only <PAGE> (one marker between each page).`;
 
 const DOC_USER =
-    "Convert this document page to structured Markdown for grounded document review.";
+    "Convert this document page to structured Markdown for a CAD/RFQ pipeline.";
 
 function qwen9bDocBase(): string | null {
     const u = (process.env.SHINRAI_QWEN9B_DOC_URL || "").trim().replace(/\/+$/, "");

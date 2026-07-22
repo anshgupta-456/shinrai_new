@@ -1,13 +1,12 @@
-import { isProduct, type Product } from "./i18n";
+import type { Product } from "./i18n";
 
 export const PRODUCT_SLUGS = ["corporate", "education", "factory"] as const;
 export type ProductSlug = (typeof PRODUCT_SLUGS)[number];
 
 export function productToSlug(product: Product): ProductSlug {
-    if (!isProduct(product)) {
-        throw new TypeError("Invalid Core product");
-    }
-    return product;
+    if (product === "education") return "education";
+    if (product === "factory") return "factory";
+    return "corporate";
 }
 
 export function slugToProduct(slug: string): Product | null {
@@ -21,7 +20,7 @@ export function productBase(product: Product): string {
     return `/${productToSlug(product)}`;
 }
 
-/** Build a product-scoped Core app path. */
+/** Build a product-scoped app path: `/corporate/email`, `/factory/sketch`, … */
 export function productPath(product: Product, segment: string): string {
     const seg = segment.replace(/^\//, "");
     return `${productBase(product)}/${seg}`;
@@ -34,7 +33,7 @@ export function parseProductFromPath(pathname: string): Product | null {
 
 export const CORP_ONLY_SEGMENTS = new Set(["calendar", "meetings"]);
 export const EDU_ONLY_SEGMENTS = new Set(["grading", "exams"]);
-export const FACTORY_ONLY_SEGMENTS = new Set(["cases", "sketch", "quotes"]);
+export const FACTORY_ONLY_SEGMENTS = new Set(["cases", "drawings", "sketch", "quotes"]);
 
 /** App route segment immediately after `/{product}/`. */
 export function pathSegment(pathname: string): string | null {
@@ -44,9 +43,10 @@ export function pathSegment(pathname: string): string | null {
 
 /** Which product owns an exclusive segment (`null` = shared or unknown). */
 export function ownerProductForSegment(segment: string): Product | null {
-    if (EDU_ONLY_SEGMENTS.has(segment)) return "education";
-    if (CORP_ONLY_SEGMENTS.has(segment)) return "corporate";
     if (FACTORY_ONLY_SEGMENTS.has(segment)) return "factory";
+    if (EDU_ONLY_SEGMENTS.has(segment)) return "education";
+    // Email exists on both Corporate and Factory — not corp-exclusive for redirects.
+    if (segment === "calendar" || segment === "meetings") return "corporate";
     return null;
 }
 

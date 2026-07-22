@@ -8,7 +8,6 @@ import { assertOutboundAllowed } from "./google/config.ts";
 import { getGoogleAccessToken, GoogleNotConnectedError } from "./google/client.ts";
 import * as gmail from "./google/gmail.ts";
 import * as calendar from "./google/calendar.ts";
-import { syncCalendarOnce } from "./google/sync.ts";
 
 export function parseBody(payload: VerifiedApprovalPayload): Record<string, string> {
     const raw = payload.body;
@@ -34,7 +33,7 @@ export function ctx(payload: VerifiedApprovalPayload): {
     if (typeof tenantId !== "string" || typeof product !== "string") {
         throw new Error("executor payload missing tenant/product");
     }
-    if (product !== "corporate" && product !== "education") {
+    if (product !== "corporate" && product !== "education" && product !== "factory") {
         throw new Error("invalid product in payload");
     }
     return {
@@ -89,7 +88,6 @@ export async function executeEmailSendReply(payload: VerifiedApprovalPayload): P
 }
 
 export async function executeCalendarCreate(payload: VerifiedApprovalPayload): Promise<void> {
-    const { tenantId, product } = ctx(payload);
     await withGoogle(payload, async (accessToken, body, nonce) => {
         await calendar.createEvent(accessToken, {
             title: body.title ?? "",
@@ -101,15 +99,9 @@ export async function executeCalendarCreate(payload: VerifiedApprovalPayload): P
             nonce,
         });
     });
-    try {
-        await syncCalendarOnce(tenantId, product);
-    } catch {
-        /* fail-soft — background sync will catch up */
-    }
 }
 
 export async function executeCalendarUpdate(payload: VerifiedApprovalPayload): Promise<void> {
-    const { tenantId, product } = ctx(payload);
     await withGoogle(payload, async (accessToken, body, nonce) => {
         await calendar.updateEvent(accessToken, {
             event_id: body.event_id ?? "",
@@ -121,9 +113,4 @@ export async function executeCalendarUpdate(payload: VerifiedApprovalPayload): P
             nonce,
         });
     });
-    try {
-        await syncCalendarOnce(tenantId, product);
-    } catch {
-        /* fail-soft */
-    }
 }

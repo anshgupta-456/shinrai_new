@@ -1,0 +1,48 @@
+{
+  "units": "mm",
+  "view": "front",
+  "entities": [
+    {
+      "kind": "rect",
+      "id": "plate",
+      "corner": [
+        0,
+        0
+      ],
+      "width": 120,
+      "height": 80
+    }
+  ],
+  "dimensions": [
+    {
+      "type": "linear",
+      "id": "d1",
+      "value": 120,
+      "target": "plate.w"
+    },
+    {
+      "type": "linear",
+      "id": "d2",
+      "value": 80,
+      "target": "plate.h"
+    }
+  ],
+  "features": [
+    {
+      "kind": "hole",
+      "id": "h1",
+      "center": [
+        60,
+        40
+      ],
+      "diameter": 10
+    }
+  ],
+  "ops": [
+    {
+      "kind": "extrude",
+      "profile": "plate",
+      "height": 15
+    }
+  ]
+}

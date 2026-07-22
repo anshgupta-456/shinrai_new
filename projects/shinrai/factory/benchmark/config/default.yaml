@@ -250,32 +250,12 @@ experiment:
   dir_pattern: "{ts}__{name}__{model}"
   snapshot_config: true               # copy the effective merged config into the run
   capture_git_sha: true
-  # Recorded into the run manifest for repro. MUST list every env var that can
-  # change WHICH CODE PATH RUNS -- not just the tuning knobs. A manifest that
-  # omits a path-deciding flag cannot attribute a result to a pipeline, and an
-  # A/B against it is worthless. This list was short by six once: §17-§19 of the
-  # eval report were published as "the EUD pipeline" while FACTORY_EUD was
-  # unset (=0), so they actually measured Pipeline A + the legacy one-shot. The
-  # manifest recorded nothing that would have revealed it. Add to this list
-  # whenever a new gate is introduced.
-  capture_env_keys:
-    # -- routing: which extraction path executes --
-    - "FACTORY_PIPELINE_MODE"         # pipeline_a (default) vs fugu_legacy
-    - "FACTORY_PIPELINE_A_MIN_CONF"   # the gate that decides Pipeline A vs VLM fallback
-    - "FACTORY_EUD"                   # 0 (default) = legacy one-shot; 1 = EUD understand-first
-    - "FACTORY_EUD_MULTIPASS"         # 0 (default) = single-pass EUD
-    - "FACTORY_EUD_CONSTRAINTS"       # 0 (default) = direct converter, 1 = constraint bridge
-    - "FACTORY_RAG"                   # 0 (default) = no past-job context into vision
-    # -- thresholds that change output without changing the path --
-    - "FACTORY_EUD_LOW_CONF"          # per-feature clarify threshold
-    # -- model + lanes --
-    - "FACTORY_VISION_BACKEND"
-    - "FACTORY_VISION_MODEL"
+  capture_env_keys:                   # recorded into the run manifest for repro
+    - "FACTORY_PIPELINE_MODE"
     - "FACTORY_DOC_LANE"
+    - "FACTORY_VISION_BACKEND"
+    - "FACTORY_PIPELINE_A_MIN_CONF"
     - "FACTORY_PIPELINE_TIMEOUT"
-    # -- ingest/OCR (shared service; FACTORY must never change its defaults) --
-    - "SHINRAI_OCR_MIN_SIDE"          # upscale floor; 0 = off (rejected by A/B, report §19.6)
-    - "SHINRAI_OCR_DET_LIMIT"
 
 # ── reporting ────────────────────────────────────────────────────────────────
 reporting:

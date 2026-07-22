@@ -50,6 +50,8 @@ import assert from "node:assert/strict";
 
 // Pin the DB to an in-memory store BEFORE the module (and its lazy singleton) load.
 process.env.SHINRAI_DB_PATH = ":memory:";
+// Keep dev-login seeding off — irrelevant here, avoids bcrypt work.
+delete process.env.SHINRAI_ALLOW_DEV_LOGIN;
 // Ensure the agent runtime is UNCONFIGURED so runtimeFor() throws synchronously
 // inside driveCalendarSuggestion → fail-soft, no network, no timers.
 delete process.env.SHINRAI_AGENT_RUNTIME_URL_CORPORATE;

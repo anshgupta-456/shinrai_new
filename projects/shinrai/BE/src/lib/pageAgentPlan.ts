@@ -50,7 +50,7 @@ Return ONE next step as JSON: {"action":"click|fill|scroll|navigate|done|moat_ha
 
 Rules:
 - NEVER plan click/fill on elements whose moat field is set — use action moat_handoff with that moat kind instead.
-- navigate only for same-app paths starting with /corporate or /education.
+- navigate only for same-app paths starting with / (factory/corporate/education).
 - fill only text inputs/textareas/selects; value in "value".
 - scroll: target_id optional (scroll main content).
 - done when the user instruction is satisfied or impossible.
