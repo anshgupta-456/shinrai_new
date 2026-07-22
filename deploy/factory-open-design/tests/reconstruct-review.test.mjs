@@ -134,6 +134,18 @@ test("binds pages entries to supplied images so multi-part sheets stay one page 
   }
 });
 
+test("teaches the machine-parsed typed CAD grammar inside the analysis prompt", () => {
+  for (const locale of ["en", "ja"]) {
+    const prompt = analysisPrompt("drawing.pdf", 1, locale);
+    assert.match(prompt, /dim\(length\)=2400 mm/u);
+    assert.match(prompt, /length, legA, legB, thickness, depth, outer\.width, outer\.height/u);
+    assert.match(prompt, /face=top; count=6; diameter=12; longitudinal=\[100,540,980,1420,1860,2300\]; offsetFromBend=30/u);
+    assert.match(prompt, /face=unspecified; count=2; diameter=6\.5; centers=\[\(7,7\),\(7,65\)\]/u);
+    assert.match(prompt, /never invent numbers or placeholder letters/u);
+    assert.match(prompt, /recompute the chain carefully counting every repeated pitch segment/u);
+  }
+});
+
 test("rejects missing, duplicate, or invalid page evidence", () => {
   assert.throws(() => buildArtifacts({ analysis: { pages: [] }, sourceName: "x.pdf", stem: "x", locale: "en", pageNames: ["page-001.png"] }), /exactly 1 ordered page records/u);
   assert.throws(() => buildArtifacts({ analysis: { pages: [{ page: 1 }, { page: 1 }] }, sourceName: "x.pdf", stem: "x", locale: "en", pageNames: ["page-001.png", "page-002.png"] }), /duplicate or invalid page numbering/u);
