@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { analysisPrompt, buildArtifacts, inspectImageBytes, normalizeAnalysisGrammar, pageOutputPath, parseAnalysisJson, readGuardedPage, reportedIssueCount, typedGrammarViolations } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
+import { analysisPrompt, buildAnalysisRequest, buildArtifacts, inspectImageBytes, normalizeAnalysisGrammar, pageOutputPath, parseAnalysisJson, readGuardedPage, reportedIssueCount, typedGrammarViolations } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
 
 const ONE_PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
@@ -68,6 +68,20 @@ test("parses genius JSON and builds ordered evidence artifacts", () => {
   assert.match(artifacts.ledger, /Pages inspected in order: 2/u);
   assert.deepEqual(artifacts.review.conflicts, ["Page 2: 穴数が不鮮明"]);
   assert.deepEqual(artifacts.review.decisions, ["Page 2: 穴数を確認"]);
+});
+
+test("keeps Shinrai parsing authoritative instead of the llama response wrapper", () => {
+  const messages = [{ role: "user", content: "bounded drawing evidence" }];
+  const request = buildAnalysisRequest(messages, 32_768, 2_048);
+  assert.deepEqual(request, {
+    model: "shinrai-genius",
+    messages,
+    temperature: 0.1,
+    max_tokens: 32_768,
+    thinking_budget_tokens: 2_048,
+    cache_prompt: false,
+  });
+  assert.equal("response_format" in request, false);
 });
 
 test("binds and validates the intake source contract on the review record", () => {

@@ -20,7 +20,7 @@ const MAX_TOTAL_DECODED_PIXELS = 120_000_000;
 const DEFAULT_ANALYSIS_TOKENS = 32_768;
 const MIN_ANALYSIS_TOKENS = 8_192;
 const MAX_ANALYSIS_TOKENS = 32_768;
-const DEFAULT_REASONING_TOKENS = 8_192;
+const DEFAULT_REASONING_TOKENS = 2_048;
 const MAX_REASONING_TOKENS = 16_384;
 const MAX_ANALYSIS_ATTEMPTS = 5;
 
@@ -287,6 +287,17 @@ export function parseAnalysisJson(raw) {
   }
 }
 
+export function buildAnalysisRequest(messages, maxTokens, reasoningTokens) {
+  return {
+    model: "shinrai-genius",
+    messages,
+    temperature: 0.1,
+    max_tokens: maxTokens,
+    thinking_budget_tokens: reasoningTokens,
+    cache_prompt: false,
+  };
+}
+
 const SCHEMA_PLACEHOLDER_STRINGS = new Set(["string", "unresolved operator decision"]);
 const FLAT_PLATE_WRONG_FACE = /face\s*=\s*(?:top|vertical)\s*;[\s\S]*\bcenters\s*=/iu;
 const HOLE_COUNT_NOTATION = /^\d+\s*[-–—]\s*(?:M\s*)?[\d.]+/u;
@@ -451,7 +462,10 @@ async function analyzeAllPages(sourceName, staged, locale) {
     const response = await fetch(`${baseUrl}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model: "shinrai-genius", messages, temperature: 0.1, max_tokens: maxTokens, thinking_budget_tokens: reasoningTokens, response_format: { type: "json_object" }, cache_prompt: false }),
+      // Gemma 4 can finish a valid source analysis that llama.cpp's peg-gemma4
+      // response wrapper rejects before this bounded correction loop sees it.
+      // Keep the local parser and typed CAD grammar authoritative instead.
+      body: JSON.stringify(buildAnalysisRequest(messages, maxTokens, reasoningTokens)),
       signal: AbortSignal.timeout(Number(process.env.FACTORY_RECONSTRUCTION_TIMEOUT_MS || 900_000)),
     });
     if (!response.ok) fail(`Factory genius analysis failed with HTTP ${response.status}`);

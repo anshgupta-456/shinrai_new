@@ -1041,7 +1041,7 @@ test("Drawing reconstruction keeps vision and skill reads inside trusted roots",
   assert.match(drawingSkill, /Never probe or read `\.od-skills`, `\/app\/\.od-skills`/u);
   assert.match(reconstructionRunner, /DEFAULT_ANALYSIS_TOKENS = 32_768/u);
   assert.match(reconstructionRunner, /MAX_ANALYSIS_TOKENS = 32_768/u);
-  assert.match(reconstructionRunner, /DEFAULT_REASONING_TOKENS = 8_192/u);
+  assert.match(reconstructionRunner, /DEFAULT_REASONING_TOKENS = 2_048/u);
   assert.match(reconstructionRunner, /thinking_budget_tokens: reasoningTokens/u);
   assert.match(reconstructionRunner, /choice\?\.message\?\.content/u);
   assert.match(reconstructionRunner, /finish_reason === "length"/u);
