@@ -133,7 +133,12 @@ expect_prepared_project_code() {
 }
 
 assert_protected_cad_hidden() {
-  local phase="$1" protected_path
+  local phase="$1" protected_path expected_error
+  if [[ "$phase" == "before-review" ]]; then
+    expected_error="CAD_REVIEW_NOT_READY"
+  else
+    expected_error="FACTORY_CAD_ARTIFACT_BLOCKED"
+  fi
   status="$(request_json GET "/factory/api/projects/$project_id/files")"
   expect_code "$status" 200 "$phase protected CAD inventory"
   jq -e '
@@ -151,8 +156,8 @@ assert_protected_cad_hidden() {
     "/factory/api/projects/$project_id/files/04-cad/model.step"; do
     status="$(request_json GET "$protected_path")"
     expect_code "$status" 409 "$phase protected CAD direct access"
-    jq -e '.code == "FACTORY_CAD_ARTIFACT_BLOCKED"' "$body" >/dev/null \
-      || die "$phase protected CAD direct access did not fail closed"
+    jq -e --arg expected "$expected_error" '.code == $expected' "$body" >/dev/null \
+      || die "$phase protected CAD direct access did not fail closed with $expected_error; body=$(body_excerpt)"
   done
 }
 
