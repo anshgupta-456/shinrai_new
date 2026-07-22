@@ -23,12 +23,12 @@ export function PageHeader({
             <div className="flex items-start justify-between gap-6">
                 <div className="min-w-0">
                     {eyebrow && (
-                        <div className="mb-2 text-[11px] font-medium uppercase tracking-[0.18em] text-slate-400">
+                        <div className="mb-2 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-600">
                             {eyebrow}
                         </div>
                     )}
                     <h1 className="font-serif text-3xl leading-tight text-slate-900">{title}</h1>
-                    {subtitle && <p className="mt-1.5 max-w-xl text-sm text-slate-500">{subtitle}</p>}
+                    {subtitle && <p className="mt-1.5 max-w-xl text-sm text-slate-600">{subtitle}</p>}
                     {accent}
                 </div>
                 {right}

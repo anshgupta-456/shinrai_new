@@ -21,7 +21,7 @@
   --color-border: #E6EAF2;  /* subtle 1px borders */
   --color-terracotta: #3B5CCC; /* indigo accent */
   --color-gold: #D97706;    /* warning amber */
-  --color-muted: #667085;   /* secondary text */
+  --color-muted: #475569;   /* secondary text — slate-600, WCAG AA on white */
   --color-success: #16A34A;
   --color-danger: #DC2626;
 }
@@ -259,12 +259,23 @@ body {
     background: var(--surface);
   }
 
-  /* dropdowns / menus — clean white, subtle shadow */
+  /* dropdowns / menus — clean white, subtle shadow; force readable text (sidebar is dark) */
   .shinrai-popover {
     background: #ffffff;
     border: 1px solid #E6EAF2;
     border-radius: 10px;
     box-shadow: 0 8px 24px rgb(15 23 42 / 0.10), 0 2px 6px rgb(15 23 42 / 0.06);
+    color: var(--fg);
+  }
+
+  .shinrai-popover a,
+  .shinrai-popover button:not(.profile-language-option):not(.login-language-option) {
+    color: var(--fg);
+  }
+
+  .shinrai-popover p,
+  .shinrai-popover span {
+    color: inherit;
   }
 
   [data-theme="dark"] .shinrai-popover {
@@ -507,6 +518,7 @@ body {
     font-size: 1.5rem;
     font-weight: 600;
     letter-spacing: -0.02em;
+    color: var(--fg);
   }
 
   .assistant-hero__subline {

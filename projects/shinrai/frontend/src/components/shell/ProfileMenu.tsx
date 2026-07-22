@@ -55,7 +55,7 @@ export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "side
         href?: string;
     }) => {
         const cls =
-            "flex w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-[color-mix(in_srgb,var(--line)_45%,transparent)]";
+            "flex w-full items-center gap-3 px-4 py-2 text-left text-sm text-slate-800 hover:bg-slate-100 hover:text-slate-900";
         return href ? (
             <Link href={href} className={cls} onClick={() => setOpen(false)}>
                 {children}
@@ -124,8 +124,8 @@ export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "side
                             {initial}
                         </span>
                         <div className="min-w-0">
-                            <p className="truncate text-sm font-medium">{session.tenantId}</p>
-                            <p className="truncate text-xs text-[var(--color-muted)]">
+                            <p className="truncate text-sm font-medium text-slate-900">{session.tenantId}</p>
+                            <p className="truncate text-xs text-slate-600">
                                 {product === "corporate"
                                     ? messages.corporate
                                     : product === "education"
@@ -136,7 +136,7 @@ export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "side
                     </div>
                     <hr className="border-[var(--line)]" />
                     <div className="profile-language-control px-4 py-2">
-                        <div className="mb-2 flex items-center gap-3 text-sm">
+                        <div className="mb-2 flex items-center gap-3 text-sm font-medium text-slate-800">
                             <span aria-hidden>文A</span>
                             <span>{messages.displayLanguage}</span>
                         </div>

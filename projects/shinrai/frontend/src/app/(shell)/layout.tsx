@@ -35,7 +35,9 @@ export default function ShellLayout({ children }: { children: React.ReactNode })
             <AppSidebar />
             <div className="flex min-w-0 flex-1 flex-col bg-[var(--bg)]">
                 <TopBar />
-                <div id="shinrai-main" className="washi min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
+                <div id="shinrai-main" className="washi min-h-0 min-w-0 flex-1 overflow-hidden text-slate-800">
+                    {children}
+                </div>
                 <PageAgentBar />
                 <ShellAssistantDock />
                 <ToastHost />
