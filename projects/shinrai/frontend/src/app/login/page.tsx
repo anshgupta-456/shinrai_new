@@ -19,9 +19,8 @@ import { useApp } from "@/lib/app-context";
 import { FontSizeControl } from "@/components/shell/FontSizeControl";
 import { languageName } from "@/lib/localeNames";
 import { productPath } from "@/lib/product-routes";
-import { type Product } from "@/lib/i18n";
 import { resolveApiBase, isLocalHostname } from "@/lib/env";
-import { PRODUCT_LOGO, type Product } from "@/lib/i18n";
+import { type Product } from "@/lib/i18n";
 
 type AuthMode = "signin" | "signup";
 
@@ -161,7 +160,7 @@ export default function LoginPage() {
     return (
         <div className="relative min-h-screen w-full overflow-hidden bg-[#eaf2fb] text-slate-800">
             {/* Fuji background */}
-        <main className="washi relative flex min-h-screen items-center justify-center overflow-hidden p-6">
+            <div className="washi relative flex min-h-screen flex-col overflow-hidden">
             <div className="absolute right-4 top-4 z-10">
                 <FontSizeControl />
             </div>
@@ -396,6 +395,7 @@ export default function LoginPage() {
                     </div>
                 </div>
             </main>
+            </div>
         </div>
     );
 }
