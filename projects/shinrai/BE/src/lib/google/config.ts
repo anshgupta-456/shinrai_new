@@ -23,6 +23,9 @@ export const GOOGLE_REDIRECT_URI_FE =
 export function apiPublicOrigin(): string {
     const explicit = process.env.SHINRAI_API_PUBLIC_ORIGIN?.replace(/\/$/, "");
     if (explicit) return explicit;
+    if (process.env.NODE_ENV === "production") {
+        return GOOGLE_REDIRECT_URI_API.replace(/\/agent\/oauth\/google\/callback$/, "");
+    }
     const port = Number(process.env.PORT) || 3001;
     return `http://127.0.0.1:${port}`;
 }

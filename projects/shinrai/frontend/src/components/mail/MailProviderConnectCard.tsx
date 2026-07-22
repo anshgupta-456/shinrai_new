@@ -27,17 +27,19 @@ interface MailProviderConnectCardProps {
     variant?: "card" | "inline";
 }
 
-const FALLBACK_HINT: GoogleOAuthSetupHint = {
-    redirect_uri: googleOAuthCallbackUrl(),
-    redirect_uri_alternate: `${resolveAppOrigin()}/agent/oauth/google/callback`,
-    redirect_uris_recommended: [
-        googleOAuthCallbackUrl(),
-        `${resolveAppOrigin()}/agent/oauth/google/callback`,
-    ],
-    javascript_origin: resolveAppOrigin(),
-    client_id_prefix: null,
-    configured: false,
-};
+function buildFallbackHint(): GoogleOAuthSetupHint {
+    return {
+        redirect_uri: googleOAuthCallbackUrl(),
+        redirect_uri_alternate: `${resolveAppOrigin()}/agent/oauth/google/callback`,
+        redirect_uris_recommended: [
+            googleOAuthCallbackUrl(),
+            `${resolveAppOrigin()}/agent/oauth/google/callback`,
+        ],
+        javascript_origin: resolveAppOrigin(),
+        client_id_prefix: null,
+        configured: false,
+    };
+}
 
 function CopyRow({ label, value, copyLabel }: { label: string; value: string; copyLabel: string }) {
     const [copied, setCopied] = useState(false);
@@ -128,7 +130,7 @@ export function MailProviderConnectCard({
         try {
             setHint(await getGoogleOAuthSetupHint(apiOpts));
         } catch {
-            setHint({ ...FALLBACK_HINT, configured: false });
+            setHint({ ...buildFallbackHint(), configured: false });
         }
     }, [apiOpts]);
 

@@ -189,6 +189,7 @@ function CalendarPageInner() {
         const reason = params.get("reason");
         if (oauth === "ok") {
             setOauthNotice(messages.googleOAuthOk);
+            void load();
         } else if (oauth === "error") {
             setOauthNotice(
                 reason === "redirect_uri_mismatch"
@@ -202,7 +203,7 @@ function CalendarPageInner() {
             url.searchParams.delete("reason");
             window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
         }
-    }, [messages.googleOAuthError, messages.googleOAuthOk]);
+    }, [messages.googleOAuthError, messages.googleOAuthOk, load]);
 
     useEffect(() => {
         void load();
