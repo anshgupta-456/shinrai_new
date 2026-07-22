@@ -1,0 +1,162 @@
+{
+  "units": "mm",
+  "view": "front",
+  "entities": [
+    {
+      "kind": "rect",
+      "id": "plate",
+      "corner": [
+        0.0,
+        0.0
+      ],
+      "width": 490.0,
+      "height": 340.0
+    }
+  ],
+  "dimensions": [
+    {
+      "type": "linear",
+      "id": "w",
+      "value": 490.0,
+      "target": "plate.w"
+    },
+    {
+      "type": "linear",
+      "id": "h",
+      "value": 340.0,
+      "target": "plate.h"
+    },
+    {
+      "type": "linear",
+      "id": "t",
+      "value": 3.2,
+      "target": "plate.t"
+    },
+    {
+      "type": "linear",
+      "id": "h1",
+      "value": 100.0,
+      "target": "h1"
+    },
+    {
+      "type": "linear",
+      "id": "h2",
+      "value": 185.0,
+      "target": "h2"
+    },
+    {
+      "type": "linear",
+      "id": "h3",
+      "value": 305.0,
+      "target": "h3"
+    },
+    {
+      "type": "linear",
+      "id": "h4",
+      "value": 120.0,
+      "target": "h4"
+    },
+    {
+      "type": "linear",
+      "id": "h5",
+      "value": 250.0,
+      "target": "h5"
+    },
+    {
+      "type": "linear",
+      "id": "h6",
+      "value": 135.0,
+      "target": "h6"
+    },
+    {
+      "type": "linear",
+      "id": "h7",
+      "value": 20.0,
+      "target": "h7"
+    },
+    {
+      "type": "linear",
+      "id": "h8",
+      "value": 20.0,
+      "target": "h8"
+    },
+    {
+      "type": "linear",
+      "id": "h9",
+      "value": 20.0,
+      "target": "h9"
+    },
+    {
+      "type": "linear",
+      "id": "h10",
+      "value": 20.0,
+      "target": "h10"
+    },
+    {
+      "type": "linear",
+      "id": "h11",
+      "value": 205.0,
+      "target": "h11"
+    },
+    {
+      "type": "linear",
+      "id": "h12",
+      "value": 7.5,
+      "target": "h12"
+    },
+    {
+      "type": "linear",
+      "id": "h13",
+      "value": 100.0,
+      "target": "h13"
+    },
+    {
+      "type": "linear",
+      "id": "ocr_thickness",
+      "value": 3.2,
+      "target": "thickness"
+    }
+  ],
+  "features": [
+    {
+      "kind": "hole",
+      "id": "h1",
+      "center": [
+        120.0,
+        100.0
+      ],
+      "diameter": 4.0
+    },
+    {
+      "kind": "hole",
+      "id": "h2",
+      "center": [
+        370.0,
+        100.0
+      ],
+      "diameter": 4.0
+    }
+  ],
+  "ops": [
+    {
+      "kind": "extrude",
+      "profile": "plate",
+      "height": 3.2
+    }
+  ],
+  "eng": {
+    "material": "SPHC",
+    "thickness_mm": 3.2,
+    "quantity": null,
+    "tolerance": null,
+    "notes": null
+  },
+  "_labeling": {
+    "status": "unverified",
+    "instructions": "Correct every value to match the DRAWING, not the extraction. Add missed holes/dims, delete phantoms, fix wrong numbers. Positions in mm from the plate's bottom-left corner. When a value is genuinely unreadable, write null and add its id to _labeling.unreadable. Then set _labeling.status='verified'.",
+    "unreadable": [],
+    "tier": "complex",
+    "source_pdf": "233-260302-9595-HX-87490001_0001.pdf",
+    "prefill_from": "ai_test_report.json (qwen9b)"
+  }
+}

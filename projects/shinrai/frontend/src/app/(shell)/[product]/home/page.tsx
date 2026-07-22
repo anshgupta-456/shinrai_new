@@ -256,8 +256,8 @@ export default function HomeOverview() {
             <div className="pointer-events-none absolute top-1/3 -right-40 h-96 w-96 rounded-full bg-rose-200/30 blur-3xl" />
             <div className="pointer-events-none absolute bottom-0 left-1/3 h-80 w-80 rounded-full bg-amber-100/40 blur-3xl" />
 
-            <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
-                <div className="grid grid-cols-12 gap-6">
+            <div className="relative mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+                <div className="grid grid-cols-12 gap-4 lg:gap-5">
                     {/* Left / main */}
                     <main className="col-span-12 space-y-5 lg:col-span-8">
                         {/* Greeting */}
@@ -330,7 +330,7 @@ export default function HomeOverview() {
                                 <h3 className="text-sm font-semibold text-slate-700">Recent from your sources</h3>
                                 <button className="text-sm text-indigo-500" onClick={() => router.push(productPath(product, "brain"))}>View all</button>
                             </div>
-                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
                                 {recentView.map((r) => (
                                     <SourceCard key={r.key} app={r.app} icon={<SourceGlyph kind={r.source} />} badge={r.badge} body={r.body} time={r.time} />
                                 ))}
@@ -339,7 +339,7 @@ export default function HomeOverview() {
                     </main>
 
                     {/* Right sidebar */}
-                    <aside className="col-span-12 space-y-4 lg:col-span-4">
+                    <aside className="col-span-12 space-y-4 lg:col-span-4 xl:col-span-3">
                         <AskAssistant value={ask} onChange={setAsk} onSubmit={() => goAssistant()} onChip={(c) => goAssistant(c)} />
 
                         {/* A1 — real Today's Briefing (same component as the Assistant).

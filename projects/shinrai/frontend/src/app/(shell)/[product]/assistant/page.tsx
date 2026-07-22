@@ -507,7 +507,7 @@ export default function AssistantPage() {
     return (
         // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
         <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-        <div className="relative mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+        <div className="relative mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
             <PageHeader
                 eyebrow="Assistant · 助手"
                 title="One grounded workspace, one calm assistant"
@@ -525,8 +525,8 @@ export default function AssistantPage() {
                 }
             />
 
-            <div className="grid grid-cols-12 gap-5">
-                <main className="col-span-12 space-y-4 lg:col-span-8">
+            <div className="grid grid-cols-12 gap-4 lg:gap-5">
+                <main className="col-span-12 space-y-4 lg:col-span-8 xl:col-span-9">
                     {/* Conversation */}
                     <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
                         {hydrating && <SkeletonChatTurns />}
@@ -693,7 +693,7 @@ export default function AssistantPage() {
                     </section>
                 </main>
 
-                <aside className="col-span-12 space-y-4 lg:col-span-4">
+                <aside className="col-span-12 space-y-4 lg:col-span-4 xl:col-span-3">
                     {/* A1 — real deterministic briefing. Clicking a line asks the
                         Assistant about it; the SAME facts are already in its
                         context (chats.ts extraInstructions), so it answers grounded. */}

@@ -176,6 +176,27 @@ nav:
       - evaluation/benchmarks.md
       - evaluation/datasets.md
       - evaluation/metrics.md
+      - evaluation/ai-test-run.md
+      - evaluation/hitl-benchmark.md
+      - evaluation/vlm-comparison-2026-07-22.md
+      - evaluation/experiments-2026-07-22.md
+  - Planning:
+      - planning/decision-2026-07-22-vlm-adoption.md
+      - planning/hitl-architecture.md
+      - planning/design-review-2026-07-20.md
+      - planning/factory-assessment.md
+      - planning/factory-backlog.md
+      - planning/factory-experiments.md
+      - planning/cv-injection-architecture.md
+      - planning/cv-consumption-strategy.md
+      - Living docs:
+          - planning/experiment-log.md
+          - planning/benchmark-history.md
+          - planning/model-comparison.md
+          - planning/dataset-registry.md
+          - planning/known-issues.md
+          - planning/tech-debt.md
+          - planning/lessons-learned.md
   - Deployment:
       - deployment/docker.md
       - deployment/gpu.md

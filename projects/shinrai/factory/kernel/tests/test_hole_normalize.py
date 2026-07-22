@@ -34,3 +34,42 @@ def test_normalize_repairs_off_plate_vision():
     assert notes and notes[0]["code"] == "hole_position_adjusted"
     for h in out["features"]:
         assert hole_inside_plate(h, out["entities"][0])
+
+
+# ── K-010: off-plate count without a rect profile ────────────────────────────
+
+from factory_kernel.hole_normalize import holes_off_plate_count
+
+
+def _hole(cx, cy, dia=10.0, hid="h1"):
+    return {"kind": "hole", "id": hid, "center": [cx, cy], "diameter": dia}
+
+
+def test_no_profile_counts_zero_not_all():
+    # missing geometry must not read as misplaced holes (K-010)
+    ir = {"entities": [], "features": [_hole(30, 30), _hole(60, 30, hid="h2")]}
+    assert holes_off_plate_count(ir) == 0
+
+
+def test_disk_part_holes_inside_are_not_off_plate():
+    ir = {
+        "entities": [{"kind": "circle", "id": "disk", "center": [50.0, 50.0], "diameter": 100.0}],
+        "features": [_hole(50, 20, dia=10), _hole(50, 80, dia=10, hid="h2")],
+    }
+    assert holes_off_plate_count(ir) == 0
+
+
+def test_disk_part_hole_outside_is_counted():
+    ir = {
+        "entities": [{"kind": "circle", "id": "disk", "center": [50.0, 50.0], "diameter": 100.0}],
+        "features": [_hole(120, 50, dia=10)],
+    }
+    assert holes_off_plate_count(ir) == 1
+
+
+def test_rect_behavior_unchanged():
+    ir = {
+        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 100, "height": 50}],
+        "features": [_hole(50, 25), _hole(200, 25, hid="h2")],
+    }
+    assert holes_off_plate_count(ir) == 1
