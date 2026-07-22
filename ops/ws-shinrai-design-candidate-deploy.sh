@@ -121,11 +121,13 @@ verify_live_factory_daemon_privilege_boundary() {
   daemon_pid="$(docker exec shinrai-factory-open-design sh -c '
     found=""
     for comm in /proc/[0-9]*/comm; do
+      candidate_pid="${comm#/proc/}"; candidate_pid="${candidate_pid%/comm}"
+      [ "$candidate_pid" != "$$" ] || continue
       cmdline="$(tr "\000" " " <"${comm%/comm}/cmdline" 2>/dev/null)" || continue
       case "$cmdline" in
         *"node --max-old-space-size=768 --import /app/apps/daemon/dist/factory-cad-integrity-bootstrap.js apps/daemon/dist/cli.js --no-open"*)
           [ -z "$found" ] || exit 71
-          found="${comm#/proc/}"; found="${found%/comm}"
+          found="$candidate_pid"
           ;;
       esac
     done

@@ -329,6 +329,7 @@ test("candidate admission fail-closes on a privileged or wrong-identity live Fac
   assert.match(source, /1001:1001:1001:1001/u);
   assert.doesNotMatch(boundary, /cat "\$comm"[^\n]+ = "node"/u);
   assert.match(boundary, /factory-cad-integrity-bootstrap\.js apps\/daemon\/dist\/cli\.js --no-open/u);
+  assert.match(boundary, /candidate_pid[^\n]+\$\$[^\n]+continue/u);
   assert.doesNotMatch(
     boundary,
     /\|\|\s*true|WARN/u,
