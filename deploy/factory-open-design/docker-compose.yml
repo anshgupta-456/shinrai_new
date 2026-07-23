@@ -55,7 +55,7 @@ services:
         SHINRAI_FACTORY_GROK_BUILD_SOURCE_REVISION: ${SHINRAI_FACTORY_GROK_BUILD_SOURCE_REVISION:?set immutable Factory Grok Build revision}
         SHINRAI_FACTORY_MODEL_ALIAS: ${SHINRAI_FACTORY_MODEL_ALIAS:?set immutable Factory model alias}
         SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST: ${SHINRAI_FACTORY_MODEL_ARTIFACT_DIGEST:?set immutable Factory model artifact digest}
-    image: shinrai-factory-design:4567a0d-grok8adf901-shinrai34
+    image: shinrai-factory-design:4567a0d-grok8adf901-shinrai36
     container_name: shinrai-factory-open-design
     restart: unless-stopped
     networks: [factory-open-design-net]

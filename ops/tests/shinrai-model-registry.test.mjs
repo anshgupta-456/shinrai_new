@@ -7,6 +7,7 @@ const readJson = async (path) => JSON.parse(await readFile(new URL(path, root), 
 const compose = await readFile(new URL("deploy/llm-stack/docker-compose.yml", root), "utf8");
 const verifier = await readFile(new URL("ops/ws-model-registry-verify.sh", root), "utf8");
 const switcher = await readFile(new URL("ops/ws-llm-switch.sh", root), "utf8");
+const exclusiveController = await readFile(new URL("ops/ws-exclusive-model-switch.sh", root), "utf8");
 const attester = await readFile(new URL("ops/ws-model-runtime-attestation.sh", root), "utf8");
 const retrievalStager = await readFile(new URL("ops/ws-retrieval-models-stage.sh", root), "utf8");
 
@@ -65,6 +66,53 @@ test("retrieval restores the proven multilingual 1024-dimensional index contract
 test("the refresh preserves the existing internal Compose project identity", () => {
   assert.match(compose, /^name: shristyverse-llm$/mu);
   assert.doesNotMatch(compose, /^name: shinrai-models$/mu);
+});
+
+test("corrected Gemma 4 candidates stay fail-closed behind measured evaluation results", async () => {
+  const registry = await readJson("deploy/llm-stack/model-registry.json");
+  const receipt = await readJson("deploy/llm-stack/evaluations/gemma-4-12b-corrected-2026-07-23.json");
+  const candidate = registry.evaluation_only["12b"];
+  assert.equal(candidate.alias, "shinrai-gemma-4-12b");
+  assert.equal(candidate.lifecycle, "evaluation-only");
+  assert.equal(candidate.artifact_status, "corrected-vocabulary-evaluated");
+  assert.equal(candidate.activation_enabled, false);
+  assert.equal(candidate.admission, "rejected-factory-636-vision");
+  assert.deepEqual(candidate.source, {
+    repository: "google/gemma-4-12B-it-qat-q4_0-gguf",
+    revision: "29d097773436b69ff9feafd636ab4cf873786537"
+  });
+  assert.deepEqual(candidate.weights, {
+    path: "gemma-4/2026-07-17-corrected-vocabulary/12b/gemma-4-12b-it-qat-q4_0.gguf",
+    size: 6975879296,
+    sha256: "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b"
+  });
+  assert.deepEqual(candidate.projector, {
+    path: "gemma-4/2026-07-17-corrected-vocabulary/12b/mmproj-gemma-4-12b-it-qat-q4_0.gguf",
+    size: 175115616,
+    sha256: "cb018338a7538a9814d994bfe54644c71eb7ed54e31eae2f721e45fd3c260da7"
+  });
+  assert.deepEqual(candidate.runtime, {
+    context_size: 16384,
+    parallel: 1,
+    cache_type_k: "turbo4",
+    cache_type_v: "turbo4",
+    image_max_tokens: 1120,
+    reasoning_budget: 0
+  });
+  assert.equal(receipt.structured_text.passed_runs, 3);
+  assert.equal(receipt.vision.exact_runs, 0);
+  assert.deepEqual(receipt.vision.matched_fields_each_run, [3, 3, 3]);
+  assert.equal(receipt.vision.runtime_crashes_observed, 1);
+  assert.equal(receipt.decision.status, "rejected");
+  assert.equal(receipt.decision.promotion_authorized, false);
+  for (const profile of ["e2b", "e4b"]) {
+    assert.equal(registry.evaluation_only[profile].artifact_status, "superseded-vocabulary");
+    assert.equal(registry.evaluation_only[profile].activation_enabled, false);
+    assert.equal(registry.evaluation_only[profile].admission, "rejected-loader");
+  }
+  assert.match(exclusiveController, /activation_enabled == true/u);
+  assert.match(exclusiveController, /reasoning_budget/u);
+  assert.match(exclusiveController, /remains quarantined/u);
 });
 
 test("release verification covers every local Gemma artifact while startup rechecks only live runtime files", () => {

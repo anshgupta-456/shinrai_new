@@ -1,0 +1,481 @@
+diff --git a/apps/daemon/src/factory-cad-routes.ts b/apps/daemon/src/factory-cad-routes.ts
+index 94c1492..37d10ba 100644
+--- a/apps/daemon/src/factory-cad-routes.ts
++++ b/apps/daemon/src/factory-cad-routes.ts
+@@ -2443,6 +2443,24 @@ type HumanResolution = {
+ 
+ function validateHumanReviewSubmission(value: unknown, current: FactoryReview) {
+   if (!record(value)) throw routeFailure('Factory review acceptance payload is invalid', 422, 'FACTORY_REVIEW_INVALID');
++  if (value.decision === 'accept_unchanged') {
++    exactKeys(value, ['baseReviewSha256', 'decision'], 'Factory unchanged review acceptance');
++    if (current.conflicts.length > 0 || current.decisions.length > 0) {
++      throw routeFailure(
++        'Resolve every reported conflict and decision before accepting this review unchanged',
++        409,
++        'FACTORY_REVIEW_NEEDS_RESOLUTION',
++      );
++    }
++    return {
++      baseReviewSha256: sha256Value(value.baseReviewSha256, 'base review digest'),
++      requirements: current.requirements.map((requirement) => ({
++        ...requirement,
++        state: 'confirmed' as const,
++      })),
++      resolutions: [] as HumanResolution[],
++    };
++  }
+   exactKeys(value, ['baseReviewSha256', 'review'], 'Factory review acceptance');
+   const baseReviewSha256 = sha256Value(value.baseReviewSha256, 'base review digest');
+   if (!record(value.review)) throw new Error('Factory accepted review is invalid');
+diff --git a/apps/daemon/tests/factory-cad-routes.test.ts b/apps/daemon/tests/factory-cad-routes.test.ts
+index e9b9ec4..9b9358d 100644
+--- a/apps/daemon/tests/factory-cad-routes.test.ts
++++ b/apps/daemon/tests/factory-cad-routes.test.ts
+@@ -758,6 +758,59 @@ describe('Factory source-verified CAD challenge', () => {
+     });
+   });
+ 
++  it('accepts an unchanged, issue-free review with one explicit no-note decision', async () => {
++    const fixture = pendingFixture();
++    fixture.review.conflicts = [];
++    fixture.review.decisions = [];
++    fixture.files.set('.factory/review-data.json', Buffer.from(`${JSON.stringify(fixture.review, null, 2)}\n`));
++    const app = express();
++    app.use(express.json({ limit: '2mb' }));
++    registerFactoryCadRoutes(app, memoryOptions(fixture.files));
++    await withServer(app, async (origin) => {
++      const baseReviewSha256 = digest(fixture.files.get('.factory/review-data.json')!);
++      const response = await fetch(`${origin}/api/factory/reviews/projects/project-1`, {
++        method: 'POST',
++        headers: { 'content-type': 'application/json', origin, 'x-shinrai-operator': 'operator@example.test' },
++        body: JSON.stringify({ baseReviewSha256, decision: 'accept_unchanged' }),
++      });
++      expect(response.status).toBe(200);
++      const result = await response.json() as { reviewSha256: string; review: Record<string, any> };
++      expect(result.review).toMatchObject({
++        reviewState: 'accepted',
++        humanReview: { reviewedBy: 'operator@example.test' },
++        conflicts: [],
++        decisions: [],
++        resolutions: [],
++      });
++      expect(result.review.requirements).toHaveLength(fixture.review.requirements.length);
++      expect(result.review.requirements.every((item: { state: string }) => item.state === 'confirmed')).toBe(true);
++      expect(JSON.stringify(result)).not.toContain('note');
++      const intake = JSON.parse(fixture.files.get('project-intake.json')!.toString('utf8'));
++      expect(intake.gates).toMatchObject({ parametricCad: 'ready', reviewSha256: result.reviewSha256 });
++    });
++  });
++
++  it('keeps quick acceptance blocked when the model reported an unresolved issue', async () => {
++    const fixture = pendingFixture();
++    const originalReview = Buffer.from(fixture.files.get('.factory/review-data.json')!);
++    const app = express();
++    app.use(express.json({ limit: '2mb' }));
++    registerFactoryCadRoutes(app, memoryOptions(fixture.files));
++    await withServer(app, async (origin) => {
++      const response = await fetch(`${origin}/api/factory/reviews/projects/project-1`, {
++        method: 'POST',
++        headers: { 'content-type': 'application/json', origin, 'x-shinrai-operator': 'operator@example.test' },
++        body: JSON.stringify({
++          baseReviewSha256: digest(originalReview),
++          decision: 'accept_unchanged',
++        }),
++      });
++      expect(response.status).toBe(409);
++      expect(await response.json()).toMatchObject({ code: 'FACTORY_REVIEW_NEEDS_RESOLUTION' });
++    });
++    expect(fixture.files.get('.factory/review-data.json')).toEqual(originalReview);
++  });
++
+   it.each([
+     ['en', 0, '99 mm', /supported normalized grammar/u],
+     ['ja', 0, 'R20 corner radius', /正規化記法/u],
+diff --git a/apps/web/src/components/FactoryProjectStages.tsx b/apps/web/src/components/FactoryProjectStages.tsx
+index eb1d9f8..9b82c65 100644
+--- a/apps/web/src/components/FactoryProjectStages.tsx
++++ b/apps/web/src/components/FactoryProjectStages.tsx
+@@ -20,6 +20,15 @@ type Props = {
+ 
+ type CadReadiness = 'checking' | 'needs_review' | 'needs_request' | 'source_verified' | 'kernel_verified' | 'blocked' | 'unavailable';
+ 
++type FactoryReviewSnapshot = {
++  reviewSha256: string;
++  review: {
++    requirements: Array<{ id: string; state: string }>;
++    conflicts: string[];
++    decisions: string[];
++  };
++};
++
+ function cadProfile(challenge: FactoryCadChallenge, ja: boolean): string {
+   const geometry = challenge.request.geometry;
+   if (geometry.kind === 'l_angle_v1') {
+@@ -61,6 +70,9 @@ export function FactoryProjectStages({
+   const [error, setError] = useState<string | null>(null);
+   const [cadReadiness, setCadReadiness] = useState<CadReadiness>('checking');
+   const [cadChallenge, setCadChallenge] = useState<FactoryCadChallenge | null>(null);
++  const [reviewSnapshot, setReviewSnapshot] = useState<FactoryReviewSnapshot | null>(null);
++  const [acceptingReview, setAcceptingReview] = useState(false);
++  const [readinessError, setReadinessError] = useState<string | null>(null);
+   const paths = files.map(filePath);
+   const source = paths.find((path) => path === 'intake-summary.md')
+     ?? paths.find((path) => path.startsWith('01-source/'))
+@@ -97,6 +109,13 @@ export function FactoryProjectStages({
+     || cadReadiness === 'blocked'
+     || cadRequestReady
+     || cadVerificationCurrent;
++  const reviewIssueCount = (reviewSnapshot?.review.conflicts.length ?? 0)
++    + (reviewSnapshot?.review.decisions.length ?? 0);
++  const canAcceptReviewUnchanged = Boolean(
++    reviewSnapshot
++    && reviewSnapshot.review.requirements.length > 0
++    && reviewIssueCount === 0,
++  );
+   const originLabel = sourceOrigin === 'email'
+     ? (ja ? 'メール受信' : 'Email intake')
+     : sourceOrigin === 'corpus'
+@@ -124,24 +143,20 @@ export function FactoryProjectStages({
+       target: extraction,
+     },
+     {
+-      key: 'request',
+-      label: ja ? '3. CADリクエスト' : '3. CAD request',
+-      detail: cadRequestPresent ? (ja ? '全要件の根拠照合済み' : 'All source requirements covered') : (ja ? '型付き・コード実行なし' : 'Typed, no code execution'),
+-      status: cadRequestPresent ? 'complete' : reviewStageReady ? 'current' : 'locked',
+-      icon: 'sparkles' as const,
+-      target: cadRequest,
+-    },
+-    {
+-      key: 'approval',
+-      label: ja ? '4. 人による承認' : '4. Human approval',
+-      detail: cadVerificationCurrent ? (ja ? '再認証済み' : 'Re-authenticated') : (ja ? '内容確認とパスワード' : 'Review + password'),
+-      status: cadVerificationCurrent ? 'complete' : cadRequestReady ? 'current' : 'locked',
++      key: 'generate',
++      label: ja ? '3. CAD生成' : '3. Generate CAD',
++      detail: cadVerificationCurrent
++        ? (ja ? '再認証・カーネル検証済み' : 'Re-authenticated and kernel-verified')
++        : cadRequestPresent
++          ? (ja ? 'モデル定義を確認して承認' : 'Review model definition and authorize')
++          : (ja ? '型付きモデル定義を準備' : 'Prepare a typed model definition'),
++      status: cadVerificationCurrent ? 'complete' : reviewStageReady ? 'current' : 'locked',
+       icon: 'lock' as const,
+-      target: null,
++      target: cadRequest,
+     },
+     {
+-      key: 'model',
+-      label: ja ? '5. ソース検証済み3D' : '5. Source-verified 3D',
++      key: 'result',
++      label: ja ? '4. 3D CAD結果' : '4. CAD result',
+       detail: cadVerificationCurrent ? (ja ? 'ソース＋カーネル検証済み' : 'Source + kernel verified') : (ja ? '製造未承認ドラフト' : 'Non-manufacturing draft'),
+       status: cadVerificationCurrent ? 'complete' : 'locked',
+       icon: 'blocks' as const,
+@@ -173,14 +188,35 @@ export function FactoryProjectStages({
+         const response = await fetch(`/api/factory/cad/projects/${encodeURIComponent(projectId)}/challenge`, {
+           cache: 'no-store', signal: controller.signal,
+         });
+-        const payload = await response.json().catch(() => null) as { code?: string } | null;
++        const payload = await response.json().catch(() => null) as { code?: string; error?: string } | null;
+         const challenge = response.ok ? parseFactoryCadChallenge(payload) : null;
+         if (controller.signal.aborted) return;
+         if (response.ok && challenge) {
+           setCadChallenge(challenge);
++          setReviewSnapshot(null);
++          setReadinessError(null);
+           setCadReadiness(challenge.kernelVerificationCurrent ? 'kernel_verified' : 'source_verified');
+         } else {
+           setCadChallenge(null);
++          setReadinessError(payload?.error || null);
++          if (payload?.code === 'CAD_REVIEW_NOT_READY') {
++            const reviewResponse = await fetch(`/api/factory/reviews/projects/${encodeURIComponent(projectId)}`, {
++              cache: 'no-store',
++              signal: controller.signal,
++            });
++            const reviewPayload = await reviewResponse.json().catch(() => null) as FactoryReviewSnapshot | null;
++            setReviewSnapshot(
++              reviewResponse.ok
++              && typeof reviewPayload?.reviewSha256 === 'string'
++              && Array.isArray(reviewPayload.review?.requirements)
++              && Array.isArray(reviewPayload.review?.conflicts)
++              && Array.isArray(reviewPayload.review?.decisions)
++                ? reviewPayload
++                : null,
++            );
++          } else {
++            setReviewSnapshot(null);
++          }
+           setCadReadiness(payload?.code === 'CAD_REVIEW_NOT_READY'
+             ? 'needs_review'
+             : payload?.code === 'CAD_REQUEST_NOT_READY'
+@@ -192,6 +228,9 @@ export function FactoryProjectStages({
+       } catch {
+         if (controller.signal.aborted) return;
+         setCadChallenge(null);
++        setReadinessError(ja
++          ? 'CAD準備サービスに接続できません。作業内容は保持されています。'
++          : 'The CAD readiness service is unavailable. Your work is preserved.');
+         setCadReadiness('unavailable');
+       } finally {
+         running = false;
+@@ -203,7 +242,37 @@ export function FactoryProjectStages({
+       controller.abort();
+       window.clearInterval(interval);
+     };
+-  }, [projectId]);
++  }, [ja, projectId]);
++  const acceptReviewUnchanged = async () => {
++    if (!reviewSnapshot || !canAcceptReviewUnchanged || acceptingReview) return;
++    setAcceptingReview(true);
++    setError(null);
++    try {
++      const response = await fetch(`/api/factory/reviews/projects/${encodeURIComponent(projectId)}`, {
++        method: 'POST',
++        credentials: 'same-origin',
++        headers: { 'Content-Type': 'application/json' },
++        body: JSON.stringify({
++          baseReviewSha256: reviewSnapshot.reviewSha256,
++          decision: 'accept_unchanged',
++        }),
++      });
++      const payload = await response.json().catch(() => null) as { error?: string } | null;
++      if (!response.ok) {
++        throw new Error(payload?.error || (ja
++          ? 'レビューを保存できませんでした。再読み込みしてもう一度確認してください。'
++          : 'The review could not be saved. Reload it and check again.'));
++      }
++      setReviewSnapshot(null);
++      setCadReadiness('checking');
++      await onGenerated();
++      onPrepareCadRequest();
++    } catch (reason) {
++      setError(reason instanceof Error ? reason.message : 'Review acceptance failed');
++    } finally {
++      setAcceptingReview(false);
++    }
++  };
+   const challengeBinding = cadChallenge ? `${cadChallenge.requestSha256}:${cadChallenge.evidenceSha256}` : null;
+   const consequenceAcknowledged = Boolean(challengeBinding && acknowledgedBinding === challengeBinding);
+   const generateCad = async () => {
+@@ -324,16 +393,20 @@ export function FactoryProjectStages({
+                 : nextAction === 'review'
+                   ? (ja ? 'Shinrai Buildが全ページを読み、編集可能な非製造レビューを作成します。' : 'Shinrai Build reads every page and creates an editable, non-manufacturing review.')
+                   : nextAction === 'confirm'
+-                    ? (ja ? 'レビュー成果物を開き、全要件を確認または修正し、矛盾と判断事項を明示的に解決してください。' : 'Open the review, confirm or revise every requirement, and explicitly resolve every conflict and decision.')
++                    ? canAcceptReviewUnchanged
++                      ? (ja ? '追加事項がなければ、コメントなしでそのまま承認し、CAD準備へ進めます。' : 'If everything is correct, accept it unchanged with no comment and continue directly to CAD preparation.')
++                      : reviewIssueCount > 0
++                        ? (ja ? `${reviewIssueCount}件の不一致または判断事項を確認してください。` : `Review ${reviewIssueCount} reported conflict${reviewIssueCount === 1 ? '' : 's'} or decision${reviewIssueCount === 1 ? '' : 's'}.`)
++                        : (ja ? 'レビュー成果物を開き、全要件を確認または修正してください。' : 'Open the review and confirm or revise every requirement.')
+                   : nextAction === 'request'
+                     ? (ja ? '人が保存したレビューだけから、全要件を型付き形状へ照合します。' : 'Build typed geometry coverage only from the persisted human-accepted review.')
+                     : nextAction === 'approval'
+                       ? (ja ? 'リクエストと根拠ハッシュを確認し、パスワードを再入力します。' : 'Inspect the request and evidence hashes, then re-enter your password.')
+                       : nextAction === 'checking'
+                         ? (ja ? '図面レビューとCADリクエストを照合しています…' : 'Matching the drawing review to the CAD request…')
+-                        : nextAction === 'blocked'
+-                          ? (ja ? '現在のソース照合とカーネル検証の両方が成功するまで、CAD成果物は無効です。旧形式、未解決要件、欠落形状、またはハッシュ不一致を修正してください。' : 'CAD artifacts are blocked until the current source and kernel verification both pass. Fix legacy format, unresolved requirements, omitted geometry, or hash drift before approval.')
+-                        : (ja ? '既存のCADリクエストは保持されています。サービス復旧後に続行できます。' : 'The existing CAD request is preserved. Continue after the service recovers.')}
++                      : nextAction === 'blocked'
++                          ? readinessError || (ja ? '現在のソース照合とカーネル検証の両方が成功するまで、CAD成果物は無効です。旧形式、未解決要件、欠落形状、またはハッシュ不一致を修正してください。' : 'CAD artifacts are blocked until the current source and kernel verification both pass. Fix legacy format, unresolved requirements, omitted geometry, or hash drift before approval.')
++                        : readinessError || (ja ? '既存のCADリクエストは保持されています。サービス復旧後に続行できます。' : 'The existing CAD request is preserved. Continue after the service recovers.')}
+             </small>
+           </span>
+         </div>
+@@ -418,9 +491,29 @@ export function FactoryProjectStages({
+             <Icon name="sparkles" size={14} /> {ja ? 'Shinrai Buildで図面レビュー' : 'Review drawing with Shinrai Build'}
+           </button>
+         ) : nextAction === 'confirm' && extraction ? (
+-          <button type="button" className={styles.prepareButton} onClick={() => onOpenFile(extraction)}>
+-            <Icon name="check" size={14} /> {ja ? '図面レビューを確認・保存' : 'Confirm and save drawing review'}
+-          </button>
++          canAcceptReviewUnchanged ? (
++            <div className={styles.completionActions}>
++              <button
++                type="button"
++                className={styles.prepareButton}
++                onClick={() => void acceptReviewUnchanged()}
++                disabled={acceptingReview}
++              >
++                <Icon name="check" size={14} /> {acceptingReview
++                  ? (ja ? '保存中…' : 'Saving…')
++                  : (ja ? '内容は正しい — CADへ進む' : 'Looks correct — continue to CAD')}
++              </button>
++              <button type="button" onClick={() => onOpenFile(extraction)}>
++                {ja ? '詳細を確認' : 'Review details'}
++              </button>
++            </div>
++          ) : (
++            <button type="button" className={styles.prepareButton} onClick={() => onOpenFile(extraction)}>
++              <Icon name="check" size={14} /> {reviewIssueCount > 0
++                ? (ja ? `${reviewIssueCount}件を確認` : `Review ${reviewIssueCount} open item${reviewIssueCount === 1 ? '' : 's'}`)
++                : (ja ? '図面レビューを確認・保存' : 'Confirm and save drawing review')}
++            </button>
++          )
+         ) : nextAction === 'request' ? (
+           <button
+             type="button"
+diff --git a/apps/web/src/components/FactoryProjectStages.module.css b/apps/web/src/components/FactoryProjectStages.module.css
+index a6aa06f..1d434d2 100644
+--- a/apps/web/src/components/FactoryProjectStages.module.css
++++ b/apps/web/src/components/FactoryProjectStages.module.css
+@@ -43,7 +43,7 @@
+ .root {
+   list-style: none;
+   display: grid;
+-  grid-template-columns: repeat(5, minmax(82px, 1fr));
++  grid-template-columns: repeat(4, minmax(96px, 1fr));
+   gap: 5px;
+   min-width: 0;
+   margin: 0;
+@@ -221,7 +221,7 @@
+ 
+ @media (max-width: 720px) {
+   .root {
+-    grid-template-columns: repeat(5, minmax(108px, 1fr));
++    grid-template-columns: repeat(4, minmax(116px, 1fr));
+   }
+ 
+   .pipelineHeader { grid-template-columns: 1fr; }
+diff --git a/apps/web/src/components/ProjectView.tsx b/apps/web/src/components/ProjectView.tsx
+index 8a9009e..b8d8578 100644
+--- a/apps/web/src/components/ProjectView.tsx
++++ b/apps/web/src/components/ProjectView.tsx
+@@ -7464,26 +7464,22 @@ export function ProjectView({
+     if (project.skillId !== 'shinrai-parametric-cad') {
+       onProjectChange({ ...project, skillId: 'shinrai-parametric-cad' });
+     }
+-    setComposerDraftSignal({
+-      text: locale === 'ja'
+-        ? 'このFactoryプロジェクトの根拠付きパラメトリック3D CADリクエストを準備してください。宣言済みのShinraiパラメトリックCADスキルでレビュー成果物だけを読み、shinrai_factory_review__write_parametric_cad_request を1回だけ呼び出してください。.factory/cad-request.json を直接書かないでください。見えている形状または必須寸法に未解決事項があれば安全に停止し、人のレビューへ戻してください。CAD生成やコード実行はせず、生成は私が別途確認して承認します。'
+-        : 'Prepare the evidence-linked parametric 3D CAD request for this Factory project. Use the declared Shinrai parametric CAD skill, read only the review artifacts, and call shinrai_factory_review__write_parametric_cad_request exactly once. Never write .factory/cad-request.json directly. Stop safely and return to human review if any visible feature or required dimension is unresolved. Do not generate CAD or execute code; I will review and authorize generation separately.',
+-      nonce: Date.now(),
+-    });
+-  }, [locale, onProjectChange, project]);
++    const prompt = locale === 'ja'
++      ? 'このFactoryプロジェクトの根拠付きパラメトリック3D CADリクエストを準備してください。宣言済みのShinraiパラメトリックCADスキルでレビュー成果物だけを読み、shinrai_factory_review__write_parametric_cad_request を1回だけ呼び出してください。.factory/cad-request.json を直接書かないでください。見えている形状または必須寸法に未解決事項があれば安全に停止し、人のレビューへ戻してください。CAD生成やコード実行はせず、生成は私が別途確認して承認します。'
++      : 'Prepare the evidence-linked parametric 3D CAD request for this Factory project. Use the declared Shinrai parametric CAD skill, read only the review artifacts, and call shinrai_factory_review__write_parametric_cad_request exactly once. Never write .factory/cad-request.json directly. Stop safely and return to human review if any visible feature or required dimension is unresolved. Do not generate CAD or execute code; I will review and authorize generation separately.';
++    void handleSend(prompt, [], []);
++  }, [handleSend, locale, onProjectChange, project]);
+ 
+   const handlePrepareDrawingReview = useCallback(() => {
+     setWorkspaceFocused(false);
+     if (project.skillId !== 'shinrai-drawing-reconstruction') {
+       onProjectChange({ ...project, skillId: 'shinrai-drawing-reconstruction' });
+     }
+-    setComposerDraftSignal({
+-      text: locale === 'ja'
+-        ? 'このFactoryプロジェクトの図面を全ページ順番に確認し、編集可能な非製造レビューとして再構築してください。宣言済みのShinrai図面再構築スキルを使い、project-intake.json と 01-source の資料だけを根拠に、.factory/evidence-ledger.md、.factory/review-data.json、*-drawing-review.html を完成させてください。見えない寸法や工学的判断は推測せず、未解決事項として明示してください。'
+-        : 'Review every drawing page in order and reconstruct this Factory project as an editable, evidence-linked, non-manufacturing review. Use the declared Shinrai drawing reconstruction skill and only project-intake.json plus the 01-source material as evidence. Complete .factory/evidence-ledger.md, .factory/review-data.json, and *-drawing-review.html. Do not guess invisible dimensions or engineering decisions; record them as unresolved.',
+-      nonce: Date.now(),
+-    });
+-  }, [locale, onProjectChange, project]);
++    const prompt = locale === 'ja'
++      ? 'このFactoryプロジェクトの図面を全ページ順番に確認し、編集可能な非製造レビューとして再構築してください。宣言済みのShinrai図面再構築スキルを使い、project-intake.json と 01-source の資料だけを根拠に、.factory/evidence-ledger.md、.factory/review-data.json、*-drawing-review.html を完成させてください。見えない寸法や工学的判断は推測せず、未解決事項として明示してください。'
++      : 'Review every drawing page in order and reconstruct this Factory project as an editable, evidence-linked, non-manufacturing review. Use the declared Shinrai drawing reconstruction skill and only project-intake.json plus the 01-source material as evidence. Complete .factory/evidence-ledger.md, .factory/review-data.json, and *-drawing-review.html. Do not guess invisible dimensions or engineering decisions; record them as unresolved.';
++    void handleSend(prompt, [], []);
++  }, [handleSend, locale, onProjectChange, project]);
+ 
+   const handleReturnToFactoryIntake = useCallback(() => {
+     navigate({ kind: 'home', view: 'home' });
+diff --git a/apps/web/tests/components/FactoryProjectStages.test.tsx b/apps/web/tests/components/FactoryProjectStages.test.tsx
+index a13f34e..e975922 100644
+--- a/apps/web/tests/components/FactoryProjectStages.test.tsx
++++ b/apps/web/tests/components/FactoryProjectStages.test.tsx
+@@ -102,7 +102,7 @@ describe('FactoryProjectStages', () => {
+     const { onOpenFile } = renderStages({ files: [...files, ...cadFiles] });
+     expect(await screen.findByRole('button', { name: 'Confirm and save drawing review' })).toBeEnabled();
+     expect(screen.getByRole('button', { name: '2. Drawing review: Human confirmation required' })).toHaveAttribute('aria-current', 'step');
+-    expect(screen.getByRole('button', { name: '5. Source-verified 3D: Non-manufacturing draft' })).toBeDisabled();
++    expect(screen.getByRole('button', { name: '4. CAD result: Non-manufacturing draft' })).toBeDisabled();
+     expect(screen.queryByRole('status', { name: /CAD draft/u })).not.toBeInTheDocument();
+     fireEvent.click(screen.getByRole('button', { name: 'Confirm and save drawing review' }));
+     expect(onOpenFile).toHaveBeenCalledWith('part-drawing-review.html');
+@@ -115,7 +115,7 @@ describe('FactoryProjectStages', () => {
+     const { onPrepareCadRequest } = renderStages();
+     const prepare = await screen.findByRole('button', { name: 'Prepare 3D CAD request' });
+     expect(screen.getByRole('button', { name: '2. Drawing review: Human-confirmed and persisted' })).toBeEnabled();
+-    expect(screen.getByRole('button', { name: '3. CAD request: Typed, no code execution' })).toHaveAttribute('aria-current', 'step');
++    expect(screen.getByRole('button', { name: '3. Generate CAD: Prepare a typed model definition' })).toHaveAttribute('aria-current', 'step');
+     fireEvent.click(prepare);
+     expect(onPrepareCadRequest).toHaveBeenCalledOnce();
+   });
+@@ -130,7 +130,7 @@ describe('FactoryProjectStages', () => {
+     expect(summary).toHaveTextContent('All 4 requirements covered');
+     expect(summary).toHaveTextContent('4 modeled · 0 reference-only');
+     expect(summary).toHaveTextContent('one draft that is not manufacturing-approved');
+-    expect(screen.getByRole('button', { name: '5. Source-verified 3D: Non-manufacturing draft' })).toBeDisabled();
++    expect(screen.getByRole('button', { name: '4. CAD result: Non-manufacturing draft' })).toBeDisabled();
+     expect(screen.queryByRole('status', { name: /kernel-verified CAD draft/u })).not.toBeInTheDocument();
+   });
+ 
+@@ -140,7 +140,7 @@ describe('FactoryProjectStages', () => {
+     }));
+     const { onOpenFile } = renderStages({ locale: 'ja', files: [...files, ...cadFiles] });
+     await waitFor(() => expect(screen.getByRole('button', {
+-      name: '5. ソース検証済み3D: ソース＋カーネル検証済み',
++      name: '4. 3D CAD結果: ソース＋カーネル検証済み',
+     })).toBeEnabled());
+     expect(screen.getByRole('status', { name: 'ソース・カーネル検証済み3D CADドラフト' })).toHaveTextContent('製造未承認');
+     fireEvent.click(screen.getByRole('button', { name: '操作可能な3D' }));
+@@ -155,7 +155,7 @@ describe('FactoryProjectStages', () => {
+     const rebuild = await screen.findByRole('button', { name: 'Rebuild source-bound CAD request' });
+     expect(screen.getByLabelText('3D CAD workspace')).toHaveAttribute('data-state', 'blocked');
+     expect(screen.getByRole('button', { name: '2. Drawing review: Human-confirmed and persisted' })).toBeEnabled();
+-    expect(screen.getByRole('button', { name: '5. Source-verified 3D: Non-manufacturing draft' })).toBeDisabled();
++    expect(screen.getByRole('button', { name: '4. CAD result: Non-manufacturing draft' })).toBeDisabled();
+     fireEvent.click(rebuild);
+     expect(onPrepareCadRequest).toHaveBeenCalledOnce();
+     cleanup();
+@@ -211,6 +211,50 @@ describe('FactoryProjectStages', () => {
+     expect(await screen.findByRole('alert')).toHaveTextContent('did not pass the current source and kernel verification');
+     expect(challengeCalls).toBeGreaterThanOrEqual(3);
+     expect(onOpenFile).not.toHaveBeenCalledWith('04-cad/model.stl');
+-    expect(screen.getByRole('button', { name: '5. Source-verified 3D: Non-manufacturing draft' })).toBeDisabled();
++    expect(screen.getByRole('button', { name: '4. CAD result: Non-manufacturing draft' })).toBeDisabled();
++  });
++
++  it('accepts an issue-free review without a note and continues directly to CAD preparation', async () => {
++    const fetchMock = vi.fn().mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
++      const target = String(input);
++      if (target.endsWith('/challenge')) {
++        return { ok: false, status: 409, json: async () => ({ code: 'CAD_REVIEW_NOT_READY' }) };
++      }
++      if (target.endsWith('/api/factory/reviews/projects/project-1') && init?.method === 'POST') {
++        return {
++          ok: true,
++          json: async () => ({
++            reviewSha256: 'b'.repeat(64),
++            review: { reviewState: 'accepted' },
++          }),
++        };
++      }
++      if (target.endsWith('/api/factory/reviews/projects/project-1')) {
++        return {
++          ok: true,
++          json: async () => ({
++            reviewSha256: 'a'.repeat(64),
++            review: {
++              requirements: [{ id: 'req-width', state: 'pending' }],
++              conflicts: [],
++              decisions: [],
++            },
++          }),
++        };
++      }
++      throw new Error(`unexpected request: ${target}`);
++    });
++    vi.stubGlobal('fetch', fetchMock);
++    const onGenerated = vi.fn(async () => undefined);
++    const { onPrepareCadRequest } = renderStages({ onGenerated });
++    fireEvent.click(await screen.findByRole('button', { name: 'Looks correct — continue to CAD' }));
++    await waitFor(() => expect(onPrepareCadRequest).toHaveBeenCalledOnce());
++    expect(onGenerated).toHaveBeenCalledOnce();
++    const acceptance = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST');
++    expect(JSON.parse(String(acceptance?.[1]?.body))).toEqual({
++      baseReviewSha256: 'a'.repeat(64),
++      decision: 'accept_unchanged',
++    });
++    expect(String(acceptance?.[1]?.body)).not.toContain('note');
+   });
+ });

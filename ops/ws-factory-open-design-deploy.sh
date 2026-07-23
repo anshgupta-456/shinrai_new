@@ -56,6 +56,8 @@ GUIDED_CAD_PIPELINE_PATCH="$REPO/deploy/factory-open-design/patches/0045-factory
 SEMANTIC_CAD_GATE_PATCH="$REPO/deploy/factory-open-design/patches/0046-factory-semantic-cad-gate.patch"
 CHECKPOINT_PRECEDENCE_PATCH="$REPO/deploy/factory-open-design/patches/0047-factory-checkpoint-precedence.patch"
 CAD_COMPLETION_INTENT_PATCH="$REPO/deploy/factory-open-design/patches/0048-factory-cad-completion-intent.patch"
+HUMAN_ASSISTANT_JOURNEY_PATCH="$REPO/deploy/factory-open-design/patches/0049-factory-human-assistant-journey.patch"
+CAD_DEFINITION_SKILL_ROUTING_PATCH="$REPO/deploy/factory-open-design/patches/0050-factory-cad-definition-and-skill-routing.patch"
 GROK_BUILD_SOURCE_REVISION="$REPO/deploy/factory-open-design/grok/SOURCE_REVISION"
 GROK_BUILD_CONFIG="$REPO/deploy/factory-open-design/grok/config.toml"
 FACTORY_RUNTIME_ATTESTATION_TOOL="$REPO/deploy/factory-open-design/runtime-attestation.mjs"
@@ -465,6 +467,9 @@ fi
         "Drawing to source-verified 3D CAD" \
         "Start guided CAD pipeline" \
         "Review and confirm source evidence" \
+        "Looks correct — continue to CAD" \
+        "No AI-generated script is executed" \
+        "View CAD definition" \
         "Source + kernel verified" \
         "CAD artifacts are blocked until the current source and kernel verification both pass" || \
         die "Factory upstream web build is missing Codex-grade Shinrai agent UI markers"
@@ -489,6 +494,9 @@ fi
         "Drawing to source-verified 3D CAD" \
         "Start guided CAD pipeline" \
         "Review and confirm source evidence" \
+        "Looks correct — continue to CAD" \
+        "No AI-generated script is executed" \
+        "View CAD definition" \
         "Source + kernel verified" \
         "CAD artifacts are blocked until the current source and kernel verification both pass" || \
         die "Factory runtime is missing Codex-grade Shinrai agent UI markers"
@@ -565,6 +573,8 @@ fi
 [[ -f "$SEMANTIC_CAD_GATE_PATCH" ]] || die "Factory semantic CAD gate patch missing: $SEMANTIC_CAD_GATE_PATCH"
 [[ -f "$CHECKPOINT_PRECEDENCE_PATCH" ]] || die "Factory checkpoint precedence patch missing: $CHECKPOINT_PRECEDENCE_PATCH"
 [[ -f "$CAD_COMPLETION_INTENT_PATCH" ]] || die "Factory CAD completion-intent patch missing: $CAD_COMPLETION_INTENT_PATCH"
+[[ -f "$HUMAN_ASSISTANT_JOURNEY_PATCH" ]] || die "Factory human-assistant journey patch missing: $HUMAN_ASSISTANT_JOURNEY_PATCH"
+[[ -f "$CAD_DEFINITION_SKILL_ROUTING_PATCH" ]] || die "Factory CAD-definition and skill-routing patch missing: $CAD_DEFINITION_SKILL_ROUTING_PATCH"
 [[ -f "$GROK_BUILD_SOURCE_REVISION" ]] || die "Factory Grok Build source revision missing: $GROK_BUILD_SOURCE_REVISION"
 [[ -f "$GROK_BUILD_CONFIG" ]] || die "Factory Grok Build config missing: $GROK_BUILD_CONFIG"
 [[ -f "$FACTORY_RUNTIME_ATTESTATION_TOOL" ]] || die "Factory runtime attestation tool missing: $FACTORY_RUNTIME_ATTESTATION_TOOL"
@@ -936,6 +946,10 @@ git -C "$build_context" apply --check "$CHECKPOINT_PRECEDENCE_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$CHECKPOINT_PRECEDENCE_PATCH"
 git -C "$build_context" apply --check "$CAD_COMPLETION_INTENT_PATCH"
 git -C "$build_context" apply --whitespace=error-all "$CAD_COMPLETION_INTENT_PATCH"
+git -C "$build_context" apply --check "$HUMAN_ASSISTANT_JOURNEY_PATCH"
+git -C "$build_context" apply --whitespace=error-all "$HUMAN_ASSISTANT_JOURNEY_PATCH"
+git -C "$build_context" apply --check "$CAD_DEFINITION_SKILL_ROUTING_PATCH"
+git -C "$build_context" apply --whitespace=error-all "$CAD_DEFINITION_SKILL_ROUTING_PATCH"
 
 log "building pinned Open Design engine with the SHINRAI Factory edition"
 upstream_cache_args=(--no-cache)

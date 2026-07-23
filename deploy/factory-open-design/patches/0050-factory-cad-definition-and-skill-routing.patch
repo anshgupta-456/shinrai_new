@@ -1,0 +1,114 @@
+diff --git a/apps/web/src/components/FactoryProjectStages.tsx b/apps/web/src/components/FactoryProjectStages.tsx
+index 9b82c650..9458c6f4 100644
+--- a/apps/web/src/components/FactoryProjectStages.tsx
++++ b/apps/web/src/components/FactoryProjectStages.tsx
+@@ -458,6 +458,21 @@ export function FactoryProjectStages({
+                         <li><code>{cadChallenge.sourceVerification.coverageSha256.slice(0, 12)}</code></li>
+                       </ol>
+                     </div>
++                    <div className={styles.challengeDetail}>
++                      <strong>{ja ? '3Dの作り方' : 'How the 3D is built'}</strong>
++                      <span className={styles.emptyDetail}>
++                        {ja
++                          ? '監査済みCadQuery 2.8カーネルが、この型付き定義だけを実行します。AI生成コードは実行しません。'
++                          : 'The audited CadQuery 2.8 kernel executes only this typed definition. No AI-generated script is executed.'}
++                      </span>
++                      {cadRequest ? (
++                        <div className={styles.completionActions}>
++                          <button type="button" onClick={() => onOpenFile(cadRequest)}>
++                            {ja ? 'CAD定義を表示' : 'View CAD definition'}
++                          </button>
++                        </div>
++                      ) : null}
++                    </div>
+                     <p className={styles.consequence}>
+                       {ja ? '結果: 製造未承認のドラフトを1件生成します。ドラフトのSTEP/STLはレビュー用にダウンロードできます。' : 'Consequence: one draft that is not manufacturing-approved. Draft STEP/STL files are downloadable for review.'}
+                     </p>
+@@ -547,6 +562,9 @@ export function FactoryProjectStages({
+             <button type="button" onClick={() => onOpenFile(currentCadPreview)}>{ja ? '静的投影' : 'Static projection'}</button>
+           ) : null}
+           <button type="button" onClick={() => onOpenFile(currentCadVerification)}>{ja ? '検証記録' : 'Verification'}</button>
++          {cadRequest ? (
++            <button type="button" onClick={() => onOpenFile(cadRequest)}>{ja ? 'CAD定義' : 'CAD definition'}</button>
++          ) : null}
+           {currentCadStep ? (
+             <button type="button" onClick={() => onOpenFile(currentCadStep)}>{ja ? 'STEPファイル' : 'STEP file'}</button>
+           ) : null}
+diff --git a/apps/web/src/components/ProjectView.tsx b/apps/web/src/components/ProjectView.tsx
+index b8d85781..ec5b1847 100644
+--- a/apps/web/src/components/ProjectView.tsx
++++ b/apps/web/src/components/ProjectView.tsx
+@@ -7467,7 +7467,7 @@ export function ProjectView({
+     const prompt = locale === 'ja'
+       ? 'このFactoryプロジェクトの根拠付きパラメトリック3D CADリクエストを準備してください。宣言済みのShinraiパラメトリックCADスキルでレビュー成果物だけを読み、shinrai_factory_review__write_parametric_cad_request を1回だけ呼び出してください。.factory/cad-request.json を直接書かないでください。見えている形状または必須寸法に未解決事項があれば安全に停止し、人のレビューへ戻してください。CAD生成やコード実行はせず、生成は私が別途確認して承認します。'
+       : 'Prepare the evidence-linked parametric 3D CAD request for this Factory project. Use the declared Shinrai parametric CAD skill, read only the review artifacts, and call shinrai_factory_review__write_parametric_cad_request exactly once. Never write .factory/cad-request.json directly. Stop safely and return to human review if any visible feature or required dimension is unresolved. Do not generate CAD or execute code; I will review and authorize generation separately.';
+-    void handleSend(prompt, [], []);
++    void handleSend(prompt, [], [], { skillIds: ['shinrai-parametric-cad'] });
+   }, [handleSend, locale, onProjectChange, project]);
+ 
+   const handlePrepareDrawingReview = useCallback(() => {
+@@ -7478,7 +7478,7 @@ export function ProjectView({
+     const prompt = locale === 'ja'
+       ? 'このFactoryプロジェクトの図面を全ページ順番に確認し、編集可能な非製造レビューとして再構築してください。宣言済みのShinrai図面再構築スキルを使い、project-intake.json と 01-source の資料だけを根拠に、.factory/evidence-ledger.md、.factory/review-data.json、*-drawing-review.html を完成させてください。見えない寸法や工学的判断は推測せず、未解決事項として明示してください。'
+       : 'Review every drawing page in order and reconstruct this Factory project as an editable, evidence-linked, non-manufacturing review. Use the declared Shinrai drawing reconstruction skill and only project-intake.json plus the 01-source material as evidence. Complete .factory/evidence-ledger.md, .factory/review-data.json, and *-drawing-review.html. Do not guess invisible dimensions or engineering decisions; record them as unresolved.';
+-    void handleSend(prompt, [], []);
++    void handleSend(prompt, [], [], { skillIds: ['shinrai-drawing-reconstruction'] });
+   }, [handleSend, locale, onProjectChange, project]);
+ 
+   const handleReturnToFactoryIntake = useCallback(() => {
+diff --git a/apps/web/tests/components/FactoryProjectStages.test.tsx b/apps/web/tests/components/FactoryProjectStages.test.tsx
+index e975922a..dd76f10f 100644
+--- a/apps/web/tests/components/FactoryProjectStages.test.tsx
++++ b/apps/web/tests/components/FactoryProjectStages.test.tsx
+@@ -25,6 +25,15 @@ const cadFiles = [
+   { name: 'verification.json', path: '04-cad/verification.json', size: 10, mtime: 1, kind: 'text', mime: 'application/json' },
+ ] as const;
+ 
++const cadRequestFile = {
++  name: 'cad-request.json',
++  path: '.factory/cad-request.json',
++  size: 10,
++  mtime: 1,
++  kind: 'text',
++  mime: 'application/json',
++} as const;
++
+ function cadChallenge(overrides: Record<string, unknown> = {}) {
+   const sourceBinding = {
+     intakeSha256: 'a'.repeat(64),
+@@ -122,14 +131,17 @@ describe('FactoryProjectStages', () => {
+ 
+   it('shows approval only for a strict source-verified v2 challenge and hides stale CAD completion', async () => {
+     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => cadChallenge() }));
+-    renderStages({ files: [...files, ...cadFiles] });
++    const { onOpenFile } = renderStages({ files: [...files, cadRequestFile, ...cadFiles] });
+     fireEvent.click(await screen.findByRole('button', { name: 'Review & generate 3D CAD draft' }));
+     const summary = screen.getByRole('region', { name: '3D CAD generation challenge' });
+     expect(summary).toHaveTextContent('Rectangle 100 × 60 mm');
+     expect(summary).toHaveTextContent('Holes (2)');
+     expect(summary).toHaveTextContent('All 4 requirements covered');
+     expect(summary).toHaveTextContent('4 modeled · 0 reference-only');
++    expect(summary).toHaveTextContent('No AI-generated script is executed');
+     expect(summary).toHaveTextContent('one draft that is not manufacturing-approved');
++    fireEvent.click(screen.getByRole('button', { name: 'View CAD definition' }));
++    expect(onOpenFile).toHaveBeenCalledWith('.factory/cad-request.json');
+     expect(screen.getByRole('button', { name: '4. CAD result: Non-manufacturing draft' })).toBeDisabled();
+     expect(screen.queryByRole('status', { name: /kernel-verified CAD draft/u })).not.toBeInTheDocument();
+   });
+@@ -138,13 +150,15 @@ describe('FactoryProjectStages', () => {
+     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+       ok: true, json: async () => cadChallenge({ kernelVerificationCurrent: true }),
+     }));
+-    const { onOpenFile } = renderStages({ locale: 'ja', files: [...files, ...cadFiles] });
++    const { onOpenFile } = renderStages({ locale: 'ja', files: [...files, cadRequestFile, ...cadFiles] });
+     await waitFor(() => expect(screen.getByRole('button', {
+       name: '4. 3D CAD結果: ソース＋カーネル検証済み',
+     })).toBeEnabled());
+     expect(screen.getByRole('status', { name: 'ソース・カーネル検証済み3D CADドラフト' })).toHaveTextContent('製造未承認');
+     fireEvent.click(screen.getByRole('button', { name: '操作可能な3D' }));
+     expect(onOpenFile).toHaveBeenCalledWith('04-cad/model.stl');
++    fireEvent.click(screen.getByRole('button', { name: 'CAD定義' }));
++    expect(onOpenFile).toHaveBeenCalledWith('.factory/cad-request.json');
+   });
+ 
+   it('fails closed on semantic drift in both English and Japanese', async () => {

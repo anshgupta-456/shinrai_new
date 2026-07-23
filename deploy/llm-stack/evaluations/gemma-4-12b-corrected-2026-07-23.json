@@ -1,0 +1,44 @@
+{
+  "schema": "shinrai.gemma-4.corrected-vocabulary-evaluation.v1",
+  "lifecycle": "evaluation-only",
+  "recorded_at": "2026-07-23T09:21:43Z",
+  "model": {
+    "alias": "shinrai-gemma-4-12b-corrected-eval",
+    "repository": "google/gemma-4-12B-it-qat-q4_0-gguf",
+    "revision": "29d097773436b69ff9feafd636ab4cf873786537",
+    "weights_sha256": "sha256:93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b",
+    "projector_sha256": "sha256:cb018338a7538a9814d994bfe54644c71eb7ed54e31eae2f721e45fd3c260da7"
+  },
+  "runtime": {
+    "image": "shinrai/llama.cpp-turboquant:f272689",
+    "image_id": "sha256:b7d403de5a2ca19c2d760386f1def391bb24c98f729cfdc4f9e23419efe7b5a3",
+    "context_size": 16384,
+    "parallel": 1,
+    "reasoning_budget": 0,
+    "network": "loopback-only",
+    "production_runtime_mutated": false
+  },
+  "structured_text": {
+    "required_runs": 3,
+    "passed_runs": 3,
+    "strict_json": true
+  },
+  "vision": {
+    "suite_id": "factory-636-corrected-gemma4-screen-v1",
+    "source_sha256": "sha256:e5ab1994b9c5f4c501f0fbea3bc06debdbe5f187af6e1f112b3cddb122824f59",
+    "critical_fields": 14,
+    "required_exact_runs": 3,
+    "completed_runs": 3,
+    "exact_runs": 0,
+    "matched_fields_each_run": [3, 3, 3],
+    "confident_incorrect_runs": 3,
+    "runtime_crashes_observed": 1,
+    "runtime_crash_exit_code": 139
+  },
+  "decision": {
+    "status": "rejected",
+    "admission": "none",
+    "reason": "Corrected vocabulary removes the loader invariant failure, but this runtime/model pair is neither accurate nor stable enough for Factory OCR or CAD review.",
+    "promotion_authorized": false
+  }
+}

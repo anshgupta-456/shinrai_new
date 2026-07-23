@@ -187,11 +187,22 @@ cleanup_interrupted_activation() {
 trap cleanup_interrupted_activation INT TERM HUP
 
 activate() {
-  local profile alias query weights projector template image image_id actual_image_id context parallel cache_k cache_v image_tokens
+  local profile alias expected_alias query runtime_query weights projector template image image_id actual_image_id
+  local context parallel cache_k cache_v image_tokens reasoning_budget lifecycle admission
   local -a template_args=()
   profile="$(canonical_profile "$1")"
-  alias="$(profile_alias "$profile")"
   query="$(profile_query "$profile")"
+  expected_alias="$(profile_alias "$profile")"
+  alias="$(jq -er "$query.alias" "$REGISTRY")"
+  [[ "$alias" == "$expected_alias" ]] || die "$profile registry alias is invalid"
+  if [[ "$profile" != "26b-a4b" ]]; then
+    lifecycle="$(jq -er "$query.lifecycle" "$REGISTRY")"
+    admission="$(jq -er "$query.admission" "$REGISTRY")"
+    [[ "$lifecycle" == "evaluation-only" ]] || die "$profile is outside the evaluation-only boundary"
+    jq -e "$query.activation_enabled == true" "$REGISTRY" >/dev/null \
+      || die "$profile remains quarantined ($admission)"
+  fi
+  runtime_query="$query.runtime"
   # Activation is deliberately a fresh, serialized reconciliation. A healthy
   # alias and an old state file are not proof that the container still uses
   # the registry's current paths, template, context, KV cache, or image ID.
@@ -213,11 +224,12 @@ activate() {
     actual_image_id="$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null || true)"
     [[ "$actual_image_id" == "$image_id" ]] || die "local serving image ID does not match its registry attestation"
   fi
-  context="$(jq -er '.production.runtime.context_size' "$REGISTRY")"
-  parallel="$(jq -er '.production.runtime.parallel' "$REGISTRY")"
-  cache_k="$(jq -er '.production.runtime.cache_type_k' "$REGISTRY")"
-  cache_v="$(jq -er '.production.runtime.cache_type_v' "$REGISTRY")"
-  image_tokens="$(jq -er '.production.runtime.image_max_tokens' "$REGISTRY")"
+  context="$(jq -er "$runtime_query.context_size" "$REGISTRY")"
+  parallel="$(jq -er "$runtime_query.parallel" "$REGISTRY")"
+  cache_k="$(jq -er "$runtime_query.cache_type_k" "$REGISTRY")"
+  cache_v="$(jq -er "$runtime_query.cache_type_v" "$REGISTRY")"
+  image_tokens="$(jq -er "$runtime_query.image_max_tokens" "$REGISTRY")"
+  reasoning_budget="$(jq -er "$runtime_query.reasoning_budget" "$REGISTRY")"
 
   ACTIVE_PROFILE="$profile"
   ACTIVE_ALIAS="$alias"
@@ -250,7 +262,7 @@ activate() {
     --alias "$alias" \
     -ngl 999 -fa on -c "$context" -np "$parallel" --kv-unified \
     -ctk "$cache_k" -ctv "$cache_v" \
-    -b 2048 -ub 2048 --cache-reuse 256 --reasoning-budget -1 \
+    -b 2048 -ub 2048 --cache-reuse 256 --reasoning-budget "$reasoning_budget" \
     --temp 1.0 --top-p 0.95 --top-k 64 \
     --jinja ${template_args[@]+"${template_args[@]}"} --image-max-tokens "$image_tokens" --offline --no-ui \
     --metrics --slots -t 6 -tb 6 --host 0.0.0.0 --port 8080 >/dev/null; then
@@ -272,16 +284,16 @@ activate() {
 }
 
 list_profiles() {
-  jq -n '{
+  jq --arg engine "$SLOT_ENGINE" '{
     endpoint:"http://127.0.0.1:8003/v1",
     engine:$engine,
     profiles:[
-      {profile:"26b-a4b", alias:"shinrai-genius", production:true},
-      {profile:"12b", alias:"shinrai-gemma-4-12b", production:false},
-      {profile:"e4b", alias:"shinrai-gemma-4-e4b", production:false},
-      {profile:"e2b", alias:"shinrai-gemma-4-e2b", production:false}
+      {profile:"26b-a4b", alias:.production.alias, production:true, activation_enabled:true, admission:"production"},
+      {profile:"12b", alias:.evaluation_only["12b"].alias, production:false, activation_enabled:.evaluation_only["12b"].activation_enabled, admission:.evaluation_only["12b"].admission, artifact_status:.evaluation_only["12b"].artifact_status},
+      {profile:"e4b", alias:.evaluation_only.e4b.alias, production:false, activation_enabled:.evaluation_only.e4b.activation_enabled, admission:.evaluation_only.e4b.admission, artifact_status:.evaluation_only.e4b.artifact_status},
+      {profile:"e2b", alias:.evaluation_only.e2b.alias, production:false, activation_enabled:.evaluation_only.e2b.activation_enabled, admission:.evaluation_only.e2b.admission, artifact_status:.evaluation_only.e2b.artifact_status}
     ]
-  }' --arg engine "$SLOT_ENGINE"
+  }' "$REGISTRY"
 }
 
 status() {

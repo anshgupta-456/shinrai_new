@@ -41,15 +41,29 @@ jq -n \
   '{
     serving_runtime:{engine:"llama.cpp-turboquant",image:"shinrai/llama.cpp-turboquant:f272689",image_id:$image_id},
     production:{
+      alias:"shinrai-genius",
       weights:{path:"gemma/26b/weights.gguf",size:1,sha256:$weights_26b_sha},
       projector:{path:"gemma/26b/projector.gguf",size:1,sha256:$projector_26b_sha},
       chat_template:{path:"gemma/26b/chat_template.jinja",size:1,sha256:$template_sha},
-      runtime:{context_size:262144,aggregate_context_capacity:524288,per_slot_context_size:262144,parallel:2,cache_type_k:"turbo4",cache_type_v:"turbo4",image_max_tokens:1120,chat_template_source:"pinned_file"}
+      runtime:{context_size:262144,aggregate_context_capacity:524288,per_slot_context_size:262144,parallel:2,cache_type_k:"turbo4",cache_type_v:"turbo4",image_max_tokens:1120,reasoning_budget:-1,chat_template_source:"pinned_file"}
     },
     evaluation_only:{
-      e4b:{
+      "12b":{
+        alias:"shinrai-gemma-4-12b",
+        lifecycle:"evaluation-only",
+        artifact_status:"corrected-vocabulary-candidate",
+        activation_enabled:true,
+        admission:"evaluation-only-loader-pass",
         weights:{path:"gemma/e4b/weights.gguf",size:1,sha256:$weights_sha},
-        projector:{path:"gemma/e4b/projector.gguf",size:1,sha256:$projector_sha}
+        projector:{path:"gemma/e4b/projector.gguf",size:1,sha256:$projector_sha},
+        runtime:{context_size:16384,parallel:1,cache_type_k:"turbo4",cache_type_v:"turbo4",image_max_tokens:1120,reasoning_budget:0}
+      },
+      e4b:{
+        alias:"shinrai-gemma-4-e4b",
+        lifecycle:"evaluation-only",
+        artifact_status:"superseded-vocabulary",
+        activation_enabled:false,
+        admission:"rejected-loader"
       }
     }
   }' >"$REGISTRY"
@@ -83,7 +97,7 @@ set -euo pipefail
 url="${!#}"
 case "$url" in
   */health) printf '{"status":"ok"}\n' ;;
-  */v1/models) printf '{"data":[{"id":"shinrai-gemma-4-e4b"},{"id":"shinrai-genius"}]}\n' ;;
+  */v1/models) printf '{"data":[{"id":"shinrai-gemma-4-12b"},{"id":"shinrai-genius"}]}\n' ;;
   *) exit 1 ;;
 esac
 EOF
@@ -124,17 +138,19 @@ run_switch() {
   bash "$SCRIPT" "$@"
 }
 
-run_switch activate e4b >/dev/null
-jq -e '.state == "ready" and .profile == "e4b" and .alias == "shinrai-gemma-4-e4b"' "$STATE" >/dev/null || fail "ready state not written"
+run_switch activate 12b >/dev/null
+jq -e '.state == "ready" and .profile == "12b" and .alias == "shinrai-gemma-4-12b"' "$STATE" >/dev/null || fail "ready state not written"
 assert_contains "$DOCKER_LOG" "stop --time 7 old-a"
 assert_contains "$DOCKER_LOG" "stop --time 7 exclusive-slot"
 assert_contains "$DOCKER_LOG" "--gpus all"
-assert_contains "$DOCKER_LOG" "--alias shinrai-gemma-4-e4b"
+assert_contains "$DOCKER_LOG" "--alias shinrai-gemma-4-12b"
 assert_contains "$DOCKER_LOG" "--network-alias llm-genius"
+assert_contains "$DOCKER_LOG" "-c 16384 -np 1 --kv-unified -ctk turbo4 -ctv turbo4"
+assert_contains "$DOCKER_LOG" "--reasoning-budget 0"
 
 rm -f "$DOCKER_LOG"
 rm -f "$STATE"
-MANAGED_CONTAINERS="old-a shinrai-factory-llm old-b" run_switch activate e4b >/dev/null
+MANAGED_CONTAINERS="old-a shinrai-factory-llm old-b" run_switch activate 12b >/dev/null
 assert_contains "$DOCKER_LOG" "inspect --format {{.Config.Image}} shinrai-factory-llm"
 assert_not_contains "$DOCKER_LOG" "stop --time 7 shinrai-factory-llm"
 assert_contains "$DOCKER_LOG" "stop --time 7 old-a"
@@ -146,7 +162,14 @@ jq -e '.state == "ready" and .profile == "26b-a4b" and .alias == "shinrai-genius
 assert_contains "$DOCKER_LOG" "image inspect --format {{.Id}} shinrai/llama.cpp-turboquant:f272689"
 assert_contains "$DOCKER_LOG" "-c 262144 -np 2 --kv-unified -ctk turbo4 -ctv turbo4"
 assert_contains "$DOCKER_LOG" "-b 2048 -ub 2048 --cache-reuse 256"
+assert_contains "$DOCKER_LOG" "--reasoning-budget -1"
 assert_contains "$DOCKER_LOG" "--jinja --chat-template-file /models/gemma/26b/chat_template.jinja --image-max-tokens 1120"
+
+rm -f "$DOCKER_LOG" "$STATE"
+if run_switch activate e4b >/dev/null 2>&1; then
+  fail "quarantined E4B unexpectedly activated"
+fi
+[[ ! -s "$DOCKER_LOG" ]] || fail "controller touched Docker for quarantined E4B"
 
 rm -f "$DOCKER_LOG" "$STATE"
 cp "$REGISTRY" "$REGISTRY.pristine"
@@ -158,9 +181,9 @@ fi
 [[ ! -s "$DOCKER_LOG" ]] || fail "controller touched Docker before chat-template verification"
 
 cp "$REGISTRY.pristine" "$REGISTRY"
-jq '.evaluation_only.e4b.weights.sha256 = "0000000000000000000000000000000000000000000000000000000000000000"' "$REGISTRY" >"$REGISTRY.invalid"
+jq '.evaluation_only["12b"].weights.sha256 = "0000000000000000000000000000000000000000000000000000000000000000"' "$REGISTRY" >"$REGISTRY.invalid"
 mv "$REGISTRY.invalid" "$REGISTRY"
-if run_switch activate e4b >/dev/null 2>&1; then
+if run_switch activate 12b >/dev/null 2>&1; then
   fail "tampered weights unexpectedly activated"
 fi
 [[ ! -s "$DOCKER_LOG" ]] || fail "controller touched Docker before artifact verification"

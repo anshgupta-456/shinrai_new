@@ -65,19 +65,65 @@
   },
   "evaluation_only": {
     "12b": {
+      "alias": "shinrai-gemma-4-12b",
+      "lifecycle": "evaluation-only",
+      "artifact_status": "corrected-vocabulary-evaluated",
+      "activation_enabled": false,
+      "admission": "rejected-factory-636-vision",
       "modalities": ["text", "image", "audio"],
-      "weights": {"path": "gemma-4/2026-07-15/12b/gemma-4-12b-it-qat-q4_0.gguf", "size": 6975878912, "sha256": "1e76e46623deaa4db97d4ef272ceab0dfb767c0f34c2c76524837edf2b57a510"},
-      "projector": {"path": "gemma-4/2026-07-15/12b/mmproj-gemma-4-12b-it-qat-q4_0.gguf", "size": 175115264, "sha256": "e70b0e5cd80323d5d588b4ed06780356b7b1ba03995a4b8164c6ae9db0ff5989"}
+      "source": {
+        "repository": "google/gemma-4-12B-it-qat-q4_0-gguf",
+        "revision": "29d097773436b69ff9feafd636ab4cf873786537"
+      },
+      "weights": {"path": "gemma-4/2026-07-17-corrected-vocabulary/12b/gemma-4-12b-it-qat-q4_0.gguf", "size": 6975879296, "sha256": "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b"},
+      "projector": {"path": "gemma-4/2026-07-17-corrected-vocabulary/12b/mmproj-gemma-4-12b-it-qat-q4_0.gguf", "size": 175115616, "sha256": "cb018338a7538a9814d994bfe54644c71eb7ed54e31eae2f721e45fd3c260da7"},
+      "runtime": {
+        "context_size": 16384,
+        "parallel": 1,
+        "cache_type_k": "turbo4",
+        "cache_type_v": "turbo4",
+        "image_max_tokens": 1120,
+        "reasoning_budget": 0
+      },
+      "evaluation_receipt": "deploy/llm-stack/evaluations/gemma-4-12b-corrected-2026-07-23.json"
     },
     "e4b": {
+      "alias": "shinrai-gemma-4-e4b",
+      "lifecycle": "evaluation-only",
+      "artifact_status": "superseded-vocabulary",
+      "activation_enabled": false,
+      "admission": "rejected-loader",
+      "loader_result": "llama-vocab-token-map-invariant",
       "modalities": ["text", "image", "audio"],
       "weights": {"path": "gemma-4/2026-07-15/e4b/gemma-4-E4B_q4_0-it.gguf", "size": 5154940864, "sha256": "09f6f2a1d9ff4a1b7db9cc1aad9c55a9df2f5ec133327a92eab593fcf4360ed0"},
-      "projector": {"path": "gemma-4/2026-07-15/e4b/gemma-4-E4B-it-mmproj.gguf", "size": 991551904, "sha256": "c6398448d84a4836fdedf58f9775979e69ae0cc4dfdf4d697b5597693a555b12"}
+      "projector": {"path": "gemma-4/2026-07-15/e4b/gemma-4-E4B-it-mmproj.gguf", "size": 991551904, "sha256": "c6398448d84a4836fdedf58f9775979e69ae0cc4dfdf4d697b5597693a555b12"},
+      "corrected_release_available": {
+        "repository": "google/gemma-4-E4B-it-qat-q4_0-gguf",
+        "revision": "4b4a2c1d584be7264f87aac328a1bc739ce81b6c",
+        "weights_size": 5154941280,
+        "weights_sha256": "676c3507d4a9f904585e9a151177c3e4707440f697509233a2936339054ffce2",
+        "projector_size": 991552256,
+        "projector_sha256": "7498a37c435de1b204f9e6c8ef839b316960e77c2613851870909e4a0d01db13"
+      }
     },
     "e2b": {
+      "alias": "shinrai-gemma-4-e2b",
+      "lifecycle": "evaluation-only",
+      "artifact_status": "superseded-vocabulary",
+      "activation_enabled": false,
+      "admission": "rejected-loader",
+      "loader_result": "llama-vocab-token-map-invariant",
       "modalities": ["text", "image", "audio"],
       "weights": {"path": "gemma-4/2026-07-15/e2b/gemma-4-E2B_q4_0-it.gguf", "size": 3349515840, "sha256": "25194efbf8a53268241e5ffa6d5490edc08b3faaa6ead24478c8b025a986d556"},
-      "projector": {"path": "gemma-4/2026-07-15/e2b/gemma-4-E2B-it-mmproj.gguf", "size": 986833312, "sha256": "58c187648007cab392bd5678b87e862c3e8794017deb945feea2cf256195e96a"}
+      "projector": {"path": "gemma-4/2026-07-15/e2b/gemma-4-E2B-it-mmproj.gguf", "size": 986833312, "sha256": "58c187648007cab392bd5678b87e862c3e8794017deb945feea2cf256195e96a"},
+      "corrected_release_available": {
+        "repository": "google/gemma-4-E2B-it-qat-q4_0-gguf",
+        "revision": "675cff42a74c774d6cb76f76d8eacb49b48c9b93",
+        "weights_size": 3349516256,
+        "weights_sha256": "fa401b55c80e5af71f98519917717a1345743567ee62f2f7d3681ce6275be96a",
+        "projector_size": 986833664,
+        "projector_sha256": "021059cc908e3b4234fbdaffbb7b2013253986ce0927749e9778c5af4f57ea23"
+      }
     }
   },
   "retrieval": {
