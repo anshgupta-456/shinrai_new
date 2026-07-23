@@ -385,6 +385,7 @@ export type FactoryToleranceRow = {
 export type FactoryJob = {
     id: string;
     status: string;
+    updated_at?: string;
     readiness?: "draft" | "review_required" | "quote_ready";
     quote_ready?: boolean;
     artifact_state?: {
@@ -939,6 +940,111 @@ export async function updateFactoryJobIr(
     });
     const body = await readFactoryJson<FactoryJob>(res);
     if (res.status === 202 && body.id) return waitForFactoryJob(opts, body.id);
+    if (!res.ok) throw body;
+    return body;
+}
+
+// ── HITL v2 validation layer (docs/planning/hitl-v2-design.md §6) ───────────
+
+export type FactoryElementStatus = "proposed" | "verified" | "modified" | "rejected" | "deleted" | "added";
+
+export type FactoryElement = {
+    id: string;
+    type: string;
+    collection: "entities" | "features" | "dimensions" | "ops";
+    status: FactoryElementStatus;
+    source: string;
+    confidence: number;
+    page?: number | null;
+    reasoning?: string | null;
+    created_by?: string;
+    modified_by?: string | null;
+    history: Array<{ ts: string; actor: string; action: string; value?: Record<string, unknown> | null }>;
+};
+
+export type FactoryEngineeringIr = {
+    schema: string;
+    created_at: string;
+    created_by: string;
+    sketch_ir: Record<string, unknown>;
+    elements: Record<string, FactoryElement>;
+    document: Record<string, unknown>;
+    validation: {
+        state: "extracted" | "in_review" | "validated";
+        validated_by?: string | null;
+        validated_at?: string | null;
+        counts: Record<string, number>;
+    };
+};
+
+export type FactoryElementActionResult = {
+    element: FactoryElement;
+    validation: FactoryEngineeringIr["validation"];
+};
+
+export async function fetchFactoryEngineeringIr(opts: ApiOptions, jobId: string): Promise<FactoryEngineeringIr> {
+    const res = await factoryFetch(opts, `/jobs/${jobId}/engineering-ir`);
+    const body = await readFactoryJson<FactoryEngineeringIr>(res);
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function patchFactoryElement(
+    opts: ApiOptions,
+    jobId: string,
+    elementId: string,
+    action: "verify" | "modify" | "reject" | "delete",
+    value?: Record<string, unknown>,
+    actor = "operator",
+): Promise<FactoryElementActionResult> {
+    const res = await factoryFetch(opts, `/jobs/${jobId}/elements/${encodeURIComponent(elementId)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action, value, actor }),
+    });
+    const body = await readFactoryJson<FactoryElementActionResult>(res);
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function addFactoryElement(
+    opts: ApiOptions,
+    jobId: string,
+    collection: FactoryElement["collection"],
+    item: Record<string, unknown>,
+    actor = "operator",
+): Promise<{ element_id: string; element: FactoryElement; validation: FactoryEngineeringIr["validation"] }> {
+    const res = await factoryFetch(opts, `/jobs/${jobId}/elements`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ collection, item, actor }),
+    });
+    const body = await readFactoryJson<{ element_id: string; element: FactoryElement; validation: FactoryEngineeringIr["validation"] }>(res);
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function validateFactoryJob(
+    opts: ApiOptions,
+    jobId: string,
+    actor = "operator",
+): Promise<{ validation: FactoryEngineeringIr["validation"] }> {
+    const res = await factoryFetch(opts, `/jobs/${jobId}/validate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ actor }),
+    });
+    const body = await readFactoryJson<{ validation: FactoryEngineeringIr["validation"] }>(res);
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function fetchFactoryAudit(
+    opts: ApiOptions,
+    jobId: string,
+): Promise<{ job_id: string; events: Array<Record<string, unknown>> }> {
+    const res = await factoryFetch(opts, `/jobs/${jobId}/audit`);
+    const body = await readFactoryJson<{ job_id: string; events: Array<Record<string, unknown>> }>(res);
     if (!res.ok) throw body;
     return body;
 }

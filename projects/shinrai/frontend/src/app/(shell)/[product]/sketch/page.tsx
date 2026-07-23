@@ -1,6 +1,7 @@
 "use client";
 
 import { FactoryClarifyPanel } from "@/components/factory/FactoryClarifyPanel";
+import { FactoryValidationPanel } from "@/components/factory/FactoryValidationPanel";
 import { FactoryEvalPanel } from "@/components/factory/FactoryEvalPanel";
 import { FactoryProvenancePanel } from "@/components/factory/FactoryProvenancePanel";
 import { FactorySketchToolbar } from "@/components/factory/FactorySketchToolbar";
@@ -8,18 +9,27 @@ import { SketchPipelineDock } from "@/components/factory/SketchPipelineDock";
 import { FactoryCadViewport } from "@/components/factory/FactoryCadViewport";
 import { FactorySpecPanel } from "@/components/factory/FactorySpecPanel";
 import { FactoryToleranceTable } from "@/components/factory/FactoryToleranceTable";
-import { factoryPageText } from "@/lib/factoryWorkflow";
+import { factoryPageText, factoryText } from "@/lib/factoryWorkflow";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
 
 function showFactoryEvalPanel(): boolean {
     return process.env.NEXT_PUBLIC_SHINRAI_FACTORY_EVAL_PANEL === "1";
 }
+
+/** HITL v2 review layer (hitl-v2-design §7) — strangler flag, default off. */
+function factoryHitlEnabled(): boolean {
+    return process.env.NEXT_PUBLIC_SHINRAI_FACTORY_HITL === "1";
+}
 import {
     createFactoryJob,
     createFactoryJobFromFile,
     createFactoryJobFromSample,
+    fetchFactoryEngineeringIr,
     fetchFactoryJob,
+    patchFactoryElement,
+    validateFactoryJob,
+    type FactoryEngineeringIr,
     fetchFactoryJobSource,
     fetchFactorySampleImage,
     fetchFactoryScad,
@@ -176,6 +186,7 @@ export default function FactorySketchPage() {
     const [showClarify, setShowClarify] = useState(false);
     const [sourceCollapsed, setSourceCollapsed] = useState(false);
     const [pipelineStage, setPipelineStage] = useState<string | null>(null);
+    const [envelope, setEnvelope] = useState<FactoryEngineeringIr | null>(null);
     const stlRef = useRef<ArrayBuffer | null>(null);
     const meshRef = useRef<string | null>(null);
     const sourceRef = useRef<string | null>(null);
@@ -780,7 +791,136 @@ export default function FactorySketchPage() {
         [opts],
     );
 
-    const showManufacturingExports = isQuoteReady(job) && Boolean(job?.id) && !isClarifyJob(job);
+    // HITL v2: load the EngineeringIR envelope whenever the job's IR changes.
+    useEffect(() => {
+        if (!factoryHitlEnabled() || !opts || !job?.id || !job.ir) {
+            setEnvelope(null);
+            return;
+        }
+        let cancelled = false;
+        fetchFactoryEngineeringIr(opts, job.id)
+            .then((env) => {
+                if (!cancelled) setEnvelope(env);
+            })
+            .catch(() => {
+                if (!cancelled) setEnvelope(null);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [opts, job?.id, job?.updated_at, job?.ir]);
+
+    const handleElementAction = useCallback(
+        async (elementId: string, action: "verify" | "reject") => {
+            if (!opts || !job?.id) return;
+            try {
+                const result = await patchFactoryElement(opts, job.id, elementId, action);
+                setEnvelope((prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              elements: { ...prev.elements, [elementId]: result.element },
+                              validation: result.validation,
+                          }
+                        : prev,
+                );
+            } catch (err) {
+                setError(err instanceof Error ? err.message : String((err as { detail?: string })?.detail ?? err));
+            }
+        },
+        [opts, job?.id],
+    );
+
+    const handleElementModify = useCallback(
+        async (elementId: string, value: Record<string, unknown>) => {
+            if (!opts || !job?.id) return;
+            try {
+                const result = await patchFactoryElement(opts, job.id, elementId, "modify", value);
+                setEnvelope((prev) =>
+                    prev
+                        ? {
+                              ...prev,
+                              elements: { ...prev.elements, [elementId]: result.element },
+                              validation: result.validation,
+                          }
+                        : prev,
+                );
+                // geometry changed server-side (legacy ir.json synced) — refresh the job
+                const refreshed = await fetchFactoryJob(opts, job.id);
+                setJob(refreshed);
+            } catch (err) {
+                setError(err instanceof Error ? err.message : String((err as { detail?: string })?.detail ?? err));
+            }
+        },
+        [opts, job?.id],
+    );
+
+    const validationWarnings = useMemo(() => {
+        if (!envelope) return [];
+        const items: Array<{ key: string; text: string; elementId?: string }> = [];
+        for (const issue of job?.verify_report?.issues ?? []) {
+            const text = locale === "ja" ? issue.message_ja || issue.message_en : issue.message_en;
+            if (text) items.push({ key: `verify:${issue.code}:${items.length}`, text });
+        }
+        for (const el of Object.values(envelope.elements)) {
+            if (el.status !== "proposed") continue;
+            if (el.source === "merge") {
+                items.push({
+                    key: `fab:${el.id}`,
+                    elementId: el.id,
+                    text: `${factoryText(locale, { en: "Estimated placement — confirm", ja: "推定配置 — 要確認" })}: ${el.id}`,
+                });
+            } else if (el.confidence < 0.6) {
+                items.push({
+                    key: `low:${el.id}`,
+                    elementId: el.id,
+                    text: `${factoryText(locale, { en: "Low confidence", ja: "低信頼度" })}: ${el.id}`,
+                });
+            }
+        }
+        return items;
+    }, [envelope, job?.verify_report, locale]);
+
+    const handleValidateJob = useCallback(async () => {
+        if (!opts || !job?.id) return;
+        try {
+            const result = await validateFactoryJob(opts, job.id);
+            setEnvelope((prev) => (prev ? { ...prev, validation: result.validation } : prev));
+        } catch (err) {
+            setError(err instanceof Error ? err.message : String((err as { detail?: string })?.detail ?? err));
+        }
+    }, [opts, job?.id]);
+
+    const validationLabels = useMemo(
+        () => ({
+            title: factoryText(locale, { en: "Engineering review", ja: "技術レビュー" }),
+            geometry: factoryText(locale, { en: "Geometry", ja: "形状" }),
+            dimensions: factoryText(locale, { en: "Dimensions & thickness", ja: "寸法・板厚" }),
+            document: factoryText(locale, { en: "Document", ja: "図面情報" }),
+            warnings: factoryText(locale, { en: "Warnings", ja: "警告" }),
+            verify: factoryText(locale, { en: "Verify", ja: "確認" }),
+            reject: factoryText(locale, { en: "Reject", ja: "却下" }),
+            edit: factoryText(locale, { en: "Edit", ja: "編集" }),
+            save: factoryText(locale, { en: "Save", ja: "保存" }),
+            cancel: factoryText(locale, { en: "Cancel", ja: "取消" }),
+            missingValue: factoryText(locale, { en: "— missing —", ja: "— 未記入 —" }),
+            lowConfidence: factoryText(locale, { en: "Low confidence", ja: "低信頼度" }),
+            fabricated: factoryText(locale, { en: "Estimated placement", ja: "推定配置" }),
+            undo: factoryText(locale, { en: "Undo", ja: "戻す" }),
+            verifyAllConfident: factoryText(locale, { en: "Verify all ≥90%", ja: "高信頼を一括確認" }),
+            validateJob: factoryText(locale, { en: "Validate drawing", ja: "図面を検証確定" }),
+            validated: factoryText(locale, { en: "Validated", ja: "検証済み" }),
+            progress: factoryText(locale, { en: "Reviewed", ja: "確認済み" }),
+            proposedBadge: factoryText(locale, { en: "proposed", ja: "提案" }),
+            sourceLabel: factoryText(locale, { en: "source", ja: "出所" }),
+            confidenceLabel: factoryText(locale, { en: "confidence", ja: "信頼度" }),
+        }),
+        [locale],
+    );
+
+    const hitlValidated = !factoryHitlEnabled() || !envelope || envelope.validation.state === "validated";
+    const showManufacturingExports =
+        isQuoteReady(job) && Boolean(job?.id) && !isClarifyJob(job) && hitlValidated;
 
     const clarifyLabels = useMemo(
         () => ({
@@ -1126,6 +1266,17 @@ export default function FactorySketchPage() {
                     </header>
 
                     <div className="factory-viewport-body factory-playground-body">
+                        {outputTab === "viewport" && envelope ? (
+                            <FactoryValidationPanel
+                                envelope={envelope}
+                                labels={validationLabels}
+                                busy={busy}
+                                warnings={validationWarnings}
+                                onElementAction={handleElementAction}
+                                onElementModify={handleElementModify}
+                                onValidate={handleValidateJob}
+                            />
+                        ) : null}
                         {outputTab === "viewport" ? (
                             showClarifyPanel ? (
                                 <div

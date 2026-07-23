@@ -368,6 +368,47 @@ after M3 data.
 - Remaining: M1 re-extract diff endpoint · M2 assistant FE (five panels — FE
   lane) · M3 telemetry-into-benchmark · M4 default-on + gate re-derivation.
 
+**M2 first slice — pipeline connected end-to-end (2026-07-23).**
+
+- **core-be**: five proxy routes added to the fail-closed allowlist in
+  `routes/factory.ts` (engineering-ir · elements PATCH/POST · validate · audit),
+  element-id validated against `^(entity|feature|dimension|op):…$`, house
+  conventions (requireAuth, product gate, tenant header). Typecheck clean.
+- **frontend**: `FactoryEngineeringIr` types + five wrappers in `coreClient.ts`;
+  new `FactoryValidationPanel` (progress meter, confidence-sorted element rows
+  with verify/reject, verify-all-≥90 %, Validate gate); wired into
+  `/factory/sketch` behind `NEXT_PUBLIC_SHINRAI_FACTORY_HITL=1` — envelope loads
+  per job, actions update state from server responses, STEP/DXF buttons
+  additionally require `validation.state=validated` (mirrors the API gate so the
+  UI never offers an export the sidecar will 409). Bilingual labels via
+  `factoryText` pairs. Typecheck clean.
+- Pre-existing breakage noted, NOT from this work: `calendar/page.tsx` (arrived
+  broken in the 2026-07-23 merge) and `login/page.tsx:164` fail `tsc` — they
+  block a production `next build` and need their authors' attention.
+- Still open in M2: modify-with-value editing from the panel (currently via the
+  clarify form), Document/Warnings panels, bbox↔element highlight sync.
+
+**M2 second slice + merge repair (2026-07-23, later).**
+
+- **Merge breakage fixed**: `calendar/page.tsx` (two page versions interleaved by
+  a mis-resolved conflict) and `login/page.tsx` restored from ansh's own repaired
+  versions on `shinrai_new/main` (d08d88b), plus their dependencies
+  (`ShellPageBackdrop`, `brandAssets`, `bg-japan.jpg`). `FactoryJob.updated_at`
+  added to the FE type. Frontend `tsc` fully clean.
+- **Modify-with-value**: inline numeric editing per element (dimension value,
+  hole ⌀, rect w/h, extrude height) → `PATCH elements/{id} {action: modify}`;
+  server syncs legacy `ir.json`, FE refreshes job so preview follows.
+- **Panel 3 Document**: material / thickness / part name / drawing number /
+  quantity / OCR lane from the envelope, missing values rendered as explicit
+  amber gaps — never invented.
+- **Panel 5 Warnings**: verify-report issues (localized) + fabricated-placement
+  (`source=merge`) + low-confidence (<0.6) proposed elements, each linked to its
+  element id.
+- Still open in M2: bbox↔element highlight sync (blocked on deterministic
+  location data reaching the envelope — `location` is null until the extractor
+  bbox wiring lands), Document-field inline editing, live browser verify of the
+  full flow.
+
 ## Appendix — what this design deliberately does NOT do
 
 - No new model, no fine-tuning, no second extraction stack — X-006 says the model
