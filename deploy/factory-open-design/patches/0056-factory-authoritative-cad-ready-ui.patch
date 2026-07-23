@@ -1,0 +1,118 @@
+diff --git a/apps/web/src/components/FactoryProjectStages.tsx b/apps/web/src/components/FactoryProjectStages.tsx
+index 6785e19..93352d8 100644
+--- a/apps/web/src/components/FactoryProjectStages.tsx
++++ b/apps/web/src/components/FactoryProjectStages.tsx
+@@ -136,6 +136,7 @@ export function FactoryProjectStages({
+       status: sourceStageReady ? 'complete' : 'current',
+       icon: 'file-text' as const,
+       target: source,
++      onActivate: undefined,
+     },
+     {
+       key: 'review',
+@@ -148,6 +149,7 @@ export function FactoryProjectStages({
+       status: reviewStageReady ? 'complete' : sourceStageReady ? 'current' : 'locked',
+       icon: 'check' as const,
+       target: extraction,
++      onActivate: undefined,
+     },
+     {
+       key: 'generate',
+@@ -160,6 +162,7 @@ export function FactoryProjectStages({
+       status: cadVerificationCurrent ? 'complete' : reviewStageReady ? 'current' : 'locked',
+       icon: 'lock' as const,
+       target: cadRequest,
++      onActivate: cadRequestReady ? () => setApprovalOpen(true) : undefined,
+     },
+     {
+       key: 'result',
+@@ -168,23 +171,24 @@ export function FactoryProjectStages({
+       status: cadVerificationCurrent ? 'complete' : 'locked',
+       icon: 'blocks' as const,
+       target: currentCad,
++      onActivate: undefined,
+     },
+   ];
+   const nextAction = !sourceStageReady
+     ? 'intake'
+-    : cadReadiness === 'needs_review' && reviewArtifactPresent
+-      ? 'confirm'
+-      : !reviewArtifactPresent
+-      ? 'review'
+-      : cadReadiness === 'checking'
+-        ? 'checking'
+-        : cadRequestReady
+-          ? 'approval'
+-          : cadReadiness === 'needs_request'
+-            ? 'request'
+-            : cadReadiness === 'blocked'
+-              ? 'blocked'
+-              : 'unavailable';
++    : cadReadiness === 'checking'
++      ? 'checking'
++      : cadReadiness === 'needs_review' && reviewArtifactPresent
++        ? 'confirm'
++        : !reviewArtifactPresent && !reviewStageReady
++          ? 'review'
++          : cadRequestReady
++            ? 'approval'
++            : cadReadiness === 'needs_request'
++              ? 'request'
++              : cadReadiness === 'blocked'
++                ? 'blocked'
++                : 'unavailable';
+   useEffect(() => {
+     const controller = new AbortController();
+     let running = false;
+@@ -353,12 +357,12 @@ export function FactoryProjectStages({
+           <li key={stage.key} className={styles.stage} data-status={stage.status}>
+             <button
+               type="button"
+-              disabled={!stage.target}
++              disabled={!stage.target && !stage.onActivate}
+               aria-current={stage.status === 'current' ? 'step' : undefined}
+               aria-label={`${stage.label}: ${stage.detail}`}
+               title={`${stage.label}: ${stage.detail}`}
+               data-active={stage.target && activeFileName === stage.target ? 'true' : undefined}
+-              onClick={() => stage.target && onOpenFile(stage.target)}
++              onClick={() => stage.onActivate ? stage.onActivate() : stage.target && onOpenFile(stage.target)}
+             >
+               <span className={styles.stageIcon} aria-hidden>
+                 <Icon name={stage.status === 'complete' ? 'check' : stage.status === 'locked' ? 'lock' : stage.icon} size={13} />
+diff --git a/apps/web/tests/components/FactoryProjectStages.test.tsx b/apps/web/tests/components/FactoryProjectStages.test.tsx
+index 3f882ab..600be01 100644
+--- a/apps/web/tests/components/FactoryProjectStages.test.tsx
++++ b/apps/web/tests/components/FactoryProjectStages.test.tsx
+@@ -121,14 +121,31 @@ describe('FactoryProjectStages', () => {
+     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+       ok: false, status: 409, json: async () => ({ code: 'CAD_REQUEST_NOT_READY' }),
+     }));
+-    const { onPrepareCadRequest } = renderStages();
++    const clientVisibleFiles = files.filter((file) => !file.path.startsWith('.factory/'));
++    const { onPrepareCadRequest } = renderStages({ files: clientVisibleFiles });
+     const prepare = await screen.findByRole('button', { name: 'Prepare 3D CAD request' });
+     expect(screen.getByRole('button', { name: '2. Drawing review: Human-confirmed and persisted' })).toBeEnabled();
+     expect(screen.getByRole('button', { name: '3. Generate CAD: Prepare a typed model definition' })).toHaveAttribute('aria-current', 'step');
++    expect(screen.queryByRole('button', { name: 'Review drawing with Shinrai Build' })).not.toBeInTheDocument();
+     fireEvent.click(prepare);
+     expect(onPrepareCadRequest).toHaveBeenCalledOnce();
+   });
+ 
++  it('restores server-authoritative CAD approval after reload when control files are hidden', async () => {
++    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => cadChallenge() }));
++    const clientVisibleFiles = files.filter((file) => !file.path.startsWith('.factory/'));
++    renderStages({ files: clientVisibleFiles });
++    const generateStage = await screen.findByRole('button', {
++      name: '3. Generate CAD: Review model definition and authorize',
++    });
++    expect(generateStage).toBeEnabled();
++    expect(screen.queryByRole('button', { name: 'Review drawing with Shinrai Build' })).not.toBeInTheDocument();
++    fireEvent.click(generateStage);
++    expect(screen.getByRole('region', { name: '3D CAD generation challenge' })).toBeVisible();
++    expect(screen.getByLabelText('Re-enter operator password')).toBeVisible();
++    expect(screen.queryByRole('button', { name: 'View CAD definition' })).not.toBeInTheDocument();
++  });
++
+   it('shows approval only for a strict source-verified v2 challenge and hides stale CAD completion', async () => {
+     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => cadChallenge() }));
+     const { onOpenFile } = renderStages({ files: [...files, cadRequestFile, ...cadFiles] });

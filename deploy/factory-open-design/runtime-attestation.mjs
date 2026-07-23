@@ -62,6 +62,7 @@ export const FACTORY_PATCH_FILES = Object.freeze([
   "0053-factory-review-snapshot-acceptance-ui.patch",
   "0054-factory-single-review-writer.patch",
   "0055-factory-alloy-temper-grammar.patch",
+  "0056-factory-authoritative-cad-ready-ui.patch",
 ]);
 
 export const FACTORY_GROK_BUILD_SOURCE_REVISION = "8adf9013a0929e5c7f1d4e849492d2387837a28d";
@@ -122,7 +123,7 @@ export function buildFactoryRuntimeAttestation(repoRoot = moduleRoot) {
   const actualPatchFiles = numberedPatchEntries.map((entry) => entry.name).sort();
   invariant(
     JSON.stringify(actualPatchFiles) === JSON.stringify(FACTORY_PATCH_FILES),
-    `Factory patch inventory must be exactly ordered 0001-0055: ${actualPatchFiles.join(",")}`,
+    `Factory patch inventory must be exactly ordered 0001-0056: ${actualPatchFiles.join(",")}`,
   );
 
   const patchRecords = FACTORY_PATCH_FILES.map((name) => {
