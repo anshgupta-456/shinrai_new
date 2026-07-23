@@ -364,6 +364,7 @@ export function FactoryClarifyPanel({
                     <label className="factory-clarify-check">
                         <input
                             type="checkbox"
+                            className="shinrai-checkbox"
                             checked={draft.hasHole || draft.holes.length > 0}
                             disabled={busy}
                             onChange={(e) =>

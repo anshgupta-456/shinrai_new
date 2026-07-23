@@ -2,7 +2,6 @@
 
 import type { CalendarEventSummary } from "@/lib/coreClient";
 import { useApp } from "@/lib/app-context";
-import { useCalendarFormatter } from "@/lib/calendarDisplay";
 import {
     addDays,
     eventsForDay,
@@ -20,8 +19,7 @@ interface MonthGridProps {
 }
 
 export function MonthGrid({ monthStart, events, onSelectDay, onSelectEvent }: MonthGridProps) {
-    const { messages } = useApp();
-    const { formatter } = useCalendarFormatter();
+    const { messages, locale } = useApp();
     const cells = monthGridCells(monthStart);
     const today = new Date();
     const anchor = startOfMonth(monthStart);
@@ -49,7 +47,6 @@ export function MonthGrid({ monthStart, events, onSelectDay, onSelectEvent }: Mo
                             <button
                                 key={date.toISOString()}
                                 type="button"
-                                title={formatter.formatTooltip(date).aria}
                                 className={`cal-month-cell min-h-[5.5rem] border-b border-r border-[var(--line)] p-1.5 text-left last:border-r-0 ${
                                     inMonth ? "" : "opacity-40"
                                 } ${isToday ? "cal-day-col-today" : ""}`}
@@ -84,7 +81,10 @@ export function MonthGrid({ monthStart, events, onSelectDay, onSelectEvent }: Mo
                                                 onSelectEvent(ev);
                                             }}
                                         >
-                                            {formatter.formatTime(new Date(ev.starts_at))}{" "}
+                                            {new Date(ev.starts_at).toLocaleTimeString(
+                                                locale === "ja" ? "ja-JP" : "en-US",
+                                                { hour: "2-digit", minute: "2-digit" },
+                                            )}{" "}
                                             {ev.title}
                                         </span>
                                     ))}
@@ -99,7 +99,12 @@ export function MonthGrid({ monthStart, events, onSelectDay, onSelectEvent }: Mo
                     })}
                 </div>
             </div>
-            <span className="sr-only">{formatter.formatMonth(anchor).aria}</span>
+            <span className="sr-only">
+                {anchor.toLocaleDateString(locale === "ja" ? "ja-JP" : "en-US", {
+                    month: "long",
+                    year: "numeric",
+                })}
+            </span>
         </div>
     );
 }

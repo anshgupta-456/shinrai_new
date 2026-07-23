@@ -117,26 +117,22 @@ function unlimitedOcrUrl(): string | null {
  *  re-chunk it via the sidecar's pure /chunk-markdown endpoint. Returns
  *  replacement chunks (page-spanned) or null to keep the deterministic chunks.
  *  Fail-soft: any error → null (deterministic chunks stand). */
-type HybridResult = { chunks: unknown[]; lane: string } | null;
-
 async function hybridDocChunks(
     bytes: Buffer,
     filename: string,
-): Promise<HybridResult> {
+): Promise<unknown[] | null> {
     const side = sidecarUrl();
     const lane = (process.env.SHINRAI_DOC_LANE || "pixelrag").trim().toLowerCase();
     if (lane === "pixelrag") {
         const px = await pixelragDocChunks(bytes, filename, side);
-        if (px?.length) return { chunks: px, lane: "pixelrag" };
+        if (px?.length) return px;
     }
     if (lane === "unlimited-ocr") {
-        const uo = await unlimitedOcrChunks(bytes, filename);
-        return uo?.length ? { chunks: uo, lane: "unlimited-ocr" } : null;
+        return unlimitedOcrChunks(bytes, filename);
     }
     const qwen = await qwen9bDocChunks(bytes, filename, side);
-    if (qwen?.length) return { chunks: qwen, lane: "qwen9b" };
-    const uo = await unlimitedOcrChunks(bytes, filename);
-    return uo?.length ? { chunks: uo, lane: "unlimited-ocr" } : null;
+    if (qwen?.length) return qwen;
+    return unlimitedOcrChunks(bytes, filename);
 }
 
 async function unlimitedOcrChunks(
@@ -419,9 +415,8 @@ async function documentIngestJob(opts: {
 async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<void> {
     const { tenant, product, fileId, filename, bytes } = opts;
     if (brainBaseUrl(product) === null) return;
-    const hybrid = await hybridDocChunks(bytes, filename);
-    if (!hybrid?.chunks.length) return;
-    const chunks = hybrid.chunks;
+    const chunks = await hybridDocChunks(bytes, filename);
+    if (!chunks?.length) return;
     const idxChunks = chunks
         .slice(0, MAX_INDEX_CHUNKS)
         .map((chunk, i) => {
@@ -464,7 +459,6 @@ async function enrichDocumentWithUnlimitedOcr(opts: QueuedDocumentJob): Promise<
             ...meta,
             chunks_indexed: indexed.chunks_indexed,
             unlimited_ocr_enriched: true,
-            doc_lane: hybrid.lane,
         }),
     });
 }
@@ -602,9 +596,8 @@ export function ingestRouter(): Router {
             // bullets, tables, reading order). The deterministic regions/tables
             // are kept — the BE anchors citations to those bboxes by page
             // (page-level fallback when the VLM wording doesn't text-match).
-            const hybrid = await hybridDocChunks(bytes, filename);
-            const docLane = hybrid ? hybrid.lane : "deterministic";
-            if (hybrid) parsed = { ...parsed, chunks: hybrid.chunks };
+            const docChunks = await hybridDocChunks(bytes, filename);
+            if (docChunks) parsed = { ...parsed, chunks: docChunks };
             const chunks = Array.isArray(parsed.chunks) ? parsed.chunks : [];
 
             // Deterministic chunk→bbox + indexing + store + metadata.
@@ -731,7 +724,6 @@ export function ingestRouter(): Router {
                         ...(typeof parsed.page_count === "number" ? { page_count: parsed.page_count } : {}),
                         ...(typeof parsed.ocr_used === "boolean" ? { ocr_used: parsed.ocr_used } : {}),
                         ...(typeof parsed.source_kind === "string" ? { source_kind: parsed.source_kind } : {}),
-                        doc_lane: docLane,
                     }),
                 });
                 res.status(201).json({ file, chunks_indexed: chunksIndexed });

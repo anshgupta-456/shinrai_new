@@ -63,22 +63,33 @@ def _hole_count(ir: dict) -> int:
     return sum(1 for f in ir.get("features") or [] if (f.get("kind") or "").lower() == "hole")
 
 
-def _golden_dim_values(ir: dict, tol: float = 0.02) -> list[float]:
-    """The distinct numbers an IR asserts — ONE source of truth for both harnesses.
+def _golden_dim_values(ir: dict) -> list[float]:
+    vals = []
+    for d in ir.get("dimensions") or []:
+        try:
+            vals.append(float(d.get("value")))
+        except (TypeError, ValueError):
+            pass
+    # include entity intrinsic sizes + hole diameters so a pred that carries the
+    # number on the entity (not a dimension row) still credits.
+    for e in ir.get("entities") or []:
+        for k in ("width", "height", "diameter", "radius"):
+            if e.get(k) is not None:
+                try:
+                    vals.append(float(e[k]))
+                except (TypeError, ValueError):
+                    pass
+    for f in ir.get("features") or []:
+        if f.get("diameter") is not None:
+            try:
+                vals.append(float(f["diameter"]))
+            except (TypeError, ValueError):
+                pass
+    return vals
 
-    This used to be a second, independent copy of the extraction that lives in
-    ``bench_metrics``. The two drifted (this one read ``features[].diameter``,
-    that one did not; neither read ``ops[].height``), so the facet score and the
-    P/R/F1 score could disagree about what a drawing even claimed. Delegating
-    removes the duplicate and inherits the ops[]-aware, deduped extraction —
-    see ``bench_metrics._all_numbers`` for the measurement behind it.
-    """
-    from bench_metrics import _all_numbers  # local: keeps this module CLI-standalone
-    return _all_numbers(ir, tol)
 
-
-def _pred_all_numbers(ir: dict, tol: float = 0.02) -> list[float]:
-    return _golden_dim_values(ir, tol)  # same extraction shape works for pred
+def _pred_all_numbers(ir: dict) -> list[float]:
+    return _golden_dim_values(ir)  # same extraction shape works for pred
 
 
 def _primary_op(ir: dict) -> tuple[str, float | None]:
@@ -109,9 +120,9 @@ def score_one(golden: dict, pred: dict, tol: float) -> dict[str, bool | None]:
     g_holes = _hole_count(golden)
     facets["hole_count"] = (g_holes == _hole_count(pred)) if (golden.get("features")) else None
 
-    g_vals = _golden_dim_values(golden, tol)
+    g_vals = _golden_dim_values(golden)
     if g_vals:
-        p_vals = _pred_all_numbers(pred, tol)
+        p_vals = _pred_all_numbers(pred)
         remaining = list(p_vals)
         matched = 0
         for gv in g_vals:

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { MailProviderConnectCard } from "@/components/mail/MailProviderConnectCard";
+import { GoogleConnectPanel } from "@/components/google/GoogleConnectPanel";
 import { EmailAiOverview } from "@/components/email/EmailAiOverview";
 import { dockAsk } from "@/components/dock/AssistantDock";
 import { useApp } from "@/lib/app-context";
@@ -63,7 +63,7 @@ export function EmailShell({
     activeFolder = "inbox",
     onFolderSelect,
 }: EmailShellProps) {
-    const { messages, locale, product, session } = useApp();
+    const { messages, locale, product } = useApp();
     const [inboxQuery, setInboxQuery] = useState("");
     const [toolbarBusy, setToolbarBusy] = useState(false);
     const [overview, setOverview] = useState<InboxThreadOverview | null>(null);
@@ -162,18 +162,12 @@ export function EmailShell({
             .finally(() => setSummarizeLoading(false));
     };
 
-    const apiOpts = useMemo(
-        () => (session ? { token: session.token, product: session.product } : null),
-        [session?.token, session?.product],
-    );
-
     if (!connected) {
         return (
-            <MailProviderConnectCard
-                apiOpts={apiOpts}
-                returnTo={typeof window !== "undefined" ? window.location.pathname : undefined}
-                onConnected={onRefresh}
-                variant="card"
+            <GoogleConnectPanel
+                description={product === "factory" ? "" : messages.connectGoogleCta}
+                minimal={product === "factory"}
+                variant="page"
             />
         );
     }

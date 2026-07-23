@@ -19,6 +19,7 @@ not_in_nav: |
   /*.md
   !/index.md
   !/glossary.md
+  /_includes/**
 
 # Repo links (Forgejo on-prem is the remote of record; GitHub mirror shown here).
 repo_name: jaishy0x/SHINRAI
@@ -147,6 +148,7 @@ nav:
   - Pipelines:
       - pipelines/rag.md
       - pipelines/ingest.md
+      - pipelines/meetings.md
       - pipelines/factory.md
       - pipelines/vision.md
       - pipelines/cad.md

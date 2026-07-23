@@ -26,8 +26,16 @@ dense+BM25→RRF→bge-reranker → hermes/genius answer + citations):
 
 - **scanned_docs** (EN, **OCR big-PDF corporate eval** — the default) — multi-page
   (20–30pp) **image-only / scanned** PDFs with embedded figures that FORCE the
-  ingest OCR lane. Questions are **auto-generated** from the post-OCR text
-  (`generate_questions.py`). Built locally (`make_scanned_pdfs.py`); no HF download.
+  ingest OCR lane. Default style is **corporate_report** (sales/finance layouts:
+  cover, TOC, income tables, regional sales, bar/line/pie charts, cash-flow tables,
+  management commentary). Legacy **gutenberg** style = plain book text pages.
+  Questions are **auto-generated** from the post-OCR text (`generate_questions.py`).
+  Built locally (`make_scanned_pdfs.py`); no HF download.
+- **text_reports** (EN, **no-OCR corporate eval**) — **20–30 page** born-digital
+  finance/sales **`.txt`** reports (cover, TOC, income tables, regional sales,
+  cash-flow tables, commentary — **no chart images**). Plain-text ingest lane;
+  use `config.no-ocr.yaml` + `make_text_reports.py`. OCR can stay running for
+  the product; this lane never calls it.
 - **FinanceBench** (EN financial QA) — `PatronusAI/financebench`
 - **BEIR SciFact** (EN scientific retrieval) — `BeIR/scifact` + qrels
 - **BEIR FiQA** (EN financial retrieval) — `BeIR/fiqa` + qrels
@@ -63,6 +71,138 @@ python scripts/generate_report.py            # → reports/evaluation_report_ja.
 
 `check_ocr.py` exits non-zero if the OCR lane is not connected (preflight) or a
 scanned document produced no OCR signal / near-empty text — so it can gate the run.
+
+---
+
+## No-OCR corporate eval (`text_reports`) — 100 docs × 25 pages
+
+Multi-page **finance/sales report `.txt` files** (tables + narrative, no chart
+images). Same eval shape as the scanned corporate run, but ingest uses the
+**plain-text lane** — **Paddle OCR is never called**, even when `SHINRAI_OCR_URL`
+is set on the sidecar. (PDFs with OCR enabled still trigger LiteParse's internal
+OCR hop on low-density pages — use `.txt` for this eval.) Keep OCR `:8829` running
+for normal product uploads.
+
+**Config:** `evaluation/config.no-ocr.yaml` (`n_documents: 100`, `pages_per_doc: 25`).
+
+### Prerequisites — services that must be up
+
+| Service | Port | Notes |
+|---------|------|--------|
+| core-be | 3001 | `SHINRAI_ALLOW_DEV_LOGIN=1` or eval password |
+| ingest sidecar | 8209 | `SHINRAI_OCR_URL` OK — `.txt` eval docs skip OCR |
+| GBrain | 8210 | embed + rerank configured |
+| embed | 8220 | bge-m3 |
+| rerank | 8221 | bge-reranker |
+| LLM (question gen + answers) | 11435 | Ollama tunnel → `gemma3:12b` per config |
+
+**Start ingest (OCR can stay wired for product uploads; text_reports uses `.txt`):**
+
+```powershell
+cd projects/shinrai/ingest
+$env:SHINRAI_OCR_URL = "http://127.0.0.1:8829/ocr"   # product OCR — text_reports ignores it
+$env:SHINRAI_LAYOUT_MODE = "odl"
+uv run python -m uvicorn shinrai_ingest.server:app --host 0.0.0.0 --port 8209
+```
+
+### Setup (once)
+
+```bash
+cd evaluation
+python -m venv .venv && . .venv/bin/activate    # Python 3.12+
+pip install -r requirements.txt
+
+export SHINRAI_EVAL_DEV_TENANT='tenant-corp-0001'   # when SHINRAI_ALLOW_DEV_LOGIN=1
+# or: export SHINRAI_EVAL_PASSWORD='…'
+```
+
+**Windows (PowerShell):**
+
+```powershell
+cd evaluation
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+$env:SHINRAI_EVAL_DEV_TENANT = "tenant-corp-0001"
+```
+
+Point `config.no-ocr.yaml → shinrai.api_base` at your running core-be (default
+`http://127.0.0.1:3001`). Question generation uses `openai_base:
+http://127.0.0.1:11435/v1` (Ollama tunnel).
+
+### Run — full eval (100 documents, ~500 questions)
+
+Always pass **`--config config.no-ocr.yaml`** on every step:
+
+```bash
+cd evaluation
+
+python scripts/make_text_reports.py --config config.no-ocr.yaml --force
+python scripts/prepare_dataset.py --config config.no-ocr.yaml
+python scripts/ingest_documents.py --config config.no-ocr.yaml
+python scripts/generate_questions.py --config config.no-ocr.yaml
+python scripts/run_evaluation.py --config config.no-ocr.yaml
+python scripts/compute_metrics.py --config config.no-ocr.yaml
+python scripts/generate_report.py --config config.no-ocr.yaml
+```
+
+**PowerShell (same commands):**
+
+```powershell
+cd evaluation
+
+python scripts/make_text_reports.py --config config.no-ocr.yaml --force
+python scripts/prepare_dataset.py --config config.no-ocr.yaml
+python scripts/ingest_documents.py --config config.no-ocr.yaml
+python scripts/generate_questions.py --config config.no-ocr.yaml
+python scripts/run_evaluation.py --config config.no-ocr.yaml
+python scripts/compute_metrics.py --config config.no-ocr.yaml
+python scripts/generate_report.py --config config.no-ocr.yaml
+```
+
+**Skip for this lane:** `make_scanned_pdfs.py`, `check_ocr.py`, `download_datasets.py`.
+
+**Troubleshoot:** if ingest says `OCR could not process this document's pages` on
+`text_reports`, you are still ingesting old **`.pdf`** files (or mixed PDF+txt).
+Rebuild as `.txt` and remove stale PDFs:
+
+```powershell
+python scripts/make_text_reports.py --config config.no-ocr.yaml --force
+python scripts/ingest_documents.py --config config.no-ocr.yaml --force
+```
+
+The builder deletes `{doc_id}.pdf` when writing `{doc_id}.txt`.
+
+### Run — smoke test (3 docs, 15 questions)
+
+Use the same config; cap docs/questions with `--limit`:
+
+```bash
+cd evaluation
+python scripts/make_text_reports.py --config config.no-ocr.yaml --force
+python scripts/prepare_dataset.py --config config.no-ocr.yaml
+python scripts/ingest_documents.py --config config.no-ocr.yaml --limit 3
+python scripts/generate_questions.py --config config.no-ocr.yaml --only text_reports
+python scripts/run_evaluation.py --config config.no-ocr.yaml --limit 15
+python scripts/compute_metrics.py --config config.no-ocr.yaml
+```
+
+To build only 3 small reports, temporarily set `datasets.text_reports.n_documents: 3`
+and `pages_per_doc: 8` in `config.no-ocr.yaml` before `make_text_reports.py`.
+
+### Useful flags
+
+| Flag | Example | Purpose |
+|------|---------|---------|
+| `--config config.no-ocr.yaml` | every step | Use the no-OCR profile |
+| `--force` | `make_text_reports.py`, `ingest_documents.py` | Rebuild / re-ingest |
+| `--limit N` | `ingest_documents.py`, `run_evaluation.py` | Cap docs or questions |
+| `--only text_reports` | `generate_questions.py`, `run_evaluation.py` | Single dataset |
+| `--resume` | `run_evaluation.py` | Continue interrupted eval |
+
+Set `evaluation.mode: retrieval_only` in the config to skip LLM answers (retrieval
+metrics only).
 
 ### A/B — this model vs the previous model
 
@@ -163,6 +303,24 @@ and their primary outputs are unchanged — everything above is additive.
 
 ## Notes
 
+- **Windows / laptop memory (OCR OOM):** Do NOT run ingest + OCR together in
+  Docker on a RAM-limited machine — PaddleOCR (~1.5 GB/model) + 300-dpi page
+  renders (~25 MB/page) exhausts the Docker VM. Use the split stack:
+  ```powershell
+  # Terminal 1 — OCR only (light compose)
+  cd projects/shinrai/ingest
+  docker compose -f docker-compose.ocr-only.yml up -d --build
+
+  # Terminal 2 — ingest on the HOST (not Docker)
+  cd projects/shinrai/ingest
+  $env:SHINRAI_OCR_URL = "http://127.0.0.1:8829/ocr"
+  $env:SHINRAI_INGEST_DPI = "150"       # corporate PDFs are built at 150 dpi
+  $env:SHINRAI_LAYOUT_MODE = ""         # skip ODL JVM unless you need tables
+  uv run python -m uvicorn shinrai_ingest.server:app --host 0.0.0.0 --port 8209
+  ```
+  Also set Docker Desktop → Settings → Resources → Memory to **≥ 6 GB** if you
+  keep OCR in Docker. `evaluation/config.yaml` already uses `ingest.concurrency: 1`.
+  For 100×25pp docs, expect **many hours** — run overnight.
 - **Runs against a live stack.** Like the repo's other evals, the end-to-end run
   needs the SHINRAI services up (BE + ingest sidecar + GBrain + embed/rerank, and
   the genius LLM for `mode: full`). That is the WS, not a laptop.
@@ -175,4 +333,3 @@ and their primary outputs are unchanged — everything above is additive.
 - **Isolation.** Every file is under `evaluation/`. The framework only speaks HTTP
   to the running services and never modifies ingestion, chunking, retrieval,
   reranking, embeddings, citations, routes, or the frontend.
-```

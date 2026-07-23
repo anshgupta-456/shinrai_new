@@ -23,7 +23,7 @@ import { register } from "node:module";
 
 register("./_alias-hook.mjs", import.meta.url);
 
-const { reduceTurnEvent, uiControlOf } = await import("../../src/lib/turnReducer.ts");
+const { reduceTurnEvent, uiControlOf, dedupePersistedAssistantTurns, mergeResumeTurn } = await import("../../src/lib/turnReducer.ts");
 
 // ── helpers ───────────────────────────────────────────────────────────────
 
@@ -769,11 +769,10 @@ test("message: JA content and JA persona preserved byte-for-byte (bilingual)", (
     assert.equal(out.persona, "受信箱");
 });
 
-// message — empty-string content still REPLACES (typeof "" === "string" passes guard).
-test("message: empty-string content replaces (clears prior content)", () => {
+// message — empty-string final frame must NOT wipe streamed deltas (run.completed quirk).
+test("message: empty-string content preserves prior streamed content", () => {
     const out = reduceTurnEvent(baseTurn({ content: "prior" }), { type: "message", content: "" });
-    assert.equal(out.content, "");
-    assert.notEqual(out.content, "prior");
+    assert.equal(out.content, "prior");
 });
 
 // agent_sources — does NOT mutate the input turn's citations array (immutability).
@@ -1169,4 +1168,63 @@ test("uiControlOf: empty object returns null (fail-safe)", () => {
 test("uiControlOf: ui_control is NOT handled by reduceTurnEvent (side-channel) — turn unchanged", () => {
     const turn = baseTurn({ content: "x" });
     assert.equal(reduceTurnEvent(turn, { type: "ui_control", action: "toast" }), turn);
+});
+
+test("dedupePersistedAssistantTurns: drops consecutive empty assistant rows", () => {
+    const rows = [
+        { role: "user", content: "hi", seq: 1 },
+        { role: "assistant", content: "", seq: 2 },
+        { role: "assistant", content: "", seq: 3 },
+        { role: "assistant", content: "ok", seq: 4 },
+    ];
+    const out = dedupePersistedAssistantTurns(rows);
+    assert.equal(out.length, 3);
+    assert.equal(out[1].role, "assistant");
+    assert.equal(out[1].content, "");
+    assert.equal(out[2].content, "ok");
+});
+
+test("mergeResumeTurn: replaces trailing empty assistant instead of appending", () => {
+    const prev = [
+        { id: "u1", role: "user" as const, content: "q", drafts: [], citations: [], verifications: {}, planSteps: [] },
+        { id: "p_2", role: "assistant" as const, content: "", drafts: [], citations: [], verifications: {}, planSteps: [] },
+    ];
+    const out = mergeResumeTurn(prev, "run1", (id) => ({
+        id,
+        role: "assistant",
+        content: "",
+        streaming: true,
+        drafts: [],
+        citations: [],
+        verifications: {},
+        planSteps: [],
+    }));
+    assert.equal(out.length, 2);
+    assert.equal(out[1].id, "resume_run1");
+    assert.equal(out[1].streaming, true);
+});
+
+test("mergeResumeTurn: skips second resume for same run_id", () => {
+    const prev = [
+        {
+            id: "resume_run1",
+            role: "assistant" as const,
+            content: "",
+            clarify: { run_id: "run1", clarify_id: "c1", question: "?" },
+            drafts: [],
+            citations: [],
+            verifications: {},
+            planSteps: [],
+        },
+    ];
+    const out = mergeResumeTurn(prev, "run1", (id) => ({
+        id,
+        role: "assistant",
+        content: "",
+        drafts: [],
+        citations: [],
+        verifications: {},
+        planSteps: [],
+    }));
+    assert.equal(out, prev);
 });

@@ -96,11 +96,13 @@ def _ocr_locked(paddle_lang: str, array):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # warm the JA engine at boot so the first request isn't a cold start
-    try:
-        await run_in_threadpool(_get_engine, "japan")
-    except Exception:
-        logger.exception("JA engine warmup failed — first request will retry")
+    # warm one engine at boot so the first request isn't a cold start
+    warmup = os.environ.get("SHINRAI_OCR_WARMUP", "japan").strip().lower()
+    if warmup and warmup not in ("0", "off", "none"):
+        try:
+            await run_in_threadpool(_get_engine, warmup)
+        except Exception:
+            logger.exception("OCR engine warmup failed (%s) — first request will retry", warmup)
     yield
 
 

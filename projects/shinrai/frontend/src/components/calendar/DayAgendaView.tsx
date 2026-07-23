@@ -2,7 +2,6 @@
 
 import type { CalendarEventSummary } from "@/lib/coreClient";
 import { useApp } from "@/lib/app-context";
-import { useCalendarFormatter } from "@/lib/calendarDisplay";
 import {
     eventsForDay,
     HOUR_END,
@@ -21,7 +20,6 @@ interface DayAgendaViewProps {
 
 export function DayAgendaView({ day, events, onSelect }: DayAgendaViewProps) {
     const { messages, locale } = useApp();
-    const { formatter, mode } = useCalendarFormatter();
     const dayEvents = eventsForDay(day, events);
     const allDay = dayEvents.filter(isAllDayEvent);
     const positioned = layoutDayEvents(day, events);
@@ -36,23 +34,17 @@ export function DayAgendaView({ day, events, onSelect }: DayAgendaViewProps) {
             ? ((nowMinutes - HOUR_START * 60) / 60) * HOUR_HEIGHT
             : null;
 
-    const dayLabel = formatter.formatDay(day);
+    const dayLabel = day.toLocaleDateString(locale === "ja" ? "ja-JP" : "en-US", {
+        weekday: "long",
+        month: "long",
+        day: "numeric",
+        year: "numeric",
+    });
 
     return (
         <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[var(--line)] cal-week-shell shadow-[var(--shadow-1)]">
             <div className="shrink-0 border-b border-[var(--line)] bg-[var(--glass-bg-strong)] px-4 py-2">
-                <h2 className="font-display text-lg font-semibold" aria-label={dayLabel.aria}>
-                    <span key={mode} className="cal-era-fade">{dayLabel.primary}</span>
-                </h2>
-                {dayLabel.secondary && (
-                    <p
-                        className="cal-era-fade text-xs font-medium text-[var(--color-muted)]"
-                        key={`${mode}-sub`}
-                        aria-hidden
-                    >
-                        {dayLabel.secondary}
-                    </p>
-                )}
+                <h2 className="font-display text-lg font-semibold">{dayLabel}</h2>
             </div>
             {allDay.length > 0 && (
                 <div className="shrink-0 border-b border-[var(--line)] px-4 py-2">
@@ -117,7 +109,10 @@ export function DayAgendaView({ day, events, onSelect }: DayAgendaViewProps) {
                                 >
                                     <span className="line-clamp-2 font-semibold">{ev.title}</span>
                                     <span className="opacity-90 tabular">
-                                        {formatter.formatTime(new Date(ev.starts_at))}
+                                        {new Date(ev.starts_at).toLocaleTimeString(
+                                            locale === "ja" ? "ja-JP" : "en-US",
+                                            { hour: "2-digit", minute: "2-digit" },
+                                        )}
                                     </span>
                                 </button>
                             ))}

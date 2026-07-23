@@ -24,11 +24,13 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
     Sun, Sparkles, Calendar, CheckCircle2, Star, Plus, Flag, Pencil, Wind,
-    Coffee, Moon, ArrowUpRight, Quote, MessageSquare, ChevronDown, Stamp,
+    Coffee, Moon, ArrowUpRight, Quote, MessageSquare, ChevronDown, Stamp, Check,
 } from "lucide-react";
 import { SiGmail, SiGooglecalendar, SiNotion, SiGoogledrive } from "react-icons/si";
+import { BG_JAPAN_URL } from "@/lib/brandAssets";
+import { HeroJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 
-const BG = "/bg-japan.jpg";
+const BG = BG_JAPAN_URL;
 
 /* ── source icons (monochrome simple-icons, like Home Presets) ──────────── */
 type SourceKind = "gmail" | "gcal" | "gdrive" | "notion" | "approval" | "chat";
@@ -247,7 +249,7 @@ export default function HomeOverview() {
     const overdueBadge = hasData ? overdue || approvals.length : 3;
 
     return (
-        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
+        <div className="relative h-full overflow-y-auto text-slate-800">
             {/* Faded background art */}
             <div className="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat opacity-[0.18]" style={{ backgroundImage: `url(${BG})` }} />
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/60 via-white/40 to-white" />
@@ -256,25 +258,23 @@ export default function HomeOverview() {
             <div className="pointer-events-none absolute top-1/3 -right-40 h-96 w-96 rounded-full bg-rose-200/30 blur-3xl" />
             <div className="pointer-events-none absolute bottom-0 left-1/3 h-80 w-80 rounded-full bg-amber-100/40 blur-3xl" />
 
-            <div className="relative mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-                <div className="grid grid-cols-12 gap-4 lg:gap-5">
+            <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
+                <div className="grid grid-cols-12 gap-6">
                     {/* Left / main */}
                     <main className="col-span-12 space-y-5 lg:col-span-8">
                         {/* Greeting */}
-                        <section className="relative overflow-hidden rounded-3xl border border-slate-200/70 bg-white/80 p-7 shadow-[0_20px_60px_-30px_rgba(30,41,90,0.35)]">
-                            <div className="pointer-events-none absolute inset-0 bg-no-repeat opacity-70" style={{ backgroundImage: `url(${BG})`, backgroundSize: "100% 100%", backgroundPosition: "center" }} />
-                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-r from-white via-white/60 to-white/10" />
-                            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/40 via-transparent to-white/70" />
+                        <section className="relative overflow-hidden rounded-3xl border border-slate-200/70 bg-white/80 p-7 shadow-[0_20px_60px_-30px_rgba(30,41,90,0.35)] backdrop-blur">
+                            <HeroJapanBackdrop />
                             <div className="relative flex items-start justify-between gap-6">
                                 <div className="min-w-0">
-                                    <div className="mb-3 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-slate-500">
+                                    <div className="mb-3 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-slate-400">
                                         <Sun className="h-3.5 w-3.5 text-amber-400" />
                                         {today}
                                     </div>
                                     <h1 className="font-serif text-4xl leading-tight text-slate-900">
                                         {greeting}, <span className="italic text-indigo-900/90">{nameView}</span>
                                     </h1>
-                                    <p className="mt-1.5 text-sm text-slate-500">おはようございます、{nameView}さん</p>
+                                    <p className="mt-1.5 text-sm text-slate-400">おはようございます、{nameView}さん</p>
                                     <div className="mt-5 flex max-w-md items-center gap-2 rounded-2xl border border-amber-100 bg-amber-50/60 px-3.5 py-2.5 text-xs text-amber-900/80">
                                         <Quote className="h-3.5 w-3.5 shrink-0 text-amber-500" />
                                         <span className="italic">&ldquo;The quieter you become, the more you can hear.&rdquo;</span>
@@ -287,12 +287,12 @@ export default function HomeOverview() {
                         </section>
 
                         {/* Stat cards */}
-                        <section className="grid grid-cols-2 gap-3 rounded-2xl border border-slate-200/70 bg-white/80 p-4 shadow-sm md:grid-cols-4">
+                        <section className="grid grid-cols-2 gap-3 rounded-2xl border border-slate-200/70 bg-white/80 p-4 shadow-sm backdrop-blur md:grid-cols-4">
                             {statsView.map((sc) => <StatCard key={sc.label} icon={sc.icon} tint={sc.tint} count={sc.count} label={sc.label} />)}
                         </section>
 
                         {/* Tasks */}
-                        <section className="rounded-2xl border border-slate-200/70 bg-white shadow-sm">
+                        <section className="rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
                             <div className="flex items-center justify-between border-b border-slate-100 px-5 pt-4">
                                 <nav className="flex gap-6 text-sm">
                                     <TabItem active>Today</TabItem>
@@ -330,7 +330,7 @@ export default function HomeOverview() {
                                 <h3 className="text-sm font-semibold text-slate-700">Recent from your sources</h3>
                                 <button className="text-sm text-indigo-500" onClick={() => router.push(productPath(product, "brain"))}>View all</button>
                             </div>
-                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                                 {recentView.map((r) => (
                                     <SourceCard key={r.key} app={r.app} icon={<SourceGlyph kind={r.source} />} badge={r.badge} body={r.body} time={r.time} />
                                 ))}
@@ -339,7 +339,7 @@ export default function HomeOverview() {
                     </main>
 
                     {/* Right sidebar */}
-                    <aside className="col-span-12 space-y-4 lg:col-span-4 xl:col-span-3">
+                    <aside className="col-span-12 space-y-4 lg:col-span-4">
                         <AskAssistant value={ask} onChange={setAsk} onSubmit={() => goAssistant()} onChip={(c) => goAssistant(c)} />
 
                         {/* A1 — real Today's Briefing (same component as the Assistant).
@@ -365,7 +365,7 @@ export default function HomeOverview() {
                             <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                                 <div className="h-full rounded-full bg-gradient-to-r from-emerald-400 to-sky-400 transition-all" style={{ width: `${(ritualDone / RITUAL.length) * 100}%` }} />
                             </div>
-                            <p className="mt-1.5 text-[11px] text-slate-500">{ritualDone} of {RITUAL.length} · a calm start 🌿</p>
+                            <p className="mt-1.5 text-[11px] text-slate-400">{ritualDone} of {RITUAL.length} · a calm start 🌿</p>
                         </Panel>
 
                         <Panel title="Your Focus" icon={<CheckCircle2 className="h-4 w-4 text-slate-500" />}>
@@ -379,7 +379,7 @@ export default function HomeOverview() {
 
                         <Panel title="Quick Add" icon={<Pencil className="h-4 w-4 text-slate-500" />}>
                             <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2">
-                                <input value={ask} onChange={(e) => setAsk(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") goAssistant(); }} className="w-full text-sm outline-none placeholder:text-slate-500" placeholder="Add a task…" />
+                                <input value={ask} onChange={(e) => setAsk(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") goAssistant(); }} className="w-full text-sm outline-none placeholder:text-slate-400" placeholder="Add a task…" />
                                 <button className="grid h-6 w-6 place-items-center rounded-md bg-indigo-500 text-white" onClick={() => goAssistant()} aria-label="Add">
                                     <Plus className="h-4 w-4" />
                                 </button>
@@ -418,7 +418,7 @@ function ProgressRing({ pct, completed, total }: { pct: number; completed: numbe
             <div className="absolute inset-0 grid place-items-center text-center">
                 <div>
                     <div className="text-lg font-semibold text-slate-800">{pct}%</div>
-                    <div className="text-[10px] text-slate-500">{completed}/{total} done</div>
+                    <div className="text-[10px] text-slate-400">{completed}/{total} done</div>
                 </div>
             </div>
         </div>
@@ -437,7 +437,7 @@ function AskAssistant({ value, onChange, onSubmit, onChip }: { value: string; on
                 &ldquo;Summarise my inbox and draft replies to anything urgent.&rdquo;
             </p>
             <p className="relative mt-2 text-xs text-indigo-200/70">Ask across mail, calendar, docs &amp; meetings.</p>
-            <div className="relative mt-4 flex items-center gap-2 rounded-xl bg-white/10 p-1.5 pl-3 ring-1 ring-white/10">
+            <div className="relative mt-4 flex items-center gap-2 rounded-xl bg-white/10 p-1.5 pl-3 ring-1 ring-white/10 backdrop-blur">
                 <MessageSquare className="h-4 w-4 text-indigo-200/80" />
                 <input value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") onSubmit(); }} placeholder="Ask Shinrai…" className="flex-1 bg-transparent text-sm text-white outline-none placeholder:text-indigo-200/60" />
                 <button className="grid h-8 w-8 place-items-center rounded-lg bg-white text-indigo-900 shadow-md transition hover:scale-105" onClick={onSubmit} aria-label="Ask">
@@ -458,8 +458,8 @@ function AskAssistant({ value, onChange, onSubmit, onChip }: { value: string; on
 function RitualRow({ icon, label, done, onClick }: { icon: ReactNode; label: string; done?: boolean; onClick: () => void }) {
     return (
         <button onClick={onClick} className="flex w-full items-center gap-2.5 text-left text-sm">
-            <span className={`grid h-6 w-6 place-items-center rounded-full ${done ? "bg-emerald-100 text-emerald-600" : "bg-slate-100 text-slate-500"}`}>{icon}</span>
-            <span className={done ? "text-slate-500 line-through" : "text-slate-700"}>{label}</span>
+            <span className={`grid h-6 w-6 place-items-center rounded-full ${done ? "bg-emerald-100 text-emerald-600" : "bg-slate-100 text-slate-400"}`}>{icon}</span>
+            <span className={done ? "text-slate-400 line-through" : "text-slate-700"}>{label}</span>
         </button>
     );
 }
@@ -467,10 +467,10 @@ function RitualRow({ icon, label, done, onClick }: { icon: ReactNode; label: str
 function MoodCheck({ value, onSelect }: { value: number; onSelect: (i: number) => void }) {
     const moods = ["😌", "🙂", "😐", "😕", "😩"];
     return (
-        <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
+        <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
             <div className="mb-3 flex items-center justify-between">
                 <div className="text-sm font-semibold text-slate-700">How&apos;s your energy?</div>
-                <span className="text-[11px] text-slate-500">now</span>
+                <span className="text-[11px] text-slate-400">now</span>
             </div>
             <div className="flex items-center justify-between">
                 {moods.map((m, i) => (
@@ -511,35 +511,48 @@ function TabItem({ children, active, badge }: { children: ReactNode; active?: bo
 function TaskRow({ title, tag, source, time, dot, done, starred, onToggle, onStar }: { title: string; tag: { label: string; color: string }; source: ReactNode; time: string; dot?: string; done?: boolean; starred?: boolean; onToggle: () => void; onStar: () => void }) {
     return (
         <li className="group flex items-center gap-4 px-5 py-3 transition hover:bg-slate-50/70">
-            <input type="checkbox" checked={!!done} onChange={onToggle} className="h-4 w-4 rounded-full border-slate-300" />
+            <button
+                type="button"
+                role="checkbox"
+                aria-checked={!!done}
+                aria-label={done ? "Mark task incomplete" : "Mark task complete"}
+                onClick={onToggle}
+                className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border transition-colors ${
+                    done
+                        ? "border-[var(--accent)] bg-[var(--accent)] text-white"
+                        : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--accent)]"
+                }`}
+            >
+                {done ? <Check className="h-3 w-3" strokeWidth={2.5} aria-hidden /> : null}
+            </button>
             <div className="flex flex-1 items-center gap-2">
-                <span className={`text-sm ${done ? "text-slate-500 line-through" : "text-slate-800"}`}>{title}</span>
+                <span className={`text-sm ${done ? "text-slate-400 line-through" : "text-slate-800"}`}>{title}</span>
                 <span className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${tag.color}`}>{tag.label}</span>
             </div>
             <span className="grid h-6 w-6 place-items-center rounded-md bg-slate-50 ring-1 ring-slate-100">{source}</span>
             <span className="w-24 text-right text-sm text-slate-500">{time}</span>
             {dot ? <span className={`h-2 w-2 rounded-full ${dot}`} /> : <span className="w-2" />}
-            <button onClick={onStar} aria-label="Star"><Star className={`h-4 w-4 transition ${starred ? "fill-amber-400 text-amber-400" : "text-slate-400 group-hover:text-amber-400"}`} /></button>
+            <button onClick={onStar} aria-label="Star"><Star className={`h-4 w-4 transition ${starred ? "fill-amber-400 text-amber-400" : "text-slate-300 group-hover:text-amber-400"}`} /></button>
         </li>
     );
 }
 
 function SourceCard({ app, icon, badge, body, time }: { app: string; icon: ReactNode; badge: string; body: string; time: string }) {
     return (
-        <div className="group rounded-xl border border-slate-200 bg-white/80 p-3 shadow-sm transition hover:-translate-y-0.5 hover:shadow-md">
+        <div className="group rounded-xl border border-slate-200 bg-white/80 p-3 shadow-sm backdrop-blur transition hover:-translate-y-0.5 hover:shadow-md">
             <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1.5 text-sm font-medium text-slate-700">{icon}{app}</span>
                 <span className="rounded-md bg-indigo-50 px-1.5 text-[11px] text-indigo-600">{badge}</span>
             </div>
             <p className="mt-2 line-clamp-2 text-sm text-slate-600">{body}</p>
-            {time ? <p className="mt-2 text-[11px] text-slate-500">{time}</p> : null}
+            {time ? <p className="mt-2 text-[11px] text-slate-400">{time}</p> : null}
         </div>
     );
 }
 
 function Panel({ title, icon, children }: { title: string; icon?: ReactNode; children: ReactNode }) {
     return (
-        <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
+        <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
             <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
                 {icon}
                 {title}

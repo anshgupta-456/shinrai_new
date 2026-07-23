@@ -1,20 +1,40 @@
 # STATUS — SHINRAI rebuild · one-glance current state
-> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-06-11 (redate pass)
+> Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社 · last updated 2026-07-14
 > **Read this first on resume.** Deep detail: AGENTS.md §0. Plan: ROADMAP.md.
 
 ## Where we are
-**▶ 2026-07-10 FACTORY PRODUCTION HARDENING BUILT; local gates green, WS deploy/corpus proof in progress.**
-Factory now separates lifecycle from manufacturing readiness (`draft` / `review_required` / `quote_ready`);
-operator confirmation cannot bypass missing geometry, degraded vision, multi-part ambiguity, QA, or artifact failures.
-Multi-part drawings expose a labeled part catalog with async select/split; hole layouts require pitch/offset/coordinate
-evidence; formed L/tray/hopper parts emit deterministic CadQuery/STEP, OpenSCAD, and DXF/unfold outputs from one IR.
-Pipeline A fuses every selected page and retains page/view/bbox dimension provenance. Long finalize/instruct mutations
-return 202 with idempotency and resume polling. The RFQ cockpit fetches live readiness and blocks manufacturing exports
-and quote progression until quote-ready. Release gates now score wrong family/flat-formed/hole/layout/fabricated-dimension/
-artifact/bounds/volume failures and reject any false-ready CAD. Local proof: kernel **107/107**, vision **24/24**,
-geometry-honesty **3/3**, FE unit/type/build, BE typecheck, API/compile/script smokes green.
-**NEXT:** deploy this SHA to WS; run one-doc-per-tier live API/browser smoke, then the full 69-PDF terminal/zero-false-ready
-gate. Honest `review_required` is allowed; thresholds remain easy ≥80%, standard ≥60%, complex ≥40%.
+**▶ 2026-07-14 FACTORY ACCEPTED MAINLINE ASSEMBLED; SOURCE-VERIFIED, NOT YET DEPLOYED.**
+The clean Open Design baseline plus accepted immutable mail intake, client/project catalog, human-confirmed routing,
+OS-like filing, and crash-atomic promotion are integrated. Local gates pass: Factory Python 72/72, deployment/helper
+Node 13/13, operator 6/6, focused Core auth, project layout, Bash syntax, exact-pin patch reconstruction, and diff checks.
+The release does not claim active GBrain indexing, page understanding, deterministic CAD, quotation, live-provider
+qualification, or canonical WS/browser acceptance. Approval, release-hardening, CI, and the incompatible standalone
+evidence fork remain unmerged until their recorded findings are closed. Current scope and ordered gates:
+`docs/FACTORY-ROADMAP-2026-07-14.md`.
+
+**▶ 2026-07-13 CORE AUTH P1 FOLLOW-UP BUILT; SOURCE-VERIFIED, NOT DEPLOYED.**
+The bootstrap password is now an operator-owned bounded `0600` regular, non-symlink file mounted read-only only into
+`core-be`; environment and rendered Compose carry only its in-container path. The deploy validates `product.env`, the
+secret file, and trusted parents before sourcing, then starts runtime children from an explicit nonsecret allowlist.
+Password sessions bind a durable per-user auth version; disable or actual rotation revokes old login/switch tokens,
+while an unchanged restart preserves them. Signup remains retired, EN/JA remain login-only, and Corporate/Education
+memberships remain distinct. Draft PR #25 is still blocked on canonical WS deploy/migration/rotation replay, live
+container inspection, and browser proof. This source lane must not deploy or merge.
+
+**▶ 2026-07-13 FACTORY CLEAN BASELINE CANDIDATE FOR ISSUE #17; NOT DEPLOYED.**
+This branch reconstructs Phase 1 from exact `origin/main` `db268ec29320efb7ed2e71b2e8f8c2ba0393cea5`, using
+PR #4 head `aeafddfc6b9fa086b81b2380f35ca1a0038b0ba8` only as a file-level reference. Factory is the unmodified
+`nexu-io/open-design` submodule at `projects/Factory`, pinned to
+`4567a0d57557b29eb79ef1f7a40826f2b801d982` (`0.14.2`, Apache-2.0), plus the bounded Phase-1 edition and isolated
+deployment. The old Factory Core namespace is retired; Corporate and Education remain on Core. PR #5/#6 mail and
+routing work is absent. The original 2026-07-12 live proof belongs to the reference SHA, not this reconstruction.
+All older Factory sections below are historical and superseded.
+The issue #22 fail-closed correction removes the same-UID signer key, chat-confirmation persistence, and the 3D concept
+skill/UI. The active baseline has three workflows only: Drawing review, Design workspace, and Engineering review. Every
+source-page review remains editable and non-manufacturing; downstream concepts and human authorization stay blocked until
+an isolated signer binds the human action to complete source/evidence identity.
+**NEXT:** Hubble reruns the architecture gate on the draft replacement PR. The parent Guru/PM alone owns integration,
+deployment, and merge; this reconstruction lane must not deploy or merge.
 
 **▶ 2026-07-10 DOCUMENT-FIRST RAG EVOLUTION (Stages 1–6 BUILT; local gates green, WS recall gate pending).**
 Evolved (not rebuilt) the document ingestion + retrieval path per docs/DOCUMENT-RAG-EVOLUTION-PLAN.md, additive at every
@@ -131,7 +151,8 @@ Founder directive: "make deep research faster · check latest hermes-agent web s
   sacred `--reasoning-budget -1` config. Options (not taken unilaterally): cap the 26B's thinking on
   web-research turns, or route those turns to the qwopus fast-lane. Tool-level work is done.
 
-## ✅ 2026-06-15 — WS DEPLOY + LIVE-VERIFY of the `e726e15` batch (PM session)
+## ✅ 2026-06-15 — HISTORICAL WS DEPLOY + LIVE-VERIFY of the `e726e15` batch
+> Superseded for current auth behavior by the 2026-07-13 Core auth boundary above.
 Synced all four (Mac = GitHub = Forgejo = WS checkout @ `e726e15`; WS working tree was 58-commit-stale
 tar-sync residue → backed up to `/mnt/e/archive` then reset). Deployed via `ws-product-deploy.sh`
 (`SHINRAI_SKIP_GIT_PULL=1`). **Product smoke ALL GREEN.** Live-verify results:
@@ -153,8 +174,8 @@ tar-sync residue → backed up to `/mnt/e/archive` then reset). Deployed via `ws
 1. **web_research was dead in prod** — root cause: today's deploy left the **stale Jun14 hermes gateway**
    alive (the `start_runtime` "already healthy → return" shortcut), so the runtime never got `SEARXNG_URL`
    → `searxng_unconfigured`. Restarted gateways with full env → fixed (verified above).
-2. **`ops/ws-product-deploy.sh` patched** so it ALWAYS restarts the gateways with the full product.env
-   exported (`set -a; source`) — prevents the stale-runtime class from recurring.
+2. **Historical:** `ops/ws-product-deploy.sh` restarted gateways with the full `product.env` exported. The current
+   deploy instead validates that file and starts runtime children from an explicit nonsecret allowlist.
 
 **⚠️ Standing risk: VRAM is saturated** (48.2/49.1 GB; ~200MB free) with the Gemma-26B genius (`-c 524288 -np 2`)
 co-resident with the qwopus fast-lane. Runs fine for normal turns; deep web-research synth starves under
@@ -170,7 +191,7 @@ contention. Lever if OOM/slowness bites: genius `-c 262144` or `-np 1`, or trim 
   (moat-safe, ns-clean, seq-monotonic; 3 must-fixes closed). LIVE proof: a turn whose client disconnected
   mid-stream finished server-side + journaled (no token leak); FE reconnect rebuilds it on reload/return.
   Plan: `docs/DURABLE-RUN-PLAN.md`. Deferred: cross-page dock-follow.
-- **158-agent codebase audit + all 6 confirmed bugs FIXED + deployed.** Critical: demo `password123`
+- **158-agent codebase audit + all 6 confirmed bugs FIXED + deployed.** Critical: the retired public demo
   credential was seeded unconditionally (gated to dev + wired the dead `SHINRAI_ALLOW_DEV_LOGIN` flag into
   core-be). High: inbox JSON.parse crash hazard; email HTML zero-egress (CSP + dropped allow-same-origin).
   Medium: calendar `GCAL_BASE` seam, kaizen public auto-push (now `--push` opt-in), AssistantDock
@@ -225,9 +246,10 @@ contention. Lever if OOM/slowness bites: genius `-c 262144` or `-np 1`, or trim 
 - **PM TODO:** merge `worktree-m-a-memory-v2` → deploy (FE `--no-cache`) → run the eval on WS → chrome-verify
   the panel (corp fact invisible from an edu session) → record recall@4 in testdata/evals/README.md.
 
-## ✅ 2026-06-12: real auth landing + demo user + agent team memory bus + triage rail (shipped + pushed)
-- Password login/signup at /login with seeded `user@shinrai.shristyverse.com` / `password123` (and Create account path).
-  Rich JWT {sub, tid, prd}; dev-login compat preserved; moat/separation/Edu⟂Corp untouched.
+## ✅ 2026-06-12: HISTORICAL auth landing + agent team memory bus + triage rail
+> The login/signup/demo details in this historical release are superseded by the 2026-07-13 Core auth boundary.
+- That release provided password login/signup and a seeded shared identity. Current Core exposes login only, disables
+  the retired identity, and requires version-bound rich JWTs; Corporate/Education separation remains enforced.
 - FE: beautiful glass + 96px hanko landing per DESIGN-LANGUAGE; segmented product; EN/JA.
 - Email triage rail live in the thread list (urgency pills + genius summaries, language-of-mail).
 - Email reader upgraded to render real provider HTML (sandboxed iframe + per-message Plain/Rich toggle + detection for the common "this is an HTML email, visit URL" boilerplate that appears in corporate mail like Canon notices). Matches Gmail-style experience while staying on-prem and fail-closed. Plain-text fallback and all prior behavior preserved.

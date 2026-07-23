@@ -79,6 +79,7 @@ Push-to-talk dictation: FE `coreClient.transcribeAudio` → BE `POST /agent/tran
 (synchronous, no persistence) → [ASR sidecar](../services/asr.md) (:8211, Whisper
 family) → text lands in the composer. Meeting audio uses the async lane
 (`POST /agent/meetings/:id/audio` → 202 → background ASR → transcript + GBrain index).
+Full reference: [Meetings pipeline](../pipelines/meetings.md).
 
 ## Mid-run clarification
 

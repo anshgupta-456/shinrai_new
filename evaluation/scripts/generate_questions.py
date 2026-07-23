@@ -36,7 +36,7 @@ from utils import Config, Question, ShinraiClient, load_config, setup_logging
 _QCOLS = ["question_id", "document", "question", "expected_answer",
           "dataset", "language", "page", "metadata"]
 # Corpora that have NO gold QA and therefore need generation by default.
-_NO_GOLD = {"scanned_docs", "custom"}
+_NO_GOLD = {"scanned_docs", "text_reports", "custom"}
 
 _SYS = (
     "You are a meticulous QA author building an evaluation set for a document "

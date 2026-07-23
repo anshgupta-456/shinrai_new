@@ -73,19 +73,3 @@ def test_tolerance_marks_degraded_not_ok():
     rows = build_tolerance_report(parsed.ir)
     assert rows
     assert all(not r["ok"] for r in rows)
-
-
-def test_scrub_zero_extrude_height_needs_clarify_not_failed():
-    # K-027: a VLM-stamped height:0 must not fail-close the whole IR
-    res = parse_sketch_ir({
-        "units": "mm",
-        "view": "front",
-        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 100, "height": 50}],
-        "dimensions": [],
-        "features": [{"kind": "hole", "id": "h1", "center": [50, 25], "diameter": 10}],
-        "ops": [{"kind": "extrude", "profile": "plate", "height": 0}],
-    })
-    assert res.ir is not None, res.errors
-    assert res.ir.entities and res.ir.features
-    assert res.ir.ops == []
-    assert any(c.code == "material_thickness" for c in res.clarify)

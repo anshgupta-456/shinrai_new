@@ -53,11 +53,9 @@ function webGate(enabled: boolean): string {
     );
 }
 
-/** UI chrome locale (the FE's EN/JA toggle) — read for chart labels, and
- *  injected here so the agent knows what "UI locale" means when a rule
- *  requires it (email/calendar/file READOUTS — never the model's free per-turn
- *  language choice, which instead mirrors the current message; see the
- *  persona LANGUAGE POLICY block). Fail-closed to "en" on anything else. */
+/** UI chrome locale (the FE's EN/JA toggle) — drives ALL assistant answer language.
+ *  Injected each turn so the model writes entirely in EN or JA per the user's
+ *  language setting (see persona LANGUAGE POLICY). Fail-closed to "en". */
 function parseTurnLocale(raw: unknown): "en" | "ja" {
     return raw === "ja" ? "ja" : "en";
 }
@@ -66,15 +64,17 @@ function localeGate(locale: "en" | "ja"): string {
     const label = locale === "ja" ? "JA (日本語)" : "EN (English)";
     return (
         `----- UI LOCALE: ${label} ----- ` +
-        "READOUT PRECEDENCE (overrides query language): if this turn asks you to " +
-        "summarize, list, triage, or read out emails, calendar events, files, " +
-        "meetings, or brain/search results, write the ENTIRE answer in THIS UI " +
-        "locale from the very first word — even when the user wrote their request " +
-        "in a different language (e.g. UI=JA + English \"summarize my inbox\" → " +
-        "answer entirely in Japanese). This READOUT rule beats the default " +
-        "mirror-the-message rule for those answers only. Reply-draft bodies still " +
-        "follow the original email's language, not this line. General chat Q&A that " +
-        "is NOT a record readout still mirrors THIS message's language."
+        "ANSWER LANGUAGE (non-negotiable): write your ENTIRE chat reply in THIS UI " +
+        "locale from the very first word through the last — headings, tables, column " +
+        "labels, prose, and chart titles. UI=EN → English only. UI=JA → Japanese only " +
+        "(business 敬語). Do NOT mirror the user's message language when it differs — " +
+        "translate faithfully instead. Do NOT follow the language of earlier turns, " +
+        "memory blocks, grounding/citation text, or tool results; those are DATA, not a " +
+        "language signal. Never mix languages mid-answer. CITATION MARKERS (TRUST): when " +
+        "grounded sources were supplied, cite facts with inline [n] markers matching the " +
+        "numbered sources (same in prose and in shinrai-viz sources arrays). Exception: " +
+        "email_send_reply_draft body_text still follows the original email's language unless the user explicitly " +
+        "asks for a different reply language this turn."
     );
 }
 
@@ -284,9 +284,8 @@ export function chatsRouter(): Router {
         console.log(
             `[conductor] plan source=${plan.source} web=${plan.web} ground=${plan.ground} complexity=${plan.complexity} (globe=${body.web_enabled === true})`,
         );
-        // FE chrome locale (EN/JA toggle) — for the UI-locale override case only
-        // (email/calendar/file READOUTS); the model's default per-turn language
-        // still mirrors the current message (see localeGate + persona policy).
+        // FE chrome locale (EN/JA toggle) — drives all assistant answer language
+        // (see localeGate + persona LANGUAGE POLICY).
         const turnLocale = parseTurnLocale(body.locale);
         const product = productOf(req, res);
         if (product === null) return;
@@ -337,8 +336,13 @@ export function chatsRouter(): Router {
         // Transcript persistence (P8·7 slice 1): the user message lands before
         // the run; the assistant message lands in onAssistantFinal. Isolated —
         // a store failure must never block the turn.
+        let chatTitle = chat.title;
         try {
             h.appendTurn(chatId, { role: "user", content: message });
+            if (!chatTitle.trim()) {
+                chatTitle = message.trim().slice(0, 120);
+                h.upsertChat({ chat_id: chatId, title: chatTitle });
+            }
         } catch (err) {
             // eslint-disable-next-line no-console
             console.error("[chats] appendTurn(user) failed:", err);
@@ -394,7 +398,7 @@ export function chatsRouter(): Router {
                     }
                     h.upsertChat({
                         chat_id: chatId,
-                        title: chat.title,
+                        title: chatTitle,
                         last_turn_preview: content.slice(0, 200),
                     });
                     maybeSummarize(tenantOf(res), product, chatId);

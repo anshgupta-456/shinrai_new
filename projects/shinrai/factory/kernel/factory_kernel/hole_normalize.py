@@ -14,27 +14,6 @@ def _primary_rect(entities: list[dict[str, Any]]) -> dict[str, Any] | None:
     return None
 
 
-def _primary_circle(entities: list[dict[str, Any]]) -> dict[str, Any] | None:
-    for e in entities:
-        if isinstance(e, dict) and e.get("kind") == "circle":
-            return e
-    return None
-
-
-def hole_inside_disk(hole: dict[str, Any], circle: dict[str, Any]) -> bool:
-    center = hole.get("center") or [0.0, 0.0]
-    if len(center) < 2:
-        return False
-    hx, hy = float(center[0]), float(center[1])
-    hole_r = float(hole.get("diameter") or 0) / 2.0
-    c = circle.get("center") or [0.0, 0.0]
-    cx, cy = float(c[0]), float(c[1])
-    disk_r = float(circle.get("diameter") or 0) / 2.0
-    if disk_r <= 0:
-        return False
-    return ((hx - cx) ** 2 + (hy - cy) ** 2) ** 0.5 + hole_r <= disk_r
-
-
 def hole_inside_plate(hole: dict[str, Any], rect: dict[str, Any], *, margin: float = 0.0) -> bool:
     center = hole.get("center") or [0.0, 0.0]
     if len(center) < 2:
@@ -117,16 +96,10 @@ def normalize_holes_in_plate(ir: dict[str, Any]) -> tuple[dict[str, Any], list[d
 
 
 def holes_off_plate_count(ir: dict[str, Any]) -> int:
-    """Count holes still outside the primary profile after normalization."""
+    """Count holes still outside the primary rect after normalization."""
     entities = ir.get("entities") or []
     holes = [f for f in (ir.get("features") or []) if isinstance(f, dict) and f.get("kind") == "hole"]
     rect = _primary_rect(entities)
-    if rect:
-        return sum(1 for h in holes if not hole_inside_plate(h, rect))
-    disk = _primary_circle(entities)
-    if disk:
-        return sum(1 for h in holes if not hole_inside_disk(h, disk))
-    # No profile at all: "off-plate" is undefined. Counting every hole as
-    # misplaced turned missing geometry into a phantom placement error on 13
-    # samples (K-010) — the missing profile already raises no_entities.
-    return 0
+    if not rect:
+        return len(holes)
+    return sum(1 for h in holes if not hole_inside_plate(h, rect))

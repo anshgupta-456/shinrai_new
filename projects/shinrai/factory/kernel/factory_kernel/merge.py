@@ -57,21 +57,6 @@ _RE_WXH_PLATE = re.compile(
     r"(?<![\d.])(\d+(?:\.\d+)?)\s*[xX×]\s*(\d+(?:\.\d+)?)(?:\s*(?:mm|in|\"|″))?",
     re.IGNORECASE,
 )
-# Japanese dimension LABELS carrying a bare number, e.g. "幅 600", "高さ: 147",
-# "| 縦 | 400 |". Customer fax memos write dimensions this way and almost never
-# append a unit, so `_RE_LINEAR` (which requires mm/in) misses them entirely — and
-# the bare-number fallback below is switched off on exactly these documents because
-# `_BUSINESS_FORM_RE` matches 株式会社/御中/FAX. The label itself is the
-# disambiguator, so this is safe where a bare number is not: it cannot pick up an
-# order number, a phone number or a date.
-# Longest-first alternation (高さ before 縦) so a prefix never shadows a longer label.
-_RE_LABELED_LINEAR = re.compile(
-    r"(幅|巾|高さ|奥行き|奥行|長さ|全長|全幅|全高|縦|横)"
-    r"\s*[:：=＝]?\s*(?:\|\s*)?"          # optional separator, incl. a markdown cell wall
-    r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])"
-    r"\s*(mm|cm|in|\"|″)?",
-    re.IGNORECASE,
-)
 _RE_BARE_NUMBER = re.compile(r"(?<![\d.])(\d+(?:\.\d+)?)(?![\d.])")
 _BUSINESS_FORM_RE = re.compile(
     r"見積|回答|注文|発注|連絡書|株式会社|有限会社|TEL|FAX|E-?mail|No\.?|依頼|納期|御中",
@@ -111,42 +96,6 @@ def harvest_sheet_thickness(text: str) -> float | None:
     """Best sheet-gauge reading from title block / OCR (SPHC 3.2t, t=3, 板厚)."""
     dims = parse_ocr_dimensions(text or "")
     return best_sheet_thickness(dims, text or "")
-
-
-def _ocr_blob(data: dict[str, Any], ocr_text: str = "") -> str:
-    blob = ocr_text or ""
-    meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
-    if not blob and isinstance(meta, dict):
-        blob = str(meta.get("ocr_text") or "")
-    return blob
-
-
-def resolve_authoritative_thickness(data: dict[str, Any], ocr_text: str = "") -> float | None:
-    """The sheet thickness backed by EVIDENCE: an OCR gauge callout, or an explicit
-    t=/thickness dimension already carried on the IR. Returns None when neither exists.
-
-    Single source of truth for the three call-sites that ask "what thickness did the
-    drawing actually state" — ``sanitize_plate_extrude`` (clamp an existing extrude to
-    it), ``ensure_plate_extrude`` (synthesise one from it), and the fabrication guard
-    (a None here means an existing extrude height was never read, only invented).
-    """
-    blob = _ocr_blob(data, ocr_text)
-    sheet_t = harvest_sheet_thickness(blob)
-    if sheet_t is not None:
-        return sheet_t
-    for dim in data.get("dimensions") or []:
-        if not isinstance(dim, dict):
-            continue
-        tid = str(dim.get("id") or "").lower()
-        target = str(dim.get("target") or "").lower()
-        if tid in {"ocr_thickness", "thickness", "t"} or target in {"thickness", "t"} or target.endswith(".t"):
-            try:
-                val = float(dim.get("value"))
-            except (TypeError, ValueError):
-                continue
-            if _is_plausible_sheet_thickness(val):
-                return val
-    return None
 
 
 def best_sheet_thickness(ocr_dims: list[OcrDimension], ocr_text: str = "") -> float | None:
@@ -215,10 +164,6 @@ def parse_ocr_dimensions(text: str) -> list[OcrDimension]:
         add_thickness(float(m.group(1)), "mm", m.group(0))
     for m in _RE_LINEAR.finditer(normalized):
         add("linear", float(m.group(1)), _norm_unit(m.group(2)), m.group(0))
-    for m in _RE_LABELED_LINEAR.finditer(normalized):
-        value = float(m.group(2))
-        if 0.5 <= value <= 5000:
-            add("linear", value, _norm_unit(m.group(3)), m.group(0))
     # Plate W×H callouts without explicit unit (e.g. "120 x 80" or "120×80")
     for m in _RE_WXH_PLATE.finditer(normalized):
         add("linear", float(m.group(1)), None, m.group(0))
@@ -266,7 +211,22 @@ def sanitize_plate_extrude(data: dict[str, Any], *, ocr_text: str = "") -> dict[
     if not rects:
         return data
 
-    sheet_t = resolve_authoritative_thickness(data, blob)
+    sheet_t = harvest_sheet_thickness(blob)
+    if sheet_t is None:
+        # Dim target "thickness" / ocr_thickness already on IR
+        for dim in dimensions:
+            if not isinstance(dim, dict):
+                continue
+            tid = str(dim.get("id") or "").lower()
+            target = str(dim.get("target") or "").lower()
+            if tid in {"ocr_thickness", "thickness", "t"} or target in {"thickness", "t"} or target.endswith(".t"):
+                try:
+                    val = float(dim.get("value"))
+                except (TypeError, ValueError):
+                    continue
+                if _is_plausible_sheet_thickness(val):
+                    sheet_t = val
+                    break
 
     for op in ops:
         if not isinstance(op, dict) or op.get("kind") != "extrude":
@@ -340,90 +300,31 @@ def ensure_plate_extrude(data: dict[str, Any], *, ocr_text: str = "") -> dict[st
     if not rects:
         return data
 
-    sheet_t = resolve_authoritative_thickness(data, ocr_text)
+    blob = ocr_text or ""
+    meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    if not blob and isinstance(meta, dict):
+        blob = str(meta.get("ocr_text") or "")
+    sheet_t = harvest_sheet_thickness(blob)
+    if sheet_t is None:
+        for dim in data.get("dimensions") or []:
+            if not isinstance(dim, dict):
+                continue
+            tid = str(dim.get("id") or "").lower()
+            target = str(dim.get("target") or "").lower()
+            if tid in {"ocr_thickness", "thickness", "t"} or target in {"thickness", "t"} or target.endswith(".t"):
+                try:
+                    val = float(dim.get("value"))
+                except (TypeError, ValueError):
+                    continue
+                if _is_plausible_sheet_thickness(val):
+                    sheet_t = val
+                    break
     if sheet_t is None:
         return data  # no authoritative thickness → do not fabricate; verify clarifies
 
     profile_id = rects[0].get("id") or "plate"
     ops.append({"kind": "extrude", "profile": profile_id, "height": float(sheet_t)})
     data["ops"] = ops
-    return data
-
-
-def _ocr_number_tokens(text: str) -> list[float]:
-    """Every numeric token OCR actually read (the authority's raw output)."""
-    out: list[float] = []
-    for m in re.findall(r"\d+(?:\.\d+)?", text or ""):
-        try:
-            out.append(float(m))
-        except ValueError:
-            pass
-    return [v for v in out if v > 0]
-
-
-def _value_in_ocr(value: float, tokens: list[float], *, tol: float = 0.03) -> bool:
-    return any(abs(value - t) <= tol * max(abs(value), abs(t), 1.0) for t in tokens)
-
-
-def flag_fabricated_extrude(data: dict[str, Any], *, ocr_text: str = "") -> dict[str, Any]:
-    """TRUST invariant #2: a flat-plate extrude thickness that OCR never confirmed is a
-    vision READING treated as authoritative — flag it so verify raises ``synthetic_dimension``
-    (a hard clarify) rather than shipping a quote-ready part with an unconfirmed thickness.
-
-    "Confirmed" = either a harvested sheet gauge (``resolve_authoritative_thickness``) OR the
-    exact height appears among the OCR number tokens (so a real ``t=15`` that OCR garbled to
-    "1-15" but whose digits survived still counts as read). A height that matches NEITHER was
-    supplied by the vision model alone — and per invariant #1 the VLM is never the authority
-    for a number that drives CAD. This is the fabricated-``extrude=1.0`` on a 2-D drawing case
-    (the only signal available at inference is that the value is nowhere in OCR); it is also
-    the near-miss that would otherwise ship a 32 mm "sheet" from a misread 3.2 gauge.
-
-    Formed/polygon/revolve solids are EXEMPT — their height comes from geometry (bracket
-    width, revolve profile), not a sheet gauge — the same carve-out the sibling functions use.
-    Additive + idempotent: tags ``metadata['fabricated_dimensions']``, never touches geometry.
-    Gated by ``FACTORY_FABRICATION_GUARD`` (default on; "0" disables for rollback).
-    """
-    if __import__("os").environ.get("FACTORY_FABRICATION_GUARD", "1") != "1":
-        return data
-    entities = list(data.get("entities") or [])
-    ops = list(data.get("ops") or [])
-    if any(isinstance(e, dict) and e.get("kind") == "polygon" for e in entities):
-        return data  # formed profile — extrude height is bracket width, not a gauge
-
-    def _plate_extrude(op: dict) -> bool:
-        if not isinstance(op, dict) or op.get("kind") != "extrude":
-            return False
-        prof = op.get("profile")
-        # an extrude over a polygon profile is a formed solid, not a flat plate
-        return not any(
-            isinstance(e, dict) and e.get("kind") == "polygon" and e.get("id") == prof
-            for e in entities
-        )
-
-    heights: list[float] = []
-    for op in ops:
-        if _plate_extrude(op):
-            try:
-                h = float(op.get("height") or 0)
-            except (TypeError, ValueError):
-                continue
-            if h > 0:
-                heights.append(h)
-    if not heights:
-        return data
-
-    if resolve_authoritative_thickness(data, ocr_text) is not None:
-        return data  # a real gauge backs the thickness — trusted
-    tokens = _ocr_number_tokens(_ocr_blob(data, ocr_text))
-    if all(_value_in_ocr(h, tokens) for h in heights):
-        return data  # every height's digits are present in the OCR — a read, not an invention
-
-    meta = data.setdefault("metadata", {})
-    if isinstance(meta, dict):
-        fab = list(meta.get("fabricated_dimensions") or [])
-        if "thickness" not in fab:
-            fab.append("thickness")
-        meta["fabricated_dimensions"] = fab
     return data
 
 
@@ -531,10 +432,6 @@ def _apply_ocr_to_ir(
     # EUD path often has no extrude op — synthesise one from the OCR sheet gauge
     # (idempotent; skips when an extrude already exists, so the legacy path is untouched).
     ensure_plate_extrude(merged, ocr_text=ocr_text)
-    # TRUST: a flat-plate thickness OCR never confirmed is a vision reading, not an
-    # authoritative number — flag it so verify raises a hard clarify instead of shipping
-    # a quote-ready part with an unconfirmed (possibly fabricated) thickness.
-    flag_fabricated_extrude(merged, ocr_text=ocr_text)
 
     if radii and not diameters:
         clarify.append(
@@ -575,11 +472,4 @@ def merge_sketch_ir(vision_data: dict[str, Any], ingest_payload: dict[str, Any])
             doc_md = ingest_meta.get("doc_markdown")
             if isinstance(doc_md, dict):
                 merged["metadata"]["doc_markdown"] = doc_md
-            # Deterministic circle-detection topology signal (count + positions),
-            # stamped upstream by the pipeline. Carried onto the IR so verify can
-            # cross-check the VLM's hole count and injection can place missed holes.
-            if ingest_meta.get("cv_circle_count") is not None:
-                merged["metadata"]["cv_circle_count"] = ingest_meta["cv_circle_count"]
-            if isinstance(ingest_meta.get("cv_circles"), list):
-                merged["metadata"]["cv_circles"] = ingest_meta["cv_circles"]
     return merged

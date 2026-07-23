@@ -16,6 +16,7 @@ import { ComposeModal, type ComposeSeed } from "@/components/email/ComposeModal"
 import type { EmailFolderId } from "@/components/email/FolderSidebar";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { PageHeader } from "@/components/shell/PageHeader";
+import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { useProductSegmentGuard } from "@/lib/useProductSegmentGuard";
 import { slugToProduct } from "@/lib/product-routes";
 import { MailProviderConnectCard, MailProviderStatusBadge } from "@/components/mail/MailProviderConnectCard";
@@ -24,6 +25,7 @@ import {
     Inbox, Star, Send, FileText, Trash2, Tag, Paperclip, Sparkles,
     Search, ChevronDown, Reply, Forward, Archive, MoreHorizontal,
 } from "lucide-react";
+import { SiGmail } from "react-icons/si";
 import {
     archiveInboxThread,
     getInboxThread,
@@ -89,7 +91,7 @@ const LABEL_ICON_TONES = [
     "text-amber-500",
     "text-rose-500",
     "text-indigo-500",
-    "text-slate-500",
+    "text-slate-400",
 ];
 function labelToneIndex(l: GmailLabel): number {
     let h = 0;
@@ -419,18 +421,27 @@ function EmailPageInner() {
         // The shell's #shinrai-main is overflow-hidden — every page owns its own
         // scroll (same contract home/files already follow), or content below the
         // fold is unreachable. Padding tightens on small screens.
-        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-        <div className="relative mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+        <div className="relative h-full overflow-y-auto text-slate-800">
+            <PageJapanBackdrop />
+        <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow="Email · メール"
-                title={usingPreview ? messages.corporateInbox : messages.email}
-                subtitle={messages.emailSubtitle}
+                title={usingPreview ? "Inbox, quieted." : messages.email}
+                subtitle="Only what needs you today. Everything else is triaged, tagged, and waiting."
                 right={
-                    <MailProviderStatusBadge
-                        connected={connected}
-                        providerId={providerId}
-                        accountLabel={accountLabel}
-                    />
+                    <div className="hidden shrink-0 flex-col items-end gap-2 md:flex">
+                        <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-white/80 px-3 py-1.5 text-xs text-slate-600 shadow-sm">
+                            <SiGmail className="h-3.5 w-3.5 text-[#EA4335]" />
+                            Gmail · {connected ? "connected" : (messages.googleNotConnected ?? "not connected")}
+                        </div>
+                        {loading ? (
+                            <div className="text-[11px] text-slate-400">…</div>
+                        ) : (
+                            <div className="text-[11px] text-slate-400">
+                                {connected ? "Synced" : "Preview"}
+                            </div>
+                        )}
+                    </div>
                 }
                 accent={
                     <div className="mt-4 flex flex-wrap gap-2">
@@ -497,10 +508,10 @@ function EmailPageInner() {
                 </div>
             )}
 
-            <div className="grid grid-cols-12 gap-4 lg:gap-5">
+            <div className="grid grid-cols-12 gap-5">
                 {/* Folder rail */}
                 <aside className="col-span-12 lg:col-span-2">
-                    <div className="rounded-2xl border border-slate-200/70 bg-white p-3 shadow-sm">
+                    <div className="email-page-pane rounded-2xl p-3">
                         <button
                             onClick={() => openCompose()}
                             className="mb-3 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-2 text-sm font-medium text-white shadow-md hover:bg-indigo-700"
@@ -514,7 +525,7 @@ function EmailPageInner() {
                         <NavItem icon={<Trash2 className="h-4 w-4" />} label="Trash" active={folder === "trash"} onClick={() => handleFolderSelect("trash")} />
                         {/* E2 — the mailbox's REAL labels; sample list only in preview. */}
                         {(usingPreview ? SAMPLE_LABELS : labels).length > 0 && (
-                            <div className="mt-4 mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                            <div className="mt-4 mb-1 px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
                                 Labels
                             </div>
                         )}
@@ -540,8 +551,8 @@ function EmailPageInner() {
 
                 {/* Inbox list */}
                 <section className="col-span-12 lg:col-span-5">
-                    <div className="rounded-2xl border border-slate-200/70 bg-white shadow-sm">
-                        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                    <div className="email-page-pane rounded-2xl">
+                        <div className="email-page-pane-header flex items-center justify-between px-4 py-3">
                             <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
                                 <Inbox className="h-4 w-4" /> {messages.inboxFolder}
                                 <span className="rounded-full bg-indigo-50 px-1.5 text-[10px] text-indigo-600">
@@ -573,7 +584,7 @@ function EmailPageInner() {
                                         <div className="min-w-0 flex-1">
                                             <div className="flex items-center justify-between">
                                                 <span className={`truncate text-sm ${t.unread ? "font-semibold text-slate-900" : "text-slate-600"}`}>{t.from}</span>
-                                                <span className="text-[11px] text-slate-500">{t.time}</span>
+                                                <span className="text-[11px] text-slate-400">{t.time}</span>
                                             </div>
                                             <div className={`truncate text-sm ${t.unread ? "text-slate-800" : "text-slate-600"}`}>{t.subject}</div>
                                             <div className="mt-0.5 flex items-center gap-2">
@@ -585,8 +596,8 @@ function EmailPageInner() {
                                 );
                             })}
                             {viewThreads.length === 0 && (
-                                <li className="px-4 py-10 text-center text-sm text-slate-500">
-                                    {loading ? "…" : connected ? messages.inboxFolder + " — 0" : "Inbox zero."}
+                                <li className="px-4 py-10 text-center text-sm text-slate-400">
+                                    {loading ? "…" : "Inbox zero."}
                                 </li>
                             )}
                         </ul>
@@ -594,11 +605,11 @@ function EmailPageInner() {
                 </section>
 
                 {/* Reader */}
-                <section className="col-span-12 lg:col-span-5">
-                    <div className="rounded-2xl border border-slate-200/70 bg-white shadow-sm">
+                <section className="col-span-12 flex min-h-[min(720px,calc(100vh-10rem))] flex-col lg:col-span-5">
+                    <div className="email-page-pane flex min-h-0 flex-1 flex-col rounded-2xl">
                         {showRealReader && readerMsg ? (
                             <>
-                                <div className="border-b border-slate-100 p-5">
+                                <div className="email-page-pane-header p-5">
                                     <h2 className="font-serif text-xl text-slate-900">{thread!.subject}</h2>
                                     <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
                                         <div className="grid h-7 w-7 place-items-center rounded-full bg-indigo-100 text-[11px] font-semibold text-indigo-900">
@@ -611,21 +622,21 @@ function EmailPageInner() {
                                     </div>
                                 </div>
                                 {thread!.overview && thread!.overview.bullets.length > 0 && (
-                                    <div className="border-b border-slate-100 bg-gradient-to-br from-indigo-50/50 via-white to-rose-50/40 p-5">
-                                        <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-indigo-600">
+                                    <div className="email-page-ai-band p-5">
+                                        <div className="email-page-ai-label mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider">
                                             <Sparkles className="h-3.5 w-3.5" /> AI summary
                                         </div>
-                                        <ul className="space-y-1 text-sm text-slate-700">
+                                        <ul className="space-y-1 text-sm">
                                             {thread!.overview.bullets.map((b, i) => (
                                                 <li key={i}>• {b}</li>
                                             ))}
                                         </ul>
                                     </div>
                                 )}
-                                <div className="whitespace-pre-wrap p-5 text-sm leading-relaxed text-slate-700">
+                                <div className="email-page-body flex-1 whitespace-pre-wrap p-5 text-sm leading-relaxed">
                                     {detailLoading ? "…" : readerMsg.body_text}
                                 </div>
-                                <div className="flex items-center gap-2 border-t border-slate-100 p-3">
+                                <div className="email-page-pane-header flex items-center gap-2 border-t p-3">
                                     <button onClick={() => openCompose()} className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm text-white hover:bg-indigo-700">
                                         <Reply className="h-3.5 w-3.5" /> {"Reply"}
                                     </button>
@@ -656,34 +667,34 @@ function EmailPageInner() {
                         ) : (
                             /* preset sample reader — preview only before a provider is connected */
                             <>
-                                <div className="border-b border-slate-100 p-5">
+                                <div className="email-page-pane-header p-5">
                                     <div className="mb-2 flex items-center gap-2 text-[11px] uppercase tracking-wider text-emerald-700">
                                         <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 font-medium">Finance</span>
-                                        <span className="text-slate-500">Priority · needs reply today</span>
+                                        <span className="text-slate-400">Priority · needs reply today</span>
                                     </div>
                                     <h2 className="font-serif text-xl text-slate-900">Re: Budget sign-off — final numbers</h2>
                                     <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
                                         <div className="grid h-7 w-7 place-items-center rounded-full bg-indigo-100 text-[11px] font-semibold text-indigo-900">AM</div>
                                         <div>
-                                            <div className="text-slate-700">Arjun Mehta <span className="text-slate-500">&lt;arjun@shinrai.co&gt;</span></div>
+                                            <div className="text-slate-700">Arjun Mehta <span className="text-slate-400">&lt;arjun@shinrai.co&gt;</span></div>
                                             <div className="text-[11px]">to you · Jul 12, 09:42</div>
                                         </div>
                                     </div>
                                 </div>
-                                <div className="border-b border-slate-100 bg-gradient-to-br from-indigo-50/50 via-white to-rose-50/40 p-5">
-                                    <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-indigo-600">
+                                <div className="email-page-ai-band p-5">
+                                    <div className="email-page-ai-label mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider">
                                         <Sparkles className="h-3.5 w-3.5" /> AI summary
                                     </div>
-                                    <p className="text-sm text-slate-700">
+                                    <p className="text-sm">
                                         Arjun confirms the <b>¥42.8M Q3 cap</b> and a <b>hard 12-FTE hiring limit</b> until Oct 1. He needs your acknowledgement before end of day.
                                     </p>
                                     <div className="mt-3 flex flex-wrap gap-1.5">
                                         {["Acknowledge", "Ask about overflow process", "Loop in finance"].map((c) => (
-                                            <button key={c} onClick={() => openCompose()} className="rounded-full border border-indigo-200 bg-white px-2.5 py-1 text-[11px] text-indigo-700 hover:bg-indigo-50">{c}</button>
+                                            <button key={c} onClick={() => openCompose()} className="email-page-suggest-chip rounded-full px-2.5 py-1 text-[11px]">{c}</button>
                                         ))}
                                     </div>
                                 </div>
-                                <div className="p-5 text-sm leading-relaxed text-slate-700">
+                                <div className="email-page-body p-5 text-sm leading-relaxed">
                                     <p>Hi Hiroshi,</p>
                                     <p className="mt-3">Confirming <b>¥42.8M</b> ceiling for Q3. Please treat <b>12 FTE</b> as the hard hiring limit until Oct 1. Any overflow needs to route through the exec committee — I've attached the intake form.</p>
                                     <p className="mt-3">Thanks,<br />Arjun</p>
@@ -691,7 +702,7 @@ function EmailPageInner() {
                                         <Paperclip className="h-3.5 w-3.5" /> overflow-intake.pdf · 214 KB
                                     </div>
                                 </div>
-                                <div className="flex items-center gap-2 border-t border-slate-100 p-3">
+                                <div className="email-page-pane-header flex items-center gap-2 border-t p-3">
                                     <button onClick={() => openCompose()} className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm text-white hover:bg-indigo-700">
                                         <Reply className="h-3.5 w-3.5" /> Reply
                                     </button>
@@ -731,7 +742,7 @@ function NavItem({ icon, label, count, active, onClick }: { icon: ReactNode; lab
             className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-sm ${active ? "bg-indigo-50 font-medium text-indigo-700" : "text-slate-600 hover:bg-slate-50"}`}
         >
             <span className="flex items-center gap-2">{icon}{label}</span>
-            {count && <span className="text-[11px] text-slate-500">{count}</span>}
+            {count && <span className="text-[11px] text-slate-400">{count}</span>}
         </button>
     );
 }

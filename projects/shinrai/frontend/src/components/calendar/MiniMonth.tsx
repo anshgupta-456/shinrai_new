@@ -1,7 +1,6 @@
 "use client";
 
 import { useApp } from "@/lib/app-context";
-import { useCalendarFormatter } from "@/lib/calendarDisplay";
 import { addMonths, daysInMonth, monthGridCells, sameDay, startOfMonth } from "./calendarUtils";
 
 export interface MiniMonthProps {
@@ -13,12 +12,14 @@ export interface MiniMonthProps {
 
 /** Real mini-month with correct month math + clickable date jump. */
 export function MiniMonth({ anchor, selectedDay, onSelectDay, onMonthChange }: MiniMonthProps) {
-    const { messages } = useApp();
-    const { formatter, mode } = useCalendarFormatter();
+    const { messages, locale } = useApp();
     const monthStart = startOfMonth(anchor);
     const cells = monthGridCells(monthStart);
     const weekdayInitials = messages.calendarWeekdayInitials.split(",");
-    const monthLabel = formatter.formatMonth(monthStart);
+    const monthLabel = monthStart.toLocaleDateString(locale === "ja" ? "ja-JP" : "en-US", {
+        month: "long",
+        year: "numeric",
+    });
     const today = new Date();
 
     return (
@@ -34,16 +35,7 @@ export function MiniMonth({ anchor, selectedDay, onSelectDay, onMonthChange }: M
                         <polyline points="15 18 9 12 15 6" />
                     </svg>
                 </button>
-                <p className="text-center font-semibold" aria-label={monthLabel.aria}>
-                    <span key={mode} className="cal-era-fade block leading-tight">
-                        {monthLabel.primary}
-                        {monthLabel.secondary && (
-                            <span className="block text-[0.625rem] font-medium text-[var(--color-muted)]" lang="ja">
-                                {monthLabel.secondary}
-                            </span>
-                        )}
-                    </span>
-                </p>
+                <p className="text-center font-semibold">{monthLabel}</p>
                 <button
                     type="button"
                     className="email-gmail-action-btn"

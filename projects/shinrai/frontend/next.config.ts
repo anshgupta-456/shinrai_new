@@ -1,10 +1,6 @@
 import type { NextConfig } from "next";
-import { DEFAULT_LOCAL_API_BASE, DEFAULT_LOCAL_APP_ORIGIN } from "./src/lib/env";
 
-const beTarget =
-    process.env.CORE_API_PROXY_TARGET ??
-    process.env.NEXT_PUBLIC_SHINRAI_API_BASE ??
-    DEFAULT_LOCAL_API_BASE;
+const beTarget = process.env.CORE_API_PROXY_TARGET ?? "http://127.0.0.1:3051";
 const apiBase = process.env.NEXT_PUBLIC_SHINRAI_API_BASE ?? "";
 const isDev = process.env.NODE_ENV !== "production";
 
@@ -28,8 +24,6 @@ const connectSrc = Array.from(
             "http://127.0.0.1:3051",
             originOf(beTarget),
             originOf(apiBase),
-            DEFAULT_LOCAL_API_BASE,
-            DEFAULT_LOCAL_APP_ORIGIN,
         ].filter(Boolean),
     ),
 ).join(" ");

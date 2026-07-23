@@ -547,9 +547,12 @@ class ShinraiClient:
         ttft: float | None = None
         finished = False
         try:
+            ui_locale = str(self.cfg.get("evaluation.locale", "en"))
+            if ui_locale != "ja":
+                ui_locale = "en"
             with self.session.post(
                 f"{self.api_base}/agent/chats/{chat_id}/turns",
-                json={"message": query, "web_enabled": False},
+                json={"message": query, "web_enabled": False, "locale": ui_locale},
                 headers=self._headers({"Content-Type": "application/json", "Accept": "text/event-stream"}),
                 timeout=self.timeout_chat,
                 stream=True,

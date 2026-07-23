@@ -18,6 +18,7 @@ import { ApprovalCard } from "@/components/approvals/ApprovalCard";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { NavIconApprovals } from "@/components/ui/NavIcons";
 import { PageHeader } from "@/components/shell/PageHeader";
+import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { useApp } from "@/lib/app-context";
 import { listApprovals, type ApprovalRow } from "@/lib/coreClient";
 import type { ApprovalActionKind } from "@core-events";
@@ -165,8 +166,9 @@ export default function ApprovalsPage() {
 
     return (
         // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
-        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-        <div className="relative mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+        <div className="relative h-full overflow-y-auto text-slate-800">
+            <PageJapanBackdrop />
+        <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
                 eyebrow={`${messages.approvals} · 承認`}
                 title="Decide, with the context in front of you"
@@ -192,8 +194,8 @@ export default function ApprovalsPage() {
                 }
             />
 
-            <div className="grid grid-cols-12 gap-4 lg:gap-5">
-                <main className="col-span-12 space-y-4 lg:col-span-8 xl:col-span-9">
+            <div className="grid grid-cols-12 gap-5">
+                <main className="col-span-12 space-y-4 lg:col-span-8">
                     <section className="rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
                         <div
                             className="flex items-center justify-between border-b border-slate-100 px-5 pt-4"
@@ -207,13 +209,13 @@ export default function ApprovalsPage() {
                                         <span className="ml-1 rounded-full bg-indigo-50 px-1.5 text-[10px] text-indigo-600">7</span>
                                     </Tab>
                                     <Tab>
-                                        Waiting on others <span className="ml-1 text-slate-500">4</span>
+                                        Waiting on others <span className="ml-1 text-slate-400">4</span>
                                     </Tab>
                                     <Tab>
-                                        Approved <span className="ml-1 text-slate-500">128</span>
+                                        Approved <span className="ml-1 text-slate-400">128</span>
                                     </Tab>
                                     <Tab>
-                                        Rejected <span className="ml-1 text-slate-500">12</span>
+                                        Rejected <span className="ml-1 text-slate-400">12</span>
                                     </Tab>
                                 </nav>
                             ) : (
@@ -232,7 +234,7 @@ export default function ApprovalsPage() {
                                                 <span className="inline-flex items-center gap-1">
                                                     {t.label}
                                                     <span
-                                                        className={`ml-1 rounded-full px-1.5 text-[10px] ${active ? "bg-indigo-50 text-indigo-600" : "text-slate-500"}`}
+                                                        className={`ml-1 rounded-full px-1.5 text-[10px] ${active ? "bg-indigo-50 text-indigo-600" : "text-slate-400"}`}
                                                     >
                                                         {counts[t.key]}
                                                     </span>
@@ -291,12 +293,12 @@ export default function ApprovalsPage() {
                             </div>
                         ) : (
                             <>
-                                <div className="px-5 pb-3 pt-3 text-[11px] text-slate-500">
+                                <div className="px-5 pb-3 pt-3 text-[11px] text-slate-400">
                                     {messages.approvalsCurrentQueue
                                         .replace("{tab}", tabs.find((t) => t.key === tab)?.label ?? tab)
                                         .replace("{count}", String(counts[tab]))}
                                     {loading && (
-                                        <span className="ml-2 text-slate-500" role="status">
+                                        <span className="ml-2 text-slate-400" role="status">
                                             {messages.approvalsLoading}
                                         </span>
                                     )}
@@ -361,10 +363,10 @@ export default function ApprovalsPage() {
                                         {rows.map((d) => (
                                             <div key={d.draft_id} className="px-5 py-4">
                                                 <div className="flex items-center gap-2 text-[11px]">
-                                                    <span className="font-medium uppercase tracking-wider text-slate-500">
+                                                    <span className="font-medium uppercase tracking-wider text-slate-400">
                                                         {d.action_kind}
                                                     </span>
-                                                    <span className="text-slate-400">·</span>
+                                                    <span className="text-slate-300">·</span>
                                                     <span
                                                         className={`rounded-md px-1.5 py-0.5 font-medium ${
                                                             tab === "approved"
@@ -377,7 +379,7 @@ export default function ApprovalsPage() {
                                                             : messages.approvalsTabRejected}
                                                     </span>
                                                     {d.created_at && (
-                                                        <span className="ml-auto text-slate-500">
+                                                        <span className="ml-auto text-slate-400">
                                                             {new Date(d.created_at).toLocaleString(
                                                                 locale === "ja" ? "ja-JP" : "en-US",
                                                             )}
@@ -395,7 +397,7 @@ export default function ApprovalsPage() {
                     </section>
                 </main>
 
-                <aside className="col-span-12 space-y-4 lg:col-span-4 xl:col-span-3">
+                <aside className="col-span-12 space-y-4 lg:col-span-4">
                     <div className="relative overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50 via-white to-rose-50 p-5 shadow-sm">
                         <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-indigo-500">
                             <Sparkles className="h-3.5 w-3.5" /> Assistant recommends
@@ -443,7 +445,7 @@ function Stat({ label, value, tone }: { label: string; value: string; tone: stri
     return (
         <div className="rounded-xl border border-slate-200 bg-white/80 px-3 py-2 text-center shadow-sm">
             <div className={`font-serif text-xl ${tone}`}>{value}</div>
-            <div className="text-[10px] uppercase tracking-wider text-slate-500">{label}</div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400">{label}</div>
         </div>
     );
 }
@@ -465,7 +467,7 @@ function Card({ priority, priorityTone, title, requester, summary, context }: {
         <div className="px-5 py-5">
             <div className="flex items-center gap-2 text-[11px]">
                 <span className={`rounded-md px-1.5 py-0.5 font-medium ${priorityTone}`}>{priority}</span>
-                <span className="text-slate-500">Requested by {requester}</span>
+                <span className="text-slate-400">Requested by {requester}</span>
             </div>
             <div className="mt-1 text-[15px] font-semibold text-slate-800">{title}</div>
             <p className="mt-1 text-sm text-slate-600">{summary}</p>
@@ -493,7 +495,7 @@ function Card({ priority, priorityTone, title, requester, summary, context }: {
 
 function Panel({ title, icon, children }: { title: string; icon?: ReactNode; children: ReactNode }) {
     return (
-        <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
+        <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
             <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">{icon}{title}</div>
             <div className="space-y-2">{children}</div>
         </div>
@@ -503,7 +505,7 @@ function Panel({ title, icon, children }: { title: string; icon?: ReactNode; chi
 function Policy({ label, ok }: { label: string; ok?: boolean }) {
     return (
         <div className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm">
-            <CheckSquare className={`h-3.5 w-3.5 ${ok ? "text-emerald-500" : "text-slate-400"}`} />
+            <CheckSquare className={`h-3.5 w-3.5 ${ok ? "text-emerald-500" : "text-slate-300"}`} />
             <span className={ok ? "text-slate-700" : "text-slate-500"}>{label}</span>
         </div>
     );
@@ -513,7 +515,7 @@ function Delegate({ name, scope }: { name: string; scope: string }) {
     return (
         <div className="flex items-center justify-between rounded-lg px-2 py-1.5">
             <div className="text-sm text-slate-700">{name}</div>
-            <div className="text-[11px] text-slate-500">{scope}</div>
+            <div className="text-[11px] text-slate-400">{scope}</div>
         </div>
     );
 }
@@ -524,7 +526,7 @@ function Decision({ label, verdict, tone, when }: { label: string; verdict: stri
             <span className="truncate text-slate-700">{label}</span>
             <span className="flex items-center gap-2 text-[11px]">
                 <span className={`font-medium ${tone}`}>{verdict}</span>
-                <span className="text-slate-500">{when}</span>
+                <span className="text-slate-400">{when}</span>
             </span>
         </div>
     );

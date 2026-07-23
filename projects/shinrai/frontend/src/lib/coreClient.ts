@@ -1,13 +1,25 @@
 import { normalizeSuggestions, type AssistantSuggestion } from "./assistantSuggestions";
 import type { Product, Locale } from "./i18n";
-import { isLocalHostname, resolveApiBase } from "./env";
 import { isJwtExpired } from "./sessionAuth";
 
 export type { AssistantSuggestion };
 
 const PRODUCT_HEADER = "x-shinrai-product";
 
-export { resolveApiBase } from "./env";
+/** Resolved Core-BE origin for direct browser calls (ingest, factory poll). */
+function resolveApiBase(): string {
+    if (process.env.NEXT_PUBLIC_SHINRAI_API_BASE) {
+        return process.env.NEXT_PUBLIC_SHINRAI_API_BASE.replace(/\/+$/, "");
+    }
+    if (typeof window !== "undefined") {
+        const h = window.location.hostname;
+        if (h === "localhost" || h === "127.0.0.1") {
+            // Match next.config `CORE_API_PROXY_TARGET` default (local BE).
+            return "http://127.0.0.1:3051";
+        }
+    }
+    return "https://shinrai-api.shristyverse.com";
+}
 
 export interface ApiOptions {
     token: string;
@@ -67,7 +79,8 @@ function notifyUnauthorized(): void {
 /** Local dev talks to Core-BE directly (CORS allow-listed); production uses same-origin /agent rewrite. */
 function resolveAgentUrl(path: string): string {
     if (typeof window === "undefined" || !path.startsWith("/")) return path;
-    if (isLocalHostname(window.location.hostname)) {
+    const h = window.location.hostname;
+    if (h === "localhost" || h === "127.0.0.1") {
         return `${resolveApiBase()}${path}`;
     }
     if (process.env.NEXT_PUBLIC_SHINRAI_API_BASE) {
@@ -193,19 +206,6 @@ export interface FileRow {
     size_bytes: number;
     created_at: string;
     meta: string;
-}
-
-/** Normalize a files-row payload from POST /agent/meetings/:id/audio (202). */
-function normalizeFileRow(raw: Partial<FileRow> & Pick<FileRow, "file_id">): FileRow {
-    return {
-        file_id: raw.file_id,
-        name: raw.name ?? "recording",
-        kind: raw.kind ?? "recording",
-        folder: raw.folder ?? "/recordings",
-        size_bytes: typeof raw.size_bytes === "number" ? raw.size_bytes : 0,
-        created_at: raw.created_at ?? new Date().toISOString(),
-        meta: typeof raw.meta === "string" ? raw.meta : JSON.stringify(raw.meta ?? {}),
-    };
 }
 
 export async function listFiles(opts: ApiOptions): Promise<FileRow[]> {
@@ -1245,15 +1245,6 @@ export async function getSuggestions(
 }
 
 
-async function parseApiError(res: Response, fallback: string): Promise<string> {
-    try {
-        const body = (await res.json()) as { message?: string; error?: string };
-        return body.message || body.error || fallback;
-    } catch {
-        return fallback;
-    }
-}
-
 export async function generateMeetingMinutes(
     opts: ApiOptions,
     meetingId: string,
@@ -1268,10 +1259,7 @@ export async function generateMeetingMinutes(
         `/agent/meetings/${encodeURIComponent(meetingId)}/minutes/generate?${q}`,
         { method: "POST", headers: headers(opts) },
     );
-    if (!res.ok) {
-        if (res.status === 401) notifyUnauthorized();
-        throw new Error(await parseApiError(res, `generateMeetingMinutes ${res.status}`));
-    }
+    if (!res.ok) throw new Error(`generateMeetingMinutes ${res.status}`);
     return (await res.json()) as { minutes_md: string; meeting_id: string };
 }
 
@@ -1282,10 +1270,6 @@ export async function uploadMeetingAudio(
     filename: string,
     language?: "ja" | "en",
 ): Promise<FileRow> {
-    if (isJwtExpired(opts.token)) {
-        notifyUnauthorized();
-        throw new Error("expired token");
-    }
     const q = new URLSearchParams({ filename });
     if (language) q.set("lang", language);
     const path = `/agent/meetings/${encodeURIComponent(meetingId)}/audio?${q}`;
@@ -1300,20 +1284,21 @@ export async function uploadMeetingAudio(
         },
         body: audio,
     });
-    if (res.status === 401) notifyUnauthorized();
     if (!res.ok) {
-        throw new Error(await parseApiError(res, `upload failed (${res.status})`));
+        let detail = `upload failed (${res.status})`;
+        try {
+            const body = (await res.json()) as { message?: string; error?: string };
+            detail = body.message || body.error || detail;
+        } catch {
+            /* non-json body */
+        }
+        throw new Error(detail);
     }
-    let body: { recording?: Partial<FileRow> & Pick<FileRow, "file_id"> };
-    try {
-        body = (await res.json()) as { recording?: Partial<FileRow> & Pick<FileRow, "file_id"> };
-    } catch {
-        throw new Error("upload succeeded but server returned invalid JSON");
-    }
+    const body = (await res.json()) as { recording?: FileRow };
     if (!body.recording?.file_id) {
-        throw new Error("upload succeeded but server returned no recording id");
+        throw new Error("upload failed (missing recording row)");
     }
-    return normalizeFileRow(body.recording);
+    return body.recording;
 }
 
 export async function listApprovals(opts: ApiOptions, status = "pending"): Promise<ApprovalRow[]> {
@@ -1878,9 +1863,8 @@ export async function postTurn(
         headers: headers(opts),
         // web_enabled defaults OFF — outbound web access is opt-in per turn (the
         // 🌐 globe toggle in the composer); the BE gates the agent's web tools on it.
-        // locale = the FE chrome's EN/JA toggle (NOT the query's language) — the
-        // BE injects it as a UI-locale directive for email/calendar/file READOUTS
-        // only; the agent's default per-turn language still mirrors the message.
+        // locale = the FE chrome's EN/JA toggle — the BE injects it each turn so
+        // the assistant writes entirely in English or Japanese per this setting.
         body: JSON.stringify({
             message,
             web_enabled: webEnabled,

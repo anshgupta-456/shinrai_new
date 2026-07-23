@@ -1,18 +1,13 @@
 """Hybrid OCR + vision merge tests."""
-import os
-
 from factory_kernel.merge import (
     ensure_plate_extrude,
-    flag_fabricated_extrude,
     harvest_sheet_thickness,
     merge_sketch_ir,
     parse_ocr_dimensions,
-    resolve_authoritative_thickness,
     sanitize_plate_extrude,
 )
 from factory_kernel.resolve import resolve
 from factory_kernel.ir import parse_sketch_ir
-from factory_kernel.verify import verify_sketch_ir
 
 
 def test_ensure_plate_extrude_creates_from_thickness_dim() -> None:
@@ -47,69 +42,6 @@ def test_ensure_plate_extrude_no_thickness_no_fabrication() -> None:
     }
     ensure_plate_extrude(ir, ocr_text="")
     assert not [o for o in ir["ops"] if o.get("kind") == "extrude"]
-
-
-def _plate_with_extrude(height: float, ocr_text: str) -> dict:
-    return {
-        "units": "mm",
-        "entities": [{"kind": "rect", "id": "plate", "corner": [0, 0], "width": 120, "height": 60}],
-        "features": [], "dimensions": [], "ops": [{"kind": "extrude", "profile": "plate", "height": height}],
-        "metadata": {"ocr_text": ocr_text},
-    }
-
-
-def test_fabricated_extrude_flagged_when_thickness_absent_from_ocr() -> None:
-    """The Phase 3 defect: VLM invents a thickness on a drawing that never stated one
-    (2-D drawing, OCR has only outline dims). It must be flagged, not shipped ready."""
-    ir = _plate_with_extrude(1.0, ocr_text="249.57mm  270")  # 1.0 nowhere in OCR
-    flag_fabricated_extrude(ir, ocr_text="249.57mm  270")
-    assert ir["metadata"]["fabricated_dimensions"] == ["thickness"]
-    # and it becomes a HARD verify block (operator clarify), never ready
-    parsed = parse_sketch_ir(ir)
-    report = verify_sketch_ir(parsed.ir, ocr_text="249.57mm  270")
-    assert not report.ok
-    assert any(i.code == "synthetic_dimension" for i in report.issues)
-
-
-def test_real_thickness_in_ocr_not_flagged_even_if_garbled() -> None:
-    """A real t=15 that OCR garbled to '1-15' — the digits '15' survive, so it is a
-    reading, not a fabrication. Must NOT be flagged (no false-positive regression)."""
-    ir = _plate_with_extrude(15.0, ocr_text="60 mm  120mm  1-15")  # '15' present
-    flag_fabricated_extrude(ir, ocr_text="60 mm  120mm  1-15")
-    assert "fabricated_dimensions" not in ir["metadata"] or not ir["metadata"]["fabricated_dimensions"]
-
-
-def test_harvested_gauge_backs_thickness() -> None:
-    """An explicit sheet gauge (板厚 6) is authoritative even if the number is not
-    repeated elsewhere — resolve_authoritative_thickness sees it, so no flag."""
-    ir = _plate_with_extrude(6.0, ocr_text="板厚 6")
-    assert resolve_authoritative_thickness(ir, "板厚 6") == 6
-    flag_fabricated_extrude(ir, ocr_text="板厚 6")
-    assert not ir["metadata"].get("fabricated_dimensions")
-
-
-def test_formed_polygon_extrude_exempt() -> None:
-    """A formed profile's extrude height is bracket width, not a sheet gauge — exempt."""
-    ir = {
-        "units": "mm",
-        "entities": [{"kind": "polygon", "id": "lp", "points": [[0, 0], [50, 0], [50, 30]]}],
-        "features": [], "dimensions": [],
-        "ops": [{"kind": "extrude", "profile": "lp", "height": 40}],
-        "metadata": {"ocr_text": "no thickness here"},
-    }
-    flag_fabricated_extrude(ir, ocr_text="no thickness here")
-    assert not ir["metadata"].get("fabricated_dimensions")
-
-
-def test_fabrication_guard_env_disable() -> None:
-    """FACTORY_FABRICATION_GUARD=0 rolls the guard back cleanly."""
-    ir = _plate_with_extrude(1.0, ocr_text="249.57mm  270")
-    os.environ["FACTORY_FABRICATION_GUARD"] = "0"
-    try:
-        flag_fabricated_extrude(ir, ocr_text="249.57mm  270")
-        assert not ir["metadata"].get("fabricated_dimensions")
-    finally:
-        del os.environ["FACTORY_FABRICATION_GUARD"]
 
 
 def test_parse_ocr_phi_and_mm() -> None:
@@ -232,36 +164,3 @@ def test_merge_sphc_not_height_as_extrude() -> None:
     merged = merge_sketch_ir(vision, ingest)
     assert merged["ops"][0]["height"] == 3.2
 
-
-
-def test_labeled_japanese_dimension_without_unit_parses():
-    """K-019: `幅 600` alone must yield a linear.
-
-    Customer fax memos label dimensions in Japanese and omit the unit, so
-    `_RE_LINEAR` (which requires mm/in) misses them — and the bare-number fallback
-    is disabled on these documents because they match `_BUSINESS_FORM_RE`. The CV
-    geometry lane needs only ONE reference dimension (it measures the aspect from
-    pixels), so surfacing a single labelled dimension is what lets it build a part
-    instead of stopping at a clarify.
-    """
-    dims = parse_ocr_dimensions("SPHC 3.2t\n幅 600\n製作お願いします")
-    linears = [d.value for d in dims if d.kind == "linear"]
-    assert 600.0 in linears
-
-
-def test_labeled_dimension_inside_markdown_table_parses():
-    dims = parse_ocr_dimensions("| 高さ | 147 |\n| 幅 | 779 |")
-    linears = [d.value for d in dims if d.kind == "linear"]
-    assert 147.0 in linears and 779.0 in linears
-
-
-def test_labeled_dimension_survives_business_form_suppression():
-    """A business form disables the bare-number fallback; the LABEL must still win."""
-    dims = parse_ocr_dimensions("株式会社テスト 御中 FAX 0482122776\n幅 450")
-    assert 450.0 in [d.value for d in dims if d.kind == "linear"]
-
-
-def test_business_form_without_dimensions_still_yields_none():
-    """The label is the disambiguator — order/phone numbers must not become dims."""
-    dims = parse_ocr_dimensions("注文番号 12345 御中 TEL 0312345678")
-    assert [d.value for d in dims if d.kind == "linear"] == []

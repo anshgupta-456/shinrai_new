@@ -17,17 +17,11 @@ FIXTURES = Path(__file__).parent / "fixtures"
     sorted(p.name for p in FIXTURES.glob("*.json")),
 )
 def test_emit_golden(name: str) -> None:
-    # encoding= is REQUIRED, not optional: the fixtures are UTF-8 (the emitted
-    # header carries an em-dash, and JA drawings carry kana), while read_text()
-    # defaults to the platform encoding -- cp1252 on Windows. Without it these
-    # goldens mojibake to "â€"" and every case fails on Windows only, which
-    # reds the whole kernel gate and hides real regressions behind it. Same
-    # root cause as the api/main.py job.json decode bug (eval report §17.7).
-    ir_data = json.loads((FIXTURES / name).read_text(encoding="utf-8"))
+    ir_data = json.loads((FIXTURES / name).read_text())
     result = parse_sketch_ir(ir_data)
     assert result.ok, result.errors
     scad = emit_openscad(result.ir)
-    golden = (FIXTURES / name.replace(".json", ".scad")).read_text(encoding="utf-8")
+    golden = (FIXTURES / name.replace(".json", ".scad")).read_text()
     assert scad == golden
 
 

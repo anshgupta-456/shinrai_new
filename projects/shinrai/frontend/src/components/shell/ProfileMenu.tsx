@@ -20,7 +20,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "sidebar" }) {
-    const { session, messages, product, setProduct, locale, setLocale, theme, setTheme, setSession } =
+    const { session, messages, product, setProduct, locale, setLocale, setSession } =
         useApp();
     const router = useRouter();
     const [open, setOpen] = useState(false);
@@ -55,7 +55,7 @@ export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "side
         href?: string;
     }) => {
         const cls =
-            "flex w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-[color-mix(in_srgb,var(--line)_45%,transparent)]";
+            "flex w-full items-center gap-3 px-4 py-2 text-left text-sm text-slate-800 hover:bg-slate-100 hover:text-slate-900";
         return href ? (
             <Link href={href} className={cls} onClick={() => setOpen(false)}>
                 {children}
@@ -81,13 +81,13 @@ export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "side
                     type="button"
                     aria-label={messages.account}
                     aria-expanded={open}
-                    className="flex w-full items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-2 text-left transition hover:bg-white/10 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:border-transparent group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:p-1 group-data-[collapsible=icon]:hover:bg-white/10"
+                    className="flex w-full items-center gap-2 rounded-xl border border-white/10 bg-white/5 p-2 text-left transition hover:bg-white/10"
                     onClick={() => setOpen((o) => !o)}
                 >
                     <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-white text-xs font-semibold text-indigo-900">
                         {initial}
                     </span>
-                    <span className="min-w-0 flex-1 group-data-[collapsible=icon]:hidden">
+                    <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-medium text-white">
                             {session.tenantId}
                         </span>
@@ -97,7 +97,7 @@ export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "side
                         </span>
                     </span>
                     <ChevronDown
-                        className={`h-4 w-4 shrink-0 text-slate-400 transition group-data-[collapsible=icon]:hidden ${open ? "rotate-180" : ""}`}
+                        className={`h-4 w-4 shrink-0 text-slate-400 transition ${open ? "rotate-180" : ""}`}
                     />
                 </button>
             ) : (
@@ -124,8 +124,8 @@ export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "side
                             {initial}
                         </span>
                         <div className="min-w-0">
-                            <p className="truncate text-sm font-medium">{session.tenantId}</p>
-                            <p className="truncate text-xs text-[var(--color-muted)]">
+                            <p className="truncate text-sm font-medium text-slate-900">{session.tenantId}</p>
+                            <p className="truncate text-xs text-slate-600">
                                 {product === "corporate"
                                     ? messages.corporate
                                     : product === "education"
@@ -135,13 +135,8 @@ export function ProfileMenu({ variant = "topbar" }: { variant?: "topbar" | "side
                         </div>
                     </div>
                     <hr className="border-[var(--line)]" />
-                    <Row onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
-                        <span aria-hidden>{theme === "dark" ? "☀" : "🌙"}</span>
-                        {messages.appearance}:{" "}
-                        {theme === "dark" ? messages.themeDark : messages.themeLight}
-                    </Row>
                     <div className="profile-language-control px-4 py-2">
-                        <div className="mb-2 flex items-center gap-3 text-sm">
+                        <div className="mb-2 flex items-center gap-3 text-sm font-medium text-slate-800">
                             <span aria-hidden>文A</span>
                             <span>{messages.displayLanguage}</span>
                         </div>
