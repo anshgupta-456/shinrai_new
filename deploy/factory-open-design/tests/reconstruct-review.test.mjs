@@ -141,10 +141,12 @@ test("uses natural EN or JA analysis language while preserving verbatim glyphs",
 test("binds pages entries to supplied images so multi-part sheets stay one page record", () => {
   for (const locale of ["en", "ja"]) {
     const prompt = analysisPrompt("drawing.pdf", 1, locale);
-    assert.match(prompt, /The pages array maps one entry to one supplied image only\./u);
-    assert.match(prompt, /Never create additional pages entries for parts, views, tables, or sections/u);
+    assert.match(prompt, /The pages array maps one entry to one source page only\./u);
+    assert.match(prompt, /Never create additional pages entries for detail crops, parts, views, tables, or sections/u);
     assert.match(prompt, /record them all as separate requirements inside that single page entry/u);
     assert.match(prompt, /individual requirements inside the page record for the image where they appear/u);
+    assert.match(prompt, /four overlapping DETAIL CROP images of that same page/u);
+    assert.match(prompt, /L-shaped end view with two long orthographic face views proves a formed angle\/channel/u);
   }
 });
 

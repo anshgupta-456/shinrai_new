@@ -18,6 +18,8 @@ const MAX_PAGES = 20;
 const MAX_EDGE_PX = 6000;
 const MAX_DPI = 220;
 const MIN_DPI = 36;
+const MAX_TOTAL_DECODED_PIXELS = 120_000_000;
+const DETAIL_TILE_OVERLAP = 0.1;
 
 class RasterizationError extends Error {}
 
@@ -107,20 +109,43 @@ async function pageSizePoints(sourcePath, pageNumber) {
   const width = Number(match[1]);
   const height = Number(match[2]);
   if (!Number.isFinite(width) || !Number.isFinite(height) || width < 1 || height < 1) fail(`PDF page ${pageNumber} dimensions are invalid`);
-  return Math.max(width, height);
+  return { width, height };
 }
 
 async function rasterDpi(sourcePath, pageCount) {
+  const pageSizes = [];
   let largestPointEdge = 0;
   for (let page = 1; page <= pageCount; page += 1) {
-    largestPointEdge = Math.max(largestPointEdge, await pageSizePoints(sourcePath, page));
+    const size = await pageSizePoints(sourcePath, page);
+    pageSizes.push(size);
+    largestPointEdge = Math.max(largestPointEdge, size.width, size.height);
   }
   const dpi = Math.min(MAX_DPI, Math.floor(((MAX_EDGE_PX - 1) * 72) / largestPointEdge));
   if (!Number.isSafeInteger(dpi) || dpi < MIN_DPI) fail(`PDF page dimensions require an unsupported raster DPI below ${MIN_DPI}`);
-  return dpi;
+  return { dpi, pageSizes };
 }
 
-async function rasterize(sourcePath, outputPath, pageCount, dpi) {
+function rasterPixels(size, dpi) {
+  return {
+    width: Math.ceil((size.width * dpi) / 72),
+    height: Math.ceil((size.height * dpi) / 72),
+  };
+}
+
+function detailTiles(width, height) {
+  const tileWidth = Math.ceil(width * (0.5 + DETAIL_TILE_OVERLAP / 2));
+  const tileHeight = Math.ceil(height * (0.5 + DETAIL_TILE_OVERLAP / 2));
+  const right = Math.max(0, width - tileWidth);
+  const bottom = Math.max(0, height - tileHeight);
+  return [
+    { tile: 1, x: 0, y: 0, width: tileWidth, height: tileHeight, region: "top-left" },
+    { tile: 2, x: right, y: 0, width: tileWidth, height: tileHeight, region: "top-right" },
+    { tile: 3, x: 0, y: bottom, width: tileWidth, height: tileHeight, region: "bottom-left" },
+    { tile: 4, x: right, y: bottom, width: tileWidth, height: tileHeight, region: "bottom-right" },
+  ];
+}
+
+async function rasterize(sourcePath, outputPath, pageCount, dpi, pageSizes) {
   const outputParent = dirname(outputPath);
   await mkdir(outputParent, { recursive: true });
   const canonicalParent = await realpath(outputParent);
@@ -153,8 +178,38 @@ async function rasterize(sourcePath, outputPath, pageCount, dpi) {
       await rename(resolve(staging, rawPages[index].name), resolve(staging, `page-${padded}.png`));
     }
 
+    const primaryPixels = pageSizes.reduce((total, size) => {
+      const raster = rasterPixels(size, dpi);
+      return total + raster.width * raster.height;
+    }, 0);
+    let remainingDetailPixels = Math.max(0, MAX_TOTAL_DECODED_PIXELS - primaryPixels);
+    const detail = [];
+    for (let index = 0; index < pageSizes.length; index += 1) {
+      const page = index + 1;
+      const raster = rasterPixels(pageSizes[index], dpi);
+      const tiles = detailTiles(raster.width, raster.height);
+      const tilePixels = tiles.reduce((total, tile) => total + tile.width * tile.height, 0);
+      if (tilePixels > remainingDetailPixels) continue;
+      const padded = String(page).padStart(3, "0");
+      for (const tile of tiles) {
+        const output = resolve(staging, `detail-page-${padded}-tile-${tile.tile}`);
+        await execFileAsync(
+          "pdftoppm",
+          [
+            "-f", String(page), "-l", String(page), "-singlefile", "-png", "-r", String(dpi),
+            "-x", String(tile.x), "-y", String(tile.y), "-W", String(tile.width), "-H", String(tile.height),
+            sourcePath, output,
+          ],
+          { encoding: "utf8", maxBuffer: 4 * 1024 * 1024, timeout: 300_000 },
+        );
+        detail.push({ page, name: `detail-page-${padded}-tile-${tile.tile}.png`, region: tile.region });
+      }
+      remainingDetailPixels -= tilePixels;
+    }
+
     await rm(outputPath, { recursive: true, force: true });
     await rename(staging, outputPath);
+    return detail;
   } catch (error) {
     await rm(staging, { recursive: true, force: true });
     if (error instanceof RasterizationError) throw error;
@@ -168,8 +223,8 @@ async function main() {
   const sourcePath = await inspectSource(projectRoot, args.source);
   const outputPath = resolveOutput(projectRoot, args.output);
   const pageCount = await pdfPageCount(sourcePath);
-  const dpi = await rasterDpi(sourcePath, pageCount);
-  await rasterize(sourcePath, outputPath, pageCount, dpi);
+  const { dpi, pageSizes } = await rasterDpi(sourcePath, pageCount);
+  const detail = await rasterize(sourcePath, outputPath, pageCount, dpi, pageSizes);
 
   process.stdout.write(`${JSON.stringify({
     source: basename(sourcePath),
@@ -177,6 +232,7 @@ async function main() {
     pageCount,
     dpi,
     pages: Array.from({ length: pageCount }, (_, index) => `page-${String(index + 1).padStart(3, "0")}.png`),
+    detail,
   })}\n`);
 }
 

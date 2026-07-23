@@ -58,11 +58,22 @@ test("creates complete deterministic zero-padded page rasters", async (t) => {
   assert.equal(first.status, 0, first.stderr);
   assert.deepEqual(
     (await readdir(join(project, ".factory/pages/drawing"))).sort(),
-    ["page-001.png", "page-002.png"],
+    [
+      "detail-page-001-tile-1.png", "detail-page-001-tile-2.png",
+      "detail-page-001-tile-3.png", "detail-page-001-tile-4.png",
+      "detail-page-002-tile-1.png", "detail-page-002-tile-2.png",
+      "detail-page-002-tile-3.png", "detail-page-002-tile-4.png",
+      "page-001.png", "page-002.png",
+    ],
   );
   const payload = JSON.parse(first.stdout);
   assert.equal(payload.pageCount, 2);
   assert.deepEqual(payload.pages, ["page-001.png", "page-002.png"]);
+  assert.equal(payload.detail.length, 8);
+  assert.deepEqual(payload.detail.map(({ page, region }) => [page, region]), [
+    [1, "top-left"], [1, "top-right"], [1, "bottom-left"], [1, "bottom-right"],
+    [2, "top-left"], [2, "top-right"], [2, "bottom-left"], [2, "bottom-right"],
+  ]);
 
   const before = await readFile(join(project, ".factory/pages/drawing/page-001.png"));
   const second = run(project, "drawing.pdf", ".factory/pages/drawing");
