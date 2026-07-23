@@ -1392,6 +1392,20 @@ if [[ "$mail_ready" -ne 1 ]]; then
   die "mail intake readiness check timed out: $mail_ready_payload"
 fi
 
+factory_login_html="$(
+  docker exec shinrai-factory-auth-gateway python3 -c \
+    "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:7461/login', timeout=5).read().decode('utf-8'))"
+)"
+grep -q 'aria-label="Shinrai, Factory"' <<<"$factory_login_html" || \
+  die "Factory login identity must be exactly Shinrai and Factory"
+grep -q 'From drawing to <span>3D CAD.</span>' <<<"$factory_login_html" || \
+  die "Factory login is missing the minimal CAD journey"
+grep -q 'Built by Shinrai' <<<"$factory_login_html" || \
+  die "Factory login is missing Shinrai attribution"
+if grep -q 'Shinrai Design' <<<"$factory_login_html"; then
+  die "Factory login must not expose the retired Shinrai Design name"
+fi
+
 identity_html="$(factory_app_exec node -e '
   fetch("http://127.0.0.1:7456/factory/")
     .then((response) => {

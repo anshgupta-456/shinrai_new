@@ -23,7 +23,7 @@
       "path": "projects/Shinrai-Factory-Edition",
       "github": "https://github.com/jaishy0x/SHINRAI-FACTORY.git",
       "forgejo": "http://localhost:13000/shristyverse-ops/SHINRAI-FACTORY.git",
-      "commit": "d240f7810c8047c2bdbc3cfad51da9d65e9719f5"
+      "commit": "60acd3ba46c50a7fcbc24f83a220fae2fc30acd5"
     }
   },
   "corporate_vendors": {

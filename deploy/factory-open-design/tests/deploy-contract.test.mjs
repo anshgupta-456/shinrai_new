@@ -612,6 +612,13 @@ test("Factory ingress and credentials are self-contained under the /factory moun
   assert.doesNotMatch(compose, /core-be|shinrai-net|llm-stack-net/u);
   assert.match(gateway, /__Secure-shinrai-factory-session/u);
   assert.match(gateway, /FACTORY_AUTH_SIGNING_KEY_FILE/u);
+  assert.match(gateway, /aria-label="Shinrai, Factory"/u);
+  assert.ok(gateway.includes("From drawing to <span>3D CAD.</span>"));
+  assert.ok(gateway.includes("Credentials stay in Factory. CAD requires fresh confirmation."));
+  assert.ok(gateway.includes("図面から<span>3D CADへ。</span>"));
+  assert.doesNotMatch(gateway, /Shinrai Design|Factory edition/u);
+  assert.match(deployScript, /Factory login identity must be exactly Shinrai and Factory/u);
+  assert.match(deployScript, /Factory login must not expose the retired Shinrai Design name/u);
   assert.doesNotMatch(gateway, /CORE_SESSION|core_session/u);
 });
 

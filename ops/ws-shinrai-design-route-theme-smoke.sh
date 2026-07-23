@@ -198,10 +198,16 @@ for route in /factory/login; do
   assert_http "$status" "200" "Factory public route $route" || continue
   grep -q 'Built by Shinrai' "$body" \
     || { record_failure "Factory public route $route is missing Shinrai attribution"; continue; }
-  grep -q 'Shinrai Design' "$body" \
-    || { record_failure "Factory public route $route is missing Shinrai Design identity"; continue; }
-  grep -q 'SHINRAI Factory' "$body" \
+  grep -q 'aria-label="Shinrai, Factory"' "$body" \
+    || { record_failure "Factory public route $route is missing the Shinrai and Factory identity"; continue; }
+  grep -q '<strong>Shinrai</strong>Factory' "$body" \
     || { record_failure "Factory public route $route is missing Factory product identity"; continue; }
+  grep -q 'From drawing to <span>3D CAD.</span>' "$body" \
+    || { record_failure "Factory public route $route is missing the minimal CAD journey"; continue; }
+  if grep -q 'Shinrai Design' "$body"; then
+    record_failure "Factory public route $route exposes the retired Shinrai Design login name"
+    continue
+  fi
   assert_no_legacy_branding "Factory public route $route" || continue
   log "factory public route $route=200 shinrai-branding=present"
 done
