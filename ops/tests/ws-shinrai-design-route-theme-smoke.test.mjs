@@ -55,6 +55,7 @@ test("route-theme smoke enforces Shinrai shell, work-loop, and legacy-branding r
   assert.match(script, /aria-label="Shinrai, Factory"/u);
   assert.ok(script.includes("<strong>Shinrai</strong>Factory"));
   assert.ok(script.includes("From drawing to <span>3D CAD.</span>"));
+  assert.match(script, /exposes the retired Shinrai Design name/u);
   assert.match(script, /exposes the retired Shinrai Design login name/u);
   assert.match(script, /Factory public route \$route is missing Factory product identity/u);
 });

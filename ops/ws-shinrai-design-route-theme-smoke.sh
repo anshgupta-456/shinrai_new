@@ -116,8 +116,12 @@ assert_shinrai_portal() {
     || { record_failure "$label is missing product-chrome provenance marker"; return 1; }
   grep -q 'Built by Shinrai' "$body" \
     || { record_failure "$label is missing Shinrai attribution"; return 1; }
-  grep -q 'Shinrai Design' "$body" \
-    || { record_failure "$label is missing Shinrai Design identity"; return 1; }
+  grep -q '<strong>Shinrai</strong>' "$body" \
+    || { record_failure "$label is missing the Shinrai identity"; return 1; }
+  if grep -q 'Shinrai Design' "$body"; then
+    record_failure "$label exposes the retired Shinrai Design name"
+    return 1
+  fi
   assert_no_legacy_branding "$label"
 }
 
