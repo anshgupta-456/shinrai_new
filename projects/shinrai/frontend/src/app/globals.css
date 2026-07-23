@@ -140,11 +140,52 @@ html {
   font-size: calc(100% * var(--text-scale, 1));
 }
 
+html {
+  color-scheme: light only;
+}
+
 body {
   /* Pure light canvas — no gradients, just clean off-white */
   background: #F8F9FB;
   color: var(--fg);
   font-family: var(--font-body);
+  color-scheme: light only;
+}
+
+/* Light scrollbars everywhere — never OS dark chrome */
+html {
+  scrollbar-width: thin;
+  scrollbar-color: #c5cbd6 #eef1f6;
+}
+
+html *::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+html *::-webkit-scrollbar-track {
+  background: #eef1f6;
+}
+
+html *::-webkit-scrollbar-thumb {
+  background: #c5cbd6;
+  border-radius: 999px;
+  border: 2px solid #eef1f6;
+}
+
+html *::-webkit-scrollbar-thumb:hover {
+  background: #98a2b3;
+}
+
+html *::-webkit-scrollbar-corner {
+  background: #eef1f6;
+}
+
+input,
+textarea,
+select,
+button {
+  color-scheme: light only;
 }
 
 [data-theme="dark"] body {
@@ -194,12 +235,13 @@ body {
   /* ── surfaces ──────────────────────────────────────────────────────────────── */
   /* ── Cards — flat white, 1px border, no glassmorphism ────────────────── */
   .shinrai-card {
-    background: var(--glass-bg-strong);
+    background: var(--surface);
     border: 1px solid var(--line);
     border-radius: 16px;
     box-shadow: var(--shadow-1);
-    -webkit-backdrop-filter: blur(var(--glass-blur));
-    backdrop-filter: blur(var(--glass-blur));
+    color: var(--fg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   [data-theme="dark"] .shinrai-card {
@@ -538,6 +580,9 @@ body {
   }
 
   .assistant-suggestion-chip {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--fg);
     transition:
       transform var(--duration-fast) var(--ease-out-soft),
       box-shadow var(--duration-fast) var(--ease-out-soft),
@@ -595,9 +640,9 @@ body {
 
   /* ── Topbar — clean white, 1px border ────────────────────────────── */
   header.glass-panel {
-    background: color-mix(in srgb, var(--glass-bg-strong) 85%, transparent);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.3);
-    backdrop-filter: blur(var(--glass-blur)) saturate(1.3);
+    background: var(--surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     border-bottom: 1px solid var(--line);
     box-shadow: var(--shadow-1);
   }
@@ -713,11 +758,24 @@ body {
 
   .prose-assistant {
     line-height: 1.6;
+    color: var(--fg);
+  }
+
+  .prose-assistant .md-answer,
+  .prose-assistant .md-answer p,
+  .prose-assistant .md-answer li,
+  .prose-assistant .md-answer h3,
+  .prose-assistant .md-answer h4,
+  .prose-assistant .md-answer td,
+  .prose-assistant .md-answer th,
+  .prose-assistant .md-answer strong {
+    color: var(--fg);
   }
 
   .prose-user {
     white-space: pre-wrap;
     line-height: 1.6;
+    color: var(--fg);
   }
 
   /* rendered answers — calm typographic rhythm, not raw markup */
@@ -1782,6 +1840,24 @@ body {
     background: color-mix(in srgb, var(--accent) 10%, transparent);
   }
 
+  /* Assistant route — solid transcript surface; answers must stay readable over backdrop */
+  .assistant-conversation-pane {
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: var(--shadow-1);
+  }
+
+  .clarify-card input {
+    background: var(--surface);
+    color: var(--fg);
+    color-scheme: light only;
+  }
+
+  .clarify-card input::placeholder {
+    color: var(--color-muted);
+  }
+
   .page-japan-backdrop-photo {
     pointer-events: none;
     position: absolute;
@@ -2837,6 +2913,16 @@ body {
     margin-right: auto;
     max-width: min(46rem, 92%);
     border-radius: 1rem 1rem 1rem 0.25rem;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--fg);
+    box-shadow: var(--shadow-1);
+  }
+
+  .chat-bubble-assistant.shinrai-card {
+    background: var(--surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   /* muted content surfaces — dark-mode safe (no hardcoded white) */

@@ -355,6 +355,8 @@ const en = {
     cancelEdit: "Cancel edit",
     editResendHint: "Resending removes this message and everything after it.",
     thinkingNow: "Thinking…",
+    emptyAnswer:
+        "The assistant finished without visible answer text. Check that the agent runtime is running and try again.",
     heroPrompt: "How can I help today?",
     heroSubline: "Grounded answers with citations you can verify — every write goes through your approval.",
     assistantCommandCenter: "Assistant command center",
@@ -1228,6 +1230,8 @@ const ja: Messages = {
     cancelEdit: "編集をキャンセル",
     editResendHint: "再送信すると、このメッセージ以降はすべて削除されます。",
     thinkingNow: "考えています…",
+    emptyAnswer:
+        "アシスタントは応答を完了しましたが、表示できる回答テキストがありません。エージェントランタイムの状態を確認して、もう一度お試しください。",
     heroPrompt: "今日は何をお手伝いしましょうか？",
     heroSubline: "根拠付きの回答を提示します。送信は必ずあなたの承認を経由します。",
     assistantCommandCenter: "アシスタントコマンドセンター",

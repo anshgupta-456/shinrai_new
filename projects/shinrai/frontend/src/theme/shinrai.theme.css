@@ -77,37 +77,37 @@
 }
 
 @layer astryx-theme {
-  :root { color-scheme: light dark; }
+  :root { color-scheme: light only; }
 
 @scope ([data-astryx-theme="shinrai"]) to ([data-astryx-theme]) {
   :scope {
-    --color-accent: light-dark(#3b5ccc, #6b84f0);
-    --color-accent-muted: light-dark(#3b5ccc1f, #6b84f036);
-    --color-on-accent: light-dark(#ffffff, #ffffff);
-    --color-neutral: light-dark(#e6eaf266, #1e2d4599);
-    --color-background-surface: light-dark(#ffffff, #111827);
-    --color-background-body: light-dark(#f8f9fb, #0b1120);
-    --color-background-card: light-dark(#ffffff, #111827);
-    --color-background-popover: light-dark(#ffffff, #141d31);
-    --color-background-muted: light-dark(#f2f4f8, #1e2d4540);
-    --color-text-primary: light-dark(#1f2937, #e2e8f0);
-    --color-text-secondary: light-dark(#667085, #94a3b8);
-    --color-text-disabled: light-dark(#98a2b3, #5b6b85);
-    --color-text-accent: light-dark(#3b5ccc, #6b84f0);
-    --color-icon-primary: light-dark(#1f2937, #e2e8f0);
-    --color-icon-secondary: light-dark(#667085, #94a3b8);
-    --color-icon-accent: light-dark(#3b5ccc, #6b84f0);
-    --color-border: light-dark(#e6eaf2, #1e2d45);
-    --color-border-emphasized: light-dark(#d7dceb, #2a3a56);
-    --color-success: light-dark(#16a34a, #4ade80);
-    --color-success-muted: light-dark(#16a34a1f, #4ade8036);
-    --color-on-success: light-dark(#ffffff, #ffffff);
-    --color-error: light-dark(#dc2626, #f87171);
-    --color-error-muted: light-dark(#dc26261f, #f8717136);
-    --color-on-error: light-dark(#ffffff, #ffffff);
-    --color-warning: light-dark(#d97706, #fbbf24);
-    --color-warning-muted: light-dark(#d977061f, #fbbf2436);
-    --color-on-warning: light-dark(#ffffff, #1f2937);
+    --color-accent: #3b5ccc;
+    --color-accent-muted: #3b5ccc1f;
+    --color-on-accent: #ffffff;
+    --color-neutral: #e6eaf266;
+    --color-background-surface: #ffffff;
+    --color-background-body: #f8f9fb;
+    --color-background-card: #ffffff;
+    --color-background-popover: #ffffff;
+    --color-background-muted: #f2f4f8;
+    --color-text-primary: #1f2937;
+    --color-text-secondary: #667085;
+    --color-text-disabled: #98a2b3;
+    --color-text-accent: #3b5ccc;
+    --color-icon-primary: #1f2937;
+    --color-icon-secondary: #667085;
+    --color-icon-accent: #3b5ccc;
+    --color-border: #e6eaf2;
+    --color-border-emphasized: #d7dceb;
+    --color-success: #16a34a;
+    --color-success-muted: #16a34a1f;
+    --color-on-success: #ffffff;
+    --color-error: #dc2626;
+    --color-error-muted: #dc26261f;
+    --color-on-error: #ffffff;
+    --color-warning: #d97706;
+    --color-warning-muted: #d977061f;
+    --color-on-warning: #ffffff;
     --radius-container: 10px;
   }
 }
@@ -115,18 +115,12 @@
 
 @layer astryx-theme {
 @scope ([data-astryx-theme="shinrai"]) to ([data-astryx-theme]) {
+  [data-astryx-media="light"],
   [data-astryx-media="dark"] {
-    color-scheme: dark;
-    --color-text-primary: var(--color-on-dark);
-    --color-icon-primary: var(--color-on-dark);
-    --color-accent: var(--color-on-dark);
-  }
-
-  [data-astryx-media="light"] {
-    color-scheme: light;
-    --color-text-primary: var(--color-on-light);
-    --color-icon-primary: var(--color-on-light);
-    --color-accent: var(--color-on-light);
+    color-scheme: light only;
+    --color-text-primary: #1f2937;
+    --color-icon-primary: #1f2937;
+    --color-accent: #3b5ccc;
   }
 }
 }

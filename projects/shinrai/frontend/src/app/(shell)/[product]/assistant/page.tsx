@@ -25,7 +25,7 @@ import {
     type ChatRow,
     type FileRow,
 } from "@/lib/coreClient";
-import { reduceTurnEvent, uiControlOf } from "@/lib/turnReducer";
+import { reduceTurnEvent, uiControlOf, dedupePersistedAssistantTurns, mergeResumeTurn } from "@/lib/turnReducer";
 import { NavIconAssistant } from "@/components/ui/NavIcons";
 import {
     BriefingCard,
@@ -157,6 +157,7 @@ export default function AssistantPage() {
     // SERVER-side — since runs now survive disconnect, a local abort alone would
     // leave the run executing (and it would reappear on the next reconnect).
     const runIdRef = useRef<string | null>(null);
+    const openChatGenRef = useRef(0);
     const [railOpen, setRailOpen] = useState(false);
     const [activeSource, setActiveSource] = useState<{ turnId: string; ref: number } | null>(null);
     const [suggestions, setSuggestions] = useState<AssistantSuggestion[]>([]);
@@ -221,23 +222,26 @@ export default function AssistantPage() {
     const openChat = useCallback(
         async (id: string) => {
             if (!opts) return;
+            const gen = ++openChatGenRef.current;
             setHydrating(true);
             setChatId(id);
             setTurns([]);
             setActiveSource(null);
             setWebEnabled(true); // web defaults ON (opt-out); BE also auto-enables on intent
             try {
-                const rows = await getChatTurns(opts, id);
+                const rows = dedupePersistedAssistantTurns(await getChatTurns(opts, id));
+                if (gen !== openChatGenRef.current) return;
                 setTurns(
                     rows.map((r) => ({
-                        ...emptyTurn(`p_${r.seq}`, r.role, r.content ?? ""),
+                        ...emptyTurn(`p_${r.seq}`, r.role as "user" | "assistant", r.content ?? ""),
                         persona: r.persona || undefined,
                     })),
                 );
             } catch {
+                if (gen !== openChatGenRef.current) return;
                 setTurns([]);
             } finally {
-                setHydrating(false);
+                if (gen === openChatGenRef.current) setHydrating(false);
             }
             setSuggestions([]);
             if (opts) {
@@ -251,57 +255,59 @@ export default function AssistantPage() {
             // is idempotent (no doubling). Best-effort: failure just shows no resume.
             try {
                 const active = await getActiveRun(opts, id);
-                if (active) {
-                    runIdRef.current = active.run_id;
-                    const rid = `resume_${active.run_id}`;
-                    setTurns((prev) => [
-                        ...prev,
-                        streamingAssistantTurn(rid, { persona: active.persona }),
-                    ]);
-                    abortRef.current = new AbortController();
-                    const ac = abortRef.current;
-                    // zombie-run guard: unlock if the resume goes idle (no events) —
-                    // re-armed on every event so a live resume is never cut short.
-                    let idle: ReturnType<typeof setTimeout>;
-                    const armIdle = () => {
-                        clearTimeout(idle);
-                        idle = setTimeout(() => {
-                            ac.abort();
-                            runIdRef.current = null;
-                            setTurns((prev) =>
-                                prev.map((t) => {
-                                    if (t.id !== rid) return t;
-                                    const ended = applyClientThinkingTiming(t, { ...t, streaming: false });
-                                    return { ...ended, streaming: false };
-                                }),
-                            );
-                        }, RESUME_IDLE_MS);
-                    };
-                    armIdle();
-                    void resumeRun(
-                        { token: opts.token, product, signal: ac.signal },
-                        id,
-                        active.run_id,
-                        0,
-                        (ev) => {
-                            armIdle(); // progress → reset the idle guard
-                            if (uiControlOf(ev)) return;
-                            setTurns((prev) =>
-                                prev.map((t) => (t.id === rid ? mapTurnEvent(t, ev) : t)),
-                            );
-                        },
-                    )
-                        .catch(() => {
-                            setTurns((prev) =>
-                                prev.map((t) => {
-                                    if (t.id !== rid) return t;
-                                    const ended = applyClientThinkingTiming(t, { ...t, streaming: false });
-                                    return { ...ended, streaming: false };
-                                }),
-                            );
-                        })
-                        .finally(() => clearTimeout(idle));
-                }
+                if (!active || gen !== openChatGenRef.current) return;
+                runIdRef.current = active.run_id;
+                const rid = `resume_${active.run_id}`;
+                setTurns((prev) =>
+                    mergeResumeTurn(prev, active.run_id, (resumeId, persona) =>
+                        streamingAssistantTurn(resumeId, { persona }),
+                    ),
+                );
+                abortRef.current = new AbortController();
+                const ac = abortRef.current;
+                // zombie-run guard: unlock if the resume goes idle (no events) —
+                // re-armed on every event so a live resume is never cut short.
+                let idle: ReturnType<typeof setTimeout>;
+                const armIdle = () => {
+                    clearTimeout(idle);
+                    idle = setTimeout(() => {
+                        ac.abort();
+                        runIdRef.current = null;
+                        setTurns((prev) =>
+                            prev.map((t) => {
+                                if (t.id !== rid) return t;
+                                const ended = applyClientThinkingTiming(t, { ...t, streaming: false });
+                                return { ...ended, streaming: false };
+                            }),
+                        );
+                    }, RESUME_IDLE_MS);
+                };
+                armIdle();
+                void resumeRun(
+                    { token: opts.token, product, signal: ac.signal },
+                    id,
+                    active.run_id,
+                    0,
+                    (ev) => {
+                        if (gen !== openChatGenRef.current) return;
+                        armIdle(); // progress → reset the idle guard
+                        if (uiControlOf(ev)) return;
+                        setTurns((prev) =>
+                            prev.map((t) => (t.id === rid ? mapTurnEvent(t, ev) : t)),
+                        );
+                    },
+                )
+                    .catch(() => {
+                        if (gen !== openChatGenRef.current) return;
+                        setTurns((prev) =>
+                            prev.map((t) => {
+                                if (t.id !== rid) return t;
+                                const ended = applyClientThinkingTiming(t, { ...t, streaming: false });
+                                return { ...ended, streaming: false };
+                            }),
+                        );
+                    })
+                    .finally(() => clearTimeout(idle));
             } catch {
                 /* reconnect is best-effort — the live path is unaffected */
             }
@@ -337,7 +343,8 @@ export default function AssistantPage() {
             if (requested && rows.some((c) => c.chat_id === requested)) {
                 await openChat(requested);
             } else if (rows.length > 0) {
-                await openChat(rows[0].chat_id);
+                const preferred = rows.find((c) => !c.chat_id.startsWith("eval-")) ?? rows[0];
+                await openChat(preferred.chat_id);
             } else {
                 await startNewChat();
             }
@@ -369,7 +376,7 @@ export default function AssistantPage() {
         const text = userText.trim();
         setBusy(true);
 
-        const assistantId = `a_${Date.now()}`;
+        let activeAssistantId = `a_${Date.now()}`;
         setTurns((prev) => {
             let base = prev;
             if (opts?.truncateBeforeTurnId) {
@@ -379,7 +386,7 @@ export default function AssistantPage() {
             return [
                 ...base,
                 emptyTurn(`u_${Date.now()}`, "user", text),
-                streamingAssistantTurn(assistantId),
+                streamingAssistantTurn(activeAssistantId),
             ];
         });
         setActiveSource(null);
@@ -403,6 +410,12 @@ export default function AssistantPage() {
                 (ev) => {
                     if (ev.type === "run_started" && typeof ev.run_id === "string") {
                         runIdRef.current = ev.run_id; // for server-side Stop
+                        const rid = `resume_${ev.run_id}`;
+                        const prevId = activeAssistantId;
+                        activeAssistantId = rid;
+                        setTurns((prev) =>
+                            prev.map((t) => (t.id === prevId ? { ...t, id: rid } : t)),
+                        );
                     }
                     const ui = uiControlOf(ev);
                     if (ui) {
@@ -411,8 +424,9 @@ export default function AssistantPage() {
                         if (ui.action === "refetch") void refreshChats();
                         return;
                     }
+                    const aid = activeAssistantId;
                     setTurns((prev) =>
-                        prev.map((t) => (t.id === assistantId ? mapTurnEvent(t, ev) : t)),
+                        prev.map((t) => (t.id === aid ? mapTurnEvent(t, ev) : t)),
                     );
                 },
                 webEnabled,
@@ -423,9 +437,10 @@ export default function AssistantPage() {
                 .catch(() => undefined);
         } catch (err) {
             if (err instanceof DOMException && err.name === "AbortError") {
+                const aid = activeAssistantId;
                 setTurns((prev) =>
                     prev.map((t) => {
-                        if (t.id !== assistantId) return t;
+                        if (t.id !== aid) return t;
                         const ended = applyClientThinkingTiming(t, { ...t, streaming: false });
                         return { ...ended, streaming: false };
                     }),
@@ -433,9 +448,10 @@ export default function AssistantPage() {
                 setBusy(false);
                 return;
             }
+            const aid = activeAssistantId;
             setTurns((prev) =>
                 prev.map((t) => {
-                    if (t.id !== assistantId) return t;
+                    if (t.id !== aid) return t;
                     const ended = applyClientThinkingTiming(t, {
                         ...t,
                         error: err instanceof Error ? err.message : messages.runtimeUnavailable,
@@ -507,7 +523,7 @@ export default function AssistantPage() {
 
     return (
         // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
-        <div className="relative h-full overflow-y-auto text-slate-800">
+        <div className="relative h-full overflow-y-auto text-[var(--fg)]">
             <PageJapanBackdrop />
         <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
             <PageHeader
@@ -530,7 +546,7 @@ export default function AssistantPage() {
             <div className="grid grid-cols-12 gap-5">
                 <main className="col-span-12 space-y-4 lg:col-span-8">
                     {/* Conversation */}
-                    <section className="rounded-2xl border border-slate-200/70 bg-white/85 p-6 shadow-sm backdrop-blur">
+                    <section className="assistant-conversation-pane rounded-2xl p-6">
                         {hydrating && <SkeletonChatTurns />}
                         {!hydrating && turns.length === 0 && !busy && (
                             <div className="assistant-hero">

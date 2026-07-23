@@ -175,14 +175,18 @@ export function AgentThread({
                             </p>
                         )}
                         <div className={`prose-assistant ${safe.streaming ? "stream-caret" : ""}`}>
-                            <Markdown
-                                content={safe.content}
-                                citations={safe.citations}
-                                verifications={safe.verifications}
-                                trustScores={safe.trustScores}
-                                activeRef={activeRef}
-                                onCitationClick={(ref) => onCitationClick(safe.id, ref)}
-                            />
+                            {safe.content ? (
+                                <Markdown
+                                    content={safe.content}
+                                    citations={safe.citations}
+                                    verifications={safe.verifications}
+                                    trustScores={safe.trustScores}
+                                    activeRef={activeRef}
+                                    onCitationClick={(ref) => onCitationClick(safe.id, ref)}
+                                />
+                            ) : safe.streaming ? null : (
+                                <p className="text-sm text-[var(--color-muted)]">{messages.emptyAnswer}</p>
+                            )}
                         </div>
                         {!safe.streaming && safe.content && (
                             <div className="mt-2 flex gap-1 opacity-0 transition-opacity duration-150 group-hover/turn:opacity-100">
@@ -492,8 +496,8 @@ function ClarifyCard({ turnId, clarify }: { turnId: string; clarify: NonNullable
     };
 
     return (
-        <div className="shinrai-card stagger-in mt-2 border-[var(--color-gold)] p-3 text-sm">
-            <p className="mb-2 font-medium">
+        <div className="shinrai-card clarify-card mt-2 border-[var(--color-gold)] bg-[var(--surface)] p-3 text-sm text-[var(--fg)]">
+            <p className="mb-2 font-medium text-[var(--fg)]">
                 <span className="mr-1">❓</span>
                 {clarify.question}
             </p>
@@ -527,7 +531,7 @@ function ClarifyCard({ turnId, clarify }: { turnId: string; clarify: NonNullable
                     >
                         <input
                             name="clarify-answer"
-                            className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-transparent px-2 py-1 text-xs"
+                            className="min-w-0 flex-1 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2 py-1 text-xs text-[var(--fg)]"
                             placeholder={messages.clarifyOther}
                             value={text}
                             onChange={(e) => setText(e.target.value)}
