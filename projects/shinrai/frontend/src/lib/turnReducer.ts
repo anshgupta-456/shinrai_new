@@ -203,8 +203,15 @@ export function mergeResumeTurn(
                     ...last,
                     id: rid,
                     streaming: true,
+                    content: (last.content ?? "").trim() ? last.content : resume.content,
+                    citations:
+                        (last.citations?.length ?? 0) > 0
+                            ? last.citations
+                            : (resume.citations ?? []),
+                    verifications: { ...(resume.verifications ?? {}), ...(last.verifications ?? {}) },
+                    trustScores: { ...(resume.trustScores ?? {}), ...(last.trustScores ?? {}) },
                     clarify: last.clarify ?? resume.clarify,
-                    tools: last.tools ?? resume.tools,
+                    tools: (last.tools?.length ?? 0) > 0 ? last.tools : (resume.tools ?? []),
                 },
             ];
         }

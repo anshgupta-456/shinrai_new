@@ -101,10 +101,6 @@ export function AgentThread({
                 const safe = normalizeTurn(turn, index);
                 const activeRef =
                     activeSource?.turnId === safe.id ? activeSource.ref : null;
-                const selectedCitation =
-                    activeRef !== null
-                        ? safe.citations.find((c) => c.ref === activeRef)
-                        : undefined;
 
                 return (
                 <article key={`${safe.id}-${index}`} className="group/turn space-y-3">
@@ -246,13 +242,25 @@ export function AgentThread({
                         )}
                     </div>
                     )}
-                    {safe.role === "assistant" && selectedCitation && (
-                        <CitationEvidencePanel
-                            citation={selectedCitation}
-                            verification={safe.verifications[selectedCitation.ref]}
-                            trustScore={safe.trustScores?.[selectedCitation.ref]}
-                            onClose={() => onCitationClick(safe.id, selectedCitation.ref)}
-                        />
+                    {safe.role === "assistant" && !safe.streaming && safe.citations.length > 0 && (
+                        <div className="mt-3 space-y-2">
+                            <p className="text-xs font-medium text-[var(--color-muted)]">{messages.sources}</p>
+                            <div className="flex flex-col gap-2">
+                                {safe.citations.map((c) => (
+                                    <CitationEvidencePanel
+                                        key={c.ref}
+                                        citation={c}
+                                        verification={safe.verifications[c.ref]}
+                                        trustScore={safe.trustScores?.[c.ref]}
+                                        onClose={
+                                            activeRef === c.ref
+                                                ? () => onCitationClick(safe.id, c.ref)
+                                                : undefined
+                                        }
+                                    />
+                                ))}
+                            </div>
+                        </div>
                     )}
                     {safe.clarify && (
                         <ClarifyCard turnId={safe.id} clarify={safe.clarify} />

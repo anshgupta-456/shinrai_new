@@ -94,6 +94,20 @@ function mapTurnEvent(prev: TraceTurn, ev: Record<string, unknown>): TraceTurn {
     return applyClientThinkingTiming(prev, reduceTurnEvent(prev, ev));
 }
 
+/** Route SSE frames onto the in-flight assistant turn (survives run_started id rename). */
+function applyAssistantStreamEvent(
+    prev: TraceTurn[],
+    targetId: string | null,
+    ev: Record<string, unknown>,
+): TraceTurn[] {
+    let idx = targetId ? prev.findIndex((t) => t.id === targetId) : -1;
+    if (idx < 0) {
+        idx = prev.findLastIndex((t) => t.role === "assistant" && t.streaming);
+    }
+    if (idx < 0) return prev;
+    return prev.map((t, i) => (i === idx ? mapTurnEvent(t, ev) : t));
+}
+
 /** Upload with XHR progress — same endpoint as ingestFile; presentation-only timing. */
 function ingestFileWithProgress(
     token: string,
@@ -293,7 +307,7 @@ export default function AssistantPage() {
                         armIdle(); // progress → reset the idle guard
                         if (uiControlOf(ev)) return;
                         setTurns((prev) =>
-                            prev.map((t) => (t.id === rid ? mapTurnEvent(t, ev) : t)),
+                            applyAssistantStreamEvent(prev, rid, ev),
                         );
                     },
                 )
@@ -424,10 +438,9 @@ export default function AssistantPage() {
                         if (ui.action === "refetch") void refreshChats();
                         return;
                     }
-                    const aid = activeAssistantId;
-                    setTurns((prev) =>
-                        prev.map((t) => (t.id === aid ? mapTurnEvent(t, ev) : t)),
-                    );
+                        setTurns((prev) =>
+                            applyAssistantStreamEvent(prev, activeAssistantId, ev),
+                        );
                 },
                 webEnabled,
             );
