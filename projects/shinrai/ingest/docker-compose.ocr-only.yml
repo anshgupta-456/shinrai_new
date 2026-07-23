@@ -1,0 +1,29 @@
+# OCR server ONLY — for memory-constrained Windows eval laptops.
+# Run ingest on the HOST (uvicorn), not in Docker, so PaddleOCR gets the RAM.
+#
+#   docker compose -f docker-compose.ocr-only.yml up -d --build
+#   curl http://127.0.0.1:8829/health
+#
+# Host ingest (separate terminal):
+#   $env:SHINRAI_OCR_URL="http://127.0.0.1:8829/ocr"
+#   $env:SHINRAI_INGEST_DPI="150"          # 4× less RAM than default 300
+#   $env:SHINRAI_LAYOUT_MODE=""            # skip ODL JVM unless you need tables
+#   uv run python -m uvicorn shinrai_ingest.server:app --host 0.0.0.0 --port 8209
+services:
+  ocr-server:
+    build: ./ocr-server
+    ports:
+      - "127.0.0.1:8829:8829"
+    environment:
+      # English corporate eval: load ONE model (~1.5 GB), not JA+EN (~3 GB).
+      SHINRAI_OCR_LANGS: "en"
+      SHINRAI_OCR_WARMUP: "en"
+      # 1920 is enough for 150-dpi A4 scans; lowers peak RAM vs 2880.
+      SHINRAI_OCR_DET_LIMIT: "1920"
+    deploy:
+      resources:
+        limits:
+          memory: 4G
+        reservations:
+          memory: 2G
+    restart: unless-stopped
