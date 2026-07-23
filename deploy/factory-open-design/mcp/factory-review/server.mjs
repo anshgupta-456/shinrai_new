@@ -18,6 +18,7 @@ const MAX_ATTACHMENT_BYTES = 128 * 1_024 * 1_024;
 const SUPPORTED_SOURCE_EXTENSIONS = new Set([".pdf", ".png", ".jpg", ".jpeg", ".webp"]);
 const CAD_AUTHORING_REQUEST_KEYS = ["schemaVersion", "units", "partName", "geometry", "coverage", "assumptions", "unresolvedDecisions"];
 const CAD_MODEL_AUTHORED_KEYS = ["partName", "geometry", "coverage", "assumptions", "unresolvedDecisions"];
+const CAD_COMPILE_MODE = "compile_accepted_review";
 const CAD_REQUEST_KEYS = ["schemaVersion", "units", "partName", "geometry", "sourceBinding", "coverage", "assumptions", "unresolvedDecisions"];
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
 const RESOLVED_REVIEW_STATES = new Set(["confirmed", "revised"]);
@@ -609,12 +610,112 @@ function validateReview(value) {
     const searchable = [label, verbatim, normalized].join(" ");
     ids.push(id);
     records.set(id, {
+      label,
+      verbatim,
+      normalized,
       searchable,
       numericSource: normalized,
       sourceSemantic: requirementSourceSemantic(id, label, verbatim, normalized),
     });
   }
   return { ids, records };
+}
+
+function compileAcceptedReview(reviewArtifact, review) {
+  const dimensionEntries = new Map();
+  for (const requirementId of review.ids) {
+    const requirement = review.records.get(requirementId);
+    for (const [geometryRef, value] of typedDimensions(requirementId, requirement.numericSource)) {
+      if (dimensionEntries.has(geometryRef)) {
+        const previous = dimensionEntries.get(geometryRef);
+        if (Math.abs(previous.value - value) > 1e-9) fail(`accepted review contains conflicting typed dimension ${geometryRef}`);
+        fail(`accepted review repeats typed dimension ${geometryRef}; consolidate it before CAD compilation`);
+      }
+      dimensionEntries.set(geometryRef, { requirementId, value });
+    }
+  }
+
+  const lAngleRefs = ["length", "legA", "legB", "thickness"];
+  const sketchRefs = ["outer.width", "outer.height", "depth"];
+  const hasLAngle = lAngleRefs.every((reference) => dimensionEntries.has(reference));
+  const hasSketch = sketchRefs.every((reference) => dimensionEntries.has(reference));
+  if (hasLAngle === hasSketch) fail("accepted review does not select exactly one supported typed geometry");
+  const allowedDimensions = new Set(hasLAngle ? lAngleRefs : sketchRefs);
+  for (const reference of dimensionEntries.keys()) {
+    if (!allowedDimensions.has(reference)) fail(`accepted review mixes unsupported typed dimension ${reference} into the selected geometry`);
+  }
+
+  const geometry = hasLAngle
+    ? {
+        kind: "l_angle_v1",
+        length: dimensionEntries.get("length").value,
+        legA: dimensionEntries.get("legA").value,
+        legB: dimensionEntries.get("legB").value,
+        thickness: dimensionEntries.get("thickness").value,
+        holes: [],
+      }
+    : {
+        kind: "sketch_extrude_v2",
+        depth: dimensionEntries.get("depth").value,
+        outer: {
+          kind: "rectangle",
+          width: dimensionEntries.get("outer.width").value,
+          height: dimensionEntries.get("outer.height").value,
+        },
+        holes: [],
+      };
+
+  const refsByRequirement = new Map(review.ids.map((id) => [id, []]));
+  for (const [reference, entry] of dimensionEntries) refsByRequirement.get(entry.requirementId).push(reference);
+  const faceCounters = { top: 0, vertical: 0, unspecified: 0 };
+  for (const requirementId of review.ids) {
+    const requirement = review.records.get(requirementId);
+    const normalized = requirement.numericSource.normalize("NFKC");
+    const hasHoleTokens = /(?:^|;)\s*(?:face|count|diameter|centers|longitudinal|offsetFromBend)\s*=/u.test(normalized);
+    if (!hasHoleTokens) continue;
+    const assertion = holeAssertionFromReview(requirementId, normalized, geometry);
+    const references = refsByRequirement.get(requirementId);
+    for (let index = 0; index < assertion.count; index += 1) {
+      faceCounters[assertion.face] += 1;
+      const prefix = assertion.face === "unspecified" ? "hole" : assertion.face;
+      const id = `${prefix}-${String(faceCounters[assertion.face]).padStart(2, "0")}`;
+      geometry.holes.push(geometry.kind === "l_angle_v1"
+        ? {
+            id,
+            face: assertion.face,
+            longitudinal: assertion.longitudinal[index],
+            offsetFromBend: assertion.offsetFromBend,
+            diameter: assertion.diameter,
+          }
+        : {
+            id,
+            x: assertion.centers[index].x,
+            y: assertion.centers[index].y,
+            diameter: assertion.diameter,
+          });
+      references.push(`hole:${id}`);
+    }
+  }
+
+  const requirements = review.ids.map((requirementId) => {
+    const source = review.records.get(requirementId);
+    const geometryRefs = refsByRequirement.get(requirementId);
+    if (geometryRefs.length) {
+      return { requirementId, disposition: "modeled", geometryRefs, corroboratesRequirementId: null };
+    }
+    if (source.sourceSemantic.geometryBinding === "required") {
+      fail(`geometry-binding requirement ${requirementId} is not representable by the selected typed geometry`);
+    }
+    return { requirementId, disposition: "reference_only", geometryRefs: [], corroboratesRequirementId: null };
+  });
+
+  return {
+    partName: boundedString(reviewArtifact.title || reviewArtifact.documentId, "accepted review title", 120),
+    geometry,
+    coverage: { requirements },
+    assumptions: [],
+    unresolvedDecisions: [],
+  };
 }
 
 function holeAssertionFromReview(requirementId, normalized, geometry) {
@@ -779,7 +880,12 @@ export async function writeCadRequest(input, options = {}) {
   // Schema version and units are trusted protocol invariants, not evidence for
   // the model to reproduce. Accept legacy callers that send the exact constants,
   // while filling them server-side for the smaller model-facing tool contract.
-  const authoring = normalizeCadAuthoringRequest(input);
+  let authoredInput = input;
+  if (record(input) && input.mode === CAD_COMPILE_MODE) {
+    exactKeys(input, ["mode"], "CAD compile request");
+    authoredInput = compileAcceptedReview(reviewArtifact.value, review);
+  }
+  const authoring = normalizeCadAuthoringRequest(authoredInput);
   const { mappedRequirementIds } = validateRequestCommon(authoring, false);
   if (mappedRequirementIds.length !== review.ids.length || mappedRequirementIds.some((item, index) => item !== review.ids[index])) {
     fail("coverage must map every reviewed requirement exactly once and in source order");
@@ -877,12 +983,22 @@ function cadToolDefinition() {
   return {
     name: "write_parametric_cad_request",
     title: "Write bounded Factory CAD request",
-    description: "Validate a complete source-covered Factory CAD model and atomically bind it to the accepted project intake and drawing review.",
+    description: "Deterministically compile the accepted typed drawing review, or validate a complete source-covered Factory CAD model, and atomically bind it to the project intake.",
     inputSchema: {
-      type: "object",
-      additionalProperties: false,
-      required: CAD_MODEL_AUTHORED_KEYS,
-      properties: {
+      oneOf: [
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["mode"],
+          properties: {
+            mode: { const: CAD_COMPILE_MODE, description: "Compile only the already accepted, typed, product-local drawing review." },
+          },
+        },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: CAD_MODEL_AUTHORED_KEYS,
+          properties: {
         partName: { type: "string", minLength: 1, maxLength: 120 },
         geometry: {
           oneOf: [
@@ -904,9 +1020,11 @@ function cadToolDefinition() {
           ],
         },
         coverage: { type: "object", additionalProperties: false, required: ["requirements"], properties: { requirements: { type: "array", minItems: 1, maxItems: 256, items: { type: "object", additionalProperties: false, required: ["requirementId", "disposition", "geometryRefs", "corroboratesRequirementId"], properties: { requirementId: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$", maxLength: 80 }, disposition: { type: "string", enum: ["modeled", "reference_only"] }, geometryRefs: { type: "array", maxItems: 132, items: { type: "string", minLength: 1, maxLength: 96 } }, corroboratesRequirementId: { anyOf: [{ type: "null" }, { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*$", maxLength: 80 }] } } } } } },
-        assumptions: { type: "array", maxItems: 32, items: { type: "string", minLength: 1, maxLength: 2_048 } },
-        unresolvedDecisions: { type: "array", maxItems: 0 },
-      },
+            assumptions: { type: "array", maxItems: 32, items: { type: "string", minLength: 1, maxLength: 2_048 } },
+            unresolvedDecisions: { type: "array", maxItems: 0 },
+          },
+        },
+      ],
     },
   };
 }

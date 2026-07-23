@@ -205,12 +205,16 @@ test("Factory Review MCP advertises exactly two typed write operations", async (
   assert.equal(response.result.tools[0].name, "reconstruct_drawing_review");
   assert.deepEqual(response.result.tools[0].inputSchema.required, ["source", "locale"]);
   assert.equal(response.result.tools[1].name, "write_parametric_cad_request");
-  assert.deepEqual(response.result.tools[1].inputSchema.required, [
+  assert.equal(response.result.tools[1].inputSchema.oneOf.length, 2);
+  assert.deepEqual(response.result.tools[1].inputSchema.oneOf[0].required, ["mode"]);
+  assert.equal(response.result.tools[1].inputSchema.oneOf[0].properties.mode.const, "compile_accepted_review");
+  const authoredSchema = response.result.tools[1].inputSchema.oneOf[1];
+  assert.deepEqual(authoredSchema.required, [
     "partName", "geometry", "coverage", "assumptions", "unresolvedDecisions",
   ]);
-  assert.equal(response.result.tools[1].inputSchema.properties.schemaVersion, undefined);
-  assert.equal(response.result.tools[1].inputSchema.properties.units, undefined);
-  const mappingSchema = response.result.tools[1].inputSchema.properties.coverage.properties.requirements.items;
+  assert.equal(authoredSchema.properties.schemaVersion, undefined);
+  assert.equal(authoredSchema.properties.units, undefined);
+  const mappingSchema = authoredSchema.properties.coverage.properties.requirements.items;
   assert.deepEqual(mappingSchema.required, ["requirementId", "disposition", "geometryRefs", "corroboratesRequirementId"]);
   assert.equal(mappingSchema.properties.requirementId.pattern, "^[A-Za-z0-9][A-Za-z0-9._-]*$");
   assert.equal(mappingSchema.properties.requirementId.maxLength, 80);
@@ -344,6 +348,39 @@ test("Factory CAD writer supplies immutable protocol constants for model-authore
     cwd: project,
     env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects },
   }), /millimetres/u);
+});
+
+test("Factory CAD writer deterministically compiles an accepted typed review", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "shinrai-factory-cad-compiled-review-"));
+  const projects = join(root, "projects");
+  const project = join(projects, "factory-compiled-review-project");
+  await makeReadyProject(project);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  const result = await writeCadRequest({ mode: "compile_accepted_review" }, {
+    cwd: project,
+    env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects },
+  });
+  const persisted = JSON.parse(readFileSync(join(project, ".factory", "cad-request.json"), "utf8"));
+  assert.equal(result.status, "cad_request_ready");
+  assert.equal(persisted.partName, "L-angle");
+  assert.equal(persisted.geometry.kind, "l_angle_v1");
+  assert.deepEqual(
+    [persisted.geometry.length, persisted.geometry.legA, persisted.geometry.legB, persisted.geometry.thickness],
+    [2400, 40, 80, 6],
+  );
+  assert.equal(persisted.geometry.holes.length, 12);
+  assert.deepEqual(persisted.geometry.holes[0], {
+    id: "top-01", face: "top", longitudinal: 100, offsetFromBend: 30, diameter: 5,
+  });
+  assert.deepEqual(persisted.geometry.holes.at(-1), {
+    id: "vertical-06", face: "vertical", longitudinal: 2300, offsetFromBend: 60, diameter: 12,
+  });
+  assert.deepEqual(persisted.coverage.requirements[3].geometryRefs, [
+    "hole:top-01", "hole:top-02", "hole:top-03", "hole:top-04", "hole:top-05", "hole:top-06",
+  ]);
+  assert.equal(persisted.coverage.assertions.length, 5);
+  assert.equal(persisted.manufacturing, undefined);
 });
 
 test("Factory CAD writer blocks pending reviews, conflicts, changed source bytes, torn source binding, and source-hole mismatch", async (t) => {

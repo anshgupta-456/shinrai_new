@@ -50,7 +50,7 @@
       {
         "task": "author-cad-request",
         "skill": "platforms/shinrai-design/skills/shinrai-parametric-cad/SKILL.md",
-        "skill_sha256": "sha256:c704676c0e9c19c39206c208345e2339b6e30d4472988d6e1862d3bdd9f5c741",
+        "skill_sha256": "sha256:845cb4cce2fc3d3e2636a72ea9eead4e4f2025160f83d109c6bff5fcb2cdff8d",
         "edition_tasks": ["cad_request"],
         "capabilities": ["cad"]
       }

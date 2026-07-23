@@ -340,6 +340,7 @@ test("Factory gives Shinrai Build two typed local write operations and no generi
   assert.doesNotMatch(grokOrchestrator, /^\s*-\s*(?:bash|run_terminal_command)\s*$/mu);
   assert.match(grokOrchestrator, /shinrai_factory_review__reconstruct_drawing_review/u);
   assert.match(grokOrchestrator, /shinrai_factory_review__write_parametric_cad_request/u);
+  assert.match(grokOrchestrator, /"mode":"compile_accepted_review"/u);
   assert.match(runtimeDockerfile, /factory-review\.mjs/u);
 });
 
@@ -1068,6 +1069,9 @@ test("Parametric CAD uses the exact bounded request-writer MCP", () => {
     "utf8",
   );
   assert.match(cadSkill, /shinrai_factory_review__write_parametric_cad_request/u);
+  assert.match(cadSkill, /"mode":"compile_accepted_review"/u);
+  assert.match(cadSkill, /Do not transcribe reviewed dimensions, hole IDs, coverage rows/u);
+  assert.match(cadSkill, /Do not retry with a hand-authored\s+payload/u);
   assert.match(cadSkill, /do not pass a path\s+or filename to the MCP\./iu);
   assert.match(cadSkill, /successful MCP result as the terminal tool call/iu);
   assert.match(cadSkill, /Do not use a generic write tool/u);

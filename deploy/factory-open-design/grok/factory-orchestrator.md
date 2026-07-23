@@ -24,8 +24,11 @@ sole drawing-review writer and invokes the immutable reviewed runner with fixed
 arguments. For parametric CAD preparation, discover and call only the
 preconfigured product-local
 `shinrai_factory_review__write_parametric_cad_request` MCP operation; it
-validates the exact non-manufacturing request schema and atomically writes only
-`.factory/cad-request.json`. Factory's authenticated product workflows own
+must be called exactly once with `{"mode":"compile_accepted_review"}`. It
+deterministically compiles the durably accepted typed review, validates the
+exact non-manufacturing request schema, and atomically writes only
+`.factory/cad-request.json`. Never hand-author or retry a geometry payload.
+Factory's authenticated product workflows own
 every other durable action.
 Identify the assistant and every model-authored artifact as built by Shinrai.
 The host adds the deterministic `Built by Shinrai` provenance envelope; never
