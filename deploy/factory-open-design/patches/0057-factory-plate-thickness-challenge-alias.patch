@@ -1,0 +1,101 @@
+diff --git a/apps/daemon/src/factory-cad-routes.ts b/apps/daemon/src/factory-cad-routes.ts
+index e618bd0..c7df60b 100644
+--- a/apps/daemon/src/factory-cad-routes.ts
++++ b/apps/daemon/src/factory-cad-routes.ts
+@@ -1994,6 +1994,27 @@ function validateAcceptedReviewCadGrammar(review: FactoryReview): void {
+ 
+ function validateFactoryCadAssertionsAgainstReview(request: Record<string, unknown>, review: FactoryReview): void {
+   const reviewById = new Map(review.requirements.map((requirement) => [requirement.id, requirement]));
++  const geometryKind = (request.geometry as { kind?: unknown }).kind;
++  const sourceDimensionsByRequirement = new Map(review.requirements.map((requirement) => [
++    requirement.id,
++    typedDimensions(requirement.normalized, requirement.id),
++  ]));
++  if (geometryKind === 'sketch_extrude_v2') {
++    const extrusionAliases = new Set<string>();
++    for (const dimensions of sourceDimensionsByRequirement.values()) {
++      if (dimensions.has('depth')) extrusionAliases.add('depth');
++      if (dimensions.has('thickness')) extrusionAliases.add('thickness');
++    }
++    if (extrusionAliases.size > 1) {
++      throw new Error('Accepted rectangular plate review must use exactly one of dim(depth) or dim(thickness)');
++    }
++    for (const dimensions of sourceDimensionsByRequirement.values()) {
++      if (!dimensions.has('thickness')) continue;
++      const thickness = dimensions.get('thickness')!;
++      dimensions.delete('thickness');
++      dimensions.set('depth', thickness);
++    }
++  }
+   const coverage = request.coverage as {
+     requirements: Array<{
+       requirementId: string;
+@@ -2019,7 +2040,7 @@ function validateFactoryCadAssertionsAgainstReview(request: Record<string, unkno
+     const requirementAssertions = coverage.assertions.filter((assertion) => assertion.requirementId === mapping.requirementId);
+     const dimensionAssertions = requirementAssertions.filter((assertion) => assertion.kind === 'dimensions');
+     const holeAssertions = requirementAssertions.filter((assertion) => assertion.kind === 'hole_pattern');
+-    const sourceDimensions = typedDimensions(requirement.normalized, requirement.id);
++    const sourceDimensions = sourceDimensionsByRequirement.get(requirement.id)!;
+     const sourceHole = canonicalHoleRequirement(requirement.normalized);
+     if (sourceDimensions.size === 0) {
+       if (dimensionAssertions.length !== 0) {
+@@ -2048,7 +2069,7 @@ function validateFactoryCadAssertionsAgainstReview(request: Record<string, unkno
+     const normalized = semanticText(requirement.normalized);
+     if (assertion.kind === 'dimensions') {
+       const values = assertion.values as Array<{ geometryRef: string; value: number }>;
+-      const sourceDimensions = typedDimensions(normalized, requirement.id);
++      const sourceDimensions = sourceDimensionsByRequirement.get(requirement.id)!;
+       for (const item of values) {
+         if (sourceDimensions.get(item.geometryRef) !== item.value) {
+           throw new Error(`CAD dimension ${item.geometryRef} lacks exact typed source grammar in accepted requirement ${requirement.id}`);
+diff --git a/apps/daemon/tests/factory-cad-routes.test.ts b/apps/daemon/tests/factory-cad-routes.test.ts
+index ec68ab0..24044cb 100644
+--- a/apps/daemon/tests/factory-cad-routes.test.ts
++++ b/apps/daemon/tests/factory-cad-routes.test.ts
+@@ -614,6 +614,46 @@ describe('Factory source-verified CAD challenge', () => {
+     });
+   });
+ 
++  it('canonicalizes accepted plate thickness grammar to extrusion depth and rejects mixed aliases', async () => {
++    const thicknessFixture = acceptedFixture();
++    const thicknessReview = JSON.parse(thicknessFixture.files.get('.factory/review-data.json')!.toString('utf8'));
++    thicknessReview.requirements[2].normalized = 'dim(thickness)=3 mm';
++    const thicknessReviewBytes = Buffer.from(`${JSON.stringify(thicknessReview, null, 2)}\n`);
++    const thicknessIntake = JSON.parse(thicknessFixture.files.get('project-intake.json')!.toString('utf8'));
++    thicknessIntake.gates.reviewSha256 = digest(thicknessReviewBytes);
++    const thicknessIntakeBytes = Buffer.from(`${JSON.stringify(thicknessIntake, null, 2)}\n`);
++    thicknessFixture.files.set('.factory/review-data.json', thicknessReviewBytes);
++    thicknessFixture.files.set('project-intake.json', thicknessIntakeBytes);
++    thicknessFixture.files.set('.factory/cad-request.json', Buffer.from(JSON.stringify(
++      buildSourceBoundRequest(thicknessReviewBytes, thicknessIntakeBytes),
++    )));
++    await expect(buildFactoryCadChallenge(
++      'project-plate-thickness',
++      memoryOptions(thicknessFixture.files),
++    )).resolves.toMatchObject({ sourceVerification: { status: 'source_verified' } });
++
++    const mixedFixture = acceptedFixture();
++    const mixedReview = JSON.parse(mixedFixture.files.get('.factory/review-data.json')!.toString('utf8'));
++    mixedReview.requirements[1].normalized = 'dim(outer.height)=60 mm; dim(thickness)=3 mm';
++    const mixedReviewBytes = Buffer.from(`${JSON.stringify(mixedReview, null, 2)}\n`);
++    const mixedIntake = JSON.parse(mixedFixture.files.get('project-intake.json')!.toString('utf8'));
++    mixedIntake.gates.reviewSha256 = digest(mixedReviewBytes);
++    const mixedIntakeBytes = Buffer.from(`${JSON.stringify(mixedIntake, null, 2)}\n`);
++    mixedFixture.files.set('.factory/review-data.json', mixedReviewBytes);
++    mixedFixture.files.set('project-intake.json', mixedIntakeBytes);
++    mixedFixture.files.set('.factory/cad-request.json', Buffer.from(JSON.stringify(
++      buildSourceBoundRequest(mixedReviewBytes, mixedIntakeBytes),
++    )));
++    await expect(buildFactoryCadChallenge(
++      'project-mixed-extrusion-aliases',
++      memoryOptions(mixedFixture.files),
++    )).rejects.toMatchObject({
++      status: 409,
++      code: 'CAD_SOURCE_VERIFICATION_BLOCKED',
++      message: expect.stringMatching(/exactly one of dim\(depth\) or dim\(thickness\)/u),
++    });
++  });
++
+   it('rejects a persisted request that omits one typed token from a combined accepted requirement', async () => {
+     const fixture = acceptedFixture();
+     const review = JSON.parse(fixture.files.get('.factory/review-data.json')!.toString('utf8'));
