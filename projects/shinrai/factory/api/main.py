@@ -1391,12 +1391,14 @@ class ValidateBody(BaseModel):
     actor: str = Field(default="operator", max_length=120)
 
 
-def _job_envelope(job: JobRecord) -> tuple[dict[str, Any], Path]:
+def _job_envelope(job: JobRecord) -> tuple[dict[str, Any], Path, bool]:
     if not job.ir:
         raise HTTPException(status_code=409, detail="job has no IR yet")
     job_dir = _job_path(job.id)
-    envelope, _ = load_or_build_envelope(job_dir, job.ir, pipeline_sha=os.environ.get("FACTORY_RELEASE_GIT_SHA"))
-    return envelope, job_dir
+    envelope, persisted = load_or_build_envelope(
+        job_dir, job.ir, pipeline_sha=os.environ.get("FACTORY_RELEASE_GIT_SHA")
+    )
+    return envelope, job_dir, persisted
 
 
 def _sync_legacy_ir(job: JobRecord, job_dir: Path, envelope: dict[str, Any]) -> None:
@@ -1410,7 +1412,11 @@ def _sync_legacy_ir(job: JobRecord, job_dir: Path, envelope: dict[str, Any]) -> 
 @app.get("/jobs/{job_id}/engineering-ir")
 def get_engineering_ir(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> JSONResponse:
     job = _load_job(job_id, x_shinrai_tenant)
-    envelope, _ = _job_envelope(job)
+    envelope, job_dir, persisted = _job_envelope(job)
+    if FACTORY_HITL and not persisted:
+        # persist on first view: once a job has entered review, the export gate
+        # must bind — otherwise a viewed-but-untouched job slips through as legacy
+        save_envelope(job_dir, envelope)
     return JSONResponse(envelope)
 
 
@@ -1422,7 +1428,7 @@ def patch_element(
     x_shinrai_tenant: str | None = Header(default=None),
 ) -> JSONResponse:
     job = _load_job(job_id, x_shinrai_tenant)
-    envelope, job_dir = _job_envelope(job)
+    envelope, job_dir, _persisted = _job_envelope(job)
     try:
         event = eir.transition(
             envelope, element_id, _ELEMENT_ACTIONS[body.action],
@@ -1449,7 +1455,7 @@ def post_element(
     x_shinrai_tenant: str | None = Header(default=None),
 ) -> JSONResponse:
     job = _load_job(job_id, x_shinrai_tenant)
-    envelope, job_dir = _job_envelope(job)
+    envelope, job_dir, _persisted = _job_envelope(job)
     try:
         key, event = eir.add_element(envelope, body.collection, body.item, actor=body.actor)
     except ValueError as exc:
@@ -1471,7 +1477,7 @@ def post_validate(
     x_shinrai_tenant: str | None = Header(default=None),
 ) -> JSONResponse:
     job = _load_job(job_id, x_shinrai_tenant)
-    envelope, job_dir = _job_envelope(job)
+    envelope, job_dir, _persisted = _job_envelope(job)
     try:
         event = eir.validate_job(envelope, actor=body.actor)
         projection = eir.validated_projection(envelope)
