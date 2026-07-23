@@ -222,8 +222,8 @@ data through the existing reasoning pipeline; there is no second model.
 | Method + path | Purpose | Notes |
 |---|---|---|
 | `POST /agent/ingest?filename=` | RAW bytes in → BE builds multipart to the ingest sidecar → chunks indexed into GBrain → file row registered | resp `{file, chunks_indexed}`; max 25 MB; extension allow-list; audio routes to ASR |
-| `POST /agent/meetings/:meeting_id/audio?filename=` | meeting recording upload | **202** + background ASR → transcript record + GBrain index |
-| `POST /agent/meetings/:meeting_id/minutes/...` | minutes writeback | moat-gated action |
+| `POST /agent/meetings/:meeting_id/audio?filename=&lang=` | meeting recording upload | **202** + background ASR → transcript record + GBrain index |
+| `POST /agent/meetings/:meeting_id/minutes/generate?title=&locale=&template=&notes=` | genius minutes synthesis | **200** `{minutes_md, meeting_id}`; moat commit via agent mint |
 | `POST /agent/transcribe?filename=` | synchronous dictation | **no persistence**; resp `{text, language}`; proxied to [services/asr](../services/asr.md) `:8211` |
 
 ```bash
@@ -281,4 +281,5 @@ Any request carrying Cloudflare headers (`cf-ray` / `cf-connecting-ip`) is rejec
 - [services/backend](../services/backend.md) — boot, planes, env vars, debugging
 - [architecture/authentication](../architecture/authentication.md) — JWT claims + product switching
 - [pipelines/chat](../pipelines/chat.md) — the SSE turn end-to-end
+- [pipelines/meetings](../pipelines/meetings.md) — meeting audio → ASR → minutes → moat
 - [services/asr](../services/asr.md) · [api/ingest](ingest.md) · [api/gbrain](gbrain.md) — the proxied sidecars

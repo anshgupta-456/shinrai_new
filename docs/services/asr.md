@@ -213,6 +213,7 @@ Fail-closed, bilingual errors: `GuardRejection(status, en, ja)` → JSON `{error
 ## Related
 
 - [api/backend](../api/backend.md) — the `/agent/transcribe` and `/agent/meetings/:id/audio` proxy contract
+- [pipelines/meetings](../pipelines/meetings.md) — full Corporate meetings flow (record → minutes → moat)
 - [services/backend](backend.md) — core-be operations (the only caller)
 - [architecture/frontend](../architecture/frontend.md) — dictation + meeting-audio client half
 - [services/ingest](ingest.md) — the sibling sidecar whose fail-closed doctrine ASR clones
