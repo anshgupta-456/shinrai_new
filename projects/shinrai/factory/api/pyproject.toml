@@ -20,6 +20,9 @@ dependencies = [
   # gracefully if this is ever absent (falls back to the VLM count).
   "opencv-python-headless>=4.8,<5",
   "pillow>=10.0.0",
+  # Local PDF→PNG fallback when the ingest render sidecar is unreachable
+  # (dev hosts without Docker). Apache-2.0/BSD; the sidecar path stays primary.
+  "pypdfium2>=4.0",
   "python-multipart==0.0.20",
   "uvicorn[standard]==0.34.0",
 ]

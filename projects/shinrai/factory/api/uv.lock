@@ -73,6 +73,7 @@ dependencies = [
     { name = "numpy" },
     { name = "opencv-python-headless" },
     { name = "pillow" },
+    { name = "pypdfium2" },
     { name = "python-multipart" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -85,6 +86,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=1.26,<2" },
     { name = "opencv-python-headless", specifier = ">=4.8,<5" },
     { name = "pillow", specifier = ">=10.0.0" },
+    { name = "pypdfium2", specifier = ">=4.0" },
     { name = "python-multipart", specifier = "==0.0.20" },
     { name = "uvicorn", extras = ["standard"], specifier = "==0.34.0" },
 ]

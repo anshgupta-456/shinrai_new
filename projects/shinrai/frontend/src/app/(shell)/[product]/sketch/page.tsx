@@ -1,7 +1,7 @@
 "use client";
 
 import { FactoryClarifyPanel } from "@/components/factory/FactoryClarifyPanel";
-import { FactoryValidationPanel } from "@/components/factory/FactoryValidationPanel";
+import { FactoryReviewPanels } from "@/components/factory/FactoryReviewPanels";
 import { FactoryEvalPanel } from "@/components/factory/FactoryEvalPanel";
 import { FactoryProvenancePanel } from "@/components/factory/FactoryProvenancePanel";
 import { FactorySketchToolbar } from "@/components/factory/FactorySketchToolbar";
@@ -25,6 +25,9 @@ import {
     createFactoryJob,
     createFactoryJobFromFile,
     createFactoryJobFromSample,
+    createFactoryJobFromCorpus,
+    listFactoryCorpus,
+    type FactoryCorpusDrawing,
     fetchFactoryEngineeringIr,
     fetchFactoryJob,
     patchFactoryElement,
@@ -182,6 +185,8 @@ export default function FactorySketchPage() {
     const [sourceSample, setSourceSample] = useState(false);
     const [sampleCatalog, setSampleCatalog] = useState<FactorySample[]>([]);
     const [selectedSampleId, setSelectedSampleId] = useState<string>("");
+    const [corpusCatalog, setCorpusCatalog] = useState<FactoryCorpusDrawing[]>([]);
+    const [selectedCorpusSlug, setSelectedCorpusSlug] = useState<string>("");
     const [outputTab, setOutputTab] = useState<OutputTab>("viewport");
     const [showClarify, setShowClarify] = useState(false);
     const [sourceCollapsed, setSourceCollapsed] = useState(false);
@@ -220,6 +225,24 @@ export default function FactorySketchPage() {
             })
             .catch(() => {
                 if (!cancelled) setSampleCatalog([]);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [opts, product]);
+
+    // Customer corpus (69 real drawings) — fail-soft: absent corpus dir → empty.
+    useEffect(() => {
+        if (!opts || product !== "factory") return;
+        let cancelled = false;
+        void listFactoryCorpus(opts)
+            .then((payload) => {
+                if (cancelled) return;
+                setCorpusCatalog(payload.drawings);
+                setSelectedCorpusSlug((prev) => prev || payload.drawings[0]?.slug || "");
+            })
+            .catch(() => {
+                if (!cancelled) setCorpusCatalog([]);
             });
         return () => {
             cancelled = true;
@@ -625,6 +648,55 @@ export default function FactorySketchPage() {
         setSourceUrl,
     ]);
 
+    // Run a real customer drawing through the full pipeline (no golden IR).
+    const runCorpus = useCallback(async () => {
+        if (!opts || !selectedCorpusSlug) return;
+        resetOutput();
+        setSourcePages([]);
+        setSourcePageCount(0);
+        setSourcePagesTruncated(false);
+        setSourceKind("pdf");
+        setSourceSample(false);
+        const meta = corpusCatalog.find((d) => d.slug === selectedCorpusSlug);
+        setSourceName(meta?.filename ?? selectedCorpusSlug);
+        setBusy(true);
+        const startedRef = { t: Date.now() };
+        const src = meta?.filename ?? selectedCorpusSlug;
+        const pipelineCb = pipelineCallbacks(src, startedRef);
+        publishSketchPipelineStart("…", src);
+        setPipelineStage("accepted");
+        try {
+            const result = await createFactoryJobFromCorpus(opts, selectedCorpusSlug);
+            publishSketchPipelineEnd(result, Date.now() - startedRef.t, src);
+            setPipelineStage(result.status);
+            await applyJobResult(result);
+        } catch (err) {
+            const body = err as FactoryJob;
+            if (body?.id) {
+                publishSketchPipelineEnd(body, Date.now() - startedRef.t, src);
+                setPipelineStage(body.status);
+            }
+            if (isClarifyJob(body)) {
+                await handleJobError(body);
+            } else {
+                setJob(body?.id ? body : null);
+                setError(body?.errors?.join("; ") || factoryUserError(err, messages.factorySampleFailed, messages.factoryServiceUnavailable));
+            }
+        } finally {
+            setBusy(false);
+        }
+    }, [
+        applyJobResult,
+        corpusCatalog,
+        handleJobError,
+        messages.factoryServiceUnavailable,
+        messages.factorySampleFailed,
+        opts,
+        pipelineCallbacks,
+        resetOutput,
+        selectedCorpusSlug,
+    ]);
+
     const submitClarify = useCallback(
         async (ir: Record<string, unknown>) => {
             if (!opts || !job?.id) return;
@@ -857,10 +929,10 @@ export default function FactorySketchPage() {
 
     const validationWarnings = useMemo(() => {
         if (!envelope) return [];
-        const items: Array<{ key: string; text: string; elementId?: string }> = [];
+        const items: Array<{ key: string; text: string; elementId?: string; tone?: "rose" | "amber" }> = [];
         for (const issue of job?.verify_report?.issues ?? []) {
             const text = locale === "ja" ? issue.message_ja || issue.message_en : issue.message_en;
-            if (text) items.push({ key: `verify:${issue.code}:${items.length}`, text });
+            if (text) items.push({ key: `verify:${issue.code}:${items.length}`, text, tone: "rose" });
         }
         for (const el of Object.values(envelope.elements)) {
             if (el.status !== "proposed") continue;
@@ -868,12 +940,14 @@ export default function FactorySketchPage() {
                 items.push({
                     key: `fab:${el.id}`,
                     elementId: el.id,
+                    tone: "amber",
                     text: `${factoryText(locale, { en: "Estimated placement — confirm", ja: "推定配置 — 要確認" })}: ${el.id}`,
                 });
             } else if (el.confidence < 0.6) {
                 items.push({
                     key: `low:${el.id}`,
                     elementId: el.id,
+                    tone: "amber",
                     text: `${factoryText(locale, { en: "Low confidence", ja: "低信頼度" })}: ${el.id}`,
                 });
             }
@@ -891,31 +965,40 @@ export default function FactorySketchPage() {
         }
     }, [opts, job?.id]);
 
-    const validationLabels = useMemo(
+    const reviewLabels = useMemo(
         () => ({
-            title: factoryText(locale, { en: "Engineering review", ja: "技術レビュー" }),
             geometry: factoryText(locale, { en: "Geometry", ja: "形状" }),
-            dimensions: factoryText(locale, { en: "Dimensions & thickness", ja: "寸法・板厚" }),
-            document: factoryText(locale, { en: "Document", ja: "図面情報" }),
+            dimensions: factoryText(locale, { en: "Dimensions", ja: "寸法" }),
+            document: factoryText(locale, { en: "Document / OCR", ja: "図面情報" }),
+            manufacturing: factoryText(locale, { en: "Manufacturing", ja: "製造仕様" }),
             warnings: factoryText(locale, { en: "Warnings", ja: "警告" }),
             verify: factoryText(locale, { en: "Verify", ja: "確認" }),
-            reject: factoryText(locale, { en: "Reject", ja: "却下" }),
             edit: factoryText(locale, { en: "Edit", ja: "編集" }),
+            reject: factoryText(locale, { en: "Reject", ja: "却下" }),
             save: factoryText(locale, { en: "Save", ja: "保存" }),
             cancel: factoryText(locale, { en: "Cancel", ja: "取消" }),
-            missingValue: factoryText(locale, { en: "— missing —", ja: "— 未記入 —" }),
-            lowConfidence: factoryText(locale, { en: "Low confidence", ja: "低信頼度" }),
-            fabricated: factoryText(locale, { en: "Estimated placement", ja: "推定配置" }),
-            undo: factoryText(locale, { en: "Undo", ja: "戻す" }),
+            addElement: factoryText(locale, { en: "add element", ja: "要素を追加" }),
             verifyAllConfident: factoryText(locale, { en: "Verify all ≥90%", ja: "高信頼を一括確認" }),
             validateJob: factoryText(locale, { en: "Validate drawing", ja: "図面を検証確定" }),
             validated: factoryText(locale, { en: "Validated", ja: "検証済み" }),
-            progress: factoryText(locale, { en: "Reviewed", ja: "確認済み" }),
-            proposedBadge: factoryText(locale, { en: "proposed", ja: "提案" }),
-            sourceLabel: factoryText(locale, { en: "source", ja: "出所" }),
-            confidenceLabel: factoryText(locale, { en: "confidence", ja: "信頼度" }),
+            validatedPct: factoryText(locale, { en: "validated", ja: "検証済み" }),
+            missing: factoryText(locale, { en: "— missing —", ja: "— 未記入 —" }),
+            jumpTo: factoryText(locale, { en: "jump to →", ja: "移動 →" }),
+            groupedBy: factoryText(locale, { en: "view:", ja: "ビュー:" }),
+            conflictPick: factoryText(locale, { en: "pick the source of truth", ja: "正とする値を選択" }),
         }),
         [locale],
+    );
+
+    const toleranceReviewRows = useMemo(
+        () =>
+            (job?.tolerance ?? []).map((r) => ({
+                feature: r.target || r.id,
+                nominal: r.requested != null ? String(r.requested) : undefined,
+                tolerance: r.resolved != null ? String(r.resolved) : undefined,
+                source: r.note || undefined,
+            })),
+        [job?.tolerance],
     );
 
     const hitlValidated = !factoryHitlEnabled() || !envelope || envelope.validation.state === "validated";
@@ -1014,6 +1097,16 @@ export default function FactorySketchPage() {
         [locale, sampleCatalog],
     );
 
+    const corpusOptions = useMemo(
+        () =>
+            corpusCatalog.map((d) => ({
+                slug: d.slug,
+                tier: d.tier,
+                label: d.filename.replace(/\.pdf$/i, ""),
+            })),
+        [corpusCatalog],
+    );
+
     if (product !== "factory") {
         return (
             <div className="p-6 text-[var(--fg)]">
@@ -1036,6 +1129,12 @@ export default function FactorySketchPage() {
                 sampleOptions={sampleOptions}
                 selectedSampleId={selectedSampleId}
                 onSampleChange={setSelectedSampleId}
+                corpusLabel={factoryText(locale, { en: "Run drawing", ja: "図面を実行" })}
+                corpusSelectLabel={factoryText(locale, { en: "Customer drawing", ja: "顧客図面" })}
+                corpusOptions={corpusOptions}
+                selectedCorpusSlug={selectedCorpusSlug}
+                onCorpusChange={setSelectedCorpusSlug}
+                onRunCorpus={() => void runCorpus()}
                 editLabel={messages.factoryEditDimensions}
                 uploadDisabled={busy || !opts}
                 sampleDisabled={busy || !opts || !selectedSampleId}
@@ -1267,11 +1366,12 @@ export default function FactorySketchPage() {
 
                     <div className="factory-viewport-body factory-playground-body">
                         {outputTab === "viewport" && envelope ? (
-                            <FactoryValidationPanel
+                            <FactoryReviewPanels
                                 envelope={envelope}
-                                labels={validationLabels}
+                                labels={reviewLabels}
                                 busy={busy}
                                 warnings={validationWarnings}
+                                toleranceRows={toleranceReviewRows}
                                 onElementAction={handleElementAction}
                                 onElementModify={handleElementModify}
                                 onValidate={handleValidateJob}

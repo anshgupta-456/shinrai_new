@@ -141,6 +141,45 @@ export function factoryRouter(): Router {
         },
     );
 
+    const CORPUS_SLUG_RE = /^c[0-9]{3}$/;
+    function validCorpusSlug(req: Request, res: Response): string | null {
+        const slug = String(req.params.slug || "");
+        if (!CORPUS_SLUG_RE.test(slug)) {
+            res.status(400).json({ error: "invalid corpus slug" });
+            return null;
+        }
+        return slug;
+    }
+
+    router.get("/factory/corpus", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        await proxyGet(req, res, "/corpus", "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS);
+    });
+
+    router.get("/factory/corpus/:slug/source", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const slug = validCorpusSlug(req, res);
+        if (!slug) return;
+        try {
+            const upstream = await fetch(`${factoryUrl()}/corpus/${slug}/source`, {
+                headers: { "X-Shinrai-Tenant": tenantOf(res), "X-Shinrai-Product": "factory" },
+                signal: AbortSignal.timeout(FACTORY_READ_TIMEOUT_MS),
+            });
+            const buf = Buffer.from(await upstream.arrayBuffer());
+            res.status(upstream.status).type(upstream.headers.get("content-type") || "application/pdf").send(buf);
+        } catch (err) {
+            console.error("[factory-proxy]", err);
+            res.status(502).json({ error: "factory_failed" });
+        }
+    });
+
+    router.post("/factory/corpus/:slug/job", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const slug = validCorpusSlug(req, res);
+        if (!slug) return;
+        await proxyJsonMutation(req, res, `/corpus/${slug}/job`, tenantOf(res));
+    });
+
     router.get("/factory/samples", requireAuth, async (req, res) => {
         if (!requireFactoryProduct(req, res)) return;
         await proxyGet(req, res, "/samples", "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS);
