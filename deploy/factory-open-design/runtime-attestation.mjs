@@ -58,6 +58,7 @@ export const FACTORY_PATCH_FILES = Object.freeze([
   "0049-factory-human-assistant-journey.patch",
   "0050-factory-cad-definition-and-skill-routing.patch",
   "0051-factory-trusted-review-completion.patch",
+  "0052-factory-review-routing-and-terminal-checkpoint.patch",
 ]);
 
 export const FACTORY_GROK_BUILD_SOURCE_REVISION = "8adf9013a0929e5c7f1d4e849492d2387837a28d";
@@ -118,7 +119,7 @@ export function buildFactoryRuntimeAttestation(repoRoot = moduleRoot) {
   const actualPatchFiles = numberedPatchEntries.map((entry) => entry.name).sort();
   invariant(
     JSON.stringify(actualPatchFiles) === JSON.stringify(FACTORY_PATCH_FILES),
-    `Factory patch inventory must be exactly ordered 0001-0051: ${actualPatchFiles.join(",")}`,
+    `Factory patch inventory must be exactly ordered 0001-0052: ${actualPatchFiles.join(",")}`,
   );
 
   const patchRecords = FACTORY_PATCH_FILES.map((name) => {

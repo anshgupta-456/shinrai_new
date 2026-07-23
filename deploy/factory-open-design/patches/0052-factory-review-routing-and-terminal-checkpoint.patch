@@ -1,0 +1,174 @@
+diff --git a/apps/daemon/src/factory-execution.ts b/apps/daemon/src/factory-execution.ts
+index b6e5b4c..ff16980 100644
+--- a/apps/daemon/src/factory-execution.ts
++++ b/apps/daemon/src/factory-execution.ts
+@@ -65,6 +65,26 @@ function isFactoryEngineeringAgent(agentId: string | null | undefined): boolean
+   return agentId === 'grok-build';
+ }
+ 
++export function factoryTerminalCheckpointFailureCode(
++  input: FactoryAutoContinuationInput,
++): string | null {
++  const code = input.checkpointToolResult?.code;
++  const hasAuthoritativeCheckpoint =
++    input.skillId === FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID ||
++    input.skillId === FACTORY_PARAMETRIC_CAD_SKILL_ID;
++  return (
++    input.factoryEdition &&
++    isFactoryEngineeringAgent(input.agentId) &&
++    input.status === 'succeeded' &&
++    hasAuthoritativeCheckpoint &&
++    input.checkpointToolResult?.retryable === false &&
++    typeof code === 'string' &&
++    /^[A-Z][A-Z0-9_]{2,127}$/u.test(code)
++  )
++    ? code
++    : null;
++}
++
+ export function shouldAutoContinueFactoryRun(input: FactoryAutoContinuationInput): boolean {
+   const stoppedWithoutExecution =
+     !input.sideEffects.toolCallSeen &&
+@@ -88,6 +108,7 @@ export function shouldAutoContinueFactoryRun(input: FactoryAutoContinuationInput
+     isFactoryEngineeringAgent(input.agentId) &&
+     input.status === 'succeeded' &&
+     sourceContextAvailable &&
++    factoryTerminalCheckpointFailureCode(input) === null &&
+     drawingToolMayRetry &&
+     !input.alreadyAttempted &&
+     (hasAuthoritativeCheckpoint ? checkpointMissing : stoppedWithoutExecution)
+@@ -98,7 +119,13 @@ export function shouldFailIncompleteFactoryRun(input: FactoryAutoContinuationInp
+   if (
+     !input.factoryEdition ||
+     !isFactoryEngineeringAgent(input.agentId) ||
+-    input.status !== 'succeeded' ||
++    input.status !== 'succeeded'
++  ) {
++    return false;
++  }
++
++  if (factoryTerminalCheckpointFailureCode(input) !== null) return true;
++  if (
+     (input.attachmentCount < 1 && input.skillId !== FACTORY_PARAMETRIC_CAD_SKILL_ID) ||
+     !input.alreadyAttempted
+   ) {
+@@ -145,6 +172,12 @@ export function effectiveFactoryExecutionSkillId(
+   attachments: readonly string[],
+   prompt = '',
+ ): string | null | undefined {
++  const requestsDrawingReviewOnly = prompt.includes(
++    'Create the editable non-manufacturing drawing-review checkpoint. Do not generate STEP or STL in this review run.',
++  );
++  if (factoryEdition && requestsDrawingReviewOnly) {
++    return FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID;
++  }
+   const requestsParametricCad =
+     /\.factory\/cad-request\.json|\bparametric\s+(?:3d\s+)?cad\b|\b(?:create|write|author)\b.{0,48}\bcad[- ]request\b/iu.test(prompt);
+   if (factoryEdition && requestsParametricCad) {
+diff --git a/apps/daemon/src/server.ts b/apps/daemon/src/server.ts
+index 67d96fc..5ab6377 100644
+--- a/apps/daemon/src/server.ts
++++ b/apps/daemon/src/server.ts
+@@ -43,6 +43,7 @@ import {
+   FACTORY_PARAMETRIC_CAD_SKILL_ID,
+   FACTORY_EXECUTION_CONTRACT,
+   effectiveFactoryExecutionSkillId,
++  factoryTerminalCheckpointFailureCode,
+   requiredFactoryArtifactNames,
+   shouldAutoContinueFactoryRun,
+   shouldFailIncompleteFactoryRun,
+@@ -7798,6 +7799,30 @@ export async function startServer({
+         safeAttachments,
+         currentTurnPrompt ?? '',
+       );
++      const checkpointFailureCode = factoryTerminalCheckpointFailureCode({
++        factoryEdition,
++        agentId: def.id,
++        skillId: factoryExecutionSkillId,
++        status,
++        attachmentCount: safeAttachments.length,
++        alreadyAttempted: factoryAutoContinuationRuns.has(run.id),
++        requiredArtifactSeen: false,
++        sideEffects: runArtifactSideEffects,
++        checkpointToolResult: factoryCheckpointToolResult,
++      });
++      if (checkpointFailureCode !== null) {
++        const message =
++          'The authoritative Factory checkpoint stopped safely with a non-retryable blocker. CAD remains blocked.';
++        run.error = message;
++        run.errorCode = checkpointFailureCode;
++        send('error', createSseErrorPayload(
++          checkpointFailureCode,
++          message,
++          { retryable: false },
++        ));
++        design.runs.finish(run, 'failed', 1, signal);
++        return;
++      }
+       let factoryRequiredArtifactNames = requiredFactoryArtifactNames(
+         factoryExecutionSkillId,
+         safeAttachments,
+diff --git a/apps/daemon/tests/factory-execution.test.ts b/apps/daemon/tests/factory-execution.test.ts
+index 2e4fe61..f7fe03b 100644
+--- a/apps/daemon/tests/factory-execution.test.ts
++++ b/apps/daemon/tests/factory-execution.test.ts
+@@ -13,6 +13,7 @@ const {
+   FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
+   FACTORY_PARAMETRIC_CAD_SKILL_ID,
+   effectiveFactoryExecutionSkillId,
++  factoryTerminalCheckpointFailureCode,
+   FACTORY_EXECUTION_CONTRACT,
+   requiredFactoryArtifactNames,
+   shouldAutoContinueFactoryRun,
+@@ -54,6 +55,15 @@ describe('Factory execution boundary', () => {
+     );
+   });
+ 
++  it('keeps the canonical prepared review-only prompt on drawing reconstruction', () => {
++    expect(effectiveFactoryExecutionSkillId(
++      true,
++      FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++      ['/project/drawing.pdf'],
++      'Create the editable non-manufacturing drawing-review checkpoint. Do not generate STEP or STL in this review run. After the review artifacts exist, the SHINRAI parametric CAD skill may author only the bounded CAD request; the separate browser-authenticated signer and deterministic executor own draft STEP and STL generation.',
++    )).toBe(FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID);
++  });
++
+   it('routes an explicit CAD follow-up to the parametric skill before prompt composition', () => {
+     expect(effectiveFactoryExecutionSkillId(
+       true,
+@@ -146,6 +156,35 @@ describe('Factory execution boundary', () => {
+     }
+   });
+ 
++  it('fails the first nonretryable authoritative checkpoint with its structured code', () => {
++    const base = {
++      factoryEdition: true,
++      agentId: 'grok-build',
++      skillId: FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++      status: 'succeeded',
++      attachmentCount: 1,
++      alreadyAttempted: false,
++      requiredArtifactSeen: false,
++      sideEffects: { ...noEffects, toolCallSeen: true },
++      checkpointToolResult: {
++        code: 'SHINRAI_GENIUS_GEOMETRY_INCOMPLETE',
++        retryable: false,
++      },
++    };
++    expect(factoryTerminalCheckpointFailureCode(base)).toBe(
++      'SHINRAI_GENIUS_GEOMETRY_INCOMPLETE',
++    );
++    expect(shouldAutoContinueFactoryRun(base)).toBe(false);
++    expect(shouldFailIncompleteFactoryRun(base)).toBe(true);
++    expect(factoryTerminalCheckpointFailureCode({
++      ...base,
++      checkpointToolResult: {
++        code: 'SHINRAI_GENIUS_OUTPUT_INCOMPLETE',
++        retryable: true,
++      },
++    })).toBeNull();
++  });
++
+   it('accepts a persisted drawing checkpoint even when ACP emitted no side-effect event', () => {
+     expect(shouldAutoContinueFactoryRun({
+       factoryEdition: true,
