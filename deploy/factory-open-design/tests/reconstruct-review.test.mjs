@@ -161,6 +161,9 @@ test("teaches the machine-parsed typed CAD grammar inside the analysis prompt", 
     assert.match(prompt, /recompute the chain carefully counting every repeated pitch segment/u);
     assert.match(prompt, /larger and smaller printed overall cross-section spans/u);
     assert.match(prompt, /offsetFromBend is the transverse hole-center distance/u);
+    assert.match(prompt, /80 overall with 60 \+ 20 means an 80 mm face and offsetFromBend=60/u);
+    assert.match(prompt, /40 overall with 30 \+ 10 means a 40 mm face and offsetFromBend=30/u);
+    assert.match(prompt, /a U-channel requires three faces and two bends/u);
   }
 });
 
