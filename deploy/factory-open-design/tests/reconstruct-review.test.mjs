@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { analysisPrompt, buildAnalysisRequest, buildArtifacts, inspectImageBytes, normalizeAnalysisGrammar, pageOutputPath, parseAnalysisJson, readGuardedPage, reportedIssueCount, requireTypedAnalysis, typedGrammarViolations } from "../skills/shinrai-drawing-reconstruction/assets/reconstruct-review.mjs";
 
+const RECTANGULAR_PLATE_FIXTURE = new URL("./fixtures/rectangular-mounting-plate-100x60x3.svg", import.meta.url);
 const ONE_PIXEL_PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
   "base64",
@@ -56,6 +57,39 @@ function webpExtendedHeader(width, height) {
 
 test("passes the rasterizer its project-relative output contract", () => {
   assert.equal(pageOutputPath("drawing-001"), ".factory/pages/drawing-001");
+});
+
+test("keeps the rectangular plate source fixture complete and privacy-safe", async () => {
+  const svg = await readFile(RECTANGULAR_PLATE_FIXTURE, "utf8");
+  for (const annotation of [
+    'width="297mm"',
+    'height="210mm"',
+    'viewBox="0 0 1122 793"',
+    "RECTANGULAR MOUNTING PLATE",
+    "ALL DIMENSIONS IN mm",
+    "OVERALL WIDTH 100",
+    "HEIGHT 60",
+    "THICKNESS 3",
+    "2X Ø8 THRU",
+    "DATUM ORIGIN: PLATE CENTER (0,0)",
+    "H1: X=-30, Y=0",
+    "H2: X=+30, Y=0",
+    "H1: LEFT 20, BOTTOM 30",
+    "H2: RIGHT 20, BOTTOM 30",
+    "H1 TO H2 PITCH: 60",
+    "MATERIAL: ALUMINUM 6061-T6",
+    "FINISH: CLEAR ANODIZE",
+    "QUANTITY: 1",
+  ]) {
+    assert.match(svg, new RegExp(annotation.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"), "u"));
+  }
+
+  assert.equal([...svg.matchAll(/<circle\b/gu)].length, 2);
+  assert.equal([...svg.matchAll(/2X Ø8 THRU/gu)].length, 1);
+  assert.deepEqual(new Set([...svg.matchAll(/#[0-9a-f]{6}/giu)].map(([color]) => color.toLowerCase())), new Set(["#ffffff", "#000000"]));
+  assert.doesNotMatch(svg, /customer|client|email|phone|address|drawn\s+by|approved\s+by|signature|project\s+id|date|revision|logo/iu);
+  assert.doesNotMatch(svg, /chamfer|radius|thread|tap|tolerance|deburr|roughness/iu);
+  assert.doesNotMatch(svg, /<(?:script|image|foreignObject)\b|(?:href|src)=["']https?:\/\//iu);
 });
 
 test("parses genius JSON and builds ordered evidence artifacts", () => {

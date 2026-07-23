@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="297mm"
+     height="210mm"
+     viewBox="0 0 1122 793"
+     role="img"
+     aria-labelledby="plate-title plate-description">
+  <title id="plate-title">RECTANGULAR MOUNTING PLATE</title>
+  <desc id="plate-description">A4 landscape source drawing of a rectangular mounting plate with two through holes.</desc>
+  <defs>
+    <style>
+      .sheet { fill: #ffffff; stroke: #000000; stroke-width: 3; }
+      .outline { fill: #ffffff; stroke: #000000; stroke-width: 4; }
+      .feature { fill: #ffffff; stroke: #000000; stroke-width: 4; }
+      .centerline { fill: none; stroke: #000000; stroke-width: 1.5; stroke-dasharray: 14 8 3 8; }
+      .dimension { fill: none; stroke: #000000; stroke-width: 2; marker-start: url(#dimension-arrow); marker-end: url(#dimension-arrow); }
+      .extension { fill: none; stroke: #000000; stroke-width: 1.5; }
+      .leader { fill: none; stroke: #000000; stroke-width: 2; marker-start: url(#leader-arrow); }
+      .table { fill: #ffffff; stroke: #000000; stroke-width: 2; }
+      .grid { fill: none; stroke: #000000; stroke-width: 1.5; }
+      .title { font: 700 30px Arial, Helvetica, sans-serif; fill: #000000; letter-spacing: 0.8px; }
+      .heading { font: 700 19px Arial, Helvetica, sans-serif; fill: #000000; }
+      .label { font: 700 16px Arial, Helvetica, sans-serif; fill: #000000; }
+      .text { font: 400 16px Arial, Helvetica, sans-serif; fill: #000000; }
+      .small { font: 400 14px Arial, Helvetica, sans-serif; fill: #000000; }
+      .dimension-text { font: 700 17px Arial, Helvetica, sans-serif; fill: #000000; }
+    </style>
+    <marker id="dimension-arrow"
+            viewBox="0 0 10 10"
+            refX="5"
+            refY="5"
+            markerWidth="8"
+            markerHeight="8"
+            orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 Z" fill="#000000"/>
+    </marker>
+    <marker id="leader-arrow"
+            viewBox="0 0 10 10"
+            refX="1"
+            refY="5"
+            markerWidth="8"
+            markerHeight="8"
+            orient="auto">
+      <path d="M 10 0 L 0 5 L 10 10 Z" fill="#000000"/>
+    </marker>
+  </defs>
+
+  <rect class="sheet" x="2" y="2" width="1118" height="789"/>
+
+  <text class="title" x="58" y="55">RECTANGULAR MOUNTING PLATE</text>
+  <text class="heading" x="58" y="84">ALL DIMENSIONS IN mm</text>
+
+  <text class="heading" x="450" y="169" text-anchor="middle">TOP VIEW</text>
+
+  <g id="top-view">
+    <rect class="outline" x="180" y="185" width="540" height="324"/>
+
+    <path class="centerline" d="M 165 347 H 735"/>
+    <path class="centerline" d="M 450 170 V 524"/>
+
+    <circle class="feature" cx="288" cy="347" r="21.6"/>
+    <path class="extension" d="M 273 347 H 303 M 288 332 V 362"/>
+
+    <circle class="feature" cx="612" cy="347" r="21.6"/>
+    <path class="extension" d="M 597 347 H 627 M 612 332 V 362"/>
+
+    <path class="leader" d="M 612 325 L 650 258 H 748"/>
+    <text class="heading" x="570" y="245">2X Ø8 THRU</text>
+  </g>
+
+  <g id="horizontal-edge-chain">
+    <path class="extension" d="M 180 185 V 108 M 288 185 V 108 M 612 185 V 108 M 720 185 V 108"/>
+    <path class="dimension" d="M 185 120 H 283"/>
+    <path class="dimension" d="M 293 120 H 607"/>
+    <path class="dimension" d="M 617 120 H 715"/>
+    <text class="dimension-text" x="234" y="106" text-anchor="middle">20</text>
+    <text class="dimension-text" x="450" y="106" text-anchor="middle">60</text>
+    <text class="dimension-text" x="666" y="106" text-anchor="middle">20</text>
+  </g>
+
+  <g id="overall-width">
+    <path class="extension" d="M 180 509 V 585 M 720 509 V 585"/>
+    <path class="dimension" d="M 185 570 H 715"/>
+    <text class="dimension-text" x="450" y="559" text-anchor="middle">OVERALL WIDTH 100</text>
+  </g>
+
+  <g id="overall-height">
+    <path class="extension" d="M 180 185 H 108 M 180 509 H 108"/>
+    <path class="dimension" d="M 120 190 V 504"/>
+    <text class="dimension-text" x="20" y="335">OVERALL</text>
+    <text class="dimension-text" x="20" y="359">HEIGHT 60</text>
+  </g>
+
+  <g id="vertical-edge-offset">
+    <path class="extension" d="M 720 347 H 765 M 720 509 H 765"/>
+    <path class="dimension" d="M 750 352 V 504"/>
+    <text class="dimension-text" x="763" y="435">30</text>
+  </g>
+
+  <g id="hole-location-table">
+    <rect class="table" x="800" y="112" width="270" height="328"/>
+    <path class="grid" d="M 800 153 H 1070 M 800 236 H 1070 M 800 325 H 1070"/>
+    <text class="heading" x="935" y="139" text-anchor="middle">HOLE LOCATION TABLE</text>
+
+    <text class="label" x="817" y="180">DATUM ORIGIN: PLATE CENTER (0,0)</text>
+    <text class="small" x="817" y="206">+X RIGHT / +Y UP / UNITS mm</text>
+
+    <text class="label" x="817" y="263">CENTER COORDINATES (mm)</text>
+    <text class="text" x="817" y="290">H1: X=-30, Y=0</text>
+    <text class="text" x="817" y="315">H2: X=+30, Y=0</text>
+
+    <text class="label" x="817" y="352">EDGE CHECKS (mm)</text>
+    <text class="text" x="817" y="378">H1: LEFT 20, BOTTOM 30</text>
+    <text class="text" x="817" y="403">H2: RIGHT 20, BOTTOM 30</text>
+    <text class="text" x="817" y="428">H1 TO H2 PITCH: 60</text>
+  </g>
+
+  <g id="side-view">
+    <text class="heading" x="925" y="482" text-anchor="middle">SIDE VIEW</text>
+    <rect class="outline" x="835" y="500" width="180" height="18"/>
+    <path class="extension" d="M 1015 500 H 1055 M 1015 518 H 1055"/>
+    <path class="dimension" d="M 1044 504 V 514"/>
+    <text class="dimension-text" x="1058" y="515">3</text>
+    <text class="heading" x="925" y="552" text-anchor="middle">THICKNESS 3</text>
+  </g>
+
+  <g id="title-block">
+    <rect class="table" x="50" y="650" width="1022" height="110"/>
+    <path class="grid" d="M 50 710 H 1072 M 875 650 V 710 M 462 710 V 760 M 855 710 V 760"/>
+
+    <text class="label" x="65" y="674">PART NAME</text>
+    <text class="heading" x="65" y="699">RECTANGULAR MOUNTING PLATE</text>
+    <text class="label" x="890" y="674">UNITS</text>
+    <text class="heading" x="890" y="699">mm</text>
+
+    <text class="label" x="65" y="736">MATERIAL: ALUMINUM 6061-T6</text>
+    <text class="label" x="480" y="736">FINISH: CLEAR ANODIZE</text>
+    <text class="label" x="875" y="736">QUANTITY: 1</text>
+  </g>
+</svg>

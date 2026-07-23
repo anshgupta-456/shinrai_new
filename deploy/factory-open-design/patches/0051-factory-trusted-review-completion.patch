@@ -1,0 +1,888 @@
+diff --git a/apps/daemon/src/agent-protocol/acp/session.ts b/apps/daemon/src/agent-protocol/acp/session.ts
+index e0b55bc..f46126a 100644
+--- a/apps/daemon/src/agent-protocol/acp/session.ts
++++ b/apps/daemon/src/agent-protocol/acp/session.ts
+@@ -44,6 +44,8 @@ import {
+   acpArtifactWritePath,
+   promotedAmrRetryStatusPayload,
+   promotedAmrStderrPayload,
++  acpToolResultPolicy,
++  type AcpToolResultPolicy,
+ } from './updates.js';
+ import {
+   findModelConfigOption,
+@@ -84,6 +86,7 @@ export interface AttachAcpSessionOptions {
+   // Both are best-effort and the caller dedupes, so extra calls are harmless.
+   onCliReady?: () => void;
+   onSessionInit?: () => void;
++  onToolResultPolicy?: (result: AcpToolResultPolicy) => void;
+ }
+ /**
+  * Attaches an ACP protocol session to an already-spawned child process and
+@@ -126,8 +129,10 @@ export function attachAcpSession({
+   resumeSessionId,
+   onCliReady,
+   onSessionInit,
++  onToolResultPolicy,
+ }: AttachAcpSessionOptions) {
+   const runStartedAt = Date.now();
++  const reportedToolResultPolicies = new Set<string>();
+   const effectiveCwd = path.resolve(cwd || process.cwd());
+   if (!child.stdin || !child.stdout) {
+     throw new Error('ACP child process must expose stdin and stdout streams');
+@@ -615,6 +620,14 @@ export function attachAcpSession({
+         update.sessionUpdate === 'tool_call' ||
+         update.sessionUpdate === 'tool_call_update'
+       ) {
++        const toolResultPolicy = acpToolResultPolicy(update);
++        if (toolResultPolicy && onToolResultPolicy) {
++          const key = `${toolResultPolicy.toolCallId ?? ''}\0${toolResultPolicy.code}\0${toolResultPolicy.retryable}`;
++          if (!reportedToolResultPolicies.has(key)) {
++            reportedToolResultPolicies.add(key);
++            onToolResultPolicy(toolResultPolicy);
++          }
++        }
+         // The turn did real work (a tool call / file edit), which is valid output even
+         // when the model emits no closing assistant text. Track it so the prompt-complete
+         // handler does not misreport such a turn as "no output / model unavailable".
+diff --git a/apps/daemon/src/agent-protocol/acp/updates.ts b/apps/daemon/src/agent-protocol/acp/updates.ts
+index 9dc1f9d..b28d480 100644
+--- a/apps/daemon/src/agent-protocol/acp/updates.ts
++++ b/apps/daemon/src/agent-protocol/acp/updates.ts
+@@ -8,6 +8,82 @@ import type { JsonObject } from './types.js';
+ import { asObject, acpValueKind, objectKeys, extractAcpUpdateText } from './json.js';
+ import { classifyAmrAccountFailure, amrAccountFailureDetails } from '../../integrations/vela-errors.js';
+ 
++export type AcpToolResultPolicy = {
++  toolCallId: string | null;
++  serverName: string | null;
++  toolName: string | null;
++  code: string;
++  retryable: boolean;
++};
++
++function structuredToolResultPolicy(
++  value: unknown,
++  depth = 0,
++): Pick<AcpToolResultPolicy, 'code' | 'retryable'> | null {
++  if (depth > 6) return null;
++  if (typeof value === 'string') {
++    const text = value.trim();
++    if (text.length < 2 || text.length > 16 * 1024 || text[0] !== '{') return null;
++    try {
++      return structuredToolResultPolicy(JSON.parse(text), depth + 1);
++    } catch {
++      return null;
++    }
++  }
++  if (Array.isArray(value)) {
++    for (const item of value) {
++      const result = structuredToolResultPolicy(item, depth + 1);
++      if (result) return result;
++    }
++    return null;
++  }
++  const object = asObject(value);
++  if (!object) return null;
++  if (
++    typeof object.code === 'string'
++    && /^[A-Z][A-Z0-9_]{2,127}$/u.test(object.code)
++    && typeof object.retryable === 'boolean'
++  ) {
++    return { code: object.code, retryable: object.retryable };
++  }
++  for (const key of [
++    'rawOutput',
++    'content',
++    'result',
++    'output',
++    'OkayOutput',
++    'ErrOutput',
++    'error',
++    'data',
++    'details',
++    'value',
++    'body',
++    'text',
++  ]) {
++    if (!(key in object)) continue;
++    const result = structuredToolResultPolicy(object[key], depth + 1);
++    if (result) return result;
++  }
++  return null;
++}
++
++/**
++ * Extracts a bounded structured `{code,retryable}` policy from a terminal ACP
++ * tool update. The result carries no tool output or source text.
++ */
++export function acpToolResultPolicy(update: JsonObject): AcpToolResultPolicy | null {
++  if (!isAcpCompletedStatus(update) && !isAcpTerminalFailureStatus(update)) return null;
++  const policy = structuredToolResultPolicy(update);
++  if (!policy) return null;
++  const rawOutput = asObject(update.rawOutput);
++  return {
++    toolCallId: acpToolCallId(update),
++    serverName: typeof rawOutput?.server_name === 'string' ? rawOutput.server_name : null,
++    toolName: typeof rawOutput?.tool_name === 'string' ? rawOutput.tool_name : null,
++    ...policy,
++  };
++}
++
+ /**
+  * Produces a shallow diagnostic snapshot of an ACP update object for the
+  * `acp_raw_event_shape` diagnostic event. Captures key presence, value kinds,
+diff --git a/apps/daemon/src/factory-execution.ts b/apps/daemon/src/factory-execution.ts
+index dffc583..b6e5b4c 100644
+--- a/apps/daemon/src/factory-execution.ts
++++ b/apps/daemon/src/factory-execution.ts
+@@ -44,6 +44,11 @@ export interface FactoryExecutionSideEffects {
+   liveArtifactSeen: boolean;
+ }
+ 
++export interface FactoryCheckpointToolResult {
++  code: string;
++  retryable: boolean;
++}
++
+ export interface FactoryAutoContinuationInput {
+   factoryEdition: boolean;
+   agentId: string | null | undefined;
+@@ -53,6 +58,7 @@ export interface FactoryAutoContinuationInput {
+   alreadyAttempted: boolean;
+   requiredArtifactSeen: boolean;
+   sideEffects: FactoryExecutionSideEffects;
++  checkpointToolResult?: FactoryCheckpointToolResult | null;
+ }
+ 
+ function isFactoryEngineeringAgent(agentId: string | null | undefined): boolean {
+@@ -70,11 +76,19 @@ export function shouldAutoContinueFactoryRun(input: FactoryAutoContinuationInput
+   const checkpointMissing = hasAuthoritativeCheckpoint && !input.requiredArtifactSeen;
+   const sourceContextAvailable =
+     input.attachmentCount > 0 || input.skillId === FACTORY_PARAMETRIC_CAD_SKILL_ID;
++  const drawingToolMayRetry =
++    input.skillId !== FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID
++    || !input.sideEffects.toolCallSeen
++    || (
++      input.checkpointToolResult?.code === 'SHINRAI_GENIUS_OUTPUT_INCOMPLETE'
++      && input.checkpointToolResult.retryable === true
++    );
+   return (
+     input.factoryEdition &&
+     isFactoryEngineeringAgent(input.agentId) &&
+     input.status === 'succeeded' &&
+     sourceContextAvailable &&
++    drawingToolMayRetry &&
+     !input.alreadyAttempted &&
+     (hasAuthoritativeCheckpoint ? checkpointMissing : stoppedWithoutExecution)
+   );
+diff --git a/apps/daemon/src/factory-review-materializer.ts b/apps/daemon/src/factory-review-materializer.ts
+index 5620ac2..bd113d6 100644
+--- a/apps/daemon/src/factory-review-materializer.ts
++++ b/apps/daemon/src/factory-review-materializer.ts
+@@ -1,4 +1,5 @@
+ import { execFile } from 'node:child_process';
++import { createHash } from 'node:crypto';
+ import fs from 'node:fs';
+ import path from 'node:path';
+ import { promisify } from 'node:util';
+@@ -8,8 +9,12 @@ import {
+ } from './factory-execution.js';
+ 
+ const execFileAsync = promisify(execFile);
++const PROJECT_INTAKE_PATH = 'project-intake.json';
+ const REVIEW_DATA_PATH = '.factory/review-data.json';
+ const EVIDENCE_LEDGER_PATH = '.factory/evidence-ledger.md';
++const MAX_PROJECT_INTAKE_BYTES = 1024 * 1024;
++const MAX_PREPARED_SOURCE_BYTES = 100 * 1024 * 1024;
++const SHA256_RE = /^[a-f0-9]{64}$/u;
+ 
+ type Runner = (
+   file: string,
+@@ -19,8 +24,8 @@ type Runner = (
+ 
+ export type FactoryReviewMaterializationResult =
+   | { status: 'not_applicable' }
+-  | { status: 'missing_inputs'; missing: string[] }
+-  | { status: 'materialized'; output: string }
++  | { status: 'missing_inputs'; missing: string[]; source: string }
++  | { status: 'materialized'; output: string; source: string }
+   | { status: 'failed'; error: string };
+ 
+ async function isFreshRegularFile(filePath: string, runStartTimeMs: number): Promise<boolean> {
+@@ -32,6 +37,105 @@ async function isFreshRegularFile(filePath: string, runStartTimeMs: number): Pro
+   }
+ }
+ 
++function isRecord(value: unknown): value is Record<string, unknown> {
++  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
++}
++
++function isBoundPreparedSourcePath(value: string): boolean {
++  if (
++    !value
++    || value.length > 1024
++    || value.includes('\0')
++    || value.includes('\\')
++    || path.posix.isAbsolute(value)
++  ) {
++    return false;
++  }
++  const segments = value.split('/');
++  return (
++    segments.length >= 3
++    && segments[0] === '01-source'
++    && segments.every((segment) => Boolean(segment) && segment !== '.' && segment !== '..')
++    && path.posix.normalize(value) === value
++  );
++}
++
++async function sourceFromPreparedIntake(projectRoot: string): Promise<string> {
++  const projectRootReal = await fs.promises.realpath(projectRoot);
++  const intakePath = path.join(projectRootReal, PROJECT_INTAKE_PATH);
++  if (await fs.promises.realpath(intakePath) !== intakePath) {
++    throw new Error('prepared Factory intake must be a project-local regular file');
++  }
++
++  const intakeHandle = await fs.promises.open(
++    intakePath,
++    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0),
++  );
++  let intakeBytes: Buffer;
++  try {
++    const intakeStat = await intakeHandle.stat();
++    if (
++      !intakeStat.isFile()
++      || intakeStat.size < 2
++      || intakeStat.size > MAX_PROJECT_INTAKE_BYTES
++    ) {
++      throw new Error('prepared Factory intake is outside its bounded file contract');
++    }
++    intakeBytes = await intakeHandle.readFile();
++  } finally {
++    await intakeHandle.close();
++  }
++
++  let intake: unknown;
++  try {
++    intake = JSON.parse(intakeBytes.toString('utf8'));
++  } catch {
++    throw new Error('prepared Factory intake is not valid JSON');
++  }
++  const attachments = isRecord(intake) ? intake.attachments : null;
++  if (!Array.isArray(attachments) || attachments.length !== 1 || !isRecord(attachments[0])) {
++    throw new Error('prepared drawing review requires exactly one declared source document');
++  }
++
++  const declared = attachments[0];
++  const projectPath = declared.projectPath;
++  const sha256 = declared.sha256;
++  const size = declared.size;
++  if (
++    typeof projectPath !== 'string'
++    || !isBoundPreparedSourcePath(projectPath)
++    || typeof sha256 !== 'string'
++    || !SHA256_RE.test(sha256)
++    || !Number.isSafeInteger(size)
++    || Number(size) < 1
++    || Number(size) > MAX_PREPARED_SOURCE_BYTES
++  ) {
++    throw new Error('prepared Factory source declaration is invalid');
++  }
++
++  const sourcePath = path.join(projectRootReal, ...projectPath.split('/'));
++  if (await fs.promises.realpath(sourcePath) !== sourcePath) {
++    throw new Error('prepared Factory source must be a project-local regular file');
++  }
++  const sourceHandle = await fs.promises.open(
++    sourcePath,
++    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0),
++  );
++  try {
++    const sourceStat = await sourceHandle.stat();
++    if (!sourceStat.isFile() || sourceStat.size !== size) {
++      throw new Error('prepared Factory source size differs from project-intake.json');
++    }
++    const bytes = await sourceHandle.readFile();
++    if (createHash('sha256').update(bytes).digest('hex') !== sha256) {
++      throw new Error('prepared Factory source hash differs from project-intake.json');
++    }
++  } finally {
++    await sourceHandle.close();
++  }
++  return projectPath;
++}
++
+ export async function materializeFactoryReviewArtifact(input: {
+   projectRoot: string;
+   skillsRoot: string;
+@@ -42,13 +146,27 @@ export async function materializeFactoryReviewArtifact(input: {
+   nodeBinary?: string;
+   runner?: Runner;
+ }): Promise<FactoryReviewMaterializationResult> {
+-  if (!input.factoryEdition && input.skillId !== FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID) {
++  if (
++    input.skillId !== FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID
++    && (!input.factoryEdition || input.skillId != null)
++  ) {
+     return { status: 'not_applicable' };
+   }
+ 
++  let attachments = [...input.attachments];
++  if (attachments.length === 0) {
++    try {
++      attachments = [await sourceFromPreparedIntake(input.projectRoot)];
++    } catch (error) {
++      return {
++        status: 'failed',
++        error: error instanceof Error ? error.message : String(error),
++      };
++    }
++  }
+   const expected = requiredFactoryArtifactNames(
+     FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
+-    input.attachments,
++    attachments,
+   );
+   const htmlOutputs = expected.filter((name) => name.endsWith('-drawing-review.html'));
+   if (htmlOutputs.length !== 1) {
+@@ -62,7 +180,7 @@ export async function materializeFactoryReviewArtifact(input: {
+       missing.push(relativePath);
+     }
+   }
+-  if (missing.length > 0) return { status: 'missing_inputs', missing };
++  if (missing.length > 0) return { status: 'missing_inputs', missing, source: attachments[0]! };
+ 
+   const renderer = path.join(
+     input.skillsRoot,
+@@ -93,7 +211,7 @@ export async function materializeFactoryReviewArtifact(input: {
+     if (!await isFreshRegularFile(path.join(input.projectRoot, output), input.runStartTimeMs)) {
+       return { status: 'failed', error: 'renderer did not create the expected fresh review artifact' };
+     }
+-    return { status: 'materialized', output };
++    return { status: 'materialized', output, source: attachments[0]! };
+   } catch (error) {
+     return {
+       status: 'failed',
+diff --git a/apps/daemon/src/runtimes/runs.ts b/apps/daemon/src/runtimes/runs.ts
+index 2867eff..7aa93eb 100644
+--- a/apps/daemon/src/runtimes/runs.ts
++++ b/apps/daemon/src/runtimes/runs.ts
+@@ -344,7 +344,6 @@ export function createChatRunService({
+   // leave the stalled old child unreaped. Callers that legitimately want the
+   // current child use `killChild` below.
+   const signalChildProcess = (child, processGroupId, signal) => {
+-    if (!child || childHasExited(child)) return false;
+     if (process.platform !== 'win32' && Number.isInteger(processGroupId)) {
+       try {
+         process.kill(-processGroupId, signal);
+@@ -357,6 +356,7 @@ export function createChatRunService({
+         }
+       }
+     }
++    if (!child || childHasExited(child)) return false;
+     try {
+       return child.kill(signal);
+     } catch {
+@@ -372,6 +372,46 @@ export function createChatRunService({
+     return Number.isFinite(raw) && raw > 0 ? raw : 3000;
+   };
+ 
++  const processGroupIsAlive = (processGroupId) => {
++    if (process.platform === 'win32' || !Number.isInteger(processGroupId)) return false;
++    try {
++      process.kill(-processGroupId, 0);
++      return true;
++    } catch (error) {
++      return error?.code !== 'ESRCH';
++    }
++  };
++
++  const waitForProcessGroupExit = async (processGroupId, timeoutMs) => {
++    const deadline = Date.now() + timeoutMs;
++    while (processGroupIsAlive(processGroupId) && Date.now() < deadline) {
++      await new Promise((resolve) => {
++        const timer = setTimeout(resolve, Math.min(25, Math.max(1, deadline - Date.now())));
++        timer.unref?.();
++      });
++    }
++    return !processGroupIsAlive(processGroupId);
++  };
++
++  // An ACP abort may make the group leader exit before an MCP subprocess.
++  // Waiting only for `run.child` then reports cancellation while that
++  // subprocess keeps mutating the project. Drain the captured group before
++  // returning; the negative PID remains unambiguous while descendants exist.
++  const drainExitedChildProcessGroup = async (run, graceMs) => {
++    if (
++      process.platform === 'win32'
++      || !Number.isInteger(run?.processGroupId)
++      || !childHasExited(run?.child)
++      || !processGroupIsAlive(run.processGroupId)
++    ) {
++      return;
++    }
++    signalChildProcess(run.child, run.processGroupId, 'SIGTERM');
++    if (await waitForProcessGroupExit(run.processGroupId, graceMs)) return;
++    signalChildProcess(run.child, run.processGroupId, 'SIGKILL');
++    await waitForProcessGroupExit(run.processGroupId, forceWaitMs());
++  };
++
+   const finishCanceledFromChildState = (run, fallbackSignal = 'SIGTERM') => {
+     const child = run.child;
+     if (childHasExited(child)) recordChildExitObserved(run);
+@@ -429,23 +469,28 @@ export function createChatRunService({
+       }
+       const graceMs = Number(process.env.PI_ABORT_GRACE_MS) || 3000;
+       if (await waitForChildExit(run.child, graceMs)) {
++        await drainExitedChildProcessGroup(run, cancelGraceMs());
+         return finishCanceledFromChildState(run, 'SIGTERM');
+       }
+       killChild(run, 'SIGTERM');
+       if (await waitForChildExit(run.child, graceMs)) {
++        await drainExitedChildProcessGroup(run, cancelGraceMs());
+         return finishCanceledFromChildState(run, 'SIGTERM');
+       }
+       killChild(run, 'SIGKILL');
+       await waitForChildExit(run.child, forceWaitMs());
++      await drainExitedChildProcessGroup(run, forceWaitMs());
+       return finishCanceledFromChildState(run, 'SIGKILL');
+     }
+ 
+     killChild(run, 'SIGTERM');
+     if (await waitForChildExit(run.child, cancelGraceMs())) {
++      await drainExitedChildProcessGroup(run, cancelGraceMs());
+       return finishCanceledFromChildState(run, 'SIGTERM');
+     }
+     killChild(run, 'SIGKILL');
+     await waitForChildExit(run.child, forceWaitMs());
++    await drainExitedChildProcessGroup(run, forceWaitMs());
+     return finishCanceledFromChildState(run, 'SIGKILL');
+   };
+ 
+@@ -469,6 +514,7 @@ export function createChatRunService({
+         killChild(run, 'SIGKILL');
+         await waitForChildExit(run.child, 500);
+       }
++      await drainExitedChildProcessGroup(run, graceMs);
+     }));
+   };
+ 
+diff --git a/apps/daemon/src/server.ts b/apps/daemon/src/server.ts
+index c54a5e6..67d96fc 100644
+--- a/apps/daemon/src/server.ts
++++ b/apps/daemon/src/server.ts
+@@ -6440,6 +6440,7 @@ export async function startServer({
+ 
+     let child;
+     let acpSession = null;
++    let factoryCheckpointToolResult = null;
+     let writePromptToChildStdin = false;
+     let spawnedAgentEnv = null;
+     let agentStdoutTail = '';
+@@ -7380,6 +7381,20 @@ export async function startServer({
+           : {}),
+         onCliReady: () => noteCliReadyAt(),
+         onSessionInit: () => noteSessionInitDoneAt(),
++        onToolResultPolicy: (result) => {
++          if (
++            factoryEdition
++            && def.id === 'grok-build'
++            && result.serverName === 'shinrai_factory_review'
++            && result.toolName === 'reconstruct_drawing_review'
++            && /^(?:SHINRAI_GENIUS_|FACTORY_(?:REVIEW|SOURCE)_)/u.test(result.code)
++          ) {
++            factoryCheckpointToolResult = {
++              code: result.code,
++              retryable: result.retryable,
++            };
++          }
++        },
+         send: (event, data) => {
+           if (event === 'agent') {
+             lastAgentEventPhase = summarizeAgentEventForInactivity(data);
+@@ -7783,10 +7798,11 @@ export async function startServer({
+         safeAttachments,
+         currentTurnPrompt ?? '',
+       );
+-      const factoryRequiredArtifactNames = requiredFactoryArtifactNames(
++      let factoryRequiredArtifactNames = requiredFactoryArtifactNames(
+         factoryExecutionSkillId,
+         safeAttachments,
+       );
++      let factorySourceAttachmentCount = safeAttachments.length;
+       if (status === 'succeeded' && cwd !== null) {
+         const materialization = await materializeFactoryReviewArtifact({
+           projectRoot: cwd,
+@@ -7797,6 +7813,13 @@ export async function startServer({
+           runStartTimeMs,
+           nodeBinary: OD_NODE_BIN,
+         });
++        if ('source' in materialization) {
++          factoryRequiredArtifactNames = requiredFactoryArtifactNames(
++            FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++            [materialization.source],
++          );
++          factorySourceAttachmentCount = 1;
++        }
+         if (materialization.status === 'materialized') {
+           design.runs.emit(run, 'diagnostic', {
+             type: 'factory_review_materialized',
+@@ -7830,10 +7853,11 @@ export async function startServer({
+         agentId: def.id,
+         skillId: factoryExecutionSkillId,
+         status,
+-        attachmentCount: safeAttachments.length,
++        attachmentCount: factorySourceAttachmentCount,
+         alreadyAttempted: factoryAutoContinuationRuns.has(run.id),
+         requiredArtifactSeen: factoryRequiredArtifactSeen,
+         sideEffects: runArtifactSideEffects,
++        checkpointToolResult: factoryCheckpointToolResult,
+       };
+       if (shouldAutoContinueFactoryRun(factoryCompletionInput)) {
+         factoryAutoContinuationRuns.add(run.id);
+@@ -7875,7 +7899,7 @@ export async function startServer({
+         send('error', createSseErrorPayload(
+           'AGENT_EXECUTION_FAILED',
+           message,
+-          { retryable: true },
++          { retryable: false },
+         ));
+         design.runs.finish(run, 'failed', 1, signal);
+         return;
+diff --git a/apps/daemon/tests/acp.test.ts b/apps/daemon/tests/acp.test.ts
+index f398b65..d2d88dc 100644
+--- a/apps/daemon/tests/acp.test.ts
++++ b/apps/daemon/tests/acp.test.ts
+@@ -55,6 +55,60 @@ test('ACP session params preserve caller-provided type and env fields', () => {
+   assert.deepEqual(server.env, [{ key: 'TOKEN', value: 'secret' }]);
+ });
+ 
++test('ACP reports only bounded structured terminal tool retry policy', () => {
++  const child = new FakeAcpChild();
++  const policies: Array<{
++    toolCallId: string | null;
++    serverName: string | null;
++    toolName: string | null;
++    code: string;
++    retryable: boolean;
++  }> = [];
++
++  attachAcpSession({
++    child: child as never,
++    prompt: 'review drawing',
++    cwd: '/tmp/od-project',
++    model: null,
++    mcpServers: [],
++    send: () => {},
++    onToolResultPolicy: (result) => policies.push(result),
++  });
++
++  writeAcpResult(child, 1, {});
++  writeAcpResult(child, 2, { sessionId: 'session-1' });
++  writeAcpUpdate(child, {
++    sessionUpdate: 'tool_call_update',
++    toolCallId: 'factory-review-1',
++    status: 'completed',
++    rawOutput: {
++      type: 'MCP',
++      server_name: 'shinrai_factory_review',
++      tool_name: 'reconstruct_drawing_review',
++      output: {
++        OkayOutput: JSON.stringify({
++          status: 'blocked',
++          manufacturing: false,
++          attribution: 'Built by Shinrai',
++          code: 'SHINRAI_GENIUS_GEOMETRY_INCOMPLETE',
++          retryable: false,
++          message: 'private source detail must not be forwarded',
++        }),
++      },
++    },
++  });
++  writeAcpResult(child, 3, { usage: { inputTokens: 1, outputTokens: 2 } });
++
++  assert.deepEqual(policies, [{
++    toolCallId: 'factory-review-1',
++    serverName: 'shinrai_factory_review',
++    toolName: 'reconstruct_drawing_review',
++    code: 'SHINRAI_GENIUS_GEOMETRY_INCOMPLETE',
++    retryable: false,
++  }]);
++  assert.equal(JSON.stringify(policies).includes('private source detail'), false);
++});
++
+ test('ACP model normalization prefers session configOptions models', () => {
+   const models = normalizeModels(
+     {
+diff --git a/apps/daemon/tests/factory-execution.test.ts b/apps/daemon/tests/factory-execution.test.ts
+index 31f5ad7..2e4fe61 100644
+--- a/apps/daemon/tests/factory-execution.test.ts
++++ b/apps/daemon/tests/factory-execution.test.ts
+@@ -82,8 +82,21 @@ describe('Factory execution boundary', () => {
+     );
+   });
+ 
+-  it('auto-continues a Grok Build drawing run that stopped before its review artifacts exist', () => {
++  it('auto-continues a Grok Build drawing run that stopped before invoking its review tool', () => {
+     expect(shouldAutoContinueFactoryRun({
++      factoryEdition: true,
++      agentId: 'grok-build',
++      skillId: FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++      status: 'succeeded',
++      attachmentCount: 1,
++      alreadyAttempted: false,
++      requiredArtifactSeen: false,
++      sideEffects: noEffects,
++    })).toBe(true);
++  });
++
++  it('allows one explicit retry only for the retryable incomplete Genius output code', () => {
++    const base = {
+       factoryEdition: true,
+       agentId: 'grok-build',
+       skillId: FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
+@@ -92,7 +105,45 @@ describe('Factory execution boundary', () => {
+       alreadyAttempted: false,
+       requiredArtifactSeen: false,
+       sideEffects: { ...noEffects, toolCallSeen: true },
++    };
++    expect(shouldAutoContinueFactoryRun({
++      ...base,
++      checkpointToolResult: {
++        code: 'SHINRAI_GENIUS_OUTPUT_INCOMPLETE',
++        retryable: true,
++      },
+     })).toBe(true);
++    expect(shouldAutoContinueFactoryRun({
++      ...base,
++      checkpointToolResult: {
++        code: 'SHINRAI_GENIUS_UNAVAILABLE',
++        retryable: true,
++      },
++    })).toBe(false);
++    expect(shouldAutoContinueFactoryRun(base)).toBe(false);
++  });
++
++  it('does not repeat reconstruction after a nonretryable geometry or source blocker', () => {
++    const base = {
++      factoryEdition: true,
++      agentId: 'grok-build',
++      skillId: FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++      status: 'succeeded',
++      attachmentCount: 1,
++      alreadyAttempted: false,
++      requiredArtifactSeen: false,
++      sideEffects: { ...noEffects, toolCallSeen: true },
++    };
++    for (const code of [
++      'SHINRAI_GENIUS_GEOMETRY_INCOMPLETE',
++      'FACTORY_SOURCE_RENDER_FAILED',
++      'FACTORY_REVIEW_FAILED',
++    ]) {
++      expect(shouldAutoContinueFactoryRun({
++        ...base,
++        checkpointToolResult: { code, retryable: false },
++      })).toBe(false);
++    }
+   });
+ 
+   it('accepts a persisted drawing checkpoint even when ACP emitted no side-effect event', () => {
+diff --git a/apps/daemon/tests/factory-review-materializer.test.ts b/apps/daemon/tests/factory-review-materializer.test.ts
+index 5c5c469..13990bc 100644
+--- a/apps/daemon/tests/factory-review-materializer.test.ts
++++ b/apps/daemon/tests/factory-review-materializer.test.ts
+@@ -25,6 +25,25 @@ async function fixture() {
+   return { projectRoot, skillsRoot };
+ }
+ 
++async function writePreparedSource(
++  test: Awaited<ReturnType<typeof fixture>>,
++  projectPath: string,
++  bytes: Buffer,
++  source: 'direct' | 'corpus',
++) {
++  const sha256 = (await import('node:crypto')).createHash('sha256').update(bytes).digest('hex');
++  await fs.promises.mkdir(path.dirname(path.join(test.projectRoot, projectPath)), { recursive: true });
++  await fs.promises.writeFile(path.join(test.projectRoot, projectPath), bytes);
++  await fs.promises.writeFile(
++    path.join(test.projectRoot, 'project-intake.json'),
++    `${JSON.stringify({
++      schemaVersion: 1,
++      source: { messageId: `${source}-fixture` },
++      attachments: [{ projectPath, size: bytes.length, sha256 }],
++    }, null, 2)}\n`,
++  );
++}
++
+ afterEach(async () => {
+   await Promise.all(roots.splice(0).map((root) => fs.promises.rm(root, { recursive: true, force: true })));
+ });
+@@ -56,7 +75,11 @@ describe('Factory review materializer', () => {
+         );
+       },
+     });
+-    expect(result).toEqual({ status: 'materialized', output: '01-drawing-drawing-review.html' });
++    expect(result).toEqual({
++      status: 'materialized',
++      output: '01-drawing-drawing-review.html',
++      source: '01-source/drawings/01-drawing.pdf',
++    });
+   });
+ 
+   it('fails closed for symlinked review data', async () => {
+@@ -75,7 +98,11 @@ describe('Factory review materializer', () => {
+       runStartTimeMs: Date.now(),
+       runner: async () => { called = true; },
+     });
+-    expect(result).toEqual({ status: 'missing_inputs', missing: ['.factory/review-data.json'] });
++    expect(result).toEqual({
++      status: 'missing_inputs',
++      missing: ['.factory/review-data.json'],
++      source: 'drawing.pdf',
++    });
+     expect(called).toBe(false);
+   });
+ 
+@@ -91,6 +118,91 @@ describe('Factory review materializer', () => {
+         await fs.promises.writeFile(path.join(test.projectRoot, args.at(-1)!), '<!doctype html>');
+       },
+     });
+-    expect(result).toEqual({ status: 'materialized', output: 'drawing-drawing-review.html' });
++    expect(result).toEqual({
++      status: 'materialized',
++      output: 'drawing-drawing-review.html',
++      source: 'drawing.pdf',
++    });
++  });
++
++  it('materializes a direct-file intake auto-run when the UI sends no run attachment', async () => {
++    const test = await fixture();
++    const source = '01-source/drawings/01-direct-part.png';
++    await writePreparedSource(test, source, Buffer.from('direct drawing bytes'), 'direct');
++    const result = await materializeFactoryReviewArtifact({
++      ...test,
++      factoryEdition: true,
++      skillId: 'shinrai-drawing-reconstruction',
++      attachments: [],
++      runStartTimeMs: Date.now(),
++      runner: async (_file, args) => {
++        await fs.promises.writeFile(path.join(test.projectRoot, args.at(-1)!), '<!doctype html>');
++      },
++    });
++    expect(result).toEqual({
++      status: 'materialized',
++      output: '01-direct-part-drawing-review.html',
++      source,
++    });
++  });
++
++  it('materializes a corpus intake auto-run from its single hash-bound declared PDF', async () => {
++    const test = await fixture();
++    const source = '01-source/drawings/01-2f60b6606fb1-636-260302-4951.pdf';
++    await writePreparedSource(test, source, Buffer.from('%PDF-1.7\ncorpus drawing\n'), 'corpus');
++    const result = await materializeFactoryReviewArtifact({
++      ...test,
++      factoryEdition: true,
++      skillId: 'shinrai-drawing-reconstruction',
++      attachments: [],
++      runStartTimeMs: Date.now(),
++      runner: async (_file, args) => {
++        await fs.promises.writeFile(path.join(test.projectRoot, args.at(-1)!), '<!doctype html>');
++      },
++    });
++    expect(result).toEqual({
++      status: 'materialized',
++      output: '01-2f60b6606fb1-636-260302-4951-drawing-review.html',
++      source,
++    });
++  });
++
++  it('does not rematerialize drawing review during the separate CAD request run', async () => {
++    const test = await fixture();
++    await writePreparedSource(
++      test,
++      '01-source/drawings/01-drawing.pdf',
++      Buffer.from('%PDF-1.7\nsource\n'),
++      'direct',
++    );
++    const result = await materializeFactoryReviewArtifact({
++      ...test,
++      factoryEdition: true,
++      skillId: 'shinrai-parametric-cad',
++      attachments: [],
++      runStartTimeMs: Date.now(),
++    });
++    expect(result).toEqual({ status: 'not_applicable' });
++  });
++
++  it('fails closed when a prepared source no longer matches its intake hash', async () => {
++    const test = await fixture();
++    const source = '01-source/drawings/01-drawing.pdf';
++    await writePreparedSource(test, source, Buffer.from('%PDF-1.7\noriginal\n'), 'direct');
++    await fs.promises.writeFile(path.join(test.projectRoot, source), '%PDF-1.7\nchanged!\n');
++    let called = false;
++    const result = await materializeFactoryReviewArtifact({
++      ...test,
++      factoryEdition: true,
++      skillId: 'shinrai-drawing-reconstruction',
++      attachments: [],
++      runStartTimeMs: Date.now(),
++      runner: async () => { called = true; },
++    });
++    expect(result).toEqual({
++      status: 'failed',
++      error: 'prepared Factory source hash differs from project-intake.json',
++    });
++    expect(called).toBe(false);
+   });
+ });
+diff --git a/apps/daemon/tests/runtimes/runs.test.ts b/apps/daemon/tests/runtimes/runs.test.ts
+index 2358a08..1417e7f 100644
+--- a/apps/daemon/tests/runtimes/runs.test.ts
++++ b/apps/daemon/tests/runtimes/runs.test.ts
+@@ -202,4 +202,44 @@ describe('chat run service shutdown', () => {
+         }
+       }
+     });
++
++    it('drains an ACP process group when abort exits the leader before its MCP child', async () => {
++      if (process.platform === 'win32') return;
++      vi.stubEnv('PI_ABORT_GRACE_MS', '25');
++      vi.stubEnv('OD_CHAT_RUN_CANCEL_GRACE_MS', '25');
++      vi.stubEnv('OD_CHAT_RUN_CANCEL_FORCE_WAIT_MS', '250');
++      const script = [
++        "const { spawn } = require('node:child_process');",
++        "const child = spawn(process.execPath, ['-e', \"process.on('SIGTERM',()=>{}); setInterval(()=>{}, 1000);\"], { stdio: 'ignore' });",
++        "process.stdout.write(JSON.stringify({ childPid: child.pid }) + '\\n');",
++        "setInterval(() => {}, 1000);",
++      ].join('\n');
++      const child = spawn(process.execPath, ['-e', script], {
++        detached: true,
++        stdio: ['ignore', 'pipe', 'pipe'],
++      });
++      try {
++        const line = await readOneLine(child.stdout);
++        const payload = JSON.parse(line) as { childPid: number };
++        const runs = createRuns();
++        const run = runs.create();
++        run.status = 'running';
++        (run as any).child = child;
++        (run as any).childPid = child.pid;
++        (run as any).processGroupId = child.pid;
++        (run as any).acpSession = { abort: () => child.kill('SIGTERM') };
++
++        const status = await runs.cancel(run);
++
++        expect(status.status).toBe('canceled');
++        expect(status.childExited).toBe(true);
++        await expectPidGone(payload.childPid);
++      } finally {
++        try {
++          if (typeof child.pid === 'number') process.kill(-child.pid, 'SIGKILL');
++        } catch {
++          // already gone
++        }
++      }
++    });
+   });
