@@ -138,7 +138,7 @@ index 0000000000000000000000000000000000000000..bf37b34bbe091ced2b1f06e290f17a71
 +  return secret;
 +}
 diff --git a/apps/daemon/src/factory-cad-routes.ts b/apps/daemon/src/factory-cad-routes.ts
-index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6e3945864 100644
+index fbf9ccdeda59d689ef52efefcbc5b425151a537a..94c149206a0f6eb6730192c832506ffb3b5754d6 100644
 --- a/apps/daemon/src/factory-cad-routes.ts
 +++ b/apps/daemon/src/factory-cad-routes.ts
 @@ -1,10 +1,21 @@
@@ -228,8 +228,8 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
 +  searchFiles?: (projectId: string, query: string, options: { pattern?: string | null; max: number; metadata?: Record<string, unknown> | null }) => Promise<ProjectSearchMatch[]>;
 +  artifactStore: FactoryCadArtifactStore;
 +  deleteProject?: (projectId: string) => Promise<void>;
- };
- 
++};
++
 +const PROTECTED_CAD_ARTIFACTS = new Set([
 +  '04-cad/model.step',
 +  '04-cad/model.stl',
@@ -741,8 +741,8 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
 +  invalidReservedAlias: boolean;
 +  protectedArtifact: boolean;
 +  reservedNamespace: boolean;
-+};
-+
+ };
+ 
 +export function classifyFactoryCadProjectPath(value: unknown): FactoryCadPathClassification {
 +  if (typeof value !== 'string' || !value) {
 +    return { canonical: null, invalidReservedAlias: false, protectedArtifact: false, reservedNamespace: false };
@@ -2159,7 +2159,7 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
  function decodeArtifact(value: unknown, name: string): Buffer {
    if (typeof value !== 'string' || !value || value.length > Math.ceil(MAX_CAD_BYTES * 4 / 3) + 4 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(value)) {
      throw new Error(`${name} payload is invalid`);
-@@ -462,11 +2065,96 @@ function decodeCadPreview(value: unknown): Buffer {
+@@ -462,11 +2089,96 @@ function decodeCadPreview(value: unknown): Buffer {
    return preview;
  }
  
@@ -2257,7 +2257,7 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
  ): Record<string, unknown> {
    const executor = validateFactoryCadExecutorVerification(executorValue);
    const step = validateStepArtifact(artifacts.step);
-@@ -478,47 +2166,140 @@ export function buildFactoryCadVerification(
+@@ -478,47 +2190,140 @@ export function buildFactoryCadVerification(
    const digests = executor.artifactSha256 as { step: string; stl: string; staticPreview: string };
    const stepValidation = executor.shinraiCadValidation as Record<string, unknown>;
    const semanticStl = stepValidation.stl as Record<string, unknown>;
@@ -2410,7 +2410,7 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
    }
  }
  
-@@ -533,10 +2314,10 @@ export function buildFactoryCadExecutorRequest(
+@@ -533,10 +2338,10 @@ export function buildFactoryCadExecutorRequest(
  
  export function publicFactoryCadChallenge(
    challenge: Awaited<ReturnType<typeof buildFactoryCadChallenge>>,
@@ -2423,7 +2423,7 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
  }
  
  export async function hasCurrentFactoryCadVerification(
-@@ -544,51 +2325,549 @@ export async function hasCurrentFactoryCadVerification(
+@@ -544,51 +2349,549 @@ export async function hasCurrentFactoryCadVerification(
    challenge: Awaited<ReturnType<typeof buildFactoryCadChallenge>>,
    options: FactoryCadRouteOptions,
  ): Promise<boolean> {
@@ -2989,7 +2989,7 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
        if (!options.executorToken) throw Object.assign(new Error('CAD executor is not configured'), { status: 503 });
        const approvalToken = req.body?.approvalToken;
        if (typeof approvalToken !== 'string' || !approvalToken || approvalToken.length > 4096) {
-@@ -611,20 +2890,52 @@ export function registerFactoryCadRoutes(app: Express, options: FactoryCadRouteO
+@@ -611,20 +2914,52 @@ export function registerFactoryCadRoutes(app: Express, options: FactoryCadRouteO
        const preview = decodeCadPreview(payload.previewSvgBase64);
        const project = options.getProject(req.params.id);
        if (!project) throw Object.assign(new Error('project not found'), { status: 404 });
@@ -3049,6 +3049,76 @@ index fbf9ccdeda59d689ef52efefcbc5b425151a537a..e491477487ccf55cfc4536eb263d38a6
      }
    });
  
+diff --git a/apps/daemon/src/projects.ts b/apps/daemon/src/projects.ts
+index a76cab219f9ae5d483fabc4eeeb1c2e042be5509..f1766910422847ae7934335e758c3a61126ba0de 100644
+--- a/apps/daemon/src/projects.ts
++++ b/apps/daemon/src/projects.ts
+@@ -8,6 +8,7 @@
+ // directory to prevent path traversal — see resolveSafe().
+ 
+ import { link, lstat, mkdir, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
++import { randomUUID } from 'node:crypto';
+ import path from 'node:path';
+ import JSZip from 'jszip';
+ import {
+@@ -859,6 +860,57 @@ export async function writeProjectFile(
+   return result;
+ }
+ 
++const FACTORY_WRITABLE_CONTROL_PATHS = new Set([
++  '.factory/review-data.json',
++]);
++
++// The normal artifact writer deliberately sanitizes a leading-dot path
++// segment (for example, `.factory` becomes `_factory`). Factory review
++// acceptance must update the exact control artifact that the bounded MCP
++// produced and the CAD gate later hashes. Keep this escape hatch narrow,
++// atomic, and unavailable to generic project/file routes.
++export async function writeFactoryControlProjectFile(
++  projectsRoot,
++  projectId,
++  name,
++  body,
++  metadata?,
++) {
++  const normalized = validateProjectPath(name);
++  if (!FACTORY_WRITABLE_CONTROL_PATHS.has(normalized)) {
++    const error = new Error('Factory control artifact path is not writable');
++    error.code = 'FACTORY_CONTROL_ARTIFACT_PATH_FORBIDDEN';
++    throw error;
++  }
++
++  const dir = await ensureProject(projectsRoot, projectId, metadata);
++  const target = await resolveSafeReal(dir, normalized);
++  const bytes = Buffer.isBuffer(body) ? body : Buffer.from(body);
++  await mkdir(path.dirname(target), { recursive: true });
++  const temporary = `${target}.tmp-${process.pid}-${randomUUID()}`;
++  try {
++    await writeFile(temporary, bytes, { flag: 'wx', mode: 0o600 });
++    await rename(temporary, target);
++  } catch (error) {
++    await rm(temporary, { force: true }).catch(() => undefined);
++    throw error;
++  }
++
++  const persisted = await readFile(target);
++  if (!persisted.equals(bytes)) {
++    throw new Error('Factory control artifact failed its persisted-byte verification');
++  }
++  const st = await stat(target);
++  return {
++    name: normalized,
++    path: normalized,
++    size: st.size,
++    mtime: st.mtimeMs,
++    kind: kindFor(normalized),
++    mime: mimeFor(normalized),
++  };
++}
++
+ function artifactManifestNameFor(name) {
+   return `${name}.artifact.json`;
+ }
 diff --git a/apps/daemon/src/routes/project/index.ts b/apps/daemon/src/routes/project/index.ts
 index 751df92251e723023135bc0e90d9c18f4812a64f..17f76597012b78a9b1814324b3eee9bd25338d6a 100644
 --- a/apps/daemon/src/routes/project/index.ts
@@ -3138,7 +3208,7 @@ index 751df92251e723023135bc0e90d9c18f4812a64f..17f76597012b78a9b1814324b3eee9bd
            return sendApiError(res, 400, 'BAD_REQUEST', message);
          }
 diff --git a/apps/daemon/src/server.ts b/apps/daemon/src/server.ts
-index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e79337953 100644
+index e9621008036302dc20fcc6556000d4558545713f..d441b223c43e98bdeb5a4e48b20bc38e42c98660 100644
 --- a/apps/daemon/src/server.ts
 +++ b/apps/daemon/src/server.ts
 @@ -10,7 +10,16 @@ import type {
@@ -3159,7 +3229,15 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
  import { buildFactoryPreparedProject } from './factory-project-preparation.js';
  import { materializeFactoryReviewArtifact } from './factory-review-materializer.js';
  import JSZip from 'jszip';
-@@ -846,6 +855,7 @@ const ARTIFACTS_DIR = path.join(RUNTIME_DATA_DIR, 'artifacts');
+@@ -509,6 +518,7 @@ import {
+   searchProjectFiles,
+   resolveProjectDir,
+   resolveProjectFilePath,
++  writeFactoryControlProjectFile,
+   writeProjectFile,
+   reconcileHtmlArtifactManifest,
+ } from './projects.js';
+@@ -846,6 +856,7 @@ const ARTIFACTS_DIR = path.join(RUNTIME_DATA_DIR, 'artifacts');
  // read path so project-membership, size, and CSP guards cannot be bypassed.
  const CRITIQUE_ARTIFACTS_DIR = path.join(RUNTIME_DATA_DIR, 'critique-artifacts');
  const PROJECTS_DIR = path.join(RUNTIME_DATA_DIR, 'projects');
@@ -3167,7 +3245,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
  const USER_SKILLS_DIR = path.join(RUNTIME_DATA_DIR, 'skills');
  const USER_DESIGN_SYSTEMS_DIR = path.join(RUNTIME_DATA_DIR, 'design-systems');
  // Brand metadata (brand.json + meta.json per brand) lives here; each brand
-@@ -1764,6 +1774,9 @@ const projectUpload = multer({
+@@ -1764,6 +1775,9 @@ const projectUpload = multer({
          // sanitized relative dir is stashed on the request so the route can
          // report each file's true project-relative path.
          const subdir = typeof req.body?.dir === 'string' ? req.body.dir : '';
@@ -3177,7 +3255,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
          const { absDir, relDir } = await ensureProjectSubdir(
            PROJECTS_DIR,
            req.params.id,
-@@ -1821,6 +1834,14 @@ function handleProjectUpload(req, res, next) {
+@@ -1821,6 +1835,14 @@ function handleProjectUpload(req, res, next) {
  }
  
  function sendMulterError(res, err) {
@@ -3192,7 +3270,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
    if (err instanceof multer.MulterError) {
      const code = err.code || 'UPLOAD_ERROR';
      const statusByCode = {
-@@ -1962,6 +1983,14 @@ export async function startServer({
+@@ -1962,6 +1984,14 @@ export async function startServer({
    runtime = null,
  }: StartServerOptions = {}) {
    host = normalizeDaemonBindHost(host);
@@ -3207,7 +3285,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
    let resolvedPort = port;
    let daemonShuttingDown = false;
    const extraAllowedOrigins = configuredAllowedOrigins();
-@@ -2055,7 +2084,6 @@ export async function startServer({
+@@ -2055,7 +2085,6 @@ export async function startServer({
      });
    }
  
@@ -3215,7 +3293,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
    const detectEditionSkillPluginCandidateOnRunSuccess: typeof detectSkillPluginCandidateOnRunSuccess =
      factoryEdition ? () => undefined : detectSkillPluginCandidateOnRunSuccess;
    const designSystemServices = createDesignSystemServerServices({
-@@ -2682,34 +2710,98 @@ export async function startServer({
+@@ -2682,34 +2711,98 @@ export async function startServer({
      removeProjectDir,
      validateLinkedDirs,
    };
@@ -3323,7 +3401,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
      upsertPreviewComment,
      updatePreviewCommentStatus,
      deletePreviewComment,
-@@ -2741,6 +2833,22 @@ export async function startServer({
+@@ -2741,6 +2834,22 @@ export async function startServer({
      renderFindingsForAgent,
      validateArtifactManifestInput,
    };
@@ -3346,7 +3424,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
    const deployDeps = {
      VERCEL_PROVIDER_ID,
      CLOUDFLARE_PAGES_PROVIDER_ID,
-@@ -2754,7 +2862,7 @@ export async function startServer({
+@@ -2754,7 +2863,7 @@ export async function startServer({
      publicDeployments,
      getDeployment,
      getDeploymentById,
@@ -3355,7 +3433,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
      cloudflarePagesProjectNameForDeploy,
      cloudflarePagesProjectNameFromDeployment,
      checkCloudflarePagesDeploymentLinks,
-@@ -2764,7 +2872,7 @@ export async function startServer({
+@@ -2764,7 +2873,7 @@ export async function startServer({
      upsertDeployment,
      publicDeployment,
      cloudflarePagesDeploymentMetadata,
@@ -3364,7 +3442,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
    };
    const mediaDeps = {
      MEDIA_PROVIDERS,
-@@ -2865,13 +2973,13 @@ export async function startServer({
+@@ -2865,13 +2974,13 @@ export async function startServer({
      http: httpDeps,
      projectStore: projectStoreDeps,
    });
@@ -3385,7 +3463,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
    // OD Library — global asset registry (clipper ingest, grid, pairing, apply).
    registerLibraryRoutes(app, {
      db,
-@@ -2923,6 +3031,34 @@ export async function startServer({
+@@ -2923,6 +3032,36 @@ export async function startServer({
      });
    });
    registerSocialShareRoutes(app, { http: httpDeps });
@@ -3407,7 +3485,9 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
 +      artifactIntegritySecret: factoryCadArtifactIntegritySecret,
 +      getProject: (projectId) => getProject(db, projectId),
 +      readFile: (projectId, filePath, metadata) => readProjectFile(PROJECTS_DIR, projectId, filePath, metadata),
-+      writeFile: (projectId, filePath, body, metadata) => writeProjectFile(PROJECTS_DIR, projectId, filePath, body, { overwrite: true }, metadata),
++      writeFile: (projectId, filePath, body, metadata) => filePath === '.factory/review-data.json'
++        ? writeFactoryControlProjectFile(PROJECTS_DIR, projectId, filePath, body, metadata)
++        : writeProjectFile(PROJECTS_DIR, projectId, filePath, body, { overwrite: true }, metadata),
 +      listFiles: (projectId, listOptions) => listFiles(PROJECTS_DIR, projectId, listOptions),
 +      searchFiles: (projectId, query, searchOptions) => searchProjectFiles(PROJECTS_DIR, projectId, query, searchOptions),
 +      artifactStore: factoryCadArtifactStore,
@@ -3420,7 +3500,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
    registerProjectRoutes(app, {
      db,
      design,
-@@ -2940,14 +3076,14 @@ export async function startServer({
+@@ -2940,14 +3079,14 @@ export async function startServer({
      agents: agentDeps,
      validation: validationDeps,
    });
@@ -3443,7 +3523,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
    registerImportRoutes(app, {
      db,
      http: httpDeps,
-@@ -2963,13 +3099,6 @@ export async function startServer({
+@@ -2963,13 +3102,6 @@ export async function startServer({
      validation: validationDeps,
    });
    if (factoryEdition) {
@@ -3457,7 +3537,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
      registerFactoryMailRoutes(app, {
        mailBaseUrl: process.env.FACTORY_MAIL_URL ?? 'http://factory-mail-intake:7460',
        internalToken: process.env.FACTORY_MAIL_INTERNAL_TOKEN ?? '',
-@@ -3131,7 +3260,7 @@ export async function startServer({
+@@ -3131,7 +3263,7 @@ export async function startServer({
      PLUGIN_PREVIEWS_ROUTE,
      express.static(PLUGIN_PREVIEWS_DIR, { maxAge: '1d', immutable: false }),
    );
@@ -3466,7 +3546,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
      db,
      http: httpDeps,
      paths: pathDeps,
-@@ -3139,7 +3268,7 @@ export async function startServer({
+@@ -3139,7 +3271,7 @@ export async function startServer({
      deploy: deployDeps,
      projectStore: projectStoreDeps,
    });
@@ -3475,7 +3555,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
      db,
      http: httpDeps,
      paths: pathDeps,
-@@ -3147,7 +3276,7 @@ export async function startServer({
+@@ -3147,7 +3279,7 @@ export async function startServer({
      validation: validationDeps,
      finalize: finalizeDeps,
    });
@@ -3484,7 +3564,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
      db,
      http: httpDeps,
      paths: pathDeps,
-@@ -3156,9 +3285,9 @@ export async function startServer({
+@@ -3156,9 +3288,9 @@ export async function startServer({
      validation: validationDeps,
      handoff: handoffDeps,
    });
@@ -3496,7 +3576,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
      db,
      http: httpDeps,
      paths: pathDeps,
-@@ -4237,6 +4366,38 @@ export async function startServer({
+@@ -4237,6 +4369,38 @@ export async function startServer({
        byokProvider,
        byokMediaDefaults,
      } = chatBody;
@@ -3535,7 +3615,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
      lifecycle.mark('prompt_build_start');
      if (typeof projectId === 'string' && projectId) run.projectId = projectId;
      if (typeof conversationId === 'string' && conversationId)
-@@ -4364,6 +4525,9 @@ export async function startServer({
+@@ -4364,6 +4528,9 @@ export async function startServer({
      let existingProjectFolders = [];
      if (typeof projectId === 'string' && projectId) {
        try {
@@ -3545,7 +3625,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
          const chatProject = getProject(db, projectId);
          const chatMeta = chatProject?.metadata;
          // ensureProject/resolveProjectDir now resolve external baseDir folders
-@@ -4372,7 +4536,19 @@ export async function startServer({
+@@ -4372,7 +4539,19 @@ export async function startServer({
          // through instead of branching on baseDir here.
          assertSandboxProjectRootAvailable(chatMeta);
          cwd = await ensureProject(PROJECTS_DIR, projectId, chatMeta);
@@ -3568,7 +3648,7 @@ index e9621008036302dc20fcc6556000d4558545713f..a9ccd4e727dc344edeb1f2298255884e
          if (err instanceof SandboxImportedProjectError) {
 diff --git a/apps/daemon/tests/factory-cad-integrity-bootstrap.test.ts b/apps/daemon/tests/factory-cad-integrity-bootstrap.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..dd440c1a8821775a68f373dbd02428a5998ff07f
+index 0000000000000000000000000000000000000000..58373ae4a88730093b4a4015e13a97c31110e9ab
 --- /dev/null
 +++ b/apps/daemon/tests/factory-cad-integrity-bootstrap.test.ts
 @@ -0,0 +1,141 @@
@@ -3713,9 +3793,8 @@ index 0000000000000000000000000000000000000000..dd440c1a8821775a68f373dbd02428a5
 +      await rm(root, { recursive: true, force: true });
 +    }
 +  });
-+});
 diff --git a/apps/daemon/tests/factory-cad-routes.test.ts b/apps/daemon/tests/factory-cad-routes.test.ts
-index 596e44b76e95e460d1ddcd0ac2f5a03a184d20f9..cd91d3b074db98a797bd48b8b92158c3e05d3b36 100644
+index 596e44b76e95e460d1ddcd0ac2f5a03a184d20f9..e9b9ec4c4c9c8fff9bd34eb008927db3500a22e3 100644
 --- a/apps/daemon/tests/factory-cad-routes.test.ts
 +++ b/apps/daemon/tests/factory-cad-routes.test.ts
 @@ -1,21 +1,55 @@
@@ -4323,7 +4402,9 @@ index 596e44b76e95e460d1ddcd0ac2f5a03a184d20f9..cd91d3b074db98a797bd48b8b92158c3
 +    twoPatterns.coverage.assertions.push({
 +      requirementId: 'req-holes-top', kind: 'hole_pattern', face: 'unspecified', count: 2, diameter: 8,
 +      centers: [{ x: -30, y: 15 }, { x: 30, y: 15 }],
-+    });
+     });
+-    expect(() => buildFactoryCadExecutorRequest({ ...challenge, requestSha256: '0'.repeat(64) }, 'approval-token'))
+-      .toThrow(/canonical CAD request digest mismatch/u);
 +    twoPatterns.coverage.coverageSha256 = digest(canonical({
 +      sourceBinding: twoPatterns.sourceBinding,
 +      requirements: twoPatterns.coverage.requirements,
@@ -4356,9 +4437,7 @@ index 596e44b76e95e460d1ddcd0ac2f5a03a184d20f9..cd91d3b074db98a797bd48b8b92158c3
 +    const challenge = await buildFactoryCadChallenge('project-1', options);
 +    expect(challenge.sourceVerification).toMatchObject({
 +      status: 'source_verified', requirementCount: 4, modeledRequirementCount: 4, referenceOnlyRequirementCount: 0,
-     });
--    expect(() => buildFactoryCadExecutorRequest({ ...challenge, requestSha256: '0'.repeat(64) }, 'approval-token'))
--      .toThrow(/canonical CAD request digest mismatch/u);
++    });
 +    expect(challenge.evidenceSha256).toBe(fixture.request.coverage.coverageSha256);
 +    expect(challenge.evidence).toEqual(expect.arrayContaining([
 +      expect.objectContaining({ path: '01-source/drawings/01-drawing.pdf' }),
@@ -4454,8 +4533,9 @@ index 596e44b76e95e460d1ddcd0ac2f5a03a184d20f9..cd91d3b074db98a797bd48b8b92158c3
 +      status: 409,
 +      code: 'CAD_SOURCE_VERIFICATION_BLOCKED',
 +    });
-+  });
-+
+   });
+ 
+-  it('fails closed when a required artifact is missing and retires the legacy preview route', async () => {
 +  it('classifies legacy v1 requests as safely rebuildable and pending reviews as not ready', async () => {
 +    const fixture = acceptedFixture();
 +    fixture.files.set('.factory/cad-request.json', Buffer.from(JSON.stringify({ schemaVersion: 1, units: 'mm' })));
@@ -4470,9 +4550,8 @@ index 596e44b76e95e460d1ddcd0ac2f5a03a184d20f9..cd91d3b074db98a797bd48b8b92158c3
 +    await expect(buildFactoryCadChallenge('project-pending', memoryOptions(pending.files))).rejects.toMatchObject({
 +      status: 409, code: 'CAD_REVIEW_NOT_READY',
 +    });
-   });
- 
--  it('fails closed when a required artifact is missing and retires the legacy preview route', async () => {
++  });
++
 +  it('blocks approval when an intake-bound source attachment changes after request authoring', async () => {
 +    const fixture = acceptedFixture();
 +    const options = memoryOptions(fixture.files);
@@ -5252,7 +5331,7 @@ index 596e44b76e95e460d1ddcd0ac2f5a03a184d20f9..cd91d3b074db98a797bd48b8b92158c3
      expect(verification).toMatchObject({
        schemaVersion: 2,
        cadqueryVersion: '2.8.0',
-@@ -214,6 +1420,7 @@ describe('Factory CAD challenge', () => {
+@@ -214,6 +1443,7 @@ describe('Factory CAD challenge', () => {
        manufacturingExport: 'blocked',
        requestSha256,
        evidenceSha256,
@@ -5260,7 +5339,7 @@ index 596e44b76e95e460d1ddcd0ac2f5a03a184d20f9..cd91d3b074db98a797bd48b8b92158c3
        shinraiCadValidation: {
          engine: 'Shinrai CAD', validatorVersion: '0.3.9',
          validatorCapsuleSha256: 'sha256:5dbb2fab5bc320d5e4cf3bf0057a5f74447122e412a90d1c8dcc14bec1a2c7cb',
-@@ -221,147 +1428,250 @@ describe('Factory CAD challenge', () => {
+@@ -221,147 +1451,250 @@ describe('Factory CAD challenge', () => {
          legalRecordId: 'shinrai-cad-validator-0.3.9',
          legalRecordSha256: 'sha256:5fac4477477093107f0ea2bc5c5dd2410767a4a767e745b6c9ae7e0999604b25',
          solidCount: 1,
@@ -5291,28 +5370,28 @@ index 596e44b76e95e460d1ddcd0ac2f5a03a184d20f9..cd91d3b074db98a797bd48b8b92158c3
      const receipt = executorVerification(artifacts);
 -    expect(() => validateFactoryCadExecutorVerification({ ...receipt, status: 'manufacturing_ready' }))
 -      .toThrow(/unsupported fields/u);
--    expect(() => validateFactoryCadExecutorVerification({
--      ...receipt,
--      shinraiCadValidation: { ...receipt.shinraiCadValidation, validatorVersion: '0.3.8' },
--    })).toThrow(/identity/u);
 +    expect(() => validateFactoryCadExecutorVerification({ ...receipt, status: 'manufacturing_ready' })).toThrow(/unsupported fields/u);
      expect(() => validateFactoryCadExecutorVerification({
 -      ...receipt,
--      shinraiCadValidation: { ...receipt.shinraiCadValidation, validatorCapsuleSha256: `sha256:${'0'.repeat(64)}` },
+-      shinraiCadValidation: { ...receipt.shinraiCadValidation, validatorVersion: '0.3.8' },
 +      ...receipt, shinraiCadValidation: { ...receipt.shinraiCadValidation, validatorVersion: '0.3.8' },
      })).toThrow(/identity/u);
      expect(() => validateFactoryCadExecutorVerification({
 -      ...receipt,
+-      shinraiCadValidation: { ...receipt.shinraiCadValidation, validatorCapsuleSha256: `sha256:${'0'.repeat(64)}` },
+-    })).toThrow(/identity/u);
+-    expect(() => validateFactoryCadExecutorVerification({
+-      ...receipt,
 -      requestInvariantValidation: { ...receipt.requestInvariantValidation, expectedVolumeMm3: receipt.volumeMm3 + 1 },
-+      ...receipt, requestInvariantValidation: { ...receipt.requestInvariantValidation, expectedVolumeMm3: receipt.volumeMm3 + 1 },
-     })).toThrow(/does not bind/u);
+-    })).toThrow(/does not bind/u);
 -    expect(() => validateFactoryCadExecutorVerification({
 -      ...receipt,
 -      shinraiCadValidation: {
 -        ...receipt.shinraiCadValidation,
 -        holeFeatures: [{ x: -29, y: 0, radius: 4 }, { x: 30, y: 0, radius: 4 }],
 -      },
--    })).toThrow(/does not bind/u);
++      ...receipt, requestInvariantValidation: { ...receipt.requestInvariantValidation, expectedVolumeMm3: receipt.volumeMm3 + 1 },
+     })).toThrow(/does not bind/u);
 -    expect(() => validateFactoryCadExecutorVerification({
 -      ...receipt,
 -      shinraiCadValidation: {
@@ -5408,10 +5487,7 @@ index 596e44b76e95e460d1ddcd0ac2f5a03a184d20f9..cd91d3b074db98a797bd48b8b92158c3
 +      await rm(root, { recursive: true, force: true });
 +    }
 +  });
- 
--    files.set('.factory/cad-request.json', Buffer.from(JSON.stringify({ ...request, partName: 'changed plate' })));
--    const changedChallenge = await buildFactoryCadChallenge('project-1', options);
--    await expect(hasCurrentFactoryCadVerification('project-1', changedChallenge, options)).resolves.toBe(false);
++
 +  it('linearizes an independent-store promotion against deletion and leaves no post-delete bucket or trash', async () => {
 +    const root = await mkdtemp(path.join(os.tmpdir(), 'shinrai-cad-delete-race-'));
 +    try {
@@ -5436,7 +5512,10 @@ index 596e44b76e95e460d1ddcd0ac2f5a03a184d20f9..cd91d3b074db98a797bd48b8b92158c3
 +      expect(deletionSettled).toBe(false);
 +      releaseBarrier();
 +      await Promise.all([promotion, deletion]);
-+
+ 
+-    files.set('.factory/cad-request.json', Buffer.from(JSON.stringify({ ...request, partName: 'changed plate' })));
+-    const changedChallenge = await buildFactoryCadChallenge('project-1', options);
+-    await expect(hasCurrentFactoryCadVerification('project-1', changedChallenge, options)).resolves.toBe(false);
 +      expect(await initialStore.readBundle('project-a')).toBeNull();
 +      await expect(initialStore.promoteBundle('project-a', protectedStoreBundle('late')))
 +        .rejects.toMatchObject({ code: 'FACTORY_CAD_PROJECT_DELETED' });
@@ -5630,6 +5709,69 @@ index 596e44b76e95e460d1ddcd0ac2f5a03a184d20f9..cd91d3b074db98a797bd48b8b92158c3
 +    }
    });
  });
+diff --git a/apps/daemon/tests/factory-control-artifact-store.test.ts b/apps/daemon/tests/factory-control-artifact-store.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..342dec09aca03ec3c53ab58bec737e463fad5ebd
+--- /dev/null
++++ b/apps/daemon/tests/factory-control-artifact-store.test.ts
+@@ -0,0 +1,57 @@
++import { mkdtemp, mkdir, readFile, stat, symlink } from 'node:fs/promises';
++import { tmpdir } from 'node:os';
++import path from 'node:path';
++import { afterEach, describe, expect, it } from 'vitest';
++import { rm } from 'node:fs/promises';
++import {
++  readProjectFile,
++  writeFactoryControlProjectFile,
++} from '../src/projects.js';
++
++const temporaryRoots: string[] = [];
++
++afterEach(async () => {
++  await Promise.all(temporaryRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
++});
++
++describe('Factory control artifact persistence', () => {
++  it('atomically writes the authoritative leading-dot review path without creating an alias', async () => {
++    const projectsRoot = await mkdtemp(path.join(tmpdir(), 'shinrai-factory-control-'));
++    temporaryRoots.push(projectsRoot);
++    const bytes = Buffer.from('{"reviewState":"accepted"}\n', 'utf8');
++
++    const result = await writeFactoryControlProjectFile(
++      projectsRoot,
++      'project-1',
++      '.factory/review-data.json',
++      bytes,
++    );
++
++    expect(result.path).toBe('.factory/review-data.json');
++    expect(await readFile(path.join(projectsRoot, 'project-1', '.factory', 'review-data.json'))).toEqual(bytes);
++    await expect(stat(path.join(projectsRoot, 'project-1', '_factory', 'review-data.json'))).rejects.toMatchObject({ code: 'ENOENT' });
++    expect((await readProjectFile(projectsRoot, 'project-1', '.factory/review-data.json')).buffer).toEqual(bytes);
++  });
++
++  it('rejects every non-review control path and a symlink escape', async () => {
++    const projectsRoot = await mkdtemp(path.join(tmpdir(), 'shinrai-factory-control-'));
++    const outside = await mkdtemp(path.join(tmpdir(), 'shinrai-factory-control-outside-'));
++    temporaryRoots.push(projectsRoot, outside);
++
++    await expect(writeFactoryControlProjectFile(
++      projectsRoot,
++      'project-1',
++      '.factory/cad-request.json',
++      Buffer.from('{}'),
++    )).rejects.toMatchObject({ code: 'FACTORY_CONTROL_ARTIFACT_PATH_FORBIDDEN' });
++
++    await mkdir(path.join(projectsRoot, 'project-1'), { recursive: true });
++    await symlink(outside, path.join(projectsRoot, 'project-1', '.factory'));
++    await expect(writeFactoryControlProjectFile(
++      projectsRoot,
++      'project-1',
++      '.factory/review-data.json',
++      Buffer.from('{}'),
++    )).rejects.toMatchObject({ code: 'EPATHESCAPE' });
++  });
++});
 diff --git a/apps/daemon/tests/project-design-system-copy.test.ts b/apps/daemon/tests/project-design-system-copy.test.ts
 index 04b8ee4695f72ff9fbb8907bea282c5739a92c02..cecec66afa993b69c3731c2eab3eb6a8d2e83add 100644
 --- a/apps/daemon/tests/project-design-system-copy.test.ts
