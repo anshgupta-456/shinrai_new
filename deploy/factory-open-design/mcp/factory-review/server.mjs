@@ -28,6 +28,7 @@ const GEOMETRY_SHORTHAND_REQUIREMENT = /(?:\b(?:r|c|m)\s*\d+(?:\.\d+)?\b|[Øø�
 const GEOMETRY_QUANTITY_REQUIREMENT = /(?:\b\d+\s*(?:x|×)\s*(?:(?:dia(?:meter)?|[Øø⌀φΦ])\s*[-:=]?\s*)?\d+(?:\.\d+)?\s*(?:mm\b)?(?:\s*(?:holes?|bores?))?|\b(?:holes?|bores?)\s*[:=]?\s*\d+\b)/iu;
 const L_ANGLE_REQUIREMENT = /(?:\bL\s*[-:]?\s*\d+(?:\.\d+)?\s*[x×]\s*\d+(?:\.\d+)?(?:\s*[x×]\s*\d+(?:\.\d+)?)?\b|L\s*(?:angle|profile|section)|L形(?:鋼|材|アングル)?|山形鋼)/iu;
 const DRAFTING_DIMENSION_SHORTHAND_REQUIREMENT = /(?:\b(?:t|thk)\s*=?\s*\d+(?:\.\d+)?(?:\s*mm)?\b|\b(?:oal|overall\s+length)\s*[:=]?\s*\d+(?:\.\d+)?(?:\s*mm)?\b|\bL\s*=\s*\d+(?:\.\d+)?(?:\s*mm)?\b|(?:板厚|厚み|肉厚|全長)\s*[:=]?\s*\d+(?:\.\d+)?(?:\s*mm)?)/iu;
+const ALLOY_TEMPER_DESIGNATION = /\b(?:AA|A)?[1-8]\d{3}\s*-\s*T\d{1,4}\b/giu;
 const TYPED_DIMENSION_PATTERN = /dim\((length|legA|legB|thickness|depth|outer\.width|outer\.height)\)\s*=\s*([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*mm\b/gu;
 const TYPED_DIMENSION_CLAUSE_PATTERN = /^dim\((?:length|legA|legB|thickness|depth|outer\.width|outer\.height)\)\s*=\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*mm$/u;
 const TYPED_HOLE_KEYS = new Set(["face", "count", "diameter", "centers", "longitudinal", "offsetFromBend"]);
@@ -163,12 +164,13 @@ function sha256Hex(value) {
 
 function geometryBearingRequirement(value) {
   const normalized = value.normalize("NFKC");
+  const draftingShorthandSource = normalized.replace(ALLOY_TEMPER_DESIGNATION, " ");
   return GEOMETRY_REQUIREMENT.test(normalized)
     || GEOMETRIC_BEND_REQUIREMENT.test(normalized)
     || GEOMETRY_SHORTHAND_REQUIREMENT.test(normalized)
     || GEOMETRY_QUANTITY_REQUIREMENT.test(normalized)
     || L_ANGLE_REQUIREMENT.test(normalized)
-    || DRAFTING_DIMENSION_SHORTHAND_REQUIREMENT.test(normalized)
+    || DRAFTING_DIMENSION_SHORTHAND_REQUIREMENT.test(draftingShorthandSource)
     || /\bdim\s*\(/iu.test(normalized);
 }
 
@@ -637,11 +639,24 @@ function compileAcceptedReview(reviewArtifact, review) {
   }
 
   const lAngleRefs = ["length", "legA", "legB", "thickness"];
-  const sketchRefs = ["outer.width", "outer.height", "depth"];
+  const sketchProfileRefs = ["outer.width", "outer.height"];
+  const sketchDepthAliases = ["depth", "thickness"].filter((reference) => dimensionEntries.has(reference));
   const hasLAngle = lAngleRefs.every((reference) => dimensionEntries.has(reference));
-  const hasSketch = sketchRefs.every((reference) => dimensionEntries.has(reference));
+  const hasSketchProfile = sketchProfileRefs.every((reference) => dimensionEntries.has(reference));
+  if (hasSketchProfile && sketchDepthAliases.length > 1) {
+    fail("accepted rectangular plate review must use exactly one of dim(depth) or dim(thickness)");
+  }
+  const hasSketch = hasSketchProfile && sketchDepthAliases.length === 1;
   if (hasLAngle === hasSketch) fail("accepted review does not select exactly one supported typed geometry");
-  const allowedDimensions = new Set(hasLAngle ? lAngleRefs : sketchRefs);
+  const selectedDimensionEntries = hasLAngle
+    ? new Map(lAngleRefs.map((reference) => [reference, dimensionEntries.get(reference)]))
+    : new Map([
+        ...sketchProfileRefs.map((reference) => [reference, dimensionEntries.get(reference)]),
+        ["depth", dimensionEntries.get(sketchDepthAliases[0])],
+      ]);
+  const allowedDimensions = new Set(hasLAngle
+    ? lAngleRefs
+    : [...sketchProfileRefs, sketchDepthAliases[0]]);
   for (const reference of dimensionEntries.keys()) {
     if (!allowedDimensions.has(reference)) fail(`accepted review mixes unsupported typed dimension ${reference} into the selected geometry`);
   }
@@ -657,17 +672,17 @@ function compileAcceptedReview(reviewArtifact, review) {
       }
     : {
         kind: "sketch_extrude_v2",
-        depth: dimensionEntries.get("depth").value,
+        depth: selectedDimensionEntries.get("depth").value,
         outer: {
           kind: "rectangle",
-          width: dimensionEntries.get("outer.width").value,
-          height: dimensionEntries.get("outer.height").value,
+          width: selectedDimensionEntries.get("outer.width").value,
+          height: selectedDimensionEntries.get("outer.height").value,
         },
         holes: [],
       };
 
   const refsByRequirement = new Map(review.ids.map((id) => [id, []]));
-  for (const [reference, entry] of dimensionEntries) {
+  for (const [reference, entry] of selectedDimensionEntries) {
     for (const requirementId of entry.requirementIds) refsByRequirement.get(requirementId).push(reference);
   }
   const faceCounters = { top: 0, vertical: 0, unspecified: 0 };
@@ -706,7 +721,7 @@ function compileAcceptedReview(reviewArtifact, review) {
     if (geometryRefs.length) {
       const dimensionOwners = new Set(geometryRefs
         .filter((reference) => !reference.startsWith("hole:"))
-        .map((reference) => dimensionEntries.get(reference)?.requirementIds[0])
+        .map((reference) => selectedDimensionEntries.get(reference)?.requirementIds[0])
         .filter(Boolean));
       if (dimensionOwners.size > 1 || (dimensionOwners.size === 1 && !dimensionOwners.has(requirementId)
         && geometryRefs.some((reference) => reference.startsWith("hole:")))) {
@@ -789,6 +804,26 @@ function holeAssertionFromReview(requirementId, normalized, geometry) {
 function deriveSourceAssertions(review, geometry, requirements) {
   const numericFacts = geometryNumericFacts(geometry);
   const mappingById = new Map(requirements.map((mapping) => [mapping.requirementId, mapping]));
+  const sourceDimensionsByRequirement = new Map(review.ids.map((id) => [
+    id,
+    typedDimensions(id, review.records.get(id).numericSource),
+  ]));
+  if (geometry.kind === "sketch_extrude_v2") {
+    const extrusionAliases = new Set();
+    for (const dimensions of sourceDimensionsByRequirement.values()) {
+      if (dimensions.has("depth")) extrusionAliases.add("depth");
+      if (dimensions.has("thickness")) extrusionAliases.add("thickness");
+    }
+    if (extrusionAliases.size > 1) {
+      fail("accepted rectangular plate review must use exactly one of dim(depth) or dim(thickness)");
+    }
+    for (const dimensions of sourceDimensionsByRequirement.values()) {
+      if (!dimensions.has("thickness")) continue;
+      const thickness = dimensions.get("thickness");
+      dimensions.delete("thickness");
+      dimensions.set("depth", thickness);
+    }
+  }
   const assertions = [];
   for (const id of review.ids) {
     const recordValue = review.records.get(id);
@@ -799,7 +834,7 @@ function deriveSourceAssertions(review, geometry, requirements) {
     if (holeRefs.length) assertions.push(holeAssertionFromReview(id, recordValue.numericSource, geometry));
     else if (hasTypedHoleTokens) fail(`accepted review requirement ${id} contains typed hole tokens but maps no holes`);
     const targetRefs = mapping.geometryRefs.filter((reference) => !reference.startsWith("hole:") && numericFacts.has(reference));
-    const sourceDimensions = typedDimensions(id, recordValue.numericSource);
+    const sourceDimensions = sourceDimensionsByRequirement.get(id);
     for (const geometryRef of sourceDimensions.keys()) {
       if (!targetRefs.includes(geometryRef)) fail(`accepted review requirement ${id} typed dimension ${geometryRef} is not mapped by that requirement`);
     }

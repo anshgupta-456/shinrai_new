@@ -191,6 +191,25 @@ function sketchAuthoringFixture() {
   return { authoring, review };
 }
 
+function rectangularMountingPlateReview(extrusionReference = "thickness") {
+  return reviewData({
+    documentId: "rectangular-mounting-plate",
+    title: "RECTANGULAR MOUNTING PLATE",
+    requirements: [
+      ["req-part", "Part description", "RECTANGULAR MOUNTING PLATE", "RECTANGULAR MOUNTING PLATE"],
+      ["req-width", "Overall width", "100 mm", "dim(outer.width)=100 mm"],
+      ["req-height", "Overall height", "60 mm", "dim(outer.height)=60 mm"],
+      ["req-thickness", "Plate thickness", "3 mm", `dim(${extrusionReference})=3 mm`],
+      ["req-holes", "Through-hole pattern", "2 × Ø8 THRU", "face=unspecified; count=2; diameter=8; centers=[(-30,0),(30,0)]"],
+      ["req-material", "Material", "ALUMINUM 6061-T6", "ALUMINUM 6061-T6"],
+      ["req-finish", "Finish", "CLEAR ANODIZE", "CLEAR ANODIZE"],
+      ["req-quantity", "Quantity", "1", "1"],
+    ].map(([id, label, verbatim, normalized]) => ({
+      id, label, verbatim, normalized, confidence: "high", provenance: "Page 1", state: "confirmed",
+    })),
+  });
+}
+
 test("Factory Review MCP accepts only bounded drawing inputs", () => {
   assert.deepEqual(validateToolInput({ source: "01-source/drawings/sample.pdf", locale: "ja" }), { source: "01-source/drawings/sample.pdf", locale: "ja" });
   for (const source of ["../secret.pdf", "/etc/passwd", "C:\\secret.pdf", "source/../secret.pdf", "source/file.txt"]) {
@@ -381,6 +400,80 @@ test("Factory CAD writer deterministically compiles an accepted typed review", a
   ]);
   assert.equal(persisted.coverage.assertions.length, 5);
   assert.equal(persisted.manufacturing, undefined);
+});
+
+test("Factory CAD compiler accepts human plate thickness language and preserves canonical depth coverage", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "shinrai-factory-cad-human-plate-"));
+  const projects = join(root, "projects");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  for (const extrusionReference of ["thickness", "depth"]) {
+    const project = join(projects, `factory-human-plate-${extrusionReference}`);
+    await makeReadyProject(project, rectangularMountingPlateReview(extrusionReference));
+    const result = await writeCadRequest({ mode: "compile_accepted_review" }, {
+      cwd: project,
+      env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects },
+    });
+    const persisted = JSON.parse(readFileSync(join(project, ".factory", "cad-request.json"), "utf8"));
+    assert.equal(result.status, "cad_request_ready");
+    assert.deepEqual(persisted.sourceBinding.requirementIds, [
+      "req-part", "req-width", "req-height", "req-thickness",
+      "req-holes", "req-material", "req-finish", "req-quantity",
+    ]);
+    assert.deepEqual(persisted.geometry, {
+      kind: "sketch_extrude_v2",
+      depth: 3,
+      outer: { kind: "rectangle", width: 100, height: 60 },
+      holes: [
+        { id: "hole-01", x: -30, y: 0, diameter: 8 },
+        { id: "hole-02", x: 30, y: 0, diameter: 8 },
+      ],
+    });
+    const thicknessMapping = persisted.coverage.requirements.find((item) => item.requirementId === "req-thickness");
+    assert.deepEqual(thicknessMapping.geometryRefs, ["depth"]);
+    assert.deepEqual(
+      persisted.coverage.assertions.find((item) => item.requirementId === "req-thickness"),
+      { requirementId: "req-thickness", kind: "dimensions", values: [{ geometryRef: "depth", value: 3 }] },
+    );
+    assert.deepEqual(
+      persisted.coverage.assertions.find((item) => item.requirementId === "req-holes"),
+      {
+        requirementId: "req-holes", kind: "hole_pattern", face: "unspecified",
+        count: 2, diameter: 8, centers: [{ x: -30, y: 0 }, { x: 30, y: 0 }],
+      },
+    );
+    for (const requirementId of ["req-part", "req-material", "req-finish", "req-quantity"]) {
+      const mapping = persisted.coverage.requirements.find((item) => item.requirementId === requirementId);
+      assert.equal(mapping.disposition, "reference_only");
+      assert.deepEqual(mapping.geometryRefs, []);
+      assert.equal(mapping.sourceSemantic.geometryBinding, "non_geometric");
+    }
+  }
+});
+
+test("Factory CAD compiler rejects ambiguous rectangular plate depth aliases", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "shinrai-factory-cad-ambiguous-plate-depth-"));
+  const projects = join(root, "projects");
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  for (const [slug, depth] of [["identical", 3], ["conflicting", 4]]) {
+    const review = rectangularMountingPlateReview("thickness");
+    review.requirements.splice(4, 0, {
+      id: `req-depth-${slug}`,
+      label: "Extrusion depth",
+      verbatim: `${depth} mm`,
+      normalized: `dim(depth)=${depth} mm`,
+      confidence: "high",
+      provenance: "Page 1",
+      state: "confirmed",
+    });
+    const project = join(projects, `factory-ambiguous-plate-depth-${slug}`);
+    await makeReadyProject(project, review);
+    await assert.rejects(writeCadRequest({ mode: "compile_accepted_review" }, {
+      cwd: project,
+      env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects },
+    }), /must use exactly one of dim\(depth\) or dim\(thickness\)/u);
+  }
 });
 
 test("Factory CAD compiler treats identical typed dimensions as source corroboration and rejects conflicts", async (t) => {
