@@ -1,0 +1,227 @@
+diff --git a/apps/daemon/src/factory-project-preparation.ts b/apps/daemon/src/factory-project-preparation.ts
+index 29b62db8..ba3c299e 100644
+--- a/apps/daemon/src/factory-project-preparation.ts
++++ b/apps/daemon/src/factory-project-preparation.ts
+@@ -79,6 +79,9 @@ function assertInput(input: FactoryPromotedProjectInput): void {
+   if (!/^[a-f0-9]{64}$/u.test(input.promotionEvidenceSha256)) {
+     throw new Error('invalid promotion evidence SHA-256');
+   }
++  if (Buffer.byteLength(input.bodyText, 'utf8') > 64 * 1024) {
++    throw new Error('Factory operator request exceeds 64 KiB');
++  }
+   if (input.attachments.length === 0 || input.attachments.length > 32) {
+     throw new Error('a promoted project requires 1-32 attachments');
+   }
+@@ -137,6 +140,9 @@ export function buildFactoryPreparedProject(
+       id: input.promotionId,
+       evidenceSha256: input.promotionEvidenceSha256,
+     },
++    request: {
++      text: input.bodyText.trim() || '(No plain-text body)',
++    },
+     attachments: manifestAttachments,
+     gates: {
+       extraction: 'pending',
+@@ -168,19 +174,11 @@ export function buildFactoryPreparedProject(
+     '- 3D CAD and manufacturing exports remain blocked until confirmed structured geometry passes verification.',
+     '',
+   ].join('\n');
+-  const pendingPrompt = [
+-    'Prepare this promoted engineering intake for operator review.',
+-    'Read intake-summary.md and project-intake.json, then inspect every source attachment in numerical page order.',
+-    'Copy client, project, part, and material names verbatim from the evidence; never silently correct, translate, or expand them.',
+-    'Treat each page as potentially containing multiple parts or title blocks. Extract the email task, complete part list, dimensions, tolerances, hole patterns, bends, material, finish, quantities, conflicts, and missing decisions with page provenance.',
+-    'In the project chat, return a concise review brief headed Project understanding with the request, source inventory, parts, confirmed requirements, conflicts, missing decisions, and the exact next operator action.',
+-    'Create the editable non-manufacturing drawing-review checkpoint. Do not generate STEP or STL in this review run. After the review artifacts exist, the SHINRAI parametric CAD skill may author only the bounded CAD request; the separate browser-authenticated signer and deterministic executor own draft STEP and STL generation.',
+-  ].join(' ');
+   return {
+     projectId,
+     conversationId,
+     name,
+-    pendingPrompt,
++    pendingPrompt: '',
+     metadata: {
+       kind: 'factory-engineering',
+       factoryWorkflow: 'intake-review-cad',
+diff --git a/apps/daemon/src/server.ts b/apps/daemon/src/server.ts
+index 5ab6377e..aced23b9 100644
+--- a/apps/daemon/src/server.ts
++++ b/apps/daemon/src/server.ts
+@@ -3114,6 +3114,7 @@ export async function startServer({
+           updateProject(db, prepared.projectId, {
+             name: prepared.name,
+             skillId: FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++            pendingPrompt: null,
+             metadata: { ...(existingProject.metadata ?? {}), ...prepared.metadata },
+           });
+           return prepared;
+@@ -3136,7 +3137,7 @@ export async function startServer({
+             name: prepared.name,
+             skillId: FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
+             designSystemId: null,
+-            pendingPrompt: prepared.pendingPrompt,
++            pendingPrompt: null,
+             metadata: prepared.metadata,
+             customInstructions: null,
+             createdAt: now,
+diff --git a/apps/daemon/tests/factory-project-preparation.test.ts b/apps/daemon/tests/factory-project-preparation.test.ts
+index 560d3af7..e99eed19 100644
+--- a/apps/daemon/tests/factory-project-preparation.test.ts
++++ b/apps/daemon/tests/factory-project-preparation.test.ts
+@@ -47,11 +47,13 @@ describe('Factory project preparation', () => {
+       parametricCad: 'blocked',
+       manufacturingExport: 'blocked',
+     });
+-    expect(first.pendingPrompt).toContain('multiple parts or title blocks');
+-    expect(first.pendingPrompt).toContain('Copy client, project, part, and material names verbatim');
+-    expect(first.pendingPrompt).toContain('Do not generate STEP or STL in this review run');
+-    expect(first.pendingPrompt).toContain('separate browser-authenticated signer');
+-    expect(first.pendingPrompt).toContain('Project understanding');
++    expect(manifest.request).toEqual({
++      text: 'Please create STEP and DXF after confirming dimensions.',
++    });
++    expect(first.files[1]!.bytes.toString('utf8')).toContain(
++      'Please create STEP and DXF after confirming dimensions.',
++    );
++    expect(first.pendingPrompt).toBe('');
+     expect(first.metadata).toMatchObject({
+       factoryClientName: 'Example Client',
+       factoryProjectName: 'J-204',
+@@ -64,4 +66,17 @@ describe('Factory project preparation', () => {
+     input.attachments[0]!.bytes = Buffer.from('tampered');
+     expect(() => buildFactoryPreparedProject(input)).toThrow('attachment size mismatch');
+   });
++
++  it('bounds the operator request by UTF-8 bytes before serializing intake artifacts', () => {
++    const boundary = fixture();
++    boundary.bodyText = `${'a'.repeat((64 * 1024) - 3)}あ`;
++    expect(Buffer.byteLength(boundary.bodyText, 'utf8')).toBe(64 * 1024);
++    expect(buildFactoryPreparedProject(boundary).pendingPrompt).toBe('');
++
++    const oversized = fixture();
++    oversized.bodyText = `${boundary.bodyText}a`;
++    expect(() => buildFactoryPreparedProject(oversized)).toThrow(
++      'Factory operator request exceeds 64 KiB',
++    );
++  });
+ });
+diff --git a/apps/web/src/components/FactoryHomeView.tsx b/apps/web/src/components/FactoryHomeView.tsx
+index 40943487..de7a905f 100644
+--- a/apps/web/src/components/FactoryHomeView.tsx
++++ b/apps/web/src/components/FactoryHomeView.tsx
+@@ -203,7 +203,6 @@ export function FactoryHomeView({
+       if (!response.ok || !projectId || !conversationId) {
+         throw new Error(payload?.error || 'Factory corpus import failed');
+       }
+-      window.sessionStorage.setItem(`od:auto-send-first:${projectId}`, '1');
+       onOpenPreparedProject(
+         `/factory/projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(conversationId)}`,
+       );
+@@ -257,7 +256,6 @@ export function FactoryHomeView({
+         if (!response.ok || !projectId || !conversationId) {
+           throw new Error(payload?.error || 'Factory file intake failed');
+         }
+-        window.sessionStorage.setItem(`od:auto-send-first:${projectId}`, '1');
+         setPrompt('');
+         setFiles([]);
+         onOpenPreparedProject(
+diff --git a/apps/web/src/components/FactoryMailView.tsx b/apps/web/src/components/FactoryMailView.tsx
+index 05a1f3eb..32b1f974 100644
+--- a/apps/web/src/components/FactoryMailView.tsx
++++ b/apps/web/src/components/FactoryMailView.tsx
+@@ -399,11 +399,6 @@ export function FactoryMailView({ active }: Props) {
+       `/api/factory/mail/messages/${encodeURIComponent(messageId)}/workspace-project`,
+       { method: 'POST' },
+     ));
+-    try {
+-      window.sessionStorage.setItem(`od:auto-send-first:${payload.workspaceProject.id}`, '1');
+-    } catch {
+-      // The prepared project and prompt remain available when storage is disabled.
+-    }
+     openWorkspaceProject(payload.workspaceProject);
+   };
+ 
+@@ -482,11 +477,6 @@ export function FactoryMailView({ active }: Props) {
+           }),
+         }));
+         if (promoted.workspaceProject) {
+-          try {
+-            window.sessionStorage.setItem(`od:auto-send-first:${promoted.workspaceProject.id}`, '1');
+-          } catch {
+-            // The project is still durable and can be opened from the filed message.
+-          }
+           openWorkspaceProject(promoted.workspaceProject);
+           return;
+         }
+diff --git a/apps/web/src/components/ProjectView.tsx b/apps/web/src/components/ProjectView.tsx
+index ec5b1847..16621aef 100644
+--- a/apps/web/src/components/ProjectView.tsx
++++ b/apps/web/src/components/ProjectView.tsx
+@@ -7470,7 +7470,25 @@ export function ProjectView({
+     void handleSend(prompt, [], [], { skillIds: ['shinrai-parametric-cad'] });
+   }, [handleSend, locale, onProjectChange, project]);
+ 
++  const factoryDrawingReviewInFlightRef = useRef(false);
++  const factoryDrawingReviewSawBusyRef = useRef(false);
++  useEffect(() => {
++    if (!factoryDrawingReviewInFlightRef.current) {
++      factoryDrawingReviewSawBusyRef.current = false;
++      return;
++    }
++    if (currentConversationBusy) {
++      factoryDrawingReviewSawBusyRef.current = true;
++      return;
++    }
++    if (factoryDrawingReviewSawBusyRef.current) {
++      factoryDrawingReviewInFlightRef.current = false;
++      factoryDrawingReviewSawBusyRef.current = false;
++    }
++  }, [currentConversationBusy]);
+   const handlePrepareDrawingReview = useCallback(() => {
++    if (currentConversationBusy || factoryDrawingReviewInFlightRef.current) return;
++    factoryDrawingReviewInFlightRef.current = true;
+     setWorkspaceFocused(false);
+     if (project.skillId !== 'shinrai-drawing-reconstruction') {
+       onProjectChange({ ...project, skillId: 'shinrai-drawing-reconstruction' });
+@@ -7478,8 +7496,17 @@ export function ProjectView({
+     const prompt = locale === 'ja'
+       ? 'このFactoryプロジェクトの図面を全ページ順番に確認し、編集可能な非製造レビューとして再構築してください。宣言済みのShinrai図面再構築スキルを使い、project-intake.json と 01-source の資料だけを根拠に、.factory/evidence-ledger.md、.factory/review-data.json、*-drawing-review.html を完成させてください。見えない寸法や工学的判断は推測せず、未解決事項として明示してください。'
+       : 'Review every drawing page in order and reconstruct this Factory project as an editable, evidence-linked, non-manufacturing review. Use the declared Shinrai drawing reconstruction skill and only project-intake.json plus the 01-source material as evidence. Complete .factory/evidence-ledger.md, .factory/review-data.json, and *-drawing-review.html. Do not guess invisible dimensions or engineering decisions; record them as unresolved.';
+-    void handleSend(prompt, [], [], { skillIds: ['shinrai-drawing-reconstruction'] });
+-  }, [handleSend, locale, onProjectChange, project]);
++    void handleSend(prompt, [], [], { skillIds: ['shinrai-drawing-reconstruction'] })
++      .then((started) => {
++        if (started) return;
++        factoryDrawingReviewInFlightRef.current = false;
++        factoryDrawingReviewSawBusyRef.current = false;
++      })
++      .catch(() => {
++        factoryDrawingReviewInFlightRef.current = false;
++        factoryDrawingReviewSawBusyRef.current = false;
++      });
++  }, [currentConversationBusy, handleSend, locale, onProjectChange, project]);
+ 
+   const handleReturnToFactoryIntake = useCallback(() => {
+     navigate({ kind: 'home', view: 'home' });
+diff --git a/apps/web/tests/components/FactoryHomeView.test.tsx b/apps/web/tests/components/FactoryHomeView.test.tsx
+index 5dc10051..d6912140 100644
+--- a/apps/web/tests/components/FactoryHomeView.test.tsx
++++ b/apps/web/tests/components/FactoryHomeView.test.tsx
+@@ -95,7 +95,7 @@ describe('FactoryHomeView', () => {
+     expect(onOpenPreparedProject).toHaveBeenCalledWith(
+       '/factory/projects/factory-corpus-project/conversations/factory-corpus-conversation',
+     );
+-    expect(window.sessionStorage.getItem('od:auto-send-first:factory-corpus-project')).toBe('1');
++    expect(window.sessionStorage.getItem('od:auto-send-first:factory-corpus-project')).toBeNull();
+     expect(onSubmit).not.toHaveBeenCalled();
+   });
+ 
+@@ -126,7 +126,7 @@ describe('FactoryHomeView', () => {
+     expect(form.get('request')).toBe('Extract every dimension and ask me about conflicts.');
+     expect(form.getAll('files')).toEqual([source]);
+     expect(onSubmit).not.toHaveBeenCalled();
+-    expect(window.sessionStorage.getItem('od:auto-send-first:factory-upload-project')).toBe('1');
++    expect(window.sessionStorage.getItem('od:auto-send-first:factory-upload-project')).toBeNull();
+     expect(onOpenPreparedProject).toHaveBeenCalledWith(
+       '/factory/projects/factory-upload-project/conversations/factory-upload-conversation',
+     );

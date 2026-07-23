@@ -1,0 +1,43 @@
+diff --git a/apps/web/src/components/FactoryProjectStages.tsx b/apps/web/src/components/FactoryProjectStages.tsx
+index 9458c6f..6785e19 100644
+--- a/apps/web/src/components/FactoryProjectStages.tsx
++++ b/apps/web/src/components/FactoryProjectStages.tsx
+@@ -100,7 +100,14 @@ export function FactoryProjectStages({
+   const currentCadStep = cadVerificationCurrent ? cadStep : null;
+   const currentCad = cadVerificationCurrent ? cad : null;
+   const sourceReady = Boolean(source && intakeManifest);
+-  const reviewArtifactPresent = Boolean(sourceReady && reviewHtml && reviewData && evidenceLedger);
++  // Hidden Factory evidence files are intentionally omitted from the browser's
++  // file list. A validated same-project review snapshot may therefore restore
++  // only this UI action; the server still owns review acceptance and CAD gates.
++  const reviewArtifactPresent = Boolean(
++    sourceReady
++    && reviewHtml
++    && ((reviewData && evidenceLedger) || reviewSnapshot),
++  );
+   // Only the server's semantic challenge can complete review/CAD stages.
+   // File names remain navigation targets, never readiness evidence.
+   const cadRequestPresent = Boolean(cadChallenge);
+diff --git a/apps/web/tests/components/FactoryProjectStages.test.tsx b/apps/web/tests/components/FactoryProjectStages.test.tsx
+index dd76f10..3f882ab 100644
+--- a/apps/web/tests/components/FactoryProjectStages.test.tsx
++++ b/apps/web/tests/components/FactoryProjectStages.test.tsx
+@@ -228,7 +228,7 @@ describe('FactoryProjectStages', () => {
+     expect(screen.getByRole('button', { name: '4. CAD result: Non-manufacturing draft' })).toBeDisabled();
+   });
+ 
+-  it('accepts an issue-free review without a note and continues directly to CAD preparation', async () => {
++  it('accepts an authoritative issue-free review when hidden evidence files are not client-visible', async () => {
+     const fetchMock = vi.fn().mockImplementation(async (input: string | URL | Request, init?: RequestInit) => {
+       const target = String(input);
+       if (target.endsWith('/challenge')) {
+@@ -260,7 +260,8 @@ describe('FactoryProjectStages', () => {
+     });
+     vi.stubGlobal('fetch', fetchMock);
+     const onGenerated = vi.fn(async () => undefined);
+-    const { onPrepareCadRequest } = renderStages({ onGenerated });
++    const clientVisibleFiles = files.filter((file) => !file.path.startsWith('.factory/'));
++    const { onPrepareCadRequest } = renderStages({ files: clientVisibleFiles, onGenerated });
+     fireEvent.click(await screen.findByRole('button', { name: 'Looks correct — continue to CAD' }));
+     await waitFor(() => expect(onPrepareCadRequest).toHaveBeenCalledOnce());
+     expect(onGenerated).toHaveBeenCalledOnce();

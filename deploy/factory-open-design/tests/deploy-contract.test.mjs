@@ -132,6 +132,14 @@ const reviewRoutingTerminalCheckpointPatch = readFileSync(
   join(repoRoot, "deploy", "factory-open-design", "patches", "0052-factory-review-routing-and-terminal-checkpoint.patch"),
   "utf8",
 );
+const reviewSnapshotAcceptanceUiPatch = readFileSync(
+  join(repoRoot, "deploy", "factory-open-design", "patches", "0053-factory-review-snapshot-acceptance-ui.patch"),
+  "utf8",
+);
+const singleReviewWriterPatch = readFileSync(
+  join(repoRoot, "deploy", "factory-open-design", "patches", "0054-factory-single-review-writer.patch"),
+  "utf8",
+);
 const textToCadProvenance = JSON.parse(readFileSync(
   join(repoRoot, "deploy", "factory-open-design", "cad-executor", "vendor", "text-to-cad-0.3.9", "PROVENANCE.json"),
   "utf8",
@@ -230,6 +238,8 @@ const editionPatches = [
   "0050-factory-cad-definition-and-skill-routing.patch",
   "0051-factory-trusted-review-completion.patch",
   "0052-factory-review-routing-and-terminal-checkpoint.patch",
+  "0053-factory-review-snapshot-acceptance-ui.patch",
+  "0054-factory-single-review-writer.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -737,6 +747,8 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0050-factory-cad-definition-and-skill-routing\.patch/u);
   assert.match(deployScript, /0051-factory-trusted-review-completion\.patch/u);
   assert.match(deployScript, /0052-factory-review-routing-and-terminal-checkpoint\.patch/u);
+  assert.match(deployScript, /0053-factory-review-snapshot-acceptance-ui\.patch/u);
+  assert.match(deployScript, /0054-factory-single-review-writer\.patch/u);
   assert.match(cadCompletionIntentPatch, /currentTurnPrompt \?\? ''/u);
   assert.match(humanAssistantJourneyPatch, /value\.decision === 'accept_unchanged'/u);
   assert.match(humanAssistantJourneyPatch, /FACTORY_REVIEW_NEEDS_RESOLUTION/u);
@@ -755,6 +767,36 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   );
   assert.match(reviewRoutingTerminalCheckpointPatch, /factoryTerminalCheckpointFailureCode/u);
   assert.match(reviewRoutingTerminalCheckpointPatch, /run\.errorCode = checkpointFailureCode/u);
+  assert.match(
+    reviewSnapshotAcceptanceUiPatch,
+    /\(\(reviewData && evidenceLedger\) \|\| reviewSnapshot\)/u,
+  );
+  assert.match(reviewSnapshotAcceptanceUiPatch, /server still owns review acceptance and CAD gates/u);
+  assert.match(reviewSnapshotAcceptanceUiPatch, /hidden evidence files are not client-visible/u);
+  assert.equal((
+    singleReviewWriterPatch.match(/^-.*window\.sessionStorage\.setItem\(`od:auto-send-first/gmu) ?? []
+  ).length, 4);
+  assert.doesNotMatch(
+    singleReviewWriterPatch,
+    /^\+.*window\.sessionStorage\.setItem\(`od:auto-send-first/gmu,
+  );
+  assert.equal((singleReviewWriterPatch.match(/^\+\s+pendingPrompt: null,/gmu) ?? []).length, 2);
+  assert.match(singleReviewWriterPatch, /^\+\s+pendingPrompt: '',$/mu);
+  assert.match(singleReviewWriterPatch, /^\+\s+request: \{$/mu);
+  assert.match(singleReviewWriterPatch, /Buffer\.byteLength\(input\.bodyText, 'utf8'\) > 64 \* 1024/u);
+  assert.match(singleReviewWriterPatch, /bounds the operator request by UTF-8 bytes/u);
+  assert.match(
+    singleReviewWriterPatch,
+    /currentConversationBusy \|\| factoryDrawingReviewInFlightRef\.current/u,
+  );
+  assert.match(singleReviewWriterPatch, /factoryDrawingReviewInFlightRef\.current = true/u);
+  assert.match(singleReviewWriterPatch, /factoryDrawingReviewSawBusyRef\.current = true/u);
+  assert.match(singleReviewWriterPatch, /if \(factoryDrawingReviewSawBusyRef\.current\)/u);
+  assert.match(singleReviewWriterPatch, /\.then\(\(started\) => \{/u);
+  assert.match(singleReviewWriterPatch, /if \(started\) return/u);
+  assert.match(singleReviewWriterPatch, /\.catch\(\(\) => \{/u);
+  assert.match(singleReviewWriterPatch, /factoryDrawingReviewInFlightRef\.current = false/u);
+  assert.doesNotMatch(singleReviewWriterPatch, /\.finally\(\(\) => \{/u);
   assert.match(trustedReviewCompletionPatch, /drainExitedChildProcessGroup/u);
   assert.match(deployScript, /Prepare 3D CAD request/u);
   assert.match(deployScript, /Drawing to source-verified 3D CAD/u);
@@ -1169,7 +1211,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch", "0028-factory-human-readable-mcp-cards.patch", "0029-factory-prose-mcp-name-redaction.patch", "0030-factory-markdown-mcp-name-redaction.patch", "0031-factory-product-tool-language.patch", "0032-factory-display-only-error-preservation.patch", "0033-factory-thinking-product-language.patch", "0034-factory-readable-generic-tool-errors.patch", "0035-factory-shinrai-build-icon-path.patch", "0036-factory-suppress-duplicate-run-failure-prose.patch", "0037-factory-acp-shell-sigterm-success.patch", "0038-factory-human-cad-completion.patch", "0039-factory-verified-pass-only.patch", "0040-factory-continuation-status-boundary.patch", "0041-factory-cad-request-artifact-binding.patch", "0042-factory-interactive-cad-viewer.patch", "0043-factory-bilingual-agent-spacing.patch", "0044-factory-visible-text-to-cad-workspace.patch", "0045-factory-guided-cad-pipeline.patch", "0046-factory-semantic-cad-gate.patch", "0047-factory-checkpoint-precedence.patch", "0048-factory-cad-completion-intent.patch", "0049-factory-human-assistant-journey.patch", "0050-factory-cad-definition-and-skill-routing.patch", "0051-factory-trusted-review-completion.patch", "0052-factory-review-routing-and-terminal-checkpoint.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch", "0028-factory-human-readable-mcp-cards.patch", "0029-factory-prose-mcp-name-redaction.patch", "0030-factory-markdown-mcp-name-redaction.patch", "0031-factory-product-tool-language.patch", "0032-factory-display-only-error-preservation.patch", "0033-factory-thinking-product-language.patch", "0034-factory-readable-generic-tool-errors.patch", "0035-factory-shinrai-build-icon-path.patch", "0036-factory-suppress-duplicate-run-failure-prose.patch", "0037-factory-acp-shell-sigterm-success.patch", "0038-factory-human-cad-completion.patch", "0039-factory-verified-pass-only.patch", "0040-factory-continuation-status-boundary.patch", "0041-factory-cad-request-artifact-binding.patch", "0042-factory-interactive-cad-viewer.patch", "0043-factory-bilingual-agent-spacing.patch", "0044-factory-visible-text-to-cad-workspace.patch", "0045-factory-guided-cad-pipeline.patch", "0046-factory-semantic-cad-gate.patch", "0047-factory-checkpoint-precedence.patch", "0048-factory-cad-completion-intent.patch", "0049-factory-human-assistant-journey.patch", "0050-factory-cad-definition-and-skill-routing.patch", "0051-factory-trusted-review-completion.patch", "0052-factory-review-routing-and-terminal-checkpoint.patch", "0053-factory-review-snapshot-acceptance-ui.patch", "0054-factory-single-review-writer.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(
