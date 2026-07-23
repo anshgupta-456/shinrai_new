@@ -1,0 +1,220 @@
+Alpine Ski House
+Annual Financial Statement
+Fiscal Year 2023 - Q2
+
+CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Table of Contents
+
+1. Executive Summary
+2. Financial Highlights
+3. Revenue Analysis
+4. Sales by Region
+5. Product Segment Performance
+6. Operating Expenses
+7. Balance Sheet Summary
+8. Cash Flow Statement
+9. Capital Expenditure
+10. Customer and Pipeline Metrics
+11. Risk Factors
+12. Management Commentary
+Executive Summary
+
+Consolidated revenue was 1,304.7 million USD for Q2 FY2023. Gross margin reached 39.6% and net
+income was 207.4 million. Headcount: 4,530 employees.
+
+Management noted stable enterprise renewals, disciplined operating expense, and continued
+investment in document automation and on-premises AI infrastructure.
+
+Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
+geography exceeding forty percent of consolidated revenue during the period.
+Financial Highlights (USD millions)
+
+Line Item           Q2       Prior Year
+------------------  -------  ----------
+Net Revenue         1,304.7  1,187.3   
+Cost of Revenue     788.3    733.1     
+Gross Profit        516.4    459.6     
+Operating Expenses  193.9    184.2     
+EBITDA              322.5    283.8     
+Net Income          207.4    178.4     
+Quarterly Revenue Trend
+
+Q1-Q4 revenue indices (normalized): Q1=98, Q2=110, Q3=120, Q4=105. Peak quarter revenue
+estimate: 1,409.1 million.
+
+Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
+remained the softest quarter due to calendar-year procurement delays.
+Sales by Region
+
+Region    Revenue  YoY %  Share
+--------  -------  -----  -----
+Americas  379.3    7.1%   29.1%
+EMEA      335.1    10.2%  25.7%
+APAC      295.7    9.4%   22.7%
+Japan     294.7    5.7%   22.6%
+Revenue Mix by Segment
+
+Enterprise: 26.7% of segment revenue.
+
+Mid-Market: 27.9% of segment revenue.
+
+Public Sector: 23.7% of segment revenue.
+
+Partner: 21.7% of segment revenue.
+Product Line Performance
+
+Product        Units  Revenue  GM%  
+-------------  -----  -------  -----
+Enterprise     4,984  76.6     44.9%
+Mid-Market     1,402  53.2     49.7%
+Public Sector  8,703  207.8    39.3%
+Partner        6,529  178.5    45.3%
+Operating Expense Detail
+
+Category             Amount  % Rev
+-------------------  ------  -----
+Sales and Marketing  73.7    5.6% 
+R and D              52.3    4.0% 
+G and A              67.8    5.2% 
+Total OpEx           193.9   14.9%
+Balance Sheet Summary
+
+Line            USD mm 
+--------------  -------
+Cash            429.3  
+Receivables     524.7  
+Inventory       333.9  
+PP and E net    739.3  
+Total Assets    2,385.0
+Long-term Debt  667.8  
+Total Equity    1,001.7
+Cash Flow Statement
+
+Activity              USD mm
+--------------------  ------
+Cash from Operations  229.4 
+Capital Expenditures  -173.5
+Financing Cash Flow   -44.9 
+Net Change in Cash    10.9  
+
+Capex for the period: 173.5 million.
+Management Commentary and Risk Factors
+
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 34.0% of TTM
+revenue. Sales added 54 quota-carrying reps in Q2.
+
+Pipeline coverage ratio: Q+1=2.9x, Q+2=2.9x, Q+3=3.0x, Q+4=3.3x.
+Executive Summary
+
+Consolidated revenue was 1,304.7 million USD for Q2 FY2023. Gross margin reached 39.6% and net
+income was 207.4 million. Headcount: 4,530 employees.
+
+Management noted stable enterprise renewals, disciplined operating expense, and continued
+investment in document automation and on-premises AI infrastructure.
+
+Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
+geography exceeding forty percent of consolidated revenue during the period.
+Financial Highlights (USD millions)
+
+Line Item           Q2       Prior Year
+------------------  -------  ----------
+Net Revenue         1,304.7  1,187.3   
+Cost of Revenue     788.3    733.1     
+Gross Profit        516.4    459.6     
+Operating Expenses  193.9    184.2     
+EBITDA              322.5    283.8     
+Net Income          207.4    178.4     
+Quarterly Revenue Trend
+
+Q1-Q4 revenue indices (normalized): Q1=94, Q2=89, Q3=92, Q4=108. Peak quarter revenue estimate:
+1,409.1 million.
+
+Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
+remained the softest quarter due to calendar-year procurement delays.
+Sales by Region
+
+Region    Revenue  YoY %  Share
+--------  -------  -----  -----
+Americas  346.3    0.1%   26.5%
+EMEA      275.9    5.1%   21.1%
+APAC      349.9    3.5%   26.8%
+Japan     332.7    2.2%   25.5%
+Revenue Mix by Segment
+
+Enterprise: 32.6% of segment revenue.
+
+Mid-Market: 14.5% of segment revenue.
+
+Public Sector: 24.2% of segment revenue.
+
+Partner: 28.7% of segment revenue.
+Product Line Performance
+
+Product        Units  Revenue  GM%  
+-------------  -----  -------  -----
+Enterprise     7,484  339.0    51.0%
+Mid-Market     2,466  124.5    54.1%
+Public Sector  6,502  429.9    49.7%
+Partner        5,681  317.3    37.3%
+Operating Expense Detail
+
+Category             Amount  % Rev
+-------------------  ------  -----
+Sales and Marketing  73.7    5.6% 
+R and D              52.3    4.0% 
+G and A              67.8    5.2% 
+Total OpEx           193.9   14.9%
+Balance Sheet Summary
+
+Line            USD mm 
+--------------  -------
+Cash            486.4  
+Receivables     594.5  
+Inventory       378.3  
+PP and E net    837.6  
+Total Assets    2,702.1
+Long-term Debt  756.6  
+Total Equity    1,134.9
+Cash Flow Statement
+
+Activity              USD mm
+--------------------  ------
+Cash from Operations  276.2 
+Capital Expenditures  -173.5
+Financing Cash Flow   -94.9 
+Net Change in Cash    7.9   
+
+Capex for the period: 173.5 million.
+Management Commentary and Risk Factors
+
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 36.5% of TTM
+revenue. Sales added 42 quota-carrying reps in Q2.
+
+Pipeline coverage ratio: Q+1=1.8x, Q+2=2.6x, Q+3=2.2x, Q+4=3.1x.
+Executive Summary
+
+Consolidated revenue was 1,304.7 million USD for Q2 FY2023. Gross margin reached 39.6% and net
+income was 207.4 million. Headcount: 4,530 employees.
+
+Management noted stable enterprise renewals, disciplined operating expense, and continued
+investment in document automation and on-premises AI infrastructure.
+
+Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
+geography exceeding forty percent of consolidated revenue during the period.
+Financial Highlights (USD millions)
+
+Line Item           Q2       Prior Year
+------------------  -------  ----------
+Net Revenue         1,304.7  1,187.3   
+Cost of Revenue     788.3    733.1     
+Gross Profit        516.4    459.6     
+Operating Expenses  193.9    184.2     
+EBITDA              322.5    283.8     
+Net Income          207.4    178.4     
+Quarterly Revenue Trend
+
+Q1-Q4 revenue indices (normalized): Q1=87, Q2=99, Q3=111, Q4=107. Peak quarter revenue estimate:
+1,409.1 million.
+
+Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
+remained the softest quarter due to calendar-year procurement delays.

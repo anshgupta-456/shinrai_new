@@ -1,0 +1,510 @@
+2026-07-23 15:02:32,650 [INFO] make_text_reports: building text-report corpus → D:\Ansh Gupta\downloads\SHINRAI\evaluation\datasets\text_reports\documents
+2026-07-23 15:03:36,831 [INFO] make_text_reports: building text-report corpus → D:\Ansh Gupta\downloads\SHINRAI\evaluation\datasets\text_reports\documents
+2026-07-23 15:04:38,723 [INFO] make_text_reports: building text-report corpus → D:\Ansh Gupta\downloads\SHINRAI\evaluation\datasets\text_reports\documents
+2026-07-23 15:04:38,825 [INFO] make_text_reports:   built text_report_001 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:38,924 [INFO] make_text_reports:   built text_report_002 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:39,021 [INFO] make_text_reports:   built text_report_003 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:39,124 [INFO] make_text_reports:   built text_report_004 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:39,221 [INFO] make_text_reports:   built text_report_005 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:39,318 [INFO] make_text_reports:   built text_report_006 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:39,414 [INFO] make_text_reports:   built text_report_007 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:39,511 [INFO] make_text_reports:   built text_report_008 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:39,625 [INFO] make_text_reports:   built text_report_009 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:39,727 [INFO] make_text_reports:   built text_report_010 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:39,831 [INFO] make_text_reports:   built text_report_011 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:39,970 [INFO] make_text_reports:   built text_report_012 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:40,117 [INFO] make_text_reports:   built text_report_013 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:40,264 [INFO] make_text_reports:   built text_report_014 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:40,393 [INFO] make_text_reports:   built text_report_015 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:40,498 [INFO] make_text_reports:   built text_report_016 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:40,603 [INFO] make_text_reports:   built text_report_017 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:40,705 [INFO] make_text_reports:   built text_report_018 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:40,808 [INFO] make_text_reports:   built text_report_019 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:40,924 [INFO] make_text_reports:   built text_report_020 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:41,032 [INFO] make_text_reports:   built text_report_021 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:41,141 [INFO] make_text_reports:   built text_report_022 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:41,248 [INFO] make_text_reports:   built text_report_023 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:41,356 [INFO] make_text_reports:   built text_report_024 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:41,463 [INFO] make_text_reports:   built text_report_025 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:41,566 [INFO] make_text_reports:   built text_report_026 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:41,661 [INFO] make_text_reports:   built text_report_027 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:41,762 [INFO] make_text_reports:   built text_report_028 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:41,860 [INFO] make_text_reports:   built text_report_029 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:41,961 [INFO] make_text_reports:   built text_report_030 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:42,058 [INFO] make_text_reports:   built text_report_031 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:42,163 [INFO] make_text_reports:   built text_report_032 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:42,261 [INFO] make_text_reports:   built text_report_033 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:42,361 [INFO] make_text_reports:   built text_report_034 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:42,462 [INFO] make_text_reports:   built text_report_035 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:42,564 [INFO] make_text_reports:   built text_report_036 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:42,668 [INFO] make_text_reports:   built text_report_037 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:42,779 [INFO] make_text_reports:   built text_report_038 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:42,884 [INFO] make_text_reports:   built text_report_039 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:43,011 [INFO] make_text_reports:   built text_report_040 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:43,134 [INFO] make_text_reports:   built text_report_041 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:43,235 [INFO] make_text_reports:   built text_report_042 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:43,336 [INFO] make_text_reports:   built text_report_043 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:43,448 [INFO] make_text_reports:   built text_report_044 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:43,552 [INFO] make_text_reports:   built text_report_045 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:43,651 [INFO] make_text_reports:   built text_report_046 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:43,755 [INFO] make_text_reports:   built text_report_047 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:43,855 [INFO] make_text_reports:   built text_report_048 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:43,956 [INFO] make_text_reports:   built text_report_049 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:44,052 [INFO] make_text_reports:   built text_report_050 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:44,155 [INFO] make_text_reports:   built text_report_051 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:44,252 [INFO] make_text_reports:   built text_report_052 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:44,350 [INFO] make_text_reports:   built text_report_053 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:44,457 [INFO] make_text_reports:   built text_report_054 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:44,558 [INFO] make_text_reports:   built text_report_055 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:44,655 [INFO] make_text_reports:   built text_report_056 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:44,761 [INFO] make_text_reports:   built text_report_057 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:44,863 [INFO] make_text_reports:   built text_report_058 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:44,961 [INFO] make_text_reports:   built text_report_059 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:45,061 [INFO] make_text_reports:   built text_report_060 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:45,185 [INFO] make_text_reports:   built text_report_061 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:45,296 [INFO] make_text_reports:   built text_report_062 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:45,396 [INFO] make_text_reports:   built text_report_063 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:45,494 [INFO] make_text_reports:   built text_report_064 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:45,595 [INFO] make_text_reports:   built text_report_065 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:45,700 [INFO] make_text_reports:   built text_report_066 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:45,801 [INFO] make_text_reports:   built text_report_067 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:45,905 [INFO] make_text_reports:   built text_report_068 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:46,004 [INFO] make_text_reports:   built text_report_069 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:46,101 [INFO] make_text_reports:   built text_report_070 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:46,199 [INFO] make_text_reports:   built text_report_071 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:46,308 [INFO] make_text_reports:   built text_report_072 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:46,421 [INFO] make_text_reports:   built text_report_073 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:46,519 [INFO] make_text_reports:   built text_report_074 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:46,615 [INFO] make_text_reports:   built text_report_075 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:46,713 [INFO] make_text_reports:   built text_report_076 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:46,819 [INFO] make_text_reports:   built text_report_077 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:46,920 [INFO] make_text_reports:   built text_report_078 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:47,022 [INFO] make_text_reports:   built text_report_079 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:47,123 [INFO] make_text_reports:   built text_report_080 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:47,232 [INFO] make_text_reports:   built text_report_081 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:47,342 [INFO] make_text_reports:   built text_report_082 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:47,454 [INFO] make_text_reports:   built text_report_083 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:47,568 [INFO] make_text_reports:   built text_report_084 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:47,686 [INFO] make_text_reports:   built text_report_085 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:47,796 [INFO] make_text_reports:   built text_report_086 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:47,898 [INFO] make_text_reports:   built text_report_087 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:47,999 [INFO] make_text_reports:   built text_report_088 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:48,098 [INFO] make_text_reports:   built text_report_089 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:48,197 [INFO] make_text_reports:   built text_report_090 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:48,299 [INFO] make_text_reports:   built text_report_091 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:48,395 [INFO] make_text_reports:   built text_report_092 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:48,493 [INFO] make_text_reports:   built text_report_093 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:48,590 [INFO] make_text_reports:   built text_report_094 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:48,688 [INFO] make_text_reports:   built text_report_095 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:48,785 [INFO] make_text_reports:   built text_report_096 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:48,881 [INFO] make_text_reports:   built text_report_097 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:48,979 [INFO] make_text_reports:   built text_report_098 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:49,079 [INFO] make_text_reports:   built text_report_099 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:49,180 [INFO] make_text_reports:   built text_report_100 — 25-page text PDF (0.02 MB)
+2026-07-23 15:04:49,181 [INFO] make_text_reports: text-report corpus ready: 100 document(s)
+2026-07-23 15:07:41,557 [INFO] make_text_reports: building text-report corpus → D:\Ansh Gupta\downloads\SHINRAI\evaluation\datasets\text_reports\documents
+2026-07-23 15:07:41,609 [INFO] make_text_reports:   built text_report_001 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:41,658 [INFO] make_text_reports:   built text_report_002 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:41,706 [INFO] make_text_reports:   built text_report_003 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:41,751 [INFO] make_text_reports:   built text_report_004 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:41,799 [INFO] make_text_reports:   built text_report_005 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:41,854 [INFO] make_text_reports:   built text_report_006 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:41,906 [INFO] make_text_reports:   built text_report_007 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:41,963 [INFO] make_text_reports:   built text_report_008 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,008 [INFO] make_text_reports:   built text_report_009 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:42,053 [INFO] make_text_reports:   built text_report_010 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,104 [INFO] make_text_reports:   built text_report_011 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,145 [INFO] make_text_reports:   built text_report_012 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,190 [INFO] make_text_reports:   built text_report_013 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,237 [INFO] make_text_reports:   built text_report_014 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,279 [INFO] make_text_reports:   built text_report_015 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:42,324 [INFO] make_text_reports:   built text_report_016 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:42,372 [INFO] make_text_reports:   built text_report_017 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,415 [INFO] make_text_reports:   built text_report_018 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:42,457 [INFO] make_text_reports:   built text_report_019 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,499 [INFO] make_text_reports:   built text_report_020 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,541 [INFO] make_text_reports:   built text_report_021 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:42,583 [INFO] make_text_reports:   built text_report_022 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,626 [INFO] make_text_reports:   built text_report_023 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,669 [INFO] make_text_reports:   built text_report_024 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,711 [INFO] make_text_reports:   built text_report_025 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,752 [INFO] make_text_reports:   built text_report_026 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,796 [INFO] make_text_reports:   built text_report_027 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:42,838 [INFO] make_text_reports:   built text_report_028 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,882 [INFO] make_text_reports:   built text_report_029 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,927 [INFO] make_text_reports:   built text_report_030 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:42,969 [INFO] make_text_reports:   built text_report_031 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,013 [INFO] make_text_reports:   built text_report_032 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,054 [INFO] make_text_reports:   built text_report_033 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:43,097 [INFO] make_text_reports:   built text_report_034 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,138 [INFO] make_text_reports:   built text_report_035 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,181 [INFO] make_text_reports:   built text_report_036 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:43,223 [INFO] make_text_reports:   built text_report_037 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,268 [INFO] make_text_reports:   built text_report_038 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:43,314 [INFO] make_text_reports:   built text_report_039 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,357 [INFO] make_text_reports:   built text_report_040 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,400 [INFO] make_text_reports:   built text_report_041 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,444 [INFO] make_text_reports:   built text_report_042 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,487 [INFO] make_text_reports:   built text_report_043 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,531 [INFO] make_text_reports:   built text_report_044 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,577 [INFO] make_text_reports:   built text_report_045 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:43,618 [INFO] make_text_reports:   built text_report_046 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,660 [INFO] make_text_reports:   built text_report_047 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,701 [INFO] make_text_reports:   built text_report_048 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,745 [INFO] make_text_reports:   built text_report_049 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,787 [INFO] make_text_reports:   built text_report_050 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,834 [INFO] make_text_reports:   built text_report_051 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:43,876 [INFO] make_text_reports:   built text_report_052 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:43,918 [INFO] make_text_reports:   built text_report_053 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:43,960 [INFO] make_text_reports:   built text_report_054 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:44,003 [INFO] make_text_reports:   built text_report_055 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:44,045 [INFO] make_text_reports:   built text_report_056 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:44,087 [INFO] make_text_reports:   built text_report_057 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:44,130 [INFO] make_text_reports:   built text_report_058 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:44,173 [INFO] make_text_reports:   built text_report_059 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:44,221 [INFO] make_text_reports:   built text_report_060 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:44,270 [INFO] make_text_reports:   built text_report_061 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:44,321 [INFO] make_text_reports:   built text_report_062 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:44,372 [INFO] make_text_reports:   built text_report_063 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:44,424 [INFO] make_text_reports:   built text_report_064 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:44,480 [INFO] make_text_reports:   built text_report_065 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:44,539 [INFO] make_text_reports:   built text_report_066 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:44,595 [INFO] make_text_reports:   built text_report_067 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:44,671 [INFO] make_text_reports:   built text_report_068 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:44,722 [INFO] make_text_reports:   built text_report_069 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:44,771 [INFO] make_text_reports:   built text_report_070 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:44,818 [INFO] make_text_reports:   built text_report_071 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:44,868 [INFO] make_text_reports:   built text_report_072 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:44,912 [INFO] make_text_reports:   built text_report_073 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:44,962 [INFO] make_text_reports:   built text_report_074 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:45,006 [INFO] make_text_reports:   built text_report_075 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:45,049 [INFO] make_text_reports:   built text_report_076 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:45,092 [INFO] make_text_reports:   built text_report_077 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:45,134 [INFO] make_text_reports:   built text_report_078 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:45,178 [INFO] make_text_reports:   built text_report_079 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:45,222 [INFO] make_text_reports:   built text_report_080 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:45,268 [INFO] make_text_reports:   built text_report_081 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:45,317 [INFO] make_text_reports:   built text_report_082 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:45,372 [INFO] make_text_reports:   built text_report_083 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:45,432 [INFO] make_text_reports:   built text_report_084 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:45,515 [INFO] make_text_reports:   built text_report_085 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:45,598 [INFO] make_text_reports:   built text_report_086 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:45,643 [INFO] make_text_reports:   built text_report_087 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:45,687 [INFO] make_text_reports:   built text_report_088 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:45,734 [INFO] make_text_reports:   built text_report_089 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:45,784 [INFO] make_text_reports:   built text_report_090 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:45,830 [INFO] make_text_reports:   built text_report_091 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:45,874 [INFO] make_text_reports:   built text_report_092 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:45,916 [INFO] make_text_reports:   built text_report_093 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:45,962 [INFO] make_text_reports:   built text_report_094 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:46,005 [INFO] make_text_reports:   built text_report_095 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:46,048 [INFO] make_text_reports:   built text_report_096 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:46,090 [INFO] make_text_reports:   built text_report_097 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:46,133 [INFO] make_text_reports:   built text_report_098 — 25-page text PDF (0.02 MB)
+2026-07-23 15:07:46,176 [INFO] make_text_reports:   built text_report_099 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:46,218 [INFO] make_text_reports:   built text_report_100 — 25-page text PDF (0.03 MB)
+2026-07-23 15:07:46,218 [INFO] make_text_reports: text-report corpus ready: 100 document(s)
+2026-07-23 15:11:15,839 [INFO] make_text_reports: building text-report corpus → D:\Ansh Gupta\downloads\SHINRAI\evaluation\datasets\text_reports\documents
+2026-07-23 15:11:15,842 [INFO] make_text_reports:   removed stale PDF text_report_001.pdf
+2026-07-23 15:11:15,843 [INFO] make_text_reports:   removed stale PDF text_report_002.pdf
+2026-07-23 15:11:15,845 [INFO] make_text_reports:   removed stale PDF text_report_003.pdf
+2026-07-23 15:11:15,846 [INFO] make_text_reports:   removed stale PDF text_report_004.pdf
+2026-07-23 15:11:15,847 [INFO] make_text_reports:   removed stale PDF text_report_005.pdf
+2026-07-23 15:11:15,849 [INFO] make_text_reports:   removed stale PDF text_report_006.pdf
+2026-07-23 15:11:15,850 [INFO] make_text_reports:   removed stale PDF text_report_007.pdf
+2026-07-23 15:11:15,851 [INFO] make_text_reports:   removed stale PDF text_report_008.pdf
+2026-07-23 15:11:15,853 [INFO] make_text_reports:   removed stale PDF text_report_009.pdf
+2026-07-23 15:11:15,854 [INFO] make_text_reports:   removed stale PDF text_report_010.pdf
+2026-07-23 15:11:15,855 [INFO] make_text_reports:   removed stale PDF text_report_011.pdf
+2026-07-23 15:11:15,857 [INFO] make_text_reports:   removed stale PDF text_report_012.pdf
+2026-07-23 15:11:15,859 [INFO] make_text_reports:   removed stale PDF text_report_013.pdf
+2026-07-23 15:11:15,860 [INFO] make_text_reports:   removed stale PDF text_report_014.pdf
+2026-07-23 15:11:15,861 [INFO] make_text_reports:   removed stale PDF text_report_015.pdf
+2026-07-23 15:11:15,863 [INFO] make_text_reports:   removed stale PDF text_report_016.pdf
+2026-07-23 15:11:15,865 [INFO] make_text_reports:   removed stale PDF text_report_017.pdf
+2026-07-23 15:11:15,866 [INFO] make_text_reports:   removed stale PDF text_report_018.pdf
+2026-07-23 15:11:15,867 [INFO] make_text_reports:   removed stale PDF text_report_019.pdf
+2026-07-23 15:11:15,869 [INFO] make_text_reports:   removed stale PDF text_report_020.pdf
+2026-07-23 15:11:15,870 [INFO] make_text_reports:   removed stale PDF text_report_021.pdf
+2026-07-23 15:11:15,871 [INFO] make_text_reports:   removed stale PDF text_report_022.pdf
+2026-07-23 15:11:15,873 [INFO] make_text_reports:   removed stale PDF text_report_023.pdf
+2026-07-23 15:11:15,874 [INFO] make_text_reports:   removed stale PDF text_report_024.pdf
+2026-07-23 15:11:15,876 [INFO] make_text_reports:   removed stale PDF text_report_025.pdf
+2026-07-23 15:11:15,877 [INFO] make_text_reports:   removed stale PDF text_report_026.pdf
+2026-07-23 15:11:15,879 [INFO] make_text_reports:   removed stale PDF text_report_027.pdf
+2026-07-23 15:11:15,880 [INFO] make_text_reports:   removed stale PDF text_report_028.pdf
+2026-07-23 15:11:15,881 [INFO] make_text_reports:   removed stale PDF text_report_029.pdf
+2026-07-23 15:11:15,882 [INFO] make_text_reports:   removed stale PDF text_report_030.pdf
+2026-07-23 15:11:15,884 [INFO] make_text_reports:   removed stale PDF text_report_031.pdf
+2026-07-23 15:11:15,885 [INFO] make_text_reports:   removed stale PDF text_report_032.pdf
+2026-07-23 15:11:15,887 [INFO] make_text_reports:   removed stale PDF text_report_033.pdf
+2026-07-23 15:11:15,888 [INFO] make_text_reports:   removed stale PDF text_report_034.pdf
+2026-07-23 15:11:15,891 [INFO] make_text_reports:   removed stale PDF text_report_035.pdf
+2026-07-23 15:11:15,892 [INFO] make_text_reports:   removed stale PDF text_report_036.pdf
+2026-07-23 15:11:15,894 [INFO] make_text_reports:   removed stale PDF text_report_037.pdf
+2026-07-23 15:11:15,895 [INFO] make_text_reports:   removed stale PDF text_report_038.pdf
+2026-07-23 15:11:15,896 [INFO] make_text_reports:   removed stale PDF text_report_039.pdf
+2026-07-23 15:11:15,898 [INFO] make_text_reports:   removed stale PDF text_report_040.pdf
+2026-07-23 15:11:15,900 [INFO] make_text_reports:   removed stale PDF text_report_041.pdf
+2026-07-23 15:11:15,901 [INFO] make_text_reports:   removed stale PDF text_report_042.pdf
+2026-07-23 15:11:15,903 [INFO] make_text_reports:   removed stale PDF text_report_043.pdf
+2026-07-23 15:11:15,905 [INFO] make_text_reports:   removed stale PDF text_report_044.pdf
+2026-07-23 15:11:15,907 [INFO] make_text_reports:   removed stale PDF text_report_045.pdf
+2026-07-23 15:11:15,908 [INFO] make_text_reports:   removed stale PDF text_report_046.pdf
+2026-07-23 15:11:15,910 [INFO] make_text_reports:   removed stale PDF text_report_047.pdf
+2026-07-23 15:11:15,912 [INFO] make_text_reports:   removed stale PDF text_report_048.pdf
+2026-07-23 15:11:15,913 [INFO] make_text_reports:   removed stale PDF text_report_049.pdf
+2026-07-23 15:11:15,916 [INFO] make_text_reports:   removed stale PDF text_report_050.pdf
+2026-07-23 15:11:15,917 [INFO] make_text_reports:   removed stale PDF text_report_051.pdf
+2026-07-23 15:11:15,919 [INFO] make_text_reports:   removed stale PDF text_report_052.pdf
+2026-07-23 15:11:15,921 [INFO] make_text_reports:   removed stale PDF text_report_053.pdf
+2026-07-23 15:11:15,922 [INFO] make_text_reports:   removed stale PDF text_report_054.pdf
+2026-07-23 15:11:15,924 [INFO] make_text_reports:   removed stale PDF text_report_055.pdf
+2026-07-23 15:11:15,926 [INFO] make_text_reports:   removed stale PDF text_report_056.pdf
+2026-07-23 15:11:15,928 [INFO] make_text_reports:   removed stale PDF text_report_057.pdf
+2026-07-23 15:11:15,929 [INFO] make_text_reports:   removed stale PDF text_report_058.pdf
+2026-07-23 15:11:15,930 [INFO] make_text_reports:   removed stale PDF text_report_059.pdf
+2026-07-23 15:11:15,932 [INFO] make_text_reports:   removed stale PDF text_report_060.pdf
+2026-07-23 15:11:15,933 [INFO] make_text_reports:   removed stale PDF text_report_061.pdf
+2026-07-23 15:11:15,935 [INFO] make_text_reports:   removed stale PDF text_report_062.pdf
+2026-07-23 15:11:15,936 [INFO] make_text_reports:   removed stale PDF text_report_063.pdf
+2026-07-23 15:11:15,937 [INFO] make_text_reports:   removed stale PDF text_report_064.pdf
+2026-07-23 15:11:15,938 [INFO] make_text_reports:   removed stale PDF text_report_065.pdf
+2026-07-23 15:11:15,940 [INFO] make_text_reports:   removed stale PDF text_report_066.pdf
+2026-07-23 15:11:15,942 [INFO] make_text_reports:   removed stale PDF text_report_067.pdf
+2026-07-23 15:11:15,943 [INFO] make_text_reports:   removed stale PDF text_report_068.pdf
+2026-07-23 15:11:15,944 [INFO] make_text_reports:   removed stale PDF text_report_069.pdf
+2026-07-23 15:11:15,945 [INFO] make_text_reports:   removed stale PDF text_report_070.pdf
+2026-07-23 15:11:15,946 [INFO] make_text_reports:   removed stale PDF text_report_071.pdf
+2026-07-23 15:11:15,948 [INFO] make_text_reports:   removed stale PDF text_report_072.pdf
+2026-07-23 15:11:15,949 [INFO] make_text_reports:   removed stale PDF text_report_073.pdf
+2026-07-23 15:11:15,950 [INFO] make_text_reports:   removed stale PDF text_report_074.pdf
+2026-07-23 15:11:15,951 [INFO] make_text_reports:   removed stale PDF text_report_075.pdf
+2026-07-23 15:11:15,953 [INFO] make_text_reports:   removed stale PDF text_report_076.pdf
+2026-07-23 15:11:15,954 [INFO] make_text_reports:   removed stale PDF text_report_077.pdf
+2026-07-23 15:11:15,955 [INFO] make_text_reports:   removed stale PDF text_report_078.pdf
+2026-07-23 15:11:15,957 [INFO] make_text_reports:   removed stale PDF text_report_079.pdf
+2026-07-23 15:11:15,958 [INFO] make_text_reports:   removed stale PDF text_report_080.pdf
+2026-07-23 15:11:15,959 [INFO] make_text_reports:   removed stale PDF text_report_081.pdf
+2026-07-23 15:11:15,960 [INFO] make_text_reports:   removed stale PDF text_report_082.pdf
+2026-07-23 15:11:15,962 [INFO] make_text_reports:   removed stale PDF text_report_083.pdf
+2026-07-23 15:11:15,963 [INFO] make_text_reports:   removed stale PDF text_report_084.pdf
+2026-07-23 15:11:15,964 [INFO] make_text_reports:   removed stale PDF text_report_085.pdf
+2026-07-23 15:11:15,965 [INFO] make_text_reports:   removed stale PDF text_report_086.pdf
+2026-07-23 15:11:15,967 [INFO] make_text_reports:   removed stale PDF text_report_087.pdf
+2026-07-23 15:11:15,968 [INFO] make_text_reports:   removed stale PDF text_report_088.pdf
+2026-07-23 15:11:15,969 [INFO] make_text_reports:   removed stale PDF text_report_089.pdf
+2026-07-23 15:11:15,970 [INFO] make_text_reports:   removed stale PDF text_report_090.pdf
+2026-07-23 15:11:15,971 [INFO] make_text_reports:   removed stale PDF text_report_091.pdf
+2026-07-23 15:11:15,973 [INFO] make_text_reports:   removed stale PDF text_report_092.pdf
+2026-07-23 15:11:15,974 [INFO] make_text_reports:   removed stale PDF text_report_093.pdf
+2026-07-23 15:11:15,976 [INFO] make_text_reports:   removed stale PDF text_report_094.pdf
+2026-07-23 15:11:15,977 [INFO] make_text_reports:   removed stale PDF text_report_095.pdf
+2026-07-23 15:11:15,978 [INFO] make_text_reports:   removed stale PDF text_report_096.pdf
+2026-07-23 15:11:15,979 [INFO] make_text_reports:   removed stale PDF text_report_097.pdf
+2026-07-23 15:11:15,980 [INFO] make_text_reports:   removed stale PDF text_report_098.pdf
+2026-07-23 15:11:15,982 [INFO] make_text_reports:   removed stale PDF text_report_099.pdf
+2026-07-23 15:11:15,986 [INFO] make_text_reports:   removed stale PDF text_report_100.pdf
+2026-07-23 15:11:15,993 [INFO] make_text_reports:   built text_report_001 — 25-page text file (0.01 MB)
+2026-07-23 15:11:15,998 [INFO] make_text_reports:   built text_report_002 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,004 [INFO] make_text_reports:   built text_report_003 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,009 [INFO] make_text_reports:   built text_report_004 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,018 [INFO] make_text_reports:   built text_report_005 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,026 [INFO] make_text_reports:   built text_report_006 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,033 [INFO] make_text_reports:   built text_report_007 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,039 [INFO] make_text_reports:   built text_report_008 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,046 [INFO] make_text_reports:   built text_report_009 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,052 [INFO] make_text_reports:   built text_report_010 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,060 [INFO] make_text_reports:   built text_report_011 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,068 [INFO] make_text_reports:   built text_report_012 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,077 [INFO] make_text_reports:   built text_report_013 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,083 [INFO] make_text_reports:   built text_report_014 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,091 [INFO] make_text_reports:   built text_report_015 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,099 [INFO] make_text_reports:   built text_report_016 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,106 [INFO] make_text_reports:   built text_report_017 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,113 [INFO] make_text_reports:   built text_report_018 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,120 [INFO] make_text_reports:   built text_report_019 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,128 [INFO] make_text_reports:   built text_report_020 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,137 [INFO] make_text_reports:   built text_report_021 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,145 [INFO] make_text_reports:   built text_report_022 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,151 [INFO] make_text_reports:   built text_report_023 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,158 [INFO] make_text_reports:   built text_report_024 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,163 [INFO] make_text_reports:   built text_report_025 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,170 [INFO] make_text_reports:   built text_report_026 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,178 [INFO] make_text_reports:   built text_report_027 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,185 [INFO] make_text_reports:   built text_report_028 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,193 [INFO] make_text_reports:   built text_report_029 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,202 [INFO] make_text_reports:   built text_report_030 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,209 [INFO] make_text_reports:   built text_report_031 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,216 [INFO] make_text_reports:   built text_report_032 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,223 [INFO] make_text_reports:   built text_report_033 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,230 [INFO] make_text_reports:   built text_report_034 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,236 [INFO] make_text_reports:   built text_report_035 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,242 [INFO] make_text_reports:   built text_report_036 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,250 [INFO] make_text_reports:   built text_report_037 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,255 [INFO] make_text_reports:   built text_report_038 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,262 [INFO] make_text_reports:   built text_report_039 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,269 [INFO] make_text_reports:   built text_report_040 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,275 [INFO] make_text_reports:   built text_report_041 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,280 [INFO] make_text_reports:   built text_report_042 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,286 [INFO] make_text_reports:   built text_report_043 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,292 [INFO] make_text_reports:   built text_report_044 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,299 [INFO] make_text_reports:   built text_report_045 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,306 [INFO] make_text_reports:   built text_report_046 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,312 [INFO] make_text_reports:   built text_report_047 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,320 [INFO] make_text_reports:   built text_report_048 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,327 [INFO] make_text_reports:   built text_report_049 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,333 [INFO] make_text_reports:   built text_report_050 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,340 [INFO] make_text_reports:   built text_report_051 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,347 [INFO] make_text_reports:   built text_report_052 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,353 [INFO] make_text_reports:   built text_report_053 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,359 [INFO] make_text_reports:   built text_report_054 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,366 [INFO] make_text_reports:   built text_report_055 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,373 [INFO] make_text_reports:   built text_report_056 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,379 [INFO] make_text_reports:   built text_report_057 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,386 [INFO] make_text_reports:   built text_report_058 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,392 [INFO] make_text_reports:   built text_report_059 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,398 [INFO] make_text_reports:   built text_report_060 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,406 [INFO] make_text_reports:   built text_report_061 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,412 [INFO] make_text_reports:   built text_report_062 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,420 [INFO] make_text_reports:   built text_report_063 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,428 [INFO] make_text_reports:   built text_report_064 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,437 [INFO] make_text_reports:   built text_report_065 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,448 [INFO] make_text_reports:   built text_report_066 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,456 [INFO] make_text_reports:   built text_report_067 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,466 [INFO] make_text_reports:   built text_report_068 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,475 [INFO] make_text_reports:   built text_report_069 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,488 [INFO] make_text_reports:   built text_report_070 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,499 [INFO] make_text_reports:   built text_report_071 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,509 [INFO] make_text_reports:   built text_report_072 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,519 [INFO] make_text_reports:   built text_report_073 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,528 [INFO] make_text_reports:   built text_report_074 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,536 [INFO] make_text_reports:   built text_report_075 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,543 [INFO] make_text_reports:   built text_report_076 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,551 [INFO] make_text_reports:   built text_report_077 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,557 [INFO] make_text_reports:   built text_report_078 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,565 [INFO] make_text_reports:   built text_report_079 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,574 [INFO] make_text_reports:   built text_report_080 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,582 [INFO] make_text_reports:   built text_report_081 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,590 [INFO] make_text_reports:   built text_report_082 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,598 [INFO] make_text_reports:   built text_report_083 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,605 [INFO] make_text_reports:   built text_report_084 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,613 [INFO] make_text_reports:   built text_report_085 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,619 [INFO] make_text_reports:   built text_report_086 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,625 [INFO] make_text_reports:   built text_report_087 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,632 [INFO] make_text_reports:   built text_report_088 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,640 [INFO] make_text_reports:   built text_report_089 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,648 [INFO] make_text_reports:   built text_report_090 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,654 [INFO] make_text_reports:   built text_report_091 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,660 [INFO] make_text_reports:   built text_report_092 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,666 [INFO] make_text_reports:   built text_report_093 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,673 [INFO] make_text_reports:   built text_report_094 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,678 [INFO] make_text_reports:   built text_report_095 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,686 [INFO] make_text_reports:   built text_report_096 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,694 [INFO] make_text_reports:   built text_report_097 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,701 [INFO] make_text_reports:   built text_report_098 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,708 [INFO] make_text_reports:   built text_report_099 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,714 [INFO] make_text_reports:   built text_report_100 — 25-page text file (0.01 MB)
+2026-07-23 15:11:16,716 [INFO] make_text_reports: text-report corpus ready: 100 document(s)
+2026-07-23 17:06:28,691 [INFO] make_text_reports: building text-report corpus → D:\Ansh Gupta\downloads\SHINRAI\evaluation\datasets\text_reports\documents
+2026-07-23 17:06:28,698 [INFO] make_text_reports:   built text_report_001 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,703 [INFO] make_text_reports:   built text_report_002 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,709 [INFO] make_text_reports:   built text_report_003 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,715 [INFO] make_text_reports:   built text_report_004 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,722 [INFO] make_text_reports:   built text_report_005 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,728 [INFO] make_text_reports:   built text_report_006 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,733 [INFO] make_text_reports:   built text_report_007 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,739 [INFO] make_text_reports:   built text_report_008 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,744 [INFO] make_text_reports:   built text_report_009 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,749 [INFO] make_text_reports:   built text_report_010 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,754 [INFO] make_text_reports:   built text_report_011 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,760 [INFO] make_text_reports:   built text_report_012 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,766 [INFO] make_text_reports:   built text_report_013 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,772 [INFO] make_text_reports:   built text_report_014 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,777 [INFO] make_text_reports:   built text_report_015 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,782 [INFO] make_text_reports:   built text_report_016 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,789 [INFO] make_text_reports:   built text_report_017 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,795 [INFO] make_text_reports:   built text_report_018 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,801 [INFO] make_text_reports:   built text_report_019 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,807 [INFO] make_text_reports:   built text_report_020 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,814 [INFO] make_text_reports:   built text_report_021 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,819 [INFO] make_text_reports:   built text_report_022 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,826 [INFO] make_text_reports:   built text_report_023 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,833 [INFO] make_text_reports:   built text_report_024 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,840 [INFO] make_text_reports:   built text_report_025 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,846 [INFO] make_text_reports:   built text_report_026 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,852 [INFO] make_text_reports:   built text_report_027 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,858 [INFO] make_text_reports:   built text_report_028 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,864 [INFO] make_text_reports:   built text_report_029 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,869 [INFO] make_text_reports:   built text_report_030 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,874 [INFO] make_text_reports:   built text_report_031 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,880 [INFO] make_text_reports:   built text_report_032 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,885 [INFO] make_text_reports:   built text_report_033 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,891 [INFO] make_text_reports:   built text_report_034 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,897 [INFO] make_text_reports:   built text_report_035 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,901 [INFO] make_text_reports:   built text_report_036 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,906 [INFO] make_text_reports:   built text_report_037 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,913 [INFO] make_text_reports:   built text_report_038 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,918 [INFO] make_text_reports:   built text_report_039 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,924 [INFO] make_text_reports:   built text_report_040 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,930 [INFO] make_text_reports:   built text_report_041 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,934 [INFO] make_text_reports:   built text_report_042 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,940 [INFO] make_text_reports:   built text_report_043 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,947 [INFO] make_text_reports:   built text_report_044 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,952 [INFO] make_text_reports:   built text_report_045 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,958 [INFO] make_text_reports:   built text_report_046 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,966 [INFO] make_text_reports:   built text_report_047 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,973 [INFO] make_text_reports:   built text_report_048 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,980 [INFO] make_text_reports:   built text_report_049 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,986 [INFO] make_text_reports:   built text_report_050 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,993 [INFO] make_text_reports:   built text_report_051 — 25-page text file (0.01 MB)
+2026-07-23 17:06:28,999 [INFO] make_text_reports:   built text_report_052 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,005 [INFO] make_text_reports:   built text_report_053 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,014 [INFO] make_text_reports:   built text_report_054 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,019 [INFO] make_text_reports:   built text_report_055 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,024 [INFO] make_text_reports:   built text_report_056 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,029 [INFO] make_text_reports:   built text_report_057 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,034 [INFO] make_text_reports:   built text_report_058 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,039 [INFO] make_text_reports:   built text_report_059 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,045 [INFO] make_text_reports:   built text_report_060 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,050 [INFO] make_text_reports:   built text_report_061 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,056 [INFO] make_text_reports:   built text_report_062 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,062 [INFO] make_text_reports:   built text_report_063 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,068 [INFO] make_text_reports:   built text_report_064 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,076 [INFO] make_text_reports:   built text_report_065 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,082 [INFO] make_text_reports:   built text_report_066 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,087 [INFO] make_text_reports:   built text_report_067 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,092 [INFO] make_text_reports:   built text_report_068 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,099 [INFO] make_text_reports:   built text_report_069 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,104 [INFO] make_text_reports:   built text_report_070 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,110 [INFO] make_text_reports:   built text_report_071 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,116 [INFO] make_text_reports:   built text_report_072 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,123 [INFO] make_text_reports:   built text_report_073 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,128 [INFO] make_text_reports:   built text_report_074 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,133 [INFO] make_text_reports:   built text_report_075 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,138 [INFO] make_text_reports:   built text_report_076 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,145 [INFO] make_text_reports:   built text_report_077 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,150 [INFO] make_text_reports:   built text_report_078 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,154 [INFO] make_text_reports:   built text_report_079 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,161 [INFO] make_text_reports:   built text_report_080 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,166 [INFO] make_text_reports:   built text_report_081 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,171 [INFO] make_text_reports:   built text_report_082 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,179 [INFO] make_text_reports:   built text_report_083 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,184 [INFO] make_text_reports:   built text_report_084 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,189 [INFO] make_text_reports:   built text_report_085 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,194 [INFO] make_text_reports:   built text_report_086 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,199 [INFO] make_text_reports:   built text_report_087 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,205 [INFO] make_text_reports:   built text_report_088 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,211 [INFO] make_text_reports:   built text_report_089 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,216 [INFO] make_text_reports:   built text_report_090 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,221 [INFO] make_text_reports:   built text_report_091 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,227 [INFO] make_text_reports:   built text_report_092 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,233 [INFO] make_text_reports:   built text_report_093 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,238 [INFO] make_text_reports:   built text_report_094 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,245 [INFO] make_text_reports:   built text_report_095 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,250 [INFO] make_text_reports:   built text_report_096 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,256 [INFO] make_text_reports:   built text_report_097 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,263 [INFO] make_text_reports:   built text_report_098 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,268 [INFO] make_text_reports:   built text_report_099 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,274 [INFO] make_text_reports:   built text_report_100 — 25-page text file (0.01 MB)
+2026-07-23 17:06:29,275 [INFO] make_text_reports: text-report corpus ready: 100 document(s)

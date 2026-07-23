@@ -106,6 +106,7 @@ def main() -> int:
     ap.add_argument("--config", default=None)
     ap.add_argument("--only", default="", help="comma list of dataset keys")
     ap.add_argument("--force", action="store_true", help="re-ingest docs already marked done")
+    ap.add_argument("--limit", type=int, default=None, help="cap documents this run (laptop smoke)")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
@@ -127,6 +128,8 @@ def main() -> int:
         for (ds, did, p) in docs
         if args.force or manifest.get(did, IngestResult(did, ds, None, 0, "")).status != "done"
     ]
+    if args.limit:
+        todo = todo[: args.limit]
     log.info("%d documents discovered, %d to ingest (%d already done)",
              len(docs), len(todo), len(docs) - len(todo))
 

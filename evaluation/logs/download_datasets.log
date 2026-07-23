@@ -33,3 +33,5 @@
 2026-07-18 21:15:10,619 [INFO] download_datasets:   load_dataset(PatronusAI/financebench)
 2026-07-18 21:15:12,302 [ERROR] download_datasets: ✗ financebench failed: Dataset 'PatronusAI/financebench' doesn't exist on the Hub or cannot be accessed.
 2026-07-18 21:15:12,303 [INFO] download_datasets: done: 0 ok, 1 failed ['financebench']
+2026-07-23 15:00:11,584 [INFO] download_datasets: scanned_docs is built locally (image-only PDFs), NOT downloaded — run:  python evaluation/scripts/make_scanned_pdfs.py   (prepare_dataset.py also builds it on first run). Synthetic pages fetch a few public-domain Gutenberg texts on first build.
+2026-07-23 15:00:11,585 [WARNING] download_datasets: no HuggingFace datasets selected (scanned_docs/custom are local-only)
