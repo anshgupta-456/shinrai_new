@@ -629,9 +629,10 @@ function compileAcceptedReview(reviewArtifact, review) {
       if (dimensionEntries.has(geometryRef)) {
         const previous = dimensionEntries.get(geometryRef);
         if (Math.abs(previous.value - value) > 1e-9) fail(`accepted review contains conflicting typed dimension ${geometryRef}`);
-        fail(`accepted review repeats typed dimension ${geometryRef}; consolidate it before CAD compilation`);
+        previous.requirementIds.push(requirementId);
+        continue;
       }
-      dimensionEntries.set(geometryRef, { requirementId, value });
+      dimensionEntries.set(geometryRef, { requirementIds: [requirementId], value });
     }
   }
 
@@ -666,7 +667,9 @@ function compileAcceptedReview(reviewArtifact, review) {
       };
 
   const refsByRequirement = new Map(review.ids.map((id) => [id, []]));
-  for (const [reference, entry] of dimensionEntries) refsByRequirement.get(entry.requirementId).push(reference);
+  for (const [reference, entry] of dimensionEntries) {
+    for (const requirementId of entry.requirementIds) refsByRequirement.get(requirementId).push(reference);
+  }
   const faceCounters = { top: 0, vertical: 0, unspecified: 0 };
   for (const requirementId of review.ids) {
     const requirement = review.records.get(requirementId);
@@ -701,7 +704,21 @@ function compileAcceptedReview(reviewArtifact, review) {
     const source = review.records.get(requirementId);
     const geometryRefs = refsByRequirement.get(requirementId);
     if (geometryRefs.length) {
-      return { requirementId, disposition: "modeled", geometryRefs, corroboratesRequirementId: null };
+      const dimensionOwners = new Set(geometryRefs
+        .filter((reference) => !reference.startsWith("hole:"))
+        .map((reference) => dimensionEntries.get(reference)?.requirementIds[0])
+        .filter(Boolean));
+      if (dimensionOwners.size > 1 || (dimensionOwners.size === 1 && !dimensionOwners.has(requirementId)
+        && geometryRefs.some((reference) => reference.startsWith("hole:")))) {
+        fail(`accepted review requirement ${requirementId} mixes defining and corroborating geometry`);
+      }
+      const soleOwner = dimensionOwners.size === 1 ? [...dimensionOwners][0] : requirementId;
+      return {
+        requirementId,
+        disposition: "modeled",
+        geometryRefs,
+        corroboratesRequirementId: soleOwner === requirementId ? null : soleOwner,
+      };
     }
     if (source.sourceSemantic.geometryBinding === "required") {
       fail(`geometry-binding requirement ${requirementId} is not representable by the selected typed geometry`);

@@ -383,6 +383,58 @@ test("Factory CAD writer deterministically compiles an accepted typed review", a
   assert.equal(persisted.manufacturing, undefined);
 });
 
+test("Factory CAD compiler treats identical typed dimensions as source corroboration and rejects conflicts", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "shinrai-factory-cad-dimension-corroboration-"));
+  const projects = join(root, "projects");
+  const corroboratedProject = join(projects, "factory-corroborated-dimension");
+  const corroborated = reviewData();
+  corroborated.requirements.push({
+    id: "req-thickness-callout",
+    label: "Second thickness callout",
+    verbatim: "6.0t",
+    normalized: "dim(thickness)=6 mm",
+    confidence: "high",
+    provenance: "Page 1, secondary callout",
+    state: "confirmed",
+  });
+  await makeReadyProject(corroboratedProject, corroborated);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+
+  await writeCadRequest({ mode: "compile_accepted_review" }, {
+    cwd: corroboratedProject,
+    env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects },
+  });
+  const compiled = JSON.parse(readFileSync(join(corroboratedProject, ".factory", "cad-request.json"), "utf8"));
+  const corroboratingMapping = compiled.coverage.requirements.find((item) => item.requirementId === "req-thickness-callout");
+  assert.deepEqual({ ...corroboratingMapping, sourceSemantic: undefined }, {
+    requirementId: "req-thickness-callout",
+    disposition: "modeled",
+    geometryRefs: ["thickness"],
+    corroboratesRequirementId: "req-thickness",
+    sourceSemantic: undefined,
+  });
+  assert.equal(corroboratingMapping.sourceSemantic.geometryBinding, "required");
+  assert.match(corroboratingMapping.sourceSemantic.sourceSha256, /^[a-f0-9]{64}$/u);
+  assert.ok(compiled.coverage.assertions.some((item) => item.requirementId === "req-thickness-callout"));
+
+  const conflictingProject = join(projects, "factory-conflicting-dimension");
+  const conflicting = reviewData();
+  conflicting.requirements.push({
+    id: "req-thickness-conflict",
+    label: "Conflicting thickness callout",
+    verbatim: "8t",
+    normalized: "dim(thickness)=8 mm",
+    confidence: "high",
+    provenance: "Page 1, conflicting callout",
+    state: "confirmed",
+  });
+  await makeReadyProject(conflictingProject, conflicting);
+  await assert.rejects(writeCadRequest({ mode: "compile_accepted_review" }, {
+    cwd: conflictingProject,
+    env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects },
+  }), /conflicting typed dimension thickness/u);
+});
+
 test("Factory CAD writer blocks pending reviews, conflicts, changed source bytes, torn source binding, and source-hole mismatch", async (t) => {
   const root = mkdtempSync(join(tmpdir(), "shinrai-factory-cad-semantic-"));
   const projects = join(root, "projects");
