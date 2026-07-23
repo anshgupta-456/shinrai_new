@@ -1271,7 +1271,7 @@ function FileExplorerRow({
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                 <div className="flex min-w-0 flex-1 items-start gap-3">
                     <label className="mt-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                        <input type="checkbox" checked={selected} onChange={onToggleSelect} aria-label={t("Select file", "ファイルを選択")} className="h-4 w-4 rounded border-slate-300 text-indigo-600" />
+                        <input type="checkbox" checked={selected} onChange={onToggleSelect} aria-label={t("Select file", "ファイルを選択")} className="shinrai-checkbox" />
                     </label>
                     <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-start gap-3 text-left">
                         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-50 ring-1 ring-slate-100">

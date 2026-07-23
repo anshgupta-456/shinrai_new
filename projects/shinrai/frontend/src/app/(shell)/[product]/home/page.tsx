@@ -24,7 +24,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
     Sun, Sparkles, Calendar, CheckCircle2, Star, Plus, Flag, Pencil, Wind,
-    Coffee, Moon, ArrowUpRight, Quote, MessageSquare, ChevronDown, Stamp,
+    Coffee, Moon, ArrowUpRight, Quote, MessageSquare, ChevronDown, Stamp, Check,
 } from "lucide-react";
 import { SiGmail, SiGooglecalendar, SiNotion, SiGoogledrive } from "react-icons/si";
 import { BG_JAPAN_URL } from "@/lib/brandAssets";
@@ -511,7 +511,20 @@ function TabItem({ children, active, badge }: { children: ReactNode; active?: bo
 function TaskRow({ title, tag, source, time, dot, done, starred, onToggle, onStar }: { title: string; tag: { label: string; color: string }; source: ReactNode; time: string; dot?: string; done?: boolean; starred?: boolean; onToggle: () => void; onStar: () => void }) {
     return (
         <li className="group flex items-center gap-4 px-5 py-3 transition hover:bg-slate-50/70">
-            <input type="checkbox" checked={!!done} onChange={onToggle} className="h-4 w-4 rounded-full border-slate-300" />
+            <button
+                type="button"
+                role="checkbox"
+                aria-checked={!!done}
+                aria-label={done ? "Mark task incomplete" : "Mark task complete"}
+                onClick={onToggle}
+                className={`grid h-4 w-4 shrink-0 place-items-center rounded-full border transition-colors ${
+                    done
+                        ? "border-[var(--accent)] bg-[var(--accent)] text-white"
+                        : "border-[var(--line)] bg-[var(--surface)] hover:border-[var(--accent)]"
+                }`}
+            >
+                {done ? <Check className="h-3 w-3" strokeWidth={2.5} aria-hidden /> : null}
+            </button>
             <div className="flex flex-1 items-center gap-2">
                 <span className={`text-sm ${done ? "text-slate-400 line-through" : "text-slate-800"}`}>{title}</span>
                 <span className={`rounded-md px-2 py-0.5 text-[11px] font-medium ${tag.color}`}>{tag.label}</span>

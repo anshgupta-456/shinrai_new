@@ -132,22 +132,15 @@ export default function LoginPage() {
     );
 
     return (
-        <main className="washi relative flex min-h-screen items-center justify-center overflow-hidden p-6">
+        <main className="login-page washi relative flex min-h-screen items-center justify-center overflow-hidden p-6">
             <PageJapanBackdrop />
             <div className="absolute right-4 top-4 z-10">
                 <FontSizeControl />
             </div>
-            {/* Ambient warm aura (per DESIGN-LANGUAGE) */}
-            <div
-                className="pointer-events-none absolute inset-0 opacity-40"
-                aria-hidden
-                style={{
-                    background:
-                        "radial-gradient(28rem 20rem at 20% 30%, rgb(196 92 62 / 0.25), transparent 70%), radial-gradient(24rem 18rem at 80% 70%, rgb(184 134 11 / 0.2), transparent 70%)",
-                }}
-            />
+            {/* Soft accent wash — kept light so the art backdrop reads through */}
+            <div className="login-page-aura pointer-events-none absolute inset-0" aria-hidden />
 
-            <div className="shinrai-card page-enter relative z-[1] w-full max-w-md p-8 shadow-[var(--shadow-3)] md:p-10">
+            <div className="login-card page-enter relative z-[1] w-full max-w-md p-8 md:p-10">
                 {/* Hanko seal — 96px per the binding contract, only on login. */}
                 <div className="mb-3 flex justify-center">
                     <div
@@ -159,7 +152,7 @@ export default function LoginPage() {
                     </div>
                 </div>
 
-                <h1 className="font-display mb-1 text-center text-3xl font-semibold tracking-tight">
+                <h1 className="font-display mb-1 text-center text-3xl font-semibold tracking-tight text-[var(--fg)]">
                     {PRODUCT_LOGO}
                 </h1>
                 <p className="mb-6 text-center text-sm tracking-wide text-[var(--color-muted)]">
@@ -214,11 +207,11 @@ export default function LoginPage() {
                 )}
 
                 <form onSubmit={submit} className="space-y-4">
-                    <label className="block text-sm">
+                    <label className="login-label block text-sm">
                         <span className="mb-1.5 block font-medium">{messages.authEmail}</span>
                         <input
                             type="email"
-                            className="shinrai-field glass-input w-full"
+                            className="login-field shinrai-field w-full"
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
                             placeholder="you@company.com"
@@ -227,11 +220,11 @@ export default function LoginPage() {
                         />
                     </label>
 
-                    <label className="block text-sm">
+                    <label className="login-label block text-sm">
                         <span className="mb-1.5 block font-medium">{messages.authPassword}</span>
                         <input
                             type="password"
-                            className="shinrai-field glass-input w-full"
+                            className="login-field shinrai-field w-full"
                             value={password}
                             onChange={(e) => setPassword(e.target.value)}
                             placeholder="••••••••"
@@ -242,7 +235,7 @@ export default function LoginPage() {
 
                     {/* Product segmented (cockpit choice at login) */}
                     <div>
-                        <div className="mb-1.5 text-sm font-medium">{messages.product}</div>
+                        <div className="mb-1.5 text-sm font-medium text-[var(--fg)]">{messages.product}</div>
                         <div className="flex gap-2">
                             <ProductPill p="corporate" label={messages.corporate} />
                             <ProductPill p="education" label={messages.education} />
@@ -281,18 +274,18 @@ export default function LoginPage() {
                     </button>
                     {showDev && (
                         <form onSubmit={submitDev} className="login-dev-panel mt-3 space-y-3 rounded-xl border p-3">
-                            <label className="block text-sm">
+                            <label className="login-label block text-sm">
                                 <span className="mb-1 block text-xs font-medium">{messages.tenant}</span>
                                 <input
-                                    className="shinrai-field glass-input w-full text-sm"
+                                    className="login-field shinrai-field w-full text-sm"
                                     value={devTenantId}
                                     onChange={(e) => setDevTenantId(e.target.value)}
                                 />
                             </label>
-                            <label className="block text-sm">
+                            <label className="login-label block text-sm">
                                 <span className="mb-1 block text-xs font-medium">{messages.product}</span>
                                 <select
-                                    className="shinrai-field glass-input w-full text-sm"
+                                    className="login-field shinrai-field w-full text-sm"
                                     value={devProduct}
                                     onChange={(e) => {
                                         const next = e.target.value as Product;
@@ -304,7 +297,7 @@ export default function LoginPage() {
                                     <option value="factory">{messages.factory}</option>
                                 </select>
                             </label>
-                            <button type="submit" className="shinrai-btn w-full py-1.5 text-sm" disabled={busy}>
+                            <button type="submit" className="shinrai-btn shinrai-btn-primary w-full py-1.5 text-sm" disabled={busy}>
                                 {messages.continue}
                             </button>
                         </form>

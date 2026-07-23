@@ -511,7 +511,7 @@ function EmailPageInner() {
             <div className="grid grid-cols-12 gap-5">
                 {/* Folder rail */}
                 <aside className="col-span-12 lg:col-span-2">
-                    <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-3 shadow-sm backdrop-blur">
+                    <div className="email-page-pane rounded-2xl p-3">
                         <button
                             onClick={() => openCompose()}
                             className="mb-3 flex w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 py-2 text-sm font-medium text-white shadow-md hover:bg-indigo-700"
@@ -551,8 +551,8 @@ function EmailPageInner() {
 
                 {/* Inbox list */}
                 <section className="col-span-12 lg:col-span-5">
-                    <div className="rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
-                        <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                    <div className="email-page-pane rounded-2xl">
+                        <div className="email-page-pane-header flex items-center justify-between px-4 py-3">
                             <div className="flex items-center gap-2 text-sm font-semibold text-slate-700">
                                 <Inbox className="h-4 w-4" /> {messages.inboxFolder}
                                 <span className="rounded-full bg-indigo-50 px-1.5 text-[10px] text-indigo-600">
@@ -605,11 +605,11 @@ function EmailPageInner() {
                 </section>
 
                 {/* Reader */}
-                <section className="col-span-12 lg:col-span-5">
-                    <div className="rounded-2xl border border-slate-200/70 bg-white/85 shadow-sm backdrop-blur">
+                <section className="col-span-12 flex min-h-[min(720px,calc(100vh-10rem))] flex-col lg:col-span-5">
+                    <div className="email-page-pane flex min-h-0 flex-1 flex-col rounded-2xl">
                         {showRealReader && readerMsg ? (
                             <>
-                                <div className="border-b border-slate-100 p-5">
+                                <div className="email-page-pane-header p-5">
                                     <h2 className="font-serif text-xl text-slate-900">{thread!.subject}</h2>
                                     <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
                                         <div className="grid h-7 w-7 place-items-center rounded-full bg-indigo-100 text-[11px] font-semibold text-indigo-900">
@@ -622,21 +622,21 @@ function EmailPageInner() {
                                     </div>
                                 </div>
                                 {thread!.overview && thread!.overview.bullets.length > 0 && (
-                                    <div className="border-b border-slate-100 bg-gradient-to-br from-indigo-50/50 via-white to-rose-50/40 p-5">
-                                        <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-indigo-600">
+                                    <div className="email-page-ai-band p-5">
+                                        <div className="email-page-ai-label mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider">
                                             <Sparkles className="h-3.5 w-3.5" /> AI summary
                                         </div>
-                                        <ul className="space-y-1 text-sm text-slate-700">
+                                        <ul className="space-y-1 text-sm">
                                             {thread!.overview.bullets.map((b, i) => (
                                                 <li key={i}>• {b}</li>
                                             ))}
                                         </ul>
                                     </div>
                                 )}
-                                <div className="whitespace-pre-wrap p-5 text-sm leading-relaxed text-slate-700">
+                                <div className="email-page-body flex-1 whitespace-pre-wrap p-5 text-sm leading-relaxed">
                                     {detailLoading ? "…" : readerMsg.body_text}
                                 </div>
-                                <div className="flex items-center gap-2 border-t border-slate-100 p-3">
+                                <div className="email-page-pane-header flex items-center gap-2 border-t p-3">
                                     <button onClick={() => openCompose()} className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm text-white hover:bg-indigo-700">
                                         <Reply className="h-3.5 w-3.5" /> {"Reply"}
                                     </button>
@@ -667,7 +667,7 @@ function EmailPageInner() {
                         ) : (
                             /* preset sample reader — preview only before a provider is connected */
                             <>
-                                <div className="border-b border-slate-100 p-5">
+                                <div className="email-page-pane-header p-5">
                                     <div className="mb-2 flex items-center gap-2 text-[11px] uppercase tracking-wider text-emerald-700">
                                         <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 font-medium">Finance</span>
                                         <span className="text-slate-400">Priority · needs reply today</span>
@@ -681,20 +681,20 @@ function EmailPageInner() {
                                         </div>
                                     </div>
                                 </div>
-                                <div className="border-b border-slate-100 bg-gradient-to-br from-indigo-50/50 via-white to-rose-50/40 p-5">
-                                    <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-indigo-600">
+                                <div className="email-page-ai-band p-5">
+                                    <div className="email-page-ai-label mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider">
                                         <Sparkles className="h-3.5 w-3.5" /> AI summary
                                     </div>
-                                    <p className="text-sm text-slate-700">
+                                    <p className="text-sm">
                                         Arjun confirms the <b>¥42.8M Q3 cap</b> and a <b>hard 12-FTE hiring limit</b> until Oct 1. He needs your acknowledgement before end of day.
                                     </p>
                                     <div className="mt-3 flex flex-wrap gap-1.5">
                                         {["Acknowledge", "Ask about overflow process", "Loop in finance"].map((c) => (
-                                            <button key={c} onClick={() => openCompose()} className="rounded-full border border-indigo-200 bg-white px-2.5 py-1 text-[11px] text-indigo-700 hover:bg-indigo-50">{c}</button>
+                                            <button key={c} onClick={() => openCompose()} className="email-page-suggest-chip rounded-full px-2.5 py-1 text-[11px]">{c}</button>
                                         ))}
                                     </div>
                                 </div>
-                                <div className="p-5 text-sm leading-relaxed text-slate-700">
+                                <div className="email-page-body p-5 text-sm leading-relaxed">
                                     <p>Hi Hiroshi,</p>
                                     <p className="mt-3">Confirming <b>¥42.8M</b> ceiling for Q3. Please treat <b>12 FTE</b> as the hard hiring limit until Oct 1. Any overflow needs to route through the exec committee — I've attached the intake form.</p>
                                     <p className="mt-3">Thanks,<br />Arjun</p>
@@ -702,7 +702,7 @@ function EmailPageInner() {
                                         <Paperclip className="h-3.5 w-3.5" /> overflow-intake.pdf · 214 KB
                                     </div>
                                 </div>
-                                <div className="flex items-center gap-2 border-t border-slate-100 p-3">
+                                <div className="email-page-pane-header flex items-center gap-2 border-t p-3">
                                     <button onClick={() => openCompose()} className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm text-white hover:bg-indigo-700">
                                         <Reply className="h-3.5 w-3.5" /> Reply
                                     </button>

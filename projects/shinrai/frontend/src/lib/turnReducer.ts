@@ -74,7 +74,7 @@ export function reduceTurnEvent(turn: TraceTurn, ev: AnyEvent): TraceTurn {
         case "agent_plan_step":
             return {
                 ...turn,
-                planSteps: turn.planSteps.map((s) =>
+                planSteps: (turn.planSteps ?? []).map((s) =>
                     s.id === ev.id ? { ...s, status: ev.status as PlanStep["status"] } : s,
                 ),
             };

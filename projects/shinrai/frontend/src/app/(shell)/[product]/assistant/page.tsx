@@ -230,7 +230,7 @@ export default function AssistantPage() {
                 const rows = await getChatTurns(opts, id);
                 setTurns(
                     rows.map((r) => ({
-                        ...emptyTurn(`p_${r.seq}`, r.role, r.content),
+                        ...emptyTurn(`p_${r.seq}`, r.role, r.content ?? ""),
                         persona: r.persona || undefined,
                     })),
                 );

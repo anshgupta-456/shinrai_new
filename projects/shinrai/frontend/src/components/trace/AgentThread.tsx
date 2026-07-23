@@ -65,6 +65,20 @@ interface AgentThreadProps {
     interactionDisabled?: boolean;
 }
 
+/** Fail-soft shape for turns hydrated from SSE/DB — never crash render on a partial row. */
+function normalizeTurn(turn: TraceTurn, index: number): TraceTurn {
+    const id = turn.id?.trim() ? turn.id : `turn_${index}`;
+    return {
+        ...turn,
+        id,
+        content: typeof turn.content === "string" ? turn.content : String(turn.content ?? ""),
+        drafts: Array.isArray(turn.drafts) ? turn.drafts : [],
+        citations: Array.isArray(turn.citations) ? turn.citations : [],
+        verifications: turn.verifications && typeof turn.verifications === "object" ? turn.verifications : {},
+        planSteps: Array.isArray(turn.planSteps) ? turn.planSteps : [],
+    };
+}
+
 export function AgentThread({
     turns,
     activeSource,
@@ -83,60 +97,61 @@ export function AgentThread({
             <span className="sr-only" role="status" aria-live="polite">
                 {anyStreaming ? messages.streamingStatus : ""}
             </span>
-            {turns.map((turn) => {
+            {turns.map((turn, index) => {
+                const safe = normalizeTurn(turn, index);
                 const activeRef =
-                    activeSource?.turnId === turn.id ? activeSource.ref : null;
+                    activeSource?.turnId === safe.id ? activeSource.ref : null;
                 const selectedCitation =
                     activeRef !== null
-                        ? turn.citations.find((c) => c.ref === activeRef)
+                        ? safe.citations.find((c) => c.ref === activeRef)
                         : undefined;
 
                 return (
-                <article key={turn.id} className="group/turn space-y-3">
-                    {turn.handover && (
+                <article key={`${safe.id}-${index}`} className="group/turn space-y-3">
+                    {safe.handover && (
                         <HandoverBanner
-                            from={turn.handover.from}
-                            to={turn.handover.to}
-                            reason={turn.handover.reason}
+                            from={safe.handover.from}
+                            to={safe.handover.to}
+                            reason={safe.handover.reason}
                         />
                     )}
-                    {turn.planSteps.length > 0 && <PlanWindow steps={turn.planSteps} />}
-                    {turn.role === "assistant" && turn.tools && turn.tools.length > 0 && (
+                    {safe.planSteps.length > 0 && <PlanWindow steps={safe.planSteps} />}
+                    {safe.role === "assistant" && safe.tools && safe.tools.length > 0 && (
                         <details className="shinrai-card mb-2 overflow-hidden">
                             <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-[var(--color-muted)] marker:content-none [&::-webkit-details-marker]:hidden">
-                                {messages.agentTools} ({turn.tools.length})
+                                {messages.agentTools} ({safe.tools.length})
                             </summary>
                             <div className="border-t border-[var(--line)] px-3 py-2">
-                                <ToolCallRows tools={turn.tools} />
+                                <ToolCallRows tools={safe.tools} />
                             </div>
                         </details>
                     )}
-                    {turn.role === "user" ? (
+                    {safe.role === "user" ? (
                         <>
                             <div className="rounded-xl px-4 py-3.5 chat-bubble-user">
-                                {editingTurnId === turn.id ? (
+                                {editingTurnId === safe.id ? (
                                     <UserTurnEditor
-                                        initial={turn.content}
+                                        initial={safe.content}
                                         cancelLabel={messages.cancelEdit}
                                         sendLabel={messages.send}
                                         disabled={interactionDisabled || anyStreaming}
                                         onCancel={() => setEditingTurnId(null)}
                                         onSubmit={(text) => {
                                             setEditingTurnId(null);
-                                            onEditUserTurn?.(turn.id, text);
+                                            onEditUserTurn?.(safe.id, text);
                                         }}
                                     />
                                 ) : (
-                                    <div className="prose-user whitespace-pre-wrap">{turn.content}</div>
+                                    <div className="prose-user whitespace-pre-wrap">{safe.content}</div>
                                 )}
                             </div>
-                            {editingTurnId !== turn.id &&
+                            {editingTurnId !== safe.id &&
                                 !interactionDisabled &&
                                 !anyStreaming && (
                                     <div className="flex justify-end gap-0.5 opacity-0 transition-opacity duration-150 group-hover/turn:opacity-100">
                                         <BubbleIconButton
                                             label={messages.copyAnswer}
-                                            onClick={() => void navigator.clipboard.writeText(turn.content)}
+                                            onClick={() => void navigator.clipboard.writeText(safe.content)}
                                         >
                                             <IconCopy />
                                         </BubbleIconButton>
@@ -144,7 +159,7 @@ export function AgentThread({
                                             <BubbleIconButton
                                                 label={messages.editMessage}
                                                 title={messages.editResendHint}
-                                                onClick={() => setEditingTurnId(turn.id)}
+                                                onClick={() => setEditingTurnId(safe.id)}
                                             >
                                                 <IconEdit />
                                             </BubbleIconButton>
@@ -154,29 +169,29 @@ export function AgentThread({
                         </>
                     ) : (
                     <div className="rounded-xl px-4 py-3.5 chat-bubble-assistant shinrai-card">
-                        {turn.persona && (
+                        {safe.persona && (
                             <p className="mb-2 text-xs font-medium text-[var(--color-muted)]">
-                                {personaLabel(locale, turn.persona)}
+                                {personaLabel(locale, safe.persona)}
                             </p>
                         )}
-                        <div className={`prose-assistant ${turn.streaming ? "stream-caret" : ""}`}>
+                        <div className={`prose-assistant ${safe.streaming ? "stream-caret" : ""}`}>
                             <Markdown
-                                content={turn.content}
-                                citations={turn.citations}
-                                verifications={turn.verifications}
-                                trustScores={turn.trustScores}
+                                content={safe.content}
+                                citations={safe.citations}
+                                verifications={safe.verifications}
+                                trustScores={safe.trustScores}
                                 activeRef={activeRef}
-                                onCitationClick={(ref) => onCitationClick(turn.id, ref)}
+                                onCitationClick={(ref) => onCitationClick(safe.id, ref)}
                             />
                         </div>
-                        {!turn.streaming && turn.content && (
+                        {!safe.streaming && safe.content && (
                             <div className="mt-2 flex gap-1 opacity-0 transition-opacity duration-150 group-hover/turn:opacity-100">
                                 <button
                                     type="button"
                                     aria-label={messages.copyAnswer}
                                     title={messages.copyAnswer}
                                     className="rounded px-1.5 py-0.5 text-xs text-[var(--color-muted)] hover:bg-[color-mix(in_srgb,var(--line)_50%,transparent)] hover:text-[var(--fg)]"
-                                    onClick={() => void navigator.clipboard.writeText(turn.content)}
+                                    onClick={() => void navigator.clipboard.writeText(safe.content)}
                                 >
                                     ⧉ {messages.copyAnswer}
                                 </button>
@@ -186,39 +201,39 @@ export function AgentThread({
                                         aria-label={messages.retryAnswer}
                                         title={messages.retryAnswer}
                                         className="rounded px-1.5 py-0.5 text-xs text-[var(--color-muted)] hover:bg-[color-mix(in_srgb,var(--line)_50%,transparent)] hover:text-[var(--fg)]"
-                                        onClick={() => onRetry(turn.id)}
+                                        onClick={() => onRetry(safe.id)}
                                     >
                                         ↻ {messages.retryAnswer}
                                     </button>
                                 )}
                             </div>
                         )}
-                        {turn.memories && <MemoriesChip memories={turn.memories} />}
-                        {turn.notices && turn.notices.length > 0 && <TurnNotices notices={turn.notices} />}
-                        {turn.streaming && !turn.content && (
+                        {safe.memories && <MemoriesChip memories={safe.memories} />}
+                        {safe.notices && safe.notices.length > 0 && <TurnNotices notices={safe.notices} />}
+                        {safe.streaming && !safe.content && (
                             <p className="thinking-shimmer text-xs text-[var(--color-muted)]">
                                 {messages.thinkingNow}
                             </p>
                         )}
-                        {!turn.streaming && (typeof turn.thinkingMs === "number" || turn.thinking) && (
+                        {!safe.streaming && (typeof safe.thinkingMs === "number" || safe.thinking) && (
                             <p className="thought-duration">
                                 <ClockGlyph />
-                                {typeof turn.thinkingMs === "number" ? (
-                                    <ThoughtDurationLabel seconds={(turn.thinkingMs / 1000).toFixed(0)} template={messages.thoughtFor} />
+                                {typeof safe.thinkingMs === "number" ? (
+                                    <ThoughtDurationLabel seconds={(safe.thinkingMs / 1000).toFixed(0)} template={messages.thoughtFor} />
                                 ) : (
                                     messages.thought
                                 )}
                             </p>
                         )}
-                        {turn.error && (
+                        {safe.error && (
                             <div className="turn-error" role="alert">
-                                <span className="turn-error__message">{turn.error}</span>
+                                <span className="turn-error__message">{safe.error}</span>
                                 {onRetry && (
                                     <button
                                         type="button"
                                         className="turn-error__retry"
                                         aria-label={messages.retryAnswer}
-                                        onClick={() => onRetry(turn.id)}
+                                        onClick={() => onRetry(safe.id)}
                                     >
                                         ↻ {messages.retryAnswer}
                                     </button>
@@ -227,22 +242,22 @@ export function AgentThread({
                         )}
                     </div>
                     )}
-                    {turn.role === "assistant" && selectedCitation && (
+                    {safe.role === "assistant" && selectedCitation && (
                         <CitationEvidencePanel
                             citation={selectedCitation}
-                            verification={turn.verifications[selectedCitation.ref]}
-                            trustScore={turn.trustScores?.[selectedCitation.ref]}
-                            onClose={() => onCitationClick(turn.id, selectedCitation.ref)}
+                            verification={safe.verifications[selectedCitation.ref]}
+                            trustScore={safe.trustScores?.[selectedCitation.ref]}
+                            onClose={() => onCitationClick(safe.id, selectedCitation.ref)}
                         />
                     )}
-                    {turn.clarify && (
-                        <ClarifyCard turnId={turn.id} clarify={turn.clarify} />
+                    {safe.clarify && (
+                        <ClarifyCard turnId={safe.id} clarify={safe.clarify} />
                     )}
-                    {turn.drafts.map((d) => (
+                    {safe.drafts.map((d) => (
                         <ApprovalCard
                             key={d.draft_id}
                             draft={d}
-                            onResolved={(draftId) => onDraftResolved(turn.id, draftId)}
+                            onResolved={(draftId) => onDraftResolved(safe.id, draftId)}
                         />
                     ))}
                 </article>
