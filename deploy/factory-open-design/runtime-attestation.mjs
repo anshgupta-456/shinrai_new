@@ -53,6 +53,7 @@ export const FACTORY_PATCH_FILES = Object.freeze([
   "0044-factory-visible-text-to-cad-workspace.patch",
   "0045-factory-guided-cad-pipeline.patch",
   "0046-factory-semantic-cad-gate.patch",
+  "0047-factory-checkpoint-precedence.patch",
 ]);
 
 export const FACTORY_GROK_BUILD_SOURCE_REVISION = "8adf9013a0929e5c7f1d4e849492d2387837a28d";
@@ -113,7 +114,7 @@ export function buildFactoryRuntimeAttestation(repoRoot = moduleRoot) {
   const actualPatchFiles = numberedPatchEntries.map((entry) => entry.name).sort();
   invariant(
     JSON.stringify(actualPatchFiles) === JSON.stringify(FACTORY_PATCH_FILES),
-    `Factory patch inventory must be exactly ordered 0001-0046: ${actualPatchFiles.join(",")}`,
+    `Factory patch inventory must be exactly ordered 0001-0047: ${actualPatchFiles.join(",")}`,
   );
 
   const patchRecords = FACTORY_PATCH_FILES.map((name) => {

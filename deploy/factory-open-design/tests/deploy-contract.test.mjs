@@ -108,6 +108,10 @@ const semanticCadGatePatch = readFileSync(
   join(repoRoot, "deploy", "factory-open-design", "patches", "0046-factory-semantic-cad-gate.patch"),
   "utf8",
 );
+const checkpointPrecedencePatch = readFileSync(
+  join(repoRoot, "deploy", "factory-open-design", "patches", "0047-factory-checkpoint-precedence.patch"),
+  "utf8",
+);
 const textToCadProvenance = JSON.parse(readFileSync(
   join(repoRoot, "deploy", "factory-open-design", "cad-executor", "vendor", "text-to-cad-0.3.9", "PROVENANCE.json"),
   "utf8",
@@ -200,6 +204,7 @@ const editionPatches = [
   "0044-factory-visible-text-to-cad-workspace.patch",
   "0045-factory-guided-cad-pipeline.patch",
   "0046-factory-semantic-cad-gate.patch",
+  "0047-factory-checkpoint-precedence.patch",
 ];
 const supportedSkills = [
   "shinrai-drawing-reconstruction",
@@ -693,6 +698,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(deployScript, /0044-factory-visible-text-to-cad-workspace\.patch/u);
   assert.match(deployScript, /0045-factory-guided-cad-pipeline\.patch/u);
   assert.match(deployScript, /0046-factory-semantic-cad-gate\.patch/u);
+  assert.match(deployScript, /0047-factory-checkpoint-precedence\.patch/u);
   assert.match(deployScript, /Prepare 3D CAD request/u);
   assert.match(deployScript, /Drawing to source-verified 3D CAD/u);
   assert.match(deployScript, /Start guided CAD pipeline/u);
@@ -709,6 +715,7 @@ test("Factory executor uses the tool-capable on-prem vision lane", () => {
   assert.match(continuationStatusBoundaryPatch, /type: 'status'/u);
   assert.match(continuationStatusBoundaryPatch, /label: 'factory_auto_continuation'/u);
   assert.match(continuationStatusBoundaryPatch, /event\?\.kind === "status"/u);
+  assert.match(checkpointPrecedencePatch, /hasAuthoritativeCheckpoint \? checkpointMissing : stoppedWithoutExecution/u);
   assert.match(cadRequestArtifactBindingPatch, /verificationCurrent/u);
   assert.match(cadRequestArtifactBindingPatch, /requestSha256 === challenge\.requestSha256/u);
   assert.match(interactiveCadViewerPatch, /data-shinrai-cad-viewer="interactive"/u);
@@ -1102,7 +1109,7 @@ test("Factory edition patches reconstruct a structurally valid mail route bounda
         "patches",
         patchName,
       );
-      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch", "0028-factory-human-readable-mcp-cards.patch", "0029-factory-prose-mcp-name-redaction.patch", "0030-factory-markdown-mcp-name-redaction.patch", "0031-factory-product-tool-language.patch", "0032-factory-display-only-error-preservation.patch", "0033-factory-thinking-product-language.patch", "0034-factory-readable-generic-tool-errors.patch", "0035-factory-shinrai-build-icon-path.patch", "0036-factory-suppress-duplicate-run-failure-prose.patch", "0037-factory-acp-shell-sigterm-success.patch", "0038-factory-human-cad-completion.patch", "0039-factory-verified-pass-only.patch", "0040-factory-continuation-status-boundary.patch", "0041-factory-cad-request-artifact-binding.patch", "0042-factory-interactive-cad-viewer.patch", "0043-factory-bilingual-agent-spacing.patch", "0044-factory-visible-text-to-cad-workspace.patch", "0045-factory-guided-cad-pipeline.patch", "0046-factory-semantic-cad-gate.patch"].includes(patchName)
+      const compatibilityArgs = ["0011-factory-dependency-security.patch", "0012-factory-genius-cad.patch", "0014-factory-corpus-import.patch", "0015-factory-cad-followup-routing.patch", "0019-factory-shinrai-provenance.patch", "0020-factory-grok-build-only.patch", "0021-factory-agent-experience.patch", "0022-factory-shinrai-error-sanitizer.patch", "0023-factory-home-agent-rail.patch", "0024-factory-codex-grade-agent-ui.patch", "0026-factory-codex-like-agent-surface.patch", "0027-factory-acp-control-event-redaction.patch", "0028-factory-human-readable-mcp-cards.patch", "0029-factory-prose-mcp-name-redaction.patch", "0030-factory-markdown-mcp-name-redaction.patch", "0031-factory-product-tool-language.patch", "0032-factory-display-only-error-preservation.patch", "0033-factory-thinking-product-language.patch", "0034-factory-readable-generic-tool-errors.patch", "0035-factory-shinrai-build-icon-path.patch", "0036-factory-suppress-duplicate-run-failure-prose.patch", "0037-factory-acp-shell-sigterm-success.patch", "0038-factory-human-cad-completion.patch", "0039-factory-verified-pass-only.patch", "0040-factory-continuation-status-boundary.patch", "0041-factory-cad-request-artifact-binding.patch", "0042-factory-interactive-cad-viewer.patch", "0043-factory-bilingual-agent-spacing.patch", "0044-factory-visible-text-to-cad-workspace.patch", "0045-factory-guided-cad-pipeline.patch", "0046-factory-semantic-cad-gate.patch", "0047-factory-checkpoint-precedence.patch"].includes(patchName)
         ? []
         : ["--unidiff-zero", "--recount"];
       execFileSync(

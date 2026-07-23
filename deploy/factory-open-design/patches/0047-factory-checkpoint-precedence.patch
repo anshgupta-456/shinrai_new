@@ -1,0 +1,66 @@
+diff --git a/apps/daemon/src/factory-execution.ts b/apps/daemon/src/factory-execution.ts
+index ef833c3..dffc583 100644
+--- a/apps/daemon/src/factory-execution.ts
++++ b/apps/daemon/src/factory-execution.ts
+@@ -64,12 +64,10 @@ export function shouldAutoContinueFactoryRun(input: FactoryAutoContinuationInput
+     !input.sideEffects.toolCallSeen &&
+     !input.sideEffects.artifactWriteSeen &&
+     !input.sideEffects.liveArtifactSeen;
+-  const drawingCheckpointMissing =
+-    input.skillId === FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID &&
+-    !input.requiredArtifactSeen;
+-  const cadCheckpointMissing =
+-    input.skillId === FACTORY_PARAMETRIC_CAD_SKILL_ID &&
+-    !input.requiredArtifactSeen;
++  const hasAuthoritativeCheckpoint =
++    input.skillId === FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID ||
++    input.skillId === FACTORY_PARAMETRIC_CAD_SKILL_ID;
++  const checkpointMissing = hasAuthoritativeCheckpoint && !input.requiredArtifactSeen;
+   const sourceContextAvailable =
+     input.attachmentCount > 0 || input.skillId === FACTORY_PARAMETRIC_CAD_SKILL_ID;
+   return (
+@@ -78,7 +76,7 @@ export function shouldAutoContinueFactoryRun(input: FactoryAutoContinuationInput
+     input.status === 'succeeded' &&
+     sourceContextAvailable &&
+     !input.alreadyAttempted &&
+-    (stoppedWithoutExecution || drawingCheckpointMissing || cadCheckpointMissing)
++    (hasAuthoritativeCheckpoint ? checkpointMissing : stoppedWithoutExecution)
+   );
+ }
+ 
+diff --git a/apps/daemon/tests/factory-execution.test.ts b/apps/daemon/tests/factory-execution.test.ts
+index 0babf66..31f5ad7 100644
+--- a/apps/daemon/tests/factory-execution.test.ts
++++ b/apps/daemon/tests/factory-execution.test.ts
+@@ -95,6 +95,19 @@ describe('Factory execution boundary', () => {
+     })).toBe(true);
+   });
+ 
++  it('accepts a persisted drawing checkpoint even when ACP emitted no side-effect event', () => {
++    expect(shouldAutoContinueFactoryRun({
++      factoryEdition: true,
++      agentId: 'grok-build',
++      skillId: FACTORY_DRAWING_RECONSTRUCTION_SKILL_ID,
++      status: 'succeeded',
++      attachmentCount: 1,
++      alreadyAttempted: false,
++      requiredArtifactSeen: true,
++      sideEffects: noEffects,
++    })).toBe(false);
++  });
++
+   it('auto-continues and then fails closed when a CAD run omits its validated request', () => {
+     const base = {
+       factoryEdition: true,
+@@ -108,6 +121,11 @@ describe('Factory execution boundary', () => {
+     };
+     expect(shouldAutoContinueFactoryRun(base)).toBe(true);
+     expect(shouldFailIncompleteFactoryRun({ ...base, alreadyAttempted: true })).toBe(true);
++    expect(shouldAutoContinueFactoryRun({
++      ...base,
++      requiredArtifactSeen: true,
++      sideEffects: noEffects,
++    })).toBe(false);
+   });
+ 
+   it('does not auto-continue outside the Factory engineering-agent attachment lane', () => {
