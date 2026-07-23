@@ -36,7 +36,7 @@ const GRAMMAR_ANGLE_HOLES_CAPTURE = new RegExp(
   `face\\s*=\\s*(top|vertical)\\s*;\\s*count\\s*=\\s*([1-9][0-9]*)\\s*;\\s*diameter\\s*=\\s*(${GRAMMAR_NUMBER})\\s*;\\s*longitudinal\\s*=\\s*\\[\\s*(${GRAMMAR_NUMBER}(?:\\s*,\\s*${GRAMMAR_NUMBER})*)\\s*\\]\\s*;\\s*offsetFromBend\\s*=\\s*(${GRAMMAR_NUMBER})`,
   "u",
 );
-const GRAMMAR_GEOMETRY_BEARING = /hole|diameter|radius|dimension|length|width|height|depth|thickness|pitch|offset|angle|profile|leg|face|datum|corner|fillet|chamfer|thread|tap|[RrCcMm]\s*[0-9]|[Øø⌀φΦ]\s*[0-9]|穴|孔|キリ|径|半径|寸法|長さ|幅|高さ|奥行|厚さ|ピッチ|間隔|角度|形状|脚|面|基準|コーナー|アール|フィレット|面取り|ねじ|ネジ|螺子|タップ/iu;
+const GRAMMAR_GEOMETRY_BEARING = /hole|diameter|radius|dimension|length|width|height|depth|thickness|pitch|offset|angle|profile|leg|face|datum|corner|fillet|chamfer|thread|tap|\b[rcm]\s*\d+(?:\.\d+)?\b|[Øø⌀φΦ]\s*[0-9]|穴|孔|キリ|径|半径|寸法|長さ|幅|高さ|奥行|厚さ|ピッチ|間隔|角度|形状|脚|面|基準|コーナー|アール|フィレット|面取り|ねじ|ネジ|螺子|タップ/iu;
 
 function fail(message) { throw new Error(message); }
 function text(value, fallback = "Not stated") {

@@ -205,7 +205,7 @@ test("detects typed-grammar violations for bounded format-only self-correction",
   const typedPage = {
     page: 1,
     requirements: [
-      { label: "material", verbatim: "SUS 304 2B", normalized: "SUS 304 2B" },
+      { label: "material", verbatim: "ALUMINUM 6061-T6", normalized: "ALUMINUM 6061-T6" },
       { label: "length", verbatim: "2400", normalized: "dim(length)=2400 mm" },
       { label: "top profile leg", verbatim: "40", normalized: "dim(legA)=40 mm" },
       { label: "vertical profile leg", verbatim: "80", normalized: "dim(legB)=80 mm" },
@@ -215,6 +215,13 @@ test("detects typed-grammar violations for bounded format-only self-correction",
     ],
   };
   assert.deepEqual(typedGrammarViolations({ pages: [typedPage] }, 1), []);
+  for (const shorthand of ["M2.2", "R20", "C1"]) {
+    const shorthandViolations = typedGrammarViolations({
+      pages: [{ page: 1, requirements: [{ label: "callout", verbatim: shorthand, normalized: shorthand }] }],
+    }, 1);
+    assert.equal(shorthandViolations.length, 1);
+    assert.match(shorthandViolations[0], /"callout".*not one complete typed clause/u);
+  }
   const splitPages = typedGrammarViolations({ pages: [typedPage, typedPage] }, 1);
   assert.equal(splitPages.length, 1);
   assert.match(splitPages[0], /exactly 1 entries/u);
