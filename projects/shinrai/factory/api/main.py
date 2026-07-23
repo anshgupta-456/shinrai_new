@@ -35,6 +35,7 @@ from extract_sketch import extract_sketch_ir  # noqa: E402
 from factory_pipeline import run_factory_fugu_pipeline  # noqa: E402
 from mesh_preview import request_mesh_preview  # noqa: E402
 
+from factory_kernel import engineering_ir as eir
 from factory_kernel.clarify_policy import is_blocking, is_hard
 from factory_kernel.emit_cadquery import emit_cadquery
 from factory_kernel.emit_dxf import emit_dxf
@@ -46,6 +47,12 @@ from factory_kernel.tolerance import build_tolerance_report
 from factory_kernel.verify import verify_sketch_ir
 from fastapi import Header
 
+from validation import (  # noqa: E402
+    append_event,
+    load_or_build_envelope,
+    read_events,
+    save_envelope,
+)
 from samples import (  # noqa: E402
     SAMPLE_ID_RE,
     get_sample,
@@ -1324,6 +1331,7 @@ def get_cadquery(job_id: str, x_shinrai_tenant: str | None = Header(default=None
 @app.get("/jobs/{job_id}/step")
 async def get_step(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> FileResponse:
     job = _load_job(job_id, x_shinrai_tenant)
+    _hitl_export_gate(job)
     local = _job_path(job_id) / "model.step"
     if local.is_file():
         return FileResponse(local, media_type="application/step", filename="model.step")
@@ -1340,6 +1348,7 @@ async def get_step(job_id: str, x_shinrai_tenant: str | None = Header(default=No
 @app.get("/jobs/{job_id}/dxf")
 async def get_dxf(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> FileResponse:
     job = _load_job(job_id, x_shinrai_tenant)
+    _hitl_export_gate(job)
     local = _job_path(job_id) / "profile.dxf"
     if local.is_file():
         return FileResponse(local, media_type="application/dxf", filename="profile.dxf")
@@ -1350,3 +1359,149 @@ async def get_dxf(job_id: str, x_shinrai_tenant: str | None = Header(default=Non
                 local.write_bytes(resp.content)
                 return FileResponse(local, media_type="application/dxf", filename="profile.dxf")
     raise HTTPException(status_code=404, detail="dxf not ready")
+
+
+# ── HITL v2 validation layer (docs/planning/hitl-v2-design.md §5–§6) ─────────
+# Additive: no existing endpoint changes behavior. FACTORY_HITL=1 additionally
+# gates manufacturing exports (STEP/DXF) on a validated envelope.
+
+FACTORY_HITL = os.environ.get("FACTORY_HITL", "0") == "1"
+
+_ELEMENT_ACTIONS = {
+    "verify": eir.VERIFIED,
+    "modify": eir.MODIFIED,
+    "reject": eir.REJECTED,
+    "delete": eir.DELETED,
+}
+
+
+class ElementActionBody(BaseModel):
+    action: str = Field(pattern="^(verify|modify|reject|delete)$")
+    value: dict[str, Any] | None = None
+    actor: str = Field(default="operator", max_length=120)
+
+
+class AddElementBody(BaseModel):
+    collection: str = Field(pattern="^(entities|features|dimensions|ops)$")
+    item: dict[str, Any]
+    actor: str = Field(default="operator", max_length=120)
+
+
+class ValidateBody(BaseModel):
+    actor: str = Field(default="operator", max_length=120)
+
+
+def _job_envelope(job: JobRecord) -> tuple[dict[str, Any], Path]:
+    if not job.ir:
+        raise HTTPException(status_code=409, detail="job has no IR yet")
+    job_dir = _job_path(job.id)
+    envelope, _ = load_or_build_envelope(job_dir, job.ir, pipeline_sha=os.environ.get("FACTORY_RELEASE_GIT_SHA"))
+    return envelope, job_dir
+
+
+def _sync_legacy_ir(job: JobRecord, job_dir: Path, envelope: dict[str, Any]) -> None:
+    """Operator geometry edits must be visible to every legacy consumer."""
+    job.ir = envelope["sketch_ir"]
+    job.updated_at = datetime.now(timezone.utc).isoformat()
+    (job_dir / "ir.json").write_text(json.dumps(job.ir, indent=2), encoding="utf-8")
+    _save_job(job)
+
+
+@app.get("/jobs/{job_id}/engineering-ir")
+def get_engineering_ir(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> JSONResponse:
+    job = _load_job(job_id, x_shinrai_tenant)
+    envelope, _ = _job_envelope(job)
+    return JSONResponse(envelope)
+
+
+@app.patch("/jobs/{job_id}/elements/{element_id}")
+def patch_element(
+    job_id: str,
+    element_id: str,
+    body: ElementActionBody,
+    x_shinrai_tenant: str | None = Header(default=None),
+) -> JSONResponse:
+    job = _load_job(job_id, x_shinrai_tenant)
+    envelope, job_dir = _job_envelope(job)
+    try:
+        event = eir.transition(
+            envelope, element_id, _ELEMENT_ACTIONS[body.action],
+            actor=body.actor, value=body.value,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    save_envelope(job_dir, envelope)
+    append_event(job_dir, {**event, "job_id": job_id})
+    if body.action == "modify":
+        _sync_legacy_ir(job, job_dir, envelope)
+    return JSONResponse({
+        "element": envelope["elements"][element_id],
+        "validation": envelope["validation"],
+    })
+
+
+@app.post("/jobs/{job_id}/elements")
+def post_element(
+    job_id: str,
+    body: AddElementBody,
+    x_shinrai_tenant: str | None = Header(default=None),
+) -> JSONResponse:
+    job = _load_job(job_id, x_shinrai_tenant)
+    envelope, job_dir = _job_envelope(job)
+    try:
+        key, event = eir.add_element(envelope, body.collection, body.item, actor=body.actor)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    save_envelope(job_dir, envelope)
+    append_event(job_dir, {**event, "job_id": job_id})
+    _sync_legacy_ir(job, job_dir, envelope)
+    return JSONResponse(status_code=201, content={
+        "element_id": key,
+        "element": envelope["elements"][key],
+        "validation": envelope["validation"],
+    })
+
+
+@app.post("/jobs/{job_id}/validate")
+def post_validate(
+    job_id: str,
+    body: ValidateBody,
+    x_shinrai_tenant: str | None = Header(default=None),
+) -> JSONResponse:
+    job = _load_job(job_id, x_shinrai_tenant)
+    envelope, job_dir = _job_envelope(job)
+    try:
+        event = eir.validate_job(envelope, actor=body.actor)
+        projection = eir.validated_projection(envelope)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    save_envelope(job_dir, envelope)
+    append_event(job_dir, {**event, "job_id": job_id})
+    (job_dir / "validated_ir.json").write_text(
+        json.dumps(projection, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return JSONResponse({"validation": envelope["validation"]})
+
+
+@app.get("/jobs/{job_id}/audit")
+def get_audit(job_id: str, x_shinrai_tenant: str | None = Header(default=None)) -> JSONResponse:
+    job = _load_job(job_id, x_shinrai_tenant)
+    return JSONResponse({"job_id": job_id, "events": read_events(_job_path(job.id))})
+
+
+def _hitl_export_gate(job: JobRecord) -> None:
+    """With FACTORY_HITL=1, manufacturing artifacts require human validation
+    (hitl-v2-design §7: CAD only from validated entities). Preview/mesh stay open."""
+    if not FACTORY_HITL:
+        return
+    path = _job_path(job.id) / "engineering_ir.json"
+    if not path.exists():
+        return  # legacy job that predates the envelope — grandfathered
+    envelope = json.loads(path.read_text(encoding="utf-8"))
+    if envelope.get("validation", {}).get("state") != eir.JOB_VALIDATED:
+        raise HTTPException(
+            status_code=409,
+            detail="job not validated — manufacturing exports require human validation (FACTORY_HITL)",
+        )

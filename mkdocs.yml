@@ -181,6 +181,8 @@ nav:
       - evaluation/vlm-comparison-2026-07-22.md
       - evaluation/experiments-2026-07-22.md
   - Planning:
+      - planning/hitl-v2-design.md
+      - planning/validation-status-2026-07-22.md
       - planning/decision-2026-07-22-vlm-adoption.md
       - planning/hitl-architecture.md
       - planning/design-review-2026-07-20.md
