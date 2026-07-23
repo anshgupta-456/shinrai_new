@@ -876,6 +876,7 @@ trusted_regular_file "$SHINRAI_MODEL_ATTESTATION_PUBLIC_KEY_FILE" "model attesta
 
 short_platform="${platform_sha:0:12}"
 short_root="${root_sha:0:12}"
+export SHINRAI_PLATFORM_SHA="$platform_sha"
 export SHINRAI_DESIGN_IMAGE="shinrai-design-native:$short_platform"
 export SHINRAI_GROK_RUNTIME_IMAGE="shinrai-grok-build:$short_platform"
 export SHINRAI_MODEL_PROXY_IMAGE="shinrai-model-proxy:$short_platform"

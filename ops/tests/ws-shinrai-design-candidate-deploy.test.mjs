@@ -8,6 +8,7 @@ const source = await readFile(new URL("../ws-shinrai-design-candidate-deploy.sh"
 const example = await readFile(new URL("../../deploy/shinrai-design/.env.candidate.example", import.meta.url), "utf8");
 const platformCompose = await readFile(new URL("../../deploy/shinrai-design/docker-compose.candidate.yml", import.meta.url), "utf8");
 const corporateCompose = await readFile(new URL("../../projects/Shinrai-Corporate/deploy/docker-compose.yml", import.meta.url), "utf8");
+const educationCompose = await readFile(new URL("../../projects/Shinrai-Education/deploy/docker-compose.yml", import.meta.url), "utf8");
 const scriptPath = fileURLToPath(new URL("../ws-shinrai-design-candidate-deploy.sh", import.meta.url));
 
 function bashFixture(body) {
@@ -27,6 +28,11 @@ test("candidate deploy attests repositories, skills, models, and platform images
   assert.match(source, /signed model runtime environment has an unexpected schema/u);
   for (const image of ["SHINRAI_DESIGN_IMAGE", "SHINRAI_GROK_RUNTIME_IMAGE", "SHINRAI_MODEL_PROXY_IMAGE", "SHINRAI_PORTAL_IMAGE", "SHINRAI_FACTORY_PLATFORM_EDGE_IMAGE", "SHINRAI_EDGE_IMAGE", "SHINRAI_GBRAIN_IMAGE", "SHINRAI_INGEST_IMAGE"]) {
     assert.match(source, new RegExp(`export ${image}(?:=|\\n)`, "u"));
+  }
+  assert.match(source, /export SHINRAI_PLATFORM_SHA="\$platform_sha"/u);
+  for (const compose of [corporateCompose, educationCompose]) {
+    assert.equal((compose.match(/SHINRAI_PLATFORM_SHA: \$\{SHINRAI_PLATFORM_SHA:\?pin the locked Shinrai Design commit\}/gu) ?? []).length, 2);
+    assert.doesNotMatch(compose, /SHINRAI_PLATFORM_SHA: [a-f0-9]{40}/u);
   }
   assert.match(source, /docker build --tag "\$SHINRAI_INGEST_IMAGE" "\$REPO\/services\/document-ingest"/u);
   assert.match(source, /Dockerfile\.edge/u);
