@@ -150,6 +150,12 @@ class IngestResult:
     chunks_indexed: int
     status: str              # "done" | "failed" | "skipped"
     error: str | None = None
+    # OCR observability (improvement pass): captured from the ingest response +
+    # file meta so check_ocr.py can PROVE the OCR lane fired on image PDFs.
+    ocr_used: bool | None = None      # sidecar PaddleOCR density-gated flag
+    doc_lane: str | None = None       # BE lane that produced the final chunks
+    page_count: int | None = None
+    source_kind: str | None = None
 
 
 @dataclass
@@ -307,15 +313,89 @@ class ShinraiClient:
             return IngestResult(dataset_doc_id, dataset, None, 0, "failed", f"HTTP {r.status_code}")
 
         body = r.json()
-        file_id = (body.get("file") or {}).get("file_id")
+        file_obj = body.get("file") or {}
+        file_id = file_obj.get("file_id")
         chunks = int(body.get("chunks_indexed") or 0)
+        meta = _meta_of(file_obj)
         if want_async and file_id:
             chunks = self._await_async_ingest(file_id, dataset_doc_id, dataset)
             if chunks < 0:
                 return IngestResult(dataset_doc_id, dataset, file_id, 0, "failed", "async timeout/failed")
+            # async: the OCR flags land in the file meta only after processing.
+            meta = self.file_meta(file_id) or meta
         if not file_id:
             return IngestResult(dataset_doc_id, dataset, None, 0, "failed", "no file_id in response")
-        return IngestResult(dataset_doc_id, dataset, file_id, chunks, "done")
+        return IngestResult(
+            dataset_doc_id, dataset, file_id, chunks, "done",
+            ocr_used=_as_bool(meta.get("ocr_used")),
+            doc_lane=(meta.get("doc_lane") if isinstance(meta.get("doc_lane"), str) else None),
+            page_count=_as_int(meta.get("page_count")),
+            source_kind=(meta.get("source_kind") if isinstance(meta.get("source_kind"), str) else None),
+        )
+
+    def file_meta(self, file_id: str) -> dict[str, Any] | None:
+        """Read a file's parsed meta dict from /agent/files/:id (post-ingest)."""
+        try:
+            r = self.session.get(
+                f"{self.api_base}/agent/files/{file_id}",
+                headers=self._headers(),
+                timeout=self.timeout_request,
+            )
+            if not r.ok:
+                return None
+            return _meta_of(r.json().get("file") or {})
+        except requests.RequestException:
+            return None
+
+    def delete_file(self, file_id: str) -> bool:
+        """Best-effort DELETE /agent/files/:id (used to clean up the OCR probe)."""
+        try:
+            r = self.session.delete(
+                f"{self.api_base}/agent/files/{file_id}",
+                headers=self._headers(),
+                timeout=self.timeout_request,
+            )
+            return r.ok or r.status_code == 404
+        except requests.RequestException:
+            return False
+
+    def list_files(self) -> list[dict[str, Any]]:
+        """GET /agent/files — all files in the authenticated tenant×product ns."""
+        try:
+            r = self.session.get(
+                f"{self.api_base}/agent/files",
+                headers=self._headers(),
+                timeout=self.timeout_request,
+            )
+            if not r.ok:
+                return []
+            body = r.json()
+            files = body.get("files") if isinstance(body, dict) else []
+            return files if isinstance(files, list) else []
+        except requests.RequestException:
+            return []
+
+    def file_text(self, file_id: str) -> str:
+        """The extracted (post-OCR) text of a document, reassembled from its
+        GBrain chunks via GET /agent/files/:id/text. Used by generate_questions
+        and by the OCR char-count assertion."""
+        try:
+            r = self.session.get(
+                f"{self.api_base}/agent/files/{file_id}/text",
+                headers=self._headers(),
+                timeout=self.timeout_request,
+            )
+            if not r.ok:
+                return ""
+            body = r.json()
+            if isinstance(body, dict):
+                for key in ("text", "content"):
+                    v = body.get(key)
+                    if isinstance(v, str):
+                        return v
+            return ""
+        except requests.RequestException:
+            return ""
 
     def _await_async_ingest(self, file_id: str, dataset_doc_id: str, dataset: str) -> int:
         """Poll the file's status until done/failed (async ingest). Returns
@@ -508,6 +588,59 @@ class ShinraiClient:
             error = "stream ended without run_finished"
         return ChatResult(answer, citations, total, ttft_ms=ttft, generation_ms=gen, error=error)
 
+    # ── raw LLM synthesis (question generation only — NOT the eval path) ──────
+    def synth(self, system: str, user: str, *, max_tokens: int = 1500,
+              temperature: float = 0.2) -> str:
+        """One non-streaming LLM completion, used ONLY to GENERATE eval questions
+        (never to answer them). Two backends, chosen by
+        evaluation.question_generation.via:
+          * "openai" → POST {openai_base}/v1/chat/completions to the genius
+            directly (no RAG in the loop — the model reads the doc text we pass).
+          * "chat"   → drive a throwaway agent turn and take its final message.
+        Returns the raw model text (the caller parses the JSON out of it)."""
+        via = str(self.cfg.get("evaluation.question_generation.via", "openai"))
+        if via == "chat":
+            cr = self.chat(f"{system}\n\n{user}")
+            return cr.answer or ""
+        base = str(self.cfg.get("evaluation.question_generation.openai_base",
+                                "http://127.0.0.1:8003/v1")).rstrip("/")
+        model = str(self.cfg.get("evaluation.question_generation.openai_model", "shinrai-genius"))
+
+        @self._retryer()
+        def _do() -> requests.Response:
+            r = self.session.post(
+                f"{base}/chat/completions",
+                json={
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    # gemma4 QAT: keep the answer in `content`, not `reasoning`.
+                    "reasoning_effort": "none",
+                },
+                timeout=self.timeout_chat,
+            )
+            if r.status_code >= 500:
+                raise requests.RequestException(f"synth {r.status_code}")
+            return r
+
+        try:
+            r = _do()
+        except Exception as exc:  # noqa: BLE001
+            self.log.warning("synth failed: %s", exc)
+            return ""
+        if not r.ok:
+            self.log.warning("synth HTTP %s: %s", r.status_code, r.text[:160])
+            return ""
+        try:
+            body = r.json()
+            return (body["choices"][0]["message"]["content"] or "").strip()
+        except (KeyError, IndexError, ValueError, TypeError):
+            return ""
+
 
 # ─────────────────────────────── SSE parsing ────────────────────────────────
 def _iter_sse(resp: requests.Response):
@@ -569,6 +702,31 @@ def _as_float(v: Any) -> float | None:
     if isinstance(v, (int, float)):
         return float(v)
     return None
+
+
+def _as_bool(v: Any) -> bool | None:
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str):
+        if v.lower() in ("true", "1", "yes"):
+            return True
+        if v.lower() in ("false", "0", "no"):
+            return False
+    return None
+
+
+def _meta_of(file_obj: dict[str, Any]) -> dict[str, Any]:
+    """Parse a file row's `meta` (a JSON string in the API) into a dict."""
+    meta = file_obj.get("meta")
+    if isinstance(meta, dict):
+        return meta
+    if isinstance(meta, str) and meta.strip():
+        try:
+            parsed = json.loads(meta)
+            return parsed if isinstance(parsed, dict) else {}
+        except json.JSONDecodeError:
+            return {}
+    return {}
 
 
 def ensure_dirs(cfg: Config) -> None:

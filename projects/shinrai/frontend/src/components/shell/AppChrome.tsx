@@ -13,6 +13,7 @@ import { PRODUCT_LOGO } from "@/lib/i18n";
 import { productPath } from "@/lib/product-routes";
 import { ApprovalsBell } from "@/components/shell/ApprovalsBell";
 import { DockLauncher } from "@/components/shell/DockLauncher";
+import { FontSizeControl } from "@/components/shell/FontSizeControl";
 import { GlobalSearch } from "@/components/shell/GlobalSearch";
 import { SidebarTrigger, useSidebar } from "@/components/shadcn/sidebar";
 
@@ -48,6 +49,7 @@ export function TopBar() {
                     <GlobalSearch />
                 </div>
                 <div className="flex shrink-0 items-center gap-2">
+                    <FontSizeControl />
                     {/* Weather pill (= Homepage Presets header) */}
                     <div className="hidden items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--color-muted)] shadow-sm md:flex">
                         <Sun className="h-3.5 w-3.5 text-amber-500" />

@@ -16,9 +16,12 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Mail, Lock, Eye, EyeOff } from "lucide-react";
 import { useApp } from "@/lib/app-context";
+import { FontSizeControl } from "@/components/shell/FontSizeControl";
 import { languageName } from "@/lib/localeNames";
 import { productPath } from "@/lib/product-routes";
 import { type Product } from "@/lib/i18n";
+import { resolveApiBase, isLocalHostname } from "@/lib/env";
+import { PRODUCT_LOGO, type Product } from "@/lib/i18n";
 
 type AuthMode = "signin" | "signup";
 
@@ -51,7 +54,7 @@ export default function LoginPage() {
     const [isLocalhost, setIsLocalhost] = useState(false);
     useEffect(() => {
         const h = window.location.hostname;
-        if (h === "localhost" || h === "127.0.0.1") {
+        if (isLocalHostname(h)) {
             setIsLocalhost(true);
             setShowDev(true);
         }
@@ -64,12 +67,13 @@ export default function LoginPage() {
     };
 
     const authBase = (() => {
-        if (process.env.NEXT_PUBLIC_SHINRAI_API_BASE) return process.env.NEXT_PUBLIC_SHINRAI_API_BASE;
-        if (typeof window !== "undefined") {
-            const h = window.location.hostname;
-            if (h === "localhost" || h === "127.0.0.1") return "http://127.0.0.1:3051";
+        if (process.env.NEXT_PUBLIC_SHINRAI_API_BASE) {
+            return process.env.NEXT_PUBLIC_SHINRAI_API_BASE.replace(/\/+$/, "");
         }
-        return "https://shinrai-api.shristyverse.com";
+        if (typeof window !== "undefined" && isLocalHostname(window.location.hostname)) {
+            return resolveApiBase();
+        }
+        return resolveApiBase();
     })();
 
     const submit = async (e: React.FormEvent) => {
@@ -157,6 +161,11 @@ export default function LoginPage() {
     return (
         <div className="relative min-h-screen w-full overflow-hidden bg-[#eaf2fb] text-slate-800">
             {/* Fuji background */}
+        <main className="washi relative flex min-h-screen items-center justify-center overflow-hidden p-6">
+            <div className="absolute right-4 top-4 z-10">
+                <FontSizeControl />
+            </div>
+            {/* Ambient warm aura (per DESIGN-LANGUAGE) */}
             <div
                 className="absolute inset-0 bg-cover bg-center"
                 style={{ backgroundImage: "url(/bg-japan.jpg)" }}

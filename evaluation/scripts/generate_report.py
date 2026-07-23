@@ -2,17 +2,12 @@
 Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 
 Reads metrics.json + results.csv + the analysis CSVs (document_metrics /
-failure_analysis / chunk_statistics) and writes to reports/:
-  * report.md    — Markdown (PDF-ready via `pandoc report.md -o report.pdf`)
-  * report.html  — standalone HTML (charts embedded as base64)
-  * charts/*.png — answer / retrieval / latency charts
-
-Sections: Executive Summary · Dataset Summary · Overall Metrics · Metrics per
-Dataset · Metrics per Document · Latency Analysis · Chunk Statistics · Failure
-Analysis · Top Improvements · Top Failures · Recommendations.
-
-Same CLI + outputs as before (backward compatible). Missing analysis CSVs
-degrade to a note rather than an error.
+failure_analysis / chunk_statistics / ocr_report / ingest_manifest / ab_comparison)
+and writes to reports/:
+  * evaluation_report_ja.md — 日本語企業向け正式報告書（要旨・実施内容・OCR・A/B・判定・付録）
+  * report.md               — English Markdown (PDF-ready via pandoc)
+  * report.html             — standalone HTML (charts embedded as base64)
+  * charts/*.png            — answer / retrieval / latency charts
 
 Run:  python evaluation/scripts/generate_report.py
 """
@@ -30,8 +25,8 @@ from pathlib import Path
 from typing import Any
 
 from utils import Config, load_config, setup_logging
-from compute_metrics import token_f1
 from analysis import question_signals
+from report_ja import render_japanese_report
 
 _ANSWER_METRICS = ["exact_match", "token_f1", "answer_accuracy", "semantic_similarity"]
 _RETRIEVAL_METRICS = ["recall@5", "recall@10", "precision@5", "mrr", "hit_rate", "citation_accuracy"]
@@ -342,6 +337,10 @@ def render_markdown(report, results_rows, doc_metrics, failures, chunk_stats, ch
             str(f.get("reason", ""))
         )
     )
+    L.append(_rows_table(fail_sorted[:n_fail], [
+        ("dataset", "dataset"), ("reason", "reason"), ("question", "question"),
+        ("expected", "expected"), ("predicted", "predicted"), ("F1", "f1"),
+    ]))
 
     L.append("\n## 11. Recommendations\n")
     for r in recommendations(report, failures, cfg):
@@ -467,10 +466,20 @@ def main() -> int:
     doc_metrics = _read_csv(cfg.path("paths.document_metrics_csv"))
     failures = _read_csv(cfg.path("paths.failure_analysis_csv"))
     chunk_stats = _read_csv(cfg.path("paths.chunk_statistics_csv"))
+    ocr_rows = _read_csv(cfg.path("paths.ocr_report_csv"))
+    manifest_rows = _read_csv(cfg.path("paths.ingest_manifest"))
+    ab_rows = _read_csv(cfg.path("paths.ab_comparison_csv"))
 
     reports_dir = cfg.path("paths.reports_dir")
     reports_dir.mkdir(parents=True, exist_ok=True)
     charts = build_charts(report, reports_dir / "charts")
+
+    ja_md = render_japanese_report(
+        report, results_rows, doc_metrics, failures, chunk_stats,
+        ocr_rows, manifest_rows, ab_rows or None, cfg, charts,
+    )
+    ja_name = str(cfg.get("evaluation.report.japanese_filename", "evaluation_report_ja.md"))
+    (reports_dir / ja_name).write_text(ja_md, encoding="utf-8")
 
     md = render_markdown(report, results_rows, doc_metrics, failures, chunk_stats, charts, cfg)
     (reports_dir / "report.md").write_text(md, encoding="utf-8")
@@ -480,7 +489,8 @@ def main() -> int:
     except Exception as exc:  # noqa: BLE001 — MD still produced even if Jinja2 missing
         log.warning("HTML report skipped (%s); markdown report written", exc)
 
-    log.info("report written → %s (report.md, report.html, charts/)", reports_dir)
+    log.info("report written → %s (%s, report.md, report.html, charts/)",
+             reports_dir, ja_name)
     if not charts:
         log.info("charts skipped (matplotlib not installed) — tables still complete")
     return 0

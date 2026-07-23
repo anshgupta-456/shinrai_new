@@ -179,7 +179,7 @@ export default function SettingsPage() {
                                             />
                                         ) : (
                                             <GoogleConnectPanel
-                                                description={factory ? "" : messages.connectGoogleCta}
+                                                description={factory ? "" : messages.connectMailProviderCta}
                                                 variant="card"
                                                 minimal={factory}
                                             />
@@ -221,7 +221,7 @@ export default function SettingsPage() {
                                                 />
                                             ) : (
                                                 <GoogleConnectPanel
-                                                    description={messages.connectGoogleCta}
+                                                    description={messages.connectMailProviderCta}
                                                     variant="card"
                                                 />
                                             )}

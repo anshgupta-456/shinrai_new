@@ -139,7 +139,7 @@ export function SyncedTranscriptPanel({
                 )}
             </div>
 
-            <div className="max-h-80 space-y-2.5 overflow-y-auto pr-1">
+            <div className="space-y-2.5 pr-1">
                 {filtered.map(({ s, i }) => {
                     const prev = segments[i - 1];
                     const newSpeaker = !prev || prev.speaker !== s.speaker;
@@ -151,7 +151,7 @@ export function SyncedTranscriptPanel({
                         >
                             <button
                                 type="button"
-                                className="tabular mt-0.5 w-9 shrink-0 text-right text-[0.7rem] text-[var(--color-muted)] hover:text-[var(--accent)]"
+                                className="tabular mt-0.5 w-9 shrink-0 text-right text-[0.7rem] text-[var(--color-muted)] transition-colors duration-200 hover:bg-indigo-50 hover:text-[var(--accent)]"
                                 onClick={() => seek(s.start)}
                                 aria-label={locale === "ja" ? `${ts(s.start)}へ移動` : `Seek to ${ts(s.start)}`}
                             >
@@ -178,7 +178,7 @@ export function SyncedTranscriptPanel({
 
 export function MinutesMarkdownPreview({ markdown }: { markdown: string }) {
     return (
-        <div className="md-answer mt-3 max-h-64 overflow-y-auto text-sm leading-relaxed">
+        <div className="md-answer mt-3 text-sm leading-relaxed">
             <ReactMarkdown remarkPlugins={[remarkGfm]}>{markdown}</ReactMarkdown>
         </div>
     );

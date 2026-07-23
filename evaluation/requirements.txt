@@ -18,8 +18,14 @@ datasets>=2.19,<3          # HuggingFace: FinanceBench, BEIR SciFact/FiQA, JaQuA
 huggingface-hub>=0.23      # snapshot_download for FinanceBench source PDFs
 
 # --- reporting (charts + HTML) ---
-matplotlib>=3.8,<4         # PDF-ready charts embedded in the report
+matplotlib>=3.8,<4         # PDF-ready charts embedded in the report + scanned-page font/figures
 Jinja2>=3.1,<4             # HTML report templating
+
+# --- scanned-PDF OCR corpus (make_scanned_pdfs.py / check_ocr.py) ---
+Pillow>=10.0,<12           # render image-only (scanned-style) PDF pages → forces the ingest OCR lane
+# Optional: rasterize REAL born-digital PDFs (datasets.scanned_docs.source=custom)
+# into image-only PDFs. Not needed for the default synthetic corpus.
+# pypdfium2>=4.0,<5
 
 # --- optional: embedding-based semantic similarity ---
 # Off by default (config: evaluation.answer.semantic_model: ""). The framework
