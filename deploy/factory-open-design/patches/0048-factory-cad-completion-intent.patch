@@ -1,0 +1,11 @@
+diff --git a/apps/daemon/src/server.ts b/apps/daemon/src/server.ts
+--- a/apps/daemon/src/server.ts
++++ b/apps/daemon/src/server.ts
+@@ -7684,6 +7684,7 @@ export async function startServer({
+         factoryEdition,
+         run.skillId,
+         safeAttachments,
++        currentTurnPrompt ?? '',
+       );
+       const factoryRequiredArtifactNames = requiredFactoryArtifactNames(
+         factoryExecutionSkillId,
