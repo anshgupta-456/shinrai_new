@@ -6,10 +6,7 @@ import { TrustScoreBadge } from "@/components/chat/TrustScoreBadge";
 import { CitationDocPanel } from "@/components/sources/CitationDocPanel";
 import { useApp } from "@/lib/app-context";
 
-/** Right-edge fly-in drawer: the full document page with the citation's
- *  bounding-box highlight. Slides in from the right device edge on open.
- *  Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
- */
+/** Right-edge fly-in drawer: extracted excerpt + original document preview. */
 export function CitationFlyIn({
     citation,
     verification,
@@ -24,13 +21,11 @@ export function CitationFlyIn({
     const { messages } = useApp();
     const [shown, setShown] = useState(false);
 
-    // mount, then animate in on the next frame
     useEffect(() => {
         const t = requestAnimationFrame(() => setShown(true));
         return () => cancelAnimationFrame(t);
     }, []);
 
-    // escape to close
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
             if (e.key === "Escape") close();
@@ -42,7 +37,6 @@ export function CitationFlyIn({
 
     const close = () => {
         setShown(false);
-        // let the slide-out finish before unmounting
         setTimeout(onClose, 220);
     };
 
@@ -51,7 +45,12 @@ export function CitationFlyIn({
     }`;
 
     return (
-        <div className="citation-flyin-root" role="dialog" aria-modal="true" aria-label={pageLabel}>
+        <div
+            className="citation-flyin-root"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${messages.citationN.replace("{n}", String(citation.ref))}: ${citation.title}`}
+        >
             <button
                 type="button"
                 aria-label={messages.close}
@@ -63,26 +62,30 @@ export function CitationFlyIn({
                 className={`citation-flyin-panel shinrai-card ${shown ? "is-shown" : ""}`}
                 aria-hidden={!shown}
             >
-                <header className="flex items-center gap-2 border-b border-[var(--line)] px-4 py-3">
-                    <span className="citation-ref shrink-0">[{citation.ref}]</span>
-                    <span className="min-w-0 truncate text-sm font-medium">{citation.title}</span>
-                    <span className="ml-auto shrink-0 text-xs text-[var(--color-muted)]">{pageLabel}</span>
-                    {verification && (
-                        <span className="shrink-0">
-                            <TrustScoreBadge verdict={verification} score={trustScore} />
-                        </span>
-                    )}
+                <header className="citation-flyin-header">
+                    <div className="citation-flyin-header__text">
+                        <p className="citation-flyin-header__title">
+                            <span className="citation-ref">[{citation.ref}]</span>
+                            <span className="citation-flyin-header__filename">{citation.title}</span>
+                        </p>
+                        <p className="citation-flyin-header__meta">
+                            <span>{pageLabel}</span>
+                            {verification && (
+                                <TrustScoreBadge verdict={verification} score={trustScore} />
+                            )}
+                        </p>
+                    </div>
                     <button
                         type="button"
                         aria-label={messages.close}
-                        className="ml-1 shrink-0 rounded px-1.5 py-0.5 text-lg leading-none text-[var(--color-muted)] hover:bg-[color-mix(in_srgb,var(--line)_45%,transparent)] hover:text-[var(--fg)]"
+                        className="citation-flyin-header__close"
                         onClick={close}
                     >
                         ×
                     </button>
                 </header>
-                <div className="citation-flyin-body min-h-0 flex-1 overflow-y-auto p-4">
-                    <CitationDocPanel citation={citation} quoteFocusKey={citation.ref} />
+                <div className="citation-flyin-body min-h-0 flex-1 overflow-y-auto">
+                    <CitationDocPanel citation={citation} quoteFocusKey={citation.ref} compact />
                 </div>
             </aside>
         </div>

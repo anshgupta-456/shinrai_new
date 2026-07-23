@@ -1,6 +1,7 @@
 "use client";
 
-import { CitationEvidencePanel } from "@/components/sources/CitationEvidencePanel";
+import { CitationFlyIn } from "@/components/sources/CitationFlyIn";
+import { CitationSourceStrip } from "@/components/sources/CitationSourceStrip";
 import type { AnswerCitation, ApprovalActionKind, CitationVerification, PlanStep } from "@core-events";
 import { ApprovalCard, type ApprovalDraftView } from "@/components/approvals/ApprovalCard";
 import { HandoverBanner, PlanWindow } from "@/components/trace/PlanWindow";
@@ -92,6 +93,21 @@ export function AgentThread({
     const [editingTurnId, setEditingTurnId] = useState<string | null>(null);
 
     const anyStreaming = turns.some((t) => t.streaming);
+
+    const flyInCitation = useMemo(() => {
+        if (!activeSource) return null;
+        const turn = turns.find((t) => t.id === activeSource.turnId);
+        if (!turn) return null;
+        const citation = turn.citations.find((c) => c.ref === activeSource.ref);
+        if (!citation) return null;
+        return {
+            turn,
+            citation,
+            verification: turn.verifications[citation.ref],
+            trustScore: turn.trustScores?.[citation.ref],
+        };
+    }, [activeSource, turns]);
+
     return (
         <div className="flex flex-col gap-6">
             <span className="sr-only" role="status" aria-live="polite">
@@ -243,24 +259,13 @@ export function AgentThread({
                     </div>
                     )}
                     {safe.role === "assistant" && !safe.streaming && safe.citations.length > 0 && (
-                        <div className="mt-3 space-y-2">
-                            <p className="text-xs font-medium text-[var(--color-muted)]">{messages.sources}</p>
-                            <div className="flex flex-col gap-2">
-                                {safe.citations.map((c) => (
-                                    <CitationEvidencePanel
-                                        key={c.ref}
-                                        citation={c}
-                                        verification={safe.verifications[c.ref]}
-                                        trustScore={safe.trustScores?.[c.ref]}
-                                        onClose={
-                                            activeRef === c.ref
-                                                ? () => onCitationClick(safe.id, c.ref)
-                                                : undefined
-                                        }
-                                    />
-                                ))}
-                            </div>
-                        </div>
+                        <CitationSourceStrip
+                            citations={safe.citations}
+                            activeRef={activeRef}
+                            verifications={safe.verifications}
+                            trustScores={safe.trustScores}
+                            onSelect={(ref) => onCitationClick(safe.id, ref)}
+                        />
                     )}
                     {safe.clarify && (
                         <ClarifyCard turnId={safe.id} clarify={safe.clarify} />
@@ -275,6 +280,14 @@ export function AgentThread({
                 </article>
                 );
             })}
+            {flyInCitation && (
+                <CitationFlyIn
+                    citation={flyInCitation.citation}
+                    verification={flyInCitation.verification}
+                    trustScore={flyInCitation.trustScore}
+                    onClose={() => onCitationClick(flyInCitation.turn.id, flyInCitation.citation.ref)}
+                />
+            )}
         </div>
     );
 }

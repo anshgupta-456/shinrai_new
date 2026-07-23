@@ -336,8 +336,13 @@ export function chatsRouter(): Router {
         // Transcript persistence (P8·7 slice 1): the user message lands before
         // the run; the assistant message lands in onAssistantFinal. Isolated —
         // a store failure must never block the turn.
+        let chatTitle = chat.title;
         try {
             h.appendTurn(chatId, { role: "user", content: message });
+            if (!chatTitle.trim()) {
+                chatTitle = message.trim().slice(0, 120);
+                h.upsertChat({ chat_id: chatId, title: chatTitle });
+            }
         } catch (err) {
             // eslint-disable-next-line no-console
             console.error("[chats] appendTurn(user) failed:", err);
@@ -393,7 +398,7 @@ export function chatsRouter(): Router {
                     }
                     h.upsertChat({
                         chat_id: chatId,
-                        title: chat.title,
+                        title: chatTitle,
                         last_turn_preview: content.slice(0, 200),
                     });
                     maybeSummarize(tenantOf(res), product, chatId);
