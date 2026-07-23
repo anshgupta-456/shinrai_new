@@ -243,6 +243,10 @@ export default function AssistantPage() {
     const openChat = useCallback(
         async (id: string) => {
             if (!opts) return;
+            abortRef.current?.abort();
+            abortRef.current = null;
+            runIdRef.current = null;
+            setBusy(false);
             const gen = ++openChatGenRef.current;
             setHydrating(true);
             setChatId(id);
@@ -338,6 +342,13 @@ export default function AssistantPage() {
 
     const startNewChat = useCallback(async () => {
         if (!opts) return;
+        abortRef.current?.abort();
+        abortRef.current = null;
+        runIdRef.current = null;
+        openChatGenRef.current += 1;
+        setBusy(false);
+        setInput("");
+        setActiveSource(null);
         const id = newId();
         await upsertChat(opts, { chat_id: id, title: "" }).catch(() => undefined);
         setHydrating(false);
@@ -369,12 +380,15 @@ export default function AssistantPage() {
             } else {
                 await startNewChat();
             }
-        })().catch(() => setChatId(newId()));
+        })().catch(async () => {
+            if (!session) return;
+            await startNewChat();
+        });
     }, [session, product]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Follow an IN-PAGE ?chat= change (e.g. a dock deep-link) — the mount effect
     // above only fires on session/product. Without this, the conversation would not
-    // switch AND webEnabled would leak across chats (openChat resets it to OFF).
+    // switch AND webEnabled would leak across chats (openChat resets it each time).
     const requestedChat = searchParams.get("chat");
     useEffect(() => {
         if (!session || !requestedChat || requestedChat === chatId) return;
@@ -395,6 +409,8 @@ export default function AssistantPage() {
     const dispatchMessage = async (userText: string, opts?: { truncateBeforeTurnId?: string }) => {
         if (!session || !chatId || !userText.trim() || busy) return;
         const text = userText.trim();
+        const activeChatId = chatId;
+        const turnGen = openChatGenRef.current;
         setBusy(true);
 
         let activeAssistantId = `a_${Date.now()}`;
@@ -430,9 +446,10 @@ export default function AssistantPage() {
             abortRef.current = new AbortController();
             await postTurn(
                 { token: session.token, product, locale, signal: abortRef.current.signal },
-                chatId,
+                activeChatId,
                 text,
                 (ev) => {
+                    if (turnGen !== openChatGenRef.current) return;
                     if (ev.type === "run_started" && typeof ev.run_id === "string") {
                         runIdRef.current = ev.run_id; // for server-side Stop
                         const rid = `resume_${ev.run_id}`;
@@ -449,17 +466,22 @@ export default function AssistantPage() {
                         if (ui.action === "refetch") void refreshChats();
                         return;
                     }
-                        setTurns((prev) =>
-                            applyAssistantStreamEvent(prev, activeAssistantId, ev),
-                        );
+                    setTurns((prev) =>
+                        applyAssistantStreamEvent(prev, activeAssistantId, ev),
+                    );
                 },
                 webEnabled,
             );
+            if (turnGen !== openChatGenRef.current) return;
             void refreshChats();
-            void getSuggestions({ token: session.token, product, locale }, chatId)
-                .then((rows) => setSuggestions(rows.length > 0 ? rows : starterSuggestions(product, messages)))
+            void getSuggestions({ token: session.token, product, locale }, activeChatId)
+                .then((rows) => {
+                    if (turnGen !== openChatGenRef.current) return;
+                    setSuggestions(rows.length > 0 ? rows : starterSuggestions(product, messages));
+                })
                 .catch(() => undefined);
         } catch (err) {
+            if (turnGen !== openChatGenRef.current) return;
             if (err instanceof DOMException && err.name === "AbortError") {
                 const aid = activeAssistantId;
                 setTurns((prev) =>
@@ -489,7 +511,7 @@ export default function AssistantPage() {
                 }),
             );
         } finally {
-            setBusy(false);
+            if (turnGen === openChatGenRef.current) setBusy(false);
         }
     };
 
@@ -604,9 +626,7 @@ export default function AssistantPage() {
                         {hydrating && <SkeletonChatTurns />}
                         {showEmptyHero && (
                             <AssistantEmptyHero
-                                product={product}
                                 locale={locale}
-                                messages={messages}
                                 suggestions={heroSuggestions}
                                 disabled={busy}
                                 onSuggestion={(prompt) => void dispatchMessage(prompt)}
@@ -825,16 +845,12 @@ function relTime(iso?: string): string {
 }
 
 function AssistantEmptyHero({
-    product,
     locale,
-    messages,
     suggestions,
     disabled,
     onSuggestion,
 }: {
-    product: string;
     locale: string;
-    messages: Messages;
     suggestions: AssistantSuggestion[];
     disabled?: boolean;
     onSuggestion: (prompt: string) => void;
@@ -843,16 +859,9 @@ function AssistantEmptyHero({
         locale === "ja"
             ? "落ち着いた一つの助手 — 根拠のあるワークスペース"
             : "One grounded workspace, one calm assistant";
-    const subtitle =
-        product !== "factory"
-            ? locale === "ja"
-                ? "メール · カレンダー · 会議 · ファイル · 承認 — 一つの引用付き会話で統合。"
-                : "Mail, calendar, meetings, files, and approvals — orchestrated in a single, cited conversation."
-            : null;
 
     return (
         <div className="assistant-hero">
-            <p className="assistant-hero__eyebrow">Assistant · 助手</p>
             <div className="assistant-hero__brand">
                 <div className="assistant-hero__seal" aria-hidden title="SHINRAI hanko">
                     信
@@ -860,14 +869,7 @@ function AssistantEmptyHero({
             </div>
             <div className="assistant-hero__copy">
                 <h2 className="assistant-hero__headline">{headline}</h2>
-                {subtitle && <p className="assistant-hero__subline">{subtitle}</p>}
             </div>
-            {product !== "factory" && (
-                <div className="assistant-hero__badge">
-                    <span className="assistant-hero__badge-dot" aria-hidden />
-                    {locale === "ja" ? "ワークスペースに接地" : "Grounded on your workspace"}
-                </div>
-            )}
             <div className="assistant-hero__suggestions stagger-in">
                 {suggestions.map((s) => (
                     <button

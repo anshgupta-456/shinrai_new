@@ -8,11 +8,11 @@
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Settings } from "lucide-react";
 import { useApp } from "@/lib/app-context";
 import { productPath } from "@/lib/product-routes";
 import { NavIcon } from "@/components/ui/NavIcons";
 import { ProfileMenu } from "@/components/shell/ProfileMenu";
+import { ShinraiHankoLogo } from "@/components/brand/ShinraiHankoLogo";
 import {
     Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent,
     SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem,
@@ -65,10 +65,7 @@ export function AppSidebar() {
         <Sidebar className="border-r-0 bg-[#0f1633] text-slate-200 [&_[data-sidebar=sidebar]]:bg-[#0f1633]">
             <SidebarHeader className="px-4 py-5">
                 <Link href={productPath(product, "home")} className="flex items-center gap-2.5">
-                    <span className="grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-lg bg-black/40 ring-1 ring-orange-500/20">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src="/shinrai-logo.png" alt="SHINRAI" className="h-9 w-9 object-cover" />
-                    </span>
+                    <ShinraiHankoLogo size={36} />
                     <div className="flex min-w-0 flex-col leading-tight">
                         <span className="truncate text-sm font-semibold tracking-[0.22em] text-white">SHINRAI</span>
                         <span className="text-[10px] tracking-[0.15em] text-slate-500">信 · trust</span>
@@ -101,21 +98,6 @@ export function AppSidebar() {
                                     </SidebarMenuItem>
                                 );
                             })}
-                        </SidebarMenu>
-                    </SidebarGroupContent>
-                </SidebarGroup>
-
-                <SidebarGroup className="mt-auto">
-                    <SidebarGroupContent>
-                        <SidebarMenu>
-                            <SidebarMenuItem>
-                                <SidebarMenuButton asChild className="h-9 rounded-lg text-slate-300 hover:bg-white/5 hover:text-white">
-                                    <Link href={productPath(product, "settings")}>
-                                        <Settings className="h-4 w-4" />
-                                        <span className="text-sm">{messages.settings}</span>
-                                    </Link>
-                                </SidebarMenuButton>
-                            </SidebarMenuItem>
                         </SidebarMenu>
                     </SidebarGroupContent>
                 </SidebarGroup>
