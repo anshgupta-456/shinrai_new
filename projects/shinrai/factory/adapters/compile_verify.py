@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Literal
@@ -26,7 +27,10 @@ def compile_verify(source: str, *, lang: Lang = "python", timeout_s: float = 30.
         path = Path(tmp) / f"part{suffix}"
         path.write_text(source, encoding="utf-8")
         if lang == "python":
-            cmd = ["python3", "-c", f"import ast; ast.parse(open({str(path)!r}).read())"]
+            # sys.executable, never a bare "python3": Linux containers have it, but
+            # Windows dev hosts resolve python3 to nothing (or the MS-Store alias)
+            # and every job dies at cadquery_compile_failed.
+            cmd = [sys.executable, "-c", f"import ast; ast.parse(open({str(path)!r}).read())"]
         elif shutil.which("openscad"):
             cmd = ["openscad", "--preview", str(path)]
         else:

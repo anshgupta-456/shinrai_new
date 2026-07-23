@@ -341,6 +341,73 @@ export function factoryRouter(): Router {
         await proxyJsonMutation(req, res, `/jobs/${jobId}/split`, tenantOf(res));
     });
 
+    // ── HITL v2 validation layer (hitl-v2-design §6) ────────────────────────
+    const ELEMENT_ID_RE = /^(entity|feature|dimension|op):[A-Za-z0-9_.-]{1,80}$/;
+    function validElementId(req: Request, res: Response): string | null {
+        const id = String(req.params.eid || "");
+        if (!ELEMENT_ID_RE.test(id)) {
+            res.status(400).json({ error: "invalid element id" });
+            return null;
+        }
+        return id;
+    }
+
+    router.get("/factory/jobs/:id/engineering-ir", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        await proxyGet(req, res, `/jobs/${jobId}/engineering-ir`, "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS);
+    });
+
+    router.patch("/factory/jobs/:id/elements/:eid", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        const elementId = validElementId(req, res);
+        if (!elementId) return;
+        try {
+            const upstream = await fetch(
+                `${factoryUrl()}/jobs/${jobId}/elements/${encodeURIComponent(elementId)}`,
+                {
+                    method: "PATCH",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "X-Shinrai-Tenant": tenantOf(res),
+                        "X-Shinrai-Product": "factory",
+                    },
+                    body: JSON.stringify(req.body ?? {}),
+                    signal: AbortSignal.timeout(FACTORY_TIMEOUT_MS),
+                },
+            );
+            const body = await upstream.text();
+            res.status(upstream.status).type(upstream.headers.get("content-type") || "application/json").send(body);
+        } catch (err) {
+            console.error("[factory-proxy]", err);
+            res.status(502).json({ error: "factory_failed" });
+        }
+    });
+
+    router.post("/factory/jobs/:id/elements", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        await proxyJsonMutation(req, res, `/jobs/${jobId}/elements`, tenantOf(res));
+    });
+
+    router.post("/factory/jobs/:id/validate", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        await proxyJsonMutation(req, res, `/jobs/${jobId}/validate`, tenantOf(res));
+    });
+
+    router.get("/factory/jobs/:id/audit", requireAuth, async (req, res) => {
+        if (!requireFactoryProduct(req, res)) return;
+        const jobId = validJobId(req, res);
+        if (!jobId) return;
+        await proxyGet(req, res, `/jobs/${jobId}/audit`, "application/json", tenantOf(res), FACTORY_READ_TIMEOUT_MS);
+    });
+
     router.get("/factory/jobs/:id/scad", requireAuth, async (req, res) => {
         if (!requireFactoryProduct(req, res)) return;
         const jobId = validJobId(req, res);
