@@ -1,5 +1,11 @@
 "use client";
 
+import Link from "next/link";
+import {
+    Upload, FileImage, FolderOpen, Link2, Pencil, Layers, Play,
+    Download, Box, FileCode2, Table2, Send, Sparkles, Languages,
+} from "lucide-react";
+import { productPath } from "@/lib/product-routes";
 import { FactoryClarifyPanel } from "@/components/factory/FactoryClarifyPanel";
 import { FactoryReviewPanels } from "@/components/factory/FactoryReviewPanels";
 import { FactoryEvalPanel } from "@/components/factory/FactoryEvalPanel";
@@ -27,6 +33,7 @@ import {
     createFactoryJobFromSample,
     createFactoryJobFromCorpus,
     listFactoryCorpus,
+    instructFactoryJob,
     type FactoryCorpusDrawing,
     fetchFactoryEngineeringIr,
     fetchFactoryJob,
@@ -69,7 +76,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 
-type OutputTab = "viewport" | "mesh" | "script";
+type OutputTab = "viewport" | "mesh" | "script" | "tolerances";
 
 function modelWarning(errors: string[] | undefined, previewUnavailable: string): string | null {
     const hit = errors?.find((e) => e.startsWith("preview_unavailable:"));
@@ -165,7 +172,7 @@ function specLineFromJob(job: FactoryJob | null, locale: string): string {
 }
 
 export default function FactorySketchPage() {
-    const { session, messages, product, locale } = useApp();
+    const { session, messages, product, locale, setLocale } = useApp();
     const searchParams = useSearchParams();
     const linkedCaseId = searchParams.get("case");
     const [job, setJob] = useState<FactoryJob | null>(null);
@@ -965,6 +972,29 @@ export default function FactorySketchPage() {
         }
     }, [opts, job?.id]);
 
+    const [copilotText, setCopilotText] = useState("");
+    const submitCopilot = useCallback(async () => {
+        if (!opts || !job?.id || !copilotText.trim() || busy) return;
+        const text = copilotText.trim();
+        setCopilotText("");
+        setBusy(true);
+        try {
+            const result = await instructFactoryJob(opts, job.id, text);
+            if ("id" in result) {
+                await applyJobResult(result);
+            } else if (result.status === "confirm_required" || result.status === "unhandled") {
+                setModelNote((locale === "ja" ? result.message_ja : result.message_en) || result.message_en || null);
+            } else if (result.status === "error") {
+                setError(result.message_en || messages.factorySampleFailed);
+            }
+        } catch (err) {
+            const body = err as FactoryJob & { detail?: string };
+            setError(body?.errors?.join("; ") || body?.detail || factoryUserError(err, messages.factorySampleFailed, messages.factoryServiceUnavailable));
+        } finally {
+            setBusy(false);
+        }
+    }, [opts, job?.id, copilotText, busy, applyJobResult, messages.factorySampleFailed, messages.factoryServiceUnavailable]);
+
     const reviewLabels = useMemo(
         () => ({
             geometry: factoryText(locale, { en: "Geometry", ja: "形状" }),
@@ -1115,349 +1145,270 @@ export default function FactorySketchPage() {
         );
     }
 
+    const cockpitState: "busy" | "clarify" | "ready" | "validated" = busy
+        ? "busy"
+        : envelope?.validation.state === "validated"
+          ? "validated"
+          : isClarifyJob(job)
+            ? "clarify"
+            : "ready";
+    const cockpitStateCfg = {
+        busy: { cls: "border-sky-200 bg-sky-50 text-sky-700", label: statusText || messages.factoryProcessing },
+        clarify: { cls: "border-amber-200 bg-amber-50 text-amber-800", label: statusText || (locale === "ja" ? "確認が必要" : "operator input needed") },
+        ready: { cls: "border-slate-200 bg-slate-50 text-slate-700", label: statusText || (locale === "ja" ? "レビュー待ち" : "awaiting review") },
+        validated: { cls: "border-emerald-200 bg-emerald-50 text-emerald-700", label: locale === "ja" ? "検証済み · 出力可" : "validated · exports unlocked" },
+    }[cockpitState];
+
+    const pipelineStages: Array<{ key: string; label: string }> = [
+        { key: "extracting", label: factoryText(locale, { en: "OCR · document read", ja: "OCR · 図面読取" }) },
+        { key: "extracting2", label: factoryText(locale, { en: "Vision · geometry + features", ja: "ビジョン · 形状・特徴" }) },
+        { key: "review", label: factoryText(locale, { en: "Operator review", ja: "オペレーターレビュー" }) },
+        { key: "validated", label: factoryText(locale, { en: "CAD synthesis · STEP + STL", ja: "CAD生成 · STEP + STL" }) },
+        { key: "approvals", label: factoryText(locale, { en: "Hanko in Approvals", ja: "承認で押印" }) },
+    ];
+    const stageIndex = busy ? 1 : envelope?.validation.state === "validated" ? 3 : job?.ir ? 2 : 0;
+
     return (
-        <div className="factory-cockpit flex h-full min-h-0 flex-col">
-            <PageHeader title={messages.sketch} variant="compact" />
+        <div className="factory-cockpit flex h-full min-h-0 flex-col overflow-y-auto pb-4">
+            {/* [A] TOOLBAR */}
+            <div className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200/70 bg-white/85 px-3 py-2 shadow-sm backdrop-blur">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-indigo-700">
+                    <Upload className="h-3.5 w-3.5" /> {messages.factoryUploadSketch}
+                    <input type="file" accept="image/png,image/jpeg,image/webp,application/pdf,.pdf" hidden disabled={busy || !opts}
+                        onChange={(e) => { void handleFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
+                </label>
 
-            <FactorySketchToolbar
-                linkedCaseId={linkedCaseId}
-                sourcePageCount={sourcePageCount}
-                sourceName={sourceName}
-                uploadLabel={messages.factoryUploadSketch}
-                sampleLabel={messages.factorySampleIr}
-                sampleSelectLabel={messages.factorySampleSelect}
-                sampleOptions={sampleOptions}
-                selectedSampleId={selectedSampleId}
-                onSampleChange={setSelectedSampleId}
-                corpusLabel={factoryText(locale, { en: "Run drawing", ja: "図面を実行" })}
-                corpusSelectLabel={factoryText(locale, { en: "Customer drawing", ja: "顧客図面" })}
-                corpusOptions={corpusOptions}
-                selectedCorpusSlug={selectedCorpusSlug}
-                onCorpusChange={setSelectedCorpusSlug}
-                onRunCorpus={() => void runCorpus()}
-                editLabel={messages.factoryEditDimensions}
-                uploadDisabled={busy || !opts}
-                sampleDisabled={busy || !opts || !selectedSampleId}
-                showEdit={Boolean(job?.status === "ready" && job.ir)}
-                editDisabled={busy}
-                onUpload={(file) => void handleFile(file)}
-                onRunSample={() => void runSample()}
-                onToggleEdit={() => setShowClarify((v) => !v)}
-                statusText={statusText}
-                statusClass={statusClass}
-                error={error && !isClarifyJob(job) ? error : null}
-                previewNote={modelNote && !error ? modelNote : null}
-                clarifyNotes={
-                    !showClarifyPanel
-                        ? [
-                              ...(job?.clarify ?? []).map((c) => ({
-                              code: c.code,
-                              message: locale === "ja" && c.message_ja ? c.message_ja : c.message_en,
-                              })),
-                              ...verifyNotesFromJob(job, locale),
-                          ]
-                        : []
-                }
-                evalSlot={
-                    opts && showFactoryEvalPanel() ? (
-                        <div className="factory-sketch-bar-eval">
-                            <FactoryEvalPanel
-                                opts={opts}
-                                locale={locale}
-                                busy={busy}
-                                labels={evalLabels}
-                                onJobComplete={(job, meta) => void onEvalJobComplete(job, meta)}
-                                setBusy={setBusy}
-                            />
-                        </div>
-                    ) : undefined
-                }
-            />
-
-            <div className={`factory-workspace min-h-0 flex-1 ${sourceCollapsed ? "factory-workspace-source-collapsed" : ""}`}>
-                <aside className="factory-source-rail">
-                    <header className="factory-pane-header">
-                        <span className="factory-pane-title">{messages.factorySourceSketch}</span>
-                        <div className="factory-source-rail-actions">
-                            {sourceName && <span className="factory-pane-meta">{sourceName}</span>}
-                            <button
-                                type="button"
-                                className="factory-source-collapse-btn shinrai-btn shinrai-btn-ghost text-xs"
-                                onClick={() => setSourceCollapsed(true)}
-                                aria-label={messages.factoryHideSource}
-                            >
-                                {messages.factoryHideSource}
-                            </button>
-                        </div>
-                    </header>
-                    <div className="factory-source-body">
-                        {sourceKind === "pdf" && sourcePages.length > 0 ? (
-                            <div className="factory-source-pages" aria-label={messages.factorySourceSketch}>
-                                {sourcePages.map((page) => (
-                                    <figure className="factory-source-page" key={page.page}>
-                                        <figcaption>
-                                            {factoryPageText(locale, "sketch", "pageCaption", { n: String(page.page) })}
-                                        </figcaption>
-                                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                                        <img src={page.dataUrl} alt={`${messages.factorySourceSketch} ${page.page}`} />
-                                    </figure>
-                                ))}
-                                {sourcePagesTruncated && (
-                                    <p className="factory-source-pages-note">
-                                        {factoryPageText(locale, "sketch", "pagesTruncated", {
-                                            shown: String(sourcePages.length),
-                                            total: String(sourcePageCount),
-                                        })}
-                                    </p>
-                                )}
-                                {busy && (
-                                    <div className="factory-source-overlay">{messages.factoryProcessing}</div>
-                                )}
-                            </div>
-                        ) : sourceBlob ? (
-                            <>
-                                <div className="factory-source-image-wrap">
-                                    {sourceKind === "pdf" ? (
-                                        <object
-                                            data={sourceBlob}
-                                            type="application/pdf"
-                                            aria-label={messages.factorySourceSketch}
-                                            className="factory-source-pdf"
-                                        />
-                                    ) : (
-                                        /* eslint-disable-next-line @next/next/no-img-element */
-                                        <img
-                                            src={sourceBlob}
-                                            alt={messages.factorySourceSketch}
-                                            className="factory-source-image"
-                                        />
-                                    )}
-                                    {busy && (
-                                        <div className="factory-source-overlay">{messages.factoryProcessing}</div>
-                                    )}
-                                </div>
-                            </>
-                        ) : sourceSample && !sourceBlob ? (
-                            <div className="factory-source-empty">
-                                <span className="factory-source-empty-icon" aria-hidden>
-                                    ◫
-                                </span>
-                                <p className="text-sm">{messages.factorySampleCorpusHint}</p>
-                            </div>
-                        ) : (
-                            <div className="factory-source-empty">
-                                <span className="factory-source-empty-icon" aria-hidden>
-                                    ✎
-                                </span>
-                                <p className="text-sm">{messages.factoryDropHint}</p>
-                            </div>
-                        )}
-                        {job?.spec_text && (
-                            <FactorySpecPanel
-                                spec={job.spec_text}
-                                locale={locale}
-                                title={messages.factorySpecTitle}
-                                hint={messages.factorySpecHint}
-                            />
-                        )}
-                        <FactoryProvenancePanel
-                            notes={provenanceNotes}
-                            locale={locale}
-                            title={messages.factoryProvenanceTitle}
-                            sourceLabel={messages.factoryProvenanceSource}
-                            additionLabel={messages.factoryProvenanceAddition}
-                            empty={messages.factoryProvenanceEmpty}
-                        />
-                    </div>
-                </aside>
-
-                <section className="factory-playground">
-                    {sourceCollapsed ? (
-                        <button
-                            type="button"
-                            className="factory-source-expand-btn shinrai-btn shinrai-btn-ghost text-xs"
-                            onClick={() => setSourceCollapsed(false)}
-                        >
-                            {messages.factoryShowSource}
+                {sampleOptions.length > 0 && (
+                    <div className="inline-flex items-center overflow-hidden rounded-lg border border-slate-200 bg-white text-xs">
+                        <Sparkles className="ml-2 h-3.5 w-3.5 text-indigo-500" />
+                        <select className="max-w-[9rem] bg-transparent px-1.5 py-1.5 text-slate-700 outline-none"
+                            value={selectedSampleId} disabled={busy || !opts} onChange={(e) => setSelectedSampleId(e.target.value)}>
+                            {sampleOptions.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                        </select>
+                        <button type="button" disabled={busy || !opts || !selectedSampleId} onClick={() => void runSample()}
+                            className="border-l border-slate-200 px-2 py-1.5 font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50">
+                            {messages.factorySampleIr}
                         </button>
-                    ) : null}
-                    <header className="factory-viewport-header">
-                        <div
-                            role="tablist"
-                            aria-label={messages.factoryDesignOutput}
-                            className="factory-viewport-tabs"
-                        >
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={outputTab === "viewport"}
-                                className={`factory-viewport-tab ${outputTab === "viewport" ? "factory-viewport-tab-active" : ""}`}
-                                onClick={() => setOutputTab("viewport")}
-                            >
-                                {messages.factoryTabViewport}
-                            </button>
-                            {showMesh && (
-                                <button
-                                    type="button"
-                                    role="tab"
-                                    aria-selected={outputTab === "mesh"}
-                                    className={`factory-viewport-tab ${outputTab === "mesh" ? "factory-viewport-tab-active" : ""}`}
-                                    onClick={() => setOutputTab("mesh")}
-                                >
-                                    {messages.factoryTabMesh}
-                                </button>
+                    </div>
+                )}
+
+                {corpusOptions.length > 0 && (
+                    <div className="inline-flex items-center overflow-hidden rounded-lg border border-slate-200 bg-white text-xs">
+                        <FolderOpen className="ml-2 h-3.5 w-3.5 text-indigo-500" />
+                        <select className="max-w-[11rem] bg-transparent px-1.5 py-1.5 text-slate-700 outline-none"
+                            value={selectedCorpusSlug} disabled={busy || !opts} onChange={(e) => setSelectedCorpusSlug(e.target.value)}
+                            title={factoryText(locale, { en: "Customer drawing", ja: "顧客図面" })}>
+                            {["easy", "standard", "complex", "guide", "unknown"].map((tier) => {
+                                const group = corpusOptions.filter((o) => o.tier === tier);
+                                if (!group.length) return null;
+                                return <optgroup key={tier} label={`${tier} (${group.length})`}>
+                                    {group.map((o) => <option key={o.slug} value={o.slug}>{o.label}</option>)}
+                                </optgroup>;
+                            })}
+                        </select>
+                        <button type="button" disabled={busy || !opts || !selectedCorpusSlug} onClick={() => void runCorpus()}
+                            className="border-l border-slate-200 px-2 py-1.5 font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50">
+                            {factoryText(locale, { en: "Run drawing", ja: "図面を実行" })}
+                        </button>
+                    </div>
+                )}
+
+                <div className="mx-1 h-5 w-px bg-slate-200" />
+                <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${cockpitStateCfg.cls}`}>
+                    <span className="h-1.5 w-1.5 rounded-full bg-current" /> {cockpitStateCfg.label}
+                </span>
+
+                {linkedCaseId && (
+                    <Link href={productPath("factory", `cases/${linkedCaseId}`)}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-indigo-200 bg-white px-2.5 py-1 text-[11px] text-indigo-700 hover:bg-indigo-50">
+                        <Link2 className="h-3 w-3" /> {linkedCaseId}
+                    </Link>
+                )}
+
+                {Boolean(job?.status === "ready" && job.ir) && (
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-[11px] text-slate-600 hover:bg-slate-50">
+                        <input type="checkbox" checked={showClarify} onChange={() => setShowClarify((v) => !v)} className="h-3 w-3 accent-indigo-600" disabled={busy} />
+                        <Pencil className="h-3 w-3" /> {messages.factoryEditDimensions}
+                    </label>
+                )}
+
+                <div className="ml-auto flex items-center gap-2 text-[11px] text-slate-500">
+                    {sourceName && <><FileImage className="h-3.5 w-3.5 text-slate-400" /><span className="max-w-[12rem] truncate font-medium text-slate-700" title={sourceName}>{sourceName}</span></>}
+                    {sourcePageCount > 0 && <><span className="text-slate-300">·</span><span>{sourcePageCount} pg</span></>}
+                    <button onClick={() => setLocale(locale === "en" ? "ja" : "en")}
+                        className="ml-1 inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-2 py-0.5 hover:bg-slate-50">
+                        <Languages className="h-3 w-3" /> {locale === "en" ? "EN" : "日本語"}
+                    </button>
+                </div>
+            </div>
+
+            {(error && !isClarifyJob(job)) || (modelNote && !error) ? (
+                <div className="mb-3">
+                    {error && !isClarifyJob(job) && <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{error}</p>}
+                    {modelNote && !error && <p className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs text-indigo-700">{modelNote}</p>}
+                </div>
+            ) : null}
+
+            <div className="grid grid-cols-12 gap-4">
+                {/* [B] SOURCE RAIL */}
+                <section className="col-span-12 space-y-3 lg:col-span-4">
+                    <div className="overflow-hidden rounded-2xl border border-slate-200/70 bg-white/90 shadow-sm">
+                        <div className="flex items-center justify-between border-b border-slate-100 px-3 py-2 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                            <span>{messages.factorySourceSketch}</span>
+                        </div>
+                        <div className="relative min-h-[240px] bg-[#fafaf7]">
+                            {sourceKind === "pdf" && sourcePages.length > 0 ? (
+                                <div className="max-h-[60vh] space-y-2 overflow-auto p-2">
+                                    {sourcePages.map((page) => (
+                                        <figure key={page.page} className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+                                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                                            <img src={page.dataUrl} alt={`${messages.factorySourceSketch} ${page.page}`} className="w-full" />
+                                        </figure>
+                                    ))}
+                                    {sourcePagesTruncated && <p className="px-1 text-[10px] text-slate-400">{factoryPageText(locale, "sketch", "pagesTruncated", { shown: String(sourcePages.length), total: String(sourcePageCount) })}</p>}
+                                </div>
+                            ) : sourceBlob ? (
+                                sourceKind === "pdf" ? (
+                                    <object data={sourceBlob} type="application/pdf" aria-label={messages.factorySourceSketch} className="h-[50vh] w-full" />
+                                ) : (
+                                    /* eslint-disable-next-line @next/next/no-img-element */
+                                    <img src={sourceBlob} alt={messages.factorySourceSketch} className="max-h-[60vh] w-full object-contain" />
+                                )
+                            ) : (
+                                <div className="grid min-h-[240px] place-items-center p-6 text-center text-sm text-slate-400">
+                                    <div><div className="mb-1 text-2xl">✎</div>{sourceSample ? messages.factorySampleCorpusHint : messages.factoryDropHint}</div>
+                                </div>
                             )}
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={outputTab === "script"}
-                                className={`factory-viewport-tab ${outputTab === "script" ? "factory-viewport-tab-active" : ""}`}
-                                onClick={() => setOutputTab("script")}
-                            >
-                                {messages.factoryTabScript}
+                            {busy && <div className="absolute inset-0 grid place-items-center bg-white/60 text-xs font-medium text-slate-600">{messages.factoryProcessing}</div>}
+                        </div>
+                    </div>
+
+                    {job?.spec_text && <FactorySpecPanel spec={job.spec_text} locale={locale} title={messages.factorySpecTitle} hint={messages.factorySpecHint} />}
+                    <FactoryProvenancePanel notes={provenanceNotes} locale={locale} title={messages.factoryProvenanceTitle}
+                        sourceLabel={messages.factoryProvenanceSource} additionLabel={messages.factoryProvenanceAddition} empty={messages.factoryProvenanceEmpty} />
+                </section>
+
+                {/* [D] OUTPUT + [C] REVIEW */}
+                <section className="col-span-12 space-y-3 lg:col-span-8">
+                    <div className="overflow-hidden rounded-2xl border border-slate-200/70 bg-white/90 shadow-sm">
+                        <div className="flex items-center gap-1 border-b border-slate-100 bg-white/80 px-2 py-1.5">
+                            <OutTabBtn active={outputTab === "viewport"} onClick={() => setOutputTab("viewport")} icon={<Box className="h-3.5 w-3.5" />}>{messages.factoryTabViewport}</OutTabBtn>
+                            {showMesh && <OutTabBtn active={outputTab === "mesh"} onClick={() => setOutputTab("mesh")} icon={<Layers className="h-3.5 w-3.5" />}>{messages.factoryTabMesh}</OutTabBtn>}
+                            <OutTabBtn active={outputTab === "script"} onClick={() => setOutputTab("script")} icon={<FileCode2 className="h-3.5 w-3.5" />}>{messages.factoryTabScript}</OutTabBtn>
+                            {showTolerance && <OutTabBtn active={outputTab === "tolerances"} onClick={() => setOutputTab("tolerances")} icon={<Table2 className="h-3.5 w-3.5" />}>{factoryText(locale, { en: "Tolerances", ja: "公差" })}</OutTabBtn>}
+                            <div className="ml-auto flex items-center gap-1 pr-1">
+                                {outputTab === "script" && (
+                                    <button type="button" className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-50 disabled:opacity-50" disabled={!scad && !job?.id} onClick={() => void copyScad()}>
+                                        {copied ? messages.factoryCopied : messages.factoryCopyScad}
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                        <div className="relative min-h-[220px]">
+                            {outputTab === "viewport" ? (
+                                <FactoryCadViewport modelData={stlData} format="stl"
+                                    empty={busy ? messages.factoryProcessing : messages.factoryEmptyViewport}
+                                    draft={job?.status !== "ready"} draftLabel={messages.factoryPreviewDraft} controlsHint={messages.factoryCadControls}
+                                    viewLabels={{ iso: messages.factoryViewIso, top: messages.factoryViewTop, front: messages.factoryViewFront, right: messages.factoryViewRight }} />
+                            ) : outputTab === "mesh" && showMesh ? (
+                                <FactoryCadViewport modelUrl={meshBlob} format="glb" empty={messages.factoryMeshEmpty} controlsHint={messages.factoryMeshHint}
+                                    viewLabels={{ iso: messages.factoryViewIso, top: messages.factoryViewTop, front: messages.factoryViewFront, right: messages.factoryViewRight }} />
+                            ) : outputTab === "tolerances" && showTolerance && job?.tolerance ? (
+                                <div className="p-3"><FactoryToleranceTable rows={job.tolerance} labels={toleranceLabels} /></div>
+                            ) : (
+                                <div className="max-h-[40vh] overflow-auto p-3"><pre className="font-mono text-[11px] leading-relaxed text-slate-700">{scad || messages.factoryScadPlaceholder}</pre></div>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* [C] REVIEW — the 5-panel HITL workspace */}
+                    {envelope ? (
+                        <FactoryReviewPanels envelope={envelope} labels={reviewLabels} busy={busy} warnings={validationWarnings}
+                            toleranceRows={toleranceReviewRows} onElementAction={handleElementAction} onElementModify={handleElementModify} onValidate={handleValidateJob} />
+                    ) : showClarifyPanel ? (
+                        <div className="rounded-2xl border border-slate-200/70 bg-white/90 p-3 shadow-sm">
+                            <FactoryClarifyPanel ir={job.ir!} clarify={job.clarify ?? []} locale={locale} busy={busy}
+                                parts={job.part_catalog} selectedPartId={job.selected_part_id} labels={clarifyLabels}
+                                onSubmit={(ir) => void submitClarify(ir)} onSelectPart={(partId) => void selectPart(partId)} onSplitParts={() => void splitParts()} />
+                        </div>
+                    ) : (
+                        <div className="rounded-2xl border border-dashed border-slate-200 bg-white/60 px-4 py-8 text-center text-sm text-slate-400">
+                            {factoryText(locale, { en: "Run a drawing to begin engineering review.", ja: "図面を実行して技術レビューを開始します。" })}
+                        </div>
+                    )}
+
+                    {/* [E] EXPORTS + [F] PIPELINE */}
+                    <div className="grid grid-cols-12 gap-3">
+                        <div className={`col-span-12 rounded-2xl border p-3 shadow-sm md:col-span-7 ${showManufacturingExports ? "border-emerald-200 bg-emerald-50/40" : "border-slate-200/70 bg-white/70"}`}>
+                            <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                                <Download className="h-3.5 w-3.5" /> {factoryText(locale, { en: "Exports", ja: "出力" })}
+                                {!showManufacturingExports
+                                    ? <span className="rounded-full bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">{factoryText(locale, { en: "gated · validate first", ja: "検証後に解放" })}</span>
+                                    : <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] text-emerald-700">{factoryText(locale, { en: "validated · ready", ja: "検証済み · 準備完了" })}</span>}
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                {job?.step_available && (
+                                    <button type="button" disabled={!showManufacturingExports || !opts || !job?.id} onClick={() => opts && job?.id && void downloadExport(factoryStepUrl(opts, job.id), "model.step")}
+                                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium ${showManufacturingExports ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50" : "cursor-not-allowed border-slate-100 bg-slate-50 text-slate-400"}`}>
+                                        <Download className="h-3 w-3" /> {messages.factoryExportStep}
+                                    </button>
+                                )}
+                                {job?.dxf_available && (
+                                    <button type="button" disabled={!showManufacturingExports || !opts || !job?.id} onClick={() => opts && job?.id && void downloadExport(factoryDxfUrl(opts, job.id), "profile.dxf")}
+                                        className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium ${showManufacturingExports ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50" : "cursor-not-allowed border-slate-100 bg-slate-50 text-slate-400"}`}>
+                                        <Download className="h-3 w-3" /> {messages.factoryExportDxf}
+                                    </button>
+                                )}
+                                <button type="button" disabled={!showManufacturingExports || !opts || !job?.id} onClick={() => opts && job?.id && void downloadExport(factoryCadqueryUrl(opts, job.id), "build.py")}
+                                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium ${showManufacturingExports ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50" : "cursor-not-allowed border-slate-100 bg-slate-50 text-slate-400"}`}>
+                                    <Download className="h-3 w-3" /> {messages.factoryExportCadquery}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="col-span-12 rounded-2xl border border-slate-200/70 bg-white/85 p-3 shadow-sm md:col-span-5">
+                            <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+                                <Play className="h-3.5 w-3.5" /> {factoryText(locale, { en: "Pipeline", ja: "パイプライン" })}
+                            </div>
+                            <ol className="space-y-1 text-[12px]">
+                                {pipelineStages.map((s, i) => (
+                                    <li key={s.key} className="flex items-center gap-2 text-slate-600">
+                                        <span className={`h-1.5 w-1.5 rounded-full ${i < stageIndex ? "bg-emerald-500" : i === stageIndex ? "bg-indigo-500 animate-pulse" : "bg-slate-300"}`} />
+                                        <span className={i <= stageIndex ? "text-slate-800" : ""}>{s.label}</span>
+                                    </li>
+                                ))}
+                            </ol>
+                        </div>
+                    </div>
+
+                    {/* [G] COPILOT */}
+                    <div className="rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50 via-white to-sky-50 p-2 pl-3 shadow-[0_10px_40px_-20px_rgba(79,70,229,0.4)]">
+                        <div className="flex items-center gap-2">
+                            <Sparkles className="h-4 w-4 text-indigo-500" />
+                            <input value={copilotText} onChange={(e) => setCopilotText(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === "Enter") void submitCopilot(); }}
+                                disabled={busy || !job?.id}
+                                className="flex-1 bg-transparent py-1.5 text-sm outline-none placeholder:text-slate-400 disabled:opacity-60"
+                                placeholder={locale === "ja"
+                                    ? "スケッチCopilot — 「板厚は3.2」「穴を全て検証」「M6タップ穴を40,20に追加」…"
+                                    : "Sketch copilot — 'thickness is 3.2 not 2', 'verify all holes', 'add M6 tapped hole at 40,20'…"} />
+                            <button type="button" onClick={() => void submitCopilot()} disabled={busy || !job?.id || !copilotText.trim()}
+                                className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">
+                                <Send className="h-3.5 w-3.5" />
                             </button>
                         </div>
-                        {outputTab === "script" && (
-                            <button
-                                type="button"
-                                className="shinrai-btn shinrai-btn-ghost text-xs"
-                                disabled={!scad && !job?.id}
-                                onClick={() => void copyScad()}
-                            >
-                                {copied ? messages.factoryCopied : messages.factoryCopyScad}
-                            </button>
-                        )}
-                        {showManufacturingExports && job?.id && opts ? (
-                            <div className="factory-viewport-export-actions flex gap-1">
-                                {job.step_available ? (
-                                    <button
-                                        type="button"
-                                        className="shinrai-btn shinrai-btn-ghost text-xs"
-                                        onClick={() =>
-                                            void downloadExport(factoryStepUrl(opts, job.id), "model.step")
-                                        }
-                                    >
-                                        {messages.factoryExportStep}
-                                    </button>
-                                ) : null}
-                                {job.dxf_available ? (
-                                    <button
-                                        type="button"
-                                        className="shinrai-btn shinrai-btn-ghost text-xs"
-                                        onClick={() =>
-                                            void downloadExport(factoryDxfUrl(opts, job.id), "profile.dxf")
-                                        }
-                                    >
-                                        {messages.factoryExportDxf}
-                                    </button>
-                                ) : null}
-                                <button
-                                    type="button"
-                                    className="shinrai-btn shinrai-btn-ghost text-xs"
-                                    onClick={() =>
-                                        void downloadExport(factoryCadqueryUrl(opts, job.id), "build.py")
-                                    }
-                                >
-                                    {messages.factoryExportCadquery}
-                                </button>
-                            </div>
-                        ) : null}
-                    </header>
-
-                    <div className="factory-viewport-body factory-playground-body">
-                        {outputTab === "viewport" && envelope ? (
-                            <FactoryReviewPanels
-                                envelope={envelope}
-                                labels={reviewLabels}
-                                busy={busy}
-                                warnings={validationWarnings}
-                                toleranceRows={toleranceReviewRows}
-                                onElementAction={handleElementAction}
-                                onElementModify={handleElementModify}
-                                onValidate={handleValidateJob}
-                            />
-                        ) : null}
-                        {outputTab === "viewport" ? (
-                            showClarifyPanel ? (
-                                <div
-                                    className={[
-                                        "factory-viewport-clarify-stack",
-                                        Array.isArray((job?.ir as { features?: unknown[] } | null)?.features) &&
-                                        ((job?.ir as { features?: unknown[] }).features?.length ?? 0) > 2
-                                            ? "has-many-holes"
-                                            : "",
-                                    ]
-                                        .filter(Boolean)
-                                        .join(" ")}
-                                >
-                                    <FactoryCadViewport
-                                        modelData={stlData}
-                                        format="stl"
-                                        empty={busy ? messages.factoryProcessing : messages.factoryEmptyViewport}
-                                        draft={job?.status !== "ready"}
-                                        draftLabel={messages.factoryPreviewDraft}
-                                        controlsHint={messages.factoryCadControls}
-                                        viewLabels={{
-                                            iso: messages.factoryViewIso,
-                                            top: messages.factoryViewTop,
-                                            front: messages.factoryViewFront,
-                                            right: messages.factoryViewRight,
-                                        }}
-                                    />
-                                    <FactoryClarifyPanel
-                                        ir={job.ir!}
-                                        clarify={job.clarify ?? []}
-                                        locale={locale}
-                                        busy={busy}
-                                        parts={job.part_catalog}
-                                        selectedPartId={job.selected_part_id}
-                                        labels={clarifyLabels}
-                                        onSubmit={(ir) => void submitClarify(ir)}
-                                        onSelectPart={(partId) => void selectPart(partId)}
-                                        onSplitParts={() => void splitParts()}
-                                    />
-                                </div>
-                            ) : (
-                                <div className="factory-viewport-render-stack">
-                                    <FactoryCadViewport
-                                        modelData={stlData}
-                                        format="stl"
-                                        empty={busy ? messages.factoryProcessing : messages.factoryEmptyViewport}
-                                        controlsHint={messages.factoryCadControls}
-                                        viewLabels={{
-                                            iso: messages.factoryViewIso,
-                                            top: messages.factoryViewTop,
-                                            front: messages.factoryViewFront,
-                                            right: messages.factoryViewRight,
-                                        }}
-                                    />
-                                    {showTolerance && job?.tolerance ? (
-                                        <FactoryToleranceTable rows={job.tolerance} labels={toleranceLabels} />
-                                    ) : null}
-                                </div>
-                            )
-                        ) : outputTab === "mesh" && showMesh ? (
-                            <FactoryCadViewport
-                                modelUrl={meshBlob}
-                                format="glb"
-                                empty={messages.factoryMeshEmpty}
-                                controlsHint={messages.factoryMeshHint}
-                                viewLabels={{
-                                    iso: messages.factoryViewIso,
-                                    top: messages.factoryViewTop,
-                                    front: messages.factoryViewFront,
-                                    right: messages.factoryViewRight,
-                                }}
-                            />
-                        ) : (
-                            <div className="factory-viewport-script">
-                                <pre>{scad || messages.factoryScadPlaceholder}</pre>
-                            </div>
-                        )}
                     </div>
                 </section>
             </div>
             <SketchPipelineDock messages={messages} locale={locale} />
         </div>
+    );
+}
+
+function OutTabBtn({ active, onClick, icon, children }: { active: boolean; onClick: () => void; icon: React.ReactNode; children: React.ReactNode }) {
+    return (
+        <button type="button" onClick={onClick} className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-medium ${active ? "bg-indigo-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>
+            {icon} {children}
+        </button>
     );
 }
