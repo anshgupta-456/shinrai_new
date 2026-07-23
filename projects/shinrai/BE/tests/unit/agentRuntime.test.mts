@@ -566,6 +566,17 @@ test("runChatTurn treats a non-string run.completed output as empty string", asy
     assert.equal(emitter.typesOf("message")[0].content, "");
 });
 
+test("runChatTurn falls back to streamed deltas when run.completed output is empty", async () => {
+    const { emitter } = await drive({
+        streamChunks: [
+            dataLine({ event: "message.delta", delta: "Revenue was " }),
+            dataLine({ event: "message.delta", delta: "¥1.2B." }),
+            dataLine({ event: "run.completed", output: "" }),
+        ],
+    });
+    assert.equal(emitter.typesOf("message")[0].content, "Revenue was ¥1.2B.");
+});
+
 // =============================================================================
 // tool.started / tool.completed correlation
 // =============================================================================

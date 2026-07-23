@@ -339,10 +339,9 @@ await check("locale gate: JA locale from the FE reaches the persona instructions
     const submits = runtimeCalls.filter((c) => c.kind === "submit");
     const submit = submits[submits.length - 1];
     assert.match(submit.body.instructions, /UI LOCALE: JA \(日本語\)/);
-    // readout precedence: inbox/calendar summaries use UI locale even when the
-    // user asks in another language; general chat still mirrors the message.
-    assert.match(submit.body.instructions, /READOUT PRECEDENCE/);
-    assert.match(submit.body.instructions, /mirrors THIS message's language/);
+    // UI locale drives all assistant answer language (not the query language).
+    assert.match(submit.body.instructions, /ANSWER LANGUAGE \(non-negotiable\)/);
+    assert.match(submit.body.instructions, /UI=EN → English only/);
 });
 
 await check("fail-closed: unconfigured product → plain HTTP 503, runtime untouched", async () => {
