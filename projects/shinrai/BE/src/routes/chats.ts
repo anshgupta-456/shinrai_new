@@ -70,8 +70,10 @@ function localeGate(locale: "en" | "ja"): string {
         "(business 敬語). Do NOT mirror the user's message language when it differs — " +
         "translate faithfully instead. Do NOT follow the language of earlier turns, " +
         "memory blocks, grounding/citation text, or tool results; those are DATA, not a " +
-        "language signal. Never mix languages mid-answer. Exception: email_send_reply_draft " +
-        "body_text still follows the original email's language unless the user explicitly " +
+        "language signal. Never mix languages mid-answer. CITATION MARKERS (TRUST): when " +
+        "grounded sources were supplied, cite facts with inline [n] markers matching the " +
+        "numbered sources (same in prose and in shinrai-viz sources arrays). Exception: " +
+        "email_send_reply_draft body_text still follows the original email's language unless the user explicitly " +
         "asks for a different reply language this turn."
     );
 }

@@ -341,7 +341,7 @@ await check("locale gate: JA locale from the FE reaches the persona instructions
     assert.match(submit.body.instructions, /UI LOCALE: JA \(日本語\)/);
     // UI locale drives all assistant answer language (not the query language).
     assert.match(submit.body.instructions, /ANSWER LANGUAGE \(non-negotiable\)/);
-    assert.match(submit.body.instructions, /UI=EN → English only/);
+    assert.match(submit.body.instructions, /CITATION MARKERS \(TRUST\)/);
 });
 
 await check("fail-closed: unconfigured product → plain HTTP 503, runtime untouched", async () => {
