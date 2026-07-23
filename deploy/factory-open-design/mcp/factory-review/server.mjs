@@ -17,6 +17,7 @@ const MAX_BOUND_SOURCE_BYTES = 4 * 1_024 * 1_024;
 const MAX_ATTACHMENT_BYTES = 128 * 1_024 * 1_024;
 const SUPPORTED_SOURCE_EXTENSIONS = new Set([".pdf", ".png", ".jpg", ".jpeg", ".webp"]);
 const CAD_AUTHORING_REQUEST_KEYS = ["schemaVersion", "units", "partName", "geometry", "coverage", "assumptions", "unresolvedDecisions"];
+const CAD_MODEL_AUTHORED_KEYS = ["partName", "geometry", "coverage", "assumptions", "unresolvedDecisions"];
 const CAD_REQUEST_KEYS = ["schemaVersion", "units", "partName", "geometry", "sourceBinding", "coverage", "assumptions", "unresolvedDecisions"];
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u;
 const RESOLVED_REVIEW_STATES = new Set(["confirmed", "revised"]);
@@ -98,6 +99,18 @@ function exactKeys(value, expected, name) {
   if (actual.length !== wanted.length || actual.some((key, index) => key !== wanted[index])) {
     fail(`${name} has unsupported fields`);
   }
+}
+
+function normalizeCadAuthoringRequest(value) {
+  if (!record(value)) fail("CAD request must be an object");
+  const allowed = new Set(CAD_AUTHORING_REQUEST_KEYS);
+  if (Object.keys(value).some((key) => !allowed.has(key))
+    || CAD_MODEL_AUTHORED_KEYS.some((key) => !Object.hasOwn(value, key))) {
+    fail("CAD request has unsupported fields");
+  }
+  if (value.schemaVersion !== undefined && value.schemaVersion !== 2) fail("CAD request must use schemaVersion 2");
+  if (value.units !== undefined && value.units !== "mm") fail("CAD request must use millimetres");
+  return { ...structuredClone(value), schemaVersion: 2, units: "mm" };
 }
 
 function boundedString(value, name, maximum) {
@@ -763,7 +776,10 @@ export async function writeCadRequest(input, options = {}) {
   await validateIntake(intakeArtifact.value, reviewArtifact.sha256, cwd);
   const review = validateReview(reviewArtifact.value);
 
-  const authoring = structuredClone(input);
+  // Schema version and units are trusted protocol invariants, not evidence for
+  // the model to reproduce. Accept legacy callers that send the exact constants,
+  // while filling them server-side for the smaller model-facing tool contract.
+  const authoring = normalizeCadAuthoringRequest(input);
   const { mappedRequirementIds } = validateRequestCommon(authoring, false);
   if (mappedRequirementIds.length !== review.ids.length || mappedRequirementIds.some((item, index) => item !== review.ids[index])) {
     fail("coverage must map every reviewed requirement exactly once and in source order");
@@ -865,10 +881,8 @@ function cadToolDefinition() {
     inputSchema: {
       type: "object",
       additionalProperties: false,
-      required: CAD_AUTHORING_REQUEST_KEYS,
+      required: CAD_MODEL_AUTHORED_KEYS,
       properties: {
-        schemaVersion: { const: 2 },
-        units: { const: "mm" },
         partName: { type: "string", minLength: 1, maxLength: 120 },
         geometry: {
           oneOf: [

@@ -159,10 +159,10 @@ test("teaches the machine-parsed typed CAD grammar inside the analysis prompt", 
     assert.match(prompt, /face=unspecified; count=2; diameter=6\.5; centers=\[\(7,7\),\(7,65\)\]/u);
     assert.match(prompt, /never invent numbers or placeholder letters/u);
     assert.match(prompt, /recompute the chain carefully counting every repeated pitch segment/u);
-    assert.match(prompt, /larger and smaller printed overall cross-section spans/u);
+    assert.match(prompt, /legA is the printed overall span of the top\/horizontal face/u);
     assert.match(prompt, /offsetFromBend is the transverse hole-center distance/u);
-    assert.match(prompt, /80 overall with 60 \+ 20 means an 80 mm face and offsetFromBend=60/u);
-    assert.match(prompt, /40 overall with 30 \+ 10 means a 40 mm face and offsetFromBend=30/u);
+    assert.match(prompt, /vertical 80 overall with 60 \+ 20 means legB=80/u);
+    assert.match(prompt, /top\/horizontal 40 overall with 30 \+ 10 means legA=40/u);
     assert.match(prompt, /a U-channel requires three faces and two bends/u);
   }
 });
@@ -173,8 +173,8 @@ test("detects typed-grammar violations for bounded format-only self-correction",
     requirements: [
       { label: "material", verbatim: "SUS 304 2B", normalized: "SUS 304 2B" },
       { label: "length", verbatim: "2400", normalized: "dim(length)=2400 mm" },
-      { label: "larger profile leg", verbatim: "80", normalized: "dim(legA)=80 mm" },
-      { label: "smaller profile leg", verbatim: "40", normalized: "dim(legB)=40 mm" },
+      { label: "top profile leg", verbatim: "40", normalized: "dim(legA)=40 mm" },
+      { label: "vertical profile leg", verbatim: "80", normalized: "dim(legB)=80 mm" },
       { label: "thickness", verbatim: "6t", normalized: "dim(thickness)=6 mm" },
       { label: "hole pattern", verbatim: "6-φ12", normalized: "face=top; count=6; diameter=12; longitudinal=[100,540,980,1420,1860,2300]; offsetFromBend=30" },
       { label: "holes", verbatim: "2×φ6.5", normalized: "face=unspecified; count=2; diameter=6.5; centers=[(7,7),(7,65)]" },
@@ -227,16 +227,16 @@ test("rejects semantically invalid formed-profile dimensions and hole coordinate
     }],
   }, 1);
   assert.ok(violations.some((item) => /formed angle\/channel.*dim\(outer\.width\)/u.test(item)));
-  assert.ok(violations.some((item) => /top offsetFromBend=100.*smaller profile leg \(20 mm\)/u.test(item)));
-  assert.ok(violations.some((item) => /vertical offsetFromBend=100.*larger profile leg \(60 mm\)/u.test(item)));
+  assert.ok(violations.some((item) => /top offsetFromBend=100.*top\/horizontal legA.*\(60 mm\)/u.test(item)));
+  assert.ok(violations.some((item) => /vertical offsetFromBend=100.*vertical legB.*\(20 mm\)/u.test(item)));
 
   const valid = {
     pages: [{
       page: 1,
       requirements: [
         { label: "length", verbatim: "2400", normalized: "dim(length)=2400 mm" },
-        { label: "larger profile leg", verbatim: "80", normalized: "dim(legA)=80 mm" },
-        { label: "smaller profile leg", verbatim: "40", normalized: "dim(legB)=40 mm" },
+        { label: "top profile leg", verbatim: "40", normalized: "dim(legA)=40 mm" },
+        { label: "vertical profile leg", verbatim: "80", normalized: "dim(legB)=80 mm" },
         { label: "thickness", verbatim: "6t", normalized: "dim(thickness)=6 mm" },
         { label: "top holes", verbatim: "5φ x 6", normalized: "face=top; count=6; diameter=5; longitudinal=[100,540,980,1420,1860,2300]; offsetFromBend=30" },
         { label: "vertical holes", verbatim: "12φ x 6", normalized: "face=vertical; count=6; diameter=12; longitudinal=[100,540,980,1420,1860,2300]; offsetFromBend=60" },

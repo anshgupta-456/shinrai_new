@@ -9,7 +9,7 @@ Before handoff:
 5. Do not edit or copy `/app/skills` files and do not create replacement source or render helpers.
 6. Include every real staged page in `reviewData.pages` in original order, using `.factory/pages/<document-stem>/page-NNN.<supported-image>`; verify each referenced file exists.
 7. Include verbatim and normalized values, confidence, provenance, and pending state for every requirement.
-   - Use exact CAD-ready tokens where supported: `dim(ref)=N mm` for `length|legA|legB|thickness|depth|outer.width|outer.height`, `face=...; count=N; diameter=N; centers=[(x,y),...]`, or `face=...; count=N; diameter=N; longitudinal=[N,...]; offsetFromBend=N`. On an L-angle, an overall face span split into two adjacent segments is a face size plus complementary bend/free-edge hole offsets, not three alternative face sizes.
+   - Use exact CAD-ready tokens where supported: `dim(ref)=N mm` for `length|legA|legB|thickness|depth|outer.width|outer.height`, `face=...; count=N; diameter=N; centers=[(x,y),...]`, or `face=...; count=N; diameter=N; longitudinal=[N,...]; offsetFromBend=N`. On an L-angle, `legA` is top/horizontal and `legB` is vertical regardless of magnitude. An overall face span split into two adjacent segments is a face size plus complementary bend/free-edge hole offsets, not three alternative face sizes.
    - Bare `R`, `C`, `M`, `Ø`/`φ`, corner, chamfer, thread, tap, and Japanese-equivalent callouts are geometry. Keep unsupported geometry unresolved; never silently classify it as reference-only.
 8. Open or read the generated file and verify:
    - it contains `input`, `textarea`, and `select` controls;

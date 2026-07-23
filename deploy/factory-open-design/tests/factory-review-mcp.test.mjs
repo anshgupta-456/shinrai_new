@@ -206,8 +206,10 @@ test("Factory Review MCP advertises exactly two typed write operations", async (
   assert.deepEqual(response.result.tools[0].inputSchema.required, ["source", "locale"]);
   assert.equal(response.result.tools[1].name, "write_parametric_cad_request");
   assert.deepEqual(response.result.tools[1].inputSchema.required, [
-    "schemaVersion", "units", "partName", "geometry", "coverage", "assumptions", "unresolvedDecisions",
+    "partName", "geometry", "coverage", "assumptions", "unresolvedDecisions",
   ]);
+  assert.equal(response.result.tools[1].inputSchema.properties.schemaVersion, undefined);
+  assert.equal(response.result.tools[1].inputSchema.properties.units, undefined);
   const mappingSchema = response.result.tools[1].inputSchema.properties.coverage.properties.requirements.items;
   assert.deepEqual(mappingSchema.required, ["requirementId", "disposition", "geometryRefs", "corroboratesRequirementId"]);
   assert.equal(mappingSchema.properties.requirementId.pattern, "^[A-Za-z0-9][A-Za-z0-9._-]*$");
@@ -315,6 +317,33 @@ test("Factory CAD writer atomically writes only the fixed project-local path", a
   assert.equal(persisted.coverage.coverageSha256, result.coverageSha256);
   assert.equal(result.requestSha256, createHash("sha256").update(canonical(persisted)).digest("hex"));
   assert.equal(statSync(target).mode & 0o777, 0o600);
+});
+
+test("Factory CAD writer supplies immutable protocol constants for model-authored input", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "shinrai-factory-cad-model-envelope-"));
+  const projects = join(root, "projects");
+  const project = join(projects, "factory-model-authored-project");
+  await makeReadyProject(project);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const modelAuthored = cadRequest();
+  delete modelAuthored.schemaVersion;
+  delete modelAuthored.units;
+
+  await writeCadRequest(modelAuthored, {
+    cwd: project,
+    env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects },
+  });
+  const persisted = JSON.parse(readFileSync(join(project, ".factory", "cad-request.json"), "utf8"));
+  assert.equal(persisted.schemaVersion, 2);
+  assert.equal(persisted.units, "mm");
+  await assert.rejects(writeCadRequest({ ...modelAuthored, schemaVersion: 1 }, {
+    cwd: project,
+    env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects },
+  }), /schemaVersion 2/u);
+  await assert.rejects(writeCadRequest({ ...modelAuthored, units: "inch" }, {
+    cwd: project,
+    env: { ...process.env, SHINRAI_FACTORY_MCP_PROJECT_ROOTS: projects },
+  }), /millimetres/u);
 });
 
 test("Factory CAD writer blocks pending reviews, conflicts, changed source bytes, torn source binding, and source-hole mismatch", async (t) => {

@@ -109,8 +109,6 @@ Supply this exact v2 MCP input shape:
 
 ```json
 {
-  "schemaVersion": 2,
-  "units": "mm",
   "partName": "source-derived part name",
   "geometry": {
     "kind": "sketch_extrude_v2",
@@ -139,11 +137,12 @@ Supply this exact v2 MCP input shape:
 }
 ```
 
-The seven input keys are exact. Do not supply hashes or `sourceBinding`; the
-trusted MCP reads the live intake and review, computes their raw-byte SHA-256
-digests, verifies readiness and complete coverage, and adds the bound
-`sourceBinding` plus `coverageSha256` to the persisted request.
-Never submit or translate through legacy schema v1; it is rejected.
+The five model-authored input keys are exact: `partName`, `geometry`,
+`coverage`, `assumptions`, and `unresolvedDecisions`. Do not supply protocol
+version, units, hashes, or `sourceBinding`. The trusted MCP fixes the persisted
+contract to schema v2 and millimetres, reads the live intake and review,
+computes their raw-byte SHA-256 digests, verifies readiness and complete
+coverage, and adds the bound `sourceBinding` plus `coverageSha256`.
 
 Use `assumptions` only for an explicit deterministic derivation from complete
 source dimensions, such as coordinates from a stated pitch chain. Include the
