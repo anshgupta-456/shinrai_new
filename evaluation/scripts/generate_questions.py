@@ -5,8 +5,11 @@ Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 Runs AFTER ingest. For each ingested document it:
   1. pulls the extracted (OCR'd) text back from SHINRAI
      (GET /agent/files/:id/text — the same chunks the retriever sees),
-  2. asks the genius LLM to write N self-contained, factual QA pairs that are
-     answerable from THAT text alone (question + short expected answer + page),
+  2. asks the genius LLM to write N factual QA pairs answerable from THAT text
+     alone, each anchored to a UNIQUE identifier (company + reporting period,
+     title, proper noun) so it cannot be answered by a similar document in the
+     library — the fix for generic questions colliding across near-identical docs
+     (question + short expected answer + page),
   3. merges them into questions.csv in the common schema.
 
 This measures the REAL pipeline: the questions are grounded in what OCR actually
@@ -40,13 +43,25 @@ _NO_GOLD = {"scanned_docs", "text_reports", "custom"}
 
 _SYS = (
     "You are a meticulous QA author building an evaluation set for a document "
-    "retrieval system. From the SOURCE TEXT you will write factual questions that "
-    "can be answered using ONLY that text. Rules: (1) each answer must be a short "
-    "span or phrase copied/derived directly from the text; (2) no yes/no, no "
-    "opinion, no questions about the document's formatting; (3) prefer concrete "
-    "facts — numbers, names, dates, defined terms; (4) each question must be "
-    "self-contained (do not say 'this document'). Return ONLY a JSON array of "
-    "objects: [{\"question\": str, \"answer\": str, \"page\": int|null}]. No prose."
+    "retrieval system whose library contains MANY similar documents (e.g. dozens "
+    "of quarterly reports from different companies). From the SOURCE TEXT you will "
+    "write factual questions answerable using ONLY that text. Rules: "
+    "(1) each answer must be a short span or phrase copied/derived directly from "
+    "the text; "
+    "(2) no yes/no, no opinion, no questions about the document's formatting; "
+    "(3) prefer concrete facts — numbers, names, dates, defined terms; "
+    "(4) each question must be self-contained (never say 'this document', 'the "
+    "report', or 'the company' without naming it); "
+    "(5) CRITICAL — each question must UNIQUELY identify THIS document within a "
+    "library of similar ones. Anchor every question to a distinguishing detail "
+    "found in the source text: the organization/company or proper name AND the "
+    "specific reporting period (e.g. 'Q3 FY2024'), a unique title, or author. A "
+    "question that a DIFFERENT but similar document could also answer (e.g. 'How "
+    "many employees did the company have?') is INVALID — rewrite it to name the "
+    "company and period (e.g. 'How many employees did Northwind Trading Co. report "
+    "for Q3 FY2024?'). "
+    "Return ONLY a JSON array of objects: "
+    "[{\"question\": str, \"answer\": str, \"page\": int|null}]. No prose."
 )
 
 
@@ -110,7 +125,10 @@ def generate_for_document(
     context = text.strip()[:max_chars]
     user = (
         f"SOURCE TEXT (extracted from a scanned document via OCR):\n\n{context}\n\n"
-        f"Write exactly {per_doc} questions following the rules. Language: "
+        f"Write exactly {per_doc} questions following the rules. Every question MUST "
+        f"name the specific organization/company and reporting period (or another "
+        f"unique identifier) found in the text above, so that it cannot be answered "
+        f"by a similar but different document. Language: "
         f"{'Japanese' if language == 'ja' else 'English'}."
     )
     raw = client.synth(_SYS, user, max_tokens=1800, temperature=temperature)

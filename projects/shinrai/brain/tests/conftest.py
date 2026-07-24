@@ -9,6 +9,16 @@ from fastapi.testclient import TestClient
 
 from shinrai_gbrain.backends import EmbedUnavailable
 from shinrai_gbrain.server import build_app
+import shinrai_gbrain.server as _server
+
+# The deterministic FakeEmbed below models similarity via a leading "tag:" token.
+# The document-identity header (production default ON) prepends a "title ▸ section"
+# line, which shifts that leading tag and defeats the fake's ordering trick. It is
+# a fixture limitation, not a real regression (bge-m3 reads the whole passage), so
+# the tag-based fixtures run with the header OFF. The ON path — header reaches the
+# embed + BM25 input but never the stored/cited content — has dedicated coverage
+# in test_identity_header.py (which re-enables it per-test).
+_server.IDENTITY_HEADER_ENABLED = False
 
 DIM = 64
 

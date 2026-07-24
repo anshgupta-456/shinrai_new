@@ -35,8 +35,27 @@ from shinrai_ingest.types import ParsedDocument
 
 logger = logging.getLogger("shinrai-ingest")
 
-MAX_CHARS = 1000
-OVERLAP = 200
+
+def _int_env(name: str, default: int, lo: int, hi: int) -> int:
+    """Read a clamped integer env override. Invalid/empty → default; the result
+    is bounded to [lo, hi] so a bad value can never produce degenerate chunking."""
+    try:
+        v = int(os.environ.get(name, "").strip() or default)
+    except (ValueError, AttributeError):
+        v = default
+    return max(lo, min(hi, v))
+
+
+# Chunk sizing is env-tunable for retrieval granularity. The 1000-char prose
+# default is coarse for DENSE TABULAR corpora (e.g. quarterly financial reports):
+# smaller chunks isolate a single fact/row, lifting recall + citation precision
+# and raising chunks/doc from ~8 toward the 20-40 the eval targets. Defaults are
+# UNCHANGED (no silent behavior shift) — a deployment sets these and re-ingests
+# to tune. OVERLAP is capped at half the chunk so a tail can never swallow the
+# whole previous chunk. (Content-level overlap is already carried in chunk
+# ``content``; ``char_start/char_end`` still track the clean primary span.)
+MAX_CHARS = _int_env("SHINRAI_INGEST_CHUNK_MAX_CHARS", 1000, 120, 4000)
+OVERLAP = _int_env("SHINRAI_INGEST_CHUNK_OVERLAP", 200, 0, MAX_CHARS // 2)
 
 
 def _layout_parser_from_env() -> LayoutParser:

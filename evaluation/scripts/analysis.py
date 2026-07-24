@@ -34,7 +34,7 @@ from compute_metrics import (
     ranked_docs,
     recall_at_k,
     reciprocal_rank,
-    token_f1,
+    score_answer,
 )
 
 # Failure categories (the fixed taxonomy required by the spec).
@@ -101,14 +101,36 @@ def load_debug_rows(path: Path) -> list[dict[str, Any]]:
 
 
 # ─────────────────────────── per-question signals ───────────────────────────
-def question_signals(row: dict[str, Any], primary_k: int, f1_threshold: float) -> dict[str, Any]:
-    """Everything the per-document + failure passes need, computed once."""
+def question_signals(
+    row: dict[str, Any],
+    primary_k: int,
+    f1_threshold: float,
+    *,
+    numeric_tolerant: bool = True,
+    rel_tol: float = 0.01,
+    abs_tol: float = 0.5,
+) -> dict[str, Any]:
+    """Everything the per-document + failure passes need, computed once. Scoring
+    goes through the SAME ``score_answer`` authority as compute_metrics, so the
+    failure taxonomy (and its 'Wrong answer' bucket) agrees with the headline
+    answer_accuracy — including numeric tolerance and the leaked-banner strip."""
     gold = row.get("expected_answer", "") or ""
-    pred = row.get("predicted_answer", "") or ""
+    pred_raw = row.get("predicted_answer", "") or ""
     relevant = set(_split(row.get("relevant_file_ids", "")))
     retrieved = ranked_docs(row.get("retrieved_document_ids", ""))
     cites = set(_split(row.get("citation_document_ids", "")))
-    f1 = token_f1(pred, gold) if gold.strip() else None
+    if gold.strip():
+        sc = score_answer(
+            pred_raw, gold, f1_threshold,
+            numeric_tolerant=numeric_tolerant, rel_tol=rel_tol, abs_tol=abs_tol,
+        )
+        f1 = sc["f1"]
+        answer_ok = sc["accurate"]
+        pred = sc["pred_clean"]
+    else:
+        f1 = None
+        answer_ok = False
+        pred = pred_raw.strip()
     return {
         "gold": gold,
         "pred": pred,
@@ -116,7 +138,7 @@ def question_signals(row: dict[str, Any], primary_k: int, f1_threshold: float) -
         "retrieved": retrieved,
         "cites": cites,
         "f1": f1,
-        "answer_ok": bool(f1 is not None and f1 >= f1_threshold),
+        "answer_ok": answer_ok,
         "has_gold": bool(gold.strip()),
         "has_relevant": bool(relevant),
         "recall_primary": recall_at_k(retrieved, relevant, primary_k) if relevant else None,
@@ -137,6 +159,10 @@ def per_document_metrics(
     manifest_map: dict[str, dict[str, Any]],
     primary_k: int,
     f1_threshold: float,
+    *,
+    numeric_tolerant: bool = True,
+    rel_tol: float = 0.01,
+    abs_tol: float = 0.5,
 ) -> list[dict[str, Any]]:
     """Group questions by their primary document → accuracy / recall / latency /
     citation-accuracy per document."""
@@ -145,7 +171,10 @@ def per_document_metrics(
     for r in rows:
         q = questions_map.get(r.get("question_id", ""), {})
         doc = q.get("document") or "(unknown)"
-        by_doc[doc].append(question_signals(r, primary_k, f1_threshold))
+        by_doc[doc].append(question_signals(
+            r, primary_k, f1_threshold,
+            numeric_tolerant=numeric_tolerant, rel_tol=rel_tol, abs_tol=abs_tol,
+        ))
         doc_dataset.setdefault(doc, q.get("dataset", "") or r.get("dataset", ""))
 
     out: list[dict[str, Any]] = []
@@ -177,10 +206,17 @@ def classify_failures(
     primary_k: int,
     f1_threshold: float,
     hallucination_max_f1: float,
+    *,
+    numeric_tolerant: bool = True,
+    rel_tol: float = 0.01,
+    abs_tol: float = 0.5,
 ) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for r in rows:
-        sig = question_signals(r, primary_k, f1_threshold)
+        sig = question_signals(
+            r, primary_k, f1_threshold,
+            numeric_tolerant=numeric_tolerant, rel_tol=rel_tol, abs_tol=abs_tol,
+        )
         q = questions_map.get(r.get("question_id", ""), {})
         # a "failure" = errored, wrong answer, retrieval missed the relevant doc,
         # or the citation pointed at a non-relevant document
@@ -304,15 +340,18 @@ def chunk_statistics(
 
 
 def _overlaps(chunks) -> list[float]:
-    by_doc: dict[str, list[tuple[float, float]]] = defaultdict(list)
-    for c in chunks:
-        if c["char_start"] is not None and c["char_end"] is not None and c["char_end"] > c["char_start"]:
-            by_doc[c["doc"]].append((c["char_start"], c["char_end"]))
+    """Neighbor context each chunk carries into retrieval: stored ``content``
+    length minus the chunk's own primary char span. The ingest chunker prepends
+    the previous chunk's tail to ``content`` (which is what gets embedded), while
+    ``char_start``/``char_end`` track the clean ``primary_content`` span — so the
+    old span-ADJACENCY measure always read ~0 (an artifact, NOT "no overlap").
+    content_length − (char_end − char_start) recovers the real overlap (~the
+    configured OVERLAP for interior chunks, 0 for the first/unoverlapped)."""
     out: list[float] = []
-    for spans in by_doc.values():
-        spans.sort()
-        for (s0, e0), (s1, _e1) in zip(spans, spans[1:]):
-            out.append(max(0.0, e0 - s1))
+    for c in chunks:
+        cs, ce, length = c["char_start"], c["char_end"], c["length"]
+        if cs is not None and ce is not None and ce > cs and length > 0:
+            out.append(max(0.0, float(length) - (ce - cs)))
     return out
 
 
