@@ -7,7 +7,7 @@ RUNTIME_IMAGE="${SHINRAI_EXTRACTION_RUNTIME_IMAGE:-shinrai-design-portal:ad59065
 MODE="${1:-all}"
 PRODUCTS=(corporate education factory)
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
-EVIDENCE_ROOT="${SHINRAI_EXTRACTION_EVIDENCE_ROOT:-/home/dev/.shinrai/evaluations/standalone-extraction/$RUN_ID}"
+EVIDENCE_ROOT="${SHINRAI_EXTRACTION_EVIDENCE_ROOT:-/home/dev/.shinrai/standalone-extraction-evidence/$RUN_ID}"
 SECRET_ROOT="$(mktemp -d)"
 ACTIVE_PROJECT=""
 RESTORE_VOLUME=""
@@ -62,8 +62,12 @@ for product in "${selected[@]}"; do
 
   log "$product: starting fresh isolated identity and product containers"
   docker compose -p "$ACTIVE_PROJECT" -f "$COMPOSE" config --quiet
-  docker compose -p "$ACTIVE_PROJECT" -f "$COMPOSE" up \
-    --detach --wait --wait-timeout 90 --pull never --no-build identity-issuer product-runtime
+  if ! docker compose -p "$ACTIVE_PROJECT" -f "$COMPOSE" up \
+    --detach --wait --wait-timeout 90 --pull never --no-build identity-issuer product-runtime; then
+    docker compose -p "$ACTIVE_PROJECT" -f "$COMPOSE" logs --no-color \
+      identity-issuer product-runtime >"$product_evidence/compose-failure.log" 2>&1 || true
+    die "$product extraction containers failed to become healthy; see $product_evidence/compose-failure.log"
+  fi
   docker compose -p "$ACTIVE_PROJECT" -f "$COMPOSE" run --rm --no-deps isolation-probe
 
   identity_id="$(docker compose -p "$ACTIVE_PROJECT" -f "$COMPOSE" ps --all --quiet identity-issuer)"

@@ -24,6 +24,7 @@ test("runtime drill uses separate databases, internal networking, and public-key
   assert.match(compose, /product-net:\n    internal: true/u);
   assert.match(compose, /identity-data:\/var\/lib\/shinrai-identity/u);
   assert.match(compose, /product-data:\/var\/lib\/shinrai-product/u);
+  assert.equal((compose.match(/cap_add: \[DAC_READ_SEARCH\]/gu) ?? []).length, 2);
   assert.match(issuer, /new PrimaryIdentityStore/u);
   assert.match(issuer, /memberships\.length !== 1/u);
   assert.match(runtime, /assertionPublicKey/u);
