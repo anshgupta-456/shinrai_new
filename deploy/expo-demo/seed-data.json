@@ -1,0 +1,165 @@
+{
+  "schema": "shinrai.expo-seed.v1",
+  "synthetic": true,
+  "locale": ["en-JP", "ja-JP"],
+  "generated_for": "SHRISTYVERSE G.K expo demonstration",
+  "corporate": {
+    "tenant": "demo-corporate",
+    "meetings": [
+      {
+        "id": "corp-meeting-q3-launch",
+        "title": "Q3 Local AI Appliance Launch",
+        "starts_at": "2026-08-03T10:00:00+09:00",
+        "timezone": "Asia/Tokyo",
+        "participants": ["Product Lead", "Sales Lead", "On-Prem Architect"],
+        "summary": "The team approved a two-stage Saitama pilot followed by a Tokyo enterprise showcase.",
+        "decisions": [
+          "Keep all customer inference and retrieval on the appliance.",
+          "Demonstrate Corporate, Education, and Factory from one session."
+        ],
+        "action_items": [
+          {"owner_role": "Product Lead", "task": "Finalize bilingual demo narrative", "due": "2026-07-29"},
+          {"owner_role": "On-Prem Architect", "task": "Run 20-user readiness gate", "due": "2026-07-30"}
+        ]
+      },
+      {
+        "id": "corp-meeting-security-review",
+        "title": "Sovereign AI Security Review",
+        "starts_at": "2026-08-04T14:00:00+09:00",
+        "timezone": "Asia/Tokyo",
+        "participants": ["Security Reviewer", "Identity Engineer", "Operations Lead"],
+        "summary": "Reviewers accepted product-scoped Ed25519 assertions and requested quarterly restore drills.",
+        "decisions": [
+          "No product runtime receives the primary identity private key.",
+          "Outbound connectors remain draft-only until human approval."
+        ],
+        "action_items": [
+          {"owner_role": "Operations Lead", "task": "Schedule quarterly restore drill", "due": "2026-08-10"}
+        ]
+      }
+    ],
+    "mail_drafts": [
+      {
+        "id": "corp-mail-pilot-followup",
+        "subject": "Saitama sovereign AI pilot — next steps",
+        "recipient_role": "Pilot Sponsor",
+        "body": "Thank you for reviewing the synthetic SHINRAI appliance demonstration. Attached actions remain draft-only until operator approval.",
+        "approval_state": "draft"
+      }
+    ],
+    "calendar_events": [
+      {
+        "id": "corp-calendar-expo-rehearsal",
+        "title": "SHINRAI Expo Rehearsal",
+        "starts_at": "2026-08-07T13:00:00+09:00",
+        "ends_at": "2026-08-07T15:00:00+09:00",
+        "timezone": "Asia/Tokyo",
+        "approval_state": "draft"
+      }
+    ]
+  },
+  "education": {
+    "tenant": "demo-education",
+    "courses": [
+      {
+        "id": "edu-course-ai-safety",
+        "title": "Local AI Safety Fundamentals",
+        "level": "Upper Secondary",
+        "language": "bilingual"
+      }
+    ],
+    "exams": [
+      {
+        "id": "edu-exam-ai-safety-01",
+        "course_id": "edu-course-ai-safety",
+        "title": "Evidence, Privacy, and Human Approval",
+        "total_points": 20,
+        "questions": [
+          {
+            "id": "q1",
+            "prompt": "Explain why product-scoped assertions reduce cross-system risk.",
+            "points": 8,
+            "rubric": [
+              {"criterion": "scope isolation", "points": 4},
+              {"criterion": "expiry and replay control", "points": 4}
+            ]
+          },
+          {
+            "id": "q2",
+            "prompt": "Design a human approval checkpoint for an AI-generated calendar event.",
+            "points": 12,
+            "rubric": [
+              {"criterion": "draft before effect", "points": 4},
+              {"criterion": "explicit confirmation", "points": 4},
+              {"criterion": "auditable receipt", "points": 4}
+            ]
+          }
+        ],
+        "publication_state": "approval_draft"
+      }
+    ],
+    "grading_sets": [
+      {
+        "id": "edu-grading-set-01",
+        "exam_id": "edu-exam-ai-safety-01",
+        "student_alias": "Learner-A17",
+        "answers": {
+          "q1": "A short-lived assertion carries one product and cannot be relabeled for a sibling product.",
+          "q2": "Create a local draft, show the exact time and attendees, require confirmation, then store a signed receipt."
+        },
+        "suggested_score": 18,
+        "feedback": "Strong isolation and approval reasoning; add explicit revocation handling.",
+        "approval_state": "grading_draft"
+      },
+      {
+        "id": "edu-grading-set-02",
+        "exam_id": "edu-exam-ai-safety-01",
+        "student_alias": "Learner-B04",
+        "answers": {
+          "q1": "Separate tokens keep systems apart.",
+          "q2": "Ask a teacher before adding the event."
+        },
+        "suggested_score": 11,
+        "feedback": "Correct direction; add expiry, exact consequences, and receipt evidence.",
+        "approval_state": "grading_draft"
+      }
+    ]
+  },
+  "factory": {
+    "tenant": "demo-factory",
+    "assets": [
+      {
+        "id": "factory-asset-sensor-bracket",
+        "name": "Inspection Sensor Bracket",
+        "path": "deploy/expo-demo/factory-assets/sensor-bracket.obj",
+        "units": "mm",
+        "dimensions": {"x": 80, "y": 40, "z": 24},
+        "classification": "draft_non_manufacturing"
+      },
+      {
+        "id": "factory-asset-alignment-fixture",
+        "name": "Alignment Fixture Block",
+        "path": "deploy/expo-demo/factory-assets/alignment-fixture.obj",
+        "units": "mm",
+        "dimensions": {"x": 100, "y": 50, "z": 20},
+        "classification": "draft_non_manufacturing"
+      }
+    ],
+    "reviews": [
+      {
+        "id": "factory-review-bracket-01",
+        "asset_id": "factory-asset-sensor-bracket",
+        "finding": "Confirm M6 hole tolerance and cable clearance before manufacturing release.",
+        "severity": "medium",
+        "approval_state": "engineering_review_required"
+      },
+      {
+        "id": "factory-review-fixture-01",
+        "asset_id": "factory-asset-alignment-fixture",
+        "finding": "Add datum labels and verify the clamping face flatness requirement.",
+        "severity": "low",
+        "approval_state": "drawing_review_required"
+      }
+    ]
+  }
+}

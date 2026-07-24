@@ -1,0 +1,31 @@
+# SHINRAI Expo synthetic draft — millimetres — non-manufacturing
+o base
+v 0 0 0
+v 80 0 0
+v 80 40 0
+v 0 40 0
+v 0 0 6
+v 80 0 6
+v 80 40 6
+v 0 40 6
+f 1 2 3 4
+f 5 8 7 6
+f 1 5 6 2
+f 2 6 7 3
+f 3 7 8 4
+f 4 8 5 1
+o upright
+v 32 14 6
+v 48 14 6
+v 48 26 6
+v 32 26 6
+v 32 14 24
+v 48 14 24
+v 48 26 24
+v 32 26 24
+f 9 10 11 12
+f 13 16 15 14
+f 9 13 14 10
+f 10 14 15 11
+f 11 15 16 12
+f 12 16 13 9
