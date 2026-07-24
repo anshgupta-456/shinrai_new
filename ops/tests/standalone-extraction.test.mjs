@@ -24,11 +24,13 @@ test("runtime drill uses separate databases, internal networking, and public-key
   assert.match(compose, /product-net:\n    internal: true/u);
   assert.match(compose, /identity-data:\/var\/lib\/shinrai-identity/u);
   assert.match(compose, /product-data:\/var\/lib\/shinrai-product/u);
-  assert.equal((compose.match(/cap_add: \[DAC_READ_SEARCH\]/gu) ?? []).length, 2);
+  assert.equal((compose.match(/cap_add: \[CHOWN, DAC_READ_SEARCH, SETGID, SETUID\]/gu) ?? []).length, 2);
+  assert.match(compose, /user: \$\{SHINRAI_EXTRACTION_HOST_UID:[^}]+\}:\$\{SHINRAI_EXTRACTION_HOST_GID:[^}]+\}/u);
   assert.match(issuer, /new PrimaryIdentityStore/u);
   assert.match(issuer, /memberships\.length !== 1/u);
   assert.match(runtime, /assertionPublicKey/u);
   assert.doesNotMatch(runtime, /SIGNING_PRIVATE_KEY/u);
+  assert.match(await read("ops/standalone-extraction/container-entrypoint.sh"), /exec su-exec "\$target_uid:\$target_gid"/u);
   assert.match(probe, /sibling_aliases_unresolvable/u);
   assert.match(drill, /restart product-runtime/u);
   assert.match(drill, /restore-probe\.mjs/u);
