@@ -26,10 +26,11 @@ test("qualified 26B source pins exact model, projector, template, and local imag
   assert.equal(source.llama_runtime.engine, "llama.cpp-turboquant");
   assert.equal(source.llama_runtime.image, "shinrai/llama.cpp-turboquant:f272689");
   assert.equal(source.llama_runtime.image_id, "sha256:b7d403de5a2ca19c2d760386f1def391bb24c98f729cfdc4f9e23419efe7b5a3");
-  assert.equal(source.llama_runtime.context_size, 262144);
-  assert.equal(source.llama_runtime.aggregate_context_capacity, 524288);
-  assert.equal(source.llama_runtime.per_slot_context_size, 262144);
-  assert.equal(source.llama_runtime.parallel, 2);
+  assert.equal(source.llama_runtime.context_size, 32768);
+  assert.equal(source.llama_runtime.aggregate_context_capacity, 655360);
+  assert.equal(source.llama_runtime.per_slot_context_size, 32768);
+  assert.equal(source.llama_runtime.parallel, 20);
+  assert.equal(source.llama_runtime.continuous_batching, true);
   assert.equal(source.llama_runtime.cache_type_k, "turbo4");
   assert.equal(source.llama_runtime.cache_type_v, "turbo4");
 });
@@ -39,8 +40,10 @@ test("qualified fetch and activation verify the template before any Docker actio
   assert.match(fetcher, /chat_template\.repository/u);
   assert.match(fetcher, /chat template" "\$expected_template_size" "\$expected_template_sha/u);
   assert.match(fetcher, /chat_template_source:"pinned_file"/u);
+  assert.match(fetcher, /continuous_batching:\$continuous_batching/u);
   assert.match(controller, /verify_artifact '\.production\.chat_template'/u);
   assert.match(controller, /template_args=\(--chat-template-file "\/models\/\$template"\)/u);
   assert.match(controller, /--jinja \$\{template_args\[@\]\+"\$\{template_args\[@\]\}"\} --image-max-tokens/u);
+  assert.match(controller, /-np "\$parallel" --cont-batching --kv-unified/u);
   assert.match(controller, /--health-cmd 'curl -sf http:\/\/127\.0\.0\.1:8080\/health \|\| exit 1'/u);
 });

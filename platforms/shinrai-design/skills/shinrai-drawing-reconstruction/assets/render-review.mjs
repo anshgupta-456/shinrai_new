@@ -13,7 +13,7 @@ const ALLOWED_STATES = new Set(["pending"]);
 const MAX_PAGES = 20;
 const MAX_SOURCE_PAGE_BYTES = 20 * 1024 * 1024;
 const MAX_EMBEDDED_SOURCE_BYTES = 64 * 1024 * 1024;
-const MODEL_ARTIFACT_DIGEST = "sha256:51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b";
+const MODEL_ARTIFACT_DIGEST = "sha256:317f480f04bd37917d52310e71ae216a4ee241823612b5835fc8bf8024f3a000";
 const SOURCE_IMAGE_MIME = new Map([
   [".jpg", "image/jpeg"],
   [".jpeg", "image/jpeg"],

@@ -45,7 +45,7 @@ jq -n \
       weights:{path:"gemma/26b/weights.gguf",size:1,sha256:$weights_26b_sha},
       projector:{path:"gemma/26b/projector.gguf",size:1,sha256:$projector_26b_sha},
       chat_template:{path:"gemma/26b/chat_template.jinja",size:1,sha256:$template_sha},
-      runtime:{context_size:262144,aggregate_context_capacity:524288,per_slot_context_size:262144,parallel:2,cache_type_k:"turbo4",cache_type_v:"turbo4",image_max_tokens:1120,reasoning_budget:-1,chat_template_source:"pinned_file"}
+      runtime:{context_size:32768,aggregate_context_capacity:655360,per_slot_context_size:32768,parallel:20,continuous_batching:true,cache_type_k:"turbo4",cache_type_v:"turbo4",image_max_tokens:1120,reasoning_budget:-1,chat_template_source:"pinned_file"}
     },
     evaluation_only:{
       "12b":{
@@ -146,7 +146,7 @@ assert_contains "$DOCKER_LOG" "--gpus all"
 assert_contains "$DOCKER_LOG" "--restart unless-stopped"
 assert_contains "$DOCKER_LOG" "--alias shinrai-gemma-4-12b"
 assert_contains "$DOCKER_LOG" "--network-alias llm-genius"
-assert_contains "$DOCKER_LOG" "-c 16384 -np 1 --kv-unified -ctk turbo4 -ctv turbo4"
+assert_contains "$DOCKER_LOG" "-c 16384 -np 1 --cont-batching --kv-unified -ctk turbo4 -ctv turbo4"
 assert_contains "$DOCKER_LOG" "--reasoning-budget 0"
 
 rm -f "$DOCKER_LOG"
@@ -161,7 +161,7 @@ rm -f "$STATE"
 run_switch activate 26b-a4b >/dev/null
 jq -e '.state == "ready" and .profile == "26b-a4b" and .alias == "shinrai-genius" and .chat_template == "gemma/26b/chat_template.jinja"' "$STATE" >/dev/null || fail "qualified 26B ready state not written"
 assert_contains "$DOCKER_LOG" "image inspect --format {{.Id}} shinrai/llama.cpp-turboquant:f272689"
-assert_contains "$DOCKER_LOG" "-c 262144 -np 2 --kv-unified -ctk turbo4 -ctv turbo4"
+assert_contains "$DOCKER_LOG" "-c 32768 -np 20 --cont-batching --kv-unified -ctk turbo4 -ctv turbo4"
 assert_contains "$DOCKER_LOG" "-b 2048 -ub 2048 --cache-reuse 256"
 assert_contains "$DOCKER_LOG" "--reasoning-budget -1"
 assert_contains "$DOCKER_LOG" "--jinja --chat-template-file /models/gemma/26b/chat_template.jinja --image-max-tokens 1120"

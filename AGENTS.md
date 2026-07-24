@@ -15,6 +15,24 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-07-24 20-USER INFERENCE ENGINE QUALIFIED; EXACT RELEASE DEPLOYMENT NEXT.**
+> A sealed RTX 6000 Ada / WSL2 benchmark ran three 20-client waves (60 requests) against each compatible lane.
+> The exact production 26B GGUF on llama.cpp passed 60/60 at `-c 32768 -np 20 --cont-batching --kv-unified`,
+> with p95 TTFT 38.14 s, p95 end-to-end 43.84 s, 79.82 output tok/s, and 20,076 MiB peak VRAM.
+> vLLM 0.25.1 passed 60/60 on the separate native 12B checkpoint at 0.305 s p95 TTFT, 2.52 s p95 end-to-end,
+> 1,029.62 output tok/s, and 47,420 MiB peak VRAM, but remains unadmitted because it is not the production
+> multimodal 26B artifact. TensorRT-LLM 1.3.0rc16 recognized Gemma 4 then rejected the weight-only
+> compressed-tensors checkpoint before health; its exact 59 GB evaluation image was removed after evidence capture,
+> restoring WS root free space from 81 GB to 140 GB. The selected production profile is llama.cpp 20 × 32K
+> continuous batching, with configuration-bound artifact digest
+> `sha256:317f480f04bd37917d52310e71ae216a4ee241823612b5835fc8bf8024f3a000`.
+> Factory's stale package mirror was reconciled to the accepted 140-file runtime and passes parity. Candidate pins:
+> Design `ad59065a6cc34e959736c1fc1a896a5c3bae28b3`, Corporate
+> `a948e1972a0d21c65dfb58318fe6964d291a1198`, Education
+> `1836294ea98e9b705e03b8dc9bcee129a27e9d1e`, Factory
+> `fd9b3fe861bbc17b608c9a4adce52cfc82f6c323`. Raw evidence:
+> `/home/dev/.shinrai/benchmarks/inference-scaling/20260724T043359Z`.
+
 > 🟠 **2026-07-24 PHASE-2 PRIMARY IDENTITY + FAIR AI ADMISSION FOUNDATION SOURCE-VERIFIED; NOT DEPLOYED.**
 > The clean feature line `codex/superapp-foundation-auth-queue` now contains the 2026-07-24 audit/target-architecture
 > documents, a shadow versioned primary SQLite identity store (multi-user credentials, memberships, opaque rotating

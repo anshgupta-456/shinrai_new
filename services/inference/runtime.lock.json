@@ -20,23 +20,57 @@
         "gemma-4",
         "multimodal-projector",
         "jinja-tool-calling",
-        "turboquant-kv"
-      ]
+        "turboquant-kv",
+        "continuous-batching"
+      ],
+      "qualification": {
+        "profile": "np20-32k",
+        "parallel_slots": 20,
+        "per_slot_context_size": 32768,
+        "aggregate_context_capacity": 655360,
+        "requests_succeeded": 60,
+        "requests_failed": 0,
+        "p95_ttft_ms": 38142.46,
+        "p95_e2e_ms": 43842.82,
+        "completion_tokens_per_second": 79.82,
+        "peak_vram_mib": 20076
+      }
     },
     "vllm": {
       "version": "0.25.1",
       "source_revision": "752a3a504485790a2e8491cacbb35c137339ad34",
       "image_digest": "sha256:f0b9a0dc75a9fca3b6811e3279367b2d6a448055a000bfd13859587d74cef268",
       "production": false,
-      "qualification": "blocked-on-ada",
-      "reason": "Gemma 4 plus TurboQuant selects a Triton attention backend that is not admitted on the RTX 6000 Ada runtime"
+      "qualification": "native-12b-performance-qualified",
+      "reason": "20-request FP8-KV run passed on Ada, but the native 12B checkpoint is not artifact-equivalent to the production 26B GGUF and remains product-unadmitted",
+      "benchmark": {
+        "requests_succeeded": 60,
+        "requests_failed": 0,
+        "p95_ttft_ms": 305.34,
+        "p95_e2e_ms": 2517.93,
+        "completion_tokens_per_second": 1029.62,
+        "peak_vram_mib": 47420
+      }
+    },
+    "tensorrt-llm": {
+      "version": "1.3.0rc16",
+      "image_digest": "sha256:82f376129e24d13b0457eb5669bdc50f469e9e7afa4755fdd5179c9b8c9023c3",
+      "production": false,
+      "qualification": "rejected-loader",
+      "reason": "The PyTorch backend recognized Gemma 4 and compressed-tensors W4, then rejected the weight-only quantization config because input activation quantization is intentionally absent"
     }
   },
   "model_contract": {
     "alias": "shinrai-genius",
-    "artifact_digest": "sha256:51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b",
+    "artifact_digest": "sha256:317f480f04bd37917d52310e71ae216a4ee241823612b5835fc8bf8024f3a000",
     "weights_sha256": "4c856523d61d77922dbc0b26753a6bf6208e5d69d80db0c04dcd776832d054c5",
     "projector_sha256": "d8e2de16e17515d9061b23c9a002715f996f9e0c87b93a9354264611bfab9239",
-    "chat_template_sha256": "ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4"
+    "chat_template_sha256": "ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4",
+    "serving_profile": {
+      "context_size": 32768,
+      "parallel": 20,
+      "continuous_batching": true,
+      "kv_unified": true
+    }
   }
 }

@@ -11,7 +11,7 @@ const renderer = resolve(here, "../skills/shinrai-drawing-reconstruction/assets/
 const template = resolve(here, "../skills/shinrai-drawing-reconstruction/assets/template.html");
 const ONE_PIXEL_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
 const PAGE_SHA = "sha256:431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460";
-const MODEL_SHA = "sha256:51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b";
+const MODEL_SHA = "sha256:317f480f04bd37917d52310e71ae216a4ee241823612b5835fc8bf8024f3a000";
 
 function baseReviewData() {
   return {

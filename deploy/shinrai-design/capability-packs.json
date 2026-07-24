@@ -8,7 +8,7 @@
     "agent_engine": "Shinrai Build",
     "agent_engine_source": "grok-build",
     "model_alias": "shinrai-genius",
-    "model_artifact_digest": "sha256:51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b",
+    "model_artifact_digest": "sha256:317f480f04bd37917d52310e71ae216a4ee241823612b5835fc8bf8024f3a000",
     "theme_contract": "shinrai-design-theme-v1",
     "attribution": "Built by Shinrai",
     "normal_ui_forbidden_terms": ["Open Design"]
