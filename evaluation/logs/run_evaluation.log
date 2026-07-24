@@ -17,3 +17,6 @@
 2026-07-23 17:43:36,129 [INFO] run_evaluation: logged in: tenant=tenant-corp-0001 product=corporate
 2026-07-23 17:54:07,732 [INFO] run_evaluation: evaluating 515 question(s) [mode=full, 0 skipped by --resume]
 2026-07-23 17:54:07,904 [INFO] run_evaluation: logged in: tenant=tenant-corp-0001 product=corporate
+2026-07-23 21:27:33,472 [INFO] run_evaluation: evaluating 515 question(s) [mode=full, 0 skipped by --resume]
+2026-07-23 21:27:34,915 [INFO] run_evaluation: logged in: tenant=tenant-corp-0001 product=corporate
+2026-07-23 23:39:34,747 [INFO] run_evaluation: wrote results → D:\Ansh Gupta\downloads\SHINRAI\evaluation\outputs\results.csv and retrieval debug → D:\Ansh Gupta\downloads\SHINRAI\evaluation\outputs\retrieval_debug.csv (515 rows this run, 0 with errors)

@@ -9,6 +9,11 @@ tags:
 
 # RAG Pipeline
 
+!!! tip "Full reference"
+    For the complete Files → Ingest → RAG → TRUST stack (upload, hybrid lanes, grounding,
+    citation ladder), see **[Files, Ingest & RAG Pipeline](files-rag.md)** or
+    `docs/FILES-RAG-PIPELINE.md`.
+
 The end-to-end retrieval data flow: **document upload → bbox-anchored chunks → hybrid
 retrieval → citation-complete results → grounded generation in the BE**. GBrain itself
 never generates and makes **zero LLM calls at query time**.
