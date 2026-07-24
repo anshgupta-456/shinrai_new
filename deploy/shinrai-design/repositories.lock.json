@@ -4,26 +4,26 @@
     "path": "projects/Shinrai-Design",
     "github": "https://github.com/jaishy0x/SHINRAI-DESIGN.git",
     "forgejo": "http://localhost:13000/shristyverse-ops/SHINRAI-DESIGN.git",
-    "commit": "534eecb0e1b3ec986bf10adffb3f692170ab65e9"
+    "commit": "9aafd09f78f24e43b0adad08e085621c4fcdbfb6"
   },
   "editions": {
     "corporate": {
       "path": "projects/Shinrai-Corporate",
       "github": "https://github.com/jaishy0x/SHINRAI-CORPORATE.git",
       "forgejo": "http://localhost:13000/shristyverse-ops/SHINRAI-CORPORATE.git",
-      "commit": "48130e68ffb909f843b3d6f8b2597fcd401350aa"
+      "commit": "ca701493329f748ee52b85fdfdbe860ba6e7a728"
     },
     "education": {
       "path": "projects/Shinrai-Education",
       "github": "https://github.com/jaishy0x/SHINRAI-EDUCATION.git",
       "forgejo": "http://localhost:13000/shristyverse-ops/SHINRAI-EDUCATION.git",
-      "commit": "6f461bb1db5bdabd34ae0593044b77e3983185c6"
+      "commit": "49521e284a1cdf41df3c67cc9fd3ec81efb5c940"
     },
     "factory": {
       "path": "projects/Shinrai-Factory-Edition",
       "github": "https://github.com/jaishy0x/SHINRAI-FACTORY.git",
       "forgejo": "http://localhost:13000/shristyverse-ops/SHINRAI-FACTORY.git",
-      "commit": "d94ae4c4170fceffc27bff0a428e5f53eccabb37"
+      "commit": "1766160984b47b74d9b4f5127765773590cc9468"
     }
   },
   "corporate_vendors": {

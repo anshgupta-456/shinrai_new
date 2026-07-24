@@ -143,6 +143,7 @@ jq -e '.state == "ready" and .profile == "12b" and .alias == "shinrai-gemma-4-12
 assert_contains "$DOCKER_LOG" "stop --time 7 old-a"
 assert_contains "$DOCKER_LOG" "stop --time 7 exclusive-slot"
 assert_contains "$DOCKER_LOG" "--gpus all"
+assert_contains "$DOCKER_LOG" "--restart unless-stopped"
 assert_contains "$DOCKER_LOG" "--alias shinrai-gemma-4-12b"
 assert_contains "$DOCKER_LOG" "--network-alias llm-genius"
 assert_contains "$DOCKER_LOG" "-c 16384 -np 1 --kv-unified -ctk turbo4 -ctv turbo4"

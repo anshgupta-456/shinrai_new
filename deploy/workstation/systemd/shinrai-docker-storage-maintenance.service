@@ -1,0 +1,19 @@
+[Unit]
+Description=SHINRAI bounded Docker build-cache maintenance
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/home/dev/projects/shinrai-ws/ops/ws-docker-storage-maintenance.sh apply
+Environment=SHINRAI_DOCKER_PRUNE_TRIGGER_PERCENT=82
+Environment=SHINRAI_DOCKER_CRITICAL_PERCENT=90
+Environment=SHINRAI_DOCKER_BUILD_CACHE_RETENTION_HOURS=168
+Environment=SHINRAI_DOCKER_BUILD_CACHE_KEEP_GB=250
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=45min
+
+[Install]
+WantedBy=multi-user.target

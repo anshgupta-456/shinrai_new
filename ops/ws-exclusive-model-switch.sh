@@ -244,6 +244,7 @@ activate() {
   docker network inspect "$SLOT_NETWORK" >/dev/null 2>&1 || docker network create "$SLOT_NETWORK" >/dev/null
   if ! docker run -d \
     --name "$SLOT_CONTAINER" \
+    --restart unless-stopped \
     --gpus all \
     --network "$SLOT_NETWORK" \
     --network-alias llm-genius \
