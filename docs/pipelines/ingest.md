@@ -9,6 +9,11 @@ tags:
 
 # Ingest Pipeline
 
+!!! tip "Full reference"
+    For the complete Files → Ingest → RAG → TRUST stack (OCR, VLM lanes, GBrain, citations),
+    see **[Files, Ingest & RAG Pipeline](files-rag.md)** or the standalone copy at
+    `docs/FILES-RAG-PIPELINE.md`.
+
 The data flow that turns an uploaded file into **page-spanned, char-offset chunks with
 canonical bboxes** — the raw material of every citation. The sidecar is stateless and
 never embeds, never writes the brain, never egresses; the BE owns persistence.
