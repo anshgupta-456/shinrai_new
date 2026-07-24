@@ -15,6 +15,26 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-24 PHASE 4 MERGED, EXTRACTED, LIVE-SMOKED, AND 20-SESSION EXPO-ACCEPTED.**
+> All five reviewed PRs were merged without deleting their source branches: root #50
+> `27bf765fb5ef1c5040a32ea461bb24eedb20400d`, Design #1
+> `c868166f4ddee5457cb92b1c7502db43064f0540`, Corporate #1
+> `63a2fa23febf0c1447d9fd753cd20780882666bb`, Education #1
+> `eabad8a0bcd94d6acf8572044c6f8f6db40f6722`, and Factory #1
+> `4df2e9ab35df8cbacea935b195c945113659d077`. Exact live root
+> `b271258b7d4bff407daa8aff89a55e7817e5844f` passed every route/theme check, real Corporate and Education ACP
+> probes with persisted artifacts, Corporate Mail/Calendar/Meeting approval journeys, Education grading/exam
+> approvals, and the Factory launcher/browser-origin boundary. The three standalone extraction stacks passed
+> isolated identity/domain SQLite, public-key-only Ed25519 assertion consumption, sibling DNS rejection 18/18,
+> restart, backup/restore, and zero-residue cleanup; report SHA-256
+> `7b262481f56481bcf484e9703214eba18ef71f8e75119f0df73ad3ee83538a02`. The final expo stress ran 20 isolated
+> sessions and projects through 60 mode switches, 60 product assertions, and 20 real local inference turns:
+> **20/20 passed, zero retries, zero failures**, 233.91 s wall time, 229.56 s worker p95, and 20 × 32K model slots;
+> report SHA-256 `9155dd4e319a678b24a4bc6118382fedac16e465953c9a114b0b674ccd20e9d6`.
+> Synthetic Corporate, Education, and non-manufacturing Factory assets, the operator runbook, standalone report,
+> and ARM64 DGX Spark admission blueprint are committed. Deployed runtime `b271...` remains distinct from the
+> test/documentation harness line; no legacy deletion or external connector send was performed.
+
 > 🟠 **2026-07-24 20-USER INFERENCE ENGINE QUALIFIED; EXACT RELEASE DEPLOYMENT NEXT.**
 > A sealed RTX 6000 Ada / WSL2 benchmark ran three 20-client waves (60 requests) against each compatible lane.
 > The exact production 26B GGUF on llama.cpp passed 60/60 at `-c 32768 -np 20 --cont-batching --kv-unified`,
