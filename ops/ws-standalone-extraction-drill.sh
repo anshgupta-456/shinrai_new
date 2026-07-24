@@ -101,10 +101,12 @@ for product in "${selected[@]}"; do
     --filter "label=com.docker.compose.volume=product-data")"
   [[ -n "$product_volume" && "$product_volume" != *$'\n'* ]] || die "$product domain volume is ambiguous"
   docker run --rm --pull never --entrypoint node \
+    --env SHINRAI_EXTRACTION_HOST_UID \
+    --env SHINRAI_EXTRACTION_HOST_GID \
     --volume "$product_volume:/source:ro" \
     --volume "$product_evidence:/evidence" \
     "$RUNTIME_IMAGE" \
-    -e 'require("node:fs").copyFileSync("/source/domain.db", "/evidence/domain.db.backup")'
+    -e 'const fs=require("node:fs"); const target="/evidence/domain.db.backup"; fs.copyFileSync("/source/domain.db", target); fs.chownSync(target, Number(process.env.SHINRAI_EXTRACTION_HOST_UID), Number(process.env.SHINRAI_EXTRACTION_HOST_GID)); fs.chmodSync(target, 0o600)'
   chmod 0600 "$product_evidence/domain.db.backup"
   RESTORE_VOLUME="${ACTIVE_PROJECT}-restore"
   docker volume create --label "shinrai.extraction.run=$RUN_ID" "$RESTORE_VOLUME" >/dev/null
@@ -114,6 +116,7 @@ for product in "${selected[@]}"; do
     "$RUNTIME_IMAGE" \
     -e 'require("node:fs").copyFileSync("/evidence/domain.db.backup", "/restore/domain.db")'
   docker run --rm --pull never --entrypoint node \
+    --user "$SHINRAI_EXTRACTION_HOST_UID:$SHINRAI_EXTRACTION_HOST_GID" \
     --volume "$REPO:/workspace:ro" \
     --volume "$RESTORE_VOLUME:/data:ro" \
     --volume "$product_evidence:/evidence" \

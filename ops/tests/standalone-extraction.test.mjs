@@ -38,6 +38,8 @@ test("runtime drill uses separate databases, internal networking, and public-key
   assert.match(drill, /restart product-runtime/u);
   assert.match(drill, /\.State\.Health\.Status/u);
   assert.match(drill, /restore-probe\.mjs/u);
+  assert.match(drill, /fs\.chownSync/u);
+  assert.match(drill, /--user "\$SHINRAI_EXTRACTION_HOST_UID:\$SHINRAI_EXTRACTION_HOST_GID"/u);
   assert.match(drill, /\.Config\.Volumes/u);
   assert.match(drill, /implicit data volumes and cannot prove product isolation/u);
   assert.match(drill, /down --volumes --remove-orphans/u);
