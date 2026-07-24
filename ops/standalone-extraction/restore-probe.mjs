@@ -1,11 +1,16 @@
 #!/usr/bin/env node
-import { readFile, writeFile } from "node:fs/promises";
+import { chown, readFile, writeFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 
 const PRODUCTS = new Set(["corporate", "education", "factory"]);
 const [product, databasePath, runtimeReportPath, outputPath] = process.argv.slice(2);
 if (!PRODUCTS.has(product) || ![databasePath, runtimeReportPath, outputPath].every((value) => value?.startsWith("/"))) {
   throw new Error("usage: restore-probe.mjs PRODUCT DATABASE RUNTIME_REPORT OUTPUT");
+}
+const outputUid = Number(process.env.SHINRAI_EXTRACTION_HOST_UID);
+const outputGid = Number(process.env.SHINRAI_EXTRACTION_HOST_GID);
+if (!Number.isSafeInteger(outputUid) || outputUid < 1 || !Number.isSafeInteger(outputGid) || outputGid < 1) {
+  throw new Error("restore evidence owner is invalid");
 }
 const runtime = JSON.parse(await readFile(runtimeReportPath, "utf8"));
 const database = new DatabaseSync(databasePath, { readOnly: true });
@@ -31,4 +36,5 @@ await writeFile(outputPath, `${JSON.stringify({
   receipt_count: rows[0].count,
   restored_from_product_scoped_backup: true,
 }, null, 2)}\n`, { mode: 0o600 });
+await chown(outputPath, outputUid, outputGid);
 console.log(`[standalone-extraction] ${product} backup/restore PASS`);

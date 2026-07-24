@@ -116,7 +116,8 @@ for product in "${selected[@]}"; do
     "$RUNTIME_IMAGE" \
     -e 'require("node:fs").copyFileSync("/evidence/domain.db.backup", "/restore/domain.db")'
   docker run --rm --pull never --entrypoint node \
-    --user "$SHINRAI_EXTRACTION_HOST_UID:$SHINRAI_EXTRACTION_HOST_GID" \
+    --env SHINRAI_EXTRACTION_HOST_UID \
+    --env SHINRAI_EXTRACTION_HOST_GID \
     --volume "$REPO:/workspace:ro" \
     --volume "$RESTORE_VOLUME:/data:ro" \
     --volume "$product_evidence:/evidence" \
