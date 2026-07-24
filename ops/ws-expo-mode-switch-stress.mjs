@@ -1,11 +1,14 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 
 const PRODUCTS = ["corporate", "education", "factory"];
 const inferenceProducts = ["corporate", "education"];
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const invariant = (condition, message) => {
   if (!condition) throw new Error(message);
 };
@@ -35,6 +38,13 @@ const clients = integer(process.env.SHINRAI_EXPO_CLIENTS, 20, 20, 40, "client co
 const timeoutMs = integer(process.env.SHINRAI_EXPO_TIMEOUT_MS, 600_000, 60_000, 900_000, "timeout");
 const output = resolve(process.env.SHINRAI_EXPO_OUTPUT ?? `/tmp/shinrai-expo-stress-${Date.now()}.json`);
 invariant(isAbsolute(output), "expo output must be absolute");
+const runtimeRootSha = process.env.SHINRAI_EXPO_RUNTIME_ROOT_SHA;
+invariant(/^[0-9a-f]{40}$/u.test(runtimeRootSha ?? ""), "runtime root SHA is missing or invalid");
+const harnessCommit = execFileSync("git", ["rev-parse", "HEAD^{commit}"], {
+  encoding: "utf8",
+  stdio: ["ignore", "pipe", "pipe"],
+}).trim();
+invariant(/^[0-9a-f]{40}$/u.test(harnessCommit), "harness commit is invalid");
 
 function cookies(response) {
   const values = typeof response.headers.getSetCookie === "function"
@@ -48,12 +58,15 @@ function cookies(response) {
 }
 
 async function request(path, { method = "GET", cookie = {}, body, origin, timeout = 60_000 } = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
-  try {
-    const response = await fetch(new URL(path, baseUrl), {
+  const target = new URL(path, baseUrl);
+  const encodedBody = body instanceof URLSearchParams
+    ? Buffer.from(body.toString())
+    : body
+      ? Buffer.from(JSON.stringify(body))
+      : undefined;
+  return await new Promise((resolveRequest, rejectRequest) => {
+    const clientRequest = httpRequest(target, {
       method,
-      redirect: "manual",
       headers: {
         host: publicHost,
         ...(Object.keys(cookie).length > 0
@@ -61,14 +74,46 @@ async function request(path, { method = "GET", cookie = {}, body, origin, timeou
           : {}),
         ...(origin ? { origin } : {}),
         ...(body ? { "content-type": body instanceof URLSearchParams ? "application/x-www-form-urlencoded" : "application/json" } : {}),
+        ...(encodedBody ? { "content-length": String(encodedBody.length) } : {}),
       },
-      body: body instanceof URLSearchParams ? body : body ? JSON.stringify(body) : undefined,
-      signal: controller.signal,
+    }, (incoming) => {
+      const chunks = [];
+      let size = 0;
+      incoming.on("data", (chunk) => {
+        size += chunk.length;
+        if (size > MAX_RESPONSE_BYTES) {
+          incoming.destroy(new Error("response exceeds bounded client limit"));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      incoming.once("error", rejectRequest);
+      incoming.once("end", () => {
+        const response = {
+          status: incoming.statusCode ?? 0,
+          headers: {
+            get(name) {
+              const value = incoming.headers[String(name).toLowerCase()];
+              return Array.isArray(value) ? value.join(", ") : value ?? null;
+            },
+            getSetCookie() {
+              const value = incoming.headers["set-cookie"];
+              return Array.isArray(value) ? value : value ? [value] : [];
+            },
+          },
+        };
+        resolveRequest({ response, text: Buffer.concat(chunks).toString("utf8") });
+      });
     });
-    return { response, text: await response.text() };
-  } finally {
-    clearTimeout(timer);
-  }
+    clientRequest.setTimeout(timeout, () => {
+      const error = new Error("timeout");
+      error.name = "AbortError";
+      clientRequest.destroy(error);
+    });
+    clientRequest.once("error", rejectRequest);
+    if (encodedBody) clientRequest.write(encodedBody);
+    clientRequest.end();
+  });
 }
 
 async function worker(clientId, gate) {
@@ -181,6 +226,8 @@ const productAssertionUniqueness = Object.fromEntries(PRODUCTS.map((product) => 
 const report = {
   schema: "shinrai.expo-mode-switch-stress.v1",
   generated_at: new Date().toISOString(),
+  runtime_root_sha: runtimeRootSha,
+  harness_commit: harnessCommit,
   status: successful.length === clients
     && new Set(sessionHashes).size === clients
     && new Set(projectIds).size === clients
