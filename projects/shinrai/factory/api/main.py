@@ -491,14 +491,40 @@ def _refresh_verify_on_operator_ir(ir_dict: dict[str, Any]) -> dict[str, Any]:
     return refreshed
 
 
-async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: dict[str, Any]) -> None:
-    """Validate IR, emit SCAD, render preview; mutate + persist job."""
+# After HITL validation the human has reviewed every element, so only genuinely
+# UN-EMITTABLE gates block CAD generation — everything else (dimensions, holes,
+# material, quantity, tolerances) is a review concern the operator already
+# answered and is kept as an advisory warning on the ready job (design §7).
+_HITL_HARD_CODES = frozenset({
+    "no_entities", "invalid_ir", "emit_failed", "emit_empty",
+    "extrude_height", "synthetic_dimension",
+})
+
+
+async def _finalize_job_from_ir_inplace(
+    job: JobRecord, job_dir: Path, ir_dict: dict[str, Any], *, hitl_validated: bool = False
+) -> None:
+    """Validate IR, emit SCAD, render preview; mutate + persist job.
+
+    hitl_validated: the operator validated every element (design §7). Review flags
+    they already answered become advisory so Validate always yields a result;
+    un-emittable geometry still blocks.
+    """
     _set_readiness(job, JobReadiness.DRAFT)
     job.artifact_state = {}
     # Operator clarify / Generate design always re-verifies the submitted IR.
     ir_dict = _refresh_verify_on_operator_ir(ir_dict)
     result = parse_sketch_ir(ir_dict)
-    if not result.ok:
+    # HITL: once the operator validated every element, force CAD generation as long
+    # as the geometry is emittable — parse_sketch_ir returns ok=False for ANY review
+    # clarify (material/quantity/dimension_mismatch), which must not re-block here.
+    hitl_emittable = bool(
+        hitl_validated
+        and result.ir is not None
+        and result.ir.entities
+        and not ({c.code for c in (result.ir.clarify or [])} & _HITL_HARD_CODES)
+    )
+    if not result.ok and not hitl_emittable:
         job.status = JobStatus.NEEDS_CLARIFY if result.clarify else JobStatus.FAILED
         _set_readiness(
             job,
@@ -523,7 +549,14 @@ async def _finalize_job_from_ir_inplace(job: JobRecord, job_dir: Path, ir_dict: 
         vr = meta.get("verify_report")
         if isinstance(vr, dict):
             verify_ok = bool(vr.get("ok", True))
-    if is_blocking(clarify_codes) or (isinstance(meta, dict) and meta.get("vision_degraded")) or not verify_ok:
+    # HITL-validated jobs skip the review re-block entirely (operator is authority);
+    # only the un-emittable gates above could have stopped them.
+    review_block = (
+        is_blocking(clarify_codes)
+        or (isinstance(meta, dict) and meta.get("vision_degraded"))
+        or not verify_ok
+    )
+    if not hitl_emittable and review_block:
         job.ir = result.ir.model_dump()
         _apply_doc_provenance(job, job.ir)
         job.clarify = [c.model_dump() for c in result.ir.clarify]
@@ -1550,7 +1583,7 @@ def post_element(
 
 
 @app.post("/jobs/{job_id}/validate")
-def post_validate(
+async def post_validate(
     job_id: str,
     body: ValidateBody,
     x_shinrai_tenant: str | None = Header(default=None),
@@ -1567,7 +1600,29 @@ def post_validate(
     (job_dir / "validated_ir.json").write_text(
         json.dumps(projection, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-    return JSONResponse({"validation": envelope["validation"]})
+
+    # HITL design §7: CAD is generated ONLY from the validated representation.
+    # The human validated every element, so stamp operator_confirmed (softens the
+    # review gates the operator has already answered) and run the same finalize
+    # path the operator "Generate design" uses — emit SCAD/CadQuery/DXF, render,
+    # flip the job to ready. Hard emit/artifact gates still block invalid geometry.
+    projection.setdefault("metadata", {})
+    if isinstance(projection["metadata"], dict):
+        projection["metadata"]["operator_confirmed"] = True
+        projection["metadata"]["hitl_validated"] = True
+    try:
+        await _finalize_job_from_ir_inplace(job, job_dir, projection, hitl_validated=True)
+        # The human validated every element — a job that generated CAD is
+        # quote-ready by operator authority, so manufacturing exports unlock.
+        if job.status == JobStatus.READY:
+            _set_readiness(job, JobReadiness.QUOTE_READY)
+            _save_job(job)
+    except Exception as exc:  # noqa: BLE001 — surface CAD-gen failure, don't 500
+        job.status = JobStatus.FAILED
+        job.errors = [f"cad_generation_failed: {exc}"]
+        _save_job(job)
+
+    return JSONResponse({"validation": envelope["validation"], "job": job.model_dump()})
 
 
 @app.get("/jobs/{job_id}/audit")
