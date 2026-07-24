@@ -3,7 +3,7 @@ set -euo pipefail
 
 REPO="${SHINRAI_WS_ROOT:-/home/dev/projects/shinrai-ws}"
 COMPOSE="$REPO/deploy/standalone-extraction/docker-compose.yml"
-RUNTIME_IMAGE="${SHINRAI_EXTRACTION_RUNTIME_IMAGE:-shinrai-design-portal:ad59065a6cc3}"
+RUNTIME_IMAGE="${SHINRAI_EXTRACTION_RUNTIME_IMAGE:-shinrai-model-proxy:ad59065a6cc3}"
 MODE="${1:-all}"
 PRODUCTS=(corporate education factory)
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
@@ -37,6 +37,8 @@ SOURCE_SHA="$(git -C "$REPO" rev-parse HEAD)"
 [[ "$SOURCE_SHA" =~ ^[a-f0-9]{40}$ ]] || die "source SHA is invalid"
 [[ -z "$(git -C "$REPO" status --porcelain=v1 --untracked-files=all)" ]] || die "standalone extraction requires a clean exact source root"
 docker image inspect "$RUNTIME_IMAGE" >/dev/null || die "runtime image is not present locally: $RUNTIME_IMAGE"
+[[ "$(docker image inspect "$RUNTIME_IMAGE" --format '{{json .Config.Volumes}}')" == "null" ]] || \
+  die "runtime image declares implicit data volumes and cannot prove product isolation"
 node "$REPO/ops/verify-shinrai-standalone-extraction.mjs"
 
 umask 077
