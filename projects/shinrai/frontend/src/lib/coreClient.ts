@@ -964,15 +964,24 @@ export async function listFactoryCorpus(
     return body;
 }
 
-export async function createFactoryJobFromCorpus(opts: ApiOptions, slug: string): Promise<FactoryJob> {
+export async function createFactoryJobFromCorpus(
+    opts: ApiOptions,
+    slug: string,
+    callbacks?: FactoryJobPollCallbacks,
+): Promise<FactoryJob> {
     const res = await factoryFetch(opts, `/corpus/${slug}/job`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{}",
     });
     const body = await readFactoryJson<FactoryJob>(res);
-    if (res.status === 202 && body.id) return waitForFactoryJob(opts, body.id);
+    if (res.status === 202 && body.id) {
+        callbacks?.onAccepted?.(body);
+        return waitForFactoryJob(opts, body.id, callbacks);
+    }
     if (!res.ok) throw body;
+    callbacks?.onAccepted?.(body);
+    callbacks?.onProgress?.(body, 0);
     return body;
 }
 

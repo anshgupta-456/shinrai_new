@@ -8,20 +8,13 @@ import {
 import { productPath } from "@/lib/product-routes";
 import { FactoryClarifyPanel } from "@/components/factory/FactoryClarifyPanel";
 import { FactoryReviewPanels } from "@/components/factory/FactoryReviewPanels";
-import { FactoryEvalPanel } from "@/components/factory/FactoryEvalPanel";
 import { FactoryProvenancePanel } from "@/components/factory/FactoryProvenancePanel";
-import { FactorySketchToolbar } from "@/components/factory/FactorySketchToolbar";
 import { SketchPipelineDock } from "@/components/factory/SketchPipelineDock";
 import { FactoryCadViewport } from "@/components/factory/FactoryCadViewport";
 import { FactorySpecPanel } from "@/components/factory/FactorySpecPanel";
 import { FactoryToleranceTable } from "@/components/factory/FactoryToleranceTable";
 import { factoryPageText, factoryText } from "@/lib/factoryWorkflow";
-import { PageHeader } from "@/components/ui/PageHeader";
 import { useApp } from "@/lib/app-context";
-
-function showFactoryEvalPanel(): boolean {
-    return process.env.NEXT_PUBLIC_SHINRAI_FACTORY_EVAL_PANEL === "1";
-}
 
 /** HITL v2 review layer (hitl-v2-design §7) — strangler flag, default off. */
 function factoryHitlEnabled(): boolean {
@@ -196,7 +189,6 @@ export default function FactorySketchPage() {
     const [selectedCorpusSlug, setSelectedCorpusSlug] = useState<string>("");
     const [outputTab, setOutputTab] = useState<OutputTab>("viewport");
     const [showClarify, setShowClarify] = useState(false);
-    const [sourceCollapsed, setSourceCollapsed] = useState(false);
     const [pipelineStage, setPipelineStage] = useState<string | null>(null);
     const [envelope, setEnvelope] = useState<FactoryEngineeringIr | null>(null);
     const stlRef = useRef<ArrayBuffer | null>(null);
@@ -402,17 +394,37 @@ export default function FactorySketchPage() {
         ],
     );
 
+    const pipelineCallbacks = useCallback(
+        (source: string | null, startedRef: { t: number }): FactoryJobPollCallbacks => ({
+            onAccepted: (j) => {
+                startedRef.t = Date.now();
+                publishSketchPipelineStart(j.id, source);
+                setPipelineStage("accepted");
+            },
+            onProgress: (j, elapsedMs) => {
+                publishSketchPipelineProgress(j, elapsedMs, source);
+                setPipelineStage(pipelineStageFromStatus(j.status));
+            },
+        }),
+        [],
+    );
+
     const hydrateJob = useCallback(
         async (jobId: string, meta?: { sourceName?: string | null }) => {
             if (!opts) return;
             setBusy(true);
             setError(null);
+            const src = meta?.sourceName ?? null;
+            const startedRef = { t: Date.now() };
+            const pipelineCb = pipelineCallbacks(src, startedRef);
             try {
                 let result = await fetchFactoryJob(opts, jobId);
                 if (!["ready", "failed", "needs_clarify"].includes(result.status)) {
-                    result = await waitForFactoryJob(opts, jobId, {
-                        onProgress: (progress) => setPipelineStage(pipelineStageFromStatus(progress.status)),
-                    });
+                    publishSketchPipelineStart(result.id, src);
+                    setPipelineStage(pipelineStageFromStatus(result.status));
+                    result = await waitForFactoryJob(opts, jobId, pipelineCb);
+                    publishSketchPipelineEnd(result, Date.now() - startedRef.t, src);
+                    setPipelineStage(result.status);
                 }
                 if (meta?.sourceName) setSourceName(meta.sourceName);
                 try {
@@ -430,7 +442,14 @@ export default function FactorySketchPage() {
                 setBusy(false);
             }
         },
-        [applyJobResult, messages.factoryServiceUnavailable, messages.factoryUploadFailed, opts, setSourceUrl],
+        [
+            applyJobResult,
+            messages.factoryServiceUnavailable,
+            messages.factoryUploadFailed,
+            opts,
+            pipelineCallbacks,
+            setSourceUrl,
+        ],
     );
 
     useEffect(() => {
@@ -465,21 +484,6 @@ export default function FactorySketchPage() {
         window.addEventListener(SKETCH_JOB_UPDATED_EVENT, onUpdated);
         return () => window.removeEventListener(SKETCH_JOB_UPDATED_EVENT, onUpdated);
     }, [job?.id, opts, hydrateJob]);
-
-    const pipelineCallbacks = useCallback(
-        (source: string | null, startedRef: { t: number }): FactoryJobPollCallbacks => ({
-            onAccepted: (j) => {
-                startedRef.t = Date.now();
-                publishSketchPipelineStart(j.id, source);
-                setPipelineStage("accepted");
-            },
-            onProgress: (j, elapsedMs) => {
-                publishSketchPipelineProgress(j, elapsedMs, source);
-                setPipelineStage(pipelineStageFromStatus(j.status));
-            },
-        }),
-        [],
-    );
 
     const handleJobError = useCallback(
         async (body: FactoryJob) => {
@@ -673,7 +677,7 @@ export default function FactorySketchPage() {
         publishSketchPipelineStart("…", src);
         setPipelineStage("accepted");
         try {
-            const result = await createFactoryJobFromCorpus(opts, selectedCorpusSlug);
+            const result = await createFactoryJobFromCorpus(opts, selectedCorpusSlug, pipelineCb);
             publishSketchPipelineEnd(result, Date.now() - startedRef.t, src);
             setPipelineStage(result.status);
             await applyJobResult(result);
@@ -1338,7 +1342,7 @@ export default function FactorySketchPage() {
                     )}
 
                     {/* [E] EXPORTS + [F] PIPELINE */}
-                    <div className="grid grid-cols-12 gap-3">
+                    <div className="grid grid-cols-12 items-start gap-3">
                         <div className={`col-span-12 rounded-2xl border p-3 shadow-sm md:col-span-7 ${showManufacturingExports ? "border-emerald-200 bg-emerald-50/40" : "border-slate-200/70 bg-white/70"}`}>
                             <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-wider text-slate-500">
                                 <Download className="h-3.5 w-3.5" /> {factoryText(locale, { en: "Exports", ja: "出力" })}
@@ -1366,7 +1370,7 @@ export default function FactorySketchPage() {
                             </div>
                         </div>
 
-                        <div className="col-span-12 rounded-2xl border border-slate-200/70 bg-white/85 p-3 shadow-sm md:col-span-5">
+                        <div className="col-span-12 rounded-2xl border border-slate-200/70 bg-white/85 p-3 shadow-sm md:col-span-5 md:sticky md:top-2">
                             <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-slate-500">
                                 <Play className="h-3.5 w-3.5" /> {factoryText(locale, { en: "Pipeline", ja: "パイプライン" })}
                             </div>
@@ -1393,6 +1397,7 @@ export default function FactorySketchPage() {
                                     ? "スケッチCopilot — 「板厚は3.2」「穴を全て検証」「M6タップ穴を40,20に追加」…"
                                     : "Sketch copilot — 'thickness is 3.2 not 2', 'verify all holes', 'add M6 tapped hole at 40,20'…"} />
                             <button type="button" onClick={() => void submitCopilot()} disabled={busy || !job?.id || !copilotText.trim()}
+                                aria-label={locale === "ja" ? "送信" : "Send"}
                                 className="grid h-8 w-8 place-items-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-700 disabled:opacity-50">
                                 <Send className="h-3.5 w-3.5" />
                             </button>

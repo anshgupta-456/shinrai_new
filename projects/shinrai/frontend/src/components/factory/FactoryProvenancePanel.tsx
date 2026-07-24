@@ -49,7 +49,6 @@ export function FactoryProvenancePanel({
                     </li>
                 ))}
             </ul>
-            {notes.length === 0 && <p className="text-xs text-[var(--color-muted)]">{empty}</p>}
         </aside>
     );
 }
