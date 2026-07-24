@@ -977,6 +977,10 @@ test("Factory has mutually exclusive standalone and umbrella model topologies", 
   assert.match(deployScript, /FACTORY_MODEL_TOPOLOGY must be standalone or umbrella/u);
   assert.match(deployScript, /shared model service \$shared is running/u);
   assert.match(deployScript, /umbrella model service is not healthy/u);
+  assert.match(
+    deployScript,
+    /SHINRAI_WS_ROOT="\$REPO" "\$REPO\/ops\/ws-llm-switch\.sh" product/u,
+  );
   assert.match(umbrellaCompose, /name: llm-stack-net/u);
   assert.match(umbrellaCompose, /http:\/\/llm-genius:8080/u);
   assert.match(umbrellaCompose, /http:\/\/llm-embed:8080/u);

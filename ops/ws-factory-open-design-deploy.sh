@@ -836,7 +836,7 @@ fi
 # umbrella Factory owns only product-local bridges to the shared stateless
 # model plane. Duplicate GPU model copies are never admitted.
 if [[ "$factory_model_topology" == "umbrella" ]]; then
-  "$REPO/ops/ws-llm-switch.sh" product >/dev/null
+  SHINRAI_WS_ROOT="$REPO" "$REPO/ops/ws-llm-switch.sh" product >/dev/null
   for shared in llm-genius llm-embed llm-rerank; do
     [[ "$(docker inspect "$shared" --format '{{.State.Health.Status}}' 2>/dev/null || true)" == "healthy" ]] || \
       die "umbrella model service is not healthy: $shared"
