@@ -7,7 +7,7 @@ services:
     command: ["node", "/workspace/ops/standalone-extraction/identity-issuer.mjs"]
     environment:
       SHINRAI_EXTRACTION_PRODUCT: ${SHINRAI_EXTRACTION_PRODUCT:?set one product}
-      SHINRAI_EXTRACTION_WRITABLE_DIR: /var/lib/shinrai-identity
+      SHINRAI_EXTRACTION_WRITABLE_DIRS: /var/lib/shinrai-identity:/run/shinrai-handoff
       SHINRAI_EXTRACTION_IDENTITY_DB: /var/lib/shinrai-identity/identity.db
       SHINRAI_EXTRACTION_HANDOFF: /run/shinrai-handoff/product-assertion
       SHINRAI_EXTRACTION_SIGNING_PRIVATE_KEY_FILE: /run/secrets/identity_signing_private_key
@@ -31,7 +31,7 @@ services:
     command: ["node", "/workspace/ops/standalone-extraction/product-runtime.mjs"]
     environment:
       SHINRAI_EXTRACTION_PRODUCT: ${SHINRAI_EXTRACTION_PRODUCT:?set one product}
-      SHINRAI_EXTRACTION_WRITABLE_DIR: /var/lib/shinrai-product
+      SHINRAI_EXTRACTION_WRITABLE_DIRS: /var/lib/shinrai-product
       SHINRAI_EXTRACTION_DOMAIN_DB: /var/lib/shinrai-product/domain.db
       SHINRAI_EXTRACTION_HANDOFF: /run/shinrai-handoff/product-assertion
       SHINRAI_EXTRACTION_ASSERTION_PUBLIC_KEY_FILE: /run/secrets/identity_assertion_public_key

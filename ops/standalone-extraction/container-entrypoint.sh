@@ -4,7 +4,7 @@ set -euo pipefail
 readonly target_user="shinrai"
 readonly target_uid="$(id -u "$target_user")"
 readonly target_gid="$(id -g "$target_user")"
-readonly writable_directory="${SHINRAI_EXTRACTION_WRITABLE_DIR:-}"
+readonly writable_directories="${SHINRAI_EXTRACTION_WRITABLE_DIRS:-}"
 readonly admitted_home="${HOME:-}"
 
 [[ "$(id -u)" == "0" ]] || {
@@ -19,19 +19,30 @@ readonly admitted_home="${HOME:-}"
   echo "standalone extraction handoff requires a command" >&2
   exit 64
 }
-case "$writable_directory" in
-  /var/lib/shinrai-identity|/var/lib/shinrai-product) ;;
-  *)
-    echo "standalone extraction writable directory is not admitted" >&2
-    exit 66
-    ;;
-esac
 
 umask 077
-mkdir -p -- "$writable_directory"
-chown -RhP 0:0 -- "$writable_directory"
-chmod 0700 -- "$writable_directory"
-chown -RhP "$target_uid:$target_gid" -- "$writable_directory"
+IFS=: read -r -a directories <<<"$writable_directories"
+(( ${#directories[@]} >= 1 && ${#directories[@]} <= 2 )) || {
+  echo "standalone extraction writable directory count is invalid" >&2
+  exit 66
+}
+if (( ${#directories[@]} == 2 )) && [[ "${directories[0]}" == "${directories[1]}" ]]; then
+  echo "standalone extraction writable directory is duplicated" >&2
+  exit 66
+fi
+for writable_directory in "${directories[@]}"; do
+  case "$writable_directory" in
+    /var/lib/shinrai-identity|/var/lib/shinrai-product|/run/shinrai-handoff) ;;
+    *)
+      echo "standalone extraction writable directory is not admitted" >&2
+      exit 66
+      ;;
+  esac
+  mkdir -p -- "$writable_directory"
+  chown -RhP 0:0 -- "$writable_directory"
+  chmod 0700 -- "$writable_directory"
+  chown -RhP "$target_uid:$target_gid" -- "$writable_directory"
+done
 
 secret_directory=""
 while IFS= read -r variable_name; do

@@ -31,6 +31,7 @@ test("runtime drill uses separate databases, internal networking, and public-key
   assert.match(runtime, /assertionPublicKey/u);
   assert.doesNotMatch(runtime, /SIGNING_PRIVATE_KEY/u);
   const handoff = await read("ops/standalone-extraction/container-entrypoint.sh");
+  assert.match(handoff, /\/var\/lib\/shinrai-identity\|\/var\/lib\/shinrai-product\|\/run\/shinrai-handoff/u);
   assert.match(handoff, /chown -RhP 0:0 -- "\$writable_directory"[\s\S]*chmod 0700[\s\S]*chown -RhP "\$target_uid:\$target_gid"/u);
   assert.match(handoff, /exec su-exec "\$target_uid:\$target_gid"/u);
   assert.match(probe, /sibling_aliases_unresolvable/u);
