@@ -964,13 +964,20 @@ export default function FactorySketchPage() {
 
     const handleValidateJob = useCallback(async () => {
         if (!opts || !job?.id) return;
+        setBusy(true);
         try {
             const result = await validateFactoryJob(opts, job.id);
             setEnvelope((prev) => (prev ? { ...prev, validation: result.validation } : prev));
+            // Validation generated CAD server-side — refresh the job so the viewport,
+            // pipeline dock and manufacturing exports reflect the now-ready state.
+            const refreshed = await fetchFactoryJob(opts, job.id);
+            await applyJobResult(refreshed);
         } catch (err) {
             setError(err instanceof Error ? err.message : String((err as { detail?: string })?.detail ?? err));
+        } finally {
+            setBusy(false);
         }
-    }, [opts, job?.id]);
+    }, [opts, job?.id, applyJobResult]);
 
     const [copilotText, setCopilotText] = useState("");
     const submitCopilot = useCallback(async () => {
