@@ -29,7 +29,7 @@ test("edition proxies mount only the read-only public attestation directory", ()
   }
 });
 
-test("root-owned timer runs the bounded refresh as dev from the canonical checkout", () => {
+test("root-owned timer runs the bounded refresh as dev from an exact admitted checkout", () => {
   assert.match(service, /^User=dev$/mu);
   assert.match(service, /^Group=dev$/mu);
   assert.match(service, /^SupplementaryGroups=docker$/mu);
@@ -44,7 +44,12 @@ test("root-owned timer runs the bounded refresh as dev from the canonical checko
   assert.match(timer, /^Persistent=true$/mu);
 
   assert.match(deploy, /local unit_dir="\/etc\/systemd\/system"/u);
-  assert.match(deploy, /sudo install -m 0644 "\$MODEL_ATTESTATION_SERVICE"/u);
+  assert.match(deploy, /realpath -e -- "\$REPO"/u);
+  assert.match(deploy, /\/home\/dev\/\\\.shinrai\/releases\/\[a-z0-9\._-\]\+\/\[a-f0-9\]\{40\}/u);
+  assert.match(deploy, /git -C "\$REPO" rev-parse HEAD/u);
+  assert.match(deploy, /git -C "\$REPO" status --porcelain=v1 --untracked-files=all/u);
+  assert.match(deploy, /sed "s\|\/home\/dev\/projects\/shinrai-ws\|\$REPO\|g"/u);
+  assert.match(deploy, /sudo install -m 0644 "\$service_stage"/u);
   assert.match(deploy, /sudo systemctl enable --now shinrai-model-attestation-refresh\.timer/u);
   assert.doesNotMatch(deploy, /systemctl --user/u);
 });

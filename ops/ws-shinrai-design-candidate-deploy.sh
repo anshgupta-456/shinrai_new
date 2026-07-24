@@ -177,14 +177,29 @@ PY
 }
 
 install_model_attestation_refresh_timer() {
-  local unit_dir="/etc/systemd/system"
+  local unit_dir="/etc/systemd/system" resolved_repo service_stage
   command -v systemctl >/dev/null || die "systemctl is required for automatic model-attestation refresh"
   command -v sudo >/dev/null || die "sudo is required to install the root-owned model-attestation timer"
-  [[ "$REPO" == "$HOME/projects/shinrai-ws" ]] || \
-    die "automatic model-attestation refresh requires the canonical WS checkout at $HOME/projects/shinrai-ws"
   trusted_regular_file "$MODEL_ATTESTATION_SERVICE" "model-attestation refresh service"
   trusted_regular_file "$MODEL_ATTESTATION_TIMER" "model-attestation refresh timer"
-  sudo install -m 0644 "$MODEL_ATTESTATION_SERVICE" "$unit_dir/shinrai-model-attestation-refresh.service"
+  resolved_repo="$(realpath -e -- "$REPO")" || die "model-attestation refresh repository is unreadable"
+  [[ "$resolved_repo" == "$REPO" ]] || die "model-attestation refresh repository must use its canonical path"
+  if [[ "$REPO" != "$HOME/projects/shinrai-ws" ]]; then
+    [[ "$REPO" =~ ^/home/dev/\.shinrai/releases/[a-z0-9._-]+/[a-f0-9]{40}$ ]] || \
+      die "model-attestation refresh release path is outside the admitted immutable release boundary"
+    [[ "$(git -C "$REPO" rev-parse HEAD)" == "$root_sha" ]] || \
+      die "model-attestation refresh release does not match the attested root"
+    [[ -z "$(git -C "$REPO" status --porcelain=v1 --untracked-files=all)" ]] || \
+      die "model-attestation refresh release must be clean"
+  fi
+  service_stage="$(mktemp)"
+  sed "s|/home/dev/projects/shinrai-ws|$REPO|g" "$MODEL_ATTESTATION_SERVICE" >"$service_stage"
+  [[ "$(grep -Fc "$REPO" "$service_stage")" == "2" ]] || {
+    rm -f -- "$service_stage"
+    die "model-attestation refresh service path rendering failed"
+  }
+  sudo install -m 0644 "$service_stage" "$unit_dir/shinrai-model-attestation-refresh.service"
+  rm -f -- "$service_stage"
   sudo install -m 0644 "$MODEL_ATTESTATION_TIMER" "$unit_dir/shinrai-model-attestation-refresh.timer"
   sudo systemctl daemon-reload
   sudo systemctl enable --now shinrai-model-attestation-refresh.timer >/dev/null
