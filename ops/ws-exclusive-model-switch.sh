@@ -244,6 +244,7 @@ activate() {
   docker network inspect "$SLOT_NETWORK" >/dev/null 2>&1 || docker network create "$SLOT_NETWORK" >/dev/null
   if ! docker run -d \
     --name "$SLOT_CONTAINER" \
+    --restart unless-stopped \
     --gpus all \
     --network "$SLOT_NETWORK" \
     --network-alias llm-genius \
@@ -260,7 +261,7 @@ activate() {
     -m "/models/$weights" \
     --mmproj "/models/$projector" \
     --alias "$alias" \
-    -ngl 999 -fa on -c "$context" -np "$parallel" --kv-unified \
+    -ngl 999 -fa on -c "$context" -np "$parallel" --cont-batching --kv-unified \
     -ctk "$cache_k" -ctv "$cache_v" \
     -b 2048 -ub 2048 --cache-reuse 256 --reasoning-budget "$reasoning_budget" \
     --temp 1.0 --top-p 0.95 --top-k 64 \

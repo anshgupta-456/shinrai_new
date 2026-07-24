@@ -690,7 +690,7 @@ cat >"$renderer_test_dir/.factory/review-data.json" <<'JSON'
   "analysisContract": {
     "runtime": "shinrai-genius",
     "modelAlias": "shinrai-genius",
-    "modelArtifactDigest": "sha256:51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b"
+    "modelArtifactDigest": "sha256:317f480f04bd37917d52310e71ae216a4ee241823612b5835fc8bf8024f3a000"
   },
   "sourceContract": {
     "projectPath": "renderer-self-test.pdf",
@@ -769,7 +769,7 @@ factory_chat_template_path="$(sed -n 's/^FACTORY_GENIUS_CHAT_TEMPLATE_PATH=//p' 
   die "Factory genius weights contract differs from Shinrai Design"
 [[ "$factory_mmproj_sha" == "d8e2de16e17515d9061b23c9a002715f996f9e0c87b93a9354264611bfab9239" ]] || \
   die "Factory genius projector contract differs from Shinrai Design"
-[[ "$factory_artifact_digest" == "51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b" ]] || \
+[[ "$factory_artifact_digest" == "317f480f04bd37917d52310e71ae216a4ee241823612b5835fc8bf8024f3a000" ]] || \
   die "Factory genius artifact digest differs from Shinrai Design"
 SHINRAI_MODEL_ROOT="$factory_model_root" "$REPO/ops/ws-model-registry-verify.sh" all
 grep -qE '^FACTORY_CORPUS_HOST_ROOT=.+' "$ENV_FILE" || \
@@ -836,7 +836,7 @@ fi
 # umbrella Factory owns only product-local bridges to the shared stateless
 # model plane. Duplicate GPU model copies are never admitted.
 if [[ "$factory_model_topology" == "umbrella" ]]; then
-  "$REPO/ops/ws-llm-switch.sh" product >/dev/null
+  SHINRAI_WS_ROOT="$REPO" "$REPO/ops/ws-llm-switch.sh" product >/dev/null
   for shared in llm-genius llm-embed llm-rerank; do
     [[ "$(docker inspect "$shared" --format '{{.State.Health.Status}}' 2>/dev/null || true)" == "healthy" ]] || \
       die "umbrella model service is not healthy: $shared"

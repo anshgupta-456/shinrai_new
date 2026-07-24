@@ -69,10 +69,10 @@ verify_genius_full() {
   slots="$(curl -fsS "${CHAT_BASE}/slots" 2>/dev/null || echo '[]')"
   local slot_count
   slot_count="$(echo "$slots" | jq 'length' 2>/dev/null || echo 0)"
-  if [[ "$slot_count" -ge 2 ]]; then
-    pass "kv-unified slots=$slot_count (256K ctx pool)"
+  if [[ "$slot_count" -eq 20 ]]; then
+    pass "continuous-batching slots=$slot_count (20 × 32K context)"
   else
-    fail "expected ≥2 slots for -np 2, got $slot_count"
+    fail "expected exactly 20 slots for -np 20, got $slot_count"
   fi
 
   local vram
@@ -81,9 +81,9 @@ verify_genius_full() {
   local used
   used="$(echo "$vram" | awk -F/ '{print $1}' | tr -d ' MiB')"
   if [[ "$used" -ge 20000 && "$used" -le 40000 ]]; then
-    pass "genius VRAM in expected band (~20–40 GB with 256K KV)"
+    pass "genius VRAM in expected band (~20–40 GB with 20-slot Turbo4 KV)"
   else
-    fail "genius VRAM unexpected: $vram (expect ~24–28 GB with asymmetric KV)"
+    fail "genius VRAM unexpected: $vram (expect ~20–28 GB with 20-slot Turbo4 KV)"
   fi
 
   # JA quality (reasoning_effort:none — CoT otherwise fills reasoning_content only)

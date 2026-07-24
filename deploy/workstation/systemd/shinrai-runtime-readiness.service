@@ -1,0 +1,14 @@
+[Unit]
+Description=Verify SHINRAI runtimes after Docker restart-policy recovery
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=dev
+ExecStart=/home/dev/projects/shinrai-ws/ops/ws-reboot-readiness.sh
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=multi-user.target

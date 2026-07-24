@@ -15,6 +15,46 @@
 
 ## 0. RESUME — where things stand
 
+> 🟠 **2026-07-24 20-USER INFERENCE ENGINE QUALIFIED; EXACT RELEASE DEPLOYMENT NEXT.**
+> A sealed RTX 6000 Ada / WSL2 benchmark ran three 20-client waves (60 requests) against each compatible lane.
+> The exact production 26B GGUF on llama.cpp passed 60/60 at `-c 32768 -np 20 --cont-batching --kv-unified`,
+> with p95 TTFT 38.14 s, p95 end-to-end 43.84 s, 79.82 output tok/s, and 20,076 MiB peak VRAM.
+> vLLM 0.25.1 passed 60/60 on the separate native 12B checkpoint at 0.305 s p95 TTFT, 2.52 s p95 end-to-end,
+> 1,029.62 output tok/s, and 47,420 MiB peak VRAM, but remains unadmitted because it is not the production
+> multimodal 26B artifact. TensorRT-LLM 1.3.0rc16 recognized Gemma 4 then rejected the weight-only
+> compressed-tensors checkpoint before health; its exact 59 GB evaluation image was removed after evidence capture,
+> restoring WS root free space from 81 GB to 140 GB. The selected production profile is llama.cpp 20 × 32K
+> continuous batching, with configuration-bound artifact digest
+> `sha256:317f480f04bd37917d52310e71ae216a4ee241823612b5835fc8bf8024f3a000`.
+> Factory's stale package mirror was reconciled to the accepted 140-file runtime and passes parity. Candidate pins:
+> Design `ad59065a6cc34e959736c1fc1a896a5c3bae28b3`, Corporate
+> `a948e1972a0d21c65dfb58318fe6964d291a1198`, Education
+> `1836294ea98e9b705e03b8dc9bcee129a27e9d1e`, Factory
+> `fd9b3fe861bbc17b608c9a4adce52cfc82f6c323`. Raw evidence:
+> `/home/dev/.shinrai/benchmarks/inference-scaling/20260724T043359Z`.
+
+> 🟠 **2026-07-24 PHASE-2 PRIMARY IDENTITY + FAIR AI ADMISSION FOUNDATION SOURCE-VERIFIED; NOT DEPLOYED.**
+> The clean feature line `codex/superapp-foundation-auth-queue` now contains the 2026-07-24 audit/target-architecture
+> documents, a shadow versioned primary SQLite identity store (multi-user credentials, memberships, opaque rotating
+> sessions, reauthentication/device scaffolds, product-scoped Ed25519 assertions, revocation, and hash-chained audit),
+> and a local-only attested AI gateway with bounded hierarchical product/user deficit-round-robin admission, interactive
+> reservation, deadlines, cancellation, per-user caps, and aggregate-only capacity/metrics. Corporate and Education
+> services are uniformly `restart: unless-stopped` and health-gated; the root adds a reboot-readiness systemd gate,
+> `shinrai-genius` restart policy, and a receipt-producing build-cache-only maintenance timer that never prunes images or
+> volumes. Exact source pins: root implementation `0183b6ad269164da06d6f29340b685957e9eca72`, platform
+> `9aafd09f78f24e43b0adad08e085621c4fcdbfb6`, Corporate
+> `ca701493329f748ee52b85fdfdbe860ba6e7a728`, Education
+> `49521e284a1cdf41df3c67cc9fd3ec81efb5c940`, Factory
+> `1766160984b47b74d9b4f5127765773590cc9468`. GitHub and WS Forgejo branch refs match; draft PRs are open.
+> Gates pass: platform **166/166**, Corporate **105/105**, Education **26/26**, Factory identity
+> **11 Node + 5 edge + 7 Python**, edition admission, repository locks, capability packs, project layout, candidate
+> contracts, reboot readiness, bounded Docker storage maintenance, and exclusive-model switch. The full Factory package
+> test still exposes a pre-existing mirror mismatch: eight accepted-runtime files are absent from the Factory edition
+> package; this candidate does not absorb that unrelated 80 KB drift. No production DB cutover, dual write, container
+> deployment, systemd install, cache prune, public acceptance, or legacy deletion was performed. Next gates are migration
+> shadow-read/reconciliation, backend batching benchmark/selection, WS deployment, 20-user load proof, public journeys,
+> and an exact-release soak.
+
 > 🟠 **2026-07-22 UNLIMITED-OCR 3B EVALUATION REJECTED; PRODUCTION RESTORED.** The isolated,
 > revision-pinned `baidu/Unlimited-OCR` snapshot (`2a06ebf2…`, artifact
 > `sha256:df50435345a968e4603a579aac9a1e2fd7a25d98f6c06f6b83a2c814597d308a`) was staged and run through the

@@ -199,6 +199,7 @@ function expectedProductionCommand(production) {
   const runtime = production.runtime;
   invariant(isRecord(runtime), "production runtime is missing");
   invariant(runtime.kv_unified === true, "production runtime must use unified KV");
+  invariant(runtime.continuous_batching === true, "production runtime must use continuous batching");
   invariant(runtime.flash_attention === true, "production runtime must use flash attention");
   invariant(runtime.swa_full === false, "production runtime cannot use full SWA cache");
   invariant(runtime.jinja === true, "production runtime must use Jinja");
@@ -221,6 +222,7 @@ function expectedProductionCommand(production) {
     "-fa", "on",
     "-c", String(runtimeNumber(runtime, "context_size")),
     "-np", String(runtimeNumber(runtime, "parallel")),
+    "--cont-batching",
     "--kv-unified",
     "-ctk", runtime.cache_type_k,
     "-ctv", runtime.cache_type_v,

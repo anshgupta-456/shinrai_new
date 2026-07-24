@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "release": "2026-07-17-qualified",
+  "release": "2026-07-24-20-user-qualified",
   "serving_runtime": {
     "engine": "llama.cpp-turboquant",
     "image": "shinrai/llama.cpp-turboquant:f272689",
@@ -9,7 +9,7 @@
   },
   "production": {
     "alias": "shinrai-genius",
-    "artifact_digest": "sha256:51ff5654bb2f6c152fbf9155d16a4e489c2639809c48b7f0d6372d474133013b",
+    "artifact_digest": "sha256:317f480f04bd37917d52310e71ae216a4ee241823612b5835fc8bf8024f3a000",
     "role": "primary-and-read-only-reviewers",
     "modalities": ["text", "image"],
     "weights": {
@@ -36,10 +36,11 @@
       }
     },
     "runtime": {
-      "context_size": 262144,
-      "aggregate_context_capacity": 524288,
-      "per_slot_context_size": 262144,
-      "parallel": 2,
+      "context_size": 32768,
+      "aggregate_context_capacity": 655360,
+      "per_slot_context_size": 32768,
+      "parallel": 20,
+      "continuous_batching": true,
       "kv_unified": true,
       "cache_type_k": "turbo4",
       "cache_type_v": "turbo4",

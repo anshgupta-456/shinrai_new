@@ -11,6 +11,13 @@ const exclusiveController = await readFile(new URL("ops/ws-exclusive-model-switc
 const attester = await readFile(new URL("ops/ws-model-runtime-attestation.sh", root), "utf8");
 const retrievalStager = await readFile(new URL("ops/ws-retrieval-models-stage.sh", root), "utf8");
 
+test("immutable release worktrees resolve the protected host model environment fail-closed", () => {
+  assert.match(switcher, /SHINRAI_HOST_LLM_ENV_FILE:-\/home\/dev\/projects\/shinrai-ws\/deploy\/llm-stack\/\.env/u);
+  assert.match(switcher, /missing protected LLM environment/u);
+  assert.match(switcher, /--env-file "\$LLM_ENV_FILE"/u);
+  assert.doesNotMatch(switcher, /\[\[ -f "\$LLM_ENV_FILE" \]\] && compose/u);
+});
+
 test("all editions bind the exact attested July 2026 Shinrai Genius artifact", async () => {
   const registry = await readJson("deploy/llm-stack/model-registry.json");
   const contract = await readJson("projects/Shinrai-Design/legal/model-contract.json");
