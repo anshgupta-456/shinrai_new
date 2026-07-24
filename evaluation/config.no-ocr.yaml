@@ -42,6 +42,10 @@ evaluation:
   answer:
     normalize_exact_match: true
     accuracy_f1_threshold: 0.5
+    # numeric-tolerant scoring for financial/tabular gold (see config.yaml notes)
+    numeric_tolerant: true
+    numeric_rel_tol: 0.01
+    numeric_abs_tol: 0.5
     semantic_model: ""
     max_answer_chars: 4000
   ocr:

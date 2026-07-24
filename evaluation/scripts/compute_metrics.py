@@ -24,7 +24,16 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-from utils import Config, load_config, normalize_answer, setup_logging, tokenize_for_f1
+from utils import (
+    Config,
+    _as_bool,
+    clean_prediction,
+    load_config,
+    normalize_answer,
+    numeric_match,
+    setup_logging,
+    tokenize_for_f1,
+)
 
 
 # ─────────────────────────── answer metrics ─────────────────────────────────
@@ -32,6 +41,37 @@ def exact_match(pred: str, gold: str, normalize: bool) -> float:
     if normalize:
         return 1.0 if normalize_answer(pred) == normalize_answer(gold) else 0.0
     return 1.0 if pred.strip() == gold.strip() else 0.0
+
+
+def score_answer(
+    pred: str,
+    gold: str,
+    f1_threshold: float,
+    *,
+    numeric_tolerant: bool = True,
+    rel_tol: float = 0.01,
+    abs_tol: float = 0.5,
+) -> dict[str, Any]:
+    """The ONE answer-scoring authority (used by metrics AND failure analysis so
+    they never disagree). Cleans leaked scaffolding, then decides accuracy:
+      * numeric gold → numeric match drives it (word overlap can't rescue a wrong
+        number, nor sink a right one buried in prose);
+      * non-numeric gold → token-F1 ≥ threshold.
+    Returns {pred_clean, f1, em_norm, numeric (True|False|None), accurate}."""
+    pred_clean = clean_prediction(pred)
+    f1 = token_f1(pred_clean, gold)
+    num = numeric_match(pred_clean, gold, rel_tol, abs_tol) if numeric_tolerant else None
+    if num is not None:
+        accurate = bool(num)
+    else:
+        accurate = f1 >= f1_threshold
+    return {
+        "pred_clean": pred_clean,
+        "f1": f1,
+        "em_norm": exact_match(pred_clean, gold, True),
+        "numeric": num,
+        "accurate": accurate,
+    }
 
 
 def token_f1(pred: str, gold: str) -> float:
@@ -138,6 +178,9 @@ def _pct(xs: list[float], p: float) -> float | None:
 def compute(rows: list[dict[str, Any]], cfg: Config, log) -> dict[str, Any]:
     normalize = bool(cfg.get("evaluation.answer.normalize_exact_match", True))
     f1_threshold = float(cfg.get("evaluation.answer.accuracy_f1_threshold", 0.5))
+    numeric_tolerant = bool(cfg.get("evaluation.answer.numeric_tolerant", True))
+    rel_tol = float(cfg.get("evaluation.answer.numeric_rel_tol", 0.01))
+    abs_tol = float(cfg.get("evaluation.answer.numeric_abs_tol", 0.5))
     k_values = cfg.get("evaluation.retrieval_scoring.k_values", [5, 10])
     primary_k = int(cfg.get("evaluation.retrieval_scoring.primary_k", 5))
     percentiles = cfg.get("evaluation.latency.percentiles", [50, 95, 99])
@@ -157,16 +200,40 @@ def compute(rows: list[dict[str, Any]], cfg: Config, log) -> dict[str, Any]:
 
         for s in scopes:
             counts[s]["n"] += 1
+            # degraded-mode observability (M0): which retrieval lanes fired. The
+            # raw flags are already in results.csv — we roll them into rates so a
+            # silent FTS-only / no-rerank run is visible in the report, not buried.
+            du = _as_bool(r.get("dense_used"))
+            ru = _as_bool(r.get("rerank_used"))
+            ab = _as_bool(r.get("abstained"))
+            if du is not None:
+                acc[s]["dense_used_rate"].append(1.0 if du else 0.0)
+            if ru is not None:
+                acc[s]["rerank_used_rate"].append(1.0 if ru else 0.0)
+            if ab is not None:
+                acc[s]["abstain_rate"].append(1.0 if ab else 0.0)
+            if du is not None or ru is not None:
+                degraded = (du is False) or (ru is False)  # a lane fell back
+                acc[s]["degraded_rate"].append(1.0 if degraded else 0.0)
             # answer metrics only when a gold answer exists (BEIR has none)
             if gold.strip():
                 counts[s]["n_answer"] += 1
-                em = exact_match(pred, gold, normalize)
-                f1 = token_f1(pred, gold)
-                acc[s]["exact_match"].append(em)
-                acc[s]["token_f1"].append(f1)
-                acc[s]["answer_accuracy"].append(1.0 if f1 >= f1_threshold else 0.0)
+                sc = score_answer(
+                    pred, gold, f1_threshold,
+                    numeric_tolerant=numeric_tolerant, rel_tol=rel_tol, abs_tol=abs_tol,
+                )
+                acc[s]["exact_match"].append(
+                    sc["em_norm"] if normalize else exact_match(sc["pred_clean"], gold, False)
+                )
+                acc[s]["token_f1"].append(sc["f1"])
+                acc[s]["answer_accuracy"].append(1.0 if sc["accurate"] else 0.0)
+                # numeric_accuracy is scoped to numeric-gold questions only, so a
+                # low value localizes "wrong number" vs the string-F1 artifact.
+                if sc["numeric"] is not None:
+                    counts[s]["n_numeric"] += 1
+                    acc[s]["numeric_accuracy"].append(1.0 if sc["numeric"] else 0.0)
                 if semantic is not None:
-                    acc[s]["semantic_similarity"].append(semantic(pred, gold))
+                    acc[s]["semantic_similarity"].append(semantic(sc["pred_clean"], gold))
             # retrieval metrics only when we know the relevant file_ids
             if relevant:
                 counts[s]["n_retrieval"] += 1
@@ -190,6 +257,8 @@ def compute(rows: list[dict[str, Any]], cfg: Config, log) -> dict[str, Any]:
     out: dict[str, Any] = {"scopes": {}, "config": {
         "f1_threshold": f1_threshold, "k_values": k_values, "primary_k": primary_k,
         "percentiles": percentiles, "semantic_enabled": semantic is not None,
+        "numeric_tolerant": numeric_tolerant, "numeric_rel_tol": rel_tol,
+        "numeric_abs_tol": abs_tol,
     }}
     for s, metrics in acc.items():
         m: dict[str, Any] = {}
@@ -219,8 +288,9 @@ def _num(v: Any) -> float | None:
 
 # ──────────────────────────────── output ────────────────────────────────────
 _METRIC_ORDER = [
-    "exact_match", "token_f1", "answer_accuracy", "semantic_similarity",
+    "exact_match", "token_f1", "answer_accuracy", "numeric_accuracy", "semantic_similarity",
     "recall@5", "recall@10", "precision@5", "mrr", "hit_rate", "citation_accuracy",
+    "dense_used_rate", "rerank_used_rate", "degraded_rate", "abstain_rate",
     "avg_retrieval_latency_ms", "avg_generation_latency_ms", "avg_total_latency_ms",
     "p95_total_latency_ms",
 ]
@@ -256,17 +326,21 @@ def write_analysis_outputs(cfg: Config, rows: list[dict[str, Any]], log) -> None
     f1_threshold = float(cfg.get("evaluation.answer.accuracy_f1_threshold", 0.5))
     hall = float(cfg.get("evaluation.failure_analysis.hallucination_max_f1", 0.2))
     normalize_dupes = bool(cfg.get("evaluation.chunk_analysis.normalize_duplicates", True))
+    numeric_tolerant = bool(cfg.get("evaluation.answer.numeric_tolerant", True))
+    rel_tol = float(cfg.get("evaluation.answer.numeric_rel_tol", 0.01))
+    abs_tol = float(cfg.get("evaluation.answer.numeric_abs_tol", 0.5))
+    scorer = {"numeric_tolerant": numeric_tolerant, "rel_tol": rel_tol, "abs_tol": abs_tol}
 
     questions_map = analysis.load_questions_map(cfg.path("paths.questions_csv"))
     manifest_map = analysis.load_manifest_map(cfg.path("paths.ingest_manifest"))
 
-    docs = analysis.per_document_metrics(rows, questions_map, manifest_map, primary_k, f1_threshold)
+    docs = analysis.per_document_metrics(rows, questions_map, manifest_map, primary_k, f1_threshold, **scorer)
     analysis.write_csv(
         cfg.path("paths.document_metrics_csv"), docs,
         ["document", "dataset", "file_id", "chunks_indexed", "n_questions",
          "answer_accuracy", f"recall@{primary_k}", "avg_total_latency_ms", "citation_accuracy"],
     )
-    fails = analysis.classify_failures(rows, questions_map, manifest_map, primary_k, f1_threshold, hall)
+    fails = analysis.classify_failures(rows, questions_map, manifest_map, primary_k, f1_threshold, hall, **scorer)
     analysis.write_csv(
         cfg.path("paths.failure_analysis_csv"), fails,
         ["question_id", "dataset", "document", "reason", "question", "expected",
