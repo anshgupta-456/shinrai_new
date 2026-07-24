@@ -44,7 +44,7 @@ shinrai:
 
   ingest:
     async: false                  # false = synchronous 201 (simplest to gate on)
-    concurrency: 2                # parallel uploads (be gentle with the sidecar)
+    concurrency: 1                # 100×25pp OCR is heavy — keep sidecar stable
     poll_interval_s: 3            # async status polling
     max_wait_s: 1800              # per-document ceiling before giving up (big 10-Ks)
 
@@ -127,13 +127,13 @@ evaluation:
   # answer metrics are measurable. Every question is answerable from ONE doc.
   question_generation:
     enabled: true
-    per_document: 5               # QA pairs to generate per document
+    per_document: 5               # 100 docs × 5 = 500 grounded QA pairs
     # Endpoint the generator uses to reach the model. "chat" reuses the agentic
     # turn (grounded, on-prem, no extra config); "openai" hits an OpenAI-compat
     # /v1/chat/completions (the genius) directly — faster, no RAG in the loop.
-    via: "chat"
-    openai_base: "http://127.0.0.1:8003/v1"
-    openai_model: "shinrai-genius"
+    via: "openai"                   # faster for 500 questions; needs Ollama/genius up
+    openai_base: "http://127.0.0.1:11435/v1"   # SSH tunnel → remote Ollama
+    openai_model: "gemma3:12b"
     max_context_chars: 12000      # doc text budget fed to the generator
     temperature: 0.2
     # Skip generation for a doc already present in questions.csv (idempotent).
@@ -196,15 +196,25 @@ datasets:
     #   custom    → drop REAL scanned PDFs into datasets_fb/scanned_docs/source/;
     #               they are used as-is (already image PDFs) or rasterized.
     source: "synthetic"
+    # synthetic_style (when source=synthetic):
+    #   corporate_report — sales/finance reports: cover, TOC, tables, bar/line/pie
+    #                      charts, KPI narrative (recommended for Corporate eval).
+    #   gutenberg        — legacy plain book text pages + occasional chart.
+    synthetic_style: "corporate_report"
     language: "en"
-    n_documents: 6               # how many scanned PDFs to build (synthetic)
-    pages_per_doc: 24            # 20-30 pages per doc (the "big PDF" requirement)
+    n_documents: 100             # full corporate OCR eval (was 6 for smoke)
+    pages_per_doc: 25            # 20-30 pages per doc (the "big PDF" requirement)
     dpi: 150                     # rasterization DPI (image-only pages)
-    with_figures: true          # embed a figure/chart image on some pages
+    with_figures: true          # used by gutenberg style only
     # Public-domain text used to fill synthetic pages (Project Gutenberg plain
     # text). Downloaded once; fully offline afterwards. Any of these failing is
     # non-fatal — the generator falls back to bundled lorem-style JA+EN text.
-    gutenberg_ids: [1342, 11, 84, 1661, 2701, 98]
+    # More IDs → more textual variety across the 100 PDFs (text wraps if fewer).
+    gutenberg_ids:
+      [1342, 11, 84, 1661, 2701, 98, 74, 76, 345, 120, 16, 2554, 1400, 174, 844,
+       43, 514, 829, 2500, 5200, 6130, 158, 1260, 768, 1998, 1080, 1952, 2600, 1232,
+       35, 36, 37, 46, 55, 78, 1184, 135, 145, 1497, 16328, 1695, 244, 2814, 2852,
+       4300, 500, 8800, 902, 215, 2591, 1259, 221, 209, 236, 301, 408, 64317, 6593]
 
 paths:
   datasets_dir: "evaluation/datasets_fb"

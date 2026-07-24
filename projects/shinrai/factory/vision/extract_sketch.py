@@ -442,55 +442,6 @@ def _normalize_vision_ir(data: Any) -> Any:
         return degenerate_center and (dia is None or dia in hole_diameters)
 
     entities_out = [e for e in entities_out if not _is_dup_circle(e)]
-
-    # Promote positioned circle ENTITIES inside the plate to hole FEATURES.
-    # Several VLMs (measured: Gemma-3, X-006) emit every hole as a circle entity
-    # with a real center and leave features[] empty — the information is present,
-    # only the slot is non-conformant. Rescue it instead of scoring blind (K-027).
-    if rects:
-        op_profiles = {
-            str(o.get("profile") or o.get("target") or o.get("entity") or "")
-            for o in (data.get("ops") or [])
-            if isinstance(o, dict)
-        }
-        feature_keys = {
-            (round(float(f["center"][0]), 3), round(float(f["center"][1]), 3), round(float(f["diameter"]), 3))
-            for f in features_out
-            if isinstance(f.get("center"), list) and f.get("diameter") is not None
-        }
-        try:
-            r = rects[0]
-            pcx, pcy = [float(v) for v in (r.get("corner") or [0.0, 0.0])[:2]]
-            prw, prh = float(r["width"]), float(r["height"])
-        except (KeyError, TypeError, ValueError):
-            prw = prh = 0.0
-        kept_after_promote: list[dict[str, Any]] = []
-        for e in entities_out:
-            promoted = False
-            if e["kind"] == "circle" and prw > 0 and prh > 0 and e["id"] not in op_profiles:
-                try:
-                    dia = float(e["diameter"]) if e.get("diameter") is not None else 0.0
-                    ecx, ecy = [float(v) for v in (e.get("center") or [])[:2]]
-                except (TypeError, ValueError, IndexError):
-                    dia, ecx, ecy = 0.0, None, None
-                inside = (
-                    ecx is not None
-                    and pcx - 1.0 <= ecx <= pcx + prw + 1.0
-                    and pcy - 1.0 <= ecy <= pcy + prh + 1.0
-                    and [ecx, ecy] != [pcx, pcy]  # corner filler = no real position
-                )
-                small = 0 < dia <= 0.9 * min(prw, prh)
-                dup = (
-                    ecx is not None and dia > 0
-                    and (round(ecx, 3), round(ecy, 3), round(dia, 3)) in feature_keys
-                )
-                if inside and small and not dup:
-                    features_out.append({"kind": "hole", "id": e["id"], "center": [ecx, ecy], "diameter": dia})
-                    promoted = True
-            if not promoted:
-                kept_after_promote.append(e)
-        entities_out = kept_after_promote
-
     data["entities"] = entities_out
     data["features"] = features_out
 
@@ -513,16 +464,9 @@ def _normalize_vision_ir(data: Any) -> Any:
         item["kind"] = "extrude"
         item["profile"] = str(item.get("profile") or item.get("target") or item.get("entity") or "")
         height = item.get("height", item.get("depth", item.get("thickness")))
-        try:
-            height_f = float(height) if height is not None else 0.0
-        except (TypeError, ValueError):
-            height_f = 0.0
-        if height_f <= 0:
-            # 2D-looking sketches arrive stamped height:0 (measured: Gemma-3);
-            # pydantic's gt=0 would fail-close the WHOLE IR. Thickness-unknown is
-            # a clarify, not a dead drawing — drop the op, keep the IR (K-027).
+        if height is None:
             continue
-        item["height"] = height_f
+        item["height"] = height
         ops_out.append(item)
     data["ops"] = ops_out
 

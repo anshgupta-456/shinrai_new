@@ -115,7 +115,7 @@ export function AssistantDock({ page, context, suggestions }: AssistantDockProps
             const rows = await getChatTurns(opts, id);
             setTurns(
                 rows.map((r) => ({
-                    ...emptyTurn(`p_${r.seq}`, r.role === "user" ? "user" : "assistant", r.content),
+                    ...emptyTurn(`p_${r.seq}`, r.role === "user" ? "user" : "assistant", r.content ?? ""),
                     persona: r.persona || undefined,
                 })),
             );

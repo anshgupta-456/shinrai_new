@@ -8,6 +8,7 @@
  */
 import { useApp } from "@/lib/app-context";
 import { deleteChat, renameChat, type ChatRow } from "@/lib/coreClient";
+import { chatQuestionLabel } from "@/lib/chatLabels";
 import { useMemo, useState } from "react";
 
 interface ChatHistoryRailProps {
@@ -183,7 +184,7 @@ export function ChatHistoryRail({
                                                     }`}
                                                 >
                                                     <span className="block truncate font-medium">
-                                                        {c.title || messages.untitledChat}
+                                                        {chatQuestionLabel(c, messages.untitledChat)}
                                                     </span>
                                                     {c.last_turn_preview && (
                                                         <span className="block truncate text-xs text-[var(--color-muted)]">

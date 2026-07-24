@@ -19,9 +19,9 @@ export function PlanWindow({ steps }: PlanWindowProps) {
                 <span className="ml-2 text-xs font-normal text-[var(--color-muted)]">({steps.length})</span>
             </summary>
             <ol className="space-y-2 border-t border-[var(--line)] px-4 py-3">
-                {steps.map((step) => (
+                {steps.map((step, index) => (
                     <li
-                        key={step.id}
+                        key={step.id || `step-${index}`}
                         className={`flex items-start gap-3 rounded-lg border px-3 py-2 text-sm ${
                             step.status === "active"
                                 ? "border-[var(--accent)]"

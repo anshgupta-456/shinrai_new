@@ -55,55 +55,57 @@ Per-feature `Counts` for the geometry layer of one drawing:
 | `dims` | Greedy tolerant match of **all numbers**: every `dimensions[].value` plus entity intrinsics (`width`, `height`, `diameter`, `radius` > 0) |
 | `extrude` | Binary presence+value of the primary op: the first `extrude.height` in golden vs pred — TP 1 iff pred exists and matches within tol; FP 1 iff pred exists but wrong; FN 1 iff missed. Only emitted when the golden has an extrude |
 
-### `dims` counts DISTINCT numbers, from every field {#dims-double-counting}
+### `dims` mostly measures record redundancy {#dims-double-counting}
 
-`_all_numbers` collects from `dimensions[]`, entity intrinsics, `features[]` **and `ops[].height`**,
-then returns the **distinct** values within tolerance. Both halves of that were a bug fix
-(2026-07-17); the history is worth keeping because the failure was subtle and expensive.
+!!! danger "`dims` cannot adjudicate a reading-quality change — 70 % of its FPs are an artifact"
+    A per-sample audit of every false positive in a real 72-drawing run (fp = 132), classified by
+    *"is this FP value a number the drawing actually contains?"*:
 
-!!! danger "The old metric punished the pipeline for reading a dimension correctly"
-    Every synthetic drawing paints a thickness label (`sketch_synth._labels_for_ir` emits `t=15` /
-    `厚=15` for every extrude, unconditionally). But the golden records that value **only** in
-    `ops[].height`, and `_all_numbers` never read `ops[]`:
+    | | count | share | what it is |
+    |---|---|---|---|
+    | **duplicate of a CORRECT number** | **92** | **70 %** | the prediction stated a right number more times than the golden did |
+    | a number not on the drawing | 40 | 30 % | a genuine misread or invention |
+
+    **The mechanism** (`disk_11`, a plain Ø20 disk — nothing hallucinated, entity list holds exactly
+    one circle, and the CAD built from it is correct):
 
     ```
-    GOLDEN disk_11:  dimensions:[d_dia=20]     entities: circle Ø20   ops: extrude 20
-    PRED   disk_11:  dimensions:[t=20, d=20]   entities: circle Ø20   ops: extrude 20
-                                  ^^^^ the correctly-read thickness -> scored a FALSE POSITIVE
+    PREDICTION  dimensions[]: [20.0, 20.0]  entities[]: circle Ø20.0  -> _all_numbers = [20,20,20]
+    GOLDEN      dimensions[]: [20]          entities[]: circle Ø20    -> _all_numbers = [20,20]
     ```
 
-    `t` and `d` are **different physical quantities** that both happen to be 20 here. The golden
-    offered `[20, 20]`, the prediction `[20, 20, 20]`; two matched and the leftover — a *correct*
-    number — became an FP. **Reading the thickness cost you; missing it was free.** A per-sample
-    audit of a real run: **92 of 132 FPs (70 %) were duplicates of a correct number**, only 40 (30 %)
-    genuine errors.
+    `merge` records the same physical dimension twice in `dimensions[]` (OCR and the VLM each
+    contribute it; nothing dedupes). `_all_numbers` then collects `dimensions[].value` **and** the
+    entity intrinsic, and `_match_values` counts multiset multiplicity — so the leftover *correct*
+    number scores as a false positive. It also ignores `ops[].height`, so a correctly-read thickness
+    has nothing to match and is an FP too.
 
-    Fixing this (with **no pipeline change**) took `geometry_ok` **36.6 % → 62.0 %** on identical
-    predictions, and **86.1 %** once the corpus font bug was fixed too — see
-    `docs/factory_eval_results.md` §20.
+    **Consequence:** anything that makes the pipeline emit more dimension records inflates `dims` FPs
+    — *including changes that improve reading*. A worked example: an OCR fix that lifted verbatim
+    number recall 53 %→83 % drove `dims` fp 86→132 with recall flat at 0.82
+    (`docs/factory_eval_results.md` §19). **Use `geometry_ok` (drawing-level, all-or-nothing) to
+    judge reading quality, not `dims`.**
 
-!!! warning "Why dedupe is required, not cosmetic"
+!!! warning "Variants measured — the obvious fix makes it worse"
     | Variant | P | R | F1 | fp | facet `dims` |
     |---|---|---|---|---|---|
-    | old (read `dimensions[]` + entities only) | 0.74 | 0.82 | 0.78 | 86 | 40.3 % |
-    | `+ops.height`, **no** dedupe | 0.75 | 0.81 | 0.78 | **101** ⬆ | 29.2 % ⬇ |
-    | `+ops.height` on the golden only | 0.78 | 0.69 | 0.73 | 73 | 6.9 % ⬇ |
-    | **`+ops` + dedupe (shipped)** | **0.86** | 0.82 | **0.84** | **31** | **48.6 %** |
+    | **current (every published number)** | 0.74 | 0.82 | 0.78 | 86 | **40.3 %** |
+    | `+ops.height` both sides | 0.75 | 0.81 | 0.78 | 101 | 29.2 % |
+    | `+ops.height` golden only | 0.78 | 0.69 | 0.73 | 73 | 6.9 % |
+    | `+ops` both + **dedupe** | 0.86 | 0.82 | 0.84 | 31 | **48.6 %** |
 
-    Adding `ops[].height` *without* dedupe measures **worse than doing nothing** — the prediction
-    records thickness in both `dimensions[]` and `ops[]` against the golden's one, manufacturing a
-    new FP per drawing. A number is the same physical fact wherever it is written, and golden and
-    prediction do not share conventions; matching raw multisets scored *which field a producer chose*,
-    not whether the number was right.
+    "Just include `ops[].height`" makes it **worse** — the prediction carries thickness in *both*
+    places, manufacturing a new FP per drawing. Only dedupe helps.
 
-!!! info "Multiplicity is deliberately not preserved"
-    Two distinct Ø6 holes contribute a single `6` here. That costs no signal: hole count is scored
-    precisely by the `holes` and `hole_count` facets and entity counts by `entity_count`. This facet
-    answers one question — *did we read the numbers on the drawing?*
+    **`bench_metrics` left unchanged on purpose:** every number from §2 to §19 of
+    `docs/factory_eval_results.md` is computed this way, and switching would make §17's 84.8 %
+    incomparable to §12's 47.6 % — a model change and a metric change read at once. Dedupe also has a
+    real cost: a plate with two distinct Ø6 holes would collapse to one number, and multiplicity is
+    information. **Calibration: true `dims` ≈49 %, true dims-F1 ≈0.84.**
 
-!!! note "Historical numbers are not comparable"
-    Everything in `factory_eval_results.md` §1–§19 was scored with the old extraction **and** on the
-    8px corpus. The §20 baseline is the first trustworthy figure. Do not compare across that line.
+    **The better fix is upstream** — dedupe `merge`'s redundant `dimensions[]` records (a real, if
+    minor, pipeline defect) rather than papering over it in the scorer. Re-score the historical runs
+    alongside, or the report loses its through-line.
 
 ## `score_engineering(eng_gt, eud)` {#score_engineering}
 

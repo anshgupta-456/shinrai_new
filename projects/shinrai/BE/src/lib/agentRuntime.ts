@@ -547,6 +547,7 @@ export function runChatTurn(opts: {
 
         const decoder = new TextDecoder();
         let buf = "";
+        let streamedText = "";
         for await (const chunk of stream.body) {
             buf += decoder.decode(chunk as Uint8Array, { stream: true });
             // Fail-closed resource guard: an untrusted runtime that streams bytes
@@ -578,6 +579,7 @@ export function runChatTurn(opts: {
                 switch (ev.event) {
                     case "message.delta":
                         if (typeof ev.delta === "string" && ev.delta.length > 0) {
+                            streamedText += ev.delta;
                             emitter.emit({ type: "text_delta", delta: ev.delta });
                         }
                         break;
@@ -758,7 +760,8 @@ ${note}` : ""),
                         void denyApproval();
                         break;
                     case "run.completed": {
-                        const content = typeof ev.output === "string" ? ev.output : "";
+                        const output = typeof ev.output === "string" ? ev.output : "";
+                        const content = output.length > 0 ? output : streamedText;
                         if (grounding && grounding.citations.length > 0) {
                             for (const v of verifyCitations(content, grounding.citations)) {
                                 emitter.emit(v);

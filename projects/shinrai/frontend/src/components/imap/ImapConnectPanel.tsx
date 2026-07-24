@@ -25,7 +25,7 @@ interface Props {
 const T = {
     en: {
         title: "Connect your mail server (IMAP)",
-        desc: "Use your own IMAP/SMTP mailbox for on-prem or enterprise mail. Sending still requires your approval.",
+        desc: "Use your own IMAP/SMTP mailbox instead of Google. Sending still requires your approval.",
         address: "Email address",
         password: "Password / app password",
         advanced: "Advanced (manual server settings)",
@@ -41,11 +41,11 @@ const T = {
         disconnect: "Disconnect",
         connected: "Connected",
         synced: (n: number) => `Synced ${n} message${n === 1 ? "" : "s"}.`,
-        hint: "For hosted providers, leave server fields blank — we use known settings. Some providers require an app password.",
+        hint: "For Gmail/Outlook, leave the server fields blank — we use the known settings. Gmail requires an app password.",
     },
     ja: {
         title: "メールサーバーに接続 (IMAP)",
-        desc: "オンプレまたはエンタープライズ向けに IMAP/SMTP メールボックスを使用します。送信は承認が必要です。",
+        desc: "Google の代わりに自社の IMAP/SMTP メールボックスを使用します。送信は承認が必要です。",
         address: "メールアドレス",
         password: "パスワード / アプリパスワード",
         advanced: "詳細設定（サーバーを手動指定）",
@@ -61,7 +61,7 @@ const T = {
         disconnect: "切断",
         connected: "接続済み",
         synced: (n: number) => `${n} 件のメールを同期しました。`,
-        hint: "ホスト型プロバイダーはサーバー欄を空欄のままにしてください（既知の設定を使用）。一部はアプリパスワードが必要です。",
+        hint: "Gmail / Outlook はサーバー欄を空欄のままにしてください（既知の設定を使用）。Gmail はアプリパスワードが必要です。",
     },
 };
 

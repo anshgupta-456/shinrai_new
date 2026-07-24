@@ -181,6 +181,7 @@ export function Markdown({
                     h3: ({ children }) => <h4 className="font-display">{cite(children)}</h4>,
                     strong: ({ children }) => <strong>{cite(children)}</strong>,
                     em: ({ children }) => <em>{cite(children)}</em>,
+                    th: ({ children }) => <th>{cite(children)}</th>,
                     td: ({ children }) => <td>{cite(children)}</td>,
                     a: ({ href, children }) => (
                         <a href={href} target="_blank" rel="noreferrer noopener">

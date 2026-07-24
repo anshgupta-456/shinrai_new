@@ -3,8 +3,9 @@
 import { AgentThread, type TraceTurn } from "@/components/trace/AgentThread";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { FACTORY_SAMPLE_SKETCHES, type FactorySampleSketch } from "@/lib/factorySampleSketches";
-import { PageHeader } from "@/components/shell/PageHeader";
 import { toast } from "@/components/shell/Toast";
+import { SidebarTrigger } from "@/components/shadcn/sidebar";
+import { BG_JAPAN_URL } from "@/lib/brandAssets";
 import { SkeletonChatTurns } from "@/components/ui/Skeleton";
 import { useApp } from "@/lib/app-context";
 import {
@@ -24,8 +25,7 @@ import {
     type ChatRow,
     type FileRow,
 } from "@/lib/coreClient";
-import { reduceTurnEvent, uiControlOf } from "@/lib/turnReducer";
-import { NavIconAssistant } from "@/components/ui/NavIcons";
+import { reduceTurnEvent, uiControlOf, dedupePersistedAssistantTurns, mergeResumeTurn } from "@/lib/turnReducer";
 import {
     BriefingCard,
     ConnectorRail,
@@ -33,12 +33,14 @@ import {
     useConnectorData,
 } from "@/components/connectors/ConnectorSurfaces";
 import { productPath } from "@/lib/product-routes";
+import { chatQuestionLabel } from "@/lib/chatLabels";
+import type { Messages } from "@/lib/i18n";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import {
-    Sparkles, ArrowUpRight, Zap, Wand2, Quote, History, Shield, Plus, Paperclip,
+    Sparkles, ArrowUpRight, Zap, Wand2, Quote, History, Plus, Paperclip, PanelRightClose, PanelRightOpen,
 } from "lucide-react";
 import {
     SiGmail, SiGooglecalendar, SiGooglemeet, SiNotion, SiGoogledrive,
@@ -93,6 +95,20 @@ function mapTurnEvent(prev: TraceTurn, ev: Record<string, unknown>): TraceTurn {
     return applyClientThinkingTiming(prev, reduceTurnEvent(prev, ev));
 }
 
+/** Route SSE frames onto the in-flight assistant turn (survives run_started id rename). */
+function applyAssistantStreamEvent(
+    prev: TraceTurn[],
+    targetId: string | null,
+    ev: Record<string, unknown>,
+): TraceTurn[] {
+    let idx = targetId ? prev.findIndex((t) => t.id === targetId) : -1;
+    if (idx < 0) {
+        idx = prev.findLastIndex((t) => t.role === "assistant" && t.streaming);
+    }
+    if (idx < 0) return prev;
+    return prev.map((t, i) => (i === idx ? mapTurnEvent(t, ev) : t));
+}
+
 /** Upload with XHR progress — same endpoint as ingestFile; presentation-only timing. */
 function ingestFileWithProgress(
     token: string,
@@ -138,6 +154,10 @@ function ingestFileWithProgress(
 // it is never cut short (a turn caps at ~10min server-side anyway).
 const RESUME_IDLE_MS = 30_000;
 
+/** Recent-chat list — same bounded internal-scroll pattern as Files (`kb-file-list-scroll`). */
+const RECENT_CHAT_ROW_HEIGHT = 40;
+const RECENT_CHAT_VISIBLE_ROWS = 17;
+
 export default function AssistantPage() {
     const { session, product, messages, locale } = useApp();
     const router = useRouter();
@@ -156,13 +176,16 @@ export default function AssistantPage() {
     // SERVER-side — since runs now survive disconnect, a local abort alone would
     // leave the run executing (and it would reappear on the next reconnect).
     const runIdRef = useRef<string | null>(null);
+    const openChatGenRef = useRef(0);
     const [railOpen, setRailOpen] = useState(false);
     const [activeSource, setActiveSource] = useState<{ turnId: string; ref: number } | null>(null);
     const [suggestions, setSuggestions] = useState<AssistantSuggestion[]>([]);
     const [hydrating, setHydrating] = useState(false);
+    const [rightRailOpen, setRightRailOpen] = useState(true);
+
+    const showEmptyHero = !hydrating && turns.length === 0 && !busy && !input.trim();
 
     const opts = session ? { token: session.token, product, locale } : null;
-    // A1/A2 — the normalized connector abstraction (fail-soft; never throws here).
     const {
         briefing,
         connectors,
@@ -220,23 +243,30 @@ export default function AssistantPage() {
     const openChat = useCallback(
         async (id: string) => {
             if (!opts) return;
+            abortRef.current?.abort();
+            abortRef.current = null;
+            runIdRef.current = null;
+            setBusy(false);
+            const gen = ++openChatGenRef.current;
             setHydrating(true);
             setChatId(id);
             setTurns([]);
             setActiveSource(null);
             setWebEnabled(true); // web defaults ON (opt-out); BE also auto-enables on intent
             try {
-                const rows = await getChatTurns(opts, id);
+                const rows = dedupePersistedAssistantTurns(await getChatTurns(opts, id));
+                if (gen !== openChatGenRef.current) return;
                 setTurns(
                     rows.map((r) => ({
-                        ...emptyTurn(`p_${r.seq}`, r.role, r.content),
+                        ...emptyTurn(`p_${r.seq}`, r.role as "user" | "assistant", r.content ?? ""),
                         persona: r.persona || undefined,
                     })),
                 );
             } catch {
+                if (gen !== openChatGenRef.current) return;
                 setTurns([]);
             } finally {
-                setHydrating(false);
+                if (gen === openChatGenRef.current) setHydrating(false);
             }
             setSuggestions([]);
             if (opts) {
@@ -250,57 +280,59 @@ export default function AssistantPage() {
             // is idempotent (no doubling). Best-effort: failure just shows no resume.
             try {
                 const active = await getActiveRun(opts, id);
-                if (active) {
-                    runIdRef.current = active.run_id;
-                    const rid = `resume_${active.run_id}`;
-                    setTurns((prev) => [
-                        ...prev,
-                        streamingAssistantTurn(rid, { persona: active.persona }),
-                    ]);
-                    abortRef.current = new AbortController();
-                    const ac = abortRef.current;
-                    // zombie-run guard: unlock if the resume goes idle (no events) —
-                    // re-armed on every event so a live resume is never cut short.
-                    let idle: ReturnType<typeof setTimeout>;
-                    const armIdle = () => {
-                        clearTimeout(idle);
-                        idle = setTimeout(() => {
-                            ac.abort();
-                            runIdRef.current = null;
-                            setTurns((prev) =>
-                                prev.map((t) => {
-                                    if (t.id !== rid) return t;
-                                    const ended = applyClientThinkingTiming(t, { ...t, streaming: false });
-                                    return { ...ended, streaming: false };
-                                }),
-                            );
-                        }, RESUME_IDLE_MS);
-                    };
-                    armIdle();
-                    void resumeRun(
-                        { token: opts.token, product, signal: ac.signal },
-                        id,
-                        active.run_id,
-                        0,
-                        (ev) => {
-                            armIdle(); // progress → reset the idle guard
-                            if (uiControlOf(ev)) return;
-                            setTurns((prev) =>
-                                prev.map((t) => (t.id === rid ? mapTurnEvent(t, ev) : t)),
-                            );
-                        },
-                    )
-                        .catch(() => {
-                            setTurns((prev) =>
-                                prev.map((t) => {
-                                    if (t.id !== rid) return t;
-                                    const ended = applyClientThinkingTiming(t, { ...t, streaming: false });
-                                    return { ...ended, streaming: false };
-                                }),
-                            );
-                        })
-                        .finally(() => clearTimeout(idle));
-                }
+                if (!active || gen !== openChatGenRef.current) return;
+                runIdRef.current = active.run_id;
+                const rid = `resume_${active.run_id}`;
+                setTurns((prev) =>
+                    mergeResumeTurn(prev, active.run_id, (resumeId, persona) =>
+                        streamingAssistantTurn(resumeId, { persona }),
+                    ),
+                );
+                abortRef.current = new AbortController();
+                const ac = abortRef.current;
+                // zombie-run guard: unlock if the resume goes idle (no events) —
+                // re-armed on every event so a live resume is never cut short.
+                let idle: ReturnType<typeof setTimeout>;
+                const armIdle = () => {
+                    clearTimeout(idle);
+                    idle = setTimeout(() => {
+                        ac.abort();
+                        runIdRef.current = null;
+                        setTurns((prev) =>
+                            prev.map((t) => {
+                                if (t.id !== rid) return t;
+                                const ended = applyClientThinkingTiming(t, { ...t, streaming: false });
+                                return { ...ended, streaming: false };
+                            }),
+                        );
+                    }, RESUME_IDLE_MS);
+                };
+                armIdle();
+                void resumeRun(
+                    { token: opts.token, product, signal: ac.signal },
+                    id,
+                    active.run_id,
+                    0,
+                    (ev) => {
+                        if (gen !== openChatGenRef.current) return;
+                        armIdle(); // progress → reset the idle guard
+                        if (uiControlOf(ev)) return;
+                        setTurns((prev) =>
+                            applyAssistantStreamEvent(prev, rid, ev),
+                        );
+                    },
+                )
+                    .catch(() => {
+                        if (gen !== openChatGenRef.current) return;
+                        setTurns((prev) =>
+                            prev.map((t) => {
+                                if (t.id !== rid) return t;
+                                const ended = applyClientThinkingTiming(t, { ...t, streaming: false });
+                                return { ...ended, streaming: false };
+                            }),
+                        );
+                    })
+                    .finally(() => clearTimeout(idle));
             } catch {
                 /* reconnect is best-effort — the live path is unaffected */
             }
@@ -310,6 +342,13 @@ export default function AssistantPage() {
 
     const startNewChat = useCallback(async () => {
         if (!opts) return;
+        abortRef.current?.abort();
+        abortRef.current = null;
+        runIdRef.current = null;
+        openChatGenRef.current += 1;
+        setBusy(false);
+        setInput("");
+        setActiveSource(null);
         const id = newId();
         await upsertChat(opts, { chat_id: id, title: "" }).catch(() => undefined);
         setHydrating(false);
@@ -336,16 +375,20 @@ export default function AssistantPage() {
             if (requested && rows.some((c) => c.chat_id === requested)) {
                 await openChat(requested);
             } else if (rows.length > 0) {
-                await openChat(rows[0].chat_id);
+                const preferred = rows.find((c) => !c.chat_id.startsWith("eval-")) ?? rows[0];
+                await openChat(preferred.chat_id);
             } else {
                 await startNewChat();
             }
-        })().catch(() => setChatId(newId()));
+        })().catch(async () => {
+            if (!session) return;
+            await startNewChat();
+        });
     }, [session, product]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Follow an IN-PAGE ?chat= change (e.g. a dock deep-link) — the mount effect
     // above only fires on session/product. Without this, the conversation would not
-    // switch AND webEnabled would leak across chats (openChat resets it to OFF).
+    // switch AND webEnabled would leak across chats (openChat resets it each time).
     const requestedChat = searchParams.get("chat");
     useEffect(() => {
         if (!session || !requestedChat || requestedChat === chatId) return;
@@ -366,9 +409,11 @@ export default function AssistantPage() {
     const dispatchMessage = async (userText: string, opts?: { truncateBeforeTurnId?: string }) => {
         if (!session || !chatId || !userText.trim() || busy) return;
         const text = userText.trim();
+        const activeChatId = chatId;
+        const turnGen = openChatGenRef.current;
         setBusy(true);
 
-        const assistantId = `a_${Date.now()}`;
+        let activeAssistantId = `a_${Date.now()}`;
         setTurns((prev) => {
             let base = prev;
             if (opts?.truncateBeforeTurnId) {
@@ -378,16 +423,20 @@ export default function AssistantPage() {
             return [
                 ...base,
                 emptyTurn(`u_${Date.now()}`, "user", text),
-                streamingAssistantTurn(assistantId),
+                streamingAssistantTurn(activeAssistantId),
             ];
         });
         setActiveSource(null);
 
         const current = chats.find((c) => c.chat_id === chatId);
         if (!current || !current.title) {
+            const title = text.trim().slice(0, 120);
+            setChats((prev) =>
+                prev.map((c) => (c.chat_id === chatId ? { ...c, title } : c)),
+            );
             void upsertChat(
                 { token: session.token, product },
-                { chat_id: chatId, title: text.slice(0, 40) },
+                { chat_id: chatId, title },
             )
                 .then(() => refreshChats())
                 .catch(() => undefined);
@@ -397,11 +446,18 @@ export default function AssistantPage() {
             abortRef.current = new AbortController();
             await postTurn(
                 { token: session.token, product, locale, signal: abortRef.current.signal },
-                chatId,
+                activeChatId,
                 text,
                 (ev) => {
+                    if (turnGen !== openChatGenRef.current) return;
                     if (ev.type === "run_started" && typeof ev.run_id === "string") {
                         runIdRef.current = ev.run_id; // for server-side Stop
+                        const rid = `resume_${ev.run_id}`;
+                        const prevId = activeAssistantId;
+                        activeAssistantId = rid;
+                        setTurns((prev) =>
+                            prev.map((t) => (t.id === prevId ? { ...t, id: rid } : t)),
+                        );
                     }
                     const ui = uiControlOf(ev);
                     if (ui) {
@@ -411,20 +467,26 @@ export default function AssistantPage() {
                         return;
                     }
                     setTurns((prev) =>
-                        prev.map((t) => (t.id === assistantId ? mapTurnEvent(t, ev) : t)),
+                        applyAssistantStreamEvent(prev, activeAssistantId, ev),
                     );
                 },
                 webEnabled,
             );
+            if (turnGen !== openChatGenRef.current) return;
             void refreshChats();
-            void getSuggestions({ token: session.token, product, locale }, chatId)
-                .then((rows) => setSuggestions(rows.length > 0 ? rows : starterSuggestions(product, messages)))
+            void getSuggestions({ token: session.token, product, locale }, activeChatId)
+                .then((rows) => {
+                    if (turnGen !== openChatGenRef.current) return;
+                    setSuggestions(rows.length > 0 ? rows : starterSuggestions(product, messages));
+                })
                 .catch(() => undefined);
         } catch (err) {
+            if (turnGen !== openChatGenRef.current) return;
             if (err instanceof DOMException && err.name === "AbortError") {
+                const aid = activeAssistantId;
                 setTurns((prev) =>
                     prev.map((t) => {
-                        if (t.id !== assistantId) return t;
+                        if (t.id !== aid) return t;
                         const ended = applyClientThinkingTiming(t, { ...t, streaming: false });
                         return { ...ended, streaming: false };
                     }),
@@ -432,9 +494,10 @@ export default function AssistantPage() {
                 setBusy(false);
                 return;
             }
+            const aid = activeAssistantId;
             setTurns((prev) =>
                 prev.map((t) => {
-                    if (t.id !== assistantId) return t;
+                    if (t.id !== aid) return t;
                     const ended = applyClientThinkingTiming(t, {
                         ...t,
                         error: err instanceof Error ? err.message : messages.runtimeUnavailable,
@@ -448,7 +511,7 @@ export default function AssistantPage() {
                 }),
             );
         } finally {
-            setBusy(false);
+            if (turnGen === openChatGenRef.current) setBusy(false);
         }
     };
 
@@ -505,58 +568,71 @@ export default function AssistantPage() {
     );
 
     return (
-        // The shell's #shinrai-main is overflow-hidden — the page owns its scroll.
-        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-        <div className="relative mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
-            <PageHeader
-                eyebrow="Assistant · 助手"
-                title="One grounded workspace, one calm assistant"
-                subtitle={
-                    product !== "factory"
-                        ? "Mail, calendar, meetings, files, and approvals — orchestrated in a single, cited conversation."
-                        : undefined
-                }
-                right={
-                    product !== "factory" ? (
-                        <div className="hidden shrink-0 items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-[11px] font-medium text-emerald-700 md:inline-flex">
-                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" /> Grounded on your workspace
-                        </div>
-                    ) : undefined
-                }
-            />
+        <div className="assistant-page relative h-full overflow-y-auto text-[var(--fg)]">
+        <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-4 sm:px-6 lg:px-8">
+            <div className="assistant-workspace-toolbar">
+                <SidebarTrigger
+                    className="assistant-toolbar-btn hidden h-9 w-9 shrink-0 rounded-lg border border-[var(--line)] bg-[var(--surface)] lg:inline-flex"
+                    aria-label={messages.menu}
+                />
+                <div className="ml-auto flex items-center gap-2">
+                <button
+                    type="button"
+                    className="shinrai-btn shinrai-btn-primary assistant-new-chat-btn inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-medium"
+                    onClick={() => void startNewChat()}
+                >
+                    <Plus className="h-4 w-4" aria-hidden />
+                    {locale === "ja" ? "新しい会話" : "New conversation"}
+                </button>
+                <button
+                    type="button"
+                    className="assistant-toolbar-btn hidden h-9 items-center gap-1.5 rounded-lg border border-[var(--line)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--color-muted)] lg:inline-flex"
+                    aria-expanded={rightRailOpen}
+                    aria-label={
+                        locale === "ja"
+                            ? rightRailOpen
+                                ? "右パネルを閉じる"
+                                : "右パネルを開く"
+                            : rightRailOpen
+                              ? "Hide assistant panel"
+                              : "Show assistant panel"
+                    }
+                    onClick={() => setRightRailOpen((v) => !v)}
+                >
+                    {rightRailOpen ? (
+                        <PanelRightClose className="h-4 w-4" />
+                    ) : (
+                        <PanelRightOpen className="h-4 w-4" />
+                    )}
+                    <span>{locale === "ja" ? "パネル" : "Panel"}</span>
+                </button>
+                </div>
+            </div>
 
             <div className="grid grid-cols-12 gap-4 lg:gap-5">
-                <main className="col-span-12 space-y-4 lg:col-span-8 xl:col-span-9">
-                    {/* Conversation */}
-                    <section className="rounded-2xl border border-slate-200/70 bg-white p-6 shadow-sm">
+                <main
+                    className={`col-span-12 space-y-4 ${rightRailOpen ? "lg:col-span-9" : "lg:col-span-12"}`}
+                >
+                    <section className="assistant-conversation-pane rounded-2xl">
+                        <div
+                            className="assistant-conversation-pane__bg"
+                            style={{ backgroundImage: `url(${BG_JAPAN_URL})` }}
+                            aria-hidden
+                        />
+                        <div className="assistant-conversation-pane__bg-wash" aria-hidden />
+                        <div
+                            className={`assistant-conversation-pane__content p-6 ${showEmptyHero ? "assistant-conversation-pane__content--empty" : ""}`}
+                        >
                         {hydrating && <SkeletonChatTurns />}
-                        {!hydrating && turns.length === 0 && !busy && (
-                            <div className="assistant-hero">
-                                <div className="rounded-full bg-[color-mix(in_srgb,var(--accent)_8%,transparent)] p-4 text-[var(--accent)]">
-                                    <NavIconAssistant className="h-14 w-14" />
-                                </div>
-                                <div className="assistant-hero__copy">
-                                    <p className="assistant-hero__title">{messages.heroPrompt}</p>
-                                    {product !== "factory" && (
-                                        <p className="assistant-hero__subline">{messages.heroSubline}</p>
-                                    )}
-                                </div>
-                                <div className="assistant-hero__suggestions stagger-in">
-                                    {heroSuggestions.map((s) => (
-                                        <button
-                                            key={s.label}
-                                            type="button"
-                                            className="shinrai-btn shinrai-btn-ghost assistant-suggestion-chip text-sm"
-                                            disabled={busy}
-                                            onClick={() => void dispatchMessage(s.prompt)}
-                                        >
-                                            {s.label}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
+                        {showEmptyHero && (
+                            <AssistantEmptyHero
+                                locale={locale}
+                                suggestions={heroSuggestions}
+                                disabled={busy}
+                                onSuggestion={(prompt) => void dispatchMessage(prompt)}
+                            />
                         )}
-                        {!hydrating && (
+                        {!hydrating && !showEmptyHero && (
                             <AgentThread
                                 turns={turns}
                                 activeSource={activeSource}
@@ -580,8 +656,7 @@ export default function AssistantPage() {
                             />
                         )}
 
-                        {/* Composer (inside the conversation card, per the mock) */}
-                        <div className="mt-6">
+                        <div className="assistant-composer-wrap">
                             {turns.length > 0 && suggestions.length > 0 && (
                                 <div className="mb-2 flex flex-wrap gap-1.5">
                                     {suggestions.map((s) => (
@@ -612,7 +687,7 @@ export default function AssistantPage() {
                                                 disabled={busy}
                                                 onClick={() => void attachSampleSketch(s)}
                                                 title={s.ocr_labels.join(" · ")}
-                                                className="group flex shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-left shadow-sm transition hover:border-indigo-200 hover:shadow-md disabled:opacity-50"
+                                                className="assistant-factory-sample-btn group flex shrink-0 items-center gap-2 rounded-xl border border-slate-200 bg-white px-2 py-1.5 text-left shadow-sm disabled:opacity-50"
                                             >
                                                 {/* eslint-disable-next-line @next/next/no-img-element */}
                                                 <img
@@ -671,10 +746,11 @@ export default function AssistantPage() {
                                 }
                             />
                         </div>
+                        </div>
                     </section>
 
                     {/* Skills grid */}
-                    <section className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
+                    <section className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
                         <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
                             <Zap className="h-4 w-4 text-amber-500" /> Try a skill
                         </div>
@@ -693,7 +769,8 @@ export default function AssistantPage() {
                     </section>
                 </main>
 
-                <aside className="col-span-12 space-y-4 lg:col-span-4 xl:col-span-3">
+                {rightRailOpen && (
+                <aside className="col-span-12 space-y-4 lg:col-span-3">
                     {/* A1 — real deterministic briefing. Clicking a line asks the
                         Assistant about it; the SAME facts are already in its
                         context (chats.ts extraInstructions), so it answers grounded. */}
@@ -724,36 +801,17 @@ export default function AssistantPage() {
                         title={locale === "ja" ? "接続元" : "Grounded on"}
                     />
 
-                    <Panel
-                        title="Recent conversations"
-                        icon={<History className="h-4 w-4 text-slate-500" />}
-                        action={
-                            <button
-                                type="button"
-                                onClick={() => void startNewChat()}
-                                className="ml-auto inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-                            >
-                                <Plus className="h-3 w-3" /> New
-                            </button>
-                        }
-                    >
-                        {chats.length === 0 && (
-                            <div className="px-2 py-3 text-xs text-slate-500">No conversations yet.</div>
-                        )}
-                        {chats.map((c) => (
-                            <Recent
-                                key={c.chat_id}
-                                q={c.title || c.last_turn_preview || "New conversation"}
-                                when={relTime(c.updated_at)}
-                                active={c.chat_id === chatId}
-                                onClick={() => void openChat(c.chat_id)}
-                            />
-                        ))}
-                    </Panel>
+                    <RecentConversationsPanel
+                        chats={chats}
+                        activeChatId={chatId}
+                        untitledLabel={messages.untitledChat}
+                        onNewChat={() => void startNewChat()}
+                        onOpenChat={(id) => void openChat(id)}
+                    />
 
                     <Link
                         href={productPath(product, "brain")}
-                        className="block rounded-2xl border border-slate-200 bg-white p-4 text-sm text-slate-600 shadow-sm hover:border-indigo-200"
+                        className="assistant-brain-link block rounded-2xl border border-slate-200 bg-white/85 p-4 text-sm text-slate-600 shadow-sm"
                     >
                         <div className="flex items-center gap-2 text-slate-800">
                             <Quote className="h-4 w-4 text-indigo-400" />
@@ -762,6 +820,7 @@ export default function AssistantPage() {
                         <div className="mt-1 text-xs text-slate-500">Read grounded answers in the Brain →</div>
                     </Link>
                 </aside>
+                )}
             </div>
         </div>
         </div>
@@ -785,6 +844,49 @@ function relTime(iso?: string): string {
     return d.toLocaleDateString();
 }
 
+function AssistantEmptyHero({
+    locale,
+    suggestions,
+    disabled,
+    onSuggestion,
+}: {
+    locale: string;
+    suggestions: AssistantSuggestion[];
+    disabled?: boolean;
+    onSuggestion: (prompt: string) => void;
+}) {
+    const headline =
+        locale === "ja"
+            ? "落ち着いた一つの助手 — 根拠のあるワークスペース"
+            : "One grounded workspace, one calm assistant";
+
+    return (
+        <div className="assistant-hero">
+            <div className="assistant-hero__brand">
+                <div className="assistant-hero__seal" aria-hidden title="SHINRAI hanko">
+                    信
+                </div>
+            </div>
+            <div className="assistant-hero__copy">
+                <h2 className="assistant-hero__headline">{headline}</h2>
+            </div>
+            <div className="assistant-hero__suggestions stagger-in">
+                {suggestions.map((s) => (
+                    <button
+                        key={s.label}
+                        type="button"
+                        className="shinrai-btn shinrai-btn-ghost assistant-suggestion-chip text-sm"
+                        disabled={disabled}
+                        onClick={() => onSuggestion(s.prompt)}
+                    >
+                        {s.label}
+                    </button>
+                ))}
+            </div>
+        </div>
+    );
+}
+
 function Skill({
     icon,
     title,
@@ -803,47 +905,71 @@ function Skill({
             type="button"
             onClick={onClick}
             disabled={disabled}
-            className="group flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left transition hover:-translate-y-0.5 hover:border-indigo-200 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-60"
+            className="assistant-skill-card group flex items-start gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left disabled:cursor-not-allowed disabled:opacity-60"
         >
             <span className="mt-0.5 grid h-8 w-8 place-items-center rounded-lg bg-slate-50 ring-1 ring-slate-100">{icon}</span>
             <div className="min-w-0">
                 <div className="text-sm font-semibold text-slate-800">{title}</div>
                 <div className="mt-0.5 line-clamp-2 text-xs text-slate-500">{body}</div>
             </div>
-            <ArrowUpRight className="ml-auto h-4 w-4 text-slate-400 group-hover:text-indigo-500" />
+            <ArrowUpRight className="ml-auto h-4 w-4 text-slate-300 group-hover:text-indigo-500" />
         </button>
     );
 }
 
-function Panel({
-    title,
-    icon,
-    action,
-    children,
+function RecentConversationsPanel({
+    chats,
+    activeChatId,
+    untitledLabel,
+    onNewChat,
+    onOpenChat,
 }: {
-    title: string;
-    icon?: ReactNode;
-    action?: ReactNode;
-    children: ReactNode;
+    chats: ChatRow[];
+    activeChatId: string | null;
+    untitledLabel: string;
+    onNewChat: () => void;
+    onOpenChat: (chatId: string) => void;
 }) {
-    return (
-        <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
-            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
-                {icon}
-                {title}
-                {action}
-            </div>
-            <div className="space-y-2">{children}</div>
-        </div>
-    );
-}
+    const scrollStyle = {
+        "--assistant-recent-row-h": `${RECENT_CHAT_ROW_HEIGHT}px`,
+        "--assistant-recent-visible-rows": String(RECENT_CHAT_VISIBLE_ROWS),
+    } as CSSProperties;
 
-function Ground({ icon, name, stat }: { icon: ReactNode; name: string; stat: string }) {
     return (
-        <div className="flex items-center justify-between rounded-lg px-2 py-1.5 hover:bg-slate-50">
-            <div className="flex items-center gap-2 text-sm text-slate-700">{icon}{name}</div>
-            <div className="text-[11px] text-slate-500">{stat}</div>
-        </div>
+        <section className="assistant-recent-panel shrink-0 rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
+            <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
+                <History className="h-4 w-4 text-slate-500" />
+                Recent conversations
+                <button
+                    type="button"
+                    onClick={onNewChat}
+                    className="assistant-recent-new-btn ml-auto inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600"
+                >
+                    <Plus className="h-3 w-3" /> New
+                </button>
+            </div>
+            <div
+                className="assistant-recent-chats-scroll"
+                style={scrollStyle}
+                role="region"
+                aria-label="Recent conversations"
+                tabIndex={0}
+            >
+                {chats.length === 0 ? (
+                    <p className="px-2 py-3 text-xs text-slate-500">No conversations yet.</p>
+                ) : (
+                    chats.map((c) => (
+                        <Recent
+                            key={c.chat_id}
+                            q={chatQuestionLabel(c, untitledLabel)}
+                            when={relTime(c.updated_at)}
+                            active={c.chat_id === activeChatId}
+                            onClick={() => onOpenChat(c.chat_id)}
+                        />
+                    ))
+                )}
+            </div>
+        </section>
     );
 }
 
@@ -862,11 +988,11 @@ function Recent({
         <button
             type="button"
             onClick={onClick}
-            className={`flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm hover:bg-slate-50 ${active ? "bg-indigo-50/60 text-indigo-700" : "text-slate-600"}`}
+            className={`assistant-recent-chat-row flex w-full shrink-0 items-center gap-2 rounded-lg px-2 text-left text-sm ${active ? "is-active bg-indigo-50/60 text-indigo-700" : "text-slate-600"}`}
         >
-            <History className="mt-0.5 h-3.5 w-3.5 text-slate-500" />
-            <span className="line-clamp-1 flex-1">{q}</span>
-            {when && <span className="text-[11px] text-slate-500">{when}</span>}
+            <History className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+            <span className="line-clamp-1 min-w-0 flex-1">{q}</span>
+            {when && <span className="shrink-0 text-[11px] text-slate-500">{when}</span>}
         </button>
     );
 }

@@ -1,0 +1,104 @@
+# SHINRAI evaluation — LOW-RESOURCE / LAPTOP profile
+# Use when Docker OCR OOMs or RAM is limited (< 16 GB).
+#
+#   cd evaluation
+#   python scripts/make_scanned_pdfs.py --config config.laptop.yaml --force
+#   python scripts/prepare_dataset.py --config config.laptop.yaml
+#   … (ingest / genq / eval — always pass --config config.laptop.yaml)
+#
+# What you get: 3 corporate-style scanned PDFs × 8 pages × 3 questions ≈ 9 Q&A.
+# Enough to prove OCR → ingest → GBrain → answer. NOT a 100-doc benchmark.
+#
+# For a larger eval WITHOUT local OCR, switch datasets to financebench (text
+# filings, no Paddle) — see the bottom of this file.
+
+shinrai:
+  api_base: "http://127.0.0.1:3001"
+  auth:
+    email: "user@shinrai.shristyverse.com"
+    password: "password123"
+    product: "corporate"
+    dev_tenant_id: "${SHINRAI_EVAL_DEV_TENANT}"
+  retrieval:
+    via: "be_proxy"
+    gbrain_url: "http://127.0.0.1:8210"
+    top_k: 8
+  timeouts_s:
+    request: 600
+    chat_turn: 300
+    login: 30
+  ingest:
+    async: false
+    concurrency: 1
+    poll_interval_s: 3
+    max_wait_s: 900
+
+evaluation:
+  mode: "full"
+  datasets:
+    - scanned_docs
+  limits:
+    max_questions_per_dataset: 15
+    max_documents_per_dataset: 3
+  answer:
+    normalize_exact_match: true
+    accuracy_f1_threshold: 0.5
+    semantic_model: ""
+    max_answer_chars: 2000
+  retrieval_scoring:
+    k_values: [5]
+    primary_k: 5
+  ocr:
+    preflight: true
+    require_on_scanned: true
+    min_chars_per_page: 30
+    ocr_doc_lanes: ["pixelrag", "unlimited-ocr", "qwen9b", "deterministic"]
+  question_generation:
+    enabled: true
+    per_document: 3
+    via: "openai"
+    openai_base: "http://127.0.0.1:8003/v1"
+    openai_model: "gemma3:12b"
+    max_context_chars: 8000
+    temperature: 0.2
+    skip_existing: true
+
+datasets:
+  scanned_docs:
+    source: "synthetic"
+    synthetic_style: "corporate_report"
+    language: "en"
+    n_documents: 3
+    pages_per_doc: 8
+    dpi: 120
+    with_figures: true
+    gutenberg_ids: [1342, 11, 84]
+
+paths:
+  datasets_dir: "evaluation/datasets_fb"
+  outputs_dir: "evaluation/outputs"
+  reports_dir: "evaluation/reports"
+  logs_dir: "evaluation/logs"
+  questions_csv: "evaluation/questions.csv"
+  ingest_manifest: "evaluation/outputs/ingest_manifest.csv"
+  results_csv: "evaluation/outputs/results.csv"
+  metrics_csv: "evaluation/outputs/metrics.csv"
+  metrics_json: "evaluation/outputs/metrics.json"
+  ocr_report_csv: "evaluation/outputs/ocr_report.csv"
+  retrieval_debug_csv: "evaluation/outputs/retrieval_debug.csv"
+  document_metrics_csv: "evaluation/outputs/document_metrics.csv"
+  failure_analysis_csv: "evaluation/outputs/failure_analysis.csv"
+  chunk_statistics_csv: "evaluation/outputs/chunk_statistics.csv"
+
+logging:
+  level: "INFO"
+  to_file: true
+
+# ── Alternative: NO local OCR (uncomment evaluation.datasets + comment scanned_docs)
+# evaluation:
+#   datasets: [financebench]
+#   limits:
+#     max_questions_per_dataset: 20
+#     max_documents_per_dataset: 10
+# Born-digital text filings — needs BE + GBrain + embed + rerank + LLM only.
+# Skip: Paddle OCR Docker, make_scanned_pdfs, check_ocr preflight on scans.

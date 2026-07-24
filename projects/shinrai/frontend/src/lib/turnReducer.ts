@@ -31,7 +31,9 @@ export function reduceTurnEvent(turn: TraceTurn, ev: AnyEvent): TraceTurn {
             return typeof ev.content === "string"
                 ? {
                       ...turn,
-                      content: ev.content,
+                      // Hermes may emit run.completed with output="" after streaming
+                      // text_delta frames — never wipe accumulated answer text.
+                      content: ev.content.length > 0 ? ev.content : turn.content,
                       persona: typeof ev.persona === "string" ? ev.persona : turn.persona,
                   }
                 : turn;
@@ -74,7 +76,7 @@ export function reduceTurnEvent(turn: TraceTurn, ev: AnyEvent): TraceTurn {
         case "agent_plan_step":
             return {
                 ...turn,
-                planSteps: turn.planSteps.map((s) =>
+                planSteps: (turn.planSteps ?? []).map((s) =>
                     s.id === ev.id ? { ...s, status: ev.status as PlanStep["status"] } : s,
                 ),
             };
@@ -156,6 +158,67 @@ export function reduceTurnEvent(turn: TraceTurn, ev: AnyEvent): TraceTurn {
         default:
             return turn;
     }
+}
+
+/** Drop back-to-back empty assistant rows (eval/runtime retries can persist twice). */
+export function dedupePersistedAssistantTurns(
+    rows: Array<{ role: string; content?: string | null; seq?: number; persona?: string | null }>,
+): typeof rows {
+    const out: typeof rows = [];
+    for (const row of rows) {
+        const prev = out[out.length - 1];
+        if (
+            prev?.role === "assistant" &&
+            row.role === "assistant" &&
+            !(prev.content ?? "").trim() &&
+            !(row.content ?? "").trim()
+        ) {
+            continue;
+        }
+        out.push(row);
+    }
+    return out;
+}
+
+/** Attach a resume turn without stacking a second empty assistant shell. */
+export function mergeResumeTurn(
+    prev: TraceTurn[],
+    runId: string,
+    createResume: (id: string, persona?: string) => TraceTurn,
+    persona?: string,
+): TraceTurn[] {
+    const rid = `resume_${runId}`;
+    if (prev.some((t) => t.id === rid)) return prev;
+
+    const last = prev[prev.length - 1];
+    const resume = createResume(rid, persona);
+
+    if (last?.role === "assistant") {
+        const empty = !(last.content ?? "").trim();
+        if (empty || last.streaming) {
+            return [
+                ...prev.slice(0, -1),
+                {
+                    ...resume,
+                    ...last,
+                    id: rid,
+                    streaming: true,
+                    content: (last.content ?? "").trim() ? last.content : resume.content,
+                    citations:
+                        (last.citations?.length ?? 0) > 0
+                            ? last.citations
+                            : (resume.citations ?? []),
+                    verifications: { ...(resume.verifications ?? {}), ...(last.verifications ?? {}) },
+                    trustScores: { ...(resume.trustScores ?? {}), ...(last.trustScores ?? {}) },
+                    clarify: last.clarify ?? resume.clarify,
+                    tools: (last.tools?.length ?? 0) > 0 ? last.tools : (resume.tools ?? []),
+                },
+            ];
+        }
+        // Completed assistant + stale active-run marker — don't duplicate the bubble.
+        return prev;
+    }
+    return [...prev, resume];
 }
 
 /** ui_control side-channel (toast/refetch/navigate) — not turn state. */

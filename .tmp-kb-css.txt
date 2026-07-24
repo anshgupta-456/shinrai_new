@@ -1,0 +1,139 @@
+/* Corporate Knowledge Base — single page scroll; no nested scroll regions */
+.kb-page {
+  overscroll-behavior: contain;
+}
+@media (max-width: 1023px) {
+  .kb-aside-panel {
+    overflow: visible;
+  }
+}
+.kb-toolbar-sticky {
+  transition: box-shadow var(--duration-fast) var(--ease-out-soft);
+}
+
+.kb-stat-card {
+  transition:
+    transform var(--duration-fast) var(--ease-out-soft),
+    box-shadow var(--duration-fast) var(--ease-out-soft);
+}
+
+.kb-stat-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-2);
+}
+
+.kb-status-badge {
+  display: inline-flex;
+  shrink: 0;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 9999px;
+  border-width: 1px;
+  padding: 0.125rem 0.5rem;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.kb-badge-indexed {
+  border-color: #a7f3d0;
+  background: #ecfdf5;
+  color: #065f46;
+}
+
+.kb-badge-processing {
+  border-color: #bae6fd;
+  background: #f0f9ff;
+  color: #075985;
+}
+
+.kb-badge-failed {
+  border-color: #fecaca;
+  background: #fef2f2;
+  color: #991b1b;
+}
+
+.kb-badge-queued {
+  border-color: #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+}
+
+.kb-hero-compact {
+  min-height: auto;
+}
+.kb-hero-compact {
+  min-height: auto;
+}
+
+.kb-upload-zone.kb-upload-drag {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, white);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent),
+    0 8px 32px -12px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.kb-status-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+.kb-page {
+  overscroll-behavior: contain;
+}
+
+/* Left file list — internal scroll on desktop; flows with page on mobile */
+.kb-file-list-scroll {
+  min-height: 280px;
+  overscroll-behavior-y: auto;
+  scrollbar-gutter: stable;
+}
+
+@media (min-width: 1024px) {
+  .kb-file-list-scroll {
+    max-height: calc(100dvh - var(--shell-topbar-h) - 13.5rem);
+    overflow-y: auto;
+  }
+}
+
+@media (max-width: 1023px) {
+  .kb-file-list-scroll {
+    overflow: visible;
+    max-height: none;
+  }
+
+  .kb-file-list-scroll ul {
+    height: auto !important;
+  }
+
+  .kb-file-list-scroll li {
+    position: static !important;
+    height: auto !important;
+    transform: none !important;
+    margin-bottom: 0.5rem;
+  }
+}
+
+.kb-aside-rail {
+  overflow: visible;
+}
+@media (min-width: 1024px) {
+  .kb-file-list-scroll {
+    max-height: calc(100dvh - var(--shell-topbar-h) - 13.5rem);
+    overflow-y: auto;
+  }
+}
+
+.kb-aside-rail {
+  overflow: visible;
+}
+/* Left file list — ~10–11 rows visible, then internal scroll (desktop) */
+.kb-file-list-scroll {
+  overscroll-behavior-y: auto;
+  scrollbar-gutter: stable;
+}
+
+@media (min-width: 1024px) {
+  .kb-file-list-scroll {
+    max-height: calc(var(--kb-file-row-h, 88px) * var(--kb-file-list-visible-rows, 10.5) + 1rem);
+    overflow-y: auto;
+  }
+}

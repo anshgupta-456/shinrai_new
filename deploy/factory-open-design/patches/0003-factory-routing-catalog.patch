@@ -1,0 +1,1381 @@
+diff --git a/apps/daemon/src/factory-mail-routes.ts b/apps/daemon/src/factory-mail-routes.ts
+index dd79746..4331cc8 100644
+--- a/apps/daemon/src/factory-mail-routes.ts
++++ b/apps/daemon/src/factory-mail-routes.ts
+@@ -77,0 +78,18 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
++  const proxyJsonWrite = (pathForRequest: (req: Request) => string) => async (req: Request, res: Response) => {
++    try {
++      if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
++        return res.status(400).json({ error: 'A JSON object is required' });
++      }
++      const upstream = await mailFetch(pathForRequest(req), {
++        method: 'POST',
++        headers: { 'content-type': 'application/json' },
++        body: JSON.stringify(req.body),
++      });
++      const payload = await readJson(upstream);
++      res.setHeader('Cache-Control', 'no-store');
++      res.status(upstream.status).json(payload);
++    } catch (caught) {
++      sendRouteError(res, caught);
++    }
++  };
++
+@@ -85,0 +104,4 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
++  app.get('/api/factory/mail/catalog', proxyJson(() => '/v1/catalog'));
++  app.get('/api/factory/mail/messages/:id/routing', proxyJson((req) =>
++    `/v1/messages/${encodeURIComponent(String(req.params.id ?? ''))}/routing`,
++  ));
+@@ -133,0 +156,28 @@ export function registerFactoryMailRoutes(app: Express, options: FactoryMailRout
++  const jsonObject = express.json({ type: 'application/json', limit: '32kb', strict: true });
++  app.post(
++    '/api/factory/mail/catalog/clients',
++    jsonObject,
++    proxyJsonWrite(() => '/v1/catalog/clients'),
++  );
++  app.post(
++    '/api/factory/mail/catalog/clients/:clientId/projects',
++    jsonObject,
++    proxyJsonWrite((req) =>
++      `/v1/catalog/clients/${encodeURIComponent(String(req.params.clientId ?? ''))}/projects`,
++    ),
++  );
++  app.post(
++    '/api/factory/mail/messages/:id/assignment',
++    jsonObject,
++    proxyJsonWrite((req) =>
++      `/v1/messages/${encodeURIComponent(String(req.params.id ?? ''))}/assignment`,
++    ),
++  );
++  app.post(
++    '/api/factory/mail/messages/:id/promotion',
++    jsonObject,
++    proxyJsonWrite((req) =>
++      `/v1/messages/${encodeURIComponent(String(req.params.id ?? ''))}/promotion`,
++    ),
++  );
++
+diff --git a/apps/daemon/tests/factory-mail-routes.test.ts b/apps/daemon/tests/factory-mail-routes.test.ts
+index d4d93fd..670aa66 100644
+--- a/apps/daemon/tests/factory-mail-routes.test.ts
++++ b/apps/daemon/tests/factory-mail-routes.test.ts
+@@ -89,0 +90,32 @@ describe('Factory mail routes', () => {
++  it('proxies catalog routing writes as bounded JSON', async () => {
++    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
++    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
++      calls.push({ url: String(input), init });
++      return Response.json({ client: { id: 'cli_123' } }, { status: 201 });
++    }) as unknown as typeof fetch;
++    const base = await start(fetchMock);
++    const response = await fetch(`${base}/api/factory/mail/catalog/clients`, {
++      method: 'POST',
++      headers: { 'content-type': 'application/json' },
++      body: JSON.stringify({ displayName: 'Example Manufacturing' }),
++    });
++    expect(response.status).toBe(201);
++    expect(calls[0]?.url).toBe('http://factory-mail-intake:7460/v1/catalog/clients');
++    expect(new Headers(calls[0]?.init?.headers).get('content-type')).toBe('application/json');
++    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
++      displayName: 'Example Manufacturing',
++    });
++  });
++
++  it('rejects a non-object assignment before reaching the private sidecar', async () => {
++    const fetchMock = vi.fn() as unknown as typeof fetch;
++    const base = await start(fetchMock);
++    const response = await fetch(`${base}/api/factory/mail/messages/message-1/assignment`, {
++      method: 'POST',
++      headers: { 'content-type': 'application/json' },
++      body: JSON.stringify(['not', 'an', 'object']),
++    });
++    expect(response.status).toBe(400);
++    expect(fetchMock).not.toHaveBeenCalled();
++  });
++
+diff --git a/apps/web/src/components/FactoryMailView.module.css b/apps/web/src/components/FactoryMailView.module.css
+index 62dfe69..610a52a 100644
+--- a/apps/web/src/components/FactoryMailView.module.css
++++ b/apps/web/src/components/FactoryMailView.module.css
+@@ -2 +2 @@
+-  width: min(1440px, 100%);
++  width: min(1680px, 100%);
+@@ -4 +4 @@
+-  padding: 24px 28px 40px;
++  padding: 18px 22px 32px;
+@@ -8 +8 @@
+-  min-height: 88px;
++  min-height: 70px;
+@@ -11,2 +11 @@
+-  justify-content: space-between;
+-  gap: 24px;
++  gap: 22px;
+@@ -19,8 +18,2 @@
+-  align-items: baseline;
+-  gap: 14px;
+-}
+-
+-.eyebrow {
+-  color: var(--accent);
+-  font-size: 10px;
+-  font-weight: 700;
++  align-items: center;
++  gap: 13px;
+@@ -32,2 +25,2 @@
+-  font-size: 28px;
+-  font-weight: 700;
++  font-size: 23px;
++  font-weight: 680;
+@@ -38 +31,3 @@
+-.receivedBadge {
++.sourceBadge,
++.readyState,
++.indexState {
+@@ -41 +36 @@
+-  gap: 7px;
++  gap: 6px;
+@@ -43 +38 @@
+-  font-size: 11px;
++  font-size: 10px;
+@@ -62 +57 @@
+-.actions {
++.headerMetrics {
+@@ -65 +60,2 @@
+-  gap: 8px;
++  gap: 18px;
++  margin-left: auto;
+@@ -68,4 +64,17 @@
+-.primaryButton,
+-.secondaryButton {
+-  min-height: 36px;
+-  display: inline-flex;
++.headerMetrics span {
++  display: grid;
++  grid-template-columns: auto auto;
++  align-items: baseline;
++  gap: 6px;
++  color: var(--text-faint);
++  font-size: 10px;
++}
++
++.headerMetrics strong {
++  color: var(--text-strong);
++  font-size: 15px;
++  font-weight: 650;
++}
++
++.actions {
++  display: flex;
+@@ -73,3 +82,9 @@
+-  justify-content: center;
+-  gap: 8px;
+-  padding: 0 13px;
++  gap: 7px;
++}
++
++.iconButton {
++  width: 36px;
++  height: 36px;
++  display: grid;
++  place-items: center;
++  padding: 0;
+@@ -78,3 +93,2 @@
+-  font: inherit;
+-  font-size: 12px;
+-  font-weight: 600;
++  color: var(--text-muted);
++  background: var(--bg-panel);
+@@ -84,7 +98 @@
+-.primaryButton {
+-  border-color: color-mix(in srgb, var(--accent) 65%, var(--border));
+-  color: var(--bg);
+-  background: var(--accent);
+-}
+-
+-.secondaryButton {
++.iconButton:hover:not(:disabled) {
+@@ -92 +100 @@
+-  background: var(--bg-panel);
++  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+@@ -95,3 +103,5 @@
+-.primaryButton:disabled,
+-.secondaryButton:disabled {
+-  opacity: 0.45;
++.iconButton:disabled,
++.fileButton:disabled,
++.compactPrimary:disabled,
++.createActions button:disabled {
++  opacity: 0.4;
+@@ -101,2 +111 @@
+-.primaryButton:focus-visible,
+-.secondaryButton:focus-visible,
++.iconButton:focus-visible,
+@@ -105 +114,6 @@
+-.evidenceFooter a:focus-visible {
++.evidenceFooter a:focus-visible,
++.fileButton:focus-visible,
++.compactPrimary:focus-visible,
++.createActions button:focus-visible,
++.field select:focus-visible,
++.field input:focus-visible {
+@@ -115 +129 @@
+-  min-height: 40px;
++  min-height: 38px;
+@@ -119,2 +133,2 @@
+-  padding: 0 13px;
+-  border: 1px solid color-mix(in srgb, var(--red) 45%, var(--border));
++  padding: 0 12px;
++  border: 1px solid color-mix(in srgb, var(--red) 42%, var(--border));
+@@ -124 +138 @@
+-  font-size: 12px;
++  font-size: 11px;
+@@ -128 +142 @@
+-  min-height: min(720px, calc(100vh - 220px));
++  min-height: min(760px, calc(100vh - 190px));
+@@ -130,2 +144,2 @@
+-  grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
+-  margin-top: 20px;
++  grid-template-columns: minmax(260px, 330px) minmax(420px, 1fr) minmax(300px, 350px);
++  margin-top: 16px;
+@@ -134 +147,0 @@
+-  background: var(--bg-panel);
+@@ -135,0 +149 @@
++  background: var(--bg-panel);
+@@ -138 +152,3 @@
+-.listPane {
++.listPane,
++.detailPane,
++.filingPane {
+@@ -139,0 +156,4 @@
++}
++
++.listPane,
++.detailPane {
+@@ -141 +160,0 @@
+-  background: color-mix(in srgb, var(--bg-panel) 80%, var(--bg));
+@@ -144,3 +163,16 @@
+-.listHeader,
+-.sectionHeader {
+-  min-height: 45px;
++.listPane {
++  background: color-mix(in srgb, var(--bg-panel) 82%, var(--bg));
++}
++
++.detailPane {
++  display: flex;
++  flex-direction: column;
++  background: var(--bg-panel);
++}
++
++.filingPane {
++  background: color-mix(in srgb, var(--bg-panel) 88%, var(--bg));
++}
++
++.paneHeader {
++  min-height: 43px;
+@@ -151 +183 @@
+-  padding: 0 16px;
++  padding: 0 14px;
+@@ -154 +186 @@
+-  font-size: 11px;
++  font-size: 10px;
+@@ -157,0 +190,5 @@
++.readyState,
++.indexState {
++  color: var(--green);
++}
++
+@@ -159 +196 @@
+-  max-height: min(675px, calc(100vh - 265px));
++  max-height: min(717px, calc(100vh - 233px));
+@@ -165 +202 @@
+-  min-height: 116px;
++  min-height: 108px;
+@@ -168 +205 @@
+-  padding: 14px 16px;
++  padding: 13px 14px;
+@@ -185 +222 @@
+-  background: color-mix(in srgb, var(--accent) 9%, var(--bg-panel));
++  background: color-mix(in srgb, var(--accent) 8%, var(--bg-panel));
+@@ -199 +236 @@
+-  font-size: 12px;
++  font-size: 11px;
+@@ -205 +242 @@
+-  font-size: 13px;
++  font-size: 12px;
+@@ -209 +246,2 @@
+-  font-size: 11px;
++  color: var(--text-muted);
++  font-size: 10px;
+@@ -218 +256 @@
+-  font-size: 10px;
++  font-size: 9px;
+@@ -221 +259 @@
+-.attachmentCount {
++.rowSignals {
+@@ -227,2 +265 @@
+-.listState,
+-.detailState {
++.paneState {
+@@ -233,8 +270 @@
+-  font-size: 12px;
+-}
+-
+-.detailPane {
+-  min-width: 0;
+-  display: flex;
+-  flex-direction: column;
+-  background: var(--bg-panel);
++  font-size: 11px;
+@@ -244 +274 @@
+-  padding: 24px 28px 20px;
++  padding: 22px 24px 18px;
+@@ -252 +282 @@
+-  gap: 20px;
++  gap: 18px;
+@@ -260,3 +290,3 @@
+-  font-size: 20px;
+-  font-weight: 680;
+-  line-height: 1.35;
++  font-size: 18px;
++  font-weight: 660;
++  line-height: 1.4;
+@@ -266,3 +296,3 @@
+-.receivedBadge {
+-  min-height: 24px;
+-  padding: 0 8px;
++.sourceBadge {
++  min-height: 22px;
++  padding: 0 7px;
+@@ -270 +300 @@
+-  border-radius: 5px;
++  border-radius: 4px;
+@@ -276,3 +306,3 @@
+-  gap: 7px;
+-  margin: 18px 0 0;
+-  font-size: 11px;
++  gap: 6px;
++  margin: 16px 0 0;
++  font-size: 10px;
+@@ -283,2 +313,2 @@
+-  grid-template-columns: 72px minmax(0, 1fr);
+-  gap: 12px;
++  grid-template-columns: 62px minmax(0, 1fr);
++  gap: 10px;
+@@ -300,2 +330,2 @@
+-  min-height: 220px;
+-  padding: 28px;
++  min-height: 230px;
++  padding: 24px;
+@@ -305 +335 @@
+-  font-size: 13px;
++  font-size: 12px;
+@@ -313,7 +342,0 @@
+-.sectionHeader h3 {
+-  margin: 0;
+-  color: var(--text-strong);
+-  font-size: 12px;
+-  font-weight: 650;
+-}
+-
+@@ -325 +348 @@
+-  min-height: 60px;
++  min-height: 58px;
+@@ -327 +350 @@
+-  grid-template-columns: 34px minmax(0, 1fr) 18px;
++  grid-template-columns: 32px minmax(0, 1fr) 18px;
+@@ -329,2 +352,2 @@
+-  gap: 12px;
+-  padding: 9px 16px;
++  gap: 11px;
++  padding: 8px 14px;
+@@ -340,3 +363,2 @@
+-.fileIcon {
+-  width: 32px;
+-  height: 32px;
++.fileIcon,
++.filedIcon {
+@@ -344,0 +367,6 @@
++  color: var(--accent);
++}
++
++.fileIcon {
++  width: 30px;
++  height: 30px;
+@@ -347 +374,0 @@
+-  color: var(--accent);
+@@ -366 +393 @@
+-  font-size: 12px;
++  font-size: 11px;
+@@ -371 +398 @@
+-  font-size: 10px;
++  font-size: 9px;
+@@ -375 +402 @@
+-  min-height: 48px;
++  min-height: 45px;
+@@ -379,2 +406,2 @@
+-  gap: 18px;
+-  padding: 0 16px;
++  gap: 16px;
++  padding: 0 14px;
+@@ -383 +410 @@
+-  font-size: 10px;
++  font-size: 9px;
+@@ -389 +416 @@
+-  gap: 6px;
++  gap: 5px;
+@@ -394,3 +421,216 @@
+-@media (max-width: 820px) {
+-  .root {
+-    padding: 18px 14px 30px;
++.filingBody {
++  max-height: min(717px, calc(100vh - 233px));
++  overflow: auto;
++  padding: 17px;
++}
++
++.matchResult {
++  display: grid;
++  grid-template-columns: 20px minmax(0, 1fr);
++  gap: 8px;
++  margin-bottom: 17px;
++  color: var(--accent);
++}
++
++.matchResult div {
++  min-width: 0;
++  display: grid;
++  gap: 4px;
++}
++
++.matchResult strong {
++  color: var(--text-strong);
++  font-size: 11px;
++}
++
++.matchResult span {
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  color: var(--text-muted);
++  font-size: 9px;
++}
++
++.field {
++  display: grid;
++  gap: 6px;
++  margin-bottom: 13px;
++}
++
++.field > span,
++.treeTitle {
++  color: var(--text-faint);
++  font-size: 9px;
++  font-weight: 650;
++}
++
++.field select,
++.field input {
++  width: 100%;
++  height: 36px;
++  padding: 0 10px;
++  border: 1px solid var(--border);
++  border-radius: 5px;
++  color: var(--text-strong);
++  background: var(--bg-panel);
++  font: inherit;
++  font-size: 11px;
++}
++
++.field select:disabled {
++  opacity: 0.45;
++}
++
++.createActions {
++  display: flex;
++  gap: 7px;
++  margin-top: 2px;
++}
++
++.createActions button,
++.compactPrimary {
++  min-height: 31px;
++  display: inline-flex;
++  align-items: center;
++  justify-content: center;
++  gap: 5px;
++  padding: 0 9px;
++  border: 1px solid var(--border);
++  border-radius: 5px;
++  color: var(--text-muted);
++  background: transparent;
++  font: inherit;
++  font-size: 10px;
++  cursor: pointer;
++}
++
++.createForm {
++  margin: 14px -17px 0;
++  padding: 14px 17px 2px;
++  border-top: 1px solid var(--border);
++  border-bottom: 1px solid var(--border);
++}
++
++.compactPrimary {
++  width: 100%;
++  margin-bottom: 12px;
++  color: var(--bg);
++  border-color: var(--accent);
++  background: var(--accent);
++  font-weight: 650;
++}
++
++.fileButton {
++  width: 100%;
++  min-height: 39px;
++  display: flex;
++  align-items: center;
++  justify-content: center;
++  gap: 8px;
++  margin-top: 18px;
++  padding: 0 12px;
++  border: 1px solid color-mix(in srgb, var(--accent) 68%, var(--border));
++  border-radius: 6px;
++  color: var(--bg);
++  background: var(--accent);
++  font: inherit;
++  font-size: 11px;
++  font-weight: 650;
++  cursor: pointer;
++}
++
++.treeSection {
++  margin: 20px -17px -17px;
++  padding: 16px 17px 18px;
++  border-top: 1px solid var(--border);
++}
++
++.tree {
++  display: grid;
++  gap: 10px;
++  margin-top: 12px;
++}
++
++.treeClient {
++  min-width: 0;
++  display: grid;
++  gap: 6px;
++}
++
++.treeClient > span,
++.treeProject {
++  min-width: 0;
++  display: flex;
++  align-items: center;
++  gap: 7px;
++  overflow: hidden;
++  text-overflow: ellipsis;
++  white-space: nowrap;
++  color: var(--text-muted);
++  font-size: 10px;
++}
++
++.treeClient > span:first-child {
++  color: var(--text-strong);
++  font-weight: 620;
++}
++
++.treeProject {
++  margin-left: 10px;
++  padding-left: 10px;
++  border-left: 1px solid var(--border);
++  color: var(--text-faint);
++}
++
++.treeProject[data-active='true'] {
++  color: var(--accent);
++}
++
++.emptyTree {
++  color: var(--text-faint);
++  font-size: 10px;
++}
++
++.filedResult {
++  min-height: 260px;
++  display: flex;
++  flex-direction: column;
++  align-items: center;
++  justify-content: center;
++  gap: 8px;
++  text-align: center;
++}
++
++.filedIcon {
++  width: 46px;
++  height: 46px;
++  margin-bottom: 5px;
++  border: 1px solid color-mix(in srgb, var(--green) 38%, var(--border));
++  border-radius: 7px;
++  color: var(--green);
++  background: color-mix(in srgb, var(--green) 8%, var(--bg-panel));
++}
++
++.filedResult strong {
++  color: var(--text-strong);
++  font-size: 13px;
++}
++
++.filedResult > span:not(.filedIcon, .indexState) {
++  color: var(--text-muted);
++  font-size: 11px;
++}
++
++.filedResult code {
++  max-width: 100%;
++  margin: 8px 0;
++  padding: 7px 9px;
++  overflow-wrap: anywhere;
++  color: var(--text-faint);
++  background: var(--bg);
++  font-size: 8px;
++}
++
++@media (max-width: 1120px) {
++  .workspace {
++    grid-template-columns: minmax(240px, 300px) minmax(390px, 1fr);
+@@ -399,3 +639,31 @@
+-  .header,
+-  .titleBlock {
+-    align-items: flex-start;
++  .detailPane {
++    border-right: 0;
++  }
++
++  .filingPane {
++    grid-column: 1 / -1;
++    border-top: 1px solid var(--border);
++  }
++
++  .filingBody {
++    max-height: none;
++    display: grid;
++    grid-template-columns: minmax(260px, 360px) minmax(260px, 1fr);
++    gap: 24px;
++  }
++
++  .treeSection {
++    margin: 0;
++    padding: 0 0 0 22px;
++    border-top: 0;
++    border-left: 1px solid var(--border);
++  }
++
++  .filedResult {
++    grid-column: 1 / -1;
++  }
++}
++
++@media (max-width: 760px) {
++  .root {
++    padding: 12px 10px 24px;
+@@ -405,2 +673,3 @@
+-    flex-direction: column;
+-    padding: 12px 0 16px;
++    min-height: 0;
++    flex-wrap: wrap;
++    padding: 8px 0 14px;
+@@ -409,0 +679 @@
++    width: calc(100% - 88px);
+@@ -413,2 +683,9 @@
+-  .actions,
+-  .actions button {
++  .titleBlock h1 {
++    font-size: 20px;
++  }
++
++  .actions {
++    margin-left: auto;
++  }
++
++  .headerMetrics {
+@@ -415,0 +693,2 @@
++    order: 3;
++    margin-left: 0;
+@@ -423 +702,2 @@
+-  .listPane {
++  .listPane,
++  .detailPane {
+@@ -429 +709 @@
+-    max-height: 310px;
++    max-height: 290px;
+@@ -434 +714 @@
+-    padding: 20px;
++    padding: 18px;
+@@ -441 +721 @@
+-  .receivedBadge {
++  .sourceBadge {
+@@ -443,0 +724,12 @@
++
++  .filingBody {
++    max-height: none;
++    display: block;
++  }
++
++  .treeSection {
++    margin: 20px -17px -17px;
++    padding: 16px 17px 18px;
++    border-top: 1px solid var(--border);
++    border-left: 0;
++  }
+diff --git a/apps/web/src/components/FactoryMailView.tsx b/apps/web/src/components/FactoryMailView.tsx
+index 626d708..ad65df8 100644
+--- a/apps/web/src/components/FactoryMailView.tsx
++++ b/apps/web/src/components/FactoryMailView.tsx
+@@ -8 +8 @@ type MailSummary = {
+-  source: 'imap' | 'import';
++  source: 'gmail' | 'graph' | 'imap' | 'import';
+@@ -40,0 +41,2 @@ type MailStatus = {
++  needsRoutingCount: number;
++  queuedIndexCount: number;
+@@ -41,0 +44,2 @@ type MailStatus = {
++  gmailConfigured: boolean;
++  providerConfigured: boolean;
+@@ -45,0 +50,50 @@ type MailStatus = {
++type Project = {
++  id: string;
++  clientId: string;
++  slug: string;
++  name: string;
++  code: string | null;
++  status: 'provisional' | 'active' | 'closed';
++  path: string;
++};
++
++type Client = {
++  id: string;
++  slug: string;
++  displayName: string;
++  legalName: string | null;
++  status: 'active' | 'inactive';
++  path: string;
++  projects: Project[];
++};
++
++type IntakeCase = {
++  id: string;
++  messageId: string;
++  status: 'needs_routing_review' | 'assigned' | 'promoted';
++  clientId: string | null;
++  projectId: string | null;
++  routeHash: string | null;
++  version: number;
++  promotedAt: string | null;
++};
++
++type RoutingCandidate = {
++  clientId: string;
++  clientName: string;
++  projectId: string | null;
++  projectName: string | null;
++  score: number;
++  evidence: string[];
++};
++
++type RoutingContext = {
++  case: IntakeCase;
++  routeHash: string;
++  candidates: RoutingCandidate[];
++  recommended: RoutingCandidate | null;
++  requiresHumanReview: true;
++  promotion: { canonicalPath: string; manifestSha256: string } | null;
++  indexJob: { id: string; status: string; attempts?: number; lastError?: string | null } | null;
++};
++
+@@ -62,4 +115,0 @@ function formatBytes(value: number, locale: string): string {
+-function senderLabel(message: MailSummary): string {
+-  return message.from[0] || 'Unknown sender';
+-}
+-
+@@ -76,0 +127 @@ export function FactoryMailView({ active }: Props) {
++  const [clients, setClients] = useState<Client[]>([]);
+@@ -78,0 +130,3 @@ export function FactoryMailView({ active }: Props) {
++  const [routing, setRouting] = useState<RoutingContext | null>(null);
++  const [selectedClientId, setSelectedClientId] = useState('');
++  const [selectedProjectId, setSelectedProjectId] = useState('');
+@@ -81 +135 @@ export function FactoryMailView({ active }: Props) {
+-  const [working, setWorking] = useState<'sync' | 'import' | null>(null);
++  const [working, setWorking] = useState<'sync' | 'import' | 'route' | 'client' | 'project' | null>(null);
+@@ -82,0 +137,5 @@ export function FactoryMailView({ active }: Props) {
++  const [createMode, setCreateMode] = useState<'client' | 'project' | null>(null);
++  const [clientName, setClientName] = useState('');
++  const [clientEmail, setClientEmail] = useState('');
++  const [projectName, setProjectName] = useState('');
++  const [projectCode, setProjectCode] = useState('');
+@@ -87 +146 @@ export function FactoryMailView({ active }: Props) {
+-      const [statusPayload, messagesPayload] = await Promise.all([
++      const [statusPayload, messagesPayload, catalogPayload] = await Promise.all([
+@@ -89,0 +149 @@ export function FactoryMailView({ active }: Props) {
++        jsonResponse<{ clients: Client[] }>(await fetch('/api/factory/mail/catalog', { cache: 'no-store', signal })),
+@@ -93 +153,2 @@ export function FactoryMailView({ active }: Props) {
+-      setSelectedId((current) =>
++      setClients(catalogPayload.clients);
++      setSelectedId((current) => (
+@@ -96,2 +157,2 @@ export function FactoryMailView({ active }: Props) {
+-          : messagesPayload.messages[0]?.id ?? null,
+-      );
++          : messagesPayload.messages[0]?.id ?? null
++      ));
+@@ -107,0 +169,25 @@ export function FactoryMailView({ active }: Props) {
++  const loadMessage = useCallback(async (messageId: string, signal?: AbortSignal) => {
++    setDetailLoading(true);
++    try {
++      const [detailPayload, routingPayload] = await Promise.all([
++        jsonResponse<{ message: MailDetail }>(await fetch(`/api/factory/mail/messages/${encodeURIComponent(messageId)}`, { cache: 'no-store', signal })),
++        jsonResponse<RoutingContext>(await fetch(`/api/factory/mail/messages/${encodeURIComponent(messageId)}/routing`, { cache: 'no-store', signal })),
++      ]);
++      setDetail(detailPayload.message);
++      setRouting(routingPayload);
++      const nextClient = routingPayload.case.clientId ?? routingPayload.recommended?.clientId ?? '';
++      const nextProject = routingPayload.case.projectId ?? routingPayload.recommended?.projectId ?? '';
++      setSelectedClientId(nextClient);
++      setSelectedProjectId(nextProject);
++      setClientEmail(detailPayload.message.from[0] ?? '');
++      setCreateMode(null);
++      setError(null);
++    } catch (caught) {
++      if ((caught as Error).name !== 'AbortError') {
++        setError(caught instanceof Error ? caught.message : 'Message unavailable');
++      }
++    } finally {
++      setDetailLoading(false);
++    }
++  }, []);
++
+@@ -121,0 +208 @@ export function FactoryMailView({ active }: Props) {
++      setRouting(null);
+@@ -125,16 +212 @@ export function FactoryMailView({ active }: Props) {
+-    setDetailLoading(true);
+-    fetch(`/api/factory/mail/messages/${encodeURIComponent(selectedId)}`, {
+-      cache: 'no-store',
+-      signal: controller.signal,
+-    })
+-      .then((response) => jsonResponse<{ message: MailDetail }>(response))
+-      .then((payload) => {
+-        setDetail(payload.message);
+-        setError(null);
+-      })
+-      .catch((caught) => {
+-        if ((caught as Error).name !== 'AbortError') {
+-          setError(caught instanceof Error ? caught.message : 'Message unavailable');
+-        }
+-      })
+-      .finally(() => setDetailLoading(false));
++    void loadMessage(selectedId, controller.signal);
+@@ -142 +214 @@ export function FactoryMailView({ active }: Props) {
+-  }, [active, selectedId]);
++  }, [active, loadMessage, selectedId]);
+@@ -144,4 +216,8 @@ export function FactoryMailView({ active }: Props) {
+-  const selectedSummary = useMemo(
+-    () => messages.find((message) => message.id === selectedId) ?? null,
+-    [messages, selectedId],
+-  );
++  const selectedClient = clients.find((client) => client.id === selectedClientId) ?? null;
++  const availableProjects = selectedClient?.projects.filter((project) => project.status !== 'closed') ?? [];
++
++  useEffect(() => {
++    if (selectedProjectId && !availableProjects.some((project) => project.id === selectedProjectId)) {
++      setSelectedProjectId('');
++    }
++  }, [availableProjects, selectedProjectId]);
+@@ -154 +229,0 @@ export function FactoryMailView({ active }: Props) {
+-      setError(null);
+@@ -176 +250,0 @@ export function FactoryMailView({ active }: Props) {
+-      setError(null);
+@@ -184,0 +259,83 @@ export function FactoryMailView({ active }: Props) {
++  const createClient = async () => {
++    if (!clientName.trim()) return;
++    setWorking('client');
++    try {
++      const identities = clientEmail.trim()
++        ? [{ kind: 'email', value: clientEmail.trim() }]
++        : [];
++      const payload = await jsonResponse<{ client: Client }>(await fetch('/api/factory/mail/catalog/clients', {
++        method: 'POST',
++        headers: { 'content-type': 'application/json' },
++        body: JSON.stringify({ displayName: clientName.trim(), identities }),
++      }));
++      await loadInbox();
++      setSelectedClientId(payload.client.id);
++      setSelectedProjectId('');
++      setProjectName(detail?.subject ?? '');
++      setCreateMode('project');
++      setClientName('');
++    } catch (caught) {
++      setError(caught instanceof Error ? caught.message : 'Client creation failed');
++    } finally {
++      setWorking(null);
++    }
++  };
++
++  const createProject = async () => {
++    if (!selectedClientId || !projectName.trim()) return;
++    setWorking('project');
++    try {
++      const payload = await jsonResponse<{ project: Project }>(await fetch(`/api/factory/mail/catalog/clients/${encodeURIComponent(selectedClientId)}/projects`, {
++        method: 'POST',
++        headers: { 'content-type': 'application/json' },
++        body: JSON.stringify({ name: projectName.trim(), code: projectCode.trim() || null }),
++      }));
++      await loadInbox();
++      setSelectedProjectId(payload.project.id);
++      setCreateMode(null);
++      setProjectName('');
++      setProjectCode('');
++    } catch (caught) {
++      setError(caught instanceof Error ? caught.message : 'Project creation failed');
++    } finally {
++      setWorking(null);
++    }
++  };
++
++  const fileToProject = async () => {
++    if (!detail || !routing || !selectedClientId || !selectedProjectId) return;
++    setWorking('route');
++    try {
++      let currentCase = routing.case;
++      if (
++        currentCase.status !== 'assigned'
++        || currentCase.clientId !== selectedClientId
++        || currentCase.projectId !== selectedProjectId
++      ) {
++        const assigned = await jsonResponse<{ case: IntakeCase }>(await fetch(`/api/factory/mail/messages/${encodeURIComponent(detail.id)}/assignment`, {
++          method: 'POST',
++          headers: { 'content-type': 'application/json' },
++          body: JSON.stringify({
++            clientId: selectedClientId,
++            projectId: selectedProjectId,
++            expectedVersion: currentCase.version,
++            routeHash: routing.routeHash,
++          }),
++        }));
++        currentCase = assigned.case;
++      }
++      if (currentCase.status !== 'promoted') {
++        await jsonResponse(await fetch(`/api/factory/mail/messages/${encodeURIComponent(detail.id)}/promotion`, {
++          method: 'POST',
++          headers: { 'content-type': 'application/json' },
++          body: JSON.stringify({ expectedVersion: currentCase.version }),
++        }));
++      }
++      await Promise.all([loadInbox(), loadMessage(detail.id)]);
++    } catch (caught) {
++      setError(caught instanceof Error ? caught.message : 'Filing failed');
++    } finally {
++      setWorking(null);
++    }
++  };
++
+@@ -198,3 +355,2 @@ export function FactoryMailView({ active }: Props) {
+-          <span className={styles.eyebrow}>SHINRAI FACTORY</span>
+-          <h1>{ja ? '受信トレイ' : 'Inbox'}</h1>
+-          <span className={styles.connection} data-connected={status?.imapConfigured ? 'true' : undefined}>
++          <h1>{ja ? 'ファクトリー受信箱' : 'Factory Inbox'}</h1>
++          <span className={styles.connection} data-connected={status?.providerConfigured ? 'true' : undefined}>
+@@ -202,3 +358 @@ export function FactoryMailView({ active }: Props) {
+-            {status?.imapConfigured
+-              ? status.mailbox
+-              : ja ? 'インポートモード' : 'Import mode'}
++            {status?.providerConfigured ? status.mailbox : (ja ? 'EML 取込' : 'EML import')}
+@@ -206,0 +361,4 @@ export function FactoryMailView({ active }: Props) {
++        <div className={styles.headerMetrics} aria-label={ja ? '受信状況' : 'Inbox status'}>
++          <span><strong>{status?.needsRoutingCount ?? 0}</strong>{ja ? '未整理' : 'Unfiled'}</span>
++          <span><strong>{status?.queuedIndexCount ?? 0}</strong>{ja ? '索引待ち' : 'Queued'}</span>
++        </div>
+@@ -220 +378,3 @@ export function FactoryMailView({ active }: Props) {
+-            className={styles.secondaryButton}
++            className={styles.iconButton}
++            aria-label={ja ? 'EML を取り込む' : 'Import EML'}
++            title={ja ? 'EML を取り込む' : 'Import EML'}
+@@ -224,2 +384 @@ export function FactoryMailView({ active }: Props) {
+-            <Icon name="upload" size={16} />
+-            {working === 'import' ? (ja ? '取込中' : 'Importing') : (ja ? 'EML 取込' : 'Import EML')}
++            <Icon name="upload" size={17} />
+@@ -229 +388,3 @@ export function FactoryMailView({ active }: Props) {
+-            className={styles.primaryButton}
++            className={styles.iconButton}
++            aria-label={ja ? '受信箱を同期' : 'Sync inbox'}
++            title={ja ? '受信箱を同期' : 'Sync inbox'}
+@@ -231 +392 @@ export function FactoryMailView({ active }: Props) {
+-            disabled={working !== null || !status?.imapConfigured}
++            disabled={working !== null || !status?.providerConfigured}
+@@ -233,2 +394 @@ export function FactoryMailView({ active }: Props) {
+-            <Icon name={working === 'sync' ? 'spinner' : 'refresh'} size={16} />
+-            {working === 'sync' ? (ja ? '同期中' : 'Syncing') : (ja ? '同期' : 'Sync')}
++            <Icon name={working === 'sync' ? 'spinner' : 'refresh'} size={17} />
+@@ -243,2 +403,2 @@ export function FactoryMailView({ active }: Props) {
+-          <div className={styles.listHeader}>
+-            <span>{ja ? '受信' : 'Received'}</span>
++          <div className={styles.paneHeader}>
++            <span>{ja ? '受信' : 'Inbox'}</span>
+@@ -249 +409 @@ export function FactoryMailView({ active }: Props) {
+-              <div className={styles.listState}>{ja ? '読込中' : 'Loading'}</div>
++              <div className={styles.paneState}>{ja ? '読込中' : 'Loading'}</div>
+@@ -251 +411 @@ export function FactoryMailView({ active }: Props) {
+-              <div className={styles.listState}>{ja ? 'メールはありません' : 'No messages'}</div>
++              <div className={styles.paneState}>{ja ? 'メールはありません' : 'No messages'}</div>
+@@ -260 +420 @@ export function FactoryMailView({ active }: Props) {
+-                <span className={styles.sender}>{senderLabel(message)}</span>
++                <span className={styles.sender}>{message.from[0] || (ja ? '差出人不明' : 'Unknown sender')}</span>
+@@ -265,6 +425,4 @@ export function FactoryMailView({ active }: Props) {
+-                  {message.attachmentCount > 0 ? (
+-                    <span className={styles.attachmentCount} aria-label={ja ? `${message.attachmentCount} 件の添付` : `${message.attachmentCount} attachments`}>
+-                      <Icon name="attach" size={13} />
+-                      {message.attachmentCount}
+-                    </span>
+-                  ) : null}
++                  <span className={styles.rowSignals}>
++                    {message.status === 'promoted' ? <Icon name="check" size={13} /> : null}
++                    {message.attachmentCount > 0 ? <><Icon name="attach" size={13} />{message.attachmentCount}</> : null}
++                  </span>
+@@ -277 +435 @@ export function FactoryMailView({ active }: Props) {
+-        <section className={styles.detailPane} aria-label={ja ? 'メール詳細' : 'Message detail'}>
++        <section className={styles.detailPane} aria-label={ja ? 'メール詳細' : 'Message evidence'}>
+@@ -279,2 +437,2 @@ export function FactoryMailView({ active }: Props) {
+-            <div className={styles.detailState}>{ja ? '読込中' : 'Loading'}</div>
+-          ) : detail && selectedSummary ? (
++            <div className={styles.paneState}>{ja ? '読込中' : 'Loading'}</div>
++          ) : detail ? (
+@@ -285 +443 @@ export function FactoryMailView({ active }: Props) {
+-                  <span className={styles.receivedBadge}>{ja ? '受信済み' : 'Received'}</span>
++                  <span className={styles.sourceBadge}>{detail.source.toUpperCase()}</span>
+@@ -290,2 +448 @@ export function FactoryMailView({ active }: Props) {
+-                  {detail.cc.length > 0 ? <div><dt>Cc</dt><dd>{detail.cc.join(', ')}</dd></div> : null}
+-                  <div><dt>{ja ? '受信日時' : 'Received'}</dt><dd>{formatDate(detail.receivedAt)}</dd></div>
++                  <div><dt>{ja ? '受信' : 'Received'}</dt><dd>{formatDate(detail.receivedAt)}</dd></div>
+@@ -294 +450,0 @@ export function FactoryMailView({ active }: Props) {
+-
+@@ -296 +451,0 @@ export function FactoryMailView({ active }: Props) {
+-
+@@ -298,2 +453,2 @@ export function FactoryMailView({ active }: Props) {
+-                <div className={styles.sectionHeader}>
+-                  <h3>{ja ? '添付ファイル' : 'Attachments'}</h3>
++                <div className={styles.paneHeader}>
++                  <span>{ja ? '添付' : 'Attachments'}</span>
+@@ -302,19 +457,17 @@ export function FactoryMailView({ active }: Props) {
+-                {detail.attachments.length > 0 ? (
+-                  <div className={styles.attachmentList}>
+-                    {detail.attachments.map((attachment) => (
+-                      <a
+-                        key={attachment.id}
+-                        className={styles.attachmentRow}
+-                        href={`/api/factory/mail/messages/${encodeURIComponent(detail.id)}/attachments/${encodeURIComponent(attachment.id)}`}
+-                        download={attachment.name}
+-                      >
+-                        <span className={styles.fileIcon}><Icon name="file-text" size={18} /></span>
+-                        <span className={styles.fileName}>
+-                          <strong>{attachment.name}</strong>
+-                          <span>{attachment.mimeType} · {formatBytes(attachment.size, language)}</span>
+-                        </span>
+-                        <Icon name="download" size={16} />
+-                      </a>
+-                    ))}
+-                  </div>
+-                ) : null}
++                <div className={styles.attachmentList}>
++                  {detail.attachments.map((attachment) => (
++                    <a
++                      key={attachment.id}
++                      className={styles.attachmentRow}
++                      href={`/api/factory/mail/messages/${encodeURIComponent(detail.id)}/attachments/${encodeURIComponent(attachment.id)}`}
++                      download={attachment.name}
++                    >
++                      <span className={styles.fileIcon}><Icon name="file-text" size={18} /></span>
++                      <span className={styles.fileName}>
++                        <strong>{attachment.name}</strong>
++                        <span>{attachment.mimeType} · {formatBytes(attachment.size, language)}</span>
++                      </span>
++                      <Icon name="download" size={16} />
++                    </a>
++                  ))}
++                </div>
+@@ -322 +474,0 @@ export function FactoryMailView({ active }: Props) {
+-
+@@ -327 +479 @@ export function FactoryMailView({ active }: Props) {
+-                  {ja ? '原文を保存' : 'Download source'}
++                  {ja ? '原文' : 'Source'}
+@@ -332 +484 @@ export function FactoryMailView({ active }: Props) {
+-            <div className={styles.detailState}>{ja ? 'メールを選択' : 'Select a message'}</div>
++            <div className={styles.paneState}>{ja ? 'メールを選択' : 'Select a message'}</div>
+@@ -334,0 +487,143 @@ export function FactoryMailView({ active }: Props) {
++
++        <aside className={styles.filingPane} aria-label={ja ? '整理先' : 'Filing'}>
++          <div className={styles.paneHeader}>
++            <span>{ja ? '整理先' : 'File to'}</span>
++            {routing?.case.status === 'promoted' ? (
++              <span className={styles.readyState}><Icon name="check" size={13} />{ja ? '完了' : 'Filed'}</span>
++            ) : null}
++          </div>
++          {routing && detail ? (
++            <div className={styles.filingBody}>
++              {routing.case.status === 'promoted' && routing.promotion ? (
++                <div className={styles.filedResult}>
++                  <span className={styles.filedIcon}><Icon name="folder-filled" size={22} /></span>
++                  <strong>{selectedClient?.displayName}</strong>
++                  <span>{availableProjects.find((project) => project.id === routing.case.projectId)?.name}</span>
++                  <code>{routing.promotion.canonicalPath}</code>
++                  <span className={styles.indexState}>
++                    <Icon name="check" size={13} />
++                    {routing.indexJob?.status === 'queued'
++                      ? (ja ? '証拠索引に登録済み' : 'Queued for evidence index')
++                      : (routing.indexJob?.status ?? (ja ? '索引待ち' : 'Index pending'))}
++                  </span>
++                </div>
++              ) : (
++                <>
++                  {routing.recommended ? (
++                    <div className={styles.matchResult}>
++                      <Icon name="sparkles" size={16} />
++                      <div>
++                        <strong>{ja ? '一致候補' : 'Matched evidence'}</strong>
++                        <span>{routing.recommended.evidence.slice(0, 2).join(' · ')}</span>
++                      </div>
++                    </div>
++                  ) : null}
++
++                  <label className={styles.field}>
++                    <span>{ja ? '取引先' : 'Client'}</span>
++                    <select
++                      value={selectedClientId}
++                      onChange={(event) => {
++                        setSelectedClientId(event.target.value);
++                        setSelectedProjectId('');
++                      }}
++                    >
++                      <option value="">{ja ? '選択' : 'Select'}</option>
++                      {clients.filter((client) => client.status === 'active').map((client) => (
++                        <option key={client.id} value={client.id}>{client.displayName}</option>
++                      ))}
++                    </select>
++                  </label>
++
++                  <label className={styles.field}>
++                    <span>{ja ? '案件' : 'Project'}</span>
++                    <select
++                      value={selectedProjectId}
++                      onChange={(event) => setSelectedProjectId(event.target.value)}
++                      disabled={!selectedClientId}
++                    >
++                      <option value="">{ja ? '選択' : 'Select'}</option>
++                      {availableProjects.map((project) => (
++                        <option key={project.id} value={project.id}>
++                          {project.code ? `${project.code} · ` : ''}{project.name}
++                        </option>
++                      ))}
++                    </select>
++                  </label>
++
++                  <div className={styles.createActions}>
++                    <button type="button" onClick={() => setCreateMode(createMode === 'client' ? null : 'client')}>
++                      <Icon name="plus" size={14} />{ja ? '取引先' : 'Client'}
++                    </button>
++                    <button type="button" disabled={!selectedClientId} onClick={() => setCreateMode(createMode === 'project' ? null : 'project')}>
++                      <Icon name="plus" size={14} />{ja ? '案件' : 'Project'}
++                    </button>
++                  </div>
++
++                  {createMode === 'client' ? (
++                    <div className={styles.createForm}>
++                      <label className={styles.field}>
++                        <span>{ja ? '取引先名' : 'Client name'}</span>
++                        <input value={clientName} onChange={(event) => setClientName(event.target.value)} maxLength={200} />
++                      </label>
++                      <label className={styles.field}>
++                        <span>{ja ? '送信元メール' : 'Sender email'}</span>
++                        <input value={clientEmail} onChange={(event) => setClientEmail(event.target.value)} maxLength={254} />
++                      </label>
++                      <button type="button" className={styles.compactPrimary} disabled={!clientName.trim() || working !== null} onClick={() => void createClient()}>
++                        {working === 'client' ? (ja ? '作成中' : 'Creating') : (ja ? '作成' : 'Create')}
++                      </button>
++                    </div>
++                  ) : null}
++
++                  {createMode === 'project' ? (
++                    <div className={styles.createForm}>
++                      <label className={styles.field}>
++                        <span>{ja ? '案件名' : 'Project name'}</span>
++                        <input value={projectName} onChange={(event) => setProjectName(event.target.value)} maxLength={200} />
++                      </label>
++                      <label className={styles.field}>
++                        <span>{ja ? '案件コード' : 'Project code'}</span>
++                        <input value={projectCode} onChange={(event) => setProjectCode(event.target.value)} maxLength={80} />
++                      </label>
++                      <button type="button" className={styles.compactPrimary} disabled={!projectName.trim() || working !== null} onClick={() => void createProject()}>
++                        {working === 'project' ? (ja ? '作成中' : 'Creating') : (ja ? '作成' : 'Create')}
++                      </button>
++                    </div>
++                  ) : null}
++
++                  <button
++                    type="button"
++                    className={styles.fileButton}
++                    disabled={!selectedClientId || !selectedProjectId || working !== null}
++                    onClick={() => void fileToProject()}
++                  >
++                    <Icon name={working === 'route' ? 'spinner' : 'folder'} size={17} />
++                    {working === 'route'
++                      ? (ja ? '整理中' : 'Filing')
++                      : (ja ? '案件へ整理' : 'File to project')}
++                  </button>
++                </>
++              )}
++
++              <div className={styles.treeSection}>
++                <span className={styles.treeTitle}>{ja ? '案件フォルダ' : 'Project folders'}</span>
++                <div className={styles.tree}>
++                  {clients.map((client) => (
++                    <div key={client.id} className={styles.treeClient}>
++                      <span><Icon name="folder-filled" size={15} />{client.displayName}</span>
++                      {client.projects.map((project) => (
++                        <span key={project.id} className={styles.treeProject} data-active={project.id === selectedProjectId ? 'true' : undefined}>
++                          <Icon name="folder" size={14} />{project.code || project.name}
++                        </span>
++                      ))}
++                    </div>
++                  ))}
++                  {clients.length === 0 ? <span className={styles.emptyTree}>{ja ? '未登録' : 'No folders'}</span> : null}
++                </div>
++              </div>
++            </div>
++          ) : (
++            <div className={styles.paneState}>{detailLoading ? (ja ? '判定中' : 'Matching') : (ja ? 'メールを選択' : 'Select a message')}</div>
++          )}
++        </aside>
+diff --git a/apps/web/tests/components/FactoryMailView.test.tsx b/apps/web/tests/components/FactoryMailView.test.tsx
+index 898ecd8..4435f3d 100644
+--- a/apps/web/tests/components/FactoryMailView.test.tsx
++++ b/apps/web/tests/components/FactoryMailView.test.tsx
+@@ -3 +3 @@
+-import { cleanup, render, screen, waitFor } from '@testing-library/react';
++import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+@@ -27 +27,20 @@ function installFetch(imapConfigured = true) {
+-  const fetchMock = vi.fn(async (input: string | URL | Request) => {
++  let caseVersion = 1;
++  let caseStatus: 'needs_routing_review' | 'assigned' | 'promoted' = 'needs_routing_review';
++  const client = {
++    id: `cli_${'1'.repeat(32)}`,
++    slug: 'example',
++    displayName: 'Example Manufacturing',
++    legalName: null,
++    status: 'active',
++    path: 'clients/example',
++    projects: [{
++      id: `prj_${'2'.repeat(32)}`,
++      clientId: `cli_${'1'.repeat(32)}`,
++      slug: 'j-204',
++      name: 'J-204 Plate',
++      code: 'J-204',
++      status: 'active',
++      path: 'projects/j-204',
++    }],
++  } as const;
++  const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+@@ -33,0 +53,2 @@ function installFetch(imapConfigured = true) {
++        needsRoutingCount: caseStatus === 'promoted' ? 0 : 1,
++        queuedIndexCount: caseStatus === 'promoted' ? 1 : 0,
+@@ -34,0 +56,2 @@ function installFetch(imapConfigured = true) {
++        gmailConfigured: false,
++        providerConfigured: imapConfigured,
+@@ -40 +63,54 @@ function installFetch(imapConfigured = true) {
+-      return Response.json({ messages: [summary] });
++      return Response.json({ messages: [{ ...summary, status: caseStatus === 'promoted' ? 'promoted' : 'new' }] });
++    }
++    if (url === '/api/factory/mail/catalog') {
++      return Response.json({ clients: [client] });
++    }
++    if (url === '/api/factory/mail/messages/message-1/routing') {
++      return Response.json({
++        case: {
++          id: `case_${'3'.repeat(32)}`,
++          messageId: 'message-1',
++          status: caseStatus,
++          clientId: caseStatus === 'needs_routing_review' ? null : client.id,
++          projectId: caseStatus === 'needs_routing_review' ? null : client.projects[0].id,
++          routeHash: 'route-hash',
++          version: caseVersion,
++          promotedAt: caseStatus === 'promoted' ? '2026-07-13T01:00:00Z' : null,
++        },
++        routeHash: 'route-hash',
++        candidates: [],
++        recommended: {
++          clientId: client.id,
++          clientName: client.displayName,
++          projectId: client.projects[0].id,
++          projectName: client.projects[0].name,
++          score: 290,
++          evidence: ['verified_email:design@example.jp', 'code:J-204'],
++        },
++        requiresHumanReview: true,
++        promotion: caseStatus === 'promoted'
++          ? { canonicalPath: 'workspace/clients/example/projects/j-204', manifestSha256: 'f'.repeat(64) }
++          : null,
++        indexJob: caseStatus === 'promoted' ? { id: 'index-1', status: 'queued' } : null,
++      });
++    }
++    if (url === '/api/factory/mail/messages/message-1/assignment' && init?.method === 'POST') {
++      caseStatus = 'assigned';
++      caseVersion += 1;
++      return Response.json({
++        case: {
++          id: `case_${'3'.repeat(32)}`,
++          messageId: 'message-1',
++          status: caseStatus,
++          clientId: client.id,
++          projectId: client.projects[0].id,
++          routeHash: 'route-hash',
++          version: caseVersion,
++          promotedAt: null,
++        },
++      });
++    }
++    if (url === '/api/factory/mail/messages/message-1/promotion' && init?.method === 'POST') {
++      caseStatus = 'promoted';
++      caseVersion += 1;
++      return Response.json({ case: { status: caseStatus, version: caseVersion } });
+@@ -60,2 +136,2 @@ function installFetch(imapConfigured = true) {
+-  }) as unknown as typeof fetch;
+-  vi.stubGlobal('fetch', fetchMock);
++  });
++  vi.stubGlobal('fetch', fetchMock as unknown as typeof fetch);
+@@ -79 +155 @@ describe('FactoryMailView', () => {
+-    expect(screen.getByRole('heading', { name: 'Inbox' })).toBeVisible();
++    expect(screen.getByRole('heading', { name: 'Factory Inbox' })).toBeVisible();
+@@ -89 +165 @@ describe('FactoryMailView', () => {
+-    expect(screen.getByRole('link', { name: 'Download source' })).toHaveAttribute(
++    expect(screen.getByRole('link', { name: 'Source' })).toHaveAttribute(
+@@ -103,2 +179,2 @@ describe('FactoryMailView', () => {
+-    expect(screen.getByRole('heading', { name: '受信トレイ' })).toBeVisible();
+-    expect(screen.getByText('インポートモード')).toBeVisible();
++    expect(screen.getByRole('heading', { name: 'ファクトリー受信箱' })).toBeVisible();
++    expect(screen.getByText('EML 取込')).toBeVisible();
+@@ -106,2 +182,19 @@ describe('FactoryMailView', () => {
+-    expect(screen.queryByRole('heading', { name: 'Inbox' })).not.toBeInTheDocument();
+-    expect(screen.getByRole('button', { name: '同期' })).toBeDisabled();
++    expect(screen.queryByRole('heading', { name: 'Factory Inbox' })).not.toBeInTheDocument();
++    expect(screen.getByRole('button', { name: '受信箱を同期' })).toBeDisabled();
++  });
++
++  it('files a deterministic match and surfaces the immutable project path', async () => {
++    const fetchMock = installFetch();
++    render(
++      <I18nProvider initial="en">
++        <FactoryMailView active />
++      </I18nProvider>,
++    );
++    await screen.findByText('Matched evidence');
++    fireEvent.click(screen.getByRole('button', { name: 'File to project' }));
++    expect(await screen.findByText('Queued for evidence index')).toBeVisible();
++    expect(screen.getByText('workspace/clients/example/projects/j-204')).toBeVisible();
++    const assignment = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/assignment'));
++    const promotion = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/promotion'));
++    expect(assignment).toBeTruthy();
++    expect(promotion).toBeTruthy();

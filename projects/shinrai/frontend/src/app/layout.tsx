@@ -20,9 +20,8 @@ export const metadata: Metadata = {
     icons: { icon: "/icon" },
 };
 
-// Default is 'light' — this is a light-first enterprise app (spec mandate).
-// Users who explicitly saved 'dark' in prefs get dark; system-preference is ignored.
-const themeBoot = `(function(){try{var scales=[0.875,1,1.125,1.25,1.5];var theme='light';var textScale=1;var s=localStorage.getItem('shinrai.prefs');if(s){var j=JSON.parse(s);theme=j.theme||'light';if(j.locale)document.documentElement.lang=j.locale;if(typeof j.textScale==='number')textScale=Math.max(0,Math.min(4,Math.round(j.textScale)));}document.documentElement.dataset.theme=theme;document.documentElement.style.setProperty('--text-scale',String(scales[textScale]||1));document.documentElement.dataset.textScale=String(textScale);}catch(e){document.documentElement.dataset.theme='light';document.documentElement.style.setProperty('--text-scale','1');}})();`;
+// Light-only — never dark or system/OS preference.
+const themeBoot = `(function(){try{var scales=[0.875,1,1.125,1.25,1.5];var textScale=1;var s=localStorage.getItem('shinrai.prefs');if(s){var j=JSON.parse(s);if(j.locale)document.documentElement.lang=j.locale;if(typeof j.textScale==='number')textScale=Math.max(0,Math.min(4,Math.round(j.textScale)));if(j.theme&&j.theme!=='light'){j.theme='light';localStorage.setItem('shinrai.prefs',JSON.stringify(j));}}document.documentElement.dataset.theme='light';document.documentElement.style.colorScheme='light';document.documentElement.style.setProperty('--text-scale',String(scales[textScale]||1));document.documentElement.dataset.textScale=String(textScale);}catch(e){document.documentElement.dataset.theme='light';document.documentElement.style.colorScheme='light';document.documentElement.style.setProperty('--text-scale','1');}})();`;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
     return (
@@ -30,7 +29,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         // refs AT THE DECLARING ELEMENT — :root tokens composing
         // var(--font-fraunces) need the hashed vars ON :root (live-debugged
         // 2026-06-11; on <body> they computed to guaranteed-invalid → empty).
-        <html lang="en" className={`${inter.variable} ${ibmPlexSans.variable}`} suppressHydrationWarning>
+        <html lang="en" data-theme="light" className={`${inter.variable} ${ibmPlexSans.variable}`} suppressHydrationWarning>
             <head>
                 <script dangerouslySetInnerHTML={{ __html: themeBoot }} />
             </head>

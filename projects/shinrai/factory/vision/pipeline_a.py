@@ -11,7 +11,6 @@ from typing import Any
 
 from dispatch import DispatchResult, InputKind, classify_input
 from engineering_parser import DrawingParseResult, parse_drawing_pages
-from engineering_parser.ir_from_cv import build_cv_ir, corroborates
 from factory_kernel.cad_j_repair import repair_ir_from_verify
 from factory_kernel.constraint_graph import build_constraint_graph
 from factory_kernel.cad_workspace import build_cad_workspace
@@ -23,11 +22,6 @@ from factory_kernel.verify import verify_sketch_ir
 
 PIPELINE_MODE = os.environ.get("FACTORY_PIPELINE_MODE", "pipeline_a").strip().lower()
 MIN_CONF = float(os.environ.get("FACTORY_PIPELINE_A_MIN_CONF", "0.72"))
-# A CV-shaped part is a PROPOSAL. Capping its confidence below MIN_CONF guarantees
-# it can never satisfy the VLM-skip gate on its own, so the model still reviews it
-# and `verify` + the honesty scorer still adjudicate. This is the structural reason
-# the lane cannot introduce a false-ready result.
-CV_FALLBACK_CONF = float(os.environ.get("FACTORY_CV_FALLBACK_CONF", "0.45"))
 CAD_J_REPAIR = os.environ.get("FACTORY_CAD_J_REPAIR", "1").strip().lower() not in ("0", "off", "false")
 
 
@@ -38,64 +32,6 @@ class PipelineAResult:
     dispatch: DispatchResult | None
     parse: DrawingParseResult | None
     skipped_vlm: bool = False
-
-
-def _cv_observability(parse: DrawingParseResult) -> dict[str, Any]:
-    """Always surface what the raster lane saw, even when it produced no IR.
-
-    Without this the lane is unmeasurable: a run can show zero CV metadata either
-    because the detector found nothing OR because control never reached it, and
-    those demand opposite fixes. Recording it unconditionally distinguishes them.
-    """
-    geom = getattr(parse, "cv_geometry", None)
-    if geom is None:
-        return {"cv_geometry_available": False}
-    try:
-        return geom.to_metadata()
-    except Exception:  # noqa: BLE001 — observability must never break the pipeline
-        return {"cv_geometry_available": False}
-
-
-def _cv_fallback_ir(
-    parse: DrawingParseResult, graph: Any, ocr_text: str
-) -> dict[str, Any] | None:
-    """Build an IR from the raster when OCR alone could not.
-
-    Numbers still come from OCR wherever OCR managed to read any: a single linear
-    dimension is enough to scale the whole part, because the aspect ratio is
-    measured from the pixels. With none, ``build_cv_ir`` returns a
-    ``dimension_reference_required`` clarify — which tells an operator what was
-    seen and what is missing, instead of the bare ``no_entities`` dead end.
-    """
-    geom = getattr(parse, "cv_geometry", None)
-    if geom is None or not getattr(geom, "available", False) or geom.outline is None:
-        return None
-
-    linears = [v for v in (graph.linear_values() or []) if v and v > 0]
-    thickness = graph.thickness()
-    if thickness is not None:
-        linears = [v for v in linears if abs(v - float(thickness)) > 0.01]
-    # One reference is enough — the second extent follows from the measured aspect.
-    width_mm = max(linears) if linears else None
-
-    expected_holes = getattr(graph, "expected_hole_count", None)
-    aspect_mm = None
-    if len(linears) >= 2:
-        hi, lo = max(linears), min(linears)
-        aspect_mm = (hi / lo) if lo > 0 else None
-
-    ir = build_cv_ir(
-        geom,
-        width_mm=width_mm,
-        thickness_mm=thickness,
-        corroborated=corroborates(geom, ocr_hole_count=expected_holes, aspect_mm=aspect_mm),
-    )
-    if ir is None:
-        return None
-    meta = ir.setdefault("metadata", {})
-    meta["pipeline_a"] = True
-    meta["pipeline_a_cv_fallback"] = True
-    return ir
 
 
 def pipeline_mode() -> str:
@@ -178,21 +114,6 @@ async def run_pipeline_a(
         confidence=graph.confidence,
     )
     if not workspace.task_understood:
-        # This is the DOMINANT dead end on real scans (source_pages_unread fires on
-        # a third of the corpus), so the raster lane has to be offered here too —
-        # not only on the ir_from_constraints path below. Measured: with the
-        # fallback wired only into the lower branch it never executed once across
-        # 68 drawings, because control never reached it.
-        cv_ir = _cv_fallback_ir(parse, graph, ocr_text)
-        if cv_ir is not None:
-            cv_ir["clarify"] = (cv_ir.get("clarify") or []) + workspace.clarify_items()
-            cv_ir["metadata"]["cad_workspace"] = workspace.model_dump()
-            return PipelineAResult(
-                validation=parse_sketch_ir(cv_ir),
-                confidence=min(workspace.confidence, CV_FALLBACK_CONF),
-                dispatch=dispatch,
-                parse=parse,
-            )
         return PipelineAResult(
             validation=parse_sketch_ir(
                 {
@@ -200,11 +121,7 @@ async def run_pipeline_a(
                     "view": "unknown",
                     "entities": [],
                     "clarify": workspace.clarify_items(),
-                    "metadata": {
-                        "pipeline_a": True,
-                        "cad_workspace": workspace.model_dump(),
-                        **_cv_observability(parse),
-                    },
+                    "metadata": {"pipeline_a": True, "cad_workspace": workspace.model_dump()},
                 }
             ),
             confidence=workspace.confidence,
@@ -213,30 +130,8 @@ async def run_pipeline_a(
         )
     ir_dict, conf = ir_from_constraints(graph, ocr_text)
     if ir_dict is None:
-        # OCR could not carry a part on its own. Before giving up, ask the
-        # deterministic raster lane whether it can SEE one: measured on the
-        # customer corpus, empty OCR text meant zero entities in 28 of 28 cases,
-        # purely because nothing converted pixels into shape. CV supplies the
-        # shape; any millimetre still has to come from OCR or the operator, so a
-        # scale-less result becomes an actionable clarify rather than a guess.
-        cv_ir = _cv_fallback_ir(parse, graph, ocr_text)
-        if cv_ir is not None:
-            validation = parse_sketch_ir(cv_ir)
-            return PipelineAResult(
-                validation=validation,
-                confidence=min(conf, CV_FALLBACK_CONF),
-                dispatch=dispatch,
-                parse=parse,
-            )
-        cv_seen = _cv_observability(parse)
         return PipelineAResult(
-            validation=ValidationResult(
-                ok=False,
-                # Carry CV observability in the error string: ValidationResult has
-                # no metadata field and widening a core contract for diagnostics
-                # is not worth it.
-                errors=["pipeline_a_no_ir", f"cv_seen={cv_seen.get('cv_outline_found')}"],
-            ),
+            validation=ValidationResult(ok=False, errors=["pipeline_a_no_ir"]),
             confidence=conf,
             dispatch=dispatch,
             parse=parse,

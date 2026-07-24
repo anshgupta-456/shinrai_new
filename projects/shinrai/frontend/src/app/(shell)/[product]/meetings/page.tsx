@@ -9,6 +9,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AssistantDock } from "@/components/dock/AssistantDock";
+import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { MeetingsView } from "@/components/meetings/MeetingsView";
 import { FeatureUnavailablePage } from "@/components/ui/FeatureUnavailablePage";
 import { LoadingPane } from "@/components/ui/Skeleton";
@@ -83,18 +84,10 @@ export default function MeetingsPage() {
     if (connected === null) return <LoadingPane label={messages.meetings} />;
 
     return (
-        <div className="relative h-full overflow-y-auto overflow-x-hidden bg-[#f6f8fc] text-slate-800">
-            <div
-                className="pointer-events-none fixed inset-0 bg-cover bg-center bg-no-repeat opacity-[0.14]"
-                style={{ backgroundImage: "url(/bg-japan.jpg)" }}
-                aria-hidden
-            />
-            <div
-                className="pointer-events-none fixed inset-0 bg-gradient-to-b from-white/50 via-white/30 to-[#f6f8fc]/90"
-                aria-hidden
-            />
+        <div className="relative h-full overflow-y-auto overflow-x-hidden text-slate-800">
+            <PageJapanBackdrop />
 
-            <div className="relative mx-auto w-full max-w-[1440px] px-4 pb-12 pt-4 md:px-6 md:pt-5">
+            <div className="relative z-[1] mx-auto w-full max-w-[1440px] px-4 pb-12 pt-4 md:px-6 md:pt-5">
                 <MeetingsView
                     calendarConnected={connected}
                     pendingMinutesCount={pendingMinutes}

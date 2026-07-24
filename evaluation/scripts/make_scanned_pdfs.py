@@ -12,10 +12,11 @@ density gate (< ~50 chars/page of extractable text) routes them through OCR
 path end-to-end (OCR -> chunk -> embed -> retrieve -> answer).
 
 Two sources (config: datasets.scanned_docs.source):
-  * synthetic  — render public-domain text (Project Gutenberg, downloaded once
-                 and cached; fail-soft to bundled sample text) into image pages,
-                 with an embedded matplotlib figure on some pages. Reproducible,
-                 offline after first fetch, and guaranteed image-only.
+  * synthetic  — image-only multi-page PDFs that force OCR. Style controlled by
+                 datasets.scanned_docs.synthetic_style:
+                   corporate_report — sales/finance reports with tables, charts,
+                                      KPI blocks, and narrative (default).
+                   gutenberg        — legacy plain-text book pages + occasional chart.
   * custom     — REAL scanned PDFs the user drops into
                  datasets_fb/scanned_docs/source/. Born-digital PDFs are
                  rasterized to image-only (needs pypdfium2); already-scanned PDFs
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import argparse
 import io
+import random
 import re
 import sys
 import textwrap
@@ -137,6 +139,408 @@ def _figure_png(seed: int) -> bytes | None:
         return buf.getvalue()
     except Exception:  # noqa: BLE001
         return None
+
+
+# ───────────────────── corporate / finance report corpus ─────────────────────
+_COMPANIES = (
+    "Northwind Trading Co.", "Contoso Manufacturing Ltd.", "Fabrikam Industries Inc.",
+    "Adventure Works Global", "Tailspin Toys Corporation", "Wide World Importers",
+    "Litware Inc.", "Proseware Systems", "Margie's Travel Group", "Blue Yonder Airlines",
+    "Fourth Coffee Roasters", "Southridge Video", "Relecloud Holdings", "Alpine Ski House",
+    "Trey Research", "Woodgrove Bank", "Humongous Insurance", "VanArsdel Ltd.",
+    "Graphic Design Institute", "The Phone Company",
+)
+_REPORT_KINDS = (
+    "Quarterly Sales Report", "Annual Financial Statement", "Operations Review",
+    "Investor Relations Pack", "Management Discussion & Analysis", "Segment Performance Review",
+)
+
+
+def _corp_rng(doc_idx: int) -> random.Random:
+    return random.Random(1899 + doc_idx * 7919)
+
+
+def _fmt_millions(n: float) -> str:
+    return f"{n:,.1f}"
+
+
+def _fmt_pct(n: float) -> str:
+    return f"{n:.1f}%"
+
+
+def _chart_png(kind: str, seed: int, title: str, labels: list[str] | None = None) -> bytes | None:
+    """Bar, line, or pie chart as PNG bytes for report pages."""
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+
+        rng = random.Random(seed)
+        n = len(labels) if labels else 6
+        labels = labels or [f"Q{i + 1}" for i in range(n)]
+        values = [rng.randint(45, 120) + i * 7 for i in range(n)]
+        colors = ["#1f4e79", "#2e75b6", "#5b9bd5", "#ed7d31", "#70ad47", "#ffc000"][:n]
+
+        if kind == "line":
+            fig, ax = plt.subplots(figsize=(5.6, 2.8), dpi=150)
+            ax.plot(labels, values, marker="o", color="#1f4e79", linewidth=2)
+            ax.fill_between(range(n), values, alpha=0.12, color="#2e75b6")
+        elif kind == "pie":
+            fig, ax = plt.subplots(figsize=(3.8, 3.8), dpi=150)
+            ax.pie(values, labels=labels, autopct="%1.0f%%", colors=colors, textprops={"fontsize": 7})
+        else:
+            fig, ax = plt.subplots(figsize=(5.6, 2.8), dpi=150)
+            ax.bar(labels, values, color=colors)
+        ax.set_title(title, fontsize=9, pad=8)
+        ax.tick_params(labelsize=7)
+        if kind != "pie":
+            ax.grid(axis="y", alpha=0.25)
+        buf = io.BytesIO()
+        fig.tight_layout()
+        fig.savefig(buf, format="png")
+        plt.close(fig)
+        return buf.getvalue()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _page_canvas(dpi: int) -> tuple["Image.Image", ImageDraw.ImageDraw, int, int, int]:
+    w = int(8.27 * dpi)
+    h = int(11.69 * dpi)
+    margin = int(0.75 * dpi)
+    img = Image.new("RGB", (w, h), "white")
+    return img, ImageDraw.Draw(img), w, h, margin
+
+
+def _footer(d: Any, page_no: int, total: int, company: str, dpi: int, w: int, h: int, margin: int) -> None:
+    small = _font(int(dpi * 0.09))
+    d.line([(margin, h - margin), (w - margin, h - margin)], fill="#888888", width=1)
+    d.text((margin, h - int(margin * 0.85)), company, fill="#555555", font=small)
+    d.text((w - margin - int(dpi * 1.4), h - int(margin * 0.85)), f"Page {page_no} of {total}", fill="#555555", font=small)
+
+
+def _draw_table(
+    d: Any,
+    x: int,
+    y: int,
+    col_widths: list[int],
+    rows: list[list[str]],
+    dpi: int,
+    header: bool = True,
+) -> int:
+    """Draw a grid table; return y after the table."""
+    cell_font = _font(int(dpi * 0.11))
+    head_font = _font(int(dpi * 0.115))
+    row_h = int(dpi * 0.28)
+    total_w = sum(col_widths)
+    cy = y
+    for r_idx, row in enumerate(rows):
+        cx = x
+        is_head = header and r_idx == 0
+        font = head_font if is_head else cell_font
+        fill_bg = "#d9e2f3" if is_head else "white"
+        d.rectangle([x, cy, x + total_w, cy + row_h], outline="#404040", fill=fill_bg)
+        for col_idx, (cell, cw) in enumerate(zip(row, col_widths)):
+            text = str(cell)[:48]
+            d.text((cx + int(dpi * 0.06), cy + int(dpi * 0.05)), text, fill="black", font=font)
+            if col_idx < len(col_widths) - 1:
+                d.line([(cx + cw, cy), (cx + cw, cy + row_h)], fill="#404040")
+            cx += cw
+        cy += row_h
+    return cy
+
+
+def _draw_paragraphs(
+    d: Any,
+    x: int,
+    y: int,
+    width: int,
+    paragraphs: list[str],
+    dpi: int,
+    max_y: int,
+) -> int:
+    body = _font(int(dpi * 0.12))
+    line_h = int(dpi * 0.20)
+    cols = max(30, width // int(dpi * 0.11))
+    cy = y
+    for para in paragraphs:
+        for line in textwrap.wrap(para, cols):
+            if cy + line_h > max_y:
+                return cy
+            d.text((x, cy), line, fill="black", font=body)
+            cy += line_h
+        cy += int(dpi * 0.08)
+    return cy
+
+
+def _paste_chart(img: "Image.Image", png: bytes | None, x: int, y: int, max_w: int) -> int:
+    if not png:
+        return y
+    try:
+        fig = Image.open(io.BytesIO(png)).convert("RGB")
+        ratio = max_w / fig.width
+        nh = int(fig.height * ratio)
+        fig = fig.resize((max_w, nh), Image.Resampling.LANCZOS)
+        img.paste(fig, (x, y))
+        return y + nh
+    except Exception:  # noqa: BLE001
+        return y
+
+
+def _corp_financials(rng: random.Random) -> dict[str, float]:
+    revenue = rng.uniform(820, 4200)
+    cogs = revenue * rng.uniform(0.52, 0.68)
+    gross = revenue - cogs
+    opex = gross * rng.uniform(0.35, 0.55)
+    ebitda = gross - opex
+    net = ebitda * rng.uniform(0.62, 0.78)
+    return {
+        "revenue": revenue, "cogs": cogs, "gross": gross, "opex": opex,
+        "ebitda": ebitda, "net": net,
+        "margin": 100 * gross / revenue,
+        "headcount": rng.randint(420, 8900),
+        "capex": rng.uniform(40, 380),
+    }
+
+
+def _corp_page_cover(company: str, report_kind: str, fy: int, quarter: str, dpi: int, page_no: int, total: int) -> "Image.Image":
+    img, d, w, h, margin = _page_canvas(dpi)
+    title_font = _font(int(dpi * 0.32))
+    sub_font = _font(int(dpi * 0.16))
+    meta_font = _font(int(dpi * 0.12))
+    d.rectangle([margin, margin, w - margin, h - margin], outline="#1f4e79", width=3)
+    d.text((margin + int(dpi * 0.3), int(h * 0.28)), company, fill="#1f4e79", font=title_font)
+    d.text((margin + int(dpi * 0.3), int(h * 0.38)), report_kind, fill="black", font=sub_font)
+    d.text((margin + int(dpi * 0.3), int(h * 0.46)), f"Fiscal Year {fy} · {quarter}", fill="#333333", font=meta_font)
+    d.text((margin + int(dpi * 0.3), int(h * 0.54)), "CONFIDENTIAL — INTERNAL DISTRIBUTION ONLY", fill="#a00000", font=meta_font)
+    d.text((margin + int(dpi * 0.3), int(h * 0.62)), "Prepared by Corporate Finance · Scanned archive copy", fill="#555555", font=_font(int(dpi * 0.10)))
+    _footer(d, page_no, total, company, dpi, w, h, margin)
+    return img
+
+
+def _corp_page_toc(company: str, sections: list[str], dpi: int, page_no: int, total: int) -> "Image.Image":
+    img, d, w, h, margin = _page_canvas(dpi)
+    d.text((margin, margin), "Table of Contents", fill="#1f4e79", font=_font(int(dpi * 0.20)))
+    y = margin + int(dpi * 0.35)
+    body = _font(int(dpi * 0.12))
+    for i, sec in enumerate(sections, 1):
+        d.text((margin, y), f"{i}. {sec}", fill="black", font=body)
+        d.line([(margin + int(dpi * 0.4), y + int(dpi * 0.18)), (w - margin, y + int(dpi * 0.18))], fill="#cccccc")
+        d.text((w - margin - int(dpi * 0.35), y), str(i + 1), fill="#333333", font=body)
+        y += int(dpi * 0.28)
+    _footer(d, page_no, total, company, dpi, w, h, margin)
+    return img
+
+
+def _corp_report_pages(doc_idx: int, pages: int, dpi: int) -> list["Image.Image"]:
+    """Build one multi-page corporate/finance report (image-only pages)."""
+    rng = _corp_rng(doc_idx)
+    company = _COMPANIES[doc_idx % len(_COMPANIES)]
+    report_kind = _REPORT_KINDS[doc_idx % len(_REPORT_KINDS)]
+    fy = 2022 + (doc_idx % 4)
+    quarter = ("Q1", "Q2", "Q3", "Q4")[doc_idx % 4]
+    fin = _corp_financials(rng)
+    seed_base = doc_idx * 1000
+
+    sections = [
+        "Executive Summary", "Financial Highlights", "Revenue Analysis",
+        "Sales by Region", "Product Segment Performance", "Operating Expenses",
+        "Balance Sheet Summary", "Cash Flow Statement", "Capital Expenditure",
+        "Customer & Pipeline Metrics", "Risk Factors", "Management Commentary",
+        "Notes to Statements", "Segment Reporting", "Appendix",
+    ]
+
+    out: list[Image.Image] = []
+    # Page 1 — cover
+    out.append(_corp_page_cover(company, report_kind, fy, quarter, dpi, 1, pages))
+
+    # Page 2 — TOC
+    if pages > 1:
+        out.append(_corp_page_toc(company, sections[: min(12, pages - 2)], dpi, 2, pages))
+
+    page_no = len(out) + 1
+    regions = ["Americas", "EMEA", "APAC", "Japan"]
+    products = ["Enterprise", "Mid-Market", "Public Sector", "Partner"]
+
+    while page_no <= pages:
+        img, d, w, h, margin = _page_canvas(dpi)
+        head = _font(int(dpi * 0.17))
+        sub = _font(int(dpi * 0.13))
+        content_w = w - 2 * margin
+        y = margin
+        slot = (page_no - 3) % 10  # rotate layouts after cover+toc
+
+        if slot == 0:
+            d.text((margin, y), "Executive Summary", fill="#1f4e79", font=head)
+            y += int(dpi * 0.28)
+            paras = [
+                f"{company} reported consolidated revenue of {_fmt_millions(fin['revenue'])} million "
+                f"for {quarter} FY{fy}, representing year-over-year growth driven by enterprise renewals "
+                f"and expansion in APAC.",
+                f"Gross margin improved to {_fmt_pct(fin['margin'])} while operating expenses remained "
+                f"disciplined. Net income reached {_fmt_millions(fin['net'])} million.",
+                f"Headcount stood at {fin['headcount']:,} employees across four regional hubs. "
+                "Management reaffirmed full-year guidance and highlighted supply-chain normalization.",
+            ]
+            y = _draw_paragraphs(d, margin, y, content_w, paras, dpi, h - margin - int(dpi * 0.5))
+
+        elif slot == 1:
+            d.text((margin, y), "Financial Highlights (USD millions)", fill="#1f4e79", font=head)
+            y += int(dpi * 0.30)
+            cw = [int(content_w * 0.45), int(content_w * 0.27), int(content_w * 0.28)]
+            rows = [
+                ["Line Item", f"{quarter} FY{fy}", "Prior Year"],
+                ["Net Revenue", _fmt_millions(fin["revenue"]), _fmt_millions(fin["revenue"] * 0.91)],
+                ["Cost of Revenue", _fmt_millions(fin["cogs"]), _fmt_millions(fin["cogs"] * 0.93)],
+                ["Gross Profit", _fmt_millions(fin["gross"]), _fmt_millions(fin["gross"] * 0.89)],
+                ["Operating Expenses", _fmt_millions(fin["opex"]), _fmt_millions(fin["opex"] * 0.95)],
+                ["EBITDA", _fmt_millions(fin["ebitda"]), _fmt_millions(fin["ebitda"] * 0.88)],
+                ["Net Income", _fmt_millions(fin["net"]), _fmt_millions(fin["net"] * 0.86)],
+            ]
+            y = _draw_table(d, margin, y, cw, rows, dpi) + int(dpi * 0.15)
+            d.text((margin, y), "Note: Figures are unaudited management estimates.", fill="#555555", font=_font(int(dpi * 0.09)))
+
+        elif slot == 2:
+            d.text((margin, y), "Quarterly Revenue Trend", fill="#1f4e79", font=head)
+            y += int(dpi * 0.25)
+            png = _chart_png("bar", seed_base + page_no, f"Revenue by Quarter — {company}")
+            y = _paste_chart(img, png, margin, y, content_w) + int(dpi * 0.12)
+            d.text((margin, y), "Figure 1: Consolidated revenue shows seasonal uplift in Q4.", fill="#333333", font=sub)
+
+        elif slot == 3:
+            d.text((margin, y), "Sales by Region", fill="#1f4e79", font=head)
+            y += int(dpi * 0.28)
+            cw = [int(content_w * 0.28), int(content_w * 0.24), int(content_w * 0.24), int(content_w * 0.24)]
+            rows = [["Region", "Revenue", "YoY %", "Share"]]
+            shares = [rng.uniform(18, 35) for _ in regions]
+            total_share = sum(shares)
+            for reg, sh in zip(regions, shares):
+                rev = fin["revenue"] * sh / total_share
+                rows.append([reg, _fmt_millions(rev), _fmt_pct(rng.uniform(-2, 14)), _fmt_pct(100 * sh / total_share)])
+            _draw_table(d, margin, y, cw, rows, dpi)
+
+        elif slot == 4:
+            d.text((margin, y), "Revenue Mix by Segment", fill="#1f4e79", font=head)
+            y += int(dpi * 0.22)
+            left_w = int(content_w * 0.48)
+            png = _chart_png("pie", seed_base + page_no, "Segment Mix", products)
+            _paste_chart(img, png, margin, y, left_w)
+            rx = margin + left_w + int(dpi * 0.2)
+            paras = [
+                "Enterprise remained the largest segment despite elongated sales cycles.",
+                "Public Sector bookings recovered after budget releases in EMEA.",
+            ]
+            _draw_paragraphs(d, rx, y, content_w - left_w - int(dpi * 0.2), paras, dpi, h - margin)
+
+        elif slot == 5:
+            d.text((margin, y), "Product Line Performance", fill="#1f4e79", font=head)
+            y += int(dpi * 0.28)
+            cw = [int(content_w * 0.34), int(content_w * 0.22), int(content_w * 0.22), int(content_w * 0.22)]
+            rows = [["Product Line", "Units", "Revenue", "GM%"]]
+            for prod in products:
+                rows.append([
+                    prod,
+                    f"{rng.randint(1200, 9800):,}",
+                    _fmt_millions(rng.uniform(40, fin["revenue"] * 0.35)),
+                    _fmt_pct(rng.uniform(28, 62)),
+                ])
+            _draw_table(d, margin, y, cw, rows, dpi)
+
+        elif slot == 6:
+            d.text((margin, y), "Operating Expense Detail", fill="#1f4e79", font=head)
+            y += int(dpi * 0.28)
+            cw = [int(content_w * 0.5), int(content_w * 0.25), int(content_w * 0.25)]
+            rows = [
+                ["Category", f"{quarter} FY{fy}", "% of Revenue"],
+                ["Sales & Marketing", _fmt_millions(fin["opex"] * 0.38), _fmt_pct(100 * fin["opex"] * 0.38 / fin["revenue"])],
+                ["Research & Development", _fmt_millions(fin["opex"] * 0.27), _fmt_pct(100 * fin["opex"] * 0.27 / fin["revenue"])],
+                ["General & Administrative", _fmt_millions(fin["opex"] * 0.35), _fmt_pct(100 * fin["opex"] * 0.35 / fin["revenue"])],
+                ["Total OpEx", _fmt_millions(fin["opex"]), _fmt_pct(100 * fin["opex"] / fin["revenue"])],
+            ]
+            y = _draw_table(d, margin, y, cw, rows, dpi) + int(dpi * 0.2)
+            png = _chart_png("line", seed_base + page_no, "OpEx Trend (indexed)")
+            _paste_chart(img, png, margin, y, content_w)
+
+        elif slot == 7:
+            d.text((margin, y), "Balance Sheet Summary", fill="#1f4e79", font=head)
+            y += int(dpi * 0.28)
+            assets = fin["revenue"] * rng.uniform(1.8, 2.6)
+            cw = [int(content_w * 0.55), int(content_w * 0.45)]
+            rows = [
+                ["Assets", "USD millions"],
+                ["Cash & Equivalents", _fmt_millions(assets * 0.18)],
+                ["Accounts Receivable", _fmt_millions(assets * 0.22)],
+                ["Inventory", _fmt_millions(assets * 0.14)],
+                ["PP&E, net", _fmt_millions(assets * 0.31)],
+                ["Total Assets", _fmt_millions(assets)],
+                ["Liabilities & Equity", ""],
+                ["Accounts Payable", _fmt_millions(assets * 0.12)],
+                ["Long-term Debt", _fmt_millions(assets * 0.28)],
+                ["Total Equity", _fmt_millions(assets * 0.42)],
+            ]
+            _draw_table(d, margin, y, cw, rows, dpi)
+
+        elif slot == 8:
+            d.text((margin, y), "Cash Flow Statement", fill="#1f4e79", font=head)
+            y += int(dpi * 0.28)
+            cw = [int(content_w * 0.55), int(content_w * 0.45)]
+            cfo = fin["net"] * rng.uniform(1.1, 1.4)
+            cfi = -fin["capex"]
+            cff = -fin["net"] * rng.uniform(0.2, 0.5)
+            rows = [
+                ["Activity", "USD millions"],
+                ["Cash from Operations", _fmt_millions(cfo)],
+                ["Capital Expenditures", _fmt_millions(cfi)],
+                ["Investing Cash Flow", _fmt_millions(cfi + rng.uniform(-20, 20))],
+                ["Financing Cash Flow", _fmt_millions(cff)],
+                ["Net Change in Cash", _fmt_millions(cfo + cfi + cff)],
+            ]
+            y = _draw_table(d, margin, y, cw, rows, dpi) + int(dpi * 0.15)
+            paras = [f"Capex for the quarter totaled {_fmt_millions(fin['capex'])} million, primarily datacenter and automation."]
+            _draw_paragraphs(d, margin, y, content_w, paras, dpi, h - margin)
+
+        else:
+            d.text((margin, y), "Management Commentary & Risk Factors", fill="#1f4e79", font=head)
+            y += int(dpi * 0.28)
+            paras = [
+                "Foreign exchange volatility may affect reported results in Japan and EMEA.",
+                f"The sales organization added {rng.randint(12, 85)} quota-carrying reps in {quarter}.",
+                "Customer concentration risk: top-10 accounts represent "
+                f"{_fmt_pct(rng.uniform(22, 38))} of trailing-twelve-month revenue.",
+                "Management continues to invest in on-prem document automation and enterprise AI workloads.",
+            ]
+            y = _draw_paragraphs(d, margin, y, content_w, paras, dpi, h - margin - int(dpi * 2.8))
+            png = _chart_png("bar", seed_base + page_no, "Pipeline Coverage (x quota)", ["Q+1", "Q+2", "Q+3", "Q+4"])
+            _paste_chart(img, png, margin, min(y + int(dpi * 0.15), h - margin - int(dpi * 2.5)), content_w)
+
+        _footer(d, page_no, pages, company, dpi, w, h, margin)
+        out.append(img)
+        page_no += 1
+
+    return out[:pages]
+
+
+def _build_corporate_reports(cfg: Config, docs_dir: Path, force: bool, log) -> int:
+    n_docs = int(cfg.get("datasets.scanned_docs.n_documents", 6))
+    pages = int(cfg.get("datasets.scanned_docs.pages_per_doc", 24))
+    dpi = int(cfg.get("datasets.scanned_docs.dpi", 150))
+    built = 0
+    for d_idx in range(n_docs):
+        doc_id = f"corp_report_{d_idx + 1:03d}"
+        out_pdf = docs_dir / f"{doc_id}.pdf"
+        if out_pdf.exists() and not force:
+            log.info("  ✓ %s exists (use --force to rebuild)", doc_id)
+            built += 1
+            continue
+        page_imgs = _corp_report_pages(d_idx, pages, dpi)
+        out_pdf.parent.mkdir(parents=True, exist_ok=True)
+        page_imgs[0].save(
+            out_pdf, save_all=True, append_images=page_imgs[1:], resolution=float(dpi)
+        )
+        log.info("  built %s — %d-page finance/sales report (%.1f MB)", doc_id, pages, out_pdf.stat().st_size / 1e6)
+        built += 1
+    return built
 
 
 # ─────────────────────────── page rendering ─────────────────────────────────
@@ -293,8 +697,10 @@ def main() -> int:
     log.info("building scanned corpus (source=%s) → %s", source, docs_dir)
     if source == "custom":
         n = _build_custom(cfg, docs_dir, args.force, log)
-    else:
+    elif str(cfg.get("datasets.scanned_docs.synthetic_style", "corporate_report")).lower() == "gutenberg":
         n = _build_synthetic(cfg, docs_dir, args.force, log)
+    else:
+        n = _build_corporate_reports(cfg, docs_dir, args.force, log)
     log.info("scanned corpus ready: %d document(s) in %s", n, docs_dir)
     if n == 0:
         log.error("no documents produced — check the source configuration")

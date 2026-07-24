@@ -20,6 +20,7 @@ import { CorporateFilesKB } from "@/components/files/CorporateFilesKB";
 import { FilesView, FILES_INTERNAL_KINDS } from "@/components/files/FilesView";
 import { FileViewer, displayName } from "@/components/files/FileViewer";
 import { PageHeader } from "@/components/shell/PageHeader";
+import { PageJapanBackdrop } from "@/components/shell/ShellPageBackdrop";
 import { useApp } from "@/lib/app-context";
 import { listFiles, type FileRow } from "@/lib/coreClient";
 import { productPath } from "@/lib/product-routes";
@@ -29,8 +30,6 @@ import {
     Search, Sparkles, FolderOpen, ArrowUpRight, Clock, ShieldCheck,
     Quote, FileText, FileSpreadsheet, FileType2, Image as ImageIcon, Table,
 } from "lucide-react";
-
-const BG = "/bg-japan.jpg";
 
 export default function FilesPage() {
     return (
@@ -192,27 +191,22 @@ function FilesPageInner() {
         );
     }
 
-    /* ── Corporate = premium Knowledge Base — one page scroll, drawer preview ── */
+    /* ── Corporate Knowledge Base — single page scroll + in-page preview drawer ── */
     if (product === "corporate") {
         return (
-            <div className="kb-page relative h-full overflow-y-auto overflow-x-hidden bg-[#f6f8fc] text-slate-800">
-                <div className="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat opacity-[0.18]" style={{ backgroundImage: `url(${BG})` }} aria-hidden />
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/60 via-white/40 to-white" aria-hidden />
-                <div className="pointer-events-none absolute -top-40 -left-32 h-96 w-96 rounded-full bg-sky-200/40 blur-3xl" aria-hidden />
-                <div className="pointer-events-none absolute top-1/3 -right-40 h-96 w-96 rounded-full bg-rose-200/30 blur-3xl" aria-hidden />
-                <div className="relative mx-auto w-full max-w-[1600px] px-4 pb-12 pt-5 sm:px-6 lg:px-10">
+            <div className="kb-page relative h-full overflow-y-auto text-slate-800">
+                <PageJapanBackdrop />
+                <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
                     <CorporateFilesKB initialFileId={fileParam} />
                 </div>
                 <AssistantDock
                     page="files"
                     context={
-                        fileCount > 0 ? `${fileCount} company files indexed and searchable.` : null
+                        fileParam
+                            ? `Browsing files (deep-link ${fileParam})`
+                            : "Corporate knowledge base — upload, search, and cite documents."
                     }
-                    suggestions={[
-                        { label: messages.agentFilesCorporateBrief, prompt: messages.agentFilesCorporateBriefPrompt },
-                        { label: messages.dockSummarizeDoc, prompt: messages.dockSummarizeDocPrompt },
-                        { label: messages.dockAskFile, prompt: messages.dockAskFilePrompt },
-                    ]}
+                    suggestions={[{ label: messages.dockAskFile, prompt: messages.dockAskFilePrompt }]}
                 />
             </div>
         );
@@ -220,13 +214,9 @@ function FilesPageInner() {
 
     /* ── overview: the mock's living-library design (real data) ─────────────── */
     return (
-        <div className="relative h-full overflow-y-auto bg-[#f6f8fc] text-slate-800">
-            <div className="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat opacity-[0.18]" style={{ backgroundImage: `url(${BG})` }} />
-            <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/60 via-white/40 to-white" />
-            <div className="pointer-events-none absolute -top-40 -left-32 h-96 w-96 rounded-full bg-sky-200/40 blur-3xl" />
-            <div className="pointer-events-none absolute top-1/3 -right-40 h-96 w-96 rounded-full bg-rose-200/30 blur-3xl" />
-
-            <div className="relative mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+        <div className="relative h-full overflow-y-auto text-slate-800">
+            <PageJapanBackdrop />
+            <div className="relative z-[1] mx-auto w-full max-w-[1600px] px-4 py-6 sm:px-6 lg:px-10">
                 <PageHeader
                     eyebrow={`${messages.files} · 書類`}
                     title={t("Your living library", "生きたナレッジ")}
@@ -234,14 +224,14 @@ function FilesPageInner() {
                     accent={
                         <div className="mt-5 flex max-w-2xl flex-wrap items-center gap-2">
                             <div className="flex flex-1 items-center gap-2 rounded-2xl border border-slate-200 bg-white/90 p-2 pl-4 shadow-sm">
-                                <Search className="h-4 w-4 text-slate-500" />
+                                <Search className="h-4 w-4 text-slate-400" />
                                 <input
                                     value={ask}
                                     onChange={(e) => setAsk(e.target.value)}
                                     onKeyDown={(e) => {
                                         if (e.key === "Enter") goAssistant();
                                     }}
-                                    className="flex-1 bg-transparent text-sm outline-none placeholder:text-slate-500"
+                                    className="flex-1 bg-transparent text-sm outline-none placeholder:text-slate-400"
                                     placeholder={t("Ask a file… e.g. 'renewal clause'", "ファイルに質問… 例：「更新条項」")}
                                 />
                                 <button
@@ -256,7 +246,7 @@ function FilesPageInner() {
                     }
                     right={
                         <div className="hidden shrink-0 flex-col items-end gap-1 text-right md:flex">
-                            <div className="text-[11px] uppercase tracking-[0.18em] text-slate-500">
+                            <div className="text-[11px] uppercase tracking-[0.18em] text-slate-400">
                                 {t("Indexed", "索引済み")}
                             </div>
                             <div className="font-serif text-3xl text-slate-900 tabular-nums">
@@ -267,9 +257,9 @@ function FilesPageInner() {
                     }
                 />
 
-                <div className="grid grid-cols-12 gap-4 lg:gap-5">
+                <div className="grid grid-cols-12 gap-5">
                     {/* Main — the real file library (upload → ingest, delete-confirm, viewer) */}
-                    <main className="col-span-12 space-y-4 lg:col-span-8 xl:col-span-9">
+                    <main className="col-span-12 space-y-4 lg:col-span-8">
                         <FilesView
                             onSelect={setSelected}
                             initialFileId={fileParam}
@@ -278,7 +268,7 @@ function FilesPageInner() {
                         />
 
                         {/* Spaces — derived from real folders, fail-soft empty */}
-                        <section className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
+                        <section className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
                             <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
                                 <FolderOpen className="h-4 w-4 text-amber-500" /> {t("Spaces", "スペース")}
                             </div>
@@ -297,7 +287,7 @@ function FilesPageInner() {
                                     ))}
                                 </div>
                             ) : (
-                                <p className="text-sm text-slate-500">
+                                <p className="text-sm text-slate-400">
                                     {t("Folders appear here as you organize files.", "ファイルを整理するとフォルダがここに表示されます。")}
                                 </p>
                             )}
@@ -305,7 +295,7 @@ function FilesPageInner() {
                     </main>
 
                     {/* Aside — real derived widgets, each fail-soft */}
-                    <aside className="col-span-12 space-y-4 lg:col-span-4 xl:col-span-3">
+                    <aside className="col-span-12 space-y-4 lg:col-span-4">
                         <div className="relative overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-br from-indigo-50 via-white to-rose-50 p-5 shadow-sm">
                             <div className="mb-2 flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.18em] text-indigo-500">
                                 <Sparkles className="h-3.5 w-3.5" /> {t("Suggested", "おすすめ")}
@@ -344,12 +334,12 @@ function FilesPageInner() {
                                         </span>
                                         <div className="min-w-0 flex-1">
                                             <div className="truncate text-sm text-slate-800">{displayName(r)}</div>
-                                            <div className="text-[11px] text-slate-500">{ago(r.created_at)}</div>
+                                            <div className="text-[11px] text-slate-400">{ago(r.created_at)}</div>
                                         </div>
                                     </button>
                                 ))
                             ) : (
-                                <p className="text-sm text-slate-500">{t("No files yet.", "ファイルがありません。")}</p>
+                                <p className="text-sm text-slate-400">{t("No files yet.", "ファイルがありません。")}</p>
                             )}
                         </Panel>
 
@@ -375,13 +365,13 @@ function FilesPageInner() {
 
                         <button
                             onClick={() => router.push(productPath(product, "brain"))}
-                            className="block w-full rounded-2xl border border-slate-200 bg-white p-4 text-left text-sm text-slate-600 shadow-sm hover:border-indigo-200"
+                            className="block w-full rounded-2xl border border-slate-200 bg-white/85 p-4 text-left text-sm text-slate-600 shadow-sm hover:border-indigo-200"
                         >
                             <div className="flex items-center gap-2 text-slate-800">
                                 <Quote className="h-4 w-4 text-indigo-400" />
                                 <span className="font-serif italic">{t("A well-kept file is a decision made twice.", "整理された一冊は、二度目の決断。")}</span>
                             </div>
-                            <div className="mt-1 text-xs text-slate-500">{t("Ask the Brain to cite these files →", "ブレインにこれらのファイルを引用させる →")}</div>
+                            <div className="mt-1 text-xs text-slate-400">{t("Ask the Brain to cite these files →", "ブレインにこれらのファイルを引用させる →")}</div>
                         </button>
                     </aside>
                 </div>
@@ -415,7 +405,7 @@ function FilesPageInner() {
 /* ── building blocks (verbatim classes from the Files preset) ───────────────── */
 function Panel({ title, icon, children }: { title: string; icon?: ReactNode; children: ReactNode }) {
     return (
-        <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm">
+        <div className="rounded-2xl border border-slate-200/70 bg-white/85 p-5 shadow-sm backdrop-blur">
             <div className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-700">
                 {icon}
                 {title}

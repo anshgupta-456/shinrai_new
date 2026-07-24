@@ -353,6 +353,25 @@ def prepare_scanned_docs(cfg: Config, name: str, log) -> list[Question]:
     return []
 
 
+def prepare_text_reports(cfg: Config, name: str, log) -> list[Question]:
+    """Born-digital 20–30 page finance/sales .txt reports (plain-text lane, NO OCR).
+    Questions come from generate_questions.py after ingest — same as scanned_docs."""
+    docs_dir = _docs_dir(cfg, name)
+    existing = [p for p in docs_dir.glob("*.txt")]
+    if not existing:
+        log.info("text_reports: no .txt files yet — building the corpus …")
+        try:
+            import make_text_reports  # noqa: PLC0415
+
+            make_text_reports.build_corpus(cfg, docs_dir, force=False, log=log)
+        except Exception as exc:  # noqa: BLE001
+            log.error("text_reports build failed: %s (run make_text_reports.py manually)", exc)
+        existing = [p for p in docs_dir.glob("*.txt")]
+    log.info("text_reports: %d document(s) ready (questions come from generate_questions.py)",
+             len(existing))
+    return []
+
+
 _HANDLERS = {
     "financebench": prepare_financebench,
     "beir_scifact": prepare_beir,
@@ -360,6 +379,7 @@ _HANDLERS = {
     "jaquad": prepare_jaquad,
     "custom": prepare_custom,
     "scanned_docs": prepare_scanned_docs,
+    "text_reports": prepare_text_reports,
 }
 
 

@@ -21,6 +21,9 @@ huggingface-hub>=0.23      # snapshot_download for FinanceBench source PDFs
 matplotlib>=3.8,<4         # PDF-ready charts embedded in the report + scanned-page font/figures
 Jinja2>=3.1,<4             # HTML report templating
 
+# --- born-digital multi-page report text files (make_text_reports.py — no OCR) ---
+# (plain .txt — no extra deps; ingest uses the text lane even when SHINRAI_OCR_URL is set)
+
 # --- scanned-PDF OCR corpus (make_scanned_pdfs.py / check_ocr.py) ---
 Pillow>=10.0,<12           # render image-only (scanned-style) PDF pages → forces the ingest OCR lane
 # Optional: rasterize REAL born-digital PDFs (datasets.scanned_docs.source=custom)

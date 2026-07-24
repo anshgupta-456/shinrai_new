@@ -20,6 +20,8 @@ interface RelevantQuotesProps {
     citationRef?: number;
     onSelect?: (quote: RelevantQuoteItem, index: number) => void;
     onIndexChange?: (index: number) => void;
+    /** Fly-in: quote body only — no title row or window controls. */
+    excerptOnly?: boolean;
 }
 
 export function RelevantQuotes({
@@ -31,6 +33,7 @@ export function RelevantQuotes({
     citationRef,
     onSelect,
     onIndexChange,
+    excerptOnly = false,
 }: RelevantQuotesProps) {
     const { messages } = useApp();
     const [isExpanded, setIsExpanded] = useState(true);
@@ -43,8 +46,9 @@ export function RelevantQuotes({
     }, [hasMultipleQuotes, viewMode]);
 
     return (
-        <div className="relevant-quotes">
+        <div className={`relevant-quotes ${excerptOnly ? "relevant-quotes--excerpt-only" : ""}`}>
             <div className="relevant-quotes-card">
+                {!excerptOnly && (
                 <div className="relevant-quotes-header">
                     <div className="relevant-quotes-title-row">
                         <p className="relevant-quotes-title">
@@ -119,8 +123,9 @@ export function RelevantQuotes({
                         </div>
                     </div>
                 </div>
-                {isExpanded && (
-                    <div className="relevant-quotes-body">
+                )}
+                {(excerptOnly || isExpanded) && (
+                    <div className={`relevant-quotes-body ${excerptOnly ? "relevant-quotes-body--excerpt-only" : ""}`}>
                         {isLoading ? (
                             <RelevantQuoteSkeleton />
                         ) : error ? (

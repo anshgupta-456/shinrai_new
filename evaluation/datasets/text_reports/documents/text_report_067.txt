@@ -1,0 +1,220 @@
+Litware Inc.
+Quarterly Sales Report
+Fiscal Year 2024 - Q3
+
+CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Table of Contents
+
+1. Executive Summary
+2. Financial Highlights
+3. Revenue Analysis
+4. Sales by Region
+5. Product Segment Performance
+6. Operating Expenses
+7. Balance Sheet Summary
+8. Cash Flow Statement
+9. Capital Expenditure
+10. Customer and Pipeline Metrics
+11. Risk Factors
+12. Management Commentary
+Executive Summary
+
+Consolidated revenue was 1,776.0 million USD for Q3 FY2024. Gross margin reached 39.5% and net
+income was 273.1 million. Headcount: 5,547 employees.
+
+Management noted stable enterprise renewals, disciplined operating expense, and continued
+investment in document automation and on-premises AI infrastructure.
+
+Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
+geography exceeding forty percent of consolidated revenue during the period.
+Financial Highlights (USD millions)
+
+Line Item           Q3       Prior Year
+------------------  -------  ----------
+Net Revenue         1,776.0  1,616.1   
+Cost of Revenue     1,075.2  1,000.0   
+Gross Profit        700.7    623.6     
+Operating Expenses  347.0    329.6     
+EBITDA              353.8    311.3     
+Net Income          273.1    234.9     
+Quarterly Revenue Trend
+
+Q1-Q4 revenue indices (normalized): Q1=91, Q2=87, Q3=92, Q4=106. Peak quarter revenue estimate:
+1,918.1 million.
+
+Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
+remained the softest quarter due to calendar-year procurement delays.
+Sales by Region
+
+Region    Revenue  YoY %  Share
+--------  -------  -----  -----
+Americas  309.9    11.5%  17.5%
+EMEA      559.4    0.5%   31.5%
+APAC      419.0    5.7%   23.6%
+Japan     487.7    2.4%   27.5%
+Revenue Mix by Segment
+
+Enterprise: 27.6% of segment revenue.
+
+Mid-Market: 26.7% of segment revenue.
+
+Public Sector: 19.0% of segment revenue.
+
+Partner: 26.7% of segment revenue.
+Product Line Performance
+
+Product        Units  Revenue  GM%  
+-------------  -----  -------  -----
+Enterprise     9,371  223.0    55.0%
+Mid-Market     1,473  149.4    39.6%
+Public Sector  7,135  110.3    34.4%
+Partner        9,274  217.2    30.3%
+Operating Expense Detail
+
+Category             Amount  % Rev
+-------------------  ------  -----
+Sales and Marketing  131.8   7.4% 
+R and D              93.7    5.3% 
+G and A              121.4   6.8% 
+Total OpEx           347.0   19.5%
+Balance Sheet Summary
+
+Line            USD mm 
+--------------  -------
+Cash            768.9  
+Receivables     939.7  
+Inventory       598.0  
+PP and E net    1,324.1
+Total Assets    4,271.4
+Long-term Debt  1,196.0
+Total Equity    1,794.0
+Cash Flow Statement
+
+Activity              USD mm
+--------------------  ------
+Cash from Operations  304.2 
+Capital Expenditures  -207.4
+Financing Cash Flow   -116.5
+Net Change in Cash    -19.7 
+
+Capex for the period: 207.4 million.
+Management Commentary and Risk Factors
+
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 29.4% of TTM
+revenue. Sales added 58 quota-carrying reps in Q3.
+
+Pipeline coverage ratio: Q+1=2.3x, Q+2=2.7x, Q+3=2.1x, Q+4=1.3x.
+Executive Summary
+
+Consolidated revenue was 1,776.0 million USD for Q3 FY2024. Gross margin reached 39.5% and net
+income was 273.1 million. Headcount: 5,547 employees.
+
+Management noted stable enterprise renewals, disciplined operating expense, and continued
+investment in document automation and on-premises AI infrastructure.
+
+Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
+geography exceeding forty percent of consolidated revenue during the period.
+Financial Highlights (USD millions)
+
+Line Item           Q3       Prior Year
+------------------  -------  ----------
+Net Revenue         1,776.0  1,616.1   
+Cost of Revenue     1,075.2  1,000.0   
+Gross Profit        700.7    623.6     
+Operating Expenses  347.0    329.6     
+EBITDA              353.8    311.3     
+Net Income          273.1    234.9     
+Quarterly Revenue Trend
+
+Q1-Q4 revenue indices (normalized): Q1=97, Q2=120, Q3=92, Q4=90. Peak quarter revenue estimate:
+1,918.1 million.
+
+Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
+remained the softest quarter due to calendar-year procurement delays.
+Sales by Region
+
+Region    Revenue  YoY %  Share
+--------  -------  -----  -----
+Americas  416.7    11.5%  23.5%
+EMEA      368.5    11.3%  20.7%
+APAC      558.2    0.1%   31.4%
+Japan     432.5    6.8%   24.4%
+Revenue Mix by Segment
+
+Enterprise: 21.0% of segment revenue.
+
+Mid-Market: 21.3% of segment revenue.
+
+Public Sector: 24.6% of segment revenue.
+
+Partner: 33.1% of segment revenue.
+Product Line Performance
+
+Product        Units  Revenue  GM%  
+-------------  -----  -------  -----
+Enterprise     7,671  471.6    31.3%
+Mid-Market     6,271  310.4    52.8%
+Public Sector  2,515  370.9    42.3%
+Partner        1,805  347.5    40.1%
+Operating Expense Detail
+
+Category             Amount  % Rev
+-------------------  ------  -----
+Sales and Marketing  131.8   7.4% 
+R and D              93.7    5.3% 
+G and A              121.4   6.8% 
+Total OpEx           347.0   19.5%
+Balance Sheet Summary
+
+Line            USD mm 
+--------------  -------
+Cash            607.8  
+Receivables     742.9  
+Inventory       472.8  
+PP and E net    1,046.8
+Total Assets    3,376.9
+Long-term Debt  945.5  
+Total Equity    1,418.3
+Cash Flow Statement
+
+Activity              USD mm
+--------------------  ------
+Cash from Operations  303.7 
+Capital Expenditures  -207.4
+Financing Cash Flow   -108.5
+Net Change in Cash    -12.2 
+
+Capex for the period: 207.4 million.
+Management Commentary and Risk Factors
+
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 26.6% of TTM
+revenue. Sales added 14 quota-carrying reps in Q3.
+
+Pipeline coverage ratio: Q+1=1.6x, Q+2=2.0x, Q+3=1.2x, Q+4=2.9x.
+Executive Summary
+
+Consolidated revenue was 1,776.0 million USD for Q3 FY2024. Gross margin reached 39.5% and net
+income was 273.1 million. Headcount: 5,547 employees.
+
+Management noted stable enterprise renewals, disciplined operating expense, and continued
+investment in document automation and on-premises AI infrastructure.
+
+Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
+geography exceeding forty percent of consolidated revenue during the period.
+Financial Highlights (USD millions)
+
+Line Item           Q3       Prior Year
+------------------  -------  ----------
+Net Revenue         1,776.0  1,616.1   
+Cost of Revenue     1,075.2  1,000.0   
+Gross Profit        700.7    623.6     
+Operating Expenses  347.0    329.6     
+EBITDA              353.8    311.3     
+Net Income          273.1    234.9     
+Quarterly Revenue Trend
+
+Q1-Q4 revenue indices (normalized): Q1=109, Q2=89, Q3=93, Q4=102. Peak quarter revenue estimate:
+1,918.1 million.
+
+Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
+remained the softest quarter due to calendar-year procurement delays.

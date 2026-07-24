@@ -1,0 +1,8 @@
+scope,dataset_doc_id,file_id,ocr_used,doc_lane,page_count,chars,chars_per_page,ocr_signal,density_ok,verdict,detail
+preflight,ocr_probe,file_d072232e878948f6bd2b,True,,1,282,282,True,True,PASS,chunks=1 lane=None ocr_used=True
+document,scan_report_02,file_98e7fde6858c4733a4f9,True,,24,8696,362.3,True,True,PASS,ok
+document,scan_report_01,,,,0,0,0.0,False,False,FAIL,status=failed; no OCR signal (ocr_used false + non-OCR lane); low density 0<40 chars/page
+document,scan_report_04,,,,0,0,0.0,False,False,FAIL,status=failed; no OCR signal (ocr_used false + non-OCR lane); low density 0<40 chars/page
+document,scan_report_05,,,,0,0,0.0,False,False,FAIL,status=failed; no OCR signal (ocr_used false + non-OCR lane); low density 0<40 chars/page
+document,scan_report_03,,,,0,0,0.0,False,False,FAIL,status=failed; no OCR signal (ocr_used false + non-OCR lane); low density 0<40 chars/page
+document,scan_report_06,,,,0,0,0.0,False,False,FAIL,status=failed; no OCR signal (ocr_used false + non-OCR lane); low density 0<40 chars/page

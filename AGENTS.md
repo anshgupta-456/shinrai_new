@@ -15,6 +15,73 @@
 
 ## 0. RESUME — where things stand
 
+> 🟢 **2026-07-14 FACTORY ACCEPTED MAINLINE ASSEMBLED; SOURCE-VERIFIED, DEPLOY GATE OPEN.**
+> The clean Factory baseline and independently accepted mail-intake, relational catalog, immutable routing-evidence,
+> and crash-atomic promotion slices are reconstructed in one linear candidate. Open Design remains an unmodified
+> submodule pinned at `4567a0d57557b29eb79ef1f7a40826f2b801d982`; SHINRAI owns four reproducible edition patches.
+> Local gates pass: Factory Python **72/72**, deploy/helper Node **13/13**, operator verifier **6/6**, focused Core auth,
+> project layout, Bash syntax, patch reconstruction, and `git diff --check`. This is an intake-and-filing foundation,
+> not a CAD release. The evidence-frontier fork was not merged because its accepted standalone schema conflicts with
+> the accepted promotion fork; approval, release-hardening, and CI branches also remain unmerged after independent
+> findings. Live Gmail/Graph, active GBrain indexing, page-ordered extraction, deterministic CAD, quotation, canonical
+> WS deploy, restore, and browser acceptance remain gates. Authoritative scope and sequence:
+> `docs/FACTORY-ROADMAP-2026-07-14.md`.
+
+> 🟠 **2026-07-14 PR #25 INDEPENDENT AUTH-BOUNDARY FINDINGS CLOSED; SOURCE-VERIFIED, NOT DEPLOYED.**
+> Runtime shutdown now accepts only `pgrep` status 1 as stopped; status 0 retries and every other status fails closed.
+> Operator bootstrap owns a singleton active principal: first migration revokes all enabled pre-boundary accounts, normal
+> password rotation preserves the principal, and an email handoff atomically revokes the old operator without allowing a
+> retired account to be re-enabled. Token-file records bind principal ID, normalized operator email, tenant, and product;
+> `/auth/session` accepts only a rich password token for the active operator, so product-scoped ops tokens cannot qualify.
+> All four `RUNTIME_PORT_*` values are required from the protected literal `product.env`, validated and canonicalized once,
+> then passed explicitly to both Hermes launchers and Core Compose; ambient assignments, missing/duplicate/invalid ports,
+> and Compose defaults are rejected. Corporate/Education separation tests remain green. Final source gates: auth boundary
+> **25/25**, operator verifier **6/6**, focused BE **267/267**, full BE units **1354 pass / 3 todo**, BE smokes **12/12**,
+> BE type/build, Bash syntax, ShellCheck, Compose rendering, and `git diff --check`. Ingest/Brain/FE were untouched. PR #25
+> remains draft; canonical WS migration, deploy, container inspection, and live browser proof remain a separate release
+> gate. Do not deploy or merge.
+
+> 🟠 **2026-07-13 CORE AUTH P1 FOLLOW-UP BUILT; SOURCE-VERIFIED, NOT DEPLOYED.**
+> Core bootstrap custody now uses an operator-owned `0600` regular, non-symlink secret file. `product.env` and Compose
+> carry only its path; only `core-be` receives a read-only mount. The deploy validates both files and trusted parent
+> directories before sourcing, then launches Hermes runtimes through an explicit nonsecret `env -i` allowlist. Password
+> sessions and switch tokens bind the current per-user `auth_version`; disabling the retired public identity or changing
+> the operator password revokes prior tokens, while an unchanged restart preserves them. Public signup remains retired,
+> EN/JA expose login only, and scoped sub-only ops tokens cannot represent password-auth sessions. Draft PR #25 remains
+> blocked on the canonical WS deploy/migration/rotation replay, live container inspection, and browser proof; this lane
+> must not deploy or merge.
+
+> 🟠 **2026-07-13 FACTORY CLEAN BASELINE CANDIDATE — ISSUE #17, SOURCE-ONLY.**
+> The Phase-1 Open Design reset is being reconstructed from exact `origin/main` `db268ec29320efb7ed2e71b2e8f8c2ba0393cea5`
+> on `codex/factory-open-design-baseline-clean`. The blocked PR #4 head `aeafddfc6b9fa086b81b2380f35ca1a0038b0ba8`
+> is reference material only; none of its commits are merged, rebased, or cherry-picked. This candidate contains the pinned
+> Open Design engine, the Phase-1 edition patch, Factory retirement, and minimum redirect/deploy/backup/doctor hooks only.
+> PR #5/#6 mail intake and routing are explicitly absent. The 2026-07-12 live evidence below remains historical evidence
+> for the reference release and is not proof that this reconstruction SHA was deployed. The parent Guru/PM alone owns the
+> Hubble architecture gate, integration, deployment, and merge. All older Factory pipeline blocks remain historical.
+> **ISSUE #22 SECURITY CORRECTION:** this candidate exposes only Drawing review, Design workspace, and Engineering review.
+> Every source-page review remains editable and non-manufacturing. The same-UID HMAC key, chat-confirmation parser,
+> persisted confirmation record, 3D concept skill, and 3D UI entry are removed because the agent runtime could forge that
+> proof and it did not bind complete source/evidence identity. Downstream concept activation and human-decision persistence
+> stay blocked until an isolated human-approval signer satisfying issue #22 ships. The signed-confirmation and 3D statements
+> in the 2026-07-12 block below are retained as historical evidence only and are superseded for this candidate.
+
+> 🟢 **2026-07-12 FACTORY PHASE-1 RESET — OPEN DESIGN IS THE ONLY ACTIVE FACTORY APP.**
+> Founder-directed clean restart: the prior Factory RFQ/email/file/CAD/mesh/quote/GBrain implementation, its Core
+> routes and product namespace, its eval corpus, old runtime services, and duplicate pointer trees are retired. Factory
+> now lives only at `projects/Factory`, an unmodified `nexu-io/open-design` git submodule pinned to
+> `4567a0d57557b29eb79ef1f7a40826f2b801d982` (`0.14.2`, Apache-2.0). SHINRAI-owned integration is restricted to
+> `deploy/factory-open-design/` and `ops/ws-factory-open-design-deploy.sh`: isolated data volume, local-model network,
+> daemon token, Basic Auth edge, and `factory.shristyverse.com`. Corporate and Education remain in Core;
+> `/factory` redirects to the standalone app. **All older Factory status blocks below are historical and superseded.**
+> The replaceable edition layer now exposes four bounded workflows: drawing review, design workspace, 3D concept, and
+> engineering review. Drawing review reads PDF/image pages in order, requires a complete evidence ledger + review JSON +
+> editable HTML checkpoint, and binds direct operator confirmation to the review hash. Desktop and mobile expose a clean
+> Agent/Preview workspace; English and Japanese are explicit single-language modes. 3D output is honestly `concept_only`;
+> no STEP/DXF/manufacturing-CAD claim exists. Live PDF + PNG workflows, repair-after-failed-confirmation, signed approval,
+> mobile preview, backup, isolation, and deployment health were verified on 2026-07-12. Future slices remain: email intake →
+> deterministic client/project folders → GBrain evidence indexing → deterministic CAD → quotation rules.
+
 > 🟢 **2026-07-10 FACTORY PRODUCTION HARDENING BUILT — deploy/corpus proof is the remaining gate.**
 > Manufacturing readiness is now explicit (`draft` / `review_required` / `quote_ready`) and server-derived.
 > `operator_confirmed` is audit intent only: it cannot soften topology, feature-count, bend, degraded-vision,
@@ -591,8 +658,9 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
   (read for intent); maximum autonomy; terse action-first reporting; no-ego, ship-everything.
 - Mac M5/24GB (thin terminal) · WS `shristyverse-win` RTX 6000 Ada 48GB/128GB/~26TB, WSL2 Ubuntu-24.04 user `dev`,
   SSH BatchMode OK. Corporate SSL bundle `~/.certs/claude-ca-bundle.pem` for HTTPS code.
-- Demo login (LIVE): `/login` → tenant ID + product only, NO password — allowlist
-  `tenant-corp-0001`/Corporate · `tenant-edu-0001`/Education (`SHINRAI_ALLOW_DEV_LOGIN=1` until GA auth).
+- Core login: `/login` is EN/JA email+password only. Public signup and the retired shared demo identity stay disabled;
+  operator bootstrap credentials are file-backed and version-bound. Scoped sub-only tokens are reserved for explicit
+  ops smoke paths and are product-bound (`corporate` or `education`).
 - IDEABOX Internal-RAG source: `~/Desktop/IDEABOX/RAG/internal-rag` (survived — pattern source for P5).
 
 ## Learned User Preferences
@@ -608,14 +676,20 @@ JP-scan char-bigram recall 0.907 @16s/page; born-digital fast path 0.3s.
 - Meeting transcriptions, email AI overviews/summaries, calendar event copy, and generated minutes follow the selected UI locale (`ja`/`en`); agent chat responses mirror the query language; AI-drafted email replies follow the source email's language until the user explicitly requests otherwise. Factory RFQ cockpit (locked exhibition design) uses discrete JA/EN UI language selection — chrome follows the locale switch, not mixed-language labels on one screen.
 - Workstation-side stack (memory, models, DB, prompts, agents) should be genius-architected: fail-closed, observable, locale-correct, on-prem-only for tenant data. Evolve Factory in-place via Pipeline A strangler (`FACTORY_PIPELINE_MODE=pipeline_a`) — do not full-scrap the RFQ cockpit, moat, FE, or eval harness. FACTORY CAD = deterministic drawing parse → constraint graph → SketchIR → verify → CadQuery/STEP (VLM proposal-only fallback + 26B QA reverify) — not raw model-emitted SCAD; CAD-J-space (primitives→constraints→features→executable CadQuery/STEP) is the target internal workspace, not a magical VLM “see→invent solid” path. Factory tier gates: prefer API eval (`ops/ws-factory-pixelrag-tier-eval.sh`) + small `--limit 3` / 1-doc-per-tier browser smoke over serial 30-doc browser runs (~10–12h); never restart `shinrai-factory` mid-browser-run; clear overlapping factory jobs / hung Unlimited-OCR before gates (GPU contention looks like “Failed to fetch” / endless extracting). Pipeline A runs on ingest OCR before PixelRAG when ready; PixelRAG+Qwen9B page fusion is the main pre-3D time sink — emit/render is fast once IR is good. Quote/order forms without drawable geometry fast-path to `form_only_no_drawing` clarify. Customer handwriting/notes/crossed-out corrections should be classified separately from labeled geometry and clarified in the Factory assistant chat for operator verify before IR commits. Factory **Run sample** must load verified `handwritten-sketch` eval corpus fixtures (IR + PNG + SCAD emit pass) via the `/samples` API — never hardcoded fake inline IR. Sketch uploads must never show misleading placeholder 3D CAD when vision/OCR cannot infer geometry — surface honest `needs_review`/`vision_degraded` errors instead. Operator **Generate design** must re-verify on submit (never resubmit a stale failed `verify_report`); best-estimate underfit CAD after confirm is not quote-ready when cutouts/hole patterns are missing.
 - Corporate, Education, and FACTORY SKUs must stay separate products with shared chrome patterns and shell/agent UI parity; manufacturing surfaces (Drawings/Sketch/Quotes/Factory Email) belong under FACTORY only, not Corporate/Education, and never surface sibling-product branding (sarkaar, hermes) in the SHINRAI client.
-- Never paste credentials or app passwords in chat or git; tenant-private secrets (IMAP, OAuth, demo auth overrides) belong in WS `~/.shinrai/product.env` only.
+- Never paste credentials or app passwords in chat or git. The Core bootstrap password belongs only in its bounded
+  operator secret file; tenant-private IMAP/OAuth secrets remain in validated WS `~/.shinrai/product.env`.
 
 ## Learned Workspace Facts
 
 - WS canonical repo checkout: `/home/dev/projects/shinrai-ws` — use for ops scripts and `.env`; avoid relying on `/mnt/d` paths alone in deploy/smoke scripts. Client-site split: `deploy/product` = CPU product plane (core-fe, core-be, GBrain); `deploy/llm-stack` = GPU model plane (LLM, embed, rerank, ASR, ingest) — thin user clients talk only to Core, never model services; see `docs/CLIENT-ONPREM-APPLIANCE-ARCHITECTURE.md`.
 - **`ops/ws-llm-switch.sh` = the model REGISTRY** (mutually exclusive eval targets, tracked in `~/.shinrai/active-llm`; every switch STOPS ALL GPU chat models first). Targets: `product` (genius :8003 + qwopus :8004 + qwen9b :8009 = the live default) · `genius` (Gemma 4 26B-A4B QAT+mmproj, the JA-深 brain) · `qwopus` (4B fast-lane) · `qwen9b` (Qwen3.5-9B vision :8009 — doc markdown + Factory SketchIR Worker; `ops/ws-qwen9b-vision.sh`) · `north` (Cohere North-Mini-Code, coding eval) · `coder` (gemma-4-12B-coder Q6_K @ `/mnt/d/models/gemma4-coder/`, DEV/EVAL coding ONLY — English, not safety-aligned, never product) · `status` · `list`. ⚠ switching to north/coder takes the PRODUCT DOWN (GPU full ~48/49GB) — restore with `ws-llm-switch.sh product`. Always-on utilities (not switched): bge-m3 embed :8220, bge-reranker-v2-m3 :8221, kotoba-whisper + faster-whisper-large-v3-turbo ASR :8211.
 - P6/P7 live on public domains (`shinrai.shristyverse.com`, `shinrai-api.shristyverse.com`) via containerized cloudflared on `shinrai-net`; FE product-scoped routes `/corporate/*`, `/education/*`, `/factory/*` (legacy flat paths redirect; login → `/{product}/assistant`); Factory nav is Assistant · Email · Cases (RFQ cockpit) · Sketch · Quotes · Files · Brain · Approvals, with `/factory/drawings` redirecting to `/factory/cases` and `/corporate/drawings` + `/education/quotes` redirecting to Factory; `/factory/calendar` redirects to Corporate; federated Spotlight omnisearch (`GET /agent/search`, header pill / ⌘K, portaled overlay); BE `CORS_ORIGIN=https://shinrai.shristyverse.com`; CF Public Hostnames → `http://core-fe:3137` (FE) and `http://core-be:3001` (BE) on `shinrai-net` — not `host.docker.internal`.
-- Production login is email+password via `POST /auth/login` (+ `/auth/signup`); demo user boot-seeded at first BE boot; legacy tenant-only dev login kept as ops escape when `SHINRAI_ALLOW_DEV_LOGIN=1` (`ws-product-deploy.sh` sets for demo until GA). Exhibition/demo auth standardizes on one seeded `user@shinrai.shristyverse.com` account across Corporate, Education, and Factory (no extra demo users). The login-page dev-tenant toggle renders only when FE is built with `NEXT_PUBLIC_SHINRAI_DEV_LOGIN=1`; stale JWTs in `localStorage` (`shinrai.session`) can cause `/agent/*` 401s, so FE clears expired tokens via `sessionAuth.ts`, routes `/agent/*` through `apiFetch`, redirects on 401, and `/factory/*` must use `/auth/switch-product` to replace corporate/education tokens with FACTORY-scoped JWTs.
+- Core production login is email+password via `POST /auth/login`; `POST /auth/signup` is a mutation-free retirement
+  response. Boot provisioning requires operator email plus the bounded password file and creates only Corporate and
+  Education memberships. Every password JWT carries the current `auth_version`, and `/auth/switch-product` rechecks
+  that version plus the target membership before minting. Stale JWTs in `localStorage` (`shinrai.session`) cause
+  `/agent/*` 401s, so FE clears expired tokens via `sessionAuth.ts`, routes `/agent/*` through `apiFetch`, and redirects
+  on 401. Factory is standalone and is not a Core auth product.
 - P10·F1 crash-consistent SQLite backup: `ops/ws-sqlite-consistent-backup.sh` (online `.backup` API) stages clean copies to `~/.shinrai/db-snapshots` for restic; wired into campus-backup.
 - Production FE `Dockerfile.fe` bakes `CORE_API_PROXY_TARGET=http://core-be:3001` at build (Next rewrites; loopback breaks in compose). Long-running browser uploads (`/agent/ingest`, meeting audio) must bypass this proxy and hit `NEXT_PUBLIC_SHINRAI_API_BASE` directly via `agentApiBase()` in `coreClient.ts` — the rewrite drops multi-minute OCR ingest with ECONNRESET → opaque 500.
 - Moat approval tokens omitted from `approval_draft` SSE; FE approves by `draft_id` only (token persisted in DB). `SHINRAI_MOAT_SECRET` auto-generates in WS `~/.shinrai/product.env` on first deploy; JWT/moat secrets must be ≥32 chars at boot (runtime env, not FE image layers).

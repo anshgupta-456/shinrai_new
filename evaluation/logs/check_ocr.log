@@ -1,0 +1,11 @@
+2026-07-23 14:24:59,486 [INFO] check_ocr: logged in: tenant=tenant-corp-0001 product=corporate
+2026-07-23 14:24:59,487 [INFO] check_ocr: ── OCR preflight: ingesting an image-only probe PDF …
+2026-07-23 14:25:21,581 [INFO] check_ocr: preflight verdict: PASS — chunks=1 lane=None ocr_used=True
+2026-07-23 14:25:21,584 [INFO] check_ocr: wrote OCR report → D:\Ansh Gupta\downloads\SHINRAI\evaluation\outputs\ocr_report.csv
+2026-07-23 14:25:21,585 [INFO] check_ocr: OCR summary: 0 scanned doc(s), 0 with OCR signal, 0 failed | preflight=PASS
+2026-07-23 14:44:29,623 [INFO] check_ocr: logged in: tenant=tenant-corp-0001 product=corporate
+2026-07-23 14:44:29,624 [INFO] check_ocr: ── OCR preflight: ingesting an image-only probe PDF …
+2026-07-23 14:44:49,486 [INFO] check_ocr: preflight verdict: PASS — chunks=1 lane=None ocr_used=True
+2026-07-23 14:44:49,527 [INFO] check_ocr: wrote OCR report → D:\Ansh Gupta\downloads\SHINRAI\evaluation\outputs\ocr_report.csv
+2026-07-23 14:44:49,528 [INFO] check_ocr: OCR summary: 6 scanned doc(s), 1 with OCR signal, 5 failed | preflight=PASS
+2026-07-23 14:44:49,529 [ERROR] check_ocr: 5 scanned document(s) failed the OCR check (see ocr_report.csv).

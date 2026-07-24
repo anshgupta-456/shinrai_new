@@ -1,0 +1,220 @@
+Adventure Works Global
+Investor Relations Pack
+Fiscal Year 2025 - Q4
+
+CONFIDENTIAL - INTERNAL DISTRIBUTION ONLY
+Table of Contents
+
+1. Executive Summary
+2. Financial Highlights
+3. Revenue Analysis
+4. Sales by Region
+5. Product Segment Performance
+6. Operating Expenses
+7. Balance Sheet Summary
+8. Cash Flow Statement
+9. Capital Expenditure
+10. Customer and Pipeline Metrics
+11. Risk Factors
+12. Management Commentary
+Executive Summary
+
+Consolidated revenue was 2,273.3 million USD for Q4 FY2025. Gross margin reached 33.1% and net
+income was 332.4 million. Headcount: 7,893 employees.
+
+Management noted stable enterprise renewals, disciplined operating expense, and continued
+investment in document automation and on-premises AI infrastructure.
+
+Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
+geography exceeding forty percent of consolidated revenue during the period.
+Financial Highlights (USD millions)
+
+Line Item           Q4       Prior Year
+------------------  -------  ----------
+Net Revenue         2,273.3  2,068.7   
+Cost of Revenue     1,519.8  1,413.4   
+Gross Profit        753.5    670.7     
+Operating Expenses  284.9    270.6     
+EBITDA              468.7    412.4     
+Net Income          332.4    285.9     
+Quarterly Revenue Trend
+
+Q1-Q4 revenue indices (normalized): Q1=88, Q2=103, Q3=86, Q4=103. Peak quarter revenue estimate:
+2,455.2 million.
+
+Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
+remained the softest quarter due to calendar-year procurement delays.
+Sales by Region
+
+Region    Revenue  YoY %  Share
+--------  -------  -----  -----
+Americas  529.1    1.8%   23.3%
+EMEA      601.2    -1.9%  26.4%
+APAC      520.2    7.7%   22.9%
+Japan     622.9    0.9%   27.4%
+Revenue Mix by Segment
+
+Enterprise: 21.4% of segment revenue.
+
+Mid-Market: 30.7% of segment revenue.
+
+Public Sector: 28.7% of segment revenue.
+
+Partner: 19.1% of segment revenue.
+Product Line Performance
+
+Product        Units  Revenue  GM%  
+-------------  -----  -------  -----
+Enterprise     2,928  410.7    50.6%
+Mid-Market     8,728  265.2    51.5%
+Public Sector  4,522  769.1    39.5%
+Partner        3,366  610.4    33.4%
+Operating Expense Detail
+
+Category             Amount  % Rev
+-------------------  ------  -----
+Sales and Marketing  108.3   4.8% 
+R and D              76.9    3.4% 
+G and A              99.7    4.4% 
+Total OpEx           284.9   12.5%
+Balance Sheet Summary
+
+Line            USD mm 
+--------------  -------
+Cash            1,000.1
+Receivables     1,222.3
+Inventory       777.9  
+PP and E net    1,722.4
+Total Assets    5,556.1
+Long-term Debt  1,555.7
+Total Equity    2,333.6
+Cash Flow Statement
+
+Activity              USD mm
+--------------------  ------
+Cash from Operations  394.6 
+Capital Expenditures  -139.6
+Financing Cash Flow   -76.6 
+Net Change in Cash    178.4 
+
+Capex for the period: 139.6 million.
+Management Commentary and Risk Factors
+
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 25.0% of TTM
+revenue. Sales added 39 quota-carrying reps in Q4.
+
+Pipeline coverage ratio: Q+1=2.8x, Q+2=3.0x, Q+3=2.8x, Q+4=1.6x.
+Executive Summary
+
+Consolidated revenue was 2,273.3 million USD for Q4 FY2025. Gross margin reached 33.1% and net
+income was 332.4 million. Headcount: 7,893 employees.
+
+Management noted stable enterprise renewals, disciplined operating expense, and continued
+investment in document automation and on-premises AI infrastructure.
+
+Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
+geography exceeding forty percent of consolidated revenue during the period.
+Financial Highlights (USD millions)
+
+Line Item           Q4       Prior Year
+------------------  -------  ----------
+Net Revenue         2,273.3  2,068.7   
+Cost of Revenue     1,519.8  1,413.4   
+Gross Profit        753.5    670.7     
+Operating Expenses  284.9    270.6     
+EBITDA              468.7    412.4     
+Net Income          332.4    285.9     
+Quarterly Revenue Trend
+
+Q1-Q4 revenue indices (normalized): Q1=112, Q2=117, Q3=109, Q4=95. Peak quarter revenue
+estimate: 2,455.2 million.
+
+Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
+remained the softest quarter due to calendar-year procurement delays.
+Sales by Region
+
+Region    Revenue  YoY %  Share
+--------  -------  -----  -----
+Americas  584.4    7.9%   25.7%
+EMEA      567.5    9.6%   25.0%
+APAC      589.5    14.0%  25.9%
+Japan     531.9    13.3%  23.4%
+Revenue Mix by Segment
+
+Enterprise: 24.5% of segment revenue.
+
+Mid-Market: 24.5% of segment revenue.
+
+Public Sector: 23.5% of segment revenue.
+
+Partner: 27.5% of segment revenue.
+Product Line Performance
+
+Product        Units  Revenue  GM%  
+-------------  -----  -------  -----
+Enterprise     3,858  186.2    37.2%
+Mid-Market     8,087  465.9    49.9%
+Public Sector  4,785  123.9    38.8%
+Partner        6,540  538.6    31.4%
+Operating Expense Detail
+
+Category             Amount  % Rev
+-------------------  ------  -----
+Sales and Marketing  108.3   4.8% 
+R and D              76.9    3.4% 
+G and A              99.7    4.4% 
+Total OpEx           284.9   12.5%
+Balance Sheet Summary
+
+Line            USD mm 
+--------------  -------
+Cash            1,053.3
+Receivables     1,287.4
+Inventory       819.3  
+PP and E net    1,814.1
+Total Assets    5,851.8
+Long-term Debt  1,638.5
+Total Equity    2,457.8
+Cash Flow Statement
+
+Activity              USD mm
+--------------------  ------
+Cash from Operations  441.2 
+Capital Expenditures  -139.6
+Financing Cash Flow   -130.0
+Net Change in Cash    171.5 
+
+Capex for the period: 139.6 million.
+Management Commentary and Risk Factors
+
+FX volatility may affect EMEA and Japan results. Top-10 customers represent 28.7% of TTM
+revenue. Sales added 64 quota-carrying reps in Q4.
+
+Pipeline coverage ratio: Q+1=2.7x, Q+2=1.4x, Q+3=2.6x, Q+4=1.2x.
+Executive Summary
+
+Consolidated revenue was 2,273.3 million USD for Q4 FY2025. Gross margin reached 33.1% and net
+income was 332.4 million. Headcount: 7,893 employees.
+
+Management noted stable enterprise renewals, disciplined operating expense, and continued
+investment in document automation and on-premises AI infrastructure.
+
+Regional performance remained balanced across Americas, EMEA, APAC, and Japan with no single
+geography exceeding forty percent of consolidated revenue during the period.
+Financial Highlights (USD millions)
+
+Line Item           Q4       Prior Year
+------------------  -------  ----------
+Net Revenue         2,273.3  2,068.7   
+Cost of Revenue     1,519.8  1,413.4   
+Gross Profit        753.5    670.7     
+Operating Expenses  284.9    270.6     
+EBITDA              468.7    412.4     
+Net Income          332.4    285.9     
+Quarterly Revenue Trend
+
+Q1-Q4 revenue indices (normalized): Q1=89, Q2=120, Q3=113, Q4=114. Peak quarter revenue
+estimate: 2,455.2 million.
+
+Seasonal uplift in Q4 reflected enterprise renewal cycles and public-sector budget releases. Q1
+remained the softest quarter due to calendar-year procurement delays.

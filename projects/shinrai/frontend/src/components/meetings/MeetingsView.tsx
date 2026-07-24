@@ -219,12 +219,17 @@ export function MeetingsView({
     }, [refresh, refreshLocal]);
 
     useEffect(() => {
-        if (loading || selected) return;
+        if (loading) return;
+        const onAdhoc = selected?.event_id === ADHOC_MEETING_ID;
         if (events.length === 0) {
-            setSelected(adhocEvent);
-            onSelect?.(adhocEvent);
+            if (!selected || onAdhoc) {
+                setSelected(adhocEvent);
+                onSelect?.(adhocEvent);
+            }
             return;
         }
+        // Upgrade from adhoc → first real meeting once calendar events arrive.
+        if (selected && !onAdhoc) return;
         const tick = new Date();
         const today = events.filter((e) => groupOf(e, tick) === "today");
         const upcoming = events.filter((e) => groupOf(e, tick) === "upcoming");
@@ -372,8 +377,15 @@ export function MeetingsView({
         onClick: () => pickMeeting(e),
     }));
 
-    const filteredPast = useMemo(() => {
-        let list = [...pastEvents];
+    const filteredMeetings = useMemo(() => {
+        let list =
+            statusFilter === "today"
+                ? [...todayEvents]
+                : statusFilter === "upcoming"
+                  ? [...upcomingEvents]
+                  : statusFilter === "past"
+                    ? [...pastEvents]
+                    : [...todayEvents, ...upcomingEvents, ...pastEvents];
         if (search.trim()) {
             const q = search.trim().toLowerCase();
             list = list.filter((e) => e.title.toLowerCase().includes(q));
@@ -384,7 +396,7 @@ export function MeetingsView({
             return sortAsc ? da - db : db - da;
         });
         return list;
-    }, [pastEvents, search, sortAsc]);
+    }, [statusFilter, todayEvents, upcomingEvents, pastEvents, search, sortAsc]);
 
     const workflowSteps = useMemo((): PipelineStep[] => {
         if (!selected) return [];
@@ -865,13 +877,13 @@ export function MeetingsView({
                     <h2 className="text-sm font-semibold text-slate-800">
                         {locale === "ja" ? "過去の会議" : "Past meetings"}
                     </h2>
-                    <span className="text-xs text-slate-400">{filteredPast.length}</span>
+                    <span className="text-xs text-slate-400">{filteredMeetings.length}</span>
                 </div>
                 <ul className="max-h-[min(20rem,40vh)] divide-y divide-slate-100 overflow-y-auto px-3 [scrollbar-gutter:stable]">
-                    {filteredPast.length === 0 ? (
+                    {filteredMeetings.length === 0 ? (
                         <li className="py-10 text-center text-sm text-slate-500">{messages.noMeetings}</li>
                     ) : (
-                        filteredPast.slice(0, 12).map((ev) => {
+                        filteredMeetings.slice(0, 12).map((ev) => {
                             const hasMins = minutesFor(minutes, ev.event_id).length > 0;
                             const hasPending = pending.some((d) => {
                                 try {
