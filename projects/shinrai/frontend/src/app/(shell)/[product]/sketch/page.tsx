@@ -676,6 +676,18 @@ export default function FactorySketchPage() {
             const result = await createFactoryJobFromCorpus(opts, selectedCorpusSlug);
             publishSketchPipelineEnd(result, Date.now() - startedRef.t, src);
             setPipelineStage(result.status);
+            // Load the selected drawing's source preview so the left rail actually
+            // shows THIS drawing (without this the image never changes between
+            // corpus selections — looked like "only one drawing gets inputed").
+            if (result.id) {
+                try {
+                    const blob = await fetchFactoryJobSource(opts, result.id);
+                    setSourceKind(blob.type === "application/pdf" ? "pdf" : "image");
+                    setSourceUrl(URL.createObjectURL(blob));
+                } catch {
+                    /* source preview optional */
+                }
+            }
             await applyJobResult(result);
         } catch (err) {
             const body = err as FactoryJob;
@@ -684,6 +696,14 @@ export default function FactorySketchPage() {
                 setPipelineStage(body.status);
             }
             if (isClarifyJob(body)) {
+                // still show the source of the drawing that needs review
+                try {
+                    const blob = await fetchFactoryJobSource(opts, body.id);
+                    setSourceKind(blob.type === "application/pdf" ? "pdf" : "image");
+                    setSourceUrl(URL.createObjectURL(blob));
+                } catch {
+                    /* optional */
+                }
                 await handleJobError(body);
             } else {
                 setJob(body?.id ? body : null);
@@ -1023,6 +1043,12 @@ export default function FactorySketchPage() {
             jumpTo: factoryText(locale, { en: "jump to →", ja: "移動 →" }),
             groupedBy: factoryText(locale, { en: "view:", ja: "ビュー:" }),
             conflictPick: factoryText(locale, { en: "pick the source of truth", ja: "正とする値を選択" }),
+            relationships: factoryText(locale, { en: "Relationships", ja: "関係" }),
+            mfgFeatures: factoryText(locale, { en: "Manufacturing features", ja: "加工フィーチャ" }),
+            specification: factoryText(locale, { en: "Specification", ja: "仕様" }),
+            tolerances: factoryText(locale, { en: "Tolerances", ja: "公差" }),
+            ocrText: factoryText(locale, { en: "OCR text", ja: "OCRテキスト" }),
+            linkedDims: factoryText(locale, { en: "linked", ja: "関連寸法" }),
         }),
         [locale],
     );
