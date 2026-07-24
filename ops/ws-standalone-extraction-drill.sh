@@ -86,8 +86,13 @@ for product in "${selected[@]}"; do
 
   log "$product: restarting the runtime and re-probing persistent product state"
   docker compose -p "$ACTIVE_PROJECT" -f "$COMPOSE" restart product-runtime >/dev/null
-  docker compose -p "$ACTIVE_PROJECT" -f "$COMPOSE" up \
-    --detach --wait --wait-timeout 60 --pull never --no-build product-runtime
+  runtime_status=""
+  for _attempt in {1..60}; do
+    runtime_status="$(docker inspect "$runtime_id" --format '{{.State.Health.Status}}')"
+    [[ "$runtime_status" == "healthy" ]] && break
+    sleep 1
+  done
+  [[ "$runtime_status" == "healthy" ]] || die "$product runtime did not recover after restart"
   docker compose -p "$ACTIVE_PROJECT" -f "$COMPOSE" run --rm --no-deps isolation-probe
   docker compose -p "$ACTIVE_PROJECT" -f "$COMPOSE" stop product-runtime >/dev/null
 

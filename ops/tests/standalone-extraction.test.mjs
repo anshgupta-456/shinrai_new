@@ -36,6 +36,7 @@ test("runtime drill uses separate databases, internal networking, and public-key
   assert.match(handoff, /exec su-exec "\$target_uid:\$target_gid"/u);
   assert.match(probe, /sibling_aliases_unresolvable/u);
   assert.match(drill, /restart product-runtime/u);
+  assert.match(drill, /\.State\.Health\.Status/u);
   assert.match(drill, /restore-probe\.mjs/u);
   assert.match(drill, /\.Config\.Volumes/u);
   assert.match(drill, /implicit data volumes and cannot prove product isolation/u);
