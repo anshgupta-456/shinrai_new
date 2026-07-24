@@ -340,15 +340,18 @@ def chunk_statistics(
 
 
 def _overlaps(chunks) -> list[float]:
-    by_doc: dict[str, list[tuple[float, float]]] = defaultdict(list)
-    for c in chunks:
-        if c["char_start"] is not None and c["char_end"] is not None and c["char_end"] > c["char_start"]:
-            by_doc[c["doc"]].append((c["char_start"], c["char_end"]))
+    """Neighbor context each chunk carries into retrieval: stored ``content``
+    length minus the chunk's own primary char span. The ingest chunker prepends
+    the previous chunk's tail to ``content`` (which is what gets embedded), while
+    ``char_start``/``char_end`` track the clean ``primary_content`` span — so the
+    old span-ADJACENCY measure always read ~0 (an artifact, NOT "no overlap").
+    content_length − (char_end − char_start) recovers the real overlap (~the
+    configured OVERLAP for interior chunks, 0 for the first/unoverlapped)."""
     out: list[float] = []
-    for spans in by_doc.values():
-        spans.sort()
-        for (s0, e0), (s1, _e1) in zip(spans, spans[1:]):
-            out.append(max(0.0, e0 - s1))
+    for c in chunks:
+        cs, ce, length = c["char_start"], c["char_end"], c["length"]
+        if cs is not None and ce is not None and ce > cs and length > 0:
+            out.append(max(0.0, float(length) - (ce - cs)))
     return out
 
 
