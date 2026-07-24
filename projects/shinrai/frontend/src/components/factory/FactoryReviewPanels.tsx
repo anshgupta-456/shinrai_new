@@ -101,17 +101,30 @@ function ElementRow({ el, busy, validated, onAction, onModify, labels }: {
                 <ConfBadge src={el.source} pct={Math.round(el.confidence * 100)} />
                 <StatusChip s={el.status} />
                 {el.status === "proposed" && !editing && !validated ? (
-                    <div className="ml-auto flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
-                        <MiniBtn title={labels.verify} tone="emerald" disabled={busy} onClick={() => onAction(el.id, "verify")}><CheckCircle2 className="h-3.5 w-3.5" /></MiniBtn>
+                    <div className="ml-auto flex items-center gap-1.5">
+                        <button type="button" disabled={busy} onClick={() => onAction(el.id, "verify")}
+                            className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
+                            <CheckCircle2 className="h-3 w-3" /> {labels.verify}
+                        </button>
                         {fields.length > 0 && (
-                            <MiniBtn title={labels.edit} tone="slate" disabled={busy} onClick={() => {
+                            <button type="button" disabled={busy} onClick={() => {
                                 const v = (el.history[0]?.value ?? {}) as Record<string, unknown>;
                                 setVals(Object.fromEntries(fields.map((f) => [f, String(v[f] ?? "")])));
                                 setEditing(true);
-                            }}><Pencil className="h-3.5 w-3.5" /></MiniBtn>
+                            }} className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50">
+                                <Pencil className="h-3 w-3" /> {labels.edit}
+                            </button>
                         )}
-                        <MiniBtn title={labels.reject} tone="rose" disabled={busy} onClick={() => onAction(el.id, "reject")}><XCircle className="h-3.5 w-3.5" /></MiniBtn>
+                        <button type="button" disabled={busy} onClick={() => onAction(el.id, "reject")}
+                            className="inline-flex items-center gap-1 rounded-md border border-rose-200 bg-white px-2 py-1 text-[11px] font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50">
+                            <XCircle className="h-3 w-3" /> {labels.reject}
+                        </button>
                     </div>
+                ) : el.status !== "proposed" && !editing && !validated ? (
+                    <button type="button" disabled={busy} onClick={() => onAction(el.id, "verify")}
+                        className="ml-auto text-[11px] text-slate-400 underline-offset-2 hover:text-indigo-600 hover:underline disabled:opacity-50">
+                        {labels.verify}
+                    </button>
                 ) : !editing ? (
                     <span className="ml-auto" />
                 ) : null}
