@@ -28,8 +28,10 @@ from utils import Config, load_config, setup_logging
 from analysis import question_signals
 from report_ja import render_japanese_report
 
-_ANSWER_METRICS = ["exact_match", "token_f1", "answer_accuracy", "semantic_similarity"]
+_ANSWER_METRICS = ["exact_match", "token_f1", "answer_accuracy", "numeric_accuracy", "semantic_similarity"]
 _RETRIEVAL_METRICS = ["recall@5", "recall@10", "precision@5", "mrr", "hit_rate", "citation_accuracy"]
+# Retrieval-lane health (M0 degraded-mode visibility): which lanes actually fired.
+_HEALTH_METRICS = ["dense_used_rate", "rerank_used_rate", "degraded_rate", "abstain_rate"]
 
 
 # ─────────────────────────────── readers ────────────────────────────────────
@@ -192,7 +194,14 @@ def recommendations(report: dict[str, Any], failures: list[dict[str, Any]], cfg:
                     "documents. Inspect the Wrong-citation failures below.")
     if below(o.get("answer_accuracy"), ans_floor):
         recs.append(f"Answer accuracy is low ({_fmt(o.get('answer_accuracy'))}): compare the Wrong-answer vs "
-                    "retrieval-miss split in Failure Analysis to localize the cause.")
+                    "retrieval-miss split in Failure Analysis to localize the cause. "
+                    f"Numeric-only accuracy is {_fmt(o.get('numeric_accuracy'))} — if it far exceeds "
+                    "answer_accuracy the gap is a scoring artifact, not the RAG.")
+    dr = o.get("degraded_rate")
+    if dr is not None and _isnum(dr) and float(dr) > 0:
+        recs.append(f"Degraded-mode incidence is {_fmt(dr)} (dense_used {_fmt(o.get('dense_used_rate'))}, "
+                    f"rerank_used {_fmt(o.get('rerank_used_rate'))}): a retrieval lane fell back during the run "
+                    "(embed/rerank unreachable) — results are NOT a clean measurement; re-run with the full stack up.")
     if breakdown.get("Parser failure"):
         recs.append(f"{breakdown['Parser failure']} question(s) trace to Parser failures — some documents failed "
                     "to ingest. Check `ingest_manifest.csv` for status=failed and the sidecar logs.")
@@ -271,6 +280,13 @@ def render_markdown(report, results_rows, doc_metrics, failures, chunk_stats, ch
     L.append(_scope_table(scopes, _RETRIEVAL_METRICS))
     if "retrieval" in charts:
         L.append("\n![Retrieval quality](charts/retrieval.png)\n")
+
+    if any(scopes.get(s, {}).get(m) is not None for s in scopes for m in _HEALTH_METRICS):
+        L.append("\n**Retrieval health (lane usage — degraded mode)**\n")
+        L.append(_scope_table(scopes, _HEALTH_METRICS))
+        L.append("\n_`dense_used_rate`/`rerank_used_rate` = fraction of queries where that "
+                 "lane fired; `degraded_rate` = a lane silently fell back (embed/rerank down); "
+                 "`abstain_rate` = honest no-evidence responses._\n")
 
     L.append("\n## 5. Metrics per Document\n")
     if doc_metrics:
@@ -385,6 +401,8 @@ def render_html(md_report, results_rows, doc_metrics, failures, chunk_stats, cha
         datasets=", ".join(s for s in scopes if s != "overall") or "—",
         answer_table=scope_html(_ANSWER_METRICS), answer_img=img("answer"),
         retrieval_table=scope_html(_RETRIEVAL_METRICS), retrieval_img=img("retrieval"),
+        health_table=scope_html(_HEALTH_METRICS),
+        has_health=any(scopes.get(s, {}).get(m) is not None for s in scopes for m in _HEALTH_METRICS),
         latency_table=scope_html(_latency_metric_names(md_report)), latency_img=img("latency"),
         doc_table=rows_html(doc_metrics[: int(cfg.get("evaluation.report.max_document_rows", 100))], [
             ("document", "document"), ("dataset", "dataset"), ("n", "n_questions"),
@@ -437,7 +455,7 @@ _HTML_TEMPLATE = """<!doctype html><html><head><meta charset="utf-8">
 <p class="meta">Generated {{generated}} · mode <code>{{mode}}</code> · retrieval via <code>{{via}}</code></p>
 <h2>1. Executive Summary</h2><ul>{% for s in summary %}<li>{{s}}</li>{% endfor %}</ul>
 <h2>2. Dataset Summary</h2><p>Questions: <b>{{counts.get('n',0)}}</b> (gold: {{counts.get('n_answer',0)}}, retrieval GT: {{counts.get('n_retrieval',0)}})<br>Datasets: {{datasets}}</p>
-<h2>3–4. Metrics (overall + per dataset)</h2><h3>Answer</h3>{{answer_table}}{{answer_img|safe}}<h3>Retrieval</h3>{{retrieval_table}}{{retrieval_img|safe}}
+<h2>3–4. Metrics (overall + per dataset)</h2><h3>Answer</h3>{{answer_table}}{{answer_img|safe}}<h3>Retrieval</h3>{{retrieval_table}}{{retrieval_img|safe}}{% if has_health %}<h3>Retrieval health (degraded mode)</h3>{{health_table}}{% endif %}
 <h2>5. Metrics per Document</h2>{{doc_table}}
 <h2>6. Latency Analysis</h2>{{latency_table}}{{latency_img|safe}}
 <h2>7. Chunk Statistics</h2>{{chunk_table}}

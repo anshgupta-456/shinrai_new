@@ -30,13 +30,14 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any, Iterable
 
-import requests
-from tenacity import (
-    retry,
-    retry_if_exception_type,
-    stop_after_attempt,
-    wait_exponential,
-)
+# HTTP deps are LAZY: the pure scoring/metric path (compute_metrics, analysis,
+# the scoring tests) imports this module for normalize/tokenize/numeric helpers
+# and must not require `requests`/`tenacity`. Only ShinraiClient (the network
+# seam) needs them; it imports tenacity locally and guards on `requests`.
+try:
+    import requests
+except ModuleNotFoundError:  # pragma: no cover — present in the eval runtime
+    requests = None  # type: ignore[assignment]
 
 # The repo root = two levels above this file (evaluation/scripts/utils.py).
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -231,6 +232,13 @@ class ShinraiClient:
         self.tenant_id: str | None = None
 
     def _retryer(self):
+        from tenacity import (  # local: only the network path needs tenacity
+            retry,
+            retry_if_exception_type,
+            stop_after_attempt,
+            wait_exponential,
+        )
+
         return retry(
             reraise=True,
             stop=stop_after_attempt(self.max_attempts),
@@ -762,3 +770,104 @@ def tokenize_for_f1(text: str) -> list[str]:
     if cjk >= max(1, len(norm.replace(" ", "")) // 2):
         return [ch for ch in norm if not ch.isspace()]
     return norm.split()
+
+
+# ─────────────────────────── prediction cleaning ────────────────────────────
+# The BE injects a per-turn "----- UI LOCALE: EN (English) -----" banner
+# (BE/src/routes/chats.ts) and the small model sometimes ECHOES it into the
+# answer. That scaffolding is not part of the answer; leaving it in pollutes
+# string/numeric scoring (and the report's failure tables). We strip it here on
+# the EVAL side only — the durable fix is server-side (stop the echo). The regex
+# eats an optional leading dash run, "UI LOCALE:", and the rest of that line
+# (which absorbs the label + any trailing dashes), covering every observed
+# variant: "----- UI LOCALE: EN (English) -----", bare "UI LOCALE: EN", etc.
+_LOCALE_LEAK = re.compile(r"[-–—]*\s*UI\s*LOCALE\s*:[^\n]*", re.IGNORECASE)
+_BLANK_LINES = re.compile(r"\n{3,}")
+
+
+def clean_prediction(text: str) -> str:
+    """Remove leaked agent scaffolding (UI-LOCALE banner) before scoring."""
+    if not text:
+        return ""
+    cleaned = _LOCALE_LEAK.sub("", text)
+    cleaned = _BLANK_LINES.sub("\n\n", cleaned)
+    return cleaned.strip()
+
+
+# ────────────────────────── numeric-tolerant scoring ────────────────────────
+# Financial/tabular gold answers ("2,998.3 million USD", "610 employees",
+# "27.0%", "42", "four") are near-impossible to score with string token-F1 —
+# the correct number surrounded by prose scores ~0, so answer accuracy collapses
+# to a meaningless 0.0000. A numeric-tolerant match extracts the salient
+# number(s) (thousands separators / currency / % stripped, scale words applied)
+# and checks the prediction contains a value within tolerance. It only fires
+# when the gold itself carries a number — otherwise scoring falls back to F1.
+_SCALE = {
+    "hundred": 1e2,
+    "thousand": 1e3, "thousands": 1e3, "k": 1e3,
+    "million": 1e6, "millions": 1e6, "mm": 1e6, "mn": 1e6, "m": 1e6,
+    "billion": 1e9, "billions": 1e9, "bn": 1e9, "bil": 1e9,
+    "trillion": 1e12, "trillions": 1e12, "tn": 1e12,
+}
+_WORD_NUM = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
+    "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+    "seventy": 70, "eighty": 80, "ninety": 90,
+}
+# A number literal (optional currency, thousands separators, decimals) followed
+# optionally by a scale word. Parenthesised negatives ((155)) are common in
+# financials — handled in extract_scaled_numbers.
+_NUM_TOKEN = re.compile(
+    r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)"
+    r"\s*(?P<scale>hundred|thousands?|millions?|billions?|trillions?|mm|mn|bn|tn|bil|[kmb])?\b",
+    re.IGNORECASE,
+)
+
+
+def extract_scaled_numbers(text: str) -> list[float]:
+    """Numeric values in reading order, thousands-separators removed and scale
+    words applied. '(155)' → -155. Bare number words ('four') are included."""
+    if not text:
+        return []
+    out: list[float] = []
+    for m in _NUM_TOKEN.finditer(text):
+        raw = m.group("num").replace(",", "")
+        try:
+            val = float(raw)
+        except ValueError:
+            continue
+        scale = (m.group("scale") or "").lower()
+        if scale in _SCALE:
+            val *= _SCALE[scale]
+        # parenthesised negative: "(155)" / "(1,096.4)"
+        start = m.start("num")
+        prefix = text[max(0, start - 2):start]
+        if "(" in prefix or "$(" in text[max(0, start - 3):start]:
+            val = -val
+        out.append(val)
+    for word, val in _WORD_NUM.items():
+        if re.search(rf"\b{word}\b", text, re.IGNORECASE):
+            out.append(float(val))
+    return out
+
+
+def numeric_match(
+    pred: str, gold: str, rel_tol: float = 0.01, abs_tol: float = 0.5
+) -> bool | None:
+    """True/False when the GOLD answer carries a number and the prediction
+    does/doesn't contain a matching value (within tolerance); None when the gold
+    has no number (caller falls back to token-F1)."""
+    gnums = extract_scaled_numbers(gold)
+    if not gnums:
+        return None
+    pnums = extract_scaled_numbers(pred)
+    if not pnums:
+        return False
+    for g in gnums:
+        for p in pnums:
+            if abs(g - p) <= max(rel_tol * max(abs(g), abs(p)), abs_tol):
+                return True
+    return False

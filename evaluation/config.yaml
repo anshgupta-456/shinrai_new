@@ -74,8 +74,17 @@ evaluation:
   answer:
     # Exact Match normalization (SQuAD-style: lowercase, strip punctuation/articles).
     normalize_exact_match: true
-    # token-F1 threshold above which an answer counts as "accurate".
+    # token-F1 threshold above which a NON-numeric answer counts as "accurate".
     accuracy_f1_threshold: 0.5
+    # Numeric-tolerant scoring: for gold answers that carry a number (financial /
+    # tabular corpora), a correct value buried in prose can't be scored by string
+    # token-F1 (→ the misleading 0.0000 answer_accuracy). When on, a numeric gold
+    # is scored by value match (thousands separators / currency / % stripped,
+    # million/billion scale words applied) within the tolerances below; non-numeric
+    # golds still use token-F1. Also reported separately as `numeric_accuracy`.
+    numeric_tolerant: true
+    numeric_rel_tol: 0.01         # 1% relative tolerance (rounding across reports)
+    numeric_abs_tol: 0.5          # absolute floor so small integers compare cleanly
     # Optional embedding model for Semantic Similarity. EMPTY = skip it and use
     # token-F1 (keeps the framework offline-safe). Requires sentence-transformers.
     semantic_model: ""
