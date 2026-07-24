@@ -119,7 +119,7 @@ for product in "${selected[@]}"; do
     --env SHINRAI_EXTRACTION_HOST_UID \
     --env SHINRAI_EXTRACTION_HOST_GID \
     --volume "$REPO:/workspace:ro" \
-    --volume "$RESTORE_VOLUME:/data:ro" \
+    --volume "$RESTORE_VOLUME:/data" \
     --volume "$product_evidence:/evidence" \
     "$RUNTIME_IMAGE" \
     /workspace/ops/standalone-extraction/restore-probe.mjs \

@@ -40,6 +40,7 @@ test("runtime drill uses separate databases, internal networking, and public-key
   assert.match(drill, /restore-probe\.mjs/u);
   assert.match(drill, /fs\.chownSync/u);
   assert.match(await read("ops/standalone-extraction/restore-probe.mjs"), /await chown\(outputPath, outputUid, outputGid\)/u);
+  assert.match(drill, /--volume "\$RESTORE_VOLUME:\/data"/u);
   assert.match(drill, /\.Config\.Volumes/u);
   assert.match(drill, /implicit data volumes and cannot prove product isolation/u);
   assert.match(drill, /down --volumes --remove-orphans/u);
