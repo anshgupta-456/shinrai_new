@@ -16,11 +16,6 @@ export function ShellPageBackdrop() {
                 className="pointer-events-none absolute inset-0 z-0 bg-gradient-to-b from-white/50 via-white/30 to-[#f6f8fc]/88"
                 aria-hidden
             />
-                className="page-japan-backdrop-photo opacity-[0.22]"
-                style={{ backgroundImage: `url(${BG_JAPAN_URL})` }}
-                aria-hidden
-            />
-            <div className="page-japan-backdrop-wash" aria-hidden />
         </>
     );
 }
