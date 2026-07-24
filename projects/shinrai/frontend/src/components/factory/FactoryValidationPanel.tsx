@@ -3,8 +3,12 @@
 /**
  * HITL v2 review panel (docs/planning/hitl-v2-design.md §4) — renders the
  * EngineeringIR envelope as a validation work queue: elements grouped by panel,
- * lowest-confidence first, per-element verify/reject, job-level Validate gate.
+ * lowest-confidence first, per-element verify/reject/modify, job-level Validate.
  * The AI proposal is never hidden — rejected elements stay visible, struck.
+ *
+ * Styled with the factory design system (--surface / --fg / --line / --color-*),
+ * NOT shadcn tokens — this page renders on a dark viewport where bg-card/
+ * text-muted-foreground are invisible.
  */
 import { useMemo, useState } from "react";
 import type { FactoryElement, FactoryEngineeringIr } from "@/lib/coreClient";
@@ -49,21 +53,12 @@ type Props = {
     onValidate: () => Promise<void> | void;
 };
 
-const DOCUMENT_FIELDS = ["material", "thickness_mm", "part_name", "drawing_number", "quantity", "ocr_lane"] as const;
-
-/** Numeric fields an operator can correct inline, per element shape. */
-function editableFields(el: FactoryElement): string[] {
-    const v = (el.history[0]?.value ?? {}) as Record<string, unknown>;
-    const candidates = ["value", "diameter", "width", "height"];
-    const fields = candidates.filter((k) => typeof v[k] === "number");
-    if (el.collection === "ops" && typeof v.height === "number") return ["height"];
-    return fields;
-}
-
 const PANEL_GROUPS: Array<{ key: "geometry" | "dimensions"; collections: string[] }> = [
     { key: "geometry", collections: ["entities", "features"] },
     { key: "dimensions", collections: ["dimensions", "ops"] },
 ];
+
+const DOCUMENT_FIELDS = ["material", "thickness_mm", "part_name", "drawing_number", "quantity", "ocr_lane"] as const;
 
 function summarize(el: FactoryElement): string {
     const v = (el.history[0]?.value ?? {}) as Record<string, unknown>;
@@ -77,19 +72,10 @@ function summarize(el: FactoryElement): string {
     return parts.join(" ");
 }
 
-function statusClass(status: FactoryElement["status"]): string {
-    switch (status) {
-        case "verified":
-        case "added":
-            return "text-emerald-500";
-        case "modified":
-            return "text-sky-500";
-        case "rejected":
-        case "deleted":
-            return "text-rose-500 line-through";
-        default:
-            return "text-amber-500";
-    }
+function editableFields(el: FactoryElement): string[] {
+    const v = (el.history[0]?.value ?? {}) as Record<string, unknown>;
+    if (el.collection === "ops" && typeof v.height === "number") return ["height"];
+    return ["value", "diameter", "width", "height"].filter((k) => typeof v[k] === "number");
 }
 
 export function FactoryValidationPanel({
@@ -109,6 +95,7 @@ export function FactoryValidationPanel({
     const resolved = elements.filter((e) => e.status !== "proposed").length;
     const validated = envelope.validation.state === "validated";
     const confidentProposed = elements.filter((e) => e.status === "proposed" && e.confidence >= 0.9);
+    const pct = total ? Math.round((resolved / total) * 100) : 0;
 
     const act = async (id: string, action: "verify" | "reject") => {
         setPendingId(id);
@@ -120,18 +107,15 @@ export function FactoryValidationPanel({
     };
 
     return (
-        <div className="rounded-xl border border-border bg-card p-4 space-y-3" data-testid="factory-validation-panel">
-            <div className="flex items-center justify-between gap-3">
-                <h3 className="text-sm font-semibold">{labels.title}</h3>
-                <span className="text-xs text-muted-foreground">
-                    {labels.progress}: {resolved}/{total}
+        <section className="factory-validation-surface" data-testid="factory-validation-panel">
+            <header className="factory-validation-header">
+                <h3 className="factory-validation-title">{labels.title}</h3>
+                <span className="factory-validation-progress-text">
+                    {labels.progress} {resolved}/{total}
                 </span>
-            </div>
-            <div className="h-1.5 w-full rounded bg-muted">
-                <div
-                    className={`h-1.5 rounded ${validated ? "bg-emerald-500" : "bg-amber-500"}`}
-                    style={{ width: total ? `${(resolved / total) * 100}%` : "0%" }}
-                />
+            </header>
+            <div className="factory-validation-meter" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+                <div className={`factory-validation-meter-fill ${validated ? "is-validated" : ""}`} style={{ width: `${pct}%` }} />
             </div>
 
             {PANEL_GROUPS.map((group) => {
@@ -140,32 +124,32 @@ export function FactoryValidationPanel({
                     .sort((a, b) => a.confidence - b.confidence);
                 if (!rows.length) return null;
                 return (
-                    <div key={group.key} className="space-y-1">
-                        <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                    <div key={group.key} className="factory-validation-group">
+                        <div className="factory-validation-group-title">
                             {group.key === "geometry" ? labels.geometry : labels.dimensions}
                         </div>
-                        <ul className="space-y-1">
+                        <ul className="factory-validation-list">
                             {rows.map((el) => {
                                 const fields = editableFields(el);
                                 const editing = editingId === el.id;
                                 return (
-                                    <li
-                                        key={el.id}
-                                        className="rounded-md border border-border/60 px-2 py-1 text-xs"
-                                    >
-                                        <div className="flex items-center justify-between gap-2">
-                                            <span className={`truncate ${statusClass(el.status)}`} title={el.id}>
+                                    <li key={el.id} className={`factory-validation-row is-${el.status}`}>
+                                        <div className="factory-validation-row-main">
+                                            <span className="factory-validation-row-summary" title={el.id}>
                                                 {summarize(el)}
                                             </span>
-                                            <span className="flex shrink-0 items-center gap-2">
-                                                <span className="text-muted-foreground" title={labels.confidenceLabel}>
+                                            <span className="factory-validation-row-meta">
+                                                <span
+                                                    className={`factory-validation-conf ${el.confidence < 0.6 ? "is-low" : ""}`}
+                                                    title={labels.confidenceLabel}
+                                                >
                                                     {el.source} · {Math.round(el.confidence * 100)}%
                                                 </span>
                                                 {el.status === "proposed" && !editing ? (
                                                     <>
                                                         <button
                                                             type="button"
-                                                            className="rounded bg-emerald-600/90 px-2 py-0.5 text-white disabled:opacity-50"
+                                                            className="factory-validation-btn is-verify"
                                                             disabled={busy || pendingId === el.id || validated}
                                                             onClick={() => act(el.id, "verify")}
                                                         >
@@ -174,7 +158,7 @@ export function FactoryValidationPanel({
                                                         {fields.length > 0 ? (
                                                             <button
                                                                 type="button"
-                                                                className="rounded border border-border px-2 py-0.5 disabled:opacity-50"
+                                                                className="factory-validation-btn is-edit"
                                                                 disabled={busy || validated}
                                                                 onClick={() => {
                                                                     const v = (el.history[0]?.value ?? {}) as Record<string, unknown>;
@@ -189,7 +173,7 @@ export function FactoryValidationPanel({
                                                         ) : null}
                                                         <button
                                                             type="button"
-                                                            className="rounded bg-rose-600/80 px-2 py-0.5 text-white disabled:opacity-50"
+                                                            className="factory-validation-btn is-reject"
                                                             disabled={busy || pendingId === el.id || validated}
                                                             onClick={() => act(el.id, "reject")}
                                                         >
@@ -197,17 +181,16 @@ export function FactoryValidationPanel({
                                                         </button>
                                                     </>
                                                 ) : !editing ? (
-                                                    <span className={statusClass(el.status)}>{el.status}</span>
+                                                    <span className={`factory-validation-status is-${el.status}`}>{el.status}</span>
                                                 ) : null}
                                             </span>
                                         </div>
                                         {editing ? (
-                                            <div className="mt-1 flex flex-wrap items-center gap-2 border-t border-border/40 pt-1">
+                                            <div className="factory-validation-edit">
                                                 {fields.map((f) => (
-                                                    <label key={f} className="flex items-center gap-1">
-                                                        <span className="text-muted-foreground">{f}</span>
+                                                    <label key={f} className="factory-validation-edit-field">
+                                                        <span>{f}</span>
                                                         <input
-                                                            className="w-20 rounded border border-border bg-background px-1 py-0.5"
                                                             inputMode="decimal"
                                                             value={editValues[f] ?? ""}
                                                             onChange={(e) =>
@@ -218,7 +201,7 @@ export function FactoryValidationPanel({
                                                 ))}
                                                 <button
                                                     type="button"
-                                                    className="rounded bg-sky-600/90 px-2 py-0.5 text-white disabled:opacity-50"
+                                                    className="factory-validation-btn is-save"
                                                     disabled={busy}
                                                     onClick={async () => {
                                                         const value: Record<string, unknown> = {};
@@ -235,7 +218,7 @@ export function FactoryValidationPanel({
                                                 </button>
                                                 <button
                                                     type="button"
-                                                    className="rounded border border-border px-2 py-0.5"
+                                                    className="factory-validation-btn"
                                                     onClick={() => setEditingId(null)}
                                                 >
                                                     {labels.cancel}
@@ -250,17 +233,17 @@ export function FactoryValidationPanel({
                 );
             })}
 
-            {/* Panel 3 — Document (read model; unknowns render as explicit gaps, never invented) */}
-            <div className="space-y-1">
-                <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{labels.document}</div>
-                <ul className="grid grid-cols-2 gap-x-4 gap-y-0.5 text-xs">
+            {/* Panel 3 — Document (unknowns rendered as explicit gaps, never invented) */}
+            <div className="factory-validation-group">
+                <div className="factory-validation-group-title">{labels.document}</div>
+                <ul className="factory-validation-doc">
                     {DOCUMENT_FIELDS.map((field) => {
                         const raw = envelope.document?.[field];
                         const empty = raw === null || raw === undefined || raw === "";
                         return (
-                            <li key={field} className="flex items-center justify-between gap-2">
-                                <span className="text-muted-foreground">{field}</span>
-                                <span className={empty ? "text-amber-500" : ""}>
+                            <li key={field} className="factory-validation-doc-row">
+                                <span className="factory-validation-doc-key">{field}</span>
+                                <span className={`factory-validation-doc-val ${empty ? "is-missing" : ""}`}>
                                     {empty ? labels.missingValue : String(raw)}
                                 </span>
                             </li>
@@ -271,27 +254,26 @@ export function FactoryValidationPanel({
 
             {/* Panel 5 — Warnings (highlighted, never silently ignored) */}
             {warnings && warnings.length > 0 ? (
-                <div className="space-y-1">
-                    <div className="text-xs font-medium uppercase tracking-wide text-amber-600">{labels.warnings}</div>
-                    <ul className="space-y-0.5 text-xs">
+                <div className="factory-validation-group">
+                    <div className="factory-validation-group-title is-warning">{labels.warnings}</div>
+                    <ul className="factory-validation-warnings">
                         {warnings.map((w) => (
-                            <li key={w.key} className="flex items-center gap-1.5 text-amber-600/90">
+                            <li key={w.key} className="factory-validation-warning" title={w.elementId ?? undefined}>
                                 <span aria-hidden>⚠</span>
-                                <span className="truncate" title={w.elementId ?? undefined}>{w.text}</span>
+                                <span>{w.text}</span>
                             </li>
                         ))}
                     </ul>
                 </div>
             ) : null}
 
-            <div className="flex items-center justify-between gap-2 pt-1">
+            <footer className="factory-validation-actions">
                 <button
                     type="button"
-                    className="rounded border border-border px-2 py-1 text-xs disabled:opacity-50"
+                    className="factory-validation-btn"
                     disabled={busy || validated || confidentProposed.length === 0}
                     onClick={async () => {
                         for (const el of confidentProposed) {
-                            // sequential so each response's counts stay consistent
                             // eslint-disable-next-line no-await-in-loop
                             await act(el.id, "verify");
                         }
@@ -301,14 +283,14 @@ export function FactoryValidationPanel({
                 </button>
                 <button
                     type="button"
-                    className="rounded bg-primary px-3 py-1 text-xs font-semibold text-primary-foreground disabled:opacity-50"
+                    className="factory-validation-btn is-validate"
                     disabled={busy || validated || resolved < total}
                     onClick={() => onValidate()}
                     data-testid="factory-validate-job"
                 >
-                    {validated ? labels.validated : labels.validateJob}
+                    {validated ? `✓ ${labels.validated}` : labels.validateJob}
                 </button>
-            </div>
-        </div>
+            </footer>
+        </section>
     );
 }

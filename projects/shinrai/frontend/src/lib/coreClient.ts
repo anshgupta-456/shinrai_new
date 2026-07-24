@@ -944,6 +944,38 @@ export async function updateFactoryJobIr(
     return body;
 }
 
+// ── Customer corpus — the 69 raw AIテストデータ drawings, run through the real
+//    pipeline (no golden IR, unlike /samples) ─────────────────────────────────
+
+export type FactoryCorpusDrawing = {
+    slug: string;
+    drawing_id: string;
+    tier: string;
+    filename: string;
+    pages: number;
+};
+
+export async function listFactoryCorpus(
+    opts: ApiOptions,
+): Promise<{ corpus: string; count: number; drawings: FactoryCorpusDrawing[] }> {
+    const res = await factoryFetch(opts, "/corpus");
+    const body = await readFactoryJson<{ corpus: string; count: number; drawings: FactoryCorpusDrawing[] }>(res);
+    if (!res.ok) throw body;
+    return body;
+}
+
+export async function createFactoryJobFromCorpus(opts: ApiOptions, slug: string): Promise<FactoryJob> {
+    const res = await factoryFetch(opts, `/corpus/${slug}/job`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+    });
+    const body = await readFactoryJson<FactoryJob>(res);
+    if (res.status === 202 && body.id) return waitForFactoryJob(opts, body.id);
+    if (!res.ok) throw body;
+    return body;
+}
+
 // ── HITL v2 validation layer (docs/planning/hitl-v2-design.md §6) ───────────
 
 export type FactoryElementStatus = "proposed" | "verified" | "modified" | "rejected" | "deleted" | "added";

@@ -60,6 +60,11 @@ from samples import (  # noqa: E402
     load_sample_ir,
     stage_sample_source,
 )
+from corpus import (  # noqa: E402
+    CORPUS_SLUG_RE,
+    get_corpus_drawing,
+    list_corpus_payload,
+)
 
 app = FastAPI(title="FACTORY API", version="0.1.0")
 
@@ -722,33 +727,58 @@ def _apply_extraction_result(job: JobRecord, result: Any) -> None:
     _apply_doc_provenance(job, ir_dict)
 
 
+def _render_pdf_local(job_dir: Path, pdf_path: Path) -> list[Path]:
+    """pypdfium2 fallback when the ingest render sidecar is unreachable (dev hosts
+    without the container). Same output layout as the sidecar path."""
+    import pypdfium2 as pdfium  # type: ignore[import-untyped]
+
+    doc = pdfium.PdfDocument(pdf_path.read_bytes())
+    paths: list[Path] = []
+    try:
+        scale = FACTORY_SKETCH_RENDER_DPI / 72.0
+        for i in range(min(len(doc), FACTORY_MAX_SKETCH_PAGES)):
+            image = doc[i].render(scale=scale).to_pil().convert("RGB")
+            out = job_dir / f"{pdf_path.stem}-page{i + 1}.png"
+            image.save(str(out), format="PNG")
+            paths.append(out)
+    finally:
+        doc.close()
+    return paths
+
+
 async def _render_pdf_pages_for_job(job_dir: Path, pdf_path: Path) -> list[Path]:
-    """Render a PDF into per-page PNGs for vision. Keeps original PDF for OCR."""
+    """Render a PDF into per-page PNGs for vision. Keeps original PDF for OCR.
+    Prefers the ingest render sidecar; falls back to local pypdfium2 when the
+    sidecar is unreachable (connection error), so dev hosts work without Docker."""
     data = pdf_path.read_bytes()
     paths: list[Path] = []
     page_count = 1
-    async with httpx.AsyncClient(timeout=120.0) as client:
-        for page in range(1, FACTORY_MAX_SKETCH_PAGES + 1):
-            files = {"file": (pdf_path.name, data, "application/pdf")}
-            resp = await client.post(
-                f"{INGEST_URL}/render",
-                data={"page": str(page), "dpi": str(FACTORY_SKETCH_RENDER_DPI)},
-                files=files,
-            )
-            if resp.status_code >= 400:
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            for page in range(1, FACTORY_MAX_SKETCH_PAGES + 1):
+                files = {"file": (pdf_path.name, data, "application/pdf")}
+                resp = await client.post(
+                    f"{INGEST_URL}/render",
+                    data={"page": str(page), "dpi": str(FACTORY_SKETCH_RENDER_DPI)},
+                    files=files,
+                )
+                if resp.status_code >= 400:
+                    if page == 1:
+                        raise RuntimeError(f"pdf_render_failed: {resp.text[:300]}")
+                    break
                 if page == 1:
-                    raise RuntimeError(f"pdf_render_failed: {resp.text[:300]}")
-                break
-            if page == 1:
-                try:
-                    page_count = int(resp.headers.get("x-page-count") or "1")
-                except ValueError:
-                    page_count = 1
-            out = job_dir / f"{pdf_path.stem}-page{page}.png"
-            out.write_bytes(resp.content)
-            paths.append(out)
-            if page >= page_count:
-                break
+                    try:
+                        page_count = int(resp.headers.get("x-page-count") or "1")
+                    except ValueError:
+                        page_count = 1
+                out = job_dir / f"{pdf_path.stem}-page{page}.png"
+                out.write_bytes(resp.content)
+                paths.append(out)
+                if page >= page_count:
+                    break
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError):
+        print(f"[factory] ingest render unreachable ({INGEST_URL}) — local pypdfium2 fallback", flush=True)
+        return _render_pdf_local(job_dir, pdf_path)
     return paths
 
 
@@ -967,6 +997,55 @@ def health() -> dict[str, Any]:
 @app.get("/samples")
 def list_samples() -> dict[str, Any]:
     return list_samples_payload()
+
+
+@app.get("/corpus")
+def list_corpus() -> dict[str, Any]:
+    """The 69 raw customer drawings (AIテストデータ) — run through the real pipeline."""
+    return list_corpus_payload()
+
+
+@app.get("/corpus/{slug}/source")
+def get_corpus_source(slug: str) -> FileResponse:
+    try:
+        drawing = get_corpus_drawing(slug)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="drawing not found") from exc
+    return FileResponse(drawing.pdf_path, media_type="application/pdf", filename=drawing.filename)
+
+
+@app.post("/corpus/{slug}/job")
+async def create_job_from_corpus(
+    slug: str,
+    background_tasks: BackgroundTasks,
+    x_shinrai_tenant: str = Header(default="factory-local"),
+    x_shinrai_product: str = Header(default="factory"),
+) -> JSONResponse:
+    """Stage a customer drawing and run the FULL extraction pipeline (not golden IR)."""
+    if not CORPUS_SLUG_RE.match(slug):
+        raise HTTPException(status_code=400, detail="invalid corpus slug")
+    try:
+        drawing = get_corpus_drawing(slug)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="drawing not found") from exc
+
+    job_id = uuid.uuid4().hex
+    job_dir = _job_path(job_id)
+    job_dir.mkdir(parents=True, exist_ok=True)
+    # stage the source PDF under a sanitized name (real filenames carry JA + spaces)
+    safe_name = f"{drawing.slug}.pdf"
+    shutil.copy2(drawing.pdf_path, job_dir / safe_name)
+    job = JobRecord(
+        id=job_id,
+        status=JobStatus.EXTRACTING,
+        created_at=datetime.now(timezone.utc).isoformat(),
+        updated_at=datetime.now(timezone.utc).isoformat(),
+        source_filename=safe_name,
+        tenant_id=x_shinrai_tenant,
+    )
+    _save_job(job)
+    background_tasks.add_task(_run_upload_pipeline, job_id, x_shinrai_tenant, x_shinrai_product)
+    return JSONResponse(status_code=202, content=job.model_dump())
 
 
 @app.get("/samples/{sample_id}/image")

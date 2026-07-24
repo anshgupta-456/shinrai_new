@@ -14,6 +14,12 @@ interface FactorySketchToolbarProps {
     sampleOptions: Array<{ id: string; label: string }>;
     selectedSampleId: string;
     onSampleChange: (sampleId: string) => void;
+    corpusLabel: string;
+    corpusSelectLabel: string;
+    corpusOptions: Array<{ slug: string; label: string; tier: string }>;
+    selectedCorpusSlug: string;
+    onCorpusChange: (slug: string) => void;
+    onRunCorpus: () => void;
     editLabel: string;
     uploadDisabled: boolean;
     sampleDisabled: boolean;
@@ -40,6 +46,12 @@ export function FactorySketchToolbar({
     sampleOptions,
     selectedSampleId,
     onSampleChange,
+    corpusLabel,
+    corpusSelectLabel,
+    corpusOptions,
+    selectedCorpusSlug,
+    onCorpusChange,
+    onRunCorpus,
     editLabel,
     uploadDisabled,
     sampleDisabled,
@@ -100,6 +112,42 @@ export function FactorySketchToolbar({
                     >
                         {sampleLabel}
                     </button>
+                    {corpusOptions.length > 0 && (
+                        <>
+                            <label className="factory-sketch-bar-sample-select">
+                                <span className="sr-only">{corpusSelectLabel}</span>
+                                <select
+                                    className="shinrai-input factory-sketch-bar-select"
+                                    value={selectedCorpusSlug}
+                                    disabled={uploadDisabled}
+                                    onChange={(e) => onCorpusChange(e.target.value)}
+                                    title={corpusSelectLabel}
+                                >
+                                    {["easy", "standard", "complex", "guide", "unknown"].map((tier) => {
+                                        const group = corpusOptions.filter((o) => o.tier === tier);
+                                        if (!group.length) return null;
+                                        return (
+                                            <optgroup key={tier} label={`${tier} (${group.length})`}>
+                                                {group.map((opt) => (
+                                                    <option key={opt.slug} value={opt.slug}>
+                                                        {opt.label}
+                                                    </option>
+                                                ))}
+                                            </optgroup>
+                                        );
+                                    })}
+                                </select>
+                            </label>
+                            <button
+                                type="button"
+                                className="shinrai-btn shinrai-btn-ghost"
+                                disabled={uploadDisabled || !selectedCorpusSlug}
+                                onClick={onRunCorpus}
+                            >
+                                {corpusLabel}
+                            </button>
+                        </>
+                    )}
                     {showEdit && (
                         <button
                             type="button"
