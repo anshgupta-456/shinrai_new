@@ -8,7 +8,16 @@ CHAT_PORT="${SHINRAI_CHAT_PORT:-8003}"
 ACTIVE_FILE="${SHINRAI_ACTIVE_LLM:-${WS_DEV_HOME}/.shinrai/active-llm}"
 
 LLM_STACK_DIR="${SHINRAI_LLM_STACK_DIR:-$REPO/deploy/llm-stack}"
-LLM_ENV_FILE="${SHINRAI_LLM_ENV_FILE:-$LLM_STACK_DIR/.env}"
+if [[ -n "${SHINRAI_LLM_ENV_FILE:-}" ]]; then
+  LLM_ENV_FILE="$SHINRAI_LLM_ENV_FILE"
+elif [[ -f "$LLM_STACK_DIR/.env" ]]; then
+  LLM_ENV_FILE="$LLM_STACK_DIR/.env"
+else
+  # Immutable release worktrees intentionally exclude the protected runtime
+  # environment. Resolve it from the canonical operator-owned checkout without
+  # copying credentials into the release or weakening the exact-source boundary.
+  LLM_ENV_FILE="${SHINRAI_HOST_LLM_ENV_FILE:-/home/dev/projects/shinrai-ws/deploy/llm-stack/.env}"
+fi
 GENIUS_CONTAINER="llm-genius"
 REGISTRY_VERIFY="${SHINRAI_MODEL_REGISTRY_VERIFY:-$REPO/ops/ws-model-registry-verify.sh}"
 RUNTIME_ATTEST="${SHINRAI_MODEL_RUNTIME_ATTEST_SCRIPT:-$REPO/ops/ws-model-runtime-attestation.sh}"
@@ -95,11 +104,11 @@ verify_product_models() {
 
 start_product_models() {
   [[ -f "$LLM_STACK_DIR/docker-compose.yml" ]] || die "missing LLM stack compose"
+  [[ -f "$LLM_ENV_FILE" ]] || die "missing protected LLM environment: $LLM_ENV_FILE"
   [[ -x "$REGISTRY_VERIFY" ]] || die "missing executable model registry verifier"
   [[ -x "$RUNTIME_ATTEST" ]] || die "missing executable model runtime attester"
   "$REGISTRY_VERIFY" runtime
-  local compose=(docker compose -f "$LLM_STACK_DIR/docker-compose.yml")
-  [[ -f "$LLM_ENV_FILE" ]] && compose+=(--env-file "$LLM_ENV_FILE")
+  local compose=(docker compose -f "$LLM_STACK_DIR/docker-compose.yml" --env-file "$LLM_ENV_FILE")
   log "starting attested Shinrai Models on :$CHAT_PORT, :8220 and :8221"
   "${compose[@]}" up -d --force-recreate llm-genius embed rerank
   verify_product_models
@@ -108,8 +117,8 @@ start_product_models() {
 }
 
 start_retrieval_models() {
-  local compose=(docker compose -f "$LLM_STACK_DIR/docker-compose.yml")
-  [[ -f "$LLM_ENV_FILE" ]] && compose+=(--env-file "$LLM_ENV_FILE")
+  [[ -f "$LLM_ENV_FILE" ]] || die "missing protected LLM environment: $LLM_ENV_FILE"
+  local compose=(docker compose -f "$LLM_STACK_DIR/docker-compose.yml" --env-file "$LLM_ENV_FILE")
   log "starting the pinned retrieval plane after exclusive Genius reconciliation"
   "${compose[@]}" up -d --force-recreate embed rerank
 }
