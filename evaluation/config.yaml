@@ -244,6 +244,9 @@ paths:
   document_metrics_csv: "evaluation/outputs/document_metrics.csv"
   failure_analysis_csv: "evaluation/outputs/failure_analysis.csv"
   chunk_statistics_csv: "evaluation/outputs/chunk_statistics.csv"
+  # M0 status taxonomy: one status per sample + append-only structured log
+  status_taxonomy_csv: "evaluation/outputs/status_taxonomy.csv"
+  status_log_jsonl: "evaluation/outputs/status_log.jsonl"
 
 logging:
   level: "INFO"                   # DEBUG | INFO | WARNING | ERROR

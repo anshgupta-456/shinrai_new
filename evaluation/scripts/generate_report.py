@@ -27,6 +27,7 @@ from typing import Any
 from utils import Config, load_config, setup_logging
 from analysis import question_signals
 from report_ja import render_japanese_report
+from status_taxonomy import ALL as _STATUS_ORDER
 
 _ANSWER_METRICS = ["exact_match", "token_f1", "answer_accuracy", "numeric_accuracy", "semantic_similarity"]
 _RETRIEVAL_METRICS = ["recall@5", "recall@10", "precision@5", "mrr", "hit_rate", "citation_accuracy"]
@@ -337,6 +338,25 @@ def render_markdown(report, results_rows, doc_metrics, failures, chunk_stats, ch
         for reason, cnt in bd.most_common():
             share = f"{cnt / len(failures) * 100:.1f}%" if failures else "—"
             L.append(f"| {reason} | {cnt} | {share} |")
+        L.append("")
+
+    # M0 status taxonomy: EVERY sample classified, with INDEX_GAP / RETRIEVAL_MISS
+    # / RETRIEVAL_AMBIGUOUS split out (three different fixes) from the old single
+    # "no relevant chunk" bucket.
+    status_rows = _read_optional_csv(cfg, "paths.status_taxonomy_csv", default_name="status_taxonomy.csv")
+    if status_rows:
+        sc = Counter(r.get("status", "") for r in status_rows)
+        total = len(status_rows)
+        L.append(f"\n**Status taxonomy (M0)** — every sample classified ({total} total):\n")
+        L.append("| status | count | share |\n|---|---|---|")
+        seen = set()
+        for st in _STATUS_ORDER:
+            if sc.get(st):
+                L.append(f"| {st} | {sc[st]} | {sc[st] / total * 100:.1f}% |")
+                seen.add(st)
+        for st, c in sc.items():  # any status outside the canonical order
+            if st and st not in seen and c:
+                L.append(f"| {st} | {c} | {c / total * 100:.1f}% |")
         L.append("")
 
     L.append("\n## 9. Top Improvements (best-answered)\n")
