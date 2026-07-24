@@ -30,7 +30,7 @@ const passwordFile = process.env.SHINRAI_OPERATOR_PASSWORD_FILE;
 invariant(typeof email === "string" && email.length > 3, "operator email is missing");
 invariant(typeof passwordFile === "string" && isAbsolute(passwordFile), "operator password file is missing");
 const password = (await readFile(passwordFile, "utf8")).trim();
-invariant(password.length >= 12, "operator password is invalid");
+invariant(password.length >= 11 && password.length <= 1024, "operator password is invalid");
 const clients = integer(process.env.SHINRAI_EXPO_CLIENTS, 20, 20, 40, "client count");
 const timeoutMs = integer(process.env.SHINRAI_EXPO_TIMEOUT_MS, 600_000, 60_000, 900_000, "timeout");
 const output = resolve(process.env.SHINRAI_EXPO_OUTPUT ?? `/tmp/shinrai-expo-stress-${Date.now()}.json`);

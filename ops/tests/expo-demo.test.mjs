@@ -18,6 +18,7 @@ test("twenty-worker stress gate covers sessions, all mode switches, inference, a
   const source = await read("ops/ws-expo-mode-switch-stress.mjs");
   assert.match(source, /minimum, maximum/u);
   assert.match(source, /SHINRAI_EXPO_CLIENTS, 20, 20, 40/u);
+  assert.match(source, /password\.length >= 11 && password\.length <= 1024/u);
   assert.match(source, /for \(const product of PRODUCTS\)/u);
   assert.match(source, /Factory origin gate/u);
   assert.match(source, /__shinrai\/agent\/turn/u);
