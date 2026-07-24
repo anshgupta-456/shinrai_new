@@ -12,6 +12,7 @@ failures degrade HONESTLY (flags in the response, never silently).
 from __future__ import annotations
 
 import logging
+import os
 
 import numpy as np
 from fastapi import FastAPI, Request
@@ -48,6 +49,34 @@ logger = logging.getLogger("shinrai-gbrain")
 CANDIDATE_POOL = 40   # per lane (dense / bm25)
 RERANK_POOL = 50      # fused candidates handed to the reranker
 MAX_DOCUMENT_TEXT_CHARS = 200000  # /document/text cap (extracted-text preview path)
+
+# Document-identity header (retrieval signal, NEVER displayed). Chunks from
+# near-identical documents (e.g. 100 quarterly financial reports) embed to
+# near-identical vectors, so a generic query cannot select the right document
+# and relevant chunks miss top-k (the measured 69.7% "no relevant chunk"
+# failure). Prepending the document title + heading trail to the text we EMBED
+# and BM25-index restores per-document distinctiveness. The stored/returned/
+# cited ``content`` is untouched — the header is a retrieval signal only, never
+# shown or cited (TRUST law: geometry/text ownership unchanged). Toggle off
+# (SHINRAI_GBRAIN_IDENTITY_HEADER=0) for A/B or rollback → identical to the
+# pre-change behavior. Any change to the identity text re-indexes a document at
+# its next ingest; mixed header/no-header vectors stay comparable (same bge-m3).
+IDENTITY_HEADER_ENABLED = os.environ.get("SHINRAI_GBRAIN_IDENTITY_HEADER", "1") != "0"
+_IDENTITY_HEADER_MAX = 200  # chars — keep the header from diluting the chunk body
+
+
+def _index_text(title: str, row: ChunkRow) -> str:
+    """The text actually embedded + BM25-indexed for one chunk: a compact
+    ``title ▸ section trail`` header + the chunk content. Retrieval signal ONLY —
+    ``row.content`` (stored, returned, cited) is never modified. Disabled, or with
+    no title/section available, returns the bare content (pre-change behavior)."""
+    if not IDENTITY_HEADER_ENABLED:
+        return row.content
+    parts = [p for p in (title, row.section_path) if p]
+    if not parts:
+        return row.content
+    header = " ▸ ".join(parts)[:_IDENTITY_HEADER_MAX]
+    return f"{header}\n{row.content}"
 
 
 def _chunk_rows_from_payload(
@@ -330,10 +359,14 @@ def build_app(
         sections = _section_rows_from_payload(document_id, body.get("sections"))
 
         def work() -> dict:
+            # The embed + BM25 input carries a document-identity header (title +
+            # section trail); the STORED content stays clean. Both lanes use the
+            # SAME augmented text so dense and lexical retrieval agree on identity.
+            index_texts = [_index_text(title, r) for r in rows]
             # Embed FIRST (slow, networked) — only a fully-embedded set ever
             # touches the store (no half-indexed documents, GBRAIN-PLAN §0).
             try:
-                embs = embed.embed([r.content for r in rows])
+                embs = embed.embed(index_texts)
             except EmbedUnavailable as exc:
                 logger.warning("index honest-fail (embed down): %s", exc)
                 raise GuardRejection(
@@ -341,7 +374,7 @@ def build_app(
                     "embedding backend unavailable — document not indexed",
                     "埋め込みバックエンドが利用できないため、インデックスしていません",
                 ) from exc
-            wakatis = [wakati_text(r.content) for r in rows]
+            wakatis = [wakati_text(t) for t in index_texts]
             store = NsStore(tenant_id, product, base_dir=data_dir)
             try:
                 n = store.replace_document(
