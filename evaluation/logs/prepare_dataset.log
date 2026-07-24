@@ -18,3 +18,9 @@
 2026-07-23 17:06:20,161 [INFO] prepare_dataset: text_reports: 100 document(s) ready (questions come from generate_questions.py)
 2026-07-23 17:06:20,164 [INFO] prepare_dataset: wrote 0 questions → D:\Ansh Gupta\downloads\SHINRAI\evaluation\questions.csv
 2026-07-23 17:06:20,165 [INFO] prepare_dataset: prepared 0 total questions across 1 datasets
+2026-07-24 13:37:59,682 [INFO] prepare_dataset: text_reports: 100 document(s) ready (questions come from generate_questions.py)
+2026-07-24 13:37:59,685 [INFO] prepare_dataset: wrote 0 questions → D:\Ansh Gupta\downloads\SHINRAI\evaluation\questions.csv
+2026-07-24 13:37:59,686 [INFO] prepare_dataset: prepared 0 total questions across 1 datasets
+2026-07-24 13:46:56,381 [INFO] prepare_dataset: text_reports: 100 document(s) ready (questions come from generate_questions.py)
+2026-07-24 13:46:56,384 [INFO] prepare_dataset: wrote 0 questions → D:\Ansh Gupta\downloads\SHINRAI\evaluation\questions.csv
+2026-07-24 13:46:56,384 [INFO] prepare_dataset: prepared 0 total questions across 1 datasets

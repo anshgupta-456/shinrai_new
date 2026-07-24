@@ -26,3 +26,43 @@
 2026-07-22 16:28:14,067 [INFO] purge_uploaded_files: purge complete: 1073 deleted, 0 failed
 2026-07-22 16:28:39,938 [INFO] purge_uploaded_files: logged in: tenant=tenant-corp-0001 product=corporate
 2026-07-22 16:28:39,947 [INFO] purge_uploaded_files: found 0 file(s) in tenant=tenant-corp-0001 product=corporate
+2026-07-24 13:46:00,700 [INFO] purge_uploaded_files: logged in: tenant=tenant-corp-0001 product=corporate
+2026-07-24 13:46:00,724 [INFO] purge_uploaded_files: found 103 file(s) to purge in tenant=tenant-corp-0001 product=corporate
+2026-07-24 13:46:00,725 [INFO] purge_uploaded_files:   would delete: file_d1fad2569a7047f2885c  text_report_100.txt  kind=doc
+2026-07-24 13:46:00,725 [INFO] purge_uploaded_files:   would delete: file_4a17fe3c907b4be0bf46  text_report_099.txt  kind=doc
+2026-07-24 13:46:00,725 [INFO] purge_uploaded_files:   would delete: file_b2de8ea9bb84425aa66c  text_report_098.txt  kind=doc
+2026-07-24 13:46:00,725 [INFO] purge_uploaded_files:   would delete: file_e5e9601402184a54be2b  text_report_097.txt  kind=doc
+2026-07-24 13:46:00,726 [INFO] purge_uploaded_files:   would delete: file_a3761fe447bc4d61bfaf  text_report_096.txt  kind=doc
+2026-07-24 13:46:00,726 [INFO] purge_uploaded_files:   would delete: file_f0b525c26c5c4b73bb41  text_report_095.txt  kind=doc
+2026-07-24 13:46:00,726 [INFO] purge_uploaded_files:   would delete: file_fb7f678ba0a24686b1c5  text_report_094.txt  kind=doc
+2026-07-24 13:46:00,726 [INFO] purge_uploaded_files:   would delete: file_1c553952e23b4dc4abb1  text_report_093.txt  kind=doc
+2026-07-24 13:46:00,726 [INFO] purge_uploaded_files:   would delete: file_92a06ac20e2c495092ef  text_report_092.txt  kind=doc
+2026-07-24 13:46:00,727 [INFO] purge_uploaded_files:   would delete: file_f6b7e0c8daff442b829f  text_report_091.txt  kind=doc
+2026-07-24 13:46:00,727 [INFO] purge_uploaded_files:   would delete: file_9cc49c0786d746bf81b0  text_report_090.txt  kind=doc
+2026-07-24 13:46:00,727 [INFO] purge_uploaded_files:   would delete: file_4742d40d2c9e4d0ab547  text_report_089.txt  kind=doc
+2026-07-24 13:46:00,727 [INFO] purge_uploaded_files:   would delete: file_dfb34864e3644ad0b733  text_report_088.txt  kind=doc
+2026-07-24 13:46:00,727 [INFO] purge_uploaded_files:   would delete: file_999ed53a95cf43b5b107  text_report_087.txt  kind=doc
+2026-07-24 13:46:00,727 [INFO] purge_uploaded_files:   would delete: file_edc861001a8d478e8c47  text_report_086.txt  kind=doc
+2026-07-24 13:46:00,728 [INFO] purge_uploaded_files:   would delete: file_474e0c2cea974e4b8d6d  text_report_085.txt  kind=doc
+2026-07-24 13:46:00,728 [INFO] purge_uploaded_files:   would delete: file_67678c9c44384136a75f  text_report_084.txt  kind=doc
+2026-07-24 13:46:00,728 [INFO] purge_uploaded_files:   would delete: file_7a3bcd99800e41e69460  text_report_083.txt  kind=doc
+2026-07-24 13:46:00,728 [INFO] purge_uploaded_files:   would delete: file_cde9fa0343124f0185cb  text_report_082.txt  kind=doc
+2026-07-24 13:46:00,728 [INFO] purge_uploaded_files:   would delete: file_85442c49d4674599b848  text_report_081.txt  kind=doc
+2026-07-24 13:46:00,729 [INFO] purge_uploaded_files:   would delete: file_9a76e64f0c3d4f08bd8e  text_report_080.txt  kind=doc
+2026-07-24 13:46:00,729 [INFO] purge_uploaded_files:   would delete: file_b9e6a01a925c408fa727  text_report_079.txt  kind=doc
+2026-07-24 13:46:00,729 [INFO] purge_uploaded_files:   would delete: file_d78160a9e7844f20ab63  text_report_078.txt  kind=doc
+2026-07-24 13:46:00,729 [INFO] purge_uploaded_files:   would delete: file_c0173f1ba8ae43d793c1  text_report_077.txt  kind=doc
+2026-07-24 13:46:00,729 [INFO] purge_uploaded_files:   would delete: file_5b59f08c26c0490fb771  text_report_076.txt  kind=doc
+2026-07-24 13:46:00,729 [INFO] purge_uploaded_files:   would delete: file_a32caed5054c4610bc1c  text_report_075.txt  kind=doc
+2026-07-24 13:46:00,730 [INFO] purge_uploaded_files:   would delete: file_35789c2727e1413aa58b  text_report_074.txt  kind=doc
+2026-07-24 13:46:00,730 [INFO] purge_uploaded_files:   would delete: file_9bb95593192145ac8bd4  text_report_073.txt  kind=doc
+2026-07-24 13:46:00,730 [INFO] purge_uploaded_files:   would delete: file_7f811aeb2a874acdb3a1  text_report_072.txt  kind=doc
+2026-07-24 13:46:00,730 [INFO] purge_uploaded_files:   would delete: file_27195daf8bdf46969e85  text_report_071.txt  kind=doc
+2026-07-24 13:46:00,730 [INFO] purge_uploaded_files:   … and 73 more
+2026-07-24 13:46:20,799 [INFO] purge_uploaded_files: logged in: tenant=tenant-corp-0001 product=corporate
+2026-07-24 13:46:20,809 [INFO] purge_uploaded_files: found 103 file(s) to purge in tenant=tenant-corp-0001 product=corporate
+2026-07-24 13:46:21,805 [INFO] purge_uploaded_files: purge complete: 103 deleted, 0 failed
+2026-07-24 13:46:40,453 [INFO] purge_uploaded_files: logged in: tenant=tenant-corp-0001 product=corporate
+2026-07-24 13:46:40,459 [INFO] purge_uploaded_files: found 0 file(s) to purge in tenant=tenant-corp-0001 product=corporate
+2026-07-24 13:47:50,002 [INFO] purge_uploaded_files: logged in: tenant=tenant-corp-0001 product=corporate
+2026-07-24 13:47:50,008 [INFO] purge_uploaded_files: found 0 file(s) to purge in tenant=tenant-corp-0001 product=corporate
