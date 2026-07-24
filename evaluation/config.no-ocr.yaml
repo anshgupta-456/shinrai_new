@@ -82,6 +82,9 @@ paths:
   document_metrics_csv: "evaluation/outputs/document_metrics.csv"
   failure_analysis_csv: "evaluation/outputs/failure_analysis.csv"
   chunk_statistics_csv: "evaluation/outputs/chunk_statistics.csv"
+  # Optional: run compare_runs.py after a baseline exists
+  ab_comparison_csv: "evaluation/outputs/ab_comparison.csv"
+  ab_comparison_md: "evaluation/outputs/ab_comparison.md"
 
 logging:
   level: "INFO"

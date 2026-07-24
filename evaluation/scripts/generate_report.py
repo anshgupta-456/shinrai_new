@@ -42,6 +42,14 @@ def _read_csv(path: Path) -> list[dict[str, Any]]:
         return list(csv.DictReader(fh))
 
 
+def _read_optional_csv(cfg: Config, dotted: str, *, default_name: str) -> list[dict[str, Any]]:
+    """Read a CSV path from config when present; otherwise try outputs_dir/default_name."""
+    raw = cfg.get(dotted)
+    if raw:
+        return _read_csv(cfg.path(dotted))
+    return _read_csv(cfg.path("paths.outputs_dir") / default_name)
+
+
 def _latency_metric_names(report: dict[str, Any]) -> list[str]:
     pcts = report.get("config", {}).get("percentiles", [50, 95, 99])
     names: list[str] = []
@@ -486,7 +494,7 @@ def main() -> int:
     chunk_stats = _read_csv(cfg.path("paths.chunk_statistics_csv"))
     ocr_rows = _read_csv(cfg.path("paths.ocr_report_csv"))
     manifest_rows = _read_csv(cfg.path("paths.ingest_manifest"))
-    ab_rows = _read_csv(cfg.path("paths.ab_comparison_csv"))
+    ab_rows = _read_optional_csv(cfg, "paths.ab_comparison_csv", default_name="ab_comparison.csv")
 
     reports_dir = cfg.path("paths.reports_dir")
     reports_dir.mkdir(parents=True, exist_ok=True)

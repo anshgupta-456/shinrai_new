@@ -146,6 +146,7 @@ nav:
       - architecture/authentication.md
       - architecture/deployment.md
   - Pipelines:
+      - pipelines/files-rag.md
       - pipelines/rag.md
       - pipelines/ingest.md
       - pipelines/meetings.md
