@@ -82,6 +82,7 @@ Three commits on `fix/rag-eval-and-doc-identity` (pushed to `shinrai_new`):
 | `e55ef4e` | Eval scoring trustworthiness | `evaluation/scripts/{utils,compute_metrics,analysis,generate_report}.py`, `test_scoring.py`, `config*.yaml` |
 | `a23a544` | GBrain document-identity header | `brain/shinrai_gbrain/server.py`, `tests/{conftest,test_identity_header}.py` |
 | `c1e4c1e` | Self-identifying question generation | `evaluation/scripts/generate_questions.py` |
+| `ee61052` | Env-tunable chunk size + overlap-metric fix | `ingest/shinrai_ingest/server.py`, `ingest/tests/test_chunk_config.py`, `evaluation/scripts/{analysis,test_analysis}.py` |
 
 ### 3.1 Numeric-tolerant scoring + locale strip (`e55ef4e`)
 
@@ -126,6 +127,29 @@ title, or proper noun). Takes effect on the next `generate_questions.py` run.
     questions supply the **query-side signal** to exploit it. Both are needed for
     this benchmark; the header alone also helps any real query that names a
     company/period.
+
+### 3.4 Env-tunable chunk size + overlap-metric fix (`ee61052`)
+
+**Finding:** the report's **0 % overlap** was a *measurement artifact*, not
+missing overlap. The ingest chunker already prepends the previous chunk's tail to
+`content` (which the BE indexes — `routes/ingest.ts` forwards `o.content`) and
+already keeps tables whole; but the eval measured char-span **adjacency**, and
+spans track the clean `primary_content`, so it always read ~0.
+
+- `ingest/shinrai_ingest/server.py`: chunk `MAX_CHARS` / `OVERLAP` are now
+  env-configurable (`SHINRAI_INGEST_CHUNK_MAX_CHARS` /
+  `SHINRAI_INGEST_CHUNK_OVERLAP`), clamped; **defaults unchanged** (1000/200 → no
+  silent shift). The real un-tuned lever is **size**: dense tabular corpora
+  retrieve better with smaller chunks (chunks/doc ~8 → the 20–40 target). A
+  deployment sets the size and re-ingests.
+- `evaluation/scripts/analysis.py`: `avg_chunk_overlap_chars` now measures
+  content-overlap (`content_length − primary span`), recovering the real overlap
+  (~the configured `OVERLAP` on interior chunks) instead of the artifact 0.
+
+!!! note "Overlap + table-preservation were already built"
+    The M1 "chunker rework" is largely pre-existing (`chunk_sections`,
+    `_looks_like_table`, `overlap=200`); only chunk-**size** tuning and the metric
+    fix remained.
 
 ---
 
@@ -175,8 +199,11 @@ against the header-off baseline.
 - **Not a Tier-2 problem.** This failure is chunk-identity + eval-scoring; the
   knowledge-graph / multimodal / OCR-ensemble work will *not* move these numbers.
   Do not advance past the retrieval fix until recall re-measures materially higher.
-- **Chunking** (0 % overlap, ~8 chunks/doc, coarse tabular blending) remains a
-  separate, complementary lever — see [Document-RAG evolution](../DOCUMENT-RAG-EVOLUTION-PLAN.md).
+- **Chunking**: overlap + never-split-tables already work (the "0 % overlap" was
+  a metric artifact, now fixed); chunk **size** is now env-tunable but still needs
+  a WS re-ingest at a smaller size to reach chunks/doc 20–40. Content-aware
+  per-corpus sizing is the M3 document-router's job — see
+  [Document-RAG evolution](../DOCUMENT-RAG-EVOLUTION-PLAN.md).
 - **Durable fix for the locale leak** is server-side (stop the model echoing the
   banner in `BE/src/routes/chats.ts` / personas); the harness strip is a
   measurement guard, not the cure.
@@ -184,4 +211,5 @@ against the header-off baseline.
 ---
 
 _Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社. Branch
-`fix/rag-eval-and-doc-identity` — commits `e55ef4e`, `a23a544`, `c1e4c1e`._
+`fix/rag-eval-and-doc-identity` — commits `e55ef4e`, `a23a544`, `c1e4c1e`,
+`ee61052`._
