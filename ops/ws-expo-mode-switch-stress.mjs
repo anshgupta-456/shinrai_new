@@ -94,7 +94,7 @@ async function worker(clientId, gate) {
     invariant(switched.response.status === 303, `client ${clientId} ${product} switch returned ${switched.response.status}`);
     const issued = cookies(switched.response);
     assertions[product] = issued[`__Host-shinrai_${product}`];
-    active[product] = issued.__Host-shinrai_active_product;
+    active[product] = issued["__Host-shinrai_active_product"];
     invariant(assertions[product] && active[product], `client ${clientId} ${product} cookies are incomplete`);
     const route = await request(`/${product}`, {
       cookie: {

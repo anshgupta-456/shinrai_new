@@ -25,5 +25,7 @@ test("twenty-worker stress gate covers sessions, all mode switches, inference, a
   assert.match(source, /unique_platform_sessions/u);
   assert.match(source, /unique_product_assertions/u);
   assert.match(source, /slots\.length === 20/u);
+  assert.match(source, /issued\["__Host-shinrai_active_product"\]/u);
+  assert.doesNotMatch(source, /issued\.__Host-/u);
   assert.doesNotMatch(source, /workers:[\s\S]*platform:/u);
 });
