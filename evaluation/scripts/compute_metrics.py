@@ -359,8 +359,50 @@ def write_analysis_outputs(cfg: Config, rows: list[dict[str, Any]], log) -> None
              "avg_chunk_overlap_chars"],
         )
         n_stats = len(stats)
+
+    # Status taxonomy (M0): assign EVERY sample exactly one status + an append-only
+    # JSONL log, so a run's failures are diagnosable — critically, INDEX_GAP vs
+    # RETRIEVAL_MISS vs RETRIEVAL_AMBIGUOUS (three different fixes) instead of one
+    # "no relevant chunk" bucket. Paths fall back to outputs_dir if unconfigured.
+    import status_taxonomy as stx  # noqa: PLC0415 — lazy, mirrors `analysis`
+
+    def _out(dotted: str, default_name: str):
+        return cfg.path(dotted) if cfg.get(dotted) else (cfg.path("paths.outputs_dir") / default_name)
+
+    debug_rows_st = analysis.load_debug_rows(cfg.path("paths.retrieval_debug_csv"))
+    fidx = stx.fileid_indexed_map(manifest_map)
+    dup = stx.dup_signals(debug_rows_st)
+    status_rows: list[dict[str, Any]] = []
+    status_counts: dict[str, int] = defaultdict(int)
+    for r in rows:
+        sig = analysis.question_signals(r, primary_k, f1_threshold, **scorer)
+        st = stx.classify_status(r, sig, fidx, dup.get(r.get("question_id", ""), False))
+        status_counts[st] += 1
+        status_rows.append({
+            "question_id": r.get("question_id", ""),
+            "dataset": r.get("dataset", ""),
+            "status": st,
+            "f1": round(sig["f1"], 3) if sig["f1"] is not None else "",
+            f"hit@{primary_k}": sig["hit_primary"] if sig["hit_primary"] is not None else "",
+            "dense_used": r.get("dense_used", ""),
+            "rerank_used": r.get("rerank_used", ""),
+            "error": (sig["error"] or "")[:200],
+        })
+    analysis.write_csv(
+        _out("paths.status_taxonomy_csv", "status_taxonomy.csv"), status_rows,
+        ["question_id", "dataset", "status", "f1", f"hit@{primary_k}",
+         "dense_used", "rerank_used", "error"],
+    )
+    jpath = _out("paths.status_log_jsonl", "status_log.jsonl")
+    jpath.parent.mkdir(parents=True, exist_ok=True)
+    with jpath.open("a", encoding="utf-8") as fh:  # append-only structured log
+        for sr in status_rows:
+            fh.write(json.dumps(sr, ensure_ascii=False) + "\n")
+
     log.info("wrote document_metrics (%d docs), failure_analysis (%d), chunk_statistics (%d scopes)",
              len(docs), len(fails), n_stats)
+    log.info("status taxonomy (%d classified): %s", len(status_rows),
+             " ".join(f"{k}={status_counts[k]}" for k in stx.ALL if status_counts.get(k)))
 
 
 def main() -> int:

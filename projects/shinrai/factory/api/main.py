@@ -630,14 +630,15 @@ async def _finalize_job_from_ir_inplace(
     try:
         render_info = await _render_scad(scad, include_stl=True)
         job.render_job_id = render_info.get("job_id")
-        stl_remote = render_info.get("stl_path")
-        if stl_remote:
+        stl_bytes = render_info.get("stl_bytes")
+        if stl_bytes:
+            (job_dir / "model.stl").write_bytes(stl_bytes)
+        elif render_info.get("stl_path") and job.render_job_id:
             local_stl = job_dir / "model.stl"
             async with httpx.AsyncClient(timeout=60.0) as client:
-                if job.render_job_id:
-                    resp = await client.get(f"{RENDER_URL}/stl/{job.render_job_id}")
-                    if resp.status_code == 200:
-                        local_stl.write_bytes(resp.content)
+                resp = await client.get(f"{RENDER_URL}/stl/{job.render_job_id}")
+                if resp.status_code == 200:
+                    local_stl.write_bytes(resp.content)
     except Exception as exc:  # noqa: BLE001
         job.errors = [f"preview_unavailable: {exc}"]
 
@@ -722,6 +723,14 @@ async def _try_clarify_preview(job: JobRecord, job_dir: Path, ir_dict: dict[str,
     try:
         render_info = await _render_scad(scad, include_stl=True)
         job.render_job_id = render_info.get("job_id")
+        stl_bytes = render_info.get("stl_bytes")
+        if stl_bytes:
+            (job_dir / "model.stl").write_bytes(stl_bytes)
+        elif render_info.get("stl_path") and job.render_job_id:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                resp = await client.get(f"{RENDER_URL}/stl/{job.render_job_id}")
+                if resp.status_code == 200:
+                    (job_dir / "model.stl").write_bytes(resp.content)
         if job.errors:
             job.errors = [e for e in job.errors if not e.startswith("preview_unavailable:")]
     except Exception as exc:  # noqa: BLE001
@@ -971,15 +980,67 @@ def startup_cleanup() -> None:
         print(f"[factory] marked {marked} orphaned in-flight jobs as failed", flush=True)
 
 
+_OPENSCAD_BIN = os.environ.get("FACTORY_OPENSCAD_BIN", "")
+
+
+def _local_openscad_bin() -> str | None:
+    """Locate a local OpenSCAD binary for the render fallback (dev hosts without
+    the Docker render sidecar). STL export needs no X display."""
+    if _OPENSCAD_BIN and Path(_OPENSCAD_BIN).is_file():
+        return _OPENSCAD_BIN
+    found = shutil.which("openscad")
+    if found:
+        return found
+    for cand in (
+        "D:/tools/openscad/openscad-2021.01/openscad.exe",
+        "C:/Program Files/OpenSCAD/openscad.exe",
+    ):
+        if Path(cand).is_file():
+            return cand
+    return None
+
+
+def _render_scad_local(scad: str) -> bytes | None:
+    """Run local openscad → binary STL bytes. Returns None if unavailable/failed."""
+    binpath = _local_openscad_bin()
+    if not binpath:
+        return None
+    import subprocess
+    import tempfile
+
+    with tempfile.TemporaryDirectory(prefix="factory-scad-") as td:
+        scad_path = Path(td) / "model.scad"
+        stl_path = Path(td) / "model.stl"
+        scad_path.write_text(scad, encoding="utf-8")
+        try:
+            subprocess.run(
+                [binpath, "-o", str(stl_path), "--export-format", "binstl", str(scad_path)],
+                capture_output=True, timeout=120, check=False,
+            )
+        except Exception:  # noqa: BLE001 — fail-soft to no-preview
+            return None
+        if stl_path.is_file() and stl_path.stat().st_size > 0:
+            return stl_path.read_bytes()
+    return None
+
+
 async def _render_scad(scad: str, *, include_stl: bool = False) -> dict[str, Any]:
-    async with httpx.AsyncClient(timeout=120.0) as client:
-        resp = await client.post(
-            f"{RENDER_URL}/render",
-            json={"scad": scad, "include_stl": include_stl},
-        )
-        if resp.status_code >= 400:
-            raise RuntimeError(resp.text)
-        return resp.json()
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            resp = await client.post(
+                f"{RENDER_URL}/render",
+                json={"scad": scad, "include_stl": include_stl},
+            )
+            if resp.status_code >= 400:
+                raise RuntimeError(resp.text)
+            return resp.json()
+    except (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError):
+        # Render sidecar unreachable → local OpenSCAD STL fallback (no Docker).
+        stl = _render_scad_local(scad) if include_stl else None
+        if stl is not None:
+            print("[factory] render sidecar unreachable — local OpenSCAD STL fallback", flush=True)
+            return {"job_id": None, "stl_path": "local", "stl_bytes": stl}
+        raise
 
 
 async def _compile_cadquery(cadquery_src: str, *, dxf_src: str | None = None) -> dict[str, Any]:
