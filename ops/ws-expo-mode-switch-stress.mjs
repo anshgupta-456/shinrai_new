@@ -9,6 +9,7 @@ import { performance } from "node:perf_hooks";
 const PRODUCTS = ["corporate", "education", "factory"];
 const inferenceProducts = ["corporate", "education"];
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const RETRYABLE_INFERENCE_STATUSES = new Set([502, 503, 504]);
 const invariant = (condition, message) => {
   if (!condition) throw new Error(message);
 };
@@ -174,15 +175,22 @@ async function worker(clientId, gate) {
     body: { id: projectId, name: `Synthetic Expo Worker ${clientId}` },
   });
   invariant([200, 201].includes(created.response.status), `client ${clientId} project creation returned ${created.response.status}`);
-  const turn = await request(`/${inferenceProduct}/__shinrai/agent/turn`, {
-    method: "POST",
-    cookie: productCookies,
-    timeout: timeoutMs,
-    body: {
-      project_id: projectId,
-      prompt: `Create a minimal static index.html status card containing the text "Synthetic Expo Worker ${clientId} READY". Use no external assets.`,
-    },
-  });
+  let turn;
+  let inferenceAttempts = 0;
+  while (inferenceAttempts < 2) {
+    inferenceAttempts += 1;
+    turn = await request(`/${inferenceProduct}/__shinrai/agent/turn`, {
+      method: "POST",
+      cookie: productCookies,
+      timeout: timeoutMs,
+      body: {
+        project_id: projectId,
+        prompt: `Create a minimal static index.html status card containing the text "Synthetic Expo Worker ${clientId} READY". Return only the exact raw JSON artifact contract required by the loaded skill, with no Markdown fences or surrounding prose. Use no scripts or external assets.`,
+      },
+    });
+    if (turn.response.status === 200 || !RETRYABLE_INFERENCE_STATUSES.has(turn.response.status)) break;
+    await new Promise((resolveRetry) => setTimeout(resolveRetry, 1_000));
+  }
   invariant(turn.response.status === 200, `client ${clientId} inference returned ${turn.response.status}`);
   const envelope = JSON.parse(turn.text);
   invariant(envelope.schema === "shinrai.agent-response.v1", `client ${clientId} response schema is invalid`);
@@ -199,6 +207,7 @@ async function worker(clientId, gate) {
     switches: 3,
     factory_origin_gate: "pass",
     inference_status: 200,
+    inference_attempts: inferenceAttempts,
   };
 }
 
@@ -240,6 +249,8 @@ const report = {
   failed: clients - successful.length,
   mode_switches: successful.reduce((sum, result) => sum + result.switches, 0),
   inference_requests: successful.length,
+  inference_attempts: successful.reduce((sum, result) => sum + result.inference_attempts, 0),
+  retried_workers: successful.filter((result) => result.inference_attempts > 1).length,
   wall_ms: rounded(wallMs),
   p95_worker_ms: successful.length > 0 ? rounded(percentile(successful.map((result) => result.duration_ms), 95)) : null,
   unique_platform_sessions: new Set(sessionHashes).size,

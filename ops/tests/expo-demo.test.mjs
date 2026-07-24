@@ -23,6 +23,9 @@ test("twenty-worker stress gate covers sessions, all mode switches, inference, a
   assert.match(source, /clientRequest\.setTimeout\(timeout/u);
   assert.match(source, /MAX_RESPONSE_BYTES/u);
   assert.match(source, /SHINRAI_EXPO_RUNTIME_ROOT_SHA/u);
+  assert.match(source, /RETRYABLE_INFERENCE_STATUSES = new Set\(\[502, 503, 504\]\)/u);
+  assert.match(source, /inferenceAttempts < 2/u);
+  assert.match(source, /retried_workers/u);
   assert.match(source, /for \(const product of PRODUCTS\)/u);
   assert.match(source, /Factory origin gate/u);
   assert.match(source, /__shinrai\/agent\/turn/u);
