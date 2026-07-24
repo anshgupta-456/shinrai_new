@@ -1,0 +1,69 @@
+{
+  "schema_version": 1,
+  "identity": {
+    "module": "projects/Shinrai-Design/src/primary-identity.mjs",
+    "assertion_module": "projects/Shinrai-Design/src/identity.mjs",
+    "algorithm": "Ed25519",
+    "maximum_assertion_ttl_seconds": 300
+  },
+  "products": {
+    "corporate": {
+      "compose": "projects/Shinrai-Corporate/deploy/docker-compose.yml",
+      "services": [
+        "edition",
+        "agent-runner",
+        "model-proxy",
+        "communications",
+        "meeting",
+        "gbrain",
+        "ingest",
+        "approval-executor"
+      ],
+      "domain_volumes": [
+        "corporate-data",
+        "corporate-memory",
+        "corporate-blobs",
+        "corporate-sessions",
+        "corporate-grok-home",
+        "corporate-communications",
+        "corporate-approvals",
+        "corporate-meeting",
+        "corporate-gbrain"
+      ]
+    },
+    "education": {
+      "compose": "projects/Shinrai-Education/deploy/docker-compose.yml",
+      "services": [
+        "edition",
+        "agent-runner",
+        "model-proxy",
+        "assessment",
+        "gbrain",
+        "ingest",
+        "approval-executor"
+      ],
+      "domain_volumes": [
+        "education-data",
+        "education-memory",
+        "education-blobs",
+        "education-sessions",
+        "education-grok-home",
+        "education-assessment",
+        "education-approvals",
+        "education-gbrain"
+      ]
+    },
+    "factory": {
+      "compose": "projects/Shinrai-Factory-Edition/deploy/docker-compose.yml",
+      "standalone_runtime_compose": "deploy/factory-open-design/docker-compose.yml",
+      "services": [
+        "edition-adapter",
+        "platform-edge",
+        "genius-proxy"
+      ],
+      "domain_volumes": [
+        "factory-data"
+      ]
+    }
+  }
+}

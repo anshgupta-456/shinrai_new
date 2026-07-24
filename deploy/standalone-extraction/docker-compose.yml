@@ -1,0 +1,92 @@
+name: ${SHINRAI_EXTRACTION_PROJECT:?set the isolated extraction project name}
+
+services:
+  identity-issuer:
+    image: ${SHINRAI_EXTRACTION_RUNTIME_IMAGE:?pin an existing local Node 24 runtime image}
+    entrypoint: ["node"]
+    command: ["/workspace/ops/standalone-extraction/identity-issuer.mjs"]
+    environment:
+      SHINRAI_EXTRACTION_PRODUCT: ${SHINRAI_EXTRACTION_PRODUCT:?set one product}
+      SHINRAI_EXTRACTION_IDENTITY_DB: /var/lib/shinrai-identity/identity.db
+      SHINRAI_EXTRACTION_HANDOFF: /run/shinrai-handoff/product-assertion
+      SHINRAI_EXTRACTION_SIGNING_PRIVATE_KEY_FILE: /run/secrets/identity_signing_private_key
+      SHINRAI_EXTRACTION_OPERATOR_PASSWORD_FILE: /run/secrets/operator_password
+    volumes:
+      - ${SHINRAI_EXTRACTION_SOURCE_ROOT:?set the exact source root}:/workspace:ro
+      - identity-data:/var/lib/shinrai-identity
+      - assertion-handoff:/run/shinrai-handoff
+    secrets: [identity_signing_private_key, operator_password]
+    networks: [product-net]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: "no"
+
+  product-runtime:
+    image: ${SHINRAI_EXTRACTION_RUNTIME_IMAGE:?pin an existing local Node 24 runtime image}
+    entrypoint: ["node"]
+    command: ["/workspace/ops/standalone-extraction/product-runtime.mjs"]
+    environment:
+      SHINRAI_EXTRACTION_PRODUCT: ${SHINRAI_EXTRACTION_PRODUCT:?set one product}
+      SHINRAI_EXTRACTION_DOMAIN_DB: /var/lib/shinrai-product/domain.db
+      SHINRAI_EXTRACTION_HANDOFF: /run/shinrai-handoff/product-assertion
+      SHINRAI_EXTRACTION_ASSERTION_PUBLIC_KEY_FILE: /run/secrets/identity_assertion_public_key
+      PORT: "8080"
+    volumes:
+      - ${SHINRAI_EXTRACTION_SOURCE_ROOT:?set the exact source root}:/workspace:ro
+      - product-data:/var/lib/shinrai-product
+      - assertion-handoff:/run/shinrai-handoff:ro
+    secrets: [identity_assertion_public_key]
+    networks:
+      product-net:
+        aliases: [product-runtime]
+    depends_on:
+      identity-issuer: {condition: service_completed_successfully}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 2s
+      start_period: 2s
+      retries: 20
+
+  isolation-probe:
+    image: ${SHINRAI_EXTRACTION_RUNTIME_IMAGE:?pin an existing local Node 24 runtime image}
+    entrypoint: ["node"]
+    command: ["/workspace/ops/standalone-extraction/isolation-probe.mjs"]
+    environment:
+      SHINRAI_EXTRACTION_PRODUCT: ${SHINRAI_EXTRACTION_PRODUCT:?set one product}
+      SHINRAI_EXTRACTION_REPORT: /evidence/runtime-probe.json
+    volumes:
+      - ${SHINRAI_EXTRACTION_SOURCE_ROOT:?set the exact source root}:/workspace:ro
+      - ${SHINRAI_EXTRACTION_EVIDENCE_DIR:?set a bounded evidence directory}:/evidence
+    networks: [product-net]
+    depends_on:
+      product-runtime: {condition: service_healthy}
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: "no"
+
+volumes:
+  identity-data:
+  product-data:
+  assertion-handoff:
+
+networks:
+  product-net:
+    internal: true
+
+secrets:
+  identity_signing_private_key:
+    file: ${SHINRAI_EXTRACTION_SIGNING_PRIVATE_KEY_FILE:?set the drill-only Ed25519 private key}
+  identity_assertion_public_key:
+    file: ${SHINRAI_EXTRACTION_ASSERTION_PUBLIC_KEY_FILE:?set the drill-only Ed25519 public key}
+  operator_password:
+    file: ${SHINRAI_EXTRACTION_OPERATOR_PASSWORD_FILE:?set the drill-only operator password}

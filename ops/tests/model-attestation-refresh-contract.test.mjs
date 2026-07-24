@@ -34,6 +34,7 @@ test("root-owned timer runs the bounded refresh as dev from an exact admitted ch
   assert.match(service, /^Group=dev$/mu);
   assert.match(service, /^SupplementaryGroups=docker$/mu);
   assert.match(service, /^WorkingDirectory=\/home\/dev\/projects\/shinrai-ws$/mu);
+  assert.match(service, /^Environment=SHINRAI_WS_ROOT=\/home\/dev\/projects\/shinrai-ws$/mu);
   assert.match(service, /^ExecStart=\/usr\/bin\/env bash \/home\/dev\/projects\/shinrai-ws\/ops\/ws-model-runtime-attestation-refresh\.sh$/mu);
   assert.match(service, /^ProtectSystem=strict$/mu);
   assert.match(service, /^ProtectHome=read-only$/mu);
@@ -49,6 +50,7 @@ test("root-owned timer runs the bounded refresh as dev from an exact admitted ch
   assert.match(deploy, /git -C "\$REPO" rev-parse HEAD/u);
   assert.match(deploy, /git -C "\$REPO" status --porcelain=v1 --untracked-files=all/u);
   assert.match(deploy, /sed "s\|\/home\/dev\/projects\/shinrai-ws\|\$REPO\|g"/u);
+  assert.match(deploy, /grep -Fc "\$REPO" "\$service_stage"\)".*== "3"/u);
   assert.match(deploy, /sudo install -m 0644 "\$service_stage"/u);
   assert.match(deploy, /sudo systemctl enable --now shinrai-model-attestation-refresh\.timer/u);
   assert.doesNotMatch(deploy, /systemctl --user/u);

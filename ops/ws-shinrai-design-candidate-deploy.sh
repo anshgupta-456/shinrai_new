@@ -194,7 +194,7 @@ install_model_attestation_refresh_timer() {
   fi
   service_stage="$(mktemp)"
   sed "s|/home/dev/projects/shinrai-ws|$REPO|g" "$MODEL_ATTESTATION_SERVICE" >"$service_stage"
-  [[ "$(grep -Fc "$REPO" "$service_stage")" == "2" ]] || {
+  [[ "$(grep -Fc "$REPO" "$service_stage")" == "3" ]] || {
     rm -f -- "$service_stage"
     die "model-attestation refresh service path rendering failed"
   }

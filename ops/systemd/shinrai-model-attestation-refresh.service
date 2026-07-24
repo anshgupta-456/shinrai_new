@@ -9,6 +9,7 @@ User=dev
 Group=dev
 SupplementaryGroups=docker
 WorkingDirectory=/home/dev/projects/shinrai-ws
+Environment=SHINRAI_WS_ROOT=/home/dev/projects/shinrai-ws
 ExecStart=/usr/bin/env bash /home/dev/projects/shinrai-ws/ops/ws-model-runtime-attestation-refresh.sh
 UMask=0077
 NoNewPrivileges=true
