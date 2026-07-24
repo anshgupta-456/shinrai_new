@@ -28,7 +28,8 @@ case "$writable_directory" in
 esac
 
 umask 077
-install -d -m 0700 -- "$writable_directory"
+mkdir -p -- "$writable_directory"
+chown -RhP 0:0 -- "$writable_directory"
 chmod 0700 -- "$writable_directory"
 chown -RhP "$target_uid:$target_gid" -- "$writable_directory"
 
