@@ -1,19 +1,15 @@
 ---
 title: Files, Ingest & RAG Pipeline
 description: Full reference for SHINRAI document upload, hybrid OCR/VLM ingest, GBrain RAG, and TRUST citations.
+date: 2026-07-25
+last_updated: 2026-07-25
 ---
-
-!!! note "Standalone copies"
-    This page duplicates `docs/FILES-RAG-PIPELINE.md` for MkDocs navigation.
-    Content is intentionally repeated; edit both or run `docs/_gen_files_rag_doc.py` to regenerate.
 
 # SHINRAI Files, Ingest & RAG Pipeline — Full Reference
 
 > **Producer:** SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社  
 > **Scope:** Corporate + Education (+ shared ingest spine; Factory has its own data plane)  
-> **Last verified against source:** 2026-07-23  
->
-> **MkDocs copy** at `docs/pipelines/files-rag.md`. Standalone duplicate: `docs/FILES-RAG-PIPELINE.md`.
+> **Last verified against source:** 2026-07-25  
 
 This document describes the **complete** SHINRAI **Files → Ingest → Brain (GBrain) → Assistant grounding → TRUST citations** pipeline: how documents are uploaded, parsed with deterministic geometry, optionally enriched by on-prem VLM/OCR lanes, chunked, embedded, retrieved, and cited back to highlighted rectangles in the UI. Written from the live codebase, not design intent alone.
 
@@ -630,6 +626,7 @@ Async jobs persist error in file `meta` for operator visibility.
 - HTTP client harness mirrors **`POST /agent/ingest`** against live or staging stack.
 - **`config.yaml`** / **`config.no-ocr.yaml`** — paths, thresholds, tier fixtures.
 - **`generate_report.py`** — recall metrics, A/B CSV (optional), markdown report.
+- **Latest Corporate RAG results:** [Corporate RAG results — 2026-07-25](../evaluation/corporate-rag-results-2026-07-25.md).
 - **`testdata/evals/`** — JA char-bigram recall fixtures (sidecar gate ≥0.907 target on WS real engines).
 
 Mac CI: pytest on ingest unit tests with golden fixtures (mock OCR/ODL). WS gate: docker real engines + recall eval.

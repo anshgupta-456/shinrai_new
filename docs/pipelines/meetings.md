@@ -7,12 +7,12 @@ tags:
   - moat
   - corporate
 status: live
+date: 2026-07-25
+last_updated: 2026-07-25
 ---
 
-!!! info "MkDocs site copy"
-    **Corporate only** (`/corporate/meetings`). This is the **MkDocs-published** meetings pipeline
-    reference (Pipelines nav). A **separate duplicate** for direct reading lives at
-    `docs/MEETINGS-PIPELINE.md` — same pipeline, two files; content may repeat.
+!!! info "Corporate only"
+    **`/corporate/meetings`** — record → CPU ASR → genius minutes → moat commit.
 
 !!! tip "Voice input elsewhere"
     Composer push-to-talk uses the **sync dictation** lane (`POST /agent/transcribe`, no persistence).
@@ -22,10 +22,7 @@ status: live
 
 > **Producer:** SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社  
 > **Scope:** Corporate product only (`/corporate/meetings`)  
-> **Last verified against source:** 2026-07-23 (audit pass — see §18)
->
-> **This file:** MkDocs copy at `pipelines/meetings.md`. Standalone duplicate:
-> `docs/MEETINGS-PIPELINE.md`.
+> **Last verified against source:** 2026-07-25 (audit pass — see §18)
 
 This document describes the **complete** meetings pipeline: how audio is captured, transcribed, diarized, turned into minutes, and committed through the HMAC approve-then-send moat. It is written from the live codebase, not from design intent alone.
 
@@ -982,8 +979,7 @@ Alphabetical index of load-bearing sources for the meetings pipeline. Paths rela
 
 | Path | Role |
 |------|------|
-| `docs/pipelines/meetings.md` | **This file** — MkDocs site copy (Pipelines nav) |
-| `docs/MEETINGS-PIPELINE.md` | Standalone duplicate at docs root |
+| `docs/pipelines/meetings.md` | **This file** — MkDocs meetings pipeline reference |
 | `docs/services/asr.md` | ASR sidecar operations |
 | `docs/api/backend.md` | Backend API — meetings routes |
 | `docs/architecture/frontend.md` | Meetings cockpit UX |

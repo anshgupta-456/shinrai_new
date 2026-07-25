@@ -3,6 +3,8 @@ title: Repository Overview
 tags:
   - getting-started
   - repo-map
+date: 2026-07-25
+last_updated: 2026-07-25
 ---
 
 # Repository Overview
@@ -22,6 +24,7 @@ shinrai_new/
 ├── deploy/            ← docker-compose stacks (product, llm-stack, appliance, searxng)
 ├── ops/               ← workstation bootstrap, deploy, verify & backup scripts
 ├── docs/              ← design & planning records + THIS documentation site
+├── evaluation/        ← Corporate RAG eval harness (HTTP client; outputs gitignored)
 ├── research/          ← OSS pattern refs (gitignored, never shipped)
 ├── AGENTS.md          ← the project brain (invariants, resume state, gotchas)
 ├── STATUS.md          ← one-glance current state + next step

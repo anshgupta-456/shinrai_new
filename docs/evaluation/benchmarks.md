@@ -4,9 +4,20 @@ tags:
   - factory
   - evaluation
   - benchmark
+date: 2026-07-25
+last_updated: 2026-07-25
 ---
 
 # Factory benchmarks & eval harnesses
+
+!!! info "Corporate RAG eval"
+    Document ingest → GBrain → answer measurement lives under `evaluation/` — not Factory.
+    See [Corporate RAG eval runbook](corporate-rag-eval.md).
+
+!!! info "Corporate RAG (document pipeline)"
+    Benchmarks above cover **Factory** drawing→CAD. Corporate ingest → GBrain → answer eval
+    lives under `evaluation/` — runbook [Corporate RAG eval](corporate-rag-eval.md),
+    latest [results 2026-07-25](corporate-rag-results-2026-07-25.md).
 
 How FACTORY's drawing→CAD pipeline is measured. **[Benchmark Suite v2](#benchmark-suite-v2) is the
 primary QA framework**; the v1 one-off harnesses under `projects/shinrai/factory/eval/` still work

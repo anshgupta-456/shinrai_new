@@ -115,6 +115,10 @@ markdown_extensions:
   - pymdownx.keys
   - pymdownx.emoji
 
+copyright: >-
+  Copyright &copy; 2026 SHRISTYVERSE G.K (Japan) / スリスティバース合同会社 —
+  documentation last reviewed 2026-07-25
+
 extra:
   status:
     live: Live in production
@@ -176,6 +180,9 @@ nav:
       - developers/coding-guidelines.md
       - developers/testing.md
   - Evaluation:
+      - evaluation/corporate-rag-eval.md
+      - evaluation/corporate-rag-results-2026-07-25.md
+      - evaluation/rag-retrieval-eval-fixes-2026-07-24.md
       - evaluation/benchmarks.md
       - evaluation/datasets.md
       - evaluation/metrics.md
@@ -183,7 +190,6 @@ nav:
       - evaluation/hitl-benchmark.md
       - evaluation/vlm-comparison-2026-07-22.md
       - evaluation/experiments-2026-07-22.md
-      - evaluation/rag-retrieval-eval-fixes-2026-07-24.md
   - Planning:
       - planning/session-2026-07-24-hitl-m2-live.md
       - planning/hitl-v2-design.md

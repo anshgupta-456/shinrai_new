@@ -37,6 +37,18 @@ projects/shinrai/agents/hermes/uv.lock
 # mkdocs build output (regenerate with: mkdocs build)
 site/
 
+# Corporate RAG eval — local run artifacts (regenerate on the WS)
+evaluation/outputs/*
+!evaluation/outputs/.gitkeep
+evaluation/logs/*
+!evaluation/logs/.gitkeep
+evaluation/questions.csv
+evaluation/reports/
+# Hugging Face dataset cache (re-download via prepare_dataset.py)
+evaluation/datasets/**/hf/
+**/__pycache__/
+*.py[cod]
+
 # customer eval datasets — never in git (transfer to the server, stage on E:)
 AIテストデータ*
 ai-test-data-*.zip

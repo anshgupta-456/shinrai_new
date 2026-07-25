@@ -1,4 +1,0 @@
-scope,n,n_answer,n_retrieval,exact_match,token_f1,answer_accuracy,semantic_similarity,recall@5,recall@10,precision@5,mrr,hit_rate,citation_accuracy,avg_retrieval_latency_ms,avg_generation_latency_ms,avg_total_latency_ms,p95_total_latency_ms
-overall,515,515,515,0.0,0.0335,0.0,,0.2583,0.3029,0.0517,0.1368,0.2583,0.3029,598.3183,2876.6614,14768.6523,28479.78
-scanned_docs,15,15,15,0.0,0.1015,0.0,,0.6,0.7333,0.12,0.6222,0.6,0.7333,914.22,1284.584,13498.4313,25856.54
-text_reports,500,500,500,0.0,0.0315,0.0,,0.248,0.29,0.0496,0.1222,0.248,0.29,588.8413,2924.4237,14806.7589,28479.78

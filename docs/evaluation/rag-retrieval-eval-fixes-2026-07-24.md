@@ -6,6 +6,8 @@ tags:
   - rag
   - gbrain
   - retrieval
+date: 2026-07-24
+last_updated: 2026-07-25
 ---
 
 # Corporate RAG — retrieval + eval-trust fixes — 2026-07-24
@@ -17,13 +19,15 @@ measuring correctly**, and **retrieval could not distinguish near-identical
 documents**. Related: [RAG pipeline](../pipelines/rag.md) ·
 [Evaluation metrics](metrics.md) · [GBRAIN plan](../GBRAIN-PLAN.md) ·
 [Ingest plan](../INGEST-PLAN.md) ·
-[Document-RAG evolution](../DOCUMENT-RAG-EVOLUTION-PLAN.md).
+[Document-RAG evolution](../DOCUMENT-RAG-EVOLUTION-PLAN.md) ·
+[Corporate RAG eval runbook](corporate-rag-eval.md).
 
 !!! abstract "One-line summary"
     The report's headline **answer accuracy 0.0000** was largely a *scoring
-    artifact*; the genuine defect is **retrieval — chunks from near-identical
-    documents embed alike (69.7 % "no relevant chunk")**. Both are addressed; the
-    numbers move only after a WS re-index + re-run.
+    artifact*; the genuine defect was **retrieval — chunks from near-identical
+    documents embed alike**. Fixes shipped 2026-07-24; **re-measured 2026-07-25**:
+    Recall@5 **90.3 %**, answer accuracy **31.3 %** — see
+    [Corporate RAG results — 2026-07-25](corporate-rag-results-2026-07-25.md).
 
 ---
 
@@ -207,6 +211,22 @@ against the header-off baseline.
 - **Durable fix for the locale leak** is server-side (stop the model echoing the
   banner in `BE/src/routes/chats.ts` / personas); the harness strip is a
   measurement guard, not the cure.
+
+---
+
+## 7. Post-fix re-measurement (2026-07-25)
+
+Full numbers: **[Corporate RAG results — 2026-07-25](corporate-rag-results-2026-07-25.md)**.
+
+| Metric | Pre-fix `text_reports` | Post-fix (2026-07-25) |
+|---|--:|--:|
+| Answer accuracy | 0.00 % | **31.31 %** |
+| Recall@5 | 24.80 % | **90.30 %** |
+| Citation accuracy | 29.00 % | **91.52 %** |
+| “No relevant chunk” share | 69.7 % (515-q baseline) | **11.5 %** of flagged failures |
+
+Retrieval is materially fixed; the remaining work is **answer formatting** (model emits
+multi-report tables despite self-identifying questions and successful `hit@5`).
 
 ---
 

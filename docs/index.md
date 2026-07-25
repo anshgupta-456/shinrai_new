@@ -1,12 +1,19 @@
 ---
 title: SHINRAI Platform Documentation
+description: Engineering documentation for the on-prem SHINRAI platform — Corporate, Education, Factory.
 tags:
   - overview
   - trust
   - on-prem
+date: 2026-07-25
+last_updated: 2026-07-25
 ---
 
 # SHINRAI Platform
+
+!!! info "Documentation status"
+    Site-wide review: **2026-07-25**. Live product:
+    [shinrai.shristyverse.com](https://shinrai.shristyverse.com).
 
 !!! abstract "SHINRAI (信頼 = TRUST)"
     **SHINRAI** is a bilingual (JA + EN), **100 % on-prem** agentic AI workspace for
@@ -22,7 +29,7 @@ from *zero* to *productive* without tribal knowledge.
 
 | Pillar | What it means | Where it lives |
 |---|---|---|
-| **TRUST via citations** | Every answer traces to a **highlighted bbox rectangle** on the source document. | [GBrain](architecture/gbrain.md) · [RAG pipeline](pipelines/rag.md) |
+| **TRUST via citations** | Every answer traces to a **highlighted bbox rectangle** on the source document. | [GBrain](architecture/gbrain.md) · [Files/RAG pipeline](pipelines/files-rag.md) |
 | **The moat** | **HMAC approve-then-send** — the AI *drafts*; a human *approves* before anything sends. | [Authentication & Moat](architecture/authentication.md) |
 | **Meetings minutes** | Record → CPU ASR → genius minutes → moat commit (Corporate). | [Meetings pipeline](pipelines/meetings.md) |
 | **On-prem only** | All models + tenant data stay on the client's GPU. No cloud on tenant data. | [Deployment](architecture/deployment.md) |
@@ -67,6 +74,10 @@ Products are gated at runtime by `SHINRAI_ALLOWED_PRODUCTS` (backend) and
 -   :material-factory: **Working on Factory?**
 
     Read the [Factory pipeline](pipelines/factory.md), [Vision](pipelines/vision.md), and [CAD](pipelines/cad.md).
+
+-   :material-file-document: **Document RAG & eval?**
+
+    [Files → Ingest → GBrain](pipelines/files-rag.md) · [Corporate RAG runbook](evaluation/corporate-rag-eval.md) · [Latest results (2026-07-25)](evaluation/corporate-rag-results-2026-07-25.md).
 
 </div>
 
