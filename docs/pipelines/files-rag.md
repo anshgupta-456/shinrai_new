@@ -24,12 +24,12 @@ This document describes the **complete** SHINRAI **Files → Ingest → Brain (G
 **Route mounting:** `projects/shinrai/BE/src/app.ts` mounts `ingestRouter()`, `filesRouter()`, and brain proxy routes under `/agent`.
 
 **Related docs:**
-- [Ingest plan (build spec)](../INGEST-PLAN.md) · [GBrain plan](GBRAIN-PLAN.md)
+- [Ingest plan (build spec)](../INGEST-PLAN.md) · [GBrain plan](../GBRAIN-PLAN.md)
 - [Document RAG evolution](../DOCUMENT-RAG-EVOLUTION-PLAN.md)
 - [Design synthesis — TRUST §1.3](../DESIGN-V2-SYNTHESIS.md)
 - Short nav summaries: [ingest.md](ingest.md) · [rag.md](rag.md)
 - Evaluation harness: `evaluation/README.md`
-- Factory sketch/CAD uses a **fork** of doc vision — see [pipelines/factory.md](pipelines/factory.md)
+- Factory sketch/CAD uses a **fork** of doc vision — see [pipelines/factory.md](factory.md)
 
 ---
 
@@ -39,7 +39,7 @@ This document describes the **complete** SHINRAI **Files → Ingest → Brain (G
 2. [Sacred invariants and TRUST law](#2-sacred-invariants-and-trust-law)
 3. [End-to-end sequence (mermaid)](#3-end-to-end-sequence-mermaid)
 4. [Stage-by-stage pipeline detail](#4-stage-by-stage-pipeline-detail)
-5. [Hybrid doc lanes (OCR / VLM)](#5-hybrid-doc-lanes-ocr--vlm)
+5. [Hybrid doc lanes (OCR / VLM)](#5-hybrid-doc-lanes-ocr-vlm)
 6. [Ingest sidecar internals](#6-ingest-sidecar-internals)
 7. [GBrain indexing and retrieval](#7-gbrain-indexing-and-retrieval)
 8. [Chat grounding and citation ladder](#8-chat-grounding-and-citation-ladder)
@@ -47,7 +47,7 @@ This document describes the **complete** SHINRAI **Files → Ingest → Brain (G
 10. [HTTP API reference](#10-http-api-reference)
 11. [Data model and persistence](#11-data-model-and-persistence)
 12. [Services, ports, and deployment](#12-services-ports-and-deployment)
-13. [Frontend — Files cockpit](#13-frontend--files-cockpit)
+13. [Frontend — Files cockpit](#13-frontend-files-cockpit)
 14. [Product separation matrix](#14-product-separation-matrix)
 15. [Configuration and environment](#15-configuration-and-environment)
 16. [Error handling and fail-soft doctrine](#16-error-handling-and-fail-soft-doctrine)
@@ -55,10 +55,10 @@ This document describes the **complete** SHINRAI **Files → Ingest → Brain (G
 18. [Complete source registry](#18-complete-source-registry)
 19. [Operator checklist](#19-operator-checklist)
 20. [Factory fork (brief)](#20-factory-fork-brief)
-21. [Appendix A — `/ingest` response contract](#appendix-a--ingest-response-contract)
-22. [Appendix B — Chunk→bbox binding algorithm](#appendix-b--chunkbbox-binding-algorithm)
-23. [Appendix C — GBrain search fusion](#appendix-c--gbrain-search-fusion)
-24. [Appendix D — End-to-end data flow summary](#appendix-d--end-to-end-data-flow-summary)
+21. [Appendix A — `/ingest` response contract](#appendix-a-ingest-response-contract)
+22. [Appendix B — Chunk→bbox binding algorithm](#appendix-b-chunkbbox-binding-algorithm)
+23. [Appendix C — GBrain search fusion](#appendix-c-gbrain-search-fusion)
+24. [Appendix D — End-to-end data flow summary](#appendix-d-end-to-end-data-flow-summary)
 
 ---
 
