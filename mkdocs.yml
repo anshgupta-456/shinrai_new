@@ -1,8 +1,9 @@
 # SHINRAI platform documentation — MkDocs Material configuration.
 # Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
 #
-# Build:   pip install mkdocs-material mkdocs-mermaid2-plugin && mkdocs serve
+# Build:   pip install -r requirements-docs.txt && mkdocs serve
 # Publish: mkdocs build   (outputs to ./site)
+# Pins live in requirements-docs.txt — mkdocs<2 is required, not cosmetic.
 site_name: SHINRAI Platform Docs
 site_description: >-
   Engineering documentation for SHINRAI (信頼 = TRUST) — the on-prem, bilingual
@@ -115,6 +116,16 @@ markdown_extensions:
   - pymdownx.keys
   - pymdownx.emoji
 
+# MkDocs reports broken in-page anchors at INFO level by default, so `mkdocs build
+# --strict` stays green while links silently rot. Eleven dead anchors reached main
+# that way. Promoting these to warnings makes --strict fail on them.
+validation:
+  anchors: warn
+  absolute_links: warn
+  unrecognized_links: warn
+  nav:
+    omitted_files: warn
+
 copyright: >-
   Copyright &copy; 2026 SHRISTYVERSE G.K (Japan) / スリスティバース合同会社 —
   documentation last reviewed 2026-07-25
@@ -149,6 +160,15 @@ nav:
       - architecture/frontend.md
       - architecture/authentication.md
       - architecture/deployment.md
+      - architecture/desktop-runtime.md
+      - architecture/spark-stateless-compute.md
+      - architecture/spark-gpu-os.md
+      - architecture/spark-p0-spike.md
+      - architecture/spark-architecture-review-2026-07-25.md
+      - architecture/spark-desktop-review-board-2026-07-26.md
+      - architecture/implementation-feasibility-review-2026-07-26.md
+  - Implementation:
+      - implementation/spark-runtime-phase1.md
   - Pipelines:
       - pipelines/files-rag.md
       - pipelines/rag.md
