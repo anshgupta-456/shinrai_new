@@ -1,0 +1,26 @@
+# Documentation toolchain for the SHINRAI MkDocs site (mkdocs.yml).
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+#   pip install -r requirements-docs.txt
+#   mkdocs serve     # live preview
+#   mkdocs build     # outputs to ./site
+#
+# Upper bounds are mandatory (project dependency-pinning policy).
+#
+# mkdocs<2 is load-bearing, not cosmetic: MkDocs 2.0 removes the plugin system
+# and rewrites theming with no migration path. This site depends on both
+# (mermaid2 plugin + pymdownx superfences custom fences + Material overrides),
+# so an unpinned install would break the build outright.
+# See https://squidfunk.github.io/mkdocs-material/blog/2026/02/18/mkdocs-2.0/
+
+mkdocs>=1.6.1,<2
+mkdocs-material>=9.7.6,<10
+mkdocs-material-extensions>=1.3.1,<2
+mkdocs-mermaid2-plugin>=1.2.3,<2
+
+# Markdown extension stack used by mkdocs.yml (admonitions, tabbed, superfences,
+# footnotes, task lists, emoji). Pinned because superfences behaviour changes
+# have silently swallowed page content before.
+pymdown-extensions>=11.0.1,<12
+Markdown>=3.10.2,<4
+Pygments>=2.20.0,<3

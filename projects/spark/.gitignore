@@ -1,0 +1,13 @@
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.import_linter_cache/
+
+# Build artefacts from the editable install.
+*.egg-info/
+build/
+dist/
+
+# uv.lock IS committed: the exact-pin doctrine is only worth anything if the
+# transitive set is pinned too.

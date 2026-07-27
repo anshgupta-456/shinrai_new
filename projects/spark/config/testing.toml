@@ -1,0 +1,33 @@
+# Testing: hermetic. No host assertions, no metrics backend, no real identity.
+#
+# The memory numbers are small on purpose. Budget arithmetic is easier to reason about
+# in a test when the totals are legible, and a test that needs a specific budget builds
+# its own Settings rather than depending on this file.
+
+[memory]
+total_device_bytes = 4294967296  # 4 GiB
+reserve_bytes = 268435456        # 256 MiB
+kv_pool_bytes = 1073741824       # 1 GiB
+
+[scheduler]
+tick_interval_ms = 1  # tests advance a fake clock; a 10 ms tick just adds waiting
+
+[models]
+registry_root = ".dev-data/test-models"
+require_signatures = false
+
+[privacy]
+require_readonly_rootfs = false
+require_swap_disabled = false
+require_hibernation_masked = false
+require_coredumps_disabled = false
+
+[observability]
+log_level = "warning"
+log_format = "console"
+metrics_enabled = false
+
+[security]
+identity_mode = "fake"
+admin_enabled = false
+admin_requires_auth = true

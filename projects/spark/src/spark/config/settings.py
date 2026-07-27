@@ -1,0 +1,249 @@
+"""The typed configuration root.
+
+Every setting the runtime has is here, validated once at startup and frozen. Nothing
+re-reads configuration at request time: a value that can change under a running
+scheduler makes its decisions unexplainable after the fact.
+
+``extra="forbid"`` throughout is deliberate. A mistyped ``SPARK_MEMROY__RESERVE_BYTES``
+must be a boot failure, not a silently-ignored setting that leaves the reserve at its
+default while an operator believes they raised it.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from ipaddress import IPv4Address
+from pathlib import Path
+from typing import Annotated, Final
+
+from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from spark.common.context import WorkloadClass
+from spark.common.ids import ModelAlias
+from spark.config.profiles import Environment
+
+type Port = Annotated[int, Field(ge=1, le=65535)]
+type PositiveInt = Annotated[int, Field(gt=0)]
+type Percent = Annotated[float, Field(ge=0.0, le=100.0)]
+
+OVERRUN_TOLERANCE_DEFAULT: Final = 5.0
+"""A runner may exceed its declared footprint by this much before quarantine.
+
+Zero would quarantine on allocator rounding; a large margin would make declarations
+meaningless, since admission decisions are computed from them.
+"""
+
+TENANT_SHARE_DEFAULT: Final = 60.0
+"""A single tenant may hold a majority of the KV pool, but not all of it.
+
+A tenant is a desktop. One desktop opening long sessions until the pool is full does not
+fail — it succeeds, and every other desktop is refused from then on. A majority share
+leaves a lone user on an idle machine unthrottled while guaranteeing the second one a
+foothold.
+"""
+
+
+class _Frozen(BaseModel):
+    """Shared config for every settings section."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class IdentityMode(StrEnum):
+    FAKE = "fake"
+    """In-memory identity for tests. Refused outside the testing profile."""
+
+    TOKEN = "token"  # noqa: S105 — a mode name, not a credential
+    MUTUAL_TLS = "mutual_tls"
+
+    @property
+    def is_fake(self) -> bool:
+        return self is IdentityMode.FAKE
+
+    @property
+    def is_mutual_tls(self) -> bool:
+        return self is IdentityMode.MUTUAL_TLS
+
+
+class LogLevel(StrEnum):
+    DEBUG = "debug"
+    INFO = "info"
+    WARNING = "warning"
+    ERROR = "error"
+
+
+class LogFormat(StrEnum):
+    CONSOLE = "console"
+    JSON = "json"
+
+    @property
+    def is_json(self) -> bool:
+        return self is LogFormat.JSON
+
+
+class ServerSettings(_Frozen):
+    host: IPvAnyAddress = IPv4Address("127.0.0.1")
+    """Loopback by default. Binding a compute plane to a public interface is an
+    explicit decision, so it must be spelled out rather than inherited."""
+
+    gateway_port: Port = 8900
+    admin_port: Port = 8901
+    metrics_port: Port = 8902
+    request_timeout_ms: PositiveInt = 30_000
+    max_body_bytes: PositiveInt = 32 * 1024 * 1024
+    max_inflight_requests: PositiveInt = 256
+    shutdown_grace_ms: PositiveInt = 10_000
+    """The deadline handed to ``Component.stop``. Bounded so a restart cannot hang."""
+
+    @model_validator(mode="after")
+    def _ports_are_distinct(self) -> ServerSettings:
+        ports = (self.gateway_port, self.admin_port, self.metrics_port)
+        if len(set(ports)) != len(ports):
+            raise ValueError(f"gateway, admin and metrics ports must differ, got {ports}")
+        return self
+
+
+class MemorySettings(_Frozen):
+    total_device_bytes: PositiveInt
+    """No default: the number is hardware-specific, and a wrong guess is either a
+    wasted machine or an out-of-memory kill."""
+
+    reserve_bytes: PositiveInt
+    """Never allocated. Fragmentation, allocator overhead and the cost of failing
+    gracefully all come out of this."""
+
+    kv_pool_bytes: PositiveInt
+    lease_ttl_ms: PositiveInt = 60_000
+    kv_session_ttl_ms: PositiveInt = 900_000
+    """15 minutes, hard. An unreleased sequence is how a stateless server accumulates
+    state, so the ceiling is a correctness control rather than a tuning knob."""
+
+    max_leases: PositiveInt = 4_096
+    overrun_tolerance_pct: Percent = OVERRUN_TOLERANCE_DEFAULT
+
+    max_tenant_share_pct: Annotated[float, Field(gt=0.0, le=100.0)] = TENANT_SHARE_DEFAULT
+    """The largest share of the KV pool one tenant may hold.
+
+    Strictly positive: a zero share would deny every request, which is a boot-time
+    misconfiguration masquerading as a capacity problem at runtime.
+    """
+
+    @model_validator(mode="after")
+    def _budget_fits(self) -> MemorySettings:
+        committed = self.reserve_bytes + self.kv_pool_bytes
+        if committed > self.total_device_bytes:
+            raise ValueError(
+                f"reserve ({self.reserve_bytes}) + kv_pool ({self.kv_pool_bytes}) "
+                f"exceeds total ({self.total_device_bytes})"
+            )
+        return self
+
+    @property
+    def allocatable_bytes(self) -> int:
+        """What the budget manager may hand out. Total minus the untouchable reserve."""
+        return self.total_device_bytes - self.reserve_bytes
+
+
+class FairnessSettings(_Frozen):
+    bucket_capacity: PositiveInt
+    """Burst allowance, in prefill-cost units. A tenant idle for a while may spend
+    this at once, which is what makes an interactive burst feel fast."""
+
+    refill_per_second: PositiveInt
+    """Sustained rate. Sets the steady-state share a single tenant can hold."""
+
+
+class SchedulerSettings(_Frozen):
+    tick_interval_ms: PositiveInt = 10
+    queue_depth: dict[WorkloadClass, PositiveInt]
+    fairness: FairnessSettings
+    admission_timeout_ms: PositiveInt = 200
+    max_requests_per_tick: PositiveInt = 16
+    max_prefill_tokens_per_tick: PositiveInt = 32_768
+    max_cost_per_tick: PositiveInt = 32_768
+
+    @model_validator(mode="after")
+    def _every_workload_class_has_a_queue(self) -> SchedulerSettings:
+        missing = sorted(c.value for c in WorkloadClass if c not in self.queue_depth)
+        if missing:
+            # Fail closed: a class with no configured queue would otherwise be
+            # unroutable at the first request of that kind, in production.
+            raise ValueError(f"queue_depth missing entries for: {', '.join(missing)}")
+        return self
+
+
+class ModelSettings(_Frozen):
+    registry_root: Path
+    require_signatures: bool = True
+    max_manifest_bytes: PositiveInt = 64 * 1024
+    """A manifest large enough to be a denial-of-service is refused unread."""
+
+    autoload_aliases: tuple[ModelAlias, ...] = ()
+    """Empty in Phase 1: there is nothing to load, and a non-empty list would make a
+    successful boot depend on artifacts that do not exist yet."""
+
+
+class PrivacySettings(_Frozen):
+    require_readonly_rootfs: bool = True
+    require_swap_disabled: bool = True
+    require_hibernation_masked: bool = True
+    require_coredumps_disabled: bool = True
+    allowed_writable_paths: tuple[Path, ...] = (Path("/tmp"),)  # noqa: S108 — tmpfs, asserted
+    """The complete set of paths the process may write. Audited at startup and on every
+    readiness probe, because a mount can change under a running process."""
+
+    log_retention_hours: PositiveInt = 6
+    """Server logs are operational metadata with a short life, not a record of use."""
+
+
+class ObservabilitySettings(_Frozen):
+    log_level: LogLevel = LogLevel.INFO
+    log_format: LogFormat = LogFormat.JSON
+    metrics_enabled: bool = True
+    decision_log_enabled: bool = True
+    """Not optional in any profile: an admission decision without a record is a bug."""
+
+    probe_timeout_ms: PositiveInt = 1_000
+    """How long a single component's health probe may take before it counts as failing.
+
+    Short on purpose. The probe contract says cheap and non-blocking, so exceeding a
+    second means the component is wedged — which is exactly what the probe exists to
+    report, and reporting it late is the same as not reporting it."""
+
+
+class SecuritySettings(_Frozen):
+    identity_mode: IdentityMode
+    admin_enabled: bool = True
+    admin_requires_auth: bool = True
+    client_ca_file: Path | None = None
+    token_file: Path | None = None
+    """A path read once at boot. Secrets never appear in a TOML file or a log record."""
+
+    @model_validator(mode="after")
+    def _mode_has_its_material(self) -> SecuritySettings:
+        if self.identity_mode.is_mutual_tls and self.client_ca_file is None:
+            raise ValueError("identity_mode=mutual_tls requires client_ca_file")
+        if self.identity_mode is IdentityMode.TOKEN and self.token_file is None:
+            raise ValueError("identity_mode=token requires token_file")
+        return self
+
+
+class Settings(BaseSettings):
+    """The root. Built by ``config.loader``; received by everything else as a slice."""
+
+    environment: Environment
+    server: ServerSettings
+    memory: MemorySettings
+    scheduler: SchedulerSettings
+    models: ModelSettings
+    privacy: PrivacySettings
+    observability: ObservabilitySettings
+    security: SecuritySettings
+
+    model_config = SettingsConfigDict(
+        env_prefix="SPARK_",
+        env_nested_delimiter="__",
+        extra="forbid",
+        frozen=True,
+    )

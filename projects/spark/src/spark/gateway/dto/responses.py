@@ -1,0 +1,43 @@
+"""Outgoing HTTP payload definitions.
+
+Strict models for structured responses and SSE.
+"""
+from __future__ import annotations
+
+from pydantic import BaseModel, ConfigDict
+
+
+class GenerateResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    request_id: str
+    model: str
+    text: str
+    tokens: int
+    finish_reason: str
+
+class GenerateChunkSSE(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    request_id: str
+    sequence: int
+    text: str
+    tokens: int
+    finish_reason: str | None = None
+
+class HealthResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    status: str
+    components: dict[str, str]
+
+class AdmissionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    request_id: str
+    outcome: str
+    predicted_start_ms: int | None = None
+    reason: str
+
+class ErrorResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    code: str
+    message: str
+    request_id: str | None = None
+    retry_after_ms: int | None = None

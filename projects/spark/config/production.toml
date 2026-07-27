@@ -1,0 +1,31 @@
+# Production. Every value here is also asserted in config/profiles.py, so removing one
+# from this file does not weaken the deployment — it stops the process from booting.
+
+[server]
+# 0.0.0.0 *inside the container*. Reachability is constrained by the published port,
+# which compose binds to 127.0.0.1 on the host. Binding loopback in the container
+# would make the published port unreachable, which reads as a network fault.
+host = "0.0.0.0"
+
+[models]
+registry_root = "/models"
+require_signatures = true
+
+[privacy]
+require_readonly_rootfs = true
+require_swap_disabled = true
+require_hibernation_masked = true
+require_coredumps_disabled = true
+allowed_writable_paths = ["/tmp"]
+
+[observability]
+log_level = "info"
+log_format = "json"
+metrics_enabled = true
+decision_log_enabled = true
+
+[security]
+identity_mode = "mutual_tls"
+client_ca_file = "/etc/spark/pki/client-ca.pem"
+admin_enabled = true
+admin_requires_auth = true

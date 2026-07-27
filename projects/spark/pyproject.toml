@@ -1,0 +1,369 @@
+# shinrai-spark — the Spark Runtime: stateless GPU compute plane.
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Design of record: docs/implementation/spark-runtime-phase1.md
+# Phase 1 is the foundation ONLY: no CUDA, no models, no inference. See §16 of the
+# design for the explicit non-goals.
+#
+# Pin doctrine mirrors ingest/brain/agents-hermes: EVERY direct dep is exact-pinned
+# ==X.Y.Z (supply-chain rule — no ranges; a new version reaches us only via an
+# intentional bump here + `uv lock`). fastapi/uvicorn/httpx/pytest deliberately
+# match the versions already pinned by the sibling sidecars so the monorepo carries
+# one version of each, not five.
+#
+# requires-python <3.14: mirrors ingest's rationale — Rust-backed transitives
+# (pydantic-core et al.) lack cp314 wheels, so uv must refuse 3.14 rather than
+# attempt a maturin source build. >=3.12 because the codebase uses PEP 695 generics.
+[build-system]
+requires = ["setuptools>=77.0,<83"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shinrai-spark"
+version = "0.1.0"
+description = "SHINRAI Spark Runtime — stateless GPU compute plane (Phase 1 foundation)"
+requires-python = ">=3.12,<3.14"
+license = "LicenseRef-Proprietary"
+authors = [{ name = "SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社" }]
+dependencies = [
+  "fastapi==0.136.3",
+  "uvicorn==0.49.0",
+  # Typed settings + wire DTOs. The manifest schema (step 10) is also pydantic:
+  # strict, fail-closed, no coercion.
+  "pydantic==2.13.4",
+  "pydantic-settings==2.14.2",
+  # Structured logging. Confined to observability/ by an import-linter contract so
+  # the backend stays swappable and redaction has exactly one audit point.
+  "structlog==26.1.0",
+  "prometheus-client==0.26.0",
+  # Model manifests are `model.yaml` per spark-gpu-os.md §4.4 — the format operators
+  # author and Phase 5 pulls from OCI artifacts. Only `yaml.safe_load` is ever called,
+  # and an import-linter contract confines the import to `models.manifest` so the one
+  # module that parses untrusted bytes is also the only one that can.
+  "pyyaml==6.0.3",
+  # Ed25519 verification for minisign-signed manifests. A registry that "verifies"
+  # signatures with hand-rolled arithmetic verifies nothing, and the alternative —
+  # deferring trust to Phase 5 — means Phase 1 loads whatever is on the mount. The
+  # import is confined to `models.registry` by a contract below; only ed25519 verify
+  # and constant-time comparison are used, never key generation or a cipher.
+  "cryptography==46.0.3",
+]
+
+[dependency-groups]
+dev = [
+  "pytest==9.0.3",
+  "pytest-asyncio==1.4.0",
+  # ASGI transport for gateway tests (step 14). No network is ever opened.
+  "httpx==0.28.1",
+  "mypy==2.3.0",
+  # PyYAML ships no inline annotations, and mypy strict will not accept an untyped
+  # `safe_load` at the one boundary where untrusted bytes enter the runtime.
+  "types-PyYAML==6.0.12.20250915",
+  "ruff==0.16.0",
+  # Enforces §6 of the design. A layering rule that is not machine-checked is a
+  # comment, so this is a hard CI gate, not advice.
+  "import-linter==2.13",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+# ---------------------------------------------------------------------------
+# ruff — lint + format
+# ---------------------------------------------------------------------------
+[tool.ruff]
+src = ["src", "tests"]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# Deliberately aggressive: the tree is empty today, so the cost of a strict
+# baseline is zero and it never has to be retrofitted.
+select = [
+  "F", "E", "W",      # pyflakes + pycodestyle
+  "I",                # import sorting
+  "N",                # pep8-naming
+  "UP",               # pyupgrade
+  "ANN",              # missing annotations (mypy strict's partner)
+  "ASYNC",            # blocking calls inside async def
+  "S",                # bandit
+  "FBT",              # boolean-trap arguments
+  "B",                # bugbear
+  "A",                # stdlib shadowing
+  "C4",               # comprehensions
+  "DTZ",              # naive datetimes
+  "T20",              # print/pprint — the design forbids print outright
+  "EXE", "FA", "ICN", "INT", "ISC", "LOG", "G",
+  "PIE", "PYI", "Q", "RSE", "RET", "SLF", "SIM", "TID", "TC",
+  "ARG",              # unused arguments
+  "PTH",              # os.path → pathlib
+  "ERA",              # commented-out code
+  "PL",               # pylint
+  "TRY",              # exception antipatterns
+  "PERF", "FURB", "RUF",
+]
+ignore = [
+  # Conflicts with the formatter (ruff's own guidance).
+  "ISC001",
+  # "Avoid long messages outside the exception class." The error taxonomy
+  # (common/errors.py) is one class per failure mode with a precise message at
+  # the raise site; that is the design, not an antipattern.
+  "TRY003",
+  # *args/**kwargs typed as Any is correct for pass-through decorators.
+  "ANN401",
+  # TC001-TC003 want annotation-only imports moved into `if TYPE_CHECKING:` blocks.
+  # That is a startup-time micro-optimisation which breaks runtime introspection of
+  # annotations — and this codebase introspects deliberately: the privacy invariant
+  # calls get_type_hints(RequestContext), and pydantic resolves manifest annotations
+  # for real. TC004+ are kept, because those catch the genuine mistake (a
+  # runtime-required import hidden inside a type-checking block).
+  "TC001", "TC002", "TC003",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Protocol bodies are `...`; their parameters are unused by construction.
+"src/spark/interfaces/*" = ["ARG001", "ARG002"]
+# The composition root legitimately takes many collaborators — that is what a
+# composition root is. Constraining it would push wiring back into the modules.
+"src/spark/bootstrap/*" = ["PLR0913"]
+# `ModelManager` is the conjunction of five subsystems — that is its definition, not an
+# accident of growth (see its module docstring). Its collaborators are its parameters.
+"src/spark/models/manager.py" = ["PLR0913"]
+"tests/*" = [
+  "S101",     # assert is the point
+  "PLR2004",  # magic values in assertions are clearer than named constants
+  "SLF001",   # tests may inspect private state
+  "TRY301",   # raising inline is how a test arranges an exception to observe
+  "S108",     # "/tmp" in mount-table test data is a path, not a temp file being used
+  # ASYNC110 wants an Event instead of polling in a loop. The loop being flagged waits
+  # for a task to reach `FakeClock.sleep` before advancing time — the Event it would be
+  # told to await is the one the clock is about to create, so there is nothing to hold a
+  # reference to yet. `asyncio.sleep(0)` is the documented way to yield to the loop.
+  "ASYNC110",
+]
+# Builders exist so a test can state only the field it is about; that requires one
+# keyword per field, and collapsing them into a config object would defeat the purpose.
+"tests/fixtures/*" = ["PLR0913"]
+
+[tool.ruff.lint.pylint]
+# Constructor injection means a component's collaborators are its parameters, and a
+# component with a clock, a metrics sink, a logger and two real dependencies is at six
+# before it has done anything questionable. The alternative — bundling them into a
+# context object — hides the dependency graph that this codebase deliberately makes
+# visible. Eight is still low enough that a genuinely overloaded function is caught.
+max-args = 8
+
+[tool.ruff.lint.flake8-tidy-imports]
+# Relative imports beyond the immediate parent hide the layering the contracts
+# below exist to enforce.
+ban-relative-imports = "parents"
+
+[tool.ruff.lint.flake8-bugbear]
+# B008 exists to catch a mutable or expensive default being evaluated once at import.
+# The unit NewTypes are identity functions over int, so `Millis(0)` as a default is
+# exactly as safe as `0` and considerably clearer about what the number means.
+extend-immutable-calls = [
+  "spark.common.units.Bytes",
+  "spark.common.units.Tokens",
+  "spark.common.units.Millis",
+  "spark.common.units.Nanos",
+]
+
+[tool.ruff.lint.flake8-type-checking]
+# Without this, the TC rules move annotations of pydantic fields into
+# `if TYPE_CHECKING:` blocks and the models then fail at runtime, because pydantic
+# resolves those annotations for real. Declaring the runtime-evaluated bases is
+# the supported fix.
+runtime-evaluated-base-classes = [
+  "pydantic.BaseModel",
+  "pydantic_settings.BaseSettings",
+]
+runtime-evaluated-decorators = ["pydantic.validate_call"]
+
+[tool.ruff.lint.flake8-builtins]
+# `observability/logging.py` is the one place stdlib logging is configured, so the
+# name is the clearest one available. The shadowing is harmless under absolute
+# imports and the import-linter contract keeps the module's blast radius at one.
+builtins-allowed-modules = ["logging"]
+
+[tool.ruff.format]
+docstring-code-format = true
+
+# ---------------------------------------------------------------------------
+# mypy — strict, and then some
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+files = ["src", "tests"]
+mypy_path = "src"
+strict = true
+warn_unreachable = true
+extra_checks = true
+# `ignore-without-code` forbids a bare `# type: ignore`, so every suppression
+# states what it suppresses. `unused-awaitable` catches a forgotten await, which
+# in an all-async runtime is a silent no-op rather than a crash.
+enable_error_code = [
+  "redundant-expr",
+  "possibly-undefined",
+  "truthy-bool",
+  "truthy-iterable",
+  "ignore-without-code",
+  "unused-awaitable",
+  "explicit-override",
+]
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+# ---------------------------------------------------------------------------
+# pytest
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --strict-config"
+xfail_strict = true
+# The runtime is async end to end; requiring a marker on every test would be
+# pure ceremony.
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# A warning we do not act on is a warning we will not notice. Add a targeted
+# ignore with a reason rather than relaxing this line.
+filterwarnings = ["error"]
+markers = [
+  "conformance: the runner contract suite every ModelRunner implementation must pass",
+]
+
+# ---------------------------------------------------------------------------
+# import-linter — §6 of the design, as executable contracts
+# ---------------------------------------------------------------------------
+[tool.importlinter]
+root_package = "spark"
+# Required so the contracts below can forbid *external* packages (torch, vllm,
+# structlog outside observability, …), not just internal ones.
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Layered architecture"
+type = "layers"
+# Higher layers may import lower ones; never the reverse. Modules sharing a line
+# are INDEPENDENT: they may not import each other either.
+#
+# `health` sits BELOW every component rather than beside them — a correction to the
+# design document's sketch, made when the first HealthProvider was implemented. Every
+# component that reports health has to construct a `Probe`, so a `health` layer level
+# with `memory`/`models`/`hostguard` would forbid exactly the import each of them
+# needs. The direction the sketch was protecting is preserved and in fact tightened:
+# `health` still cannot reach any component, because providers *register themselves*
+# with the registry (dependency inversion through the HealthProvider Protocol), so
+# health never learns what a memory manager or an auditor is.
+#
+# `models` and `plugins` are independent on purpose. That constraint came due at step
+# 12, exactly as predicted: `plugins/capabilities.py` has to compare a request against
+# what a manifest declares. The fix taken was the intended one — the shared vocabulary
+# (`Feature`, `DeclaredCapabilities`) was lifted DOWN into `interfaces.runner`, beside
+# the `RequiredCapabilities` it is matched against, and `ModelManifest.declares()`
+# projects into it. Relaxing this contract remains the wrong answer.
+layers = [
+  "spark.bootstrap",
+  "spark.gateway",
+  "spark.scheduler",
+  "spark.models : spark.plugins : spark.memory",
+  "spark.hostguard",
+  "spark.health",
+  "spark.observability : spark.config",
+  "spark.interfaces",
+  "spark.common",
+]
+
+[[tool.importlinter.contracts]]
+name = "Settings are injected, never imported"
+type = "forbidden"
+# Modules receive their settings slice as a constructor argument. If any module
+# can read the root Settings, configuration becomes ambient global state and the
+# module is no longer testable without a full environment.
+source_modules = [
+  "spark.common", "spark.interfaces", "spark.observability", "spark.health",
+  "spark.hostguard", "spark.memory", "spark.models", "spark.plugins",
+  "spark.scheduler", "spark.gateway",
+]
+forbidden_modules = ["spark.config"]
+
+[[tool.importlinter.contracts]]
+name = "Host access is confined to hostguard"
+type = "forbidden"
+# B9 (hibernation/swap/coredump leak) is enforced by assertions that must live in
+# exactly one auditable place. Only `bootstrap` may reach it — the design's sketch
+# also exempted `health`, which turned out to be unnecessary: the auditor is itself a
+# HealthProvider and registers with the health registry, so nothing needs to import
+# hostguard in order to report on it. Tighter than planned, for free.
+source_modules = [
+  "spark.observability", "spark.health", "spark.memory", "spark.models",
+  "spark.plugins", "spark.scheduler", "spark.gateway",
+]
+forbidden_modules = ["spark.hostguard"]
+
+[[tool.importlinter.contracts]]
+name = "HTTP is confined to the gateway"
+type = "forbidden"
+# Everything below the gateway is transport-agnostic, which is what makes a future
+# gRPC or MCP surface additive rather than a rewrite.
+source_modules = [
+  "spark.common", "spark.interfaces", "spark.config", "spark.observability",
+  "spark.health", "spark.hostguard", "spark.memory", "spark.models",
+  "spark.plugins", "spark.scheduler",
+]
+forbidden_modules = ["fastapi", "starlette", "uvicorn", "httpx"]
+
+[[tool.importlinter.contracts]]
+name = "Logging and metrics backends are confined to observability"
+type = "forbidden"
+# Keeps structlog/Prometheus swappable and gives redaction a single audit point.
+# Other modules depend on the MetricsSink Protocol, not on a vendor.
+#
+# Direct imports only. A subsystem calling `observability.get_logger()` or
+# `observability.metric_name()` is using our facade, which is the intended route and
+# is what keeps redaction and the name/label guards on the path. Counting that as a
+# structlog dependency would force every logger to be threaded through the
+# composition root, which buys nothing: the vendor still cannot be reached, because
+# importing structlog *directly* remains forbidden here.
+allow_indirect_imports = true
+source_modules = [
+  "spark.common", "spark.interfaces", "spark.config", "spark.health",
+  "spark.hostguard", "spark.memory", "spark.models", "spark.plugins",
+  "spark.scheduler", "spark.gateway", "spark.bootstrap",
+]
+forbidden_modules = ["structlog", "prometheus_client", "logging"]
+
+[[tool.importlinter.contracts]]
+name = "Spark does not depend on the legacy SHINRAI plane"
+type = "forbidden"
+# Q5 of the design: Spark lives in the monorepo, so the ownership boundary is
+# enforced by tooling rather than by distance. Reaching into the existing sidecars
+# would import their persistence assumptions along with their code — which is the
+# one thing a stateless compute plane must not inherit.
+source_modules = [
+  "spark.common", "spark.interfaces", "spark.config", "spark.observability",
+  "spark.health", "spark.hostguard", "spark.memory", "spark.models",
+  "spark.plugins", "spark.scheduler", "spark.gateway", "spark.bootstrap",
+]
+forbidden_modules = [
+  "shinrai_gbrain", "shinrai_ingest", "shinrai_asr", "factory_kernel",
+]
+
+[[tool.importlinter.contracts]]
+name = "Phase 1 has no GPU, model, or inference dependency"
+type = "forbidden"
+# The milestone's defining constraint, made mechanical. If one of these ever
+# appears, Phase 1 has silently become Phase 2 and the memory interface has not
+# been proven GPU-independent.
+source_modules = [
+  "spark.common", "spark.interfaces", "spark.config", "spark.observability",
+  "spark.health", "spark.hostguard", "spark.memory", "spark.models",
+  "spark.plugins", "spark.scheduler", "spark.gateway", "spark.bootstrap",
+]
+forbidden_modules = [
+  "torch", "vllm", "transformers", "llama_cpp", "pynvml", "cupy", "numpy",
+]

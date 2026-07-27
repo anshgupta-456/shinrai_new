@@ -1,0 +1,263 @@
+"""The runner ABI: exactly five methods, and the vocabulary they exchange.
+
+Any implementation — vLLM, llama.cpp, CTranslate2, ONNX, or the ``NullRunner`` this
+phase ships — is a valid runner if it passes ``plugins.conformance``. The runtime
+contains no model-specific logic; everything it needs is declared in a manifest.
+
+``ExecuteRequest`` is the one type in this codebase that legitimately carries user
+content. It is deliberately not reachable from ``RequestContext``, so the logging and
+metrics paths cannot see it even by accident.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Final, Protocol
+
+from spark.common.context import RequestContext
+from spark.common.ids import LeaseId, ModelDigest, SessionId
+from spark.common.result import Outcome
+from spark.common.units import Bytes, Millis, Tokens
+
+ABI_VERSION: Final = 1
+"""Bumped only for a breaking change to the five methods below.
+
+A runner declaring a different version is refused at load rather than probed for
+compatibility: a partially-compatible runner fails on some inputs, which is worse than
+one that fails on all of them.
+"""
+
+
+class Modality(StrEnum):
+    TEXT = "text"
+    VISION = "vision"
+    AUDIO = "audio"
+    EMBEDDING = "embedding"
+    RERANK = "rerank"
+
+
+TEXT_ONLY: Final = frozenset({Modality.TEXT})
+
+
+class Feature(StrEnum):
+    """Behaviours a caller can require and a model can advertise.
+
+    Here rather than beside the manifest schema because ``models`` and ``plugins`` are
+    independent layers: the manifest *declares* features and the capability matcher
+    *reads* them, so the vocabulary has to sit below both. A ``str`` would have kept the
+    layering legal at the cost of the closed set, which is the part that makes an
+    unrecognised feature a refusal instead of a silent mismatch.
+    """
+
+    CHAT = "chat"
+    TOOLS = "tools"
+    JSON_MODE = "json_mode"
+    REASONING_BUDGET = "reasoning_budget"
+    PREFIX_CACHE = "prefix_cache"
+    STREAMING = "streaming"
+
+
+class ExecuteKind(StrEnum):
+    """What the runner is being asked to do.
+
+    One enum rather than five endpoints, because scheduling, admission and memory
+    accounting are identical across them; only the runner cares about the difference.
+    """
+
+    GENERATE = "generate"
+    EMBED = "embed"
+    RERANK = "rerank"
+    TRANSCRIBE = "transcribe"
+    OCR = "ocr"
+
+
+class FinishReason(StrEnum):
+    STOP = "stop"
+    LENGTH = "length"
+    CANCELLED = "cancelled"
+    DEADLINE = "deadline"
+    ERROR = "error"
+
+
+class LoadFailure(StrEnum):
+    MANIFEST_MISMATCH = "manifest_mismatch"
+    """``describe()`` contradicted the manifest. The artifact is not what it claims."""
+
+    INSUFFICIENT_MEMORY = "insufficient_memory"
+    ARTIFACT_MISSING = "artifact_missing"
+    ARTIFACT_CORRUPT = "artifact_corrupt"
+    UNSUPPORTED_ABI = "unsupported_abi"
+    TIMEOUT = "timeout"
+    INTERNAL = "internal"
+
+
+@dataclass(frozen=True, slots=True)
+class RequiredCapabilities:
+    """What a request needs. Matched against what a manifest declares.
+
+    Expressed as needs rather than as a model name so that routing can be satisfied by
+    any conforming runner, which is what makes a model swap invisible to callers.
+
+    Every field defaults to "no requirement", so a caller states only what it actually
+    depends on. The alternative — a required field per dimension — makes every caller
+    assert things it does not care about, and an over-specified request is refused by a
+    model that could have served it.
+    """
+
+    modalities: frozenset[Modality] = TEXT_ONLY
+    min_context_tokens: Tokens = Tokens(0)
+    needs_streaming: bool = False
+    features: frozenset[Feature] = frozenset()
+
+    language: str | None = None
+    """A language *tag* — ``ja``, ``en-GB`` — never the text itself.
+
+    Routing has to be able to refuse a Japanese request rather than serve it from an
+    English-only model, and it must do so without reading the prompt. The tag is
+    metadata the client states; matching it is why the manifest's ``languages`` field is
+    mandatory and non-empty.
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class DeclaredCapabilities:
+    """What a model offers: the manifest's routing surface, and nothing else.
+
+    A projection rather than the manifest itself. ``models`` and ``plugins`` are
+    independent layers, so the matcher cannot see a ``ModelManifest`` — and it should
+    not want to: memory terms, health probes and residency policy are no business of a
+    routing predicate, and a matcher holding the whole document would eventually consult
+    one of them.
+    """
+
+    modalities: frozenset[Modality]
+    features: frozenset[Feature]
+    languages: frozenset[str]
+    max_context_tokens: Tokens
+
+
+@dataclass(frozen=True, slots=True)
+class RunnerDescription:
+    """A runner's self-report, checked against its manifest before it may serve."""
+
+    abi_version: int
+    digest: ModelDigest
+    runner_kind: str
+    modalities: frozenset[Modality]
+    max_context_tokens: Tokens
+    supports_streaming: bool
+    supports_cancellation: bool
+
+
+@dataclass(frozen=True, slots=True)
+class LoadProfile:
+    """Everything a runner needs to map weights, including its memory grant.
+
+    The lease and fence travel with the load: a runner that resumes after its lease
+    expired holds a stale fence and is refused, rather than writing into bytes that
+    have since been granted to something else.
+    """
+
+    digest: ModelDigest
+    max_context_tokens: Tokens
+    kv_pool_bytes: Bytes
+    lease: LeaseId
+    fence: int
+
+
+@dataclass(frozen=True, slots=True)
+class LoadResult:
+    description: RunnerDescription
+    actual_bytes: Bytes
+    """Measured, never copied from the manifest. Reconciliation depends on this being
+    an observation rather than a restatement of the claim."""
+    load_ms: Millis
+
+
+@dataclass(frozen=True, slots=True)
+class LoadError:
+    failure: LoadFailure
+    code: str
+    """A stable identifier for the specific cause. Never a formatted message."""
+
+
+@dataclass(frozen=True, slots=True)
+class ExecuteRequest:
+    """The one type that carries user content.
+
+    Not a field of ``RequestContext``, never logged, never persisted, and discarded
+    when the request completes. Runners receive it; nothing above them reads it.
+    """
+
+    kind: ExecuteKind
+    model: ModelDigest
+    session: SessionId
+    prompt: str
+    est_prompt_tokens: Tokens
+    max_output_tokens: Tokens
+    stop: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Chunk:
+    """One streamed increment. ``finish`` is set on the final chunk only."""
+
+    sequence: int
+    text: str
+    tokens: Tokens
+    finish: FinishReason | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ReleaseReceipt:
+    """The audit record that a sequence's memory actually went away."""
+
+    session: SessionId
+    freed_bytes: Bytes
+    zeroized: bool
+    released_at_ns: int
+
+
+@dataclass(frozen=True, slots=True)
+class RunnerStats:
+    kv_bytes_used: Bytes
+    kv_bytes_capacity: Bytes
+    active_sequences: int
+    batch_width: int
+    step_latency_ms: Millis
+
+    @property
+    def kv_saturated(self) -> bool:
+        """A runner with no free KV is live but unable to serve.
+
+        Readiness must be able to express that; conflating it with liveness is how a
+        wedged process keeps receiving traffic.
+        """
+        return self.kv_bytes_used >= self.kv_bytes_capacity
+
+
+class ModelRunner(Protocol):
+    """The plugin ABI. Exactly five methods."""
+
+    async def describe(self) -> RunnerDescription:
+        """Echo capabilities. Must match the manifest or load is refused."""
+
+    async def load(self, profile: LoadProfile) -> Outcome[LoadResult, LoadError]:
+        """Map weights, warm up. MUST report actual_bytes, not the manifest's claim."""
+
+    def execute(self, req: ExecuteRequest, ctx: RequestContext) -> AsyncIterator[Chunk]:
+        """Stream results. MUST observe ``ctx.cancel`` within one decode step.
+
+        Not ``async def``: it returns the iterator directly, so a caller can attach to
+        the stream without first awaiting a coroutine that has already started work.
+        Conformance tests the cancellation bound explicitly, because a runner that
+        checks cancellation only between requests holds KV for a client that has gone.
+        """
+
+    async def release(self, session: SessionId) -> ReleaseReceipt:
+        """Free KV, zeroize, confirm. The receipt is the audit record."""
+
+    async def stats(self) -> RunnerStats:
+        """KV occupancy, batch width, step latency. Cheap enough to poll each tick."""

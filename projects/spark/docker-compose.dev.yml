@@ -1,0 +1,8 @@
+version: "3.8"
+
+services:
+  spark:
+    environment:
+      - SPARK_ENVIRONMENT=development
+      - SPARK_OBSERVABILITY__LOG_LEVEL=debug
+      - SPARK_OBSERVABILITY__LOG_FORMAT=console

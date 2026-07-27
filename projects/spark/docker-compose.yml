@@ -1,0 +1,32 @@
+version: "3.8"
+
+services:
+  spark:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: spark-runtime:latest
+    container_name: spark-runtime
+    read_only: true
+    tmpfs:
+      - /tmp:size=2147483648,noexec,nosuid,nodev
+    security_opt:
+      - "no-new-privileges:true"
+    cap_drop:
+      - ALL
+    ulimits:
+      core: 0
+    ports:
+      - "127.0.0.1:8900:8900"
+      - "127.0.0.1:8901:8901"
+      - "127.0.0.1:8902:8902"
+    environment:
+      - SPARK_ENVIRONMENT=production
+      - SPARK_MEMORY__TOTAL_DEVICE_BYTES=17179869184
+      - SPARK_MEMORY__RESERVE_BYTES=2147483648
+      - SPARK_MEMORY__KV_POOL_BYTES=10737418240
+      - SPARK_SECURITY__IDENTITY_MODE=fake
+      - SPARK_SCHEDULER__QUEUE_DEPTH={"interactive":64,"batch":128,"background":32}
+      - SPARK_SCHEDULER__FAIRNESS__BUCKET_CAPACITY=10000
+      - SPARK_SCHEDULER__FAIRNESS__REFILL_PER_SECOND=1000
+    restart: unless-stopped

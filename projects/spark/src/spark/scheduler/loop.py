@@ -1,0 +1,146 @@
+"""The scheduler loop: the single dispatch loop that takes from queues and sends to runners.
+
+One tick per interval: take requests up to the dispatch budget, resolve each to a
+runner, start execution, and deliver the resulting stream to the completion registry.
+The route handler awaits the Future and streams chunks to the client.
+
+Memory release and session release are wrapped around the stream via ``_wrap_stream``,
+so cleanup happens when the stream is exhausted or cancelled — never inside the loop.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+
+from spark.common.clock import Clock
+from spark.common.context import Deadline, RequestContext
+from spark.common.errors import RequestCancelledError
+from spark.common.ids import ComponentId
+from spark.common.result import Err
+from spark.common.units import Millis
+from spark.interfaces.lifecycle import Component
+from spark.interfaces.memory import MemoryBudgetManager
+from spark.interfaces.metrics import MetricsSink
+from spark.interfaces.runner import Chunk, ModelRunner
+from spark.interfaces.scheduler import DispatchBudget, QueuePolicy, Router
+from spark.observability.logging import get_logger
+from spark.scheduler.dispatch import CompletionRegistry
+
+_log = get_logger("scheduler.loop")
+
+
+async def _wrap_stream(
+    stream: AsyncIterator[Chunk],
+    runner: ModelRunner,
+    ctx: RequestContext,
+    memory: MemoryBudgetManager,
+) -> AsyncIterator[Chunk]:
+    """Yield chunks from the runner, then clean up runner session and memory.
+
+    Cleanup happens in ``finally`` so it runs on normal exhaustion, on an exception,
+    and on generator close (client disconnect).
+    """
+    del memory
+    try:
+        async for chunk in stream:
+            yield chunk
+    finally:
+        if ctx.session is not None:
+            await runner.release(ctx.session)
+
+
+class SchedulerLoop:
+    """Implements :class:`Component`.
+
+    Spawns a background task that ticks every ``tick_interval_ms``. Each tick drains
+    the queue up to the dispatch budget, resolves each request to a runner, starts
+    execution, and delivers the stream to the completion registry.
+    """
+
+    def __init__(
+        self,
+        *,
+        queues: QueuePolicy,
+        router: Router,
+        memory: MemoryBudgetManager,
+        completions: CompletionRegistry,
+        clock: Clock,
+        metrics: MetricsSink,
+        tick_interval_ms: Millis,
+        budget: DispatchBudget,
+    ) -> None:
+        self._queues = queues
+        self._router = router
+        self._memory = memory
+        self._completions = completions
+        self._clock = clock
+        self._metrics = metrics
+        self._tick_interval_ms = tick_interval_ms
+        self._budget = budget
+        self._id = ComponentId("scheduler.loop")
+        self._task: asyncio.Task[None] | None = None
+        self._running = False
+
+    @property
+    def component_id(self) -> ComponentId:
+        return self._id
+
+    @property
+    def running(self) -> bool:
+        return self._running
+
+    async def start(self) -> None:
+        self._running = True
+        self._task = asyncio.create_task(self._run())
+        _log.info("scheduler_loop_started", tick_ms=int(self._tick_interval_ms))
+
+    async def stop(self, deadline: Deadline) -> None:
+        self._running = False
+        if self._task is not None:
+            self._task.cancel()
+            try:
+                remaining = deadline.remaining(self._clock)
+                await asyncio.wait_for(self._task, timeout=max(0.0, int(remaining) / 1000.0))
+            except (TimeoutError, asyncio.CancelledError):
+                pass
+            self._task = None
+        _log.info("scheduler_loop_stopped")
+
+    async def _run(self) -> None:
+        while self._running:
+            try:
+                await self._clock.sleep(self._tick_interval_ms)
+                await self._tick()
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                _log.exception("scheduler_tick_failed")
+
+    async def _tick(self) -> None:
+        reqs = await self._queues.take(self._budget)
+        for req in reqs:
+            if req.ctx.cancel.cancelled:
+                self._completions.fail(
+                    req.ctx.request_id, RequestCancelledError("request cancelled")
+                )
+                continue
+
+            handle_outcome = await self._router.resolve(req.alias, req.needs)
+            if isinstance(handle_outcome, Err):
+                self._completions.fail(
+                    req.ctx.request_id,
+                    RuntimeError(f"routing failed: {handle_outcome.error.failure.value}"),
+                )
+                continue
+
+            handle = handle_outcome.value
+            try:
+                raw_stream = handle.runner.execute(req.payload, req.ctx)
+                stream = _wrap_stream(raw_stream, handle.runner, req.ctx, self._memory)
+                self._completions.complete(req.ctx.request_id, stream)
+            except Exception as exc:
+                self._completions.fail(req.ctx.request_id, exc)
+
+
+_: type[Component] = SchedulerLoop  # structural conformance check

@@ -1,0 +1,34 @@
+# Development: a laptop, no GPU, no PKI.
+#
+# The host controls are off because a developer machine swaps and hibernates, and
+# asserting otherwise would make the runtime unrunnable locally. The controls that
+# stay on are the ones that cost nothing and shape habits — the decision log above
+# all, since running without it locally is how production ends up without it.
+
+[memory]
+total_device_bytes = 8589934592  # 8 GiB
+reserve_bytes = 536870912       # 512 MiB
+kv_pool_bytes = 2147483648      # 2 GiB
+
+[models]
+registry_root = ".dev-data/models"
+require_signatures = false
+
+[privacy]
+require_readonly_rootfs = false
+require_swap_disabled = false
+require_hibernation_masked = false
+require_coredumps_disabled = false
+
+[observability]
+log_level = "debug"
+log_format = "console"
+metrics_enabled = false
+
+[security]
+# `fake` rather than `token`, so that no credential-shaped file has to be committed
+# for the runtime to start. Set identity_mode = "token" with a token_file of your own
+# to exercise the real path.
+identity_mode = "fake"
+admin_enabled = true
+admin_requires_auth = false

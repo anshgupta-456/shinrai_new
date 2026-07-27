@@ -1,0 +1,77 @@
+# CI gate for the Spark Runtime (projects/spark).
+# Producer: SHRISTYVERSE G.K (JAPAN) / スリスティバース合同会社
+#
+# Design of record: docs/implementation/spark-runtime-phase1.md
+#
+# Actions are pinned to commit SHAs, not tags: a tag is mutable, so a tag-pinned
+# action is an unreviewed dependency with write access to the build. The trailing
+# comment records which release the SHA corresponds to.
+name: spark-ci
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "projects/spark/**"
+      - ".github/workflows/spark-ci.yml"
+  pull_request:
+    paths:
+      - "projects/spark/**"
+      - ".github/workflows/spark-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A superseded run proves nothing about the current head.
+concurrency:
+  group: spark-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: projects/spark
+
+jobs:
+  gate:
+    name: gate (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux is the deployment target; Windows is the development host. Both are
+        # tested because the first bug this suite caught was a Windows-only console
+        # encoding failure that Linux cannot reproduce.
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: projects/spark/uv.lock
+
+      # --locked fails if uv.lock is not in sync with pyproject.toml, so a
+      # hand-edited dependency can never reach a green build.
+      - name: Sync the pinned environment
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check --output-format=github .
+
+      - name: Format
+        run: uv run ruff format --check .
+
+      - name: Types
+        run: uv run mypy
+
+      # Runs standalone as well as inside pytest: the dedicated step gives a
+      # readable per-contract report when a layering rule breaks.
+      - name: Architecture contracts
+        run: uv run lint-imports
+
+      - name: Tests
+        run: uv run pytest

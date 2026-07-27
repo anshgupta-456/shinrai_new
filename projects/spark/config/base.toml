@@ -1,0 +1,67 @@
+# Shared configuration for every environment.
+#
+# A profile file layers on top of this one and is deep-merged, so overriding a single
+# key of a table leaves its siblings intact.
+#
+# Nothing secret belongs in this file, or in any profile file. Secrets arrive as an
+# environment variable or as a path to a file read once at boot.
+
+[server]
+host = "127.0.0.1"
+gateway_port = 8900
+admin_port = 8901
+metrics_port = 8902
+request_timeout_ms = 30000
+max_body_bytes = 33554432
+max_inflight_requests = 256
+shutdown_grace_ms = 10000
+
+[memory]
+# Sized for the DGX Spark's 128 GB of unified memory, leaving room for the host and
+# for the two model runner processes that Phase 2 introduces. Every number is stated
+# rather than derived: a budget computed from a "total memory" probe silently changes
+# when the host does.
+total_device_bytes = 118111600640  # 110 GiB
+reserve_bytes = 8589934592         # 8 GiB, never allocated
+kv_pool_bytes = 51539607552        # 48 GiB
+lease_ttl_ms = 60000
+kv_session_ttl_ms = 900000         # 15 minutes, hard ceiling
+max_leases = 4096
+overrun_tolerance_pct = 5.0
+# One desktop may take most of the KV pool but never all of it. Without a cap, a single
+# client opening long sessions does not fail — it succeeds, and every other client is then
+# refused. 60 % costs the first client nothing it will notice.
+max_tenant_share_pct = 60.0
+
+[scheduler]
+tick_interval_ms = 10
+admission_timeout_ms = 200
+max_requests_per_tick = 16
+max_prefill_tokens_per_tick = 32768
+max_cost_per_tick = 32768
+
+# Bulk work is allowed a deeper queue than interactive work: an ingest job waiting
+# thirty seconds is normal, whereas a queued chat turn that deep should be rejected
+# with a reason rather than admitted into a wait nobody will sit through.
+[scheduler.queue_depth]
+interactive = 64
+bulk = 256
+maintenance = 16
+
+[scheduler.fairness]
+bucket_capacity = 65536     # prefill-cost units of burst
+refill_per_second = 16384   # sustained per-tenant share
+
+[models]
+registry_root = "/models"
+require_signatures = true
+max_manifest_bytes = 65536
+autoload_aliases = []
+
+[privacy]
+allowed_writable_paths = ["/tmp"]
+log_retention_hours = 6
+
+[observability]
+decision_log_enabled = true
+probe_timeout_ms = 1000
